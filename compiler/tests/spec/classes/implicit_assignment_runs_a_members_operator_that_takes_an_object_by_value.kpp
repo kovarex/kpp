@@ -1,0 +1,131 @@
+// spec: design.md "struct and class": the implicit operator= assigns each member and base by its own operator=, one that takes its parameter by value and one that takes a non-const object alone (`Part& operator=(Part& other)`) too, in a constant as in the program ([class.copy.assign] 2, 12)
+// factorio: none; until 2026-12-25 a member whose class has such an operator= and no destructor was assigned by its bytes, without a word: 4 for 413, 1 for 17
+class ByValue
+{
+public:
+  ByValue(i32 n) : n(n) {}
+  ByValue(const ByValue& other) : n(other.n * 10 + 1) {}
+  ByValue(ByValue&& other) noexcept : n(other.n * 10 + 2) {}
+
+  ByValue& operator=(ByValue other)
+  {
+    this.n = other.n * 10 + 3;
+    return this;
+  }
+
+  i32 n;
+};
+
+class ByReference
+{
+public:
+  ByReference(i32 n) : n(n) {}
+  ByReference(const ByReference& other) : n(other.n * 10 + 1) {}
+
+  ByReference& operator=(ByReference& other)
+  {
+    this.n = other.n * 10 + 7;
+    return this;
+  }
+
+  i32 n;
+};
+
+struct HoldsByValue
+{
+  ByValue part = ByValue(1);
+};
+
+struct HoldsByReference
+{
+  ByReference part = ByReference(1);
+  i32 more = 2;
+};
+
+struct HoldsArray
+{
+  ByReference parts[2] = {ByReference(1), ByReference(2)};
+};
+
+class DerivedByValue : public ByValue
+{
+public:
+  DerivedByValue(i32 n) : ByValue(n) {}
+};
+
+class DerivedByReference : public ByReference
+{
+public:
+  DerivedByReference(i32 n) : ByReference(n) {}
+};
+
+enum class Way : u8 { Copied, Moved, Made, Referred, OfAnArray, Base, BaseReferred, Alone, AloneMade, AloneReferred };
+
+i32 assigned(Way way)
+{
+  switch (way)
+  {
+    case Way::Copied:
+      HoldsByValue a;
+      const HoldsByValue b{ByValue(4)};
+      a = b;
+      return a.part.n;
+    case Way::Moved:
+      HoldsByValue a;
+      HoldsByValue b{ByValue(4)};
+      a = std::move(b);
+      return a.part.n;
+    case Way::Made:
+      HoldsByValue a;
+      a = HoldsByValue{ByValue(5)};
+      return a.part.n;
+    case Way::Referred:
+      HoldsByReference a;
+      HoldsByReference b{ByReference(4), 5};
+      a = b;
+      return a.part.n * 10 + a.more;
+    case Way::OfAnArray:
+      HoldsArray a;
+      HoldsArray b;
+      a = b;
+      return a.parts[0].n * 100 + a.parts[1].n;
+    case Way::Base:
+      DerivedByValue a(1);
+      const DerivedByValue b(4);
+      a = b;
+      return a.n;
+    case Way::BaseReferred:
+      DerivedByReference a(1);
+      DerivedByReference b(4);
+      a = b;
+      return a.n;
+    case Way::Alone:
+      ByValue a(1);
+      const ByValue b(4);
+      a = b;
+      return a.n;
+    case Way::AloneMade:
+      ByValue a(1);
+      a = ByValue(5);
+      return a.n;
+    case Way::AloneReferred:
+      ByReference a(1);
+      ByReference b(4);
+      a = b;
+      return a.n;
+  }
+}
+
+template<Way WAY>
+void show()
+{
+  constexpr i32 IN_A_CONSTANT = assigned(WAY);
+  std::println(WAY, ": ", IN_A_CONSTANT, " ", assigned(WAY));
+}
+
+int main()
+{
+  for constexpr (auto way : enumerators(Way))
+    show<way.value>();
+  return 0;
+}

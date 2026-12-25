@@ -1,0 +1,52 @@
+// spec: `to = from` of a function template's instance with a const object whose class is assigned by an implicit operator= that takes a non-const one alone ([class.copy.assign] 2) is that instance's error
+// factorio: none; until 2026-12-25 it copied the bytes, without a word
+// error: assignment_in_an_instance_that_takes_no_const_object_is_error.kpp:31: error: Holds is assigned by its implicit operator=(Holds&), which takes no const object and no temporary, as its member item of type Item takes none ([class.copy.assign] 2) (in T = Holds)
+// error: assignment_in_an_instance_that_takes_no_const_object_is_error.kpp:37: error: Holds is assigned by its implicit operator=(Holds&), which takes no const object and no temporary, as its member item of type Item takes none ([class.copy.assign] 2) (in T = Holds)
+class Item
+{
+public:
+  Item(i32 n) : n(n) {}
+  Item(const Item& other) : n(other.n) {}
+
+  Item& operator=(Item& other)
+  {
+    this.n = other.n * 10 + 7;
+    return this;
+  }
+
+  i32 n;
+};
+
+struct Holds
+{
+  Item item = Item(1);
+};
+
+struct Plain
+{
+  i32 n = 2;
+};
+
+template<typename T>
+void assign(T& to, const T& from) { to = from; }
+
+template<typename T>
+void assignAnother(T& to, T& from) { to = from; }
+
+template<typename T>
+void assignMade(T& to) { to = T(); }
+
+int main()
+{
+  Holds holds;
+  Holds other;
+  assignAnother(holds, other);
+  assign(holds, other);
+  assignMade(holds);
+
+  Plain plain;
+  const Plain constant;
+  assign(plain, constant);
+  assignMade(plain);
+  return 0;
+}

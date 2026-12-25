@@ -1,0 +1,111 @@
+// spec: design.md 8.5, "Assignment": `u[Name] = x` with x of another type makes the alternative as `Item item = x;` does, so by a constructor marked implicit alone; where an operator= of the alternative's own takes x, another alternative is replaced by `Item(x)`; in a constant as in the program
+// factorio: none; until 2026-12-25 the program ran a constructor that is not marked implicit, without a word: 516 for 526, 52 for 51
+class Marked
+{
+public:
+  Marked(i32 n) : n(n * 10 + 1) {}
+  implicit Marked(i64 n) : n(i32(n) * 10 + 2) {}
+  Marked(const Marked& other) : n(other.n * 10 + 3) {}
+  Marked(Marked&& other) noexcept : n(other.n * 10 + 4) {}
+
+  Marked& operator=(const Marked& other)
+  {
+    this.n = other.n * 10 + 5;
+    return this;
+  }
+
+  Marked& operator=(Marked&& other)
+  {
+    this.n = other.n * 10 + 6;
+    return this;
+  }
+
+  i32 n;
+};
+
+struct Number
+{
+  i32 n = 4;
+};
+
+class OfNumber
+{
+public:
+  OfNumber(i32 n) : n(n) {}
+  implicit OfNumber(const Number& number) : n(number.n * 10 + 1) {}
+  OfNumber(Number&& number) : n(number.n * 10 + 2) {}
+
+  i32 n;
+};
+
+class Assigned
+{
+public:
+  Assigned(i32 n) : n(n * 10 + 1) {}
+  implicit Assigned(i64 n) : n(i32(n) * 10 + 2) {}
+
+  Assigned& operator=(i32 n)
+  {
+    this.n = n * 10 + 7;
+    return this;
+  }
+
+  i32 n;
+};
+
+union enum class U : u8
+{
+  { {Nothing, void}, {Marked, Marked}, {OfNumber, OfNumber}, {Assigned, Assigned} }
+};
+
+enum class Way : u8 { Held, Another, HeldOfNumber, AnotherOfNumber, Operator, OperatorAnother, Plain, PlainOfNumber };
+
+i32 set(Way way)
+{
+  U marked = U::Marked(i64(1));
+  U ofNumber = U::OfNumber(1);
+  U assigned = U::Assigned(1);
+  U another;
+  switch (way)
+  {
+    case Way::Held:
+      marked[U::Tag::Marked] = 5;
+      return marked[U::Tag::Marked].n;
+    case Way::Another:
+      another[U::Tag::Marked] = 5;
+      return another[U::Tag::Marked].n;
+    case Way::HeldOfNumber:
+      ofNumber[U::Tag::OfNumber] = Number(5);
+      return ofNumber[U::Tag::OfNumber].n;
+    case Way::AnotherOfNumber:
+      another[U::Tag::OfNumber] = Number(5);
+      return another[U::Tag::OfNumber].n;
+    case Way::Operator:
+      assigned[U::Tag::Assigned] = 5;
+      return assigned[U::Tag::Assigned].n;
+    case Way::OperatorAnother:
+      another[U::Tag::Assigned] = 5;
+      return another[U::Tag::Assigned].n;
+    case Way::Plain:
+      Marked item(i64(1));
+      item = 5;
+      return item.n;
+    case Way::PlainOfNumber:
+      OfNumber item = Number(5);
+      return item.n;
+  }
+}
+
+template<Way WAY>
+void show()
+{
+  constexpr i32 IN_A_CONSTANT = set(WAY);
+  std::println(WAY, ": ", IN_A_CONSTANT, " ", set(WAY));
+}
+
+int main()
+{
+  for constexpr (auto way : enumerators(Way))
+    show<way.value>();
+  return 0;
+}

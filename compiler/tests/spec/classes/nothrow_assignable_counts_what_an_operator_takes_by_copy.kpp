@@ -1,0 +1,54 @@
+// spec: design.md "struct and class": std::isNothrowCopyAssignable of a class whose operator= takes its parameter by value counts the constructor that makes it, as `noexcept(a = b)` does; the implicit assignment of a class that holds one throws where the operator= itself may ([except.spec] 8)
+// factorio: none; until 2026-12-25 the trait answered true for a copy constructor that may throw, where `noexcept(a = b)` was false
+class ByValue
+{
+public:
+  ByValue() {}
+  ByValue(const ByValue& other) : n(other.n) {}
+  ByValue(ByValue&& other) noexcept : n(other.n) {}
+
+  ByValue& operator=(ByValue other) noexcept
+  {
+    this.n = other.n;
+    return this;
+  }
+
+  i32 n = 0;
+};
+
+class NeitherThrows
+{
+public:
+  NeitherThrows() {}
+  NeitherThrows(const NeitherThrows& other) noexcept : n(other.n) {}
+
+  NeitherThrows& operator=(NeitherThrows other) noexcept
+  {
+    this.n = other.n;
+    return this;
+  }
+
+  i32 n = 0;
+};
+
+template<typename Part>
+struct Holds
+{
+  Part part;
+};
+
+template<typename T>
+void show(std::StringView name)
+{
+  std::println(name, ": copied ", std::isNothrowCopyAssignable<T>, " ", noexcept(std::declval<T&>() = std::declval<const T&>()),
+               ", moved ", std::isNothrowMoveAssignable<T>, " ", noexcept(std::declval<T&>() = std::declval<T&&>()));
+}
+
+i32 main()
+{
+  show<ByValue>("ByValue");
+  show<Holds<ByValue>>("a class that holds one");
+  show<NeitherThrows>("NeitherThrows");
+  show<Holds<NeitherThrows>>("a class that holds one");
+  return 0;
+}

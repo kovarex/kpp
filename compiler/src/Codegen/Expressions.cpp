@@ -3176,17 +3176,19 @@ auto codegen::Emitter::EvaluatedOperand::placeOf(Emitter& e, Expr* rhs, Node* at
   return slot;
 }
 
-auto codegen::Emitter::alternativeNamed(Expr* e) -> bool
+auto codegen::Emitter::alternativeNamed(Expr* e) -> IndexExpr*
 {
+  while (e && e->kind == NodeKind::ParenExpr)
+    e = static_cast<ParenExpr*>(e)->inner;
   const Ty* base = e && e->kind == NodeKind::IndexExpr ? static_cast<IndexExpr*>(e)->base->ty : nullptr;
-  return base && typedUnionOf(types.stripRef(base), e);
+  return base && typedUnionOf(types.stripRef(base), e) ? static_cast<IndexExpr*>(e) : nullptr;
 }
 
 auto codegen::Emitter::assignedObject(const Ty* t, BinaryExpr* b) -> AssignedObject
 {
   const Ty* from = b->rhs->ty && b->rhs->ty->isKnown() ? types.stripRef(b->rhs->ty) : nullptr;
   if (from && !isClass(from) && findConstructor(t, {argumentType(b->rhs, b->rhs->ty, types)}, b))
-    return {convertedTemporary(t, b->rhs, b), true}; // `flag = InvertColors::True`: the converting constructor makes a temporary to assign from.
+    return {convertedTemporary(t, b->rhs, b)}; // `flag = InvertColors::True`: the converting constructor makes a temporary to assign from.
   const bool otherClass = from && isClass(from) && classKey(from) != classKey(t) && !isOrDerivesFrom(from, t, b);
   if (otherClass && !typedUnionOf(t, b))
   {
@@ -3197,11 +3199,11 @@ auto codegen::Emitter::assignedObject(const Ty* t, BinaryExpr* b) -> AssignedObj
       fail(b, "the assignment of " + types.toString(from, &symbols) + " to " + types.toString(t, &symbols) +
                 " is ambiguous: the implicit copy and move assignment take it by two conversions");
     if (std::optional<std::string> bound = boundByConversion(reference, b->rhs, false, b))
-      return {*bound, reference->kind == TyKind::RRef};
+      return {*bound, reference->kind == TyKind::RRef ? Given::Ending : Given::ConstLvalue};
   }
   if (otherClass && (conversionOperator(from, t, b) || findConstructor(t, {argumentType(b->rhs, b->rhs->ty, types)}, b) ||
                      global.converts(argumentType(b->rhs, b->rhs->ty, types), t)))
-    return {convertedTemporary(t, b->rhs, b), true}; // (a typed union from an alternative's value)
+    return {convertedTemporary(t, b->rhs, b)}; // (a typed union from an alternative's value)
   // A temporary of the class, destroyed at the statement's end.
   auto temporary = [&](auto make) -> AssignedObject
   {
@@ -3209,7 +3211,7 @@ auto codegen::Emitter::assignedObject(const Ty* t, BinaryExpr* b) -> AssignedObj
     make(made);
     if (needsDestruction(t, b))
       statementTemps.push_back({made, t});
-    return {made, true};
+    return {made};
   };
   // `*this = {}`, `this->data = {a, b}`, `mode = {Mode::MinLinear, Mode::MagLinear}`: list-initialised as `T tmp = {...};` would be
   // (an InitializerList constructor first).
@@ -3225,7 +3227,7 @@ auto codegen::Emitter::assignedObject(const Ty* t, BinaryExpr* b) -> AssignedObj
   std::string address = r.text;
   if (classKey(r.ty) != classKey(t) && !baseAddress(r.ty, t, r.text, address, b))
     unsupported(b, "assigning an unrelated class");
-  return {address, r.isTemporary || movable(b->rhs)};
+  return {address, r.isTemporary || movable(b->rhs) ? Given::Ending : givenBy(b->rhs)};
 }
 
 auto codegen::Emitter::binary(BinaryExpr* b) -> Value
@@ -3306,13 +3308,13 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
       assignedAt = b;
     return assigned;
   }
-  if (op == P::Assign && alternativeNamed(b->lhs))
-    return assignAlternative(b); // `p[Integer] = 5`: the tag and the value
+  if (IndexExpr* named = op == P::Assign ? alternativeNamed(b->lhs) : nullptr)
+    return assignAlternative(b, named); // `p[Integer] = 5`: the tag and the value
   if ((op == P::EqEq || op == P::NotEq) &&
       ((typedUnionOf(lt, b) && rt && rt->kind == TyKind::Enum) || (typedUnionOf(rt, b) && lt && lt->kind == TyKind::Enum)))
     return compareTag(b, op == P::NotEq);
   if (op == P::Assign && rt && rt->isKnown() && !types.isDependent(rt))
-    if (ClassDecl* u = typedUnionOf(lt, b); u && !(isClass(rt) && canonicalClass(rt, b) == canonicalClass(lt, b)))
+    if (ClassDecl* u = typedUnionOf(lt, b); u && !(isClass(rt) && canonicalClass(rt, b) == canonicalClass(lt, b)) && !convertsToUnion(u, lt, b))
     {
       // `s = Attacking{7};`: as `s[Attacking] = ...`, the alternative of the value's type (design.md 8.5).
       std::string obj = lvalue(b->lhs);
@@ -3531,7 +3533,7 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
       verifyOperatorCall(b, OperatorCall::Builtin); // the implicit assignment
       const AssignedObject source = assignedObject(types.unqualified(withCurrentArgs(lt)), b); // (first: [expr.ass] 1)
       Value l = rvalue(b->lhs);
-      assignObject(l.text, source.address, l.ty, b, source.moved);
+      assignObject(l.text, source.address, l.ty, b, source.given);
       return l;
     }
     missingOperator(b, rvalue(b->lhs).ty, name);

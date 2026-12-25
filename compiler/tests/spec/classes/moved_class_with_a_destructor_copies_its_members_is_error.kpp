@@ -1,0 +1,62 @@
+// spec: a class that declares its destructor or its copy constructor has no implicit move assignment ([class.copy.assign] 4): `a = std::move(b)` copies its members, an error that names the one that only moves, and a requirement does not hold
+// factorio: none; until 2026-12-25 the requirement held, and only code generation refused the assignment, as one to a class that "declares a move constructor but no operator=", which it did not
+// error: moved_class_with_a_destructor_copies_its_members_is_error.kpp:55: error: Ends is assigned by its implicit assignment, which C++ defines as deleted: its member item declares a move constructor, so its copy assignment is deleted ([class.copy.assign] 2, 7)
+// error: moved_class_with_a_destructor_copies_its_members_is_error.kpp:56: error: Ends is assigned by its implicit assignment, which C++ defines as deleted: its member item declares a move constructor, so its copy assignment is deleted ([class.copy.assign] 2, 7)
+// error: moved_class_with_a_destructor_copies_its_members_is_error.kpp:58: error: Copies is assigned by its implicit assignment, which C++ defines as deleted: its member owned has a deleted copy assignment ([class.copy.assign] 2, 7)
+// error: moved_class_with_a_destructor_copies_its_members_is_error.kpp:60: error: Holds is assigned by its implicit assignment, which C++ defines as deleted: its member ends's member item declares a move constructor, so its copy assignment is deleted ([class.copy.assign] 2, 7)
+class OnlyMoves
+{
+public:
+  OnlyMoves() {}
+  OnlyMoves(OnlyMoves&& other) : n(other.n) {}
+
+  OnlyMoves& operator=(OnlyMoves&& other)
+  {
+    this.n = other.n;
+    return this;
+  }
+
+  i32 n = 0;
+};
+
+class Ends
+{
+public:
+  Ends() {}
+  ~Ends() {}
+
+  OnlyMoves item;
+};
+
+class Copies
+{
+public:
+  Copies() {}
+  Copies(const Copies& other) : n(other.n) {}
+
+  std::UniquePtr<i32> owned;
+  i32 n = 0;
+};
+
+struct Holds
+{
+  Ends ends;
+};
+
+template<typename T> concept MoveAssigned = requires (T a, T b) { a = std::move(b); };
+
+static_assert(MoveAssigned<OnlyMoves> && !MoveAssigned<Ends> && !MoveAssigned<Copies> && !MoveAssigned<Holds>);
+static_assert(std::isMoveAssignable<OnlyMoves> && !std::isMoveAssignable<Ends>);
+static_assert(!std::isMoveAssignable<Copies> && !std::isMoveAssignable<Holds>);
+
+i32 main()
+{
+  Ends a, b;
+  a = std::move(b); // error: a copy, which its member item has none
+  a = Ends();       // error
+  Copies c, d;
+  c = std::move(d); // error
+  Holds e, f;
+  e = std::move(f); // error
+  return a.item.n + c.n + e.ends.item.n;
+}

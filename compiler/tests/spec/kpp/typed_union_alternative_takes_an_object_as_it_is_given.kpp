@@ -1,0 +1,123 @@
+// spec: design.md 8.5, "Assignment": `u[Name] = x` and `u = x` give the alternative x as it is: a const object, one that is not, one that ends, a const one that ends, one of a derived class, as `item = x` and `Item(x)` take it; `a = b` gives each part of a const b as std::variant does; in a constant as in the program
+// factorio: none; until 2026-12-25 an object that is not const and a const one that ends were taken for a const one (43 for 47 and for 48), one of a derived class was copied and moved first (454 for 47), without a word, and a constant refused most of these
+class Item
+{
+public:
+  Item(i32 n) : n(n) {}
+  Item(const Item& other) : n(other.n * 10 + 1) {}
+  Item(Item& other) : n(other.n * 10 + 5) {}
+  Item(Item&& other) noexcept : n(other.n * 10 + 2) {}
+  Item(const Item&& other) : n(other.n * 10 + 6) {}
+
+  Item& operator=(const Item& other)
+  {
+    this.n = other.n * 10 + 3;
+    return this;
+  }
+
+  Item& operator=(Item& other)
+  {
+    this.n = other.n * 10 + 7;
+    return this;
+  }
+
+  Item& operator=(Item&& other)
+  {
+    this.n = other.n * 10 + 4;
+    return this;
+  }
+
+  Item& operator=(const Item&& other)
+  {
+    this.n = other.n * 10 + 8;
+    return this;
+  }
+
+  i32 n;
+};
+
+class Special : public Item
+{
+public:
+  Special(i32 n) : Item(n) {}
+
+  i32 more = 9;
+};
+
+struct Holds
+{
+  Item item = Item(1);
+};
+
+union enum class U : u8
+{
+  { {Number, i32}, {Thing, Item}, {Around, Holds} }
+
+  Item own = Item(7);
+};
+
+enum class Given : u8 { Object, Constant, Ending, ConstantEnding, Derived, DerivedEnding };
+
+template<bool NAMED>
+i32 set(Given given, bool held)
+{
+  Item object(4);
+  const Item constant(4);
+  Special derived(4);
+  U u = held ? U::Thing(2) : U::Number(2);
+  if constexpr (NAMED)
+    switch (given)
+    {
+      case Given::Object: u[U::Tag::Thing] = object;
+      case Given::Constant: u[U::Tag::Thing] = constant;
+      case Given::Ending: u[U::Tag::Thing] = std::move(object);
+      case Given::ConstantEnding: u[U::Tag::Thing] = static_cast<const Item&&>(constant);
+      case Given::Derived: u[U::Tag::Thing] = derived;
+      case Given::DerivedEnding: u[U::Tag::Thing] = std::move(derived);
+    }
+  else
+    switch (given)
+    {
+      case Given::Object: u = object;
+      case Given::Constant: u = constant;
+      case Given::Ending: u = std::move(object);
+      case Given::ConstantEnding: u = static_cast<const Item&&>(constant);
+      case Given::Derived, Given::DerivedEnding: return 0;
+    }
+  return u[U::Tag::Thing].n;
+}
+
+i32 assigned(Given given, bool held)
+{
+  U object = U::Around(Holds{Item(3)});
+  const U constant = U::Around(Holds{Item(3)});
+  U u = held ? U::Around(Holds{Item(5)}) : U::Number(5);
+  switch (given)
+  {
+    case Given::Object: u = object;
+    case Given::Constant: u = constant;
+    case Given::Ending: u = std::move(object);
+    case Given::ConstantEnding: u = static_cast<const U&&>(constant);
+    case Given::Derived, Given::DerivedEnding: return 0;
+  }
+  return u[U::Tag::Around].item.n * 100 + u.own.n;
+}
+
+template<Given GIVEN>
+void show()
+{
+  constexpr i32 NAMED = set<true>(GIVEN, true), NAMED_ANOTHER = set<true>(GIVEN, false);
+  constexpr i32 VALUE = set<false>(GIVEN, true), VALUE_ANOTHER = set<false>(GIVEN, false);
+  constexpr i32 UNION = assigned(GIVEN, true), UNION_ANOTHER = assigned(GIVEN, false);
+  std::println(GIVEN, ": ", NAMED, " ", NAMED_ANOTHER, " ", VALUE, " ", VALUE_ANOTHER, " ", UNION, " ", UNION_ANOTHER);
+  std::print("  ", set<true>(GIVEN, true), " ", set<true>(GIVEN, false), " ", set<false>(GIVEN, true), " ",
+             set<false>(GIVEN, false));
+  std::println(" ", assigned(GIVEN, true), " ", assigned(GIVEN, false));
+}
+
+int main()
+{
+  for constexpr (auto given : enumerators(Given))
+    show<given.value>();
+  return 0;
+}

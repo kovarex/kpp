@@ -1,0 +1,118 @@
+// spec: design.md 8.5, "Assignment": an alternative that is a typed union itself: `outer[Inner] = x` with x of the type of one of Inner's alternatives is `inner = x`, which keeps the data members that Inner declares; a whole Inner is assigned or built with them
+// factorio: none; until 2026-12-25 `outer[Inner] = x` put the inner union's own data members back to their first values, without a word (`own` 1 for 4), and a constant refused each of these
+struct Log
+{
+  i64 events = 0;
+
+  void add(i32 event) { this.events = this.events * 10 + event; }
+};
+
+// Says when it is copied (1), moved (2), assigned (3, 4) and destroyed (5).
+class Item
+{
+public:
+  Item(i32 n, Log& log) : n(n), log(&log) {}
+  Item(const Item& other) : n(other.n), log(other.log) { this.log->add(1); }
+  Item(Item&& other) noexcept : n(std::exchange(other.n, 0)), log(other.log) { this.log->add(2); }
+  ~Item() { this.log->add(5); }
+
+  Item& operator=(const Item& other)
+  {
+    this.n = other.n;
+    this.log->add(3);
+    return this;
+  }
+
+  Item& operator=(Item&& other)
+  {
+    this.n = std::exchange(other.n, 0);
+    this.log->add(4);
+    return this;
+  }
+
+  i32 n;
+
+private:
+  Log* log;
+};
+
+union enum class Inner : u8
+{
+  { {Number, i32}, {Item, Item}, {Nothing, void} }
+
+  i32 own = 1;
+};
+
+union enum class Outer : u8
+{
+  { {Number, i32}, {Inner, Inner}, {Other, Inner}, {Nothing, void} }
+
+  i32 own = 2;
+};
+
+enum class Way : u8
+{
+  Copied, Moved, NamedCopied, NamedMoved, OfAnItem, OfAnItemByName, OfANumberByName, AnotherOne, AnotherOneOfItself,
+  Held, Made, MadeAnew, Itself, Swapped
+};
+
+i32 of(const Inner& u)
+{
+  const i32 value = u == Inner::Tag::Item ? u[Inner::Tag::Item].n : u == Inner::Tag::Number ? u[Inner::Tag::Number] : 0;
+  return value * 10 + u.own;
+}
+
+i32 of(const Outer& u)
+{
+  const i32 value = u == Outer::Tag::Inner ? of(u[Outer::Tag::Inner]) : u == Outer::Tag::Other ? of(u[Outer::Tag::Other]) : 0;
+  return value * 10 + u.own;
+}
+
+i64 ran(Way way)
+{
+  Log log;
+  i64 number = 0;
+  {
+    Item x(7, log);
+    Inner inner = Inner::Item(3, log);
+    inner.own = 4;
+    Outer a = Outer::Number(1);
+    Outer b = Outer::Inner(inner);
+    a.own = 5;
+    b.own = 6;
+    log.events = 0;
+    switch (way)
+    {
+      case Way::Copied: a = b;
+      case Way::Moved: a = std::move(b);
+      case Way::NamedCopied: a[Outer::Tag::Inner] = inner;
+      case Way::NamedMoved: a[Outer::Tag::Inner] = std::move(inner);
+      case Way::OfAnItem: b[Outer::Tag::Inner] = x;
+      case Way::OfAnItemByName: b[Outer::Tag::Inner][Inner::Tag::Item] = x;
+      case Way::OfANumberByName: b[Outer::Tag::Inner][Inner::Tag::Number] = 9;
+      case Way::AnotherOne: b[Outer::Tag::Other] = inner;
+      case Way::AnotherOneOfItself: b[Outer::Tag::Other] = b[Outer::Tag::Inner];
+      case Way::Held: b[Outer::Tag::Inner] = inner;
+      case Way::Made: b[Outer::Tag::Inner] = Inner::Item(8, log);
+      case Way::MadeAnew: a[Outer::Tag::Inner] = Inner::Item(8, log);
+      case Way::Itself: b[Outer::Tag::Inner] = b[Outer::Tag::Inner];
+      case Way::Swapped: std::swap(a, b);
+    }
+    number = (i64(of(a)) * 10000 + of(b)) * 100 + of(inner);
+  }
+  return log.events * 10000000000 + number;
+}
+
+template<Way WAY>
+void show()
+{
+  constexpr i64 IN_A_CONSTANT = ran(WAY);
+  std::println(WAY, ": ", IN_A_CONSTANT, " ", ran(WAY));
+}
+
+int main()
+{
+  for constexpr (auto way : enumerators(Way))
+    show<way.value>();
+  return 0;
+}

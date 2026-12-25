@@ -1,0 +1,65 @@
+// spec: in a constant as in the program, `a = b` of typed unions assigns their own data members before the alternative, and a union's end destroys the alternative, then its own members, the last first (design.md 8.5)
+// factorio: none; until 2026-12-25 no constant had a typed union with a member or an alternative whose destructor runs
+struct Log
+{
+  i64 events = 0;
+
+  void add(i32 event) { this.events = this.events * 10 + event; }
+};
+
+// Says when it is assigned (its number) and destroyed (its number plus 4).
+class Member
+{
+public:
+  Member() = default;
+  Member(i32 number, Log& log) : number(number), log(&log) {}
+  Member(const Member&) = default;
+
+  ~Member()
+  {
+    if (this.log)
+      this.log->add(this.number + 4);
+  }
+
+  Member& operator=(const Member& other)
+  {
+    this.number = other.number;
+    this.log = other.log;
+    if (this.log)
+      this.log->add(this.number);
+    return this;
+  }
+
+  i32 number = 0;
+  Log* log = nullptr;
+};
+
+union enum class Action : u8
+{
+  { {Number, i32}, {Item, Member} }
+
+  Member first;
+  Member second;
+};
+
+i64 ran()
+{
+  Log log;
+  {
+    Action a = Action::Item(3, log);
+    a.first = Member(1, log);
+    a.second = Member(2, log);
+    Action b = Action::Item();
+    log.events = 0;
+    b = a;
+    b[Action::Tag::Number] = 5;
+  }
+  return log.events;
+}
+
+int main()
+{
+  constexpr i64 IN_A_CONSTANT = ran();
+  std::println(IN_A_CONSTANT, " ", ran());
+  return 0;
+}

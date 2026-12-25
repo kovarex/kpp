@@ -1,0 +1,114 @@
+// spec: whether a typed union is assigned, without running code, without a throw, is what `a = b` does with its alternatives and its own data members: an own member that is const or a reference, and an alternative that cannot be copied, leave it none (design.md 8.5)
+// factorio: none; until 2026-12-25 the traits passed over a union's own const and reference members and over what builds another alternative: `isTriviallyCopyAssignable` where a copy constructor or a destructor runs, `isNothrowCopyAssignable` where the copy constructor throws, `requires { a = b; }` where the assignment did not compile
+class CopyRuns
+{
+public:
+  CopyRuns() = default;
+  CopyRuns(const CopyRuns& other) noexcept : n(other.n + 1) {}
+
+  i32 n = 0;
+};
+
+class CopyThrows
+{
+public:
+  CopyThrows() = default;
+  CopyThrows(const CopyThrows& other) : n(other.n + 1) {}
+
+  i32 n = 0;
+};
+
+class EndRuns
+{
+public:
+  ~EndRuns() { ++EndRuns::ended; }
+
+  static inline i32 ended = 0;
+  i32 n = 0;
+};
+
+class MoveThrows
+{
+public:
+  MoveThrows() = default;
+  MoveThrows(const MoveThrows&) = default;
+  MoveThrows(MoveThrows&& other) : n(other.n) {}
+
+  MoveThrows& operator=(const MoveThrows&) = default;
+  MoveThrows& operator=(MoveThrows&&) = default;
+
+  i32 n = 0;
+};
+
+class OnlyMoves
+{
+public:
+  OnlyMoves() = default;
+  OnlyMoves(const OnlyMoves&) = delete;
+  OnlyMoves(OnlyMoves&&) = default;
+
+  OnlyMoves& operator=(const OnlyMoves&) = delete;
+  OnlyMoves& operator=(OnlyMoves&&) = default;
+
+  i32 n = 0;
+};
+
+// (assigned to nothing of its own class: destroyed and built anew)
+struct HoldsConst
+{
+  const i32 n = 0;
+};
+
+template<typename T>
+union enum class Held : u8
+{
+  { {Number, i32}, {Item, T} }
+};
+
+template<typename T>
+union enum class Owns : u8
+{
+  { {Number, i32}, {Text, i64} }
+
+  T own = T();
+};
+
+union enum class OwnsReference : u8
+{
+  { {Number, i32}, {Text, i64} }
+
+  OwnsReference(i32& n) : own(n) {}
+
+  i32& own;
+};
+
+template<typename T>
+void show(std::StringView name)
+{
+  std::println(name, ": copied ", std::isCopyAssignable<T>, " ", requires (T a, const T b) { a = b; }, ", trivially ",
+               std::isTriviallyCopyAssignable<T>, ", nothrow ",
+               std::isNothrowCopyAssignable<T>, "; moved ", std::isMoveAssignable<T>, " ",
+               requires (T a, T b) { a = std::move(b); }, ", trivially ",
+               std::isTriviallyMoveAssignable<T>, ", nothrow ", std::isNothrowMoveAssignable<T>);
+}
+
+int main()
+{
+  show<Held<i64>>("a number");
+  show<Held<std::String>>("a String");
+  show<Held<std::UniquePtr<i32>>>("a UniquePtr");
+  show<Held<CopyRuns>>("a copy constructor");
+  show<Held<CopyThrows>>("one that can throw");
+  show<Held<EndRuns>>("a destructor");
+  show<Held<MoveThrows>>("a move constructor that can throw");
+  show<Held<OnlyMoves>>("moved only");
+  show<Held<HoldsConst>>("a struct of a const");
+  show<Held<const i32>>("a const number");
+  show<Owns<i32>>("its own number");
+  show<Owns<std::String>>("its own String");
+  show<Owns<OnlyMoves>>("its own that only moves");
+  show<Owns<const i32>>("its own const");
+  show<Owns<HoldsConst>>("its own struct of a const");
+  show<OwnsReference>("its own reference");
+  return 0;
+}

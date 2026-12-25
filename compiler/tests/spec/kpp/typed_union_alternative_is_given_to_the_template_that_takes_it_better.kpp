@@ -1,0 +1,128 @@
+// spec: design.md 8.5 "Typed unions": an alternative that is held takes x, or the other's one, by the operator= that overload resolution chooses, one made of a template too, as std::variant's does; another one is built by the constructor chosen alike; the program and a constant do the same
+// factorio: none; until 2026-12-25 the program and a constant differed (43 and 7045 for a variable that is not const), and `a = std::move(b)` of two unions copied an alternative that the template takes over
+class Greedy
+{
+public:
+  Greedy(i32 n = 1) : n(n) {}
+  Greedy(const Greedy& other) : n(other.n * 10 + 1) {}
+  Greedy(Greedy&& other) : n(other.n * 10 + 2) {}
+
+  Greedy& operator=(const Greedy& other)
+  {
+    this.n = other.n * 10 + 3;
+    return this;
+  }
+
+  Greedy& operator=(Greedy&& other)
+  {
+    this.n = other.n * 10 + 4;
+    return this;
+  }
+
+  // (takes a variable that is not const, and one that is and ends, before the two above)
+  template<typename U>
+  Greedy& operator=(U&& other)
+  {
+    this.n = 7000 + other.n * 10 + 5;
+    return this;
+  }
+
+  i32 n;
+};
+
+template<typename T>
+class Pointer
+{
+public:
+  Pointer(i32 n = 1) : n(n) {}
+  Pointer(const Pointer& other) noexcept : n(other.n * 10 + 1) {}
+
+  template<typename U>
+  implicit Pointer(Pointer<U>&& other) : n(other.n * 10 + 5) {}
+
+  Pointer& operator=(const Pointer& other) noexcept
+  {
+    this.n = other.n * 10 + 3;
+    return this;
+  }
+
+  template<typename U>
+  Pointer& operator=(Pointer<U>&& other)
+  {
+    this.n = other.n * 10 + 6;
+    return this;
+  }
+
+  i32 n;
+};
+
+template<typename T>
+union enum class Holds : u8
+{
+  { {Thing, T}, {Number, i32} }
+};
+
+enum class Way : u8 { OfVariable, OfConst, Moved, MovedConst };
+enum class Target : u8 { Unnamed, Named, Whole };
+
+template<typename T>
+i32 set(Target target, Way way, bool held)
+{
+  using Tag = Holds<T>::Tag;
+  Holds<T> u = held ? Holds<T>::Thing(T(1)) : Holds<T>::Number(3);
+  T x(4);
+  const T& constant = x;
+  Holds<T> other;
+  other[Tag::Thing].n = 4;
+  const Holds<T>& constantOther = other;
+  if (target == Target::Unnamed)
+    switch (way)
+    {
+      case Way::OfVariable: u = x;
+      case Way::OfConst: u = constant;
+      case Way::Moved: u = std::move(x);
+      case Way::MovedConst: u = static_cast<const T&&>(x);
+    }
+  else if (target == Target::Named)
+    switch (way)
+    {
+      case Way::OfVariable: u[Tag::Thing] = x;
+      case Way::OfConst: u[Tag::Thing] = constant;
+      case Way::Moved: u[Tag::Thing] = std::move(x);
+      case Way::MovedConst: u[Tag::Thing] = static_cast<const T&&>(x);
+    }
+  else
+    switch (way)
+    {
+      case Way::OfVariable: u = other;
+      case Way::OfConst: u = constantOther;
+      case Way::Moved: u = std::move(other);
+      case Way::MovedConst: u = static_cast<const Holds<T>&&>(other);
+    }
+  return u[Tag::Thing].n;
+}
+
+template<typename T, bool Held>
+void show()
+{
+  for constexpr (auto target : enumerators(Target))
+  {
+    constexpr i32 constants[] = {set<T>(target.value, Way::OfVariable, Held), set<T>(target.value, Way::OfConst, Held),
+                                 set<T>(target.value, Way::Moved, Held), set<T>(target.value, Way::MovedConst, Held)};
+    std::print(target.name, Held ? " held:" : " another:");
+    for (Way way : Way::values)
+      std::print(" ", set<T>(target.value, way, Held), "=", constants[way]);
+    std::println("");
+  }
+}
+
+i32 main()
+{
+  show<Greedy, true>();
+  show<Greedy, false>();
+  show<Pointer<i32>, true>();
+  show<Pointer<i32>, false>();
+  std::println(noexcept(Holds<Greedy>() = Holds<Greedy>()), " ", std::isNothrowMoveAssignable<Holds<Pointer<i32>>>, " ",
+               std::isNothrowCopyAssignable<Holds<Pointer<i32>>>);
+  return 0;
+}

@@ -5298,10 +5298,7 @@ auto GlobalScope::Impl::Walker::noteConvertedTo(const Expr* e, GlobalScope::Conv
 
 auto GlobalScope::Impl::Walker::setsAlternative(Expr* target) -> bool
 {
-  while (target && target->kind == NodeKind::ParenExpr)
-    target = static_cast<ParenExpr*>(target)->inner;
-  return target && target->kind == NodeKind::IndexExpr && static_cast<IndexExpr*>(target)->base &&
-         typedUnionOf(types.stripRef(static_cast<IndexExpr*>(target)->base->ty));
+  return impl.alternativeNamed(target);
 }
 
 auto GlobalScope::Impl::Walker::noteOperands(const Expr* e) -> void
@@ -16674,11 +16671,7 @@ auto GlobalScope::Impl::Walker::checkCalledAssignment(const Ty* target, const Ty
     return;
   checkConstModification(c->token, object, "assignment to");
   checkImplicitAssignmentVolatile(object, given, c->token);
-  const Ty* from = types.unqualified(types.stripRef(given));
-  bool copy = given->kind == TyKind::LRef && (from == target || (from->kind == TyKind::Class && impl.isBaseClass(target, from)));
-  if (std::string why = deletedAssignment(target, !copy, 0, {}); !why.empty())
-    reportCheck(c->token, types.toString(target, &impl.symbols) + " is assigned by its implicit assignment, which C++ defines as deleted: " + why +
-                              " ([class.copy.assign] 2, 7)");
+  checkAssignmentOf(target, impl.assignedObjectAs(target, given), nullptr, c->token);
 }
 
 auto GlobalScope::Impl::Walker::operatorFunction(P op, const Ty* lhs, const Ty* rhs, uint32_t token, size_t arity, Subst& subst, bool& isMember, const Ty* object,
@@ -17422,17 +17415,36 @@ auto GlobalScope::Impl::Walker::conditionTakes(const Ty* t) -> bool
          impl.convertsByOperator(t, types.boolType(), 0, 0, true);
 }
 
-auto GlobalScope::Impl::Walker::checkAssignmentOf(const Ty* cls, bool move, FunctionDecl* f, uint32_t token) -> bool
+auto GlobalScope::Impl::Walker::checkAssignmentOf(const Ty* cls, GlobalScope::Given given, FunctionDecl* f, uint32_t token) -> bool
 {
   std::string unmade;
   std::string* const parts = notesAccess() ? &unmade : nullptr;
+  // (a const object that ends is copied, [over.match.funcs])
+  const bool move = given == GlobalScope::Given::Ending;
   std::string why = f ? deletedDefaultedAssignment(cls, f, parts) : deletedAssignment(cls, move, 0, {}, false, nullptr, false, parts);
   if (why.empty() && unmade.empty())
-    return true;
+  {
+    if (f || !impl.assignsNoConst(cls, given))
+      return true;
+    reportAssignsNoConst(cls, given, token);
+    return false;
+  }
+  const bool typedUnion = typedUnionOf(types.stripRef(cls)) != nullptr;
   if (!probing)
     reportCheck(token, types.toString(types.unqualified(types.stripRef(cls)), &impl.symbols) + " is assigned by its " + (f ? "defaulted operator=" : "implicit assignment") +
-                         ", which " + (why.empty() ? unmade : "C++ defines as deleted: " + why + (f ? " ([class.copy.assign] 7)" : " ([class.copy.assign] 2, 7)")));
+                         ", which " + (why.empty() ? unmade : typedUnion ? "is deleted: " + why + " (design.md 8.5)" :
+                                       "C++ defines as deleted: " + why + (f ? " ([class.copy.assign] 7)" : " ([class.copy.assign] 2, 7)")));
   return false;
+}
+
+auto GlobalScope::Impl::Walker::reportAssignsNoConst(const Ty* cls, GlobalScope::Given given, uint32_t token) -> void
+{
+  if (probing)
+    return;
+  const std::string name = types.toString(types.unqualified(types.stripRef(cls)), &impl.symbols);
+  const std::string part = impl.assignsNonConstAlone(cls) ? std::string() : impl.partAssignedNoConst(cls, given);
+  reportCheck(token, name + " is assigned by its " + (impl.assignsNonConstAlone(cls) ? "" : "implicit ") + "operator=(" + name +
+                       "&), which takes no const object and no temporary" + (part.empty() ? "" : ", as " + part + " takes none") + " ([class.copy.assign] 2)");
 }
 
 auto GlobalScope::Impl::Walker::deletedAssignment(const Ty* cls, bool move, int level, const std::string& prefix, bool defaulted, const Ty* from,
@@ -17442,7 +17454,7 @@ auto GlobalScope::Impl::Walker::deletedAssignment(const Ty* cls, bool move, int 
   ClassDecl* def = cls && cls->kind == TyKind::Class && cls->isKnown() && !types.isDependent(cls) && !Impl::mentionsUnknown(cls) && !Impl::lambdaOf(cls)
                      ? impl.classDefinition(cls)
                      : nullptr;
-  if (!def || level > 8 || def->isTypedUnion || def->keyword == Kw::union_ || (def->attributes & ATTR_Draft))
+  if (!def || level > 8 || (def->keyword == Kw::union_ && !def->isTypedUnion) || (def->attributes & ATTR_Draft))
     return {};
   Subst s = impl.substFor(cls);
   const Subst* sp = s.pairs.empty() ? nullptr : &s;
@@ -17470,10 +17482,19 @@ auto GlobalScope::Impl::Walker::deletedAssignment(const Ty* cls, bool move, int 
     return std::string("it declares") + noneHolds;
   else if (level == 0 && moveDeclared)
     return "it declares" + movesOnly;
+  else if (level == 0 && (special.copyCtorDeclared || special.destructor))
+    move = false; // (no implicit move assignment, [class.copy.assign] 4)
   if (level > 0)
   {
     std::string member = "its " + prefix;
     const bool ends = move;
+    // (one that is no copy or move assignment and takes the object better, which an operator=(T&) of the class around gives it as it is)
+    const GlobalScope::Given given = move ? GlobalScope::Given::Ending : impl.assignedPartsAs(from, GlobalScope::Given::Lvalue);
+    if (const FunctionDecl* const other = impl.otherAssignment(cls, given, nullptr, false))
+      return other->flags & DF_Delete                                 ? member + " has a deleted operator= that takes it"
+             : !impl.partReaches(other, def, cls, from, isBase)       ? member + " has a " + (other->access == Access::Private ? "private" : "protected") +
+                                                                          " operator= that takes it"
+                                                                      : std::string();
     // A move takes its move assignment, where it has one (declared, or implicit: none of its
     // copy constructor, copy assignment, move constructor or destructor declared); else its copy.
     if (move && !moveAssign && (special.copyCtorDeclared || special.copyAssignDeclared || moveDeclared || special.destructor))
@@ -17542,7 +17563,11 @@ auto GlobalScope::Impl::Walker::deletedAssignment(const Ty* cls, bool move, int 
         if (std::string why = deletedAssignment(t, move, level + 1, name, false, cls, false, unmade); !why.empty())
           return why;
     }
-    return std::string();
+    // A typed union's alternative takes the other's by its operator=, or is built of it anew: what cannot be is the building (design.md 8.5).
+    std::string why;
+    if (!def->isTypedUnion || impl.partsCopy(cls, move ? GlobalScope::Given::Ending : GlobalScope::Given::ConstLvalue, &why, nullptr, 0, true).value_or(true))
+      return std::string();
+    return prefix.empty() ? why : "its " + prefix + "'s" + why.substr(3);
   };
   std::string why = subobjects();
   // A move that gets here is by the implicit or a defaulted move assignment (a user-provided or deleted one of its own
@@ -17560,8 +17585,13 @@ auto GlobalScope::Impl::Walker::deletedDefaultedAssignment(const Ty* cls, Functi
   ClassDecl* def = own && own->kind == TyKind::Class && own->isKnown() && !types.isDependent(own) && !Impl::mentionsUnknown(own) ? impl.classDefinition(own) : nullptr;
   if (!def || f->params.empty())
     return {};
-  bool move = impl.selfParameter(f->params[0], def, own) == 3;
+  const int taken = impl.selfParameter(f->params[0], def, own);
+  const bool move = taken == 3;
   std::string why = deletedAssignment(own, move, 0, {}, true, nullptr, false, unmade);
+  // (`X& operator=(X&) = default` alone assigns a part whose class has an `operator=(Part&)` alone)
+  const std::string part = taken == 2 ? std::string() : impl.partAssignedNoConst(own, move ? GlobalScope::Given::Ending : GlobalScope::Given::ConstLvalue);
+  if (why.empty() && !part.empty())
+    why = part + " takes no const object and no temporary";
   if (why.empty() || !move)
     return why;
   // A defaulted move assignment C++ defines as deleted is no candidate ([over.match.funcs] 8): the copy assignment takes
@@ -17571,7 +17601,7 @@ auto GlobalScope::Impl::Walker::deletedDefaultedAssignment(const Ty* cls, Functi
     return why;
   if (!(copy->flags & DF_Default))
     return {};
-  return deletedAssignment(own, false, 0, {}, true).empty() ? std::string() : why;
+  return part.empty() && deletedAssignment(own, false, 0, {}, true).empty() ? std::string() : why;
 }
 
 auto GlobalScope::Impl::Walker::probedAssignment(const Ty* l, const Ty* lhsOperand, const Ty* rhs) -> bool
@@ -17590,8 +17620,11 @@ auto GlobalScope::Impl::Walker::probedAssignment(const Ty* l, const Ty* lhsOpera
   if (l->isConst || l->isVolatile)
     return false;
   ClassDecl* def = impl.classDefinition(own);
-  if (!def || def->isTypedUnion || (def->attributes & ATTR_Draft) || Impl::lambdaOf(own))
+  if (!def || (def->attributes & ATTR_Draft) || Impl::lambdaOf(own))
     return true;
+  // A value of an alternative's type sets a typed union, which is built of it where another is held.
+  if (const Ty* alternative = def->isTypedUnion ? impl.alternativeOf(own, def, rhs) : nullptr)
+    return probedAlternative(alternative, rhs, 0);
   // A copy or move assignment of its own, none of which took the value (the walk calls the one that does), leaves no
   // implicit one that may: a declared copy assignment suppresses both, a declared move assignment the move, and it
   // deletes the copy ([class.copy.assign] 2, 4).
@@ -17602,9 +17635,27 @@ auto GlobalScope::Impl::Walker::probedAssignment(const Ty* l, const Ty* lhsOpera
   if (!rhs->isBraceList() && impl.conversionRank(rhs, types.lref(types.qualified(own, true, false)), 0) >= NotViable)
     return false;
   // A copy from an lvalue of the class (or of one derived from it), else a move, by one C++ does not define as deleted.
-  const Ty* object = types.unqualified(types.stripRef(rhs));
-  bool copy = rhs->kind == TyKind::LRef && object && (object == own || (object->kind == TyKind::Class && impl.isBaseClass(own, object)));
-  return deletedAssignment(own, !copy, 0, {}).empty();
+  const GlobalScope::Given given = impl.assignedObjectAs(own, rhs);
+  return deletedAssignment(own, given == GlobalScope::Given::Ending, 0, {}).empty() && !impl.assignsNoConst(own, given);
+}
+
+auto GlobalScope::Impl::Walker::probedAlternative(const Ty* alternative, const Ty* given, uint32_t token) -> bool
+{
+  const Ty* own = types.unqualified(alternative);
+  if (alternative->isConst || own->kind != TyKind::Class)
+    return !alternative->isConst;
+  auto takes = [&](const Ty* value) { return impl.traitValue("constructs", {own, value}).value_or(true); };
+  const bool list = given->isBraceList();
+  if (list || types.unqualified(types.stripRef(given)) == own)
+    return takes(types.rref(own)) && (list ? impl.conversionRank(given, own, 0) < NotViable : takes(given->isReference() ? given : types.rref(given)));
+  // An operator= of its class for a value of another type: where another alternative is held, the constructor that takes it, marked
+  // implicit or not.
+  Subst subst;
+  bool isMember = false;
+  FunctionDecl* f = operatorFunction(P::Assign, types.lref(own), given, token, 2, subst, isMember);
+  if (f && isMember && !f->params.empty() && !impl.selfParameter(f->params[0], impl.classDefinition(own), own))
+    return !(f->flags & DF_Delete) && takes(given);
+  return impl.conversionRank(given, own, 0) < NotViable;
 }
 
 auto GlobalScope::Impl::Walker::probedScalarConversion(const Expr* value, const Ty* given, const Ty* target) -> bool
@@ -18379,6 +18430,24 @@ auto GlobalScope::Impl::Walker::typeOfBinaryOperator(BinaryExpr* b, OperatorCall
     return types.boolType(); // `p == Property::Integer`: the typed union's tag (design.md 8.5)
   if (ls->kind == TyKind::Class || rs->kind == TyKind::Class)
   {
+    if (probing && op == P::Assign && ls->kind == TyKind::Class && ls->isKnown() && !types.isDependent(ls) && !Impl::mentionsUnknown(ls) && setsAlternative(b->lhs))
+    {
+      // (the class's own operator=, which `u[X] = x` calls where X is held, does not tell)
+      const Ty* given = b->rhs->kind == NodeKind::BraceInitExpr ? braceListType(b->rhs, impl.braceListDecl(), types) : rs->isKnown() ? argumentType(b->rhs, r, types) : nullptr;
+      if (given && !types.isDependent(given) && !Impl::mentionsUnknown(given))
+      {
+        if (!probedAlternative(ls, given, b->token))
+          return unknown(Why::Operator);
+        const Ty* t = given->isBraceList() ? nullptr : overloadedOperator(op, l, given, b->token, 2, false, argumentType(b->lhs, l, types), b->rhs);
+        if (t && t->isKnown() && operatorCall == OperatorCall::Function && operatorChosen)
+        {
+          call = operatorCall;
+          callee = operatorChosen;
+          member = operatorIsMember;
+        }
+        return types.lref(ls);
+      }
+    }
     // `a = {5, 6}`, `a = {}`, `a += {5}`: `a = b = {}`, `auto& r = (a = {})` too.
     if (isAssignmentOp(op) && ls->kind == TyKind::Class && !rs->isKnown())
       if (const Ty* t = listAssignment(b, l, call, callee, member))
@@ -18393,22 +18462,21 @@ auto GlobalScope::Impl::Walker::typeOfBinaryOperator(BinaryExpr* b, OperatorCall
     {
       // `a = b` by the class's implicit assignment (no operator= of its own took b): one C++ deletes
       // is an error. A copy from an lvalue of the class (or of one derived from it), a move from
-      // anything else. Not a typed union's alternative (`target[a] = a.type(input)`), which the
-      // assignment builds in place (design.md 8.5).
+      // anything else. Not a typed union's alternative (`target[a] = a.type(input)`, `target = input` of a value of its
+      // type), which the assignment sets, keeping the union's own members (design.md 8.5).
       if (op == P::Assign && operatorCall == OperatorCall::Builtin && ls->kind == TyKind::Class && !probing)
       {
         const Ty* given = argumentType(b->rhs, r, types);
-        const Ty* object = given ? types.unqualified(types.stripRef(given)) : nullptr;
-        bool copy = given && given->kind == TyKind::LRef && object &&
-                    (object == types.unqualified(ls) || (object->kind == TyKind::Class && impl.isBaseClass(types.unqualified(ls), object)));
-        if (!setsAlternative(b->lhs) && given && given->isKnown())
-          checkAssignmentOf(ls, !copy, nullptr, b->token);
+        ClassDecl* const u = typedUnionOf(ls);
+        if (given && given->isKnown() && !setsAlternative(b->lhs) && !(u && impl.alternativeOf(types.unqualified(ls), u, given)))
+          checkAssignmentOf(ls, impl.assignedObjectAs(ls, given), nullptr, b->token);
       }
       // `a = b` by a defaulted operator= of the class's own (`S& operator=(const S&) = default;`): one C++ defines as
       // deleted, as it would the implicit one, is an error, and a requirement's probe of it is not met (the probe was
       // met, and the assignment compiled, a const member assigned).
       if (op == P::Assign && ls->kind == TyKind::Class && operatorChosen && (operatorChosen->flags & DF_Default) &&
-          operatorChosen->parent == impl.classDefinition(types.unqualified(ls)) && !checkAssignmentOf(ls, false, operatorChosen, b->token) && probing)
+          operatorChosen->parent == impl.classDefinition(types.unqualified(ls)) &&
+          !checkAssignmentOf(ls, GlobalScope::Given::ConstLvalue, operatorChosen, b->token) && probing)
         return unknown(Why::Overload);
       // `a == b`, `a != b`, `a < b` by a defaulted operator== or <=> (the class's own or a base's, or the == that a defaulted <=>
       // implies): one C++ defines as deleted is an error, and a requirement's probe of it is not met (codegen compared a
@@ -18696,7 +18764,7 @@ auto GlobalScope::Impl::Walker::listAssignment(BinaryExpr* b, const Ty* left, Op
   if (f)
   {
     if (op == P::Assign && (f->flags & DF_Default) && f->parent == def)
-      checkAssignmentOf(cls, false, f, b->token);
+      checkAssignmentOf(cls, GlobalScope::Given::ConstLvalue, f, b->token);
     call = OperatorCall::Function;
     callee = f;
     member = isMember;
@@ -18708,7 +18776,8 @@ auto GlobalScope::Impl::Walker::listAssignment(BinaryExpr* b, const Ty* left, Op
     const Ty* source = bound ? argumentType(b->rhs, b->rhs->ty, types) : nullptr;
     checkConstModification(b->token, object, "assignment to", b->lhs);
     checkImplicitAssignmentVolatile(object, source, b->token);
-    checkAssignmentOf(cls, !source || source->kind != TyKind::LRef, nullptr, b->token);
+    if (!setsAlternative(b->lhs)) // (`u[X] = {}` of a typed union: X is built anew where its class is not assigned, design.md 8.5)
+      checkAssignmentOf(cls, source ? GlobalScope::givenAs(source) : GlobalScope::Given::Ending, nullptr, b->token);
     call = OperatorCall::Builtin;
   }
   if (!bound && parameter)
@@ -20799,6 +20868,61 @@ auto GlobalScope::Impl::Walker::canThrow(Expr* e, std::string& unsupported) -> b
       any = convertingThrows(second, signature->args[next], false, unsupported) || any;
     return any || functionThrows(f, sp, unsupported);
   };
+  // `u[X] = x` and `u = x` of a typed union (design.md 8.5), as code generation sets an alternative: the one held takes x by its
+  // class's operator=, where it has one, any other goes, and the alternative is built of x in its place. None for an assignment
+  // that sets no alternative.
+  auto settingThrows = [&](BinaryExpr* b) -> std::optional<bool>
+  {
+    if (b->isKeyword || P(b->op) != P::Assign || !b->lhs->ty || !b->rhs->ty)
+      return std::nullopt;
+    Expr* target = b->lhs;
+    while (target->kind == NodeKind::ParenExpr)
+      target = static_cast<ParenExpr*>(target)->inner;
+    const bool named = setsAlternative(target);
+    const Ty* u = types.unqualified(types.stripRef(named ? static_cast<IndexExpr*>(target)->base->ty : target->ty));
+    ClassDecl* def = typedUnionOf(u);
+    const Ty* alternative = named ? types.stripRef(target->ty) : def ? impl.alternativeOf(u, def, b->rhs->ty) : nullptr;
+    if (!def || !alternative)
+      return std::nullopt;
+    std::vector<DataMember> members;
+    if (!impl.dataMembers(u, def, members))
+    {
+      unsupported = "an assignment of a typed union not known here";
+      return false;
+    }
+    bool any = canThrow(target, unsupported);
+    any = canThrow(b->rhs, unsupported) || any;
+    for (size_t i = members.size() - def->alternatives.size(); i < members.size(); ++i)
+      any = (!members[i].type->isReference() && destroyingThrows(members[i].type, unsupported)) || any;
+    if (alternative->kind == TyKind::Void)
+      return any;
+    const Subst args = impl.substFor(u);
+    const std::optional<bool> boxed = impl.constBoxedAlternative(def, alternative, args.empty() ? nullptr : &args, 0);
+    const Ty* given = argumentType(b->rhs, b->rhs->ty, types);
+    const Ty *built = types.unqualified(alternative), *value = types.unqualified(types.stripRef(given));
+    for (; built->kind == TyKind::Array && value->kind == TyKind::Array; built = types.unqualified(built->inner))
+      value = types.unqualified(value->inner);
+    const bool own = built == value;
+    const GlobalScope::Given as = own ? GlobalScope::givenAs(given) : impl.assignedObjectAs(built, given);
+    // (an operator= of its own for a value of another type: the constructor that takes it, marked implicit or not)
+    const bool ownOperator = !own && b->call == OperatorCall::Function && b->callee && b->calleeMember && !b->callee->params.empty() &&
+                             !impl.selfParameter(b->callee->params[0], impl.classDefinition(built), built);
+    const std::optional<bool> builds =
+      own ? impl.constructibleFrom(built, as, TraitForm::Nothrow) : std::optional<bool>(!givenThrows(given, built, ownOperator, unsupported, 0));
+    const std::optional<bool> assigned = own ? impl.alternativeAssigned(alternative, as, u) : impl.alternativeTakes(alternative, given, b, u);
+    if (!boxed || !builds || !assigned)
+    {
+      unsupported = "an assignment of an alternative whose class is not known here";
+      return false;
+    }
+    if (*boxed || !*builds) // (one on the heap is given an allocation)
+      return true;
+    if (!*assigned)
+      return any;
+    if (b->call == OperatorCall::Function && b->callee)
+      return operatorThrows(b->callee, b->calleeMember, b->lhs, b->rhs) || any;
+    return !impl.assignableFrom(built, as, TraitForm::Nothrow).value_or(false) || any;
+  };
   switch (e->kind)
   {
     case NodeKind::LiteralExpr: case NodeKind::NameExpr: case NodeKind::ThisExpr: case NodeKind::SizeofExpr:
@@ -20857,6 +20981,8 @@ auto GlobalScope::Impl::Walker::canThrow(Expr* e, std::string& unsupported) -> b
     case NodeKind::BinaryExpr:
     {
       auto* b = static_cast<BinaryExpr*>(e);
+      if (const std::optional<bool> set = settingThrows(b))
+        return *set || temporaryThrows(e);
       if (b->call == OperatorCall::Function && b->callee)
         return operatorThrows(b->callee, b->calleeMember, b->lhs, b->rhs) || temporaryThrows(e);
       // (`o.*p`, `q->*p`: the built-in one on any object)
@@ -20939,6 +21065,12 @@ auto GlobalScope::Impl::Walker::canThrow(Expr* e, std::string& unsupported) -> b
         return any;
       }
       const Ty* t = x->base->ty ? types.unqualified(types.stripRef(x->base->ty)) : nullptr;
+      if (typedUnionOf(t)) // (`u[X]`, which asserts that X is held)
+      {
+        for (Expr* a : x->args)
+          any = canThrow(a, unsupported) || any;
+        return any;
+      }
       MemberResult r = t ? memberOf(t, impl.opSymbols[uint32_t(P::LBracket)], nullptr, x->token, false) : MemberResult{};
       bool ambiguous = false;
       FunctionDecl* f = r.decl ? pickOverload(r.decl, r.overloads, argTypesOf(x->args), &r.subst, objectOperand(x->base, x->base->ty), ambiguous, nullptr, {}, nullptr) : nullptr;
@@ -22927,6 +23059,9 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
         impl.checkConstexprVariable(v, type, ctx(), activeSubst && !plainElementWalks && !initializerOf ? bodyOf : nullptr, file);
       }
       checkAbstractObject(v, deducedHere ? deducedHere : declared);
+      if (member && !probing && !retypingElements && file && !file->isImported)
+        if (const std::string wrong = impl.referenceInUnion(v, declared); !wrong.empty())
+          impl.reportCheckerError(file, v->token, wrong);
       if (!(v->flags & DF_Typedef) && (v->init || (!member && !(v->flags & DF_Extern))) && (!member || (v->flags & DF_Static)))
         noteDestroyed(v, deducedHere ? deducedHere : declared); // (one of static storage too, [class.dtor] 14)
       // (a local, also a lambda's in a member initializer: with the function it is in, but not a member of a class declared there; an
@@ -23353,6 +23488,25 @@ auto GlobalScope::Impl::defaultedNothrow(FunctionDecl* f, const Subst* subst) ->
   std::string unsupported;
   const bool throws = w.comparisonThrows(op, t, f->token, unsupported);
   return unsupported.empty() ? std::optional<bool>(!throws) : std::nullopt;
+}
+
+auto GlobalScope::Impl::alternativeBuiltInPlace(const Ty* t, const Ty* given, bool direct) -> bool
+{
+  t = types.unqualified(types.stripRef(t));
+  if (!constructibleFrom(t, GlobalScope::Given::Ending, TraitForm::Nothrow).value_or(false))
+    return true;
+  if (types.unqualified(types.stripRef(given)) == t)
+    return constructibleFrom(t, GlobalScope::givenAs(given), TraitForm::Nothrow).value_or(false);
+  ClassDecl* const def = classDefinition(t);
+  if (!def || !def->file || !def->file->tokens)
+    return false;
+  ResolveStats scratch;
+  Walker w(*this, scratch, LocalStack(def), *def->file->tokens, def->file->text);
+  w.file = def->file;
+  w.scope = def->ownScope ? def->ownScope : lexicalScopeOf(def);
+  std::string unsupported;
+  const bool throws = w.givenThrows(given, t, direct, unsupported, 0);
+  return !throws && unsupported.empty();
 }
 
 auto GlobalScope::Impl::checkInstanceDeclarations(const Ty* cls, ClassDecl* c, const std::vector<WrittenPart>& parts) -> void

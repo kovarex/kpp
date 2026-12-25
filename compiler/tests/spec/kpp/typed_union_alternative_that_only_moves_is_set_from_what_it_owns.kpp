@@ -1,0 +1,86 @@
+// spec: the alternative that a typed union holds takes a value by its class's move assignment also where the class cannot be copied (a std::UniquePtr), so the value may be what the alternative owns: a list's next node (design.md 8.5)
+// factorio: none; until 2026-12-25 an alternative of a class that only moves was destroyed and built anew, as one without an operator=: `list[Nodes] = std::move(list[Nodes]->next);` read the node that it had freed
+struct Node
+{
+  i32 value = 0;
+  std::UniquePtr<Node> next;
+};
+
+union enum class List : u8
+{
+  { {Nodes, std::UniquePtr<Node>}, {Nothing, void} }
+};
+
+std::UniquePtr<Node> listOf(i32 first, i32 last)
+{
+  std::UniquePtr<Node> node = std::makeUnique<Node>();
+  node->value = first;
+  if (first < last)
+    node->next = listOf(first + 1, last);
+  return node;
+}
+
+// What is done to it: moved by its constructor (2) or by its operator= (4), destroyed (5).
+class Ticket
+{
+public:
+  Ticket(i32 number, i32& log) : number(number), log(&log) {}
+  Ticket(const Ticket&) = delete;
+  Ticket(Ticket&& other) : number(other.number), log(other.log) { this.add(2); }
+  ~Ticket() { this.add(5); }
+
+  Ticket& operator=(const Ticket&) = delete;
+
+  Ticket& operator=(Ticket&& other)
+  {
+    this.number = other.number;
+    this.log = other.log;
+    this.add(4);
+    return this;
+  }
+
+  i32 number;
+
+private:
+  void add(i32 step) { *this.log = *this.log * 10 + step; }
+
+  i32* log;
+};
+
+union enum class Held : u8
+{
+  { {Number, i32}, {Item, Ticket} }
+};
+
+i32 moved(bool same)
+{
+  i32 log = 0;
+  Held a = same ? Held::Item(1, log) : Held::Number(1);
+  Held b = Held::Item(2, log);
+  log = 0;
+  a = std::move(b);
+  return log * 10 + a[Held::Tag::Item].number;
+}
+
+i32 set(bool same)
+{
+  i32 log = 0;
+  Held a = same ? Held::Item(1, log) : Held::Number(1);
+  Ticket next(3, log);
+  log = 0;
+  a[Held::Tag::Item] = std::move(next);
+  return log * 10 + a[Held::Tag::Item].number;
+}
+
+int main()
+{
+  List list = List::Nodes(listOf(1, 4));
+  while (list[List::Tag::Nodes])
+  {
+    std::print(list[List::Tag::Nodes]->value, " ");
+    list[List::Tag::Nodes] = std::move(list[List::Tag::Nodes]->next);
+  }
+  std::println();
+  std::println(moved(true), " ", moved(false), " ", set(true), " ", set(false));
+  return 0;
+}

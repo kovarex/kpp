@@ -1,0 +1,166 @@
+// spec: assigning typed unions in a constant runs what the program runs, in the same order: a value of the alternative that is held by its class's operator=, another alternative built by a constructor once the one held is destroyed (design.md 8.5)
+// factorio: none; until 2026-12-25 a constant wrote the value over what the union held (typed_union_assigned_in_a_constant_runs_the_copy_constructor), and an alternative with a destructor could not be assigned in one
+struct Log
+{
+  i64 events = 0;
+
+  void add(i32 event) { this.events = this.events * 10 + event; }
+};
+
+// Each says what is done to it: copied by its constructor (1), moved by it (2), copied by operator= (3), moved by it (4),
+// destroyed (5).
+class All
+{
+public:
+  All(i32 n, Log& log) : n(n), log(&log) {}
+  All(const All& other) : n(other.n), log(other.log) { this.log->add(1); }
+  All(All&& other) : n(other.n), log(other.log) { this.log->add(2); }
+  ~All() { this.log->add(5); }
+
+  All& operator=(const All& other)
+  {
+    this.n = other.n;
+    this.log->add(3);
+    return this;
+  }
+
+  All& operator=(All&& other)
+  {
+    this.n = other.n;
+    this.log->add(4);
+    return this;
+  }
+
+  i32 n;
+  Log* log;
+};
+
+class CopyConstructor
+{
+public:
+  CopyConstructor(i32 n, Log& log) : n(n), log(&log) {}
+  CopyConstructor(const CopyConstructor& other) : n(other.n + 1), log(other.log) { this.log->add(1); }
+
+  i32 n;
+  Log* log;
+};
+
+class Moves
+{
+public:
+  Moves(i32 n, Log& log) : n(n), log(&log) {}
+  Moves(const Moves&) = delete;
+  Moves(Moves&& other) noexcept : n(other.n), log(other.log) { this.log->add(2); }
+  ~Moves() { this.log->add(5); }
+
+  Moves& operator=(const Moves&) = delete;
+
+  Moves& operator=(Moves&& other)
+  {
+    this.n = other.n;
+    this.log->add(4);
+    return this;
+  }
+
+  i32 n;
+  Log* log;
+};
+
+// (without an operator= that can be used: destroyed and built anew)
+class Constant
+{
+public:
+  Constant(i32 n, Log& log) : n(n), log(&log) {}
+  Constant(const Constant& other) : n(other.n), log(other.log) { this.log->add(1); }
+  ~Constant() { this.log->add(5); }
+
+  const i32 n;
+  Log* log;
+};
+
+template<typename T>
+union enum class Held : u8
+{
+  { {Number, i32}, {Item, T}, {Nothing, void} }
+};
+
+enum class Way : u8 { Copy, Move, Creator, SetCopy, SetMove, SetTemporary, FromCopy, FromMove, FromTemporary, Number, Nothing };
+
+// What `a = b` and its like run, then the number that a holds: a holds an Item before, or a Number.
+template<typename T, Way WAY>
+i64 ran(bool item)
+{
+  using U = Held<T>;
+  Log log;
+  i64 result = 0;
+  {
+    U a = item ? U::Item(1, log) : U::Number(8);
+    U b = U::Item(2, log);
+    T x(3, log);
+    log.events = 0;
+    if constexpr (WAY == Way::Copy)
+      a = b;
+    else if constexpr (WAY == Way::Move)
+      a = std::move(b);
+    else if constexpr (WAY == Way::Creator)
+      a = U::Item(4, log);
+    else if constexpr (WAY == Way::SetCopy)
+      a[U::Tag::Item] = x;
+    else if constexpr (WAY == Way::SetMove)
+      a[U::Tag::Item] = std::move(x);
+    else if constexpr (WAY == Way::SetTemporary)
+      a[U::Tag::Item] = T(5, log);
+    else if constexpr (WAY == Way::FromCopy)
+      a = x;
+    else if constexpr (WAY == Way::FromMove)
+      a = std::move(x);
+    else if constexpr (WAY == Way::FromTemporary)
+      a = T(6, log);
+    else if constexpr (WAY == Way::Number)
+      a = 7;
+    else
+      a[U::Tag::Nothing] = void();
+    result = log.events * 10 + (a == U::Tag::Item ? a[U::Tag::Item].n : a == U::Tag::Number ? a[U::Tag::Number] : 0);
+  }
+  return result;
+}
+
+template<typename T, Way WAY>
+void show(bool yes)
+{
+  constexpr i64 SAME = ran<T, WAY>(true);
+  constexpr i64 OTHER = ran<T, WAY>(false);
+  std::print(" ", WAY, " ", SAME, " ", OTHER);
+  if (ran<T, WAY>(yes) != SAME || ran<T, WAY>(!yes) != OTHER)
+    std::print(" in a constant, ", ran<T, WAY>(yes), " ", ran<T, WAY>(!yes), " in the program");
+}
+
+template<typename T>
+void showAll(std::StringView name, bool yes)
+{
+  std::print(name, ":");
+  if constexpr (std::isCopyConstructible<T>)
+  {
+    show<T, Way::Copy>(yes);
+    show<T, Way::SetCopy>(yes);
+    show<T, Way::FromCopy>(yes);
+  }
+  show<T, Way::Move>(yes);
+  show<T, Way::Creator>(yes);
+  show<T, Way::SetMove>(yes);
+  show<T, Way::SetTemporary>(yes);
+  show<T, Way::FromMove>(yes);
+  show<T, Way::FromTemporary>(yes);
+  show<T, Way::Number>(yes);
+  show<T, Way::Nothing>(yes);
+  std::println();
+}
+
+int main(i32 count, char**)
+{
+  showAll<All>("All", count > 0);
+  showAll<CopyConstructor>("CopyConstructor", count > 0);
+  showAll<Moves>("Moves", count > 0);
+  showAll<Constant>("Constant", count > 0);
+  return 0;
+}

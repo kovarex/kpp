@@ -1,0 +1,1070 @@
+// spec: a compile server's builds after edits of a class that another file's functions and constants assign, as a class's member and as a typed union's alternative, are what builds from scratch give: its copy constructor's body, an operator= by value, a template operator= that takes an object that ends better, a deleted operator=, a move that can throw, a conversion function that gives a reference, and which of two constructors is marked `implicit`
+// factorio: none; until 2026-12-25 the first build failed: `constexpr i32 HELD_MOVED = heldMoved();` was no constant ("the compiler cannot evaluate `[U::Tag::Object].n`"), nor was a typed union set to another alternative by `u[U::Tag::Object] = item`
+// steps: any
+//--- step: both assignments
+i32 main()
+{
+  std::println("plain ", assigned(), " ", moved(), " ", converted(), "; held ", held(), " ", heldMoved(), " ", heldConverted(),
+               "; another ", another(), " ", anotherOfNumber());
+  std::println("plain ", ASSIGNED, " ", MOVED, " ", CONVERTED, "; held ", HELD, " ", HELD_MOVED, " ", HELD_CONVERTED,
+               "; another ", ANOTHER, " ", ANOTHER_OF_NUMBER);
+  return 0;
+}
+// expect: plain 53 54 54; held 53 54 54; another 512 52
+// expect: plain 53 54 54; held 53 54 54; another 512 52
+//--- file: use.kpp
+struct Holder
+{
+  Item item = Item(0);
+};
+
+union enum class U : u8
+{
+  { {Object, Item}, {Number, i32} }
+};
+
+i32 assigned()
+{
+  Holder a;
+  Holder b{Item(5)};
+  a = b;
+  return a.item.n;
+}
+
+i32 moved()
+{
+  Holder a;
+  Holder b{Item(5)};
+  a = std::move(b);
+  return a.item.n;
+}
+
+i32 converted()
+{
+  Item item(0);
+  Gives gives;
+  item = gives;
+  return item.n;
+}
+
+i32 held()
+{
+  U u(U::Tag::Object, Item(0));
+  Item item(5);
+  u[U::Tag::Object] = item;
+  return u[U::Tag::Object].n;
+}
+
+i32 heldMoved()
+{
+  U u(U::Tag::Object, Item(0));
+  U other(U::Tag::Object, Item(0));
+  other[U::Tag::Object].n = 5;
+  u = std::move(other);
+  return u[U::Tag::Object].n;
+}
+
+i32 heldConverted()
+{
+  U u(U::Tag::Object, Item(0));
+  Gives gives;
+  u[U::Tag::Object] = gives;
+  return u[U::Tag::Object].n;
+}
+
+i32 another()
+{
+  U u = U::Number(1);
+  Item item(5);
+  u[U::Tag::Object] = item;
+  return u[U::Tag::Object].n;
+}
+
+i32 anotherOfNumber()
+{
+  U u = U::Number(1);
+  u[U::Tag::Object] = 5;
+  return u[U::Tag::Object].n;
+}
+
+constexpr i32 ASSIGNED = assigned();
+constexpr i32 MOVED = moved();
+constexpr i32 CONVERTED = converted();
+constexpr i32 HELD = held();
+constexpr i32 HELD_MOVED = heldMoved();
+constexpr i32 HELD_CONVERTED = heldConverted();
+constexpr i32 ANOTHER = another();
+constexpr i32 ANOTHER_OF_NUMBER = anotherOfNumber();
+//--- file: item.kpp
+class Item
+{
+public:
+  implicit Item(i32 n) : n(n) {}
+  Item(i64 n) : n(i32(n) * 10 + 6) {}
+  Item(const Item& other) : n(other.n * 10 + 1) {}
+  Item(Item&& other) noexcept : n(other.n * 10 + 2) {}
+
+  Item& operator=(const Item& other)
+  {
+    this.n = other.n * 10 + 3;
+    return this;
+  }
+
+  Item& operator=(Item&& other)
+  {
+    this.n = other.n * 10 + 4;
+    return this;
+  }
+
+  i32 n;
+};
+
+struct Gives
+{
+  implicit operator Item() const { return Item(5); }
+};
+//--- step: the copy constructor's body
+i32 main()
+{
+  std::println("plain ", assigned(), " ", moved(), " ", converted(), "; held ", held(), " ", heldMoved(), " ", heldConverted(),
+               "; another ", another(), " ", anotherOfNumber());
+  std::println("plain ", ASSIGNED, " ", MOVED, " ", CONVERTED, "; held ", HELD, " ", HELD_MOVED, " ", HELD_CONVERTED,
+               "; another ", ANOTHER, " ", ANOTHER_OF_NUMBER);
+  return 0;
+}
+// expect: plain 53 54 54; held 53 54 54; another 5012 52
+// expect: plain 53 54 54; held 53 54 54; another 5012 52
+//--- file: use.kpp
+struct Holder
+{
+  Item item = Item(0);
+};
+
+union enum class U : u8
+{
+  { {Object, Item}, {Number, i32} }
+};
+
+i32 assigned()
+{
+  Holder a;
+  Holder b{Item(5)};
+  a = b;
+  return a.item.n;
+}
+
+i32 moved()
+{
+  Holder a;
+  Holder b{Item(5)};
+  a = std::move(b);
+  return a.item.n;
+}
+
+i32 converted()
+{
+  Item item(0);
+  Gives gives;
+  item = gives;
+  return item.n;
+}
+
+i32 held()
+{
+  U u(U::Tag::Object, Item(0));
+  Item item(5);
+  u[U::Tag::Object] = item;
+  return u[U::Tag::Object].n;
+}
+
+i32 heldMoved()
+{
+  U u(U::Tag::Object, Item(0));
+  U other(U::Tag::Object, Item(0));
+  other[U::Tag::Object].n = 5;
+  u = std::move(other);
+  return u[U::Tag::Object].n;
+}
+
+i32 heldConverted()
+{
+  U u(U::Tag::Object, Item(0));
+  Gives gives;
+  u[U::Tag::Object] = gives;
+  return u[U::Tag::Object].n;
+}
+
+i32 another()
+{
+  U u = U::Number(1);
+  Item item(5);
+  u[U::Tag::Object] = item;
+  return u[U::Tag::Object].n;
+}
+
+i32 anotherOfNumber()
+{
+  U u = U::Number(1);
+  u[U::Tag::Object] = 5;
+  return u[U::Tag::Object].n;
+}
+
+constexpr i32 ASSIGNED = assigned();
+constexpr i32 MOVED = moved();
+constexpr i32 CONVERTED = converted();
+constexpr i32 HELD = held();
+constexpr i32 HELD_MOVED = heldMoved();
+constexpr i32 HELD_CONVERTED = heldConverted();
+constexpr i32 ANOTHER = another();
+constexpr i32 ANOTHER_OF_NUMBER = anotherOfNumber();
+//--- file: item.kpp
+class Item
+{
+public:
+  implicit Item(i32 n) : n(n) {}
+  Item(i64 n) : n(i32(n) * 10 + 6) {}
+  Item(const Item& other) : n(other.n * 100 + 1) {}
+  Item(Item&& other) noexcept : n(other.n * 10 + 2) {}
+
+  Item& operator=(const Item& other)
+  {
+    this.n = other.n * 10 + 3;
+    return this;
+  }
+
+  Item& operator=(Item&& other)
+  {
+    this.n = other.n * 10 + 4;
+    return this;
+  }
+
+  i32 n;
+};
+
+struct Gives
+{
+  implicit operator Item() const { return Item(5); }
+};
+//--- step: an operator= by value
+i32 main()
+{
+  std::println("plain ", assigned(), " ", moved(), " ", converted(), "; held ", held(), " ", heldMoved(), " ", heldConverted(),
+               "; another ", another(), " ", anotherOfNumber());
+  std::println("plain ", ASSIGNED, " ", MOVED, " ", CONVERTED, "; held ", HELD, " ", HELD_MOVED, " ", HELD_CONVERTED,
+               "; another ", ANOTHER, " ", ANOTHER_OF_NUMBER);
+  return 0;
+}
+// expect: plain 513 523 53; held 513 523 53; another 512 52
+// expect: plain 513 523 53; held 513 523 53; another 512 52
+//--- file: use.kpp
+struct Holder
+{
+  Item item = Item(0);
+};
+
+union enum class U : u8
+{
+  { {Object, Item}, {Number, i32} }
+};
+
+i32 assigned()
+{
+  Holder a;
+  Holder b{Item(5)};
+  a = b;
+  return a.item.n;
+}
+
+i32 moved()
+{
+  Holder a;
+  Holder b{Item(5)};
+  a = std::move(b);
+  return a.item.n;
+}
+
+i32 converted()
+{
+  Item item(0);
+  Gives gives;
+  item = gives;
+  return item.n;
+}
+
+i32 held()
+{
+  U u(U::Tag::Object, Item(0));
+  Item item(5);
+  u[U::Tag::Object] = item;
+  return u[U::Tag::Object].n;
+}
+
+i32 heldMoved()
+{
+  U u(U::Tag::Object, Item(0));
+  U other(U::Tag::Object, Item(0));
+  other[U::Tag::Object].n = 5;
+  u = std::move(other);
+  return u[U::Tag::Object].n;
+}
+
+i32 heldConverted()
+{
+  U u(U::Tag::Object, Item(0));
+  Gives gives;
+  u[U::Tag::Object] = gives;
+  return u[U::Tag::Object].n;
+}
+
+i32 another()
+{
+  U u = U::Number(1);
+  Item item(5);
+  u[U::Tag::Object] = item;
+  return u[U::Tag::Object].n;
+}
+
+i32 anotherOfNumber()
+{
+  U u = U::Number(1);
+  u[U::Tag::Object] = 5;
+  return u[U::Tag::Object].n;
+}
+
+constexpr i32 ASSIGNED = assigned();
+constexpr i32 MOVED = moved();
+constexpr i32 CONVERTED = converted();
+constexpr i32 HELD = held();
+constexpr i32 HELD_MOVED = heldMoved();
+constexpr i32 HELD_CONVERTED = heldConverted();
+constexpr i32 ANOTHER = another();
+constexpr i32 ANOTHER_OF_NUMBER = anotherOfNumber();
+//--- file: item.kpp
+class Item
+{
+public:
+  implicit Item(i32 n) : n(n) {}
+  Item(i64 n) : n(i32(n) * 10 + 6) {}
+  Item(const Item& other) : n(other.n * 10 + 1) {}
+  Item(Item&& other) noexcept : n(other.n * 10 + 2) {}
+
+  Item& operator=(Item other)
+  {
+    this.n = other.n * 10 + 3;
+    return this;
+  }
+
+  i32 n;
+};
+
+struct Gives
+{
+  implicit operator Item() const { return Item(5); }
+};
+//--- step: a template that takes one that ends beside operator=(const Item&)
+i32 main()
+{
+  std::println("plain ", assigned(), " ", moved(), " ", converted(), "; held ", held(), " ", heldMoved(), " ", heldConverted(),
+               "; another ", another(), " ", anotherOfNumber());
+  std::println("plain ", ASSIGNED, " ", MOVED, " ", CONVERTED, "; held ", HELD, " ", HELD_MOVED, " ", HELD_CONVERTED,
+               "; another ", ANOTHER, " ", ANOTHER_OF_NUMBER);
+  return 0;
+}
+// expect: plain 53 57 53; held 53 57 53; another 512 52
+// expect: plain 53 57 53; held 53 57 53; another 512 52
+//--- file: use.kpp
+struct Holder
+{
+  Item item = Item(0);
+};
+
+union enum class U : u8
+{
+  { {Object, Item}, {Number, i32} }
+};
+
+i32 assigned()
+{
+  Holder a;
+  Holder b{Item(5)};
+  a = b;
+  return a.item.n;
+}
+
+i32 moved()
+{
+  Holder a;
+  Holder b{Item(5)};
+  a = std::move(b);
+  return a.item.n;
+}
+
+i32 converted()
+{
+  Item item(0);
+  Gives gives;
+  item = gives;
+  return item.n;
+}
+
+i32 held()
+{
+  U u(U::Tag::Object, Item(0));
+  Item item(5);
+  u[U::Tag::Object] = item;
+  return u[U::Tag::Object].n;
+}
+
+i32 heldMoved()
+{
+  U u(U::Tag::Object, Item(0));
+  U other(U::Tag::Object, Item(0));
+  other[U::Tag::Object].n = 5;
+  u = std::move(other);
+  return u[U::Tag::Object].n;
+}
+
+i32 heldConverted()
+{
+  U u(U::Tag::Object, Item(0));
+  Gives gives;
+  u[U::Tag::Object] = gives;
+  return u[U::Tag::Object].n;
+}
+
+i32 another()
+{
+  U u = U::Number(1);
+  Item item(5);
+  u[U::Tag::Object] = item;
+  return u[U::Tag::Object].n;
+}
+
+i32 anotherOfNumber()
+{
+  U u = U::Number(1);
+  u[U::Tag::Object] = 5;
+  return u[U::Tag::Object].n;
+}
+
+constexpr i32 ASSIGNED = assigned();
+constexpr i32 MOVED = moved();
+constexpr i32 CONVERTED = converted();
+constexpr i32 HELD = held();
+constexpr i32 HELD_MOVED = heldMoved();
+constexpr i32 HELD_CONVERTED = heldConverted();
+constexpr i32 ANOTHER = another();
+constexpr i32 ANOTHER_OF_NUMBER = anotherOfNumber();
+//--- file: item.kpp
+class Item
+{
+public:
+  implicit Item(i32 n) : n(n) {}
+  Item(i64 n) : n(i32(n) * 10 + 6) {}
+  Item(const Item& other) : n(other.n * 10 + 1) {}
+  Item(Item&& other) noexcept : n(other.n * 10 + 2) {}
+
+  Item& operator=(const Item& other)
+  {
+    this.n = other.n * 10 + 3;
+    return this;
+  }
+
+  template<typename T> requires (std::isSame<T, Item>)
+  Item& operator=(T&& other)
+  {
+    this.n = other.n * 10 + 7;
+    return this;
+  }
+
+  i32 n;
+};
+
+struct Gives
+{
+  implicit operator Item() const { return Item(5); }
+};
+//--- step: a deleted operator=
+i32 main()
+{
+  std::println("plain ", assigned(), " ", moved(), " ", converted(), "; held ", held(), " ", heldMoved(), " ", heldConverted(),
+               "; another ", another(), " ", anotherOfNumber());
+  std::println("plain ", ASSIGNED, " ", MOVED, " ", CONVERTED, "; held ", HELD, " ", HELD_MOVED, " ", HELD_CONVERTED,
+               "; another ", ANOTHER, " ", ANOTHER_OF_NUMBER);
+  return 0;
+}
+// expect: plain 0 0 0; held 512 52 52; another 512 52
+// expect: plain 0 0 0; held 512 52 52; another 512 52
+//--- file: use.kpp
+struct Holder
+{
+  Item item = Item(0);
+};
+
+union enum class U : u8
+{
+  { {Object, Item}, {Number, i32} }
+};
+
+i32 assigned() { return 0; }
+
+i32 moved() { return 0; }
+
+i32 converted() { return 0; }
+
+i32 held()
+{
+  U u(U::Tag::Object, Item(0));
+  Item item(5);
+  u[U::Tag::Object] = item;
+  return u[U::Tag::Object].n;
+}
+
+i32 heldMoved()
+{
+  U u(U::Tag::Object, Item(0));
+  U other(U::Tag::Object, Item(0));
+  other[U::Tag::Object].n = 5;
+  u = std::move(other);
+  return u[U::Tag::Object].n;
+}
+
+i32 heldConverted()
+{
+  U u(U::Tag::Object, Item(0));
+  Gives gives;
+  u[U::Tag::Object] = gives;
+  return u[U::Tag::Object].n;
+}
+
+i32 another()
+{
+  U u = U::Number(1);
+  Item item(5);
+  u[U::Tag::Object] = item;
+  return u[U::Tag::Object].n;
+}
+
+i32 anotherOfNumber()
+{
+  U u = U::Number(1);
+  u[U::Tag::Object] = 5;
+  return u[U::Tag::Object].n;
+}
+
+constexpr i32 ASSIGNED = assigned();
+constexpr i32 MOVED = moved();
+constexpr i32 CONVERTED = converted();
+constexpr i32 HELD = held();
+constexpr i32 HELD_MOVED = heldMoved();
+constexpr i32 HELD_CONVERTED = heldConverted();
+constexpr i32 ANOTHER = another();
+constexpr i32 ANOTHER_OF_NUMBER = anotherOfNumber();
+//--- file: item.kpp
+class Item
+{
+public:
+  implicit Item(i32 n) : n(n) {}
+  Item(i64 n) : n(i32(n) * 10 + 6) {}
+  Item(const Item& other) : n(other.n * 10 + 1) {}
+  Item(Item&& other) noexcept : n(other.n * 10 + 2) {}
+
+  Item& operator=(const Item& other) = delete;
+
+  i32 n;
+};
+
+struct Gives
+{
+  implicit operator Item() const { return Item(5); }
+};
+//--- step: a move assignment again, and the move can throw
+i32 main()
+{
+  std::println("plain ", assigned(), " ", moved(), " ", converted(), "; held ", held(), " ", heldMoved(), " ", heldConverted(),
+               "; another ", another(), " ", anotherOfNumber());
+  std::println("plain ", ASSIGNED, " ", MOVED, " ", CONVERTED, "; held ", HELD, " ", HELD_MOVED, " ", HELD_CONVERTED,
+               "; another ", ANOTHER, " ", ANOTHER_OF_NUMBER);
+  return 0;
+}
+// expect: plain 53 54 54; held 53 54 54; another 51 5
+// expect: plain 53 54 54; held 53 54 54; another 51 5
+//--- file: use.kpp
+struct Holder
+{
+  Item item = Item(0);
+};
+
+union enum class U : u8
+{
+  { {Object, Item}, {Number, i32} }
+};
+
+i32 assigned()
+{
+  Holder a;
+  Holder b{Item(5)};
+  a = b;
+  return a.item.n;
+}
+
+i32 moved()
+{
+  Holder a;
+  Holder b{Item(5)};
+  a = std::move(b);
+  return a.item.n;
+}
+
+i32 converted()
+{
+  Item item(0);
+  Gives gives;
+  item = gives;
+  return item.n;
+}
+
+i32 held()
+{
+  U u(U::Tag::Object, Item(0));
+  Item item(5);
+  u[U::Tag::Object] = item;
+  return u[U::Tag::Object].n;
+}
+
+i32 heldMoved()
+{
+  U u(U::Tag::Object, Item(0));
+  U other(U::Tag::Object, Item(0));
+  other[U::Tag::Object].n = 5;
+  u = std::move(other);
+  return u[U::Tag::Object].n;
+}
+
+i32 heldConverted()
+{
+  U u(U::Tag::Object, Item(0));
+  Gives gives;
+  u[U::Tag::Object] = gives;
+  return u[U::Tag::Object].n;
+}
+
+i32 another()
+{
+  U u = U::Number(1);
+  Item item(5);
+  u[U::Tag::Object] = item;
+  return u[U::Tag::Object].n;
+}
+
+i32 anotherOfNumber()
+{
+  U u = U::Number(1);
+  u[U::Tag::Object] = 5;
+  return u[U::Tag::Object].n;
+}
+
+constexpr i32 ASSIGNED = assigned();
+constexpr i32 MOVED = moved();
+constexpr i32 CONVERTED = converted();
+constexpr i32 HELD = held();
+constexpr i32 HELD_MOVED = heldMoved();
+constexpr i32 HELD_CONVERTED = heldConverted();
+constexpr i32 ANOTHER = another();
+constexpr i32 ANOTHER_OF_NUMBER = anotherOfNumber();
+//--- file: item.kpp
+class Item
+{
+public:
+  implicit Item(i32 n) : n(n) {}
+  Item(i64 n) : n(i32(n) * 10 + 6) {}
+  Item(const Item& other) : n(other.n * 10 + 1) {}
+  Item(Item&& other) : n(other.n * 10 + 2) {}
+
+  Item& operator=(const Item& other)
+  {
+    this.n = other.n * 10 + 3;
+    return this;
+  }
+
+  Item& operator=(Item&& other)
+  {
+    this.n = other.n * 10 + 4;
+    return this;
+  }
+
+  i32 n;
+};
+
+struct Gives
+{
+  implicit operator Item() const { return Item(5); }
+};
+//--- step: the conversion gives a reference
+i32 main()
+{
+  std::println("plain ", assigned(), " ", moved(), " ", converted(), "; held ", held(), " ", heldMoved(), " ", heldConverted(),
+               "; another ", another(), " ", anotherOfNumber());
+  std::println("plain ", ASSIGNED, " ", MOVED, " ", CONVERTED, "; held ", HELD, " ", HELD_MOVED, " ", HELD_CONVERTED,
+               "; another ", ANOTHER, " ", ANOTHER_OF_NUMBER);
+  return 0;
+}
+// expect: plain 53 54 53; held 53 54 53; another 512 52
+// expect: plain 53 54 53; held 53 54 53; another 512 52
+//--- file: use.kpp
+struct Holder
+{
+  Item item = Item(0);
+};
+
+union enum class U : u8
+{
+  { {Object, Item}, {Number, i32} }
+};
+
+i32 assigned()
+{
+  Holder a;
+  Holder b{Item(5)};
+  a = b;
+  return a.item.n;
+}
+
+i32 moved()
+{
+  Holder a;
+  Holder b{Item(5)};
+  a = std::move(b);
+  return a.item.n;
+}
+
+i32 converted()
+{
+  Item item(0);
+  Gives gives;
+  item = gives;
+  return item.n;
+}
+
+i32 held()
+{
+  U u(U::Tag::Object, Item(0));
+  Item item(5);
+  u[U::Tag::Object] = item;
+  return u[U::Tag::Object].n;
+}
+
+i32 heldMoved()
+{
+  U u(U::Tag::Object, Item(0));
+  U other(U::Tag::Object, Item(0));
+  other[U::Tag::Object].n = 5;
+  u = std::move(other);
+  return u[U::Tag::Object].n;
+}
+
+i32 heldConverted()
+{
+  U u(U::Tag::Object, Item(0));
+  Gives gives;
+  u[U::Tag::Object] = gives;
+  return u[U::Tag::Object].n;
+}
+
+i32 another()
+{
+  U u = U::Number(1);
+  Item item(5);
+  u[U::Tag::Object] = item;
+  return u[U::Tag::Object].n;
+}
+
+i32 anotherOfNumber()
+{
+  U u = U::Number(1);
+  u[U::Tag::Object] = 5;
+  return u[U::Tag::Object].n;
+}
+
+constexpr i32 ASSIGNED = assigned();
+constexpr i32 MOVED = moved();
+constexpr i32 CONVERTED = converted();
+constexpr i32 HELD = held();
+constexpr i32 HELD_MOVED = heldMoved();
+constexpr i32 HELD_CONVERTED = heldConverted();
+constexpr i32 ANOTHER = another();
+constexpr i32 ANOTHER_OF_NUMBER = anotherOfNumber();
+//--- file: item.kpp
+class Item
+{
+public:
+  implicit Item(i32 n) : n(n) {}
+  Item(i64 n) : n(i32(n) * 10 + 6) {}
+  Item(const Item& other) : n(other.n * 10 + 1) {}
+  Item(Item&& other) noexcept : n(other.n * 10 + 2) {}
+
+  Item& operator=(const Item& other)
+  {
+    this.n = other.n * 10 + 3;
+    return this;
+  }
+
+  Item& operator=(Item&& other)
+  {
+    this.n = other.n * 10 + 4;
+    return this;
+  }
+
+  i32 n;
+};
+
+struct Gives
+{
+  implicit operator const Item&() const { return this.item; }
+
+  Item item = Item(5);
+};
+//--- step: the other constructor is the implicit one
+i32 main()
+{
+  std::println("plain ", assigned(), " ", moved(), " ", converted(), "; held ", held(), " ", heldMoved(), " ", heldConverted(),
+               "; another ", another(), " ", anotherOfNumber());
+  std::println("plain ", ASSIGNED, " ", MOVED, " ", CONVERTED, "; held ", HELD, " ", HELD_MOVED, " ", HELD_CONVERTED,
+               "; another ", ANOTHER, " ", ANOTHER_OF_NUMBER);
+  return 0;
+}
+// expect: plain 53 54 54; held 53 54 54; another 512 562
+// expect: plain 53 54 54; held 53 54 54; another 512 562
+//--- file: use.kpp
+struct Holder
+{
+  Item item = Item(0);
+};
+
+union enum class U : u8
+{
+  { {Object, Item}, {Number, i32} }
+};
+
+i32 assigned()
+{
+  Holder a;
+  Holder b{Item(5)};
+  a = b;
+  return a.item.n;
+}
+
+i32 moved()
+{
+  Holder a;
+  Holder b{Item(5)};
+  a = std::move(b);
+  return a.item.n;
+}
+
+i32 converted()
+{
+  Item item(0);
+  Gives gives;
+  item = gives;
+  return item.n;
+}
+
+i32 held()
+{
+  U u(U::Tag::Object, Item(0));
+  Item item(5);
+  u[U::Tag::Object] = item;
+  return u[U::Tag::Object].n;
+}
+
+i32 heldMoved()
+{
+  U u(U::Tag::Object, Item(0));
+  U other(U::Tag::Object, Item(0));
+  other[U::Tag::Object].n = 5;
+  u = std::move(other);
+  return u[U::Tag::Object].n;
+}
+
+i32 heldConverted()
+{
+  U u(U::Tag::Object, Item(0));
+  Gives gives;
+  u[U::Tag::Object] = gives;
+  return u[U::Tag::Object].n;
+}
+
+i32 another()
+{
+  U u = U::Number(1);
+  Item item(5);
+  u[U::Tag::Object] = item;
+  return u[U::Tag::Object].n;
+}
+
+i32 anotherOfNumber()
+{
+  U u = U::Number(1);
+  u[U::Tag::Object] = 5;
+  return u[U::Tag::Object].n;
+}
+
+constexpr i32 ASSIGNED = assigned();
+constexpr i32 MOVED = moved();
+constexpr i32 CONVERTED = converted();
+constexpr i32 HELD = held();
+constexpr i32 HELD_MOVED = heldMoved();
+constexpr i32 HELD_CONVERTED = heldConverted();
+constexpr i32 ANOTHER = another();
+constexpr i32 ANOTHER_OF_NUMBER = anotherOfNumber();
+//--- file: item.kpp
+class Item
+{
+public:
+  Item(i32 n) : n(n) {}
+  implicit Item(i64 n) : n(i32(n) * 10 + 6) {}
+  Item(const Item& other) : n(other.n * 10 + 1) {}
+  Item(Item&& other) noexcept : n(other.n * 10 + 2) {}
+
+  Item& operator=(const Item& other)
+  {
+    this.n = other.n * 10 + 3;
+    return this;
+  }
+
+  Item& operator=(Item&& other)
+  {
+    this.n = other.n * 10 + 4;
+    return this;
+  }
+
+  i32 n;
+};
+
+struct Gives
+{
+  implicit operator Item() const { return Item(5); }
+};
+//--- step: both assignments again
+i32 main()
+{
+  std::println("plain ", assigned(), " ", moved(), " ", converted(), "; held ", held(), " ", heldMoved(), " ", heldConverted(),
+               "; another ", another(), " ", anotherOfNumber());
+  std::println("plain ", ASSIGNED, " ", MOVED, " ", CONVERTED, "; held ", HELD, " ", HELD_MOVED, " ", HELD_CONVERTED,
+               "; another ", ANOTHER, " ", ANOTHER_OF_NUMBER);
+  return 0;
+}
+// expect: plain 53 54 54; held 53 54 54; another 512 52
+// expect: plain 53 54 54; held 53 54 54; another 512 52
+//--- file: use.kpp
+struct Holder
+{
+  Item item = Item(0);
+};
+
+union enum class U : u8
+{
+  { {Object, Item}, {Number, i32} }
+};
+
+i32 assigned()
+{
+  Holder a;
+  Holder b{Item(5)};
+  a = b;
+  return a.item.n;
+}
+
+i32 moved()
+{
+  Holder a;
+  Holder b{Item(5)};
+  a = std::move(b);
+  return a.item.n;
+}
+
+i32 converted()
+{
+  Item item(0);
+  Gives gives;
+  item = gives;
+  return item.n;
+}
+
+i32 held()
+{
+  U u(U::Tag::Object, Item(0));
+  Item item(5);
+  u[U::Tag::Object] = item;
+  return u[U::Tag::Object].n;
+}
+
+i32 heldMoved()
+{
+  U u(U::Tag::Object, Item(0));
+  U other(U::Tag::Object, Item(0));
+  other[U::Tag::Object].n = 5;
+  u = std::move(other);
+  return u[U::Tag::Object].n;
+}
+
+i32 heldConverted()
+{
+  U u(U::Tag::Object, Item(0));
+  Gives gives;
+  u[U::Tag::Object] = gives;
+  return u[U::Tag::Object].n;
+}
+
+i32 another()
+{
+  U u = U::Number(1);
+  Item item(5);
+  u[U::Tag::Object] = item;
+  return u[U::Tag::Object].n;
+}
+
+i32 anotherOfNumber()
+{
+  U u = U::Number(1);
+  u[U::Tag::Object] = 5;
+  return u[U::Tag::Object].n;
+}
+
+constexpr i32 ASSIGNED = assigned();
+constexpr i32 MOVED = moved();
+constexpr i32 CONVERTED = converted();
+constexpr i32 HELD = held();
+constexpr i32 HELD_MOVED = heldMoved();
+constexpr i32 HELD_CONVERTED = heldConverted();
+constexpr i32 ANOTHER = another();
+constexpr i32 ANOTHER_OF_NUMBER = anotherOfNumber();
+//--- file: item.kpp
+class Item
+{
+public:
+  implicit Item(i32 n) : n(n) {}
+  Item(i64 n) : n(i32(n) * 10 + 6) {}
+  Item(const Item& other) : n(other.n * 10 + 1) {}
+  Item(Item&& other) noexcept : n(other.n * 10 + 2) {}
+
+  Item& operator=(const Item& other)
+  {
+    this.n = other.n * 10 + 3;
+    return this;
+  }
+
+  Item& operator=(Item&& other)
+  {
+    this.n = other.n * 10 + 4;
+    return this;
+  }
+
+  i32 n;
+};
+
+struct Gives
+{
+  implicit operator Item() const { return Item(5); }
+};

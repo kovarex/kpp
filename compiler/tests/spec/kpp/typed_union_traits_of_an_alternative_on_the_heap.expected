@@ -1,0 +1,5 @@
+InPlace: trivially copied true, copy assigned true, move assigned true; without a throw copied true, moved true, copy assigned true, move assigned true
+OnTheHeap: trivially copied false, copy assigned false, move assigned false; without a throw copied false, moved true, copy assigned false, move assigned true
+Fits: trivially copied true, copy assigned true, move assigned true; without a throw copied true, moved true, copy assigned true, move assigned true
+ThrowsInPlace: trivially copied false, copy assigned false, move assigned false; without a throw copied true, moved false, copy assigned true, move assigned false
+ThrowsOnTheHeap: trivially copied false, copy assigned false, move assigned false; without a throw copied false, moved true, copy assigned false, move assigned true

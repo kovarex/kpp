@@ -3417,14 +3417,19 @@ auto codegen::Emitter::constructorTakingObject(const Ty* t, const Ty* given, Nod
   return from.function;
 }
 
-auto codegen::Emitter::moveConstruct(const std::string& dst, const std::string& src, const Ty* t, Node* at) -> void
+auto codegen::Emitter::constructFromGiven(const std::string& dst, const std::string& src, const Ty* t, Given given, Node* at) -> void
 {
   t = types.unqualified(types.stripRef(t));
   TemplateArgs args;
-  if (FunctionDecl* f = constructorTakingObject(t, types.rref(t), at, true, args))
+  if (FunctionDecl* f = constructorTakingObject(t, GlobalScope::givenType(t, given, types), at, true, args))
     callCopyOrMove(f, args, dst, src, t, at);
   else
-    constructFrom(dst, src, t, Given::Ending, at);
+    constructFrom(dst, src, t, given, at);
+}
+
+auto codegen::Emitter::moveConstruct(const std::string& dst, const std::string& src, const Ty* t, Node* at) -> void
+{
+  constructFromGiven(dst, src, t, Given::Ending, at);
 }
 
 auto codegen::Emitter::constructFromLocal(const std::string& dst, Expr* local, const Ty* t, Node* at) -> void
@@ -3791,7 +3796,7 @@ auto codegen::Emitter::transferPart(const std::string& dst, const std::string& s
   if (t->kind == TyKind::Array)
     transferArray(dst, src, t, at, given, assign);
   else if (isClass(t) && assign)
-    assignObject(dst, src, t, at, given == Given::Ending);
+    assignObject(dst, src, t, at, given);
   else if (FunctionDecl* f = isClass(t) ? constructorTakingObject(t, GlobalScope::givenType(t, given, types), at, false, args) : nullptr)
     callCopyOrMove(f, args, dst, src, t, at);
   else if (isClass(t) || (isLambda(t) && !assign))
@@ -3809,9 +3814,19 @@ auto codegen::Emitter::transferArray(const std::string& dst, const std::string& 
     Given element = given;
     for (const Ty* e = t->inner; e; e = e->kind == TyKind::Array ? e->inner : nullptr)
       element = GlobalScope::partGiven(element, e->isConst);
-    requireObjectCopy(t, element, at);
+    if (!templateTakes(t, given, at))
+      requireObjectCopy(t, element, at);
   }
-  if ((!needsDestruction(t, at) && (assign ? assignsBitwise(t, at) : relocatesBitwise(t, at) && !templateTakes(t, given, at))) || t->count == 0)
+  auto element = [&]
+  {
+    const Ty* e = t->inner;
+    while (e->kind == TyKind::Array)
+      e = e->inner;
+    return e;
+  };
+  if ((!needsDestruction(t, at) && (assign ? assignsBitwise(t, at) && !(isClass(element()) && global.assignedByOther(canonicalClass(element(), at), given))
+                                           : relocatesBitwise(t, at) && !templateTakes(t, given, at))) ||
+      t->count == 0)
   {
     copyBytes(dst, src, t, at);
     return;
@@ -3856,8 +3871,9 @@ auto codegen::Emitter::transferArray(const std::string& dst, const std::string& 
   startBlock(endL);
 }
 
-auto codegen::Emitter::assignObject(const std::string& dst, const std::string& src, const Ty* t, Node* at, bool move) -> void
+auto codegen::Emitter::assignObject(const std::string& dst, const std::string& src, const Ty* t, Node* at, Given given) -> void
 {
+  bool move = given == Given::Ending;
   if (ClassDecl* c = typedUnionOf(t, at))
   {
     // Through its helper (copyHelper), as its copy: InputAction's assignment was 0.83 MB of IR at each of its uses
@@ -3871,9 +3887,15 @@ auto codegen::Emitter::assignObject(const std::string& dst, const std::string& s
     assignTypedUnion(c, u, dst, src, move, at);
     return;
   }
+  if (global.otherAssignment(canonicalClass(t, at), given))
+  {
+    assignByOther(dst, src, t, at, given);
+    return;
+  }
   const Ty* foundIn = nullptr;
-  // From an lvalue: operator=(const T&). From a temporary or `move(x)`: operator=(T&&) if there is one.
-  std::vector<const Ty*> argTypes{move ? types.rref(types.unqualified(t)) : types.lref(types.qualified(t, true, false))};
+  // From an lvalue: operator=(const T&), or the operator=(T&) that a non-const one calls. From a temporary or `move(x)`:
+  // operator=(T&&) if there is one.
+  std::vector<const Ty*> argTypes{GlobalScope::givenType(t, given, types)};
   FunctionDecl* op = declaresAssignment(t, at) ? findMemberFunction(t, "operator=", argTypes, t, at, &foundIn) : nullptr;
   // A base's operator=, the class's own taking no T (`Mixed& operator=(int)`): the class's implicit
   // assignment, which hides the base's (C++ [class.copy.assign]) and assigns the class's own
@@ -3887,6 +3909,7 @@ auto codegen::Emitter::assignObject(const std::string& dst, const std::string& s
   if (op && global.implicitAssignmentBeats(op, global.classArgsOf(foundIn), t, argTypes[0]))
     op = nullptr;
   bool defaulted = op && (op->flags & DF_Default);
+  bool nonConst = false; // `operator=(T&) = default`
   // Without a move assignment, declared or implicit, a move is a copy, its source left as it is
   // ([class.copy.assign] 4); `operator=(const T&) = default` is the copy assignment.
   if (defaulted)
@@ -3895,6 +3918,7 @@ auto codegen::Emitter::assignObject(const std::string& dst, const std::string& s
     ArgsScope scope(*this, &args);
     const Ty* pt = op->params.size() == 1 ? declType(op->params[0]) : nullptr;
     move = move && pt && pt->kind == TyKind::RRef;
+    nonConst = pt && pt->kind == TyKind::LRef && !pt->inner->isConst;
     op = nullptr; // the memberwise assignment below
   }
   else if (move && !op && !implicitCopyOrMoveTakes(classDef(t->decl, at), t, types.rref(types.unqualified(t)), types.rref(types.unqualified(t)), at))
@@ -3920,10 +3944,7 @@ auto codegen::Emitter::assignObject(const std::string& dst, const std::string& s
       if (pt && !pt->isReference() && isClass(pt) && isClass(t) && classKey(pt) == classKey(t))
       {
         source = newObjectSlot(types.unqualified(pt), at);
-        if (move)
-          moveConstruct(source, src, types.unqualified(pt), at);
-        else
-          constructFrom(source, src, types.unqualified(pt), Given::ConstLvalue, at);
+        constructFromGiven(source, src, types.unqualified(pt), given, at);
       }
     }
     bool mayThrow = callMayThrow(op, global.classArgsOf(foundIn), false);
@@ -3933,7 +3954,9 @@ auto codegen::Emitter::assignObject(const std::string& dst, const std::string& s
       emitCall(newTemp() + " = ", s.returnType + " " + name + "(ptr " + thisArg + ", ptr " + source + ")", mayThrow);
     return;
   }
-  if (!needsDestruction(t, at) && assignsBitwise(t, at))
+  if (!defaulted && !op && given != Given::Lvalue && global.assignsNonConstAlone(canonicalClass(t, at)))
+    unsupported(at, "assignment to " + writtenName(t->decl) + ", whose operator= takes a non-const object alone");
+  if (!needsDestruction(t, at) && assignsBitwise(t, at) && !global.assignedByOther(canonicalClass(t, at), given))
   {
     if (isClass(t) && structFor(t, at).empty)
       return; // no state, and as a base maybe no bytes of its own (the next member's)
@@ -3957,13 +3980,38 @@ auto codegen::Emitter::assignObject(const std::string& dst, const std::string& s
     unsupported(at, "assignment to " + writtenName(t->decl) + ", which declares a move constructor but no operator=");
   if (!defaulted && classDef(t->decl, at)->keyword == Kw::union_ && findDestructor(classDef(t->decl, at), t, at))
     unsupported(at, "assignment to " + writtenName(t->decl) + ", a union with a destructor but no operator=");
+  const Given parts = move       ? Given::Ending
+                    : !defaulted ? global.assignedPartsAs(canonicalClass(t, at), given)
+                    : nonConst   ? Given::Lvalue
+                                 : Given::ConstLvalue;
   // Through its helper (copyHelper) where the member-wise assignment spells out more than a few calls, as its copy.
   if (throughHelper(memberwiseCalls(t, at)))
   {
-    emitCall("", "void " + copyHelper(types.unqualified(types.stripRef(t)), move ? Given::Ending : Given::ConstLvalue, true, at) + "(ptr " + dst + ", ptr " + src + ")");
+    emitCall("", "void " + copyHelper(types.unqualified(types.stripRef(t)), parts, true, at) + "(ptr " + dst + ", ptr " + src + ")");
     return;
   }
-  memberwiseAssign(dst, src, t, at, move);
+  memberwiseAssign(dst, src, t, at, parts);
+}
+
+auto codegen::Emitter::assignByOther(const std::string& dst, const std::string& src, const Ty* t, Node* at, Given given) -> void
+{
+  t = types.unqualified(types.stripRef(t));
+  const size_t temps = statementTemps.size();
+  withObjectAt(dst, t, false, at, [&](Expr* target)
+  {
+    withObjectAt(src, GlobalScope::givenType(t, given, types), given == Given::Ending || given == Given::ConstEnding, at, [&](Expr* object)
+    {
+      BinaryExpr assignment{};
+      assignment.kind = NodeKind::BinaryExpr;
+      assignment.token = at->token;
+      assignment.op = uint32_t(P::Assign);
+      assignment.lhs = target;
+      assignment.rhs = object;
+      assignment.ty = types.lref(t);
+      binary(&assignment);
+    });
+  });
+  destroyTempsFrom(temps);
 }
 
 auto codegen::Emitter::declaresAssignment(const Ty* t, Node* at, bool usingOnly) -> bool
@@ -3996,6 +4044,8 @@ auto codegen::Emitter::assignmentDeleted(const Ty* t, bool move, Node* at, int d
     t = types.unqualified(t->inner);
   if (!isClass(t) || isLambda(t) || depth > maxClassNesting || typedUnionOf(t, at))
     return false;
+  if (const FunctionDecl* const other = global.otherAssignment(canonicalClass(t, at), move ? Given::Ending : Given::ConstLvalue))
+    return (other->flags & DF_Delete) != 0;
   const Ty* foundIn = nullptr;
   std::vector<const Ty*> argTypes{move ? types.rref(t) : types.lref(types.qualified(t, true, false))};
   FunctionDecl* op = declaresAssignment(t, at) ? findMemberFunction(t, "operator=", argTypes, t, at, &foundIn) : nullptr;
@@ -4038,19 +4088,19 @@ auto codegen::Emitter::partAssignmentDeleted(const Ty* t, bool move, Node* at, i
   return false;
 }
 
-auto codegen::Emitter::memberwiseAssign(const std::string& dst, const std::string& src, const Ty* t, Node* at, bool move) -> void
+auto codegen::Emitter::memberwiseAssign(const std::string& dst, const std::string& src, const Ty* t, Node* at, Given given) -> void
 {
   const StructInfo& info = structFor(t, at);
   for (auto& [baseDef, index] : info.bases)
   {
     std::string to = gep(info.name, dst, index), from = gep(info.name, src, index);
-    transferPart(to, from, info.fieldTypes[index], at, move ? Given::Ending : Given::ConstLvalue, true);
+    transferPart(to, from, info.fieldTypes[index], at, given, true);
   }
   for (Decl* d : info.fieldDecls)
   {
     uint32_t index = fieldIndexOf(info, d);
     std::string to = gep(info.name, dst, index), from = gep(info.name, src, index);
-    transferPart(to, from, info.fieldTypes[index], at, move ? Given::Ending : Given::ConstLvalue, true);
+    transferPart(to, from, info.fieldTypes[index], at, given, true);
   }
 }
 
@@ -4528,8 +4578,8 @@ auto codegen::Emitter::assignsBitwise(const Ty* t, Node* at, int depth) -> bool
       bool isAssignment = !f->name.empty() && f->name.last().special == 2 && P(f->name.last().opToken) == P::Assign;
       if (!isAssignment || f->params.size() != 1 || !memberHolds(f, args))
         continue;
-      const Ty* pt = declType(f->params[0]);
-      if (pt && pt->isReference() && isClass(pt->inner) && classKey(pt->inner) == classKey(key))
+      const Ty* pt = declType(f->params[0]); // (by reference, or by value: copy and swap)
+      if (const Ty* taken = pt ? types.stripRef(pt) : nullptr; taken && isClass(taken) && classKey(taken) == classKey(key))
         bitwise = false;
     }
   }

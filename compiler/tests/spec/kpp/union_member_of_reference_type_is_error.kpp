@@ -1,0 +1,80 @@
+// spec: design.md 8.5: an alternative of reference type is an error, and so is any union's data member that is one, a template's in each instance that makes it one ([class.union.general] 2)
+// factorio: none; until 2026-12-25 both compiled without a word: `u[Ref] = x` left the alternative referring to a copy that was gone, a program that wrote through a plain union's reference member crashed
+// error: union_member_of_reference_type_is_error.kpp:14: error: the alternative Constant of type const int32& of the typed union Refers: a union holds no reference ([class.union.general] 2), write a pointer
+// error: union_member_of_reference_type_is_error.kpp:14: error: the alternative Moved of type int32&& of the typed union Refers: a union holds no reference ([class.union.general] 2), write a pointer
+// error: union_member_of_reference_type_is_error.kpp:14: error: the alternative Ref of type int32& of the typed union Refers: a union holds no reference ([class.union.general] 2), write a pointer
+// error: union_member_of_reference_type_is_error.kpp:20: error: the alternative Item of type int32& of the typed union Held: a union holds no reference ([class.union.general] 2), write a pointer (in Held<int32&>)
+// error: union_member_of_reference_type_is_error.kpp:26: error: the alternative Item of type T& of the typed union HeldRef: a union holds no reference ([class.union.general] 2), write a pointer
+// error: union_member_of_reference_type_is_error.kpp:31: error: the member r of type int32&: a union holds no reference ([class.union.general] 2), write a pointer
+// error: union_member_of_reference_type_is_error.kpp:38: error: the member value of type int32&: a union holds no reference ([class.union.general] 2), write a pointer (in Either<int32&>)
+// error: union_member_of_reference_type_is_error.kpp:54: error: the member wrong of type int32&: a union holds no reference ([class.union.general] 2), write a pointer
+// error: union_member_of_reference_type_is_error.kpp:64: error: the member value of type int32&: a union holds no reference ([class.union.general] 2), write a pointer
+union enum class Refers : u8
+{
+  { {Number, i32}, {Ref, i32&}, {Constant, const i32&}, {Moved, i32&&} }
+};
+
+template<typename T>
+union enum class Held : u8
+{
+  { {Number, i32}, {Item, T} }
+};
+
+template<typename T>
+union enum class HeldRef : u8
+{
+  { {Number, i32}, {Item, T&} }
+};
+
+union Plain
+{
+  i32& r;
+  i32 n;
+};
+
+template<typename T>
+union Either
+{
+  T value;
+  i32 n;
+
+  static i32& shared()
+  {
+    static i32 n = 0;
+    return n;
+  }
+};
+
+struct Around
+{
+  i32& fine;
+
+  union
+  {
+    i32& wrong;
+    i32 n;
+  };
+};
+
+template<typename T>
+i32 sizeInside(T value)
+{
+  union Local
+  {
+    T value;
+    i32 n;
+  };
+  Local local{value};
+  return sizeof(local);
+}
+
+int main()
+{
+  i32 k = 3;
+  Held<i32> held = Held<i32>::Item(1);
+  Held<i32&> heldReference;
+  Either<i32> either{k};
+  Either<i32&> eitherReference{k};
+  const i32 sizes = sizeof(heldReference) + sizeof(eitherReference) + sizeInside<i32>(3) + sizeInside<i32&>(k);
+  return held[Held<i32>::Tag::Item] + either.n + sizes;
+}

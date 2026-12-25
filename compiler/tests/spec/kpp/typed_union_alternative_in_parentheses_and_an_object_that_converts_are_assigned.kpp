@@ -1,0 +1,55 @@
+// spec: `(u[X]) = x` sets the alternative as `u[X] = x` does, and `u = maker`, where no alternative has the maker's type, assigns the union that the union's constructor or the maker's conversion operator makes of it (design.md 8.5)
+// factorio: none; until 2026-12-25 `(u[X]) = x` asserted that X was held, and `u = maker` was an error though `Action a = maker` was none
+union enum class Action : u8
+{
+  { {Number, i32}, {Text, std::String}, {Nothing, void} }
+
+  implicit Action(bool yes) : Action(Action::Tag::Text, yes ? "yes" : "no") {}
+
+  void appendTo(std::String& out) const
+  {
+    switch (this.tag())
+    {
+      case Tag::Number:
+        out << this[Tag::Number];
+      case Tag::Text:
+        out << "`" << this[Tag::Text] << "`";
+      case Tag::Nothing:
+        out << "nothing";
+    }
+  }
+};
+
+struct Maker
+{
+  implicit operator Action() const { return Action(Action::Tag::Number, this.n * 2); }
+
+  i32 n = 0;
+};
+
+i32 numberInParentheses()
+{
+  Action a = Action::Nothing();
+  (a[Action::Tag::Number]) = 4;
+  ((a[Action::Tag::Number])) = a[Action::Tag::Number] + 1;
+  return a[Action::Tag::Number];
+}
+
+int main()
+{
+  Action a;
+  (a[Action::Tag::Text]) = "in parentheses";
+  std::println(a);
+  a = true;
+  std::println(a);
+  const Maker maker{21};
+  a = maker;
+  std::println(a);
+  a = Maker{4};
+  std::println(a);
+  (a[Action::Tag::Nothing]) = void();
+  std::println(a);
+  constexpr i32 IN_A_CONSTANT = numberInParentheses();
+  std::println(numberInParentheses(), " ", IN_A_CONSTANT);
+  return 0;
+}

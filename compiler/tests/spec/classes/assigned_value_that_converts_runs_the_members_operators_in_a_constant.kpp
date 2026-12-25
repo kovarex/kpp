@@ -1,0 +1,96 @@
+// spec: `a = 5` of a class that takes the value by its constructor assigns the object that it makes by the implicit operator=, member by member, in a constant as in the program (design.md "Explicit by default")
+// factorio: none; until 2026-12-25 a constant wrote the made object over the old one and ran no member's or base's operator=, without a word: 510 for 512
+class Counter
+{
+public:
+  Counter(i32 n) : n(n) {}
+  Counter(const Counter& other) = default;
+
+  Counter& operator=(const Counter& other)
+  {
+    this.n = other.n;
+    ++this.assigned;
+    return this;
+  }
+
+  i32 total() const { return this.n * 10 + this.assigned; }
+
+  i32 n;
+  i32 assigned = 0;
+};
+
+class ByMember
+{
+public:
+  implicit ByMember(i32 n) : n(n) {}
+
+  i32 n;
+  Counter counter = Counter(1);
+};
+
+class ByBase : public Counter
+{
+public:
+  implicit ByBase(i32 n) : Counter(n) {}
+};
+
+class ByArray
+{
+public:
+  implicit ByArray(i32 n) : counters{Counter(n), Counter(n + 1)} {}
+
+  Counter counters[2];
+};
+
+class Source
+{
+public:
+  implicit operator ByMember() const { return ByMember(this.n); }
+
+  i32 n = 7;
+};
+
+i32 byMember()
+{
+  ByMember a(1);
+  a = 5;
+  a = 5;
+  return a.n * 100 + a.counter.total();
+}
+
+i32 byBase()
+{
+  ByBase a(1);
+  a = 5;
+  return a.total();
+}
+
+i32 byArray()
+{
+  ByArray a(1);
+  a = 5;
+  return a.counters[0].total() * 100 + a.counters[1].total();
+}
+
+i32 byConversion()
+{
+  ByMember a(1);
+  a = Source();
+  return a.n * 100 + a.counter.total();
+}
+
+i32 inAnArray()
+{
+  ByMember a[2] = {ByMember(1), ByMember(2)};
+  a[1] = 5;
+  return a[1].n * 100 + a[1].counter.total();
+}
+
+int main()
+{
+  constexpr i32 BY_MEMBER = byMember(), BY_BASE = byBase(), BY_ARRAY = byArray();
+  constexpr i32 BY_CONVERSION = byConversion(), IN_AN_ARRAY = inAnArray();
+  std::println("constants:   ", BY_MEMBER, " ", BY_BASE, " ", BY_ARRAY, " ", BY_CONVERSION, " ", IN_AN_ARRAY);
+  std::println("the program: ", byMember(), " ", byBase(), " ", byArray(), " ", byConversion(), " ", inAnArray());
+  return 0;
+}

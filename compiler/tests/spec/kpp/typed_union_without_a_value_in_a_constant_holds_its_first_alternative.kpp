@@ -1,0 +1,60 @@
+// spec: a typed union made without a value in a constant holds its first alternative, default-constructed, as in the program (design.md 8.5)
+// factorio: none; until 2026-12-25 it held none there: its tag was no constant, and an alternative could not be set through `u[X] = x`
+class Size
+{
+public:
+  Size() : n(4) {}
+
+  i32 n;
+};
+
+union enum class Held : u8
+{
+  { {Size, Size}, {Number, i32}, {Nothing, void} }
+
+  i32 own = 2;
+};
+
+struct Slot
+{
+  i32 index = 3;
+  Held held;
+};
+
+i32 alone()
+{
+  Held a;
+  return i32(a.tag()) * 100 + a[Held::Tag::Size].n * 10 + a.own;
+}
+
+i32 inAStruct()
+{
+  Slot slot;
+  return slot.index * 100 + slot.held[Held::Tag::Size].n * 10 + slot.held.own;
+}
+
+i32 inAnArray()
+{
+  Held list[2];
+  list[1][Held::Tag::Number] = 7;
+  return list[0][Held::Tag::Size].n * 10 + list[1][Held::Tag::Number];
+}
+
+i32 set()
+{
+  Held a;
+  a = 6;
+  const i32 number = a[Held::Tag::Number];
+  a[Held::Tag::Size] = Size();
+  return number * 10 + a[Held::Tag::Size].n;
+}
+
+i32 made() { return Held()[Held::Tag::Size].n * 10 + Held{}.own; }
+
+int main()
+{
+  constexpr i32 ALONE = alone(), IN_A_STRUCT = inAStruct(), IN_AN_ARRAY = inAnArray(), SET = set(), MADE = made();
+  std::println("constants:   ", ALONE, " ", IN_A_STRUCT, " ", IN_AN_ARRAY, " ", SET, " ", MADE);
+  std::println("the program: ", alone(), " ", inAStruct(), " ", inAnArray(), " ", set(), " ", made());
+  return 0;
+}

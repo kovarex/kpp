@@ -734,7 +734,9 @@
   // An operator a class declares for op, or `= default` (a defaulted `<=>` implies `==`). templates:
   // operator templates too (Less<void>'s operator()), their own parameters the caller's to bind.
   // object: the object as overload resolution takes it (constObjectOf), for `&` beside `&&`; null: t, its category not known.
-  FunctionDecl* constClassOperator(const Ty* t, P op, const std::vector<const Ty*>& argTypes, Subst& subst, int depth, bool templates = false, const Ty* object = nullptr);
+  // userDefined: whether an argument may convert by a constructor or a conversion function (chooseAmong).
+  FunctionDecl* constClassOperator(const Ty* t, P op, const std::vector<const Ty*>& argTypes, Subst& subst, int depth, bool templates = false, const Ty* object = nullptr,
+                                   bool userDefined = true);
   // The object e of a class's operator function: an lvalue T& (const as it was typed or where it is reached), anything else T&&.
   const Ty* constObjectOf(Expr* e, const ConstValue& v, const std::optional<struct ConstPlace>& place = std::nullopt);
 
@@ -904,7 +906,7 @@
   {
     ConstAnswerShard shards[16];
   };
-  ConstAnswers copyRunsCode, hasConstructorTemplate, assignRunsCode;
+  ConstAnswers copyRunsCode, hasConstructorTemplate, assignRunsCode, declaresOtherAssignment;
   // A thread's last ones in front of the shards (KnownConstLayout).
   struct KnownConstAnswer
   {
@@ -956,6 +958,12 @@
   // A field's value where no initializer of the object's names it: its default member
   // initializer, under the class's arguments, else empty.
   std::optional<ConstValue> constFieldDefault(const ConstClassLayout& layout, size_t i, bool zero, int depth);
+  // Whether field i of layout is a typed union's tag or its alternatives' storage, the anonymous union that they are the members
+  // of; not a data member of its own.
+  static bool constHoldsAlternative(const ConstClassLayout& layout, size_t i);
+  // Of a typed union made without a value, its tag (field i) or its alternatives' storage: it holds the first one,
+  // default-constructed (design.md 8.5).
+  std::optional<ConstValue> constFirstAlternative(const ConstClassLayout& layout, size_t i, bool zero, int depth);
   // What the initializer of f, a data member of layout's class, names without a scope: the class's template parameters, and of
   // a class that a function's body declares what the function declares around it, its template parameters too.
   LocalStack constFieldNames(const ConstClassLayout& layout, VariableDecl* f);
@@ -1073,6 +1081,9 @@
   // A part of type t of the object made by an implicit copy or move constructor, direct-initialized with the same part of the
   // other, v, given as `given` ([class.copy.ctor] 14): a constructor template of t may take it better than its copy constructor.
   std::optional<ConstValue> constCopyPart(const Ty* t, const ConstValue& v, const std::optional<ConstPlace>& at, GlobalScope::Given given, int depth);
+  // The alternatives' storage of a copy of v, a typed union t: the one that v holds, copied or moved as its class says; the
+  // others hold nothing.
+  std::optional<ConstValue> constCopyAlternatives(const Ty* t, const ConstValue& v, const std::optional<ConstPlace>& at, GlobalScope::Given given, int depth);
   // A closure's copy, or its move: each part it holds by value given to its own constructor as given (partGiven), its
   // references as they are.
   std::optional<ConstValue> constCopyClosure(const Ty* t, const ConstValue& v, const std::optional<ConstPlace>& at, GlobalScope::Given given, int depth);
@@ -1081,11 +1092,14 @@
   // own or of a part's. Else the assignment writes the value.
   bool constAssignRunsCode(const Ty* t);
 
-  // The object of type t at place assigned value v, which is at from (if anywhere) with value category
-  // category (0 a prvalue, 1 an lvalue, 2 an xvalue): t's own operator= run on it there, an implicit
+  // How x, an object, presents itself to what copies, moves or assigns it: by its category, and const as its type says, where that
+  // is known, else as the place that it is at.
+  GlobalScope::Given constGivenAs(const ConstObject& x);
+
+  // The object of type t at place assigned x, an object of t: t's own operator= run on it there, an implicit
   // or defaulted one member by member, each part assigned as its own type assigns
   // ([class.copy.assign]: a String member's operator= copies its characters, never its pointer).
-  bool constAssignObject(const ConstPlace& place, const Ty* t, const ConstValue& v, const std::optional<ConstPlace>& from, uint8_t category, int depth);
+  bool constAssignObject(const ConstPlace& place, const Ty* t, const ConstObject& x, int depth);
   // `text = wrapper;` through the implicit assignment of class t, o being of another class (GlobalScope::assignedFrom), or through
   // the defaulted one that the class declares and overload resolution chose, own (its class's arguments: subst): whether it
   // assigned. None: nothing converts o.
@@ -1096,6 +1110,8 @@
   // walk of its own where none has typed it yet (c is then that copy), and its value, the object's part of that class assigned.
   bool constCallsAssignment(CallExpr*& c, const TypeContext& ctx);
   std::optional<ConstValue> constCalledAssignment(CallExpr* c, const TypeContext& ctx, int depth);
+  // The object of class t that o is, or that is its base of that class, presenting itself as o does. None where it has none.
+  std::optional<ConstObject> constBaseObject(const ConstObject& o, const Ty* t, int depth);
 
   // What init, a glvalue or any other expression, gives, evaluated once: an object with its value category, its type and where it
   // is, so that what is made of it is given it there; any other value has no category. nullopt: no constant; ran: init, or a part
@@ -1224,6 +1240,54 @@
   // An object of another class that is no alternative's converts to t by its conversion function (constMakeFrom).
   std::optional<ConstValue> constTypedUnion(const Ty* t, const ConstClassLayout& layout, const std::vector<ConstValue>& args, bool implicitOnly, int depth,
                                             const Span<Expr*>* written, const std::vector<std::optional<ConstPlace>>* places, const std::vector<uint8_t>* categories);
+  // Where an object of a typed union keeps its tag and its alternatives, among its parts.
+  struct ConstUnion
+  {
+    ClassDecl* decl = nullptr;
+    const Ty* type = nullptr;
+    const Ty* tagType = nullptr;
+    const Ty* storageType = nullptr; // the anonymous union of the alternatives
+    const ConstClassLayout* storage = nullptr;
+    size_t tagAt = 0;
+    size_t storageAt = 0;
+
+    // The part of the anonymous union that alternative `which` is; SIZE_MAX for none.
+    size_t partOf(size_t which) const;
+    const Ty* alternative(size_t which) const;
+  };
+  std::optional<ConstUnion> constUnion(const Ty* t, int depth); // nullopt for a type that is no typed union
+  static ConstPlace constAlternativePlace(const ConstUnion& u, const ConstPlace& object, size_t which);
+
+  // The alternative of u that a value of this type is of, and in found how many have it.
+  size_t constAlternativeFor(const ConstUnion& u, const Ty* value, size_t& found);
+
+  // The typed union at object holds alternative `which` from now on, made of value v; without v none, as while one is replaced.
+  bool constHoldAlternative(const ConstUnion& u, const ConstPlace& object, size_t which, const std::optional<ConstValue>& v);
+
+  // What the typed union at object holds is destroyed where it is, and it holds none.
+  bool constEndAlternative(const ConstUnion& u, const ConstPlace& object, int depth);
+
+  // Alternative `which` built of x in the typed union at object, in place of what it holds, as code generation does it
+  // (Emitter::setAlternative): in the place itself, or, where that can throw and the class's move cannot, from an object made
+  // before anything goes. ends: that object ends at once, as a copy of an object of the alternative's class does, not with the
+  // full expression.
+  bool constReplaceAlternative(const ConstUnion& u, const ConstPlace& object, size_t which, const ConstObject& x, bool ends, int depth);
+
+  // Alternative `which` of the typed union at object set to x: assigned where the union holds it and its class is assigned
+  // (GlobalScope::alternativeAssigned), else replaced.
+  bool constSetAlternative(const ConstUnion& u, const ConstPlace& object, size_t which, const ConstObject& x, int depth);
+
+  // The IndexExpr of `u[X]`, or `(u[X])`, of a typed union u; null for another expression.
+  IndexExpr* alternativeNamed(Expr* target);
+
+  // The place of the alternative that `u[X] = x`, named being `u[X]`, assigns x to; where x took the place of what u held
+  // (constReplaceAlternative), replaced is set.
+  std::optional<ConstPlace> constAssignedAlternative(IndexExpr* named, const ConstObject& x, const BinaryExpr* assignment, const TypeContext& ctx, int depth, bool& replaced);
+
+  // `a = b` of two typed unions, by its implicit assignment (Emitter::assignTypedUnion): the data members of its own, then the
+  // alternative.
+  bool constAssignUnion(const ConstUnion& u, const ConstPlace& place, const ConstObject& x, int depth);
+
   // A typed union's value read as codegen reads it: the tag it holds (an integer of its Tag type: `u == U::A`, `switch
   // (u)`), and the alternative of tag `which` (`u[U::A]`), which it must hold ("the typed union holds another
   // alternative", constWhy). Nullopt for a value of no typed union.

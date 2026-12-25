@@ -1,0 +1,114 @@
+// spec: `u[Item] = x` of an object whose class converts to Item assigns the Item held as `item = x` does, from what the conversion refers to; an Item whose operator= takes none of it is built anew, as another alternative is
+// factorio: none; until 2026-12-25 the program copied what the conversion refers to into a temporary and moved that (514 for 53), and refused an Item that only its move assignment assigns
+class Item
+{
+public:
+  implicit Item(i32 n) : n(n) {}
+  Item(const Item& other) : n(other.n * 10 + 1) {}
+  Item(Item&& other) noexcept : n(other.n * 10 + 2) {}
+
+  Item& operator=(const Item& other)
+  {
+    this.n = other.n * 10 + 3;
+    return this;
+  }
+
+  Item& operator=(Item&& other)
+  {
+    this.n = other.n * 10 + 4;
+    return this;
+  }
+
+  i32 n;
+};
+
+struct Held
+{
+  Item item = Item(0);
+};
+
+class MoveAssigned
+{
+public:
+  MoveAssigned(i32 n) : item(n) {}
+  MoveAssigned(const MoveAssigned& other) : item(other.item) {}
+  MoveAssigned(MoveAssigned&& other) noexcept : item(std::move(other.item)) {}
+
+  MoveAssigned& operator=(MoveAssigned&& other)
+  {
+    this.item = std::move(other.item);
+    return this;
+  }
+
+  Item item;
+};
+
+template<typename T> struct Value
+{
+  implicit operator T() const { return T{5}; }
+};
+
+template<typename T> struct Constant
+{
+  implicit operator const T&() const { return this.object; }
+
+  T object = T{5};
+};
+
+template<typename T> struct Lvalue
+{
+  implicit operator T&() { return this.object; }
+
+  T object = T{5};
+};
+
+template<typename T> struct Ending
+{
+  implicit operator T&&() { return std::move(this.object); }
+
+  T object = T{5};
+};
+
+i32 number(const Item& item) { return item.n; }
+i32 number(const Held& held) { return held.item.n; }
+i32 number(const MoveAssigned& object) { return object.item.n; }
+
+template<typename T> union enum class U : u8
+{
+  { {Object, T}, {Number, i32} }
+};
+
+template<typename T, template<typename> class Gives> i32 held()
+{
+  U<T> u(U<T>::Tag::Object, T{0});
+  Gives<T> gives;
+  u[U<T>::Tag::Object] = gives;
+  return number(u[U<T>::Tag::Object]);
+}
+
+template<typename T, template<typename> class Gives> i32 another()
+{
+  U<T> u(U<T>::Tag::Number, 1);
+  Gives<T> gives;
+  u[U<T>::Tag::Object] = gives;
+  return number(u[U<T>::Tag::Object]);
+}
+
+template<typename T> void show()
+{
+  std::println("held ", held<T, Value>(), " ", held<T, Constant>(), " ", held<T, Lvalue>(), " ", held<T, Ending>(),
+               ", another ", another<T, Value>(), " ", another<T, Constant>(), " ", another<T, Lvalue>(), " ",
+               another<T, Ending>());
+  constexpr i32 HELD[] = {held<T, Value>(), held<T, Constant>(), held<T, Lvalue>(), held<T, Ending>()};
+  constexpr i32 ANOTHER[] = {another<T, Value>(), another<T, Constant>(), another<T, Lvalue>(), another<T, Ending>()};
+  std::println("held ", HELD[0], " ", HELD[1], " ", HELD[2], " ", HELD[3],
+               ", another ", ANOTHER[0], " ", ANOTHER[1], " ", ANOTHER[2], " ", ANOTHER[3]);
+}
+
+i32 main()
+{
+  show<Item>();
+  show<Held>();
+  show<MoveAssigned>();
+  return 0;
+}

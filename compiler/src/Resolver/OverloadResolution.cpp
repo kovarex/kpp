@@ -7903,6 +7903,9 @@ auto GlobalScope::Impl::compareImplicitAssignment(ClassDecl* def, const Ty* self
     return -1;
   const int rank = conversionRank(rhs, param, 0);
   const Ty* list = types.stripRef(rhs)->isBraceList() ? types.stripRef(rhs) : nullptr;
+  // (`move(x)` of a const x: a `U&&` binds it before `const T&` does, [over.ics.rank] 3.2.3)
+  if (!list && rank < 4 && rank == implicitRank && rhs->kind != TyKind::LRef && param->kind == TyKind::RRef && implicitParam->kind == TyKind::LRef)
+    return -1;
   if (list && isInitializerList(types.unqualified(types.stripRef(param))))
     return implicitRank < 4 && implicitRank < rank ? 1 : -1; // ([over.ics.rank] 3.1: before any other object made of the list)
   if (implicitRank < 4 || rank < 4 || rank >= NotViable)

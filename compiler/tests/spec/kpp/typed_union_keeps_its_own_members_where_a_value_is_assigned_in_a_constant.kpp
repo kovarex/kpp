@@ -1,0 +1,42 @@
+// spec: `u = x` and `u[X] = x` set a typed union's alternative and keep its own data members, in a constant as in the program (design.md 8.5)
+// factorio: none; until 2026-12-25 `u = x` in a constant made the whole union anew, its own members at their initializers again, without a word: 32 for 402
+union enum class Input : u8
+{
+  { {Number, i32}, {Big, i64} }
+
+  i32 tick = 3;
+};
+
+i64 another()
+{
+  Input a = Input::Number(1);
+  a.tick = 40;
+  a = i64(2);
+  return a.tick * 10 + a[Input::Tag::Big];
+}
+
+i64 theSame()
+{
+  Input a = Input::Number(1);
+  a.tick = 40;
+  a = 2;
+  return a.tick * 10 + a[Input::Tag::Number];
+}
+
+i64 whole()
+{
+  Input a = Input::Number(1);
+  Input b = Input::Big(8);
+  a.tick = 40;
+  b.tick = 50;
+  a = b;
+  return a.tick * 10 + a[Input::Tag::Big];
+}
+
+int main()
+{
+  constexpr i64 ANOTHER = another(), THE_SAME = theSame(), WHOLE = whole();
+  std::println("constants:   ", ANOTHER, " ", THE_SAME, " ", WHOLE);
+  std::println("the program: ", another(), " ", theSame(), " ", whole());
+  return 0;
+}

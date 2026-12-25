@@ -1,0 +1,89 @@
+// spec: a typed union assigned in a constant builds another alternative by its class's copy or move constructor, as in the program (design.md 8.5)
+// factorio: none; until 2026-12-25 a constant wrote the value over what the union held: `a = b` gave 5 where the copy constructor counts it up to 6, and `a = std::move(b)` 5 for 15, without a word
+class Counted
+{
+public:
+  Counted(i32 n) : n(n) {}
+  Counted(const Counted& other) : n(other.n + 1) {}
+
+  i32 n = 0;
+};
+
+class CountedMove
+{
+public:
+  CountedMove(i32 n) : n(n) {}
+  CountedMove(const CountedMove& other) = default;
+  CountedMove(CountedMove&& other) : n(other.n + 10) {}
+
+  CountedMove& operator=(const CountedMove& other) = default;
+  CountedMove& operator=(CountedMove&& other) = default;
+
+  i32 n = 0;
+};
+
+template<typename T>
+union enum class Held : u8
+{
+  { {Number, i32}, {Item, T}, {Nothing, void} }
+};
+
+i32 copied()
+{
+  using U = Held<Counted>;
+  U a = U::Number(1);
+  const U b = U::Item(5);
+  a = b;
+  return a[U::Tag::Item].n;
+}
+
+i32 assigned()
+{
+  using U = Held<Counted>;
+  U a = U::Item(1);
+  const U b = U::Item(5);
+  a = b; // (the same alternative: by the implicit operator= of Counted, which copies n)
+  return a[U::Tag::Item].n;
+}
+
+i32 moved()
+{
+  using U = Held<CountedMove>;
+  U a = U::Number(1);
+  U b = U::Item(5);
+  a = std::move(b);
+  return a[U::Tag::Item].n;
+}
+
+struct Slot
+{
+  i32 index = 0;
+  Held<Counted> held;
+};
+
+i32 inAStruct()
+{
+  using U = Held<Counted>;
+  Slot x;
+  Slot y;
+  y.held = U::Item(5);
+  x = y;
+  return x.held[U::Tag::Item].n;
+}
+
+i32 inAnArray()
+{
+  using U = Held<Counted>;
+  std::Array<U, 2> x = {U::Number(1), U::Item(2)};
+  const std::Array<U, 2> y = {U::Item(5), U::Item(6)};
+  x = y;
+  return x[0][U::Tag::Item].n * 10 + x[1][U::Tag::Item].n;
+}
+
+int main()
+{
+  constexpr i32 COPIED = copied(), ASSIGNED = assigned(), MOVED = moved(), IN_A_STRUCT = inAStruct(), IN_AN_ARRAY = inAnArray();
+  std::println("constants:   ", COPIED, " ", ASSIGNED, " ", MOVED, " ", IN_A_STRUCT, " ", IN_AN_ARRAY);
+  std::println("the program: ", copied(), " ", assigned(), " ", moved(), " ", inAStruct(), " ", inAnArray());
+  return 0;
+}

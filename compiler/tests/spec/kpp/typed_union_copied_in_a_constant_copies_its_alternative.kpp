@@ -1,0 +1,97 @@
+// spec: a typed union copied or moved in a constant copies or moves the alternative that it holds by its class's constructor, and is destroyed as in the program (design.md 8.5)
+// factorio: none; until 2026-12-25 a typed union with an alternative whose copy constructor or destructor runs code could not be copied in a constant
+struct Log
+{
+  i64 events = 0;
+
+  void add(i32 event) { this.events = this.events * 10 + event; }
+};
+
+// Says what is done to it: copied (1), moved (2), destroyed (5).
+class Item
+{
+public:
+  Item(i32 n, Log& log) : n(n), log(&log) {}
+  Item(const Item& other) : n(other.n), log(other.log) { this.log->add(1); }
+  Item(Item&& other) : n(other.n), log(other.log)
+  {
+    this.log->add(2);
+    other.n = 0;
+  }
+  ~Item() { this.log->add(5); }
+
+  i32 n;
+  Log* log;
+};
+
+union enum class Held : u8
+{
+  { {Number, i32}, {Item, Item}, {Nothing, void} }
+};
+
+struct Slot
+{
+  i32 index = 0;
+  Held held;
+};
+
+enum class Way : u8 { Copied, Moved, Returned, InAStruct, FromAnObject, FromAMovedObject, OfANumber };
+
+Held same(Held held) { return held; }
+
+i64 ran(Way way)
+{
+  Log log;
+  i64 number = 0;
+  {
+    Held a = Held::Item(3, log);
+    Item item(4, log);
+    log.events = 0;
+    switch (way)
+    {
+      case Way::Copied:
+        Held b = a;
+        number = b[Held::Tag::Item].n * 10 + a[Held::Tag::Item].n;
+      case Way::Moved:
+        Held b = std::move(a);
+        number = b[Held::Tag::Item].n * 10 + a[Held::Tag::Item].n;
+      case Way::Returned:
+        Held b = same(a);
+        number = b[Held::Tag::Item].n * 10 + a[Held::Tag::Item].n;
+      case Way::InAStruct:
+        Slot slot{1, a};
+        Slot other = slot;
+        number = other.held[Held::Tag::Item].n * 10 + other.index;
+      case Way::FromAnObject:
+        Held b = item;
+        number = b[Held::Tag::Item].n * 10 + item.n;
+      case Way::FromAMovedObject:
+        Held b = std::move(item);
+        number = b[Held::Tag::Item].n * 10 + item.n;
+      case Way::OfANumber:
+        Held b = Held::Number(7);
+        Held c = b;
+        number = c[Held::Tag::Number];
+    }
+  }
+  return log.events * 100 + number;
+}
+
+template<Way WAY>
+void show()
+{
+  constexpr i64 IN_A_CONSTANT = ran(WAY);
+  std::println(WAY, ": ", IN_A_CONSTANT, " ", ran(WAY));
+}
+
+int main()
+{
+  show<Way::Copied>();
+  show<Way::Moved>();
+  show<Way::Returned>();
+  show<Way::InAStruct>();
+  show<Way::FromAnObject>();
+  show<Way::FromAMovedObject>();
+  show<Way::OfANumber>();
+  return 0;
+}

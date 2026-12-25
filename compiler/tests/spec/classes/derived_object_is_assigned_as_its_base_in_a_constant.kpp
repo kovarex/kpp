@@ -1,0 +1,109 @@
+// spec: `base = derived` in a constant runs the operator= of what the base holds, a copy's or a move's as the derived object is given, as in the program
+// factorio: none; until 2026-12-25 a constant copied the bytes of the base and ran no operator= of its members (5 for 53 and 54)
+struct Part
+{
+  Part(i32 n) : n(n) {}
+  Part(const Part& other) : n(other.n * 10 + 1) {}
+  Part(Part&& other) : n(other.n * 10 + 2) {}
+
+  Part& operator=(const Part& other)
+  {
+    this.n = other.n * 10 + 3;
+    return this;
+  }
+
+  Part& operator=(Part&& other)
+  {
+    this.n = other.n * 10 + 4;
+    other.n = 0;
+    return this;
+  }
+
+  i32 n;
+};
+
+struct Item
+{
+  Part part = Part(5);
+};
+
+struct Named : public Item
+{
+  i32 name = 7;
+};
+
+struct Placed : public Named
+{
+  i32 place = 8;
+};
+
+template<typename Derived> i32 copied()
+{
+  Item item;
+  Derived derived;
+  item = derived;
+  return item.part.n * 100 + derived.part.n;
+}
+
+template<typename Derived> i32 copiedConst()
+{
+  Item item;
+  const Derived derived;
+  item = derived;
+  return item.part.n * 100 + derived.part.n;
+}
+
+template<typename Derived> i32 moved()
+{
+  Item item;
+  Derived derived;
+  item = std::move(derived);
+  return item.part.n * 100 + derived.part.n;
+}
+
+template<typename Derived> i32 made()
+{
+  Item item;
+  item = Derived();
+  return item.part.n;
+}
+
+template<typename Derived> i32 called()
+{
+  Item item;
+  Derived derived;
+  item.operator=(derived);
+  return item.part.n * 100 + derived.part.n;
+}
+
+template<typename Derived> i32 inAMember()
+{
+  struct Holder
+  {
+    Item item;
+  };
+  Holder holder;
+  Derived derived;
+  holder.item = derived;
+  return holder.item.part.n * 100 + derived.part.n;
+}
+
+template<typename Derived> void show()
+{
+  constexpr i32 COPIED = copied<Derived>();
+  constexpr i32 COPIED_CONST = copiedConst<Derived>();
+  constexpr i32 MOVED = moved<Derived>();
+  constexpr i32 MADE = made<Derived>();
+  constexpr i32 CALLED = called<Derived>();
+  constexpr i32 IN_A_MEMBER = inAMember<Derived>();
+  std::println(copied<Derived>(), " ", copiedConst<Derived>(), " ", moved<Derived>(), " ", made<Derived>(), " ",
+               called<Derived>(), " ", inAMember<Derived>());
+  std::println(COPIED, " ", COPIED_CONST, " ", MOVED, " ", MADE, " ", CALLED, " ", IN_A_MEMBER);
+}
+
+i32 main()
+{
+  show<Named>();
+  show<Placed>();
+  return 0;
+}

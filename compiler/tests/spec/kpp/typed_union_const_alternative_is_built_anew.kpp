@@ -1,0 +1,54 @@
+// spec: an alternative that is const is never assigned: `a = b` destroys the one held and builds another (design.md 8.5)
+// factorio: none; until 2026-12-25 the operator= of its class was called for the const object
+class Text
+{
+public:
+  Text(i32 size) : size(size) {}
+  Text(const Text& other) : size(other.size), built(other.built + 1), assigned(other.assigned) {}
+
+  Text& operator=(const Text& other)
+  {
+    this.size = other.size;
+    ++this.assigned;
+    return this;
+  }
+
+  void appendTo(std::String& out) const { out << this.size << " built " << this.built << " assigned " << this.assigned; }
+
+  i32 size;
+  i32 built = 0;
+  i32 assigned = 0;
+};
+
+template<typename T>
+union enum class Held : u8
+{
+  { {Fixed, T}, {Number, const i32}, {Nothing, void} }
+};
+
+template<typename T>
+Text copied()
+{
+  using U = Held<T>;
+  U a = U::Fixed(1);
+  const U b = U::Fixed(2);
+  a = b;
+  return Text(a[U::Tag::Fixed]);
+}
+
+template<typename T>
+i32 number()
+{
+  using U = Held<T>;
+  U a = U::Number(1);
+  const U b = U::Number(2);
+  a = b;
+  return a[U::Tag::Number];
+}
+
+int main()
+{
+  std::println("const: ", copied<const Text>(), "; ", number<const Text>());
+  std::println("not:   ", copied<Text>(), "; ", number<Text>());
+  return 0;
+}

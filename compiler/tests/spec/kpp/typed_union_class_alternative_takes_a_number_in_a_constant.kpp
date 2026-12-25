@@ -1,0 +1,101 @@
+// spec: design.md 8.5, "Assignment": `u[Name] = 4` of an alternative whose class takes a number by a constructor marked implicit, or by an operator= of its own, in a constant as in the program: the alternative held is assigned, another one built
+// factorio: none; until 2026-12-25 a constant refused such an assignment where another alternative was held ("the typed union holds another alternative")
+class Counts
+{
+public:
+  implicit Counts(i32 n) : n(n) {}
+  Counts(const Counts& other) : n(other.n * 10 + 1) {}
+
+  Counts& operator=(const Counts& other)
+  {
+    this.n = other.n * 10 + 2;
+    return this;
+  }
+
+  i32 n;
+};
+
+class CountsMoves
+{
+public:
+  implicit CountsMoves(i32 n) : n(n) {}
+  CountsMoves(CountsMoves&& other) noexcept : n(other.n * 10 + 5) {}
+
+  CountsMoves& operator=(CountsMoves&& other)
+  {
+    this.n = other.n * 10 + 6;
+    return this;
+  }
+
+  i32 n;
+};
+
+class TakesNumber
+{
+public:
+  implicit TakesNumber(i32 n) noexcept : n(n) {}
+  TakesNumber(const TakesNumber& other) : n(other.n * 10 + 1) {}
+  TakesNumber(TakesNumber&& other) noexcept : n(other.n * 10 + 5) {}
+
+  TakesNumber& operator=(i32 n)
+  {
+    this.n = n * 10 + 3;
+    return this;
+  }
+
+  i32 n;
+};
+
+template<typename T>
+union enum class Held : u8
+{
+  { {Text, std::StringView}, {Item, T}, {Nothing, void} }
+};
+
+enum class Way : u8 { Held, Another, HeldOfAChar, AnotherOfABool, AnotherOfAConstant };
+
+template<typename T>
+i32 set(Way way)
+{
+  using U = Held<T>;
+  U held = U::Item(1);
+  U another = U::Nothing();
+  const i32 constant = 6;
+  switch (way)
+  {
+    case Way::Held:
+      held[U::Tag::Item] = 4;
+    case Way::Another:
+      another[U::Tag::Item] = 4;
+    case Way::HeldOfAChar:
+      held[U::Tag::Item] = 'a';
+    case Way::AnotherOfABool:
+      another[U::Tag::Item] = true;
+    case Way::AnotherOfAConstant:
+      another[U::Tag::Item] = constant;
+  }
+  return another == U::Tag::Item ? another[U::Tag::Item].n : held[U::Tag::Item].n;
+}
+
+template<typename T, Way WAY>
+void show()
+{
+  constexpr i32 IN_A_CONSTANT = set<T>(WAY);
+  std::print(" ", IN_A_CONSTANT, " ", set<T>(WAY), ";");
+}
+
+template<typename T>
+void all()
+{
+  for constexpr (auto way : enumerators(Way))
+    show<T, way.value>();
+  std::println();
+}
+
+int main()
+{
+  all<Counts>();
+  all<CountsMoves>();
+  all<TakesNumber>();
+  return 0;
+}

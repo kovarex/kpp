@@ -386,8 +386,9 @@
     FunctionDecl* moveCtor = nullptr;         // C(C&&), or C(const C&&) where it is the only one
     FunctionDecl* moveCtorConst = nullptr;    // C(const C&&), which takes a const object too
     FunctionDecl* copyAssign = nullptr;       // operator=(const C&) or operator=(C)
-    FunctionDecl* copyAssignNonConst = nullptr;
+    FunctionDecl* copyAssignNonConst = nullptr; // operator=(C&)
     FunctionDecl* moveAssign = nullptr;       // operator=(C&&), or operator=(const C&&) where it is the only one
+    FunctionDecl* moveAssignConst = nullptr;  // operator=(const C&&), which takes a const object too
     bool destructor = false;
     bool copyTied = false;         // the class has two C(const C&), neither the better: its copy is ambiguous
     bool copyNonConstTied = false; // and two C(C&)
@@ -400,8 +401,24 @@
     bool moveCtorDeclared = false;
     bool copyAssignDeclared = false;
     bool moveAssignDeclared = false;
+
+    // The operator= of these that takes an object of the class which presents itself as given; null where none does.
+    FunctionDecl* assignmentFrom(GlobalScope::Given given) const
+    {
+      FunctionDecl* const own = given == GlobalScope::Given::Ending       ? moveAssign
+                              : given == GlobalScope::Given::ConstEnding ? moveAssignConst
+                              : given == GlobalScope::Given::Lvalue      ? copyAssignNonConst
+                                                                         : nullptr;
+      return own ? own : copyAssign;
+    }
   };
-  enum class TraitForm { Plain, Trivially, Nothrow };
+  enum class TraitForm
+  {
+    Plain,
+    Trivially,
+    Nothrow,
+    ByOwn // (an assignment's alone: by no other operator= than each class's own copy and move assignments, otherAssignment)
+  };
 
   // Whether a parameter's type is the class itself: 1 `const C&`, 2 `C&`, 3 `C&&`, 4 `C`, 5 `const C&&`; 0 not. The class by
   // any name: its own, `This`, an alias. of: the instance of the class template def that it must be (`const End<i32>&` in
@@ -421,7 +438,8 @@
                                      const Ty* from = nullptr, bool isBase = false, int depth = 0);
   // Whether each part of class or closure t (a base, a member, an alternative, a capture by value) that is given as partGiven
   // says makes its copy: what an implicit constructor, or one `= default`, does. Null where one is not known here.
-  std::optional<bool> partsCopy(const Ty* t, GlobalScope::Given given, std::string* why, std::vector<const Ty*>* classes, int depth);
+  // (of a typed union with alternativesAlone: whether an alternative can be made of the other's, as its assignment does)
+  std::optional<bool> partsCopy(const Ty* t, GlobalScope::Given given, std::string* why, std::vector<const Ty*>* classes, int depth, bool alternativesAlone = false);
   // What makes a part of class t, given so, where t has constructor templates: the part is direct-initialized ([class.copy.ctor]
   // 14), so that one of them may take it better than t's copy or move constructor. By::Constructor: that one; anything else: the
   // part cannot be made, why says so. Null: as objectCopy says, whose from, isBase, why and classes these are.
@@ -452,6 +470,11 @@
   bool objectParts(const Ty* t, std::vector<ObjectPart>& out);
   // The part p of class def, a closure's of none, as an error names it: `member lock`, `base`, `alternative text`, `capture`.
   std::string partText(const ObjectPart& p, const ClassDecl* def);
+  // Why member, of type t, is none of the union that declares it: it is a reference ([class.union.general] 2), as an alternative of
+  // a typed union may not be either (design.md 8.5). Empty: it is one, or the class is no union.
+  std::string referenceInUnion(const Decl* member, const Ty* t);
+  // The same of the members of c, a union of a class template, in its instance cls.
+  void checkInstanceUnion(const Ty* cls, ClassDecl* c);
   // Class t as a message names it, an anonymous struct or union with the class around it.
   std::string classText(const Ty* t);
   // Whether function f of a class, given a's arguments, is chosen over function g, which takes what it takes: f is the more
@@ -560,6 +583,46 @@
   // isMoveAssignable (move) and isCopyAssignable, likewise.
   // isBase: t is a base of from, whose protected operator= serves it, that of a member's class does not.
   std::optional<bool> assignableFromSelf(const Ty* t, bool move, TraitForm form, int depth = 0, const Ty* from = nullptr, bool isBase = false);
+  // The same from an object of t that presents itself as given.
+  std::optional<bool> assignableFrom(const Ty* t, GlobalScope::Given given, TraitForm form, int depth = 0, const Ty* from = nullptr, bool isBase = false);
+  // The same by t's copy and move assignments alone, declared or implicit, whatever other operator= takes the object better.
+  std::optional<bool> assignableByOwn(const Ty* t, GlobalScope::Given given, TraitForm form, int depth = 0, const Ty* from = nullptr, bool isBase = false);
+  // As GlobalScope::assignedObjectAs.
+  GlobalScope::Given assignedObjectAs(const Ty* t, const Ty* given);
+  // As GlobalScope::assignedPartsAs, of class t, an object of which presents itself as given.
+  GlobalScope::Given assignedPartsAs(const Ty* t, GlobalScope::Given given, int depth = 0);
+  // As GlobalScope::assignsNonConstAlone.
+  bool assignsNonConstAlone(const Ty* t);
+  // Whether an object of class t that presents itself as given is assigned to no other since t's assignment, its own or the implicit
+  // one, takes a non-const object alone ([class.copy.assign] 2).
+  bool assignsNoConst(const Ty* t, GlobalScope::Given given);
+  // As GlobalScope::otherAssignment. args: gets the arguments the function is called with, its class's and those deduced.
+  // conversions: whether a conversion function of the object's may make what the function takes, as in `a = b`; the implicit assignment
+  // of a class finds that of a base or a member without them.
+  FunctionDecl* otherAssignment(const Ty* t, GlobalScope::Given given, Subst* args = nullptr, bool conversions = true);
+  // Whether class t declares an operator= that is none of its copy and move assignments, or a using-declaration brings one in.
+  bool hasOtherAssignment(const Ty* t);
+  // Whether a copy or move assignment of class t, declared or implicit, takes an object of t that presents itself as given as well as
+  // a function made of a template can, which is then not chosen ([over.match.best.general] 2.4).
+  bool ownAssignmentTakes(const Ty* t, GlobalScope::Given given);
+  // Whether the implicit copy assignment of class t is operator=(const T&), as where each part's class has a copy assignment that
+  // takes a const object, or else operator=(T&) ([class.copy.assign] 2).
+  bool implicitAssignmentTakesConst(const Ty* t, int depth = 0);
+  // The base or member of class t that is assigned from a non-const object alone, as a message names it ("its member part of type
+  // Part"), where t is not assigned from one that presents itself as given; empty where there is none.
+  std::string partAssignedNoConst(const Ty* t, GlobalScope::Given given);
+  // The same of typed union u by its move assignment (move) or its copy assignment alone (design.md 8.5): its own members are
+  // assigned, and so is the alternative that both hold (alternativeAssigned); another is destroyed and the other's is built.
+  std::optional<bool> typedUnionAssigned(const Ty* u, ClassDecl* def, bool move, TraitForm form, int depth);
+  // Whether an alternative that typed union u holds takes an object of its type which presents itself as given by its class's
+  // operator=: one that has none to call (it is const, the operator= is deleted or out of u's reach) is destroyed and built anew.
+  std::optional<bool> alternativeAssigned(const Ty* alternative, GlobalScope::Given given, const Ty* u, int depth = 1);
+  // As GlobalScope::alternativeTakes.
+  std::optional<bool> alternativeTakes(const Ty* alternative, const Ty* given, const BinaryExpr* assignment, const Ty* u);
+  // As GlobalScope::alternativeBuiltInPlace.
+  bool alternativeBuiltInPlace(const Ty* t, const Ty* given, bool direct);
+  // The type of typed union u's alternative that a value of the type sets (design.md 8.5, `u = x`): that of exactly one, else null.
+  const Ty* alternativeOf(const Ty* u, ClassDecl* def, const Ty* value);
 
   // The implicit (or defaulted) special member of a class exists, is trivial or nothrow, when
   // every base and member's does; an assignment also needs no reference or const member, and a

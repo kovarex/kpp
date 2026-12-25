@@ -1,0 +1,126 @@
+// spec: design.md "struct and class": the traits of assignments and a requirement ask for the operator= that overload resolution chooses, a function made of a template among them, and for the one that takes each base and member in the implicit assignment, for which none of the member's conversion functions is used ([class.copy.assign] 7, 12)
+// factorio: none; until 2026-12-25 only the copy and move assignments of a part's class were asked: `a = std::move(b)` of a class whose member takes that by a deleted, a private or a throwing template held as if by its copy assignment
+class Throws
+{
+public:
+  Throws() {}
+  Throws(const Throws& other) = default;
+  Throws& operator=(const Throws& other) = default;
+  template<typename U> Throws& operator=(U&& other) { this.n = other.n; return this; }
+
+  i32 n = 0;
+};
+
+class Quiet
+{
+public:
+  Quiet() {}
+  Quiet(const Quiet& other) = default;
+  Quiet& operator=(const Quiet& other) = default;
+  template<typename U> Quiet& operator=(U&& other) noexcept { this.n = other.n; return this; }
+
+  i32 n = 0;
+};
+
+class Deleted
+{
+public:
+  Deleted() {}
+  Deleted(const Deleted& other) = default;
+  Deleted& operator=(const Deleted& other) = default;
+  template<typename U> Deleted& operator=(U&& other) = delete;
+
+  i32 n = 0;
+};
+
+class NotForRvalues
+{
+public:
+  NotForRvalues() {}
+  NotForRvalues(const NotForRvalues& other) = default;
+  NotForRvalues& operator=(NotForRvalues& other) { this.n = other.n; return this; }
+
+  i32 n = 0;
+
+private:
+  template<typename U> NotForRvalues& operator=(U&& other) { this.n = other.n; return this; }
+};
+
+class ByTemplateAlone
+{
+public:
+  ByTemplateAlone() {}
+  ByTemplateAlone(ByTemplateAlone&& other) = default;
+  template<typename U> ByTemplateAlone& operator=(U&& other) { this.n = other.n; return this; }
+
+  i32 n = 0;
+};
+
+class ForLarger
+{
+public:
+  ForLarger() {}
+  ForLarger(const ForLarger& other) = default;
+  ForLarger& operator=(const ForLarger& other) noexcept { this.n = other.n; return this; }
+  template<typename U> ForLarger& operator=(U&& other) requires (sizeof(U) > 100) { this.n = other.n; return this; }
+
+  i32 n = 0;
+};
+
+// (an object that ends goes to the operator=(i32) through its own conversion function; a member does not)
+class OfNumber
+{
+public:
+  OfNumber() {}
+  OfNumber(const OfNumber& other) = default;
+  OfNumber& operator=(OfNumber& other) { this.n = other.n; return this; }
+  OfNumber& operator=(i32 n) { this.n = n; return this; }
+  implicit operator i32() const { return this.n; }
+
+  i32 n = 0;
+};
+
+template<typename Part>
+struct Holds
+{
+  Part part;
+};
+
+template<typename Part>
+class Derived : public Part
+{
+public:
+  i32 more = 0;
+};
+
+template<typename T>
+void show(std::StringView name)
+{
+  std::print(name, ": copied ", std::isCopyAssignable<T>, " ", std::isTriviallyCopyAssignable<T>, " ",
+             std::isNothrowCopyAssignable<T>, ", moved ", std::isMoveAssignable<T>, " ", std::isTriviallyMoveAssignable<T>, " ",
+             std::isNothrowMoveAssignable<T>);
+  std::println("; a = b ", requires (T a, T b) { a = b; }, ", constant ", requires (T a, const T b) { a = b; },
+               ", moved ", requires (T a, T b) { a = std::move(b); },
+               ", moved constant ", requires (T a, const T b) { a = static_cast<const T&&>(b); },
+               ", made ", requires (T a) { a = T(); });
+}
+
+template<typename Part>
+void showAll(std::StringView name)
+{
+  show<Part>(name);
+  show<Holds<Part>>("  a member");
+  show<Derived<Part>>("  a base");
+}
+
+i32 main()
+{
+  showAll<Throws>("Throws");
+  showAll<Quiet>("Quiet");
+  showAll<Deleted>("Deleted");
+  showAll<NotForRvalues>("NotForRvalues");
+  showAll<ByTemplateAlone>("ByTemplateAlone");
+  showAll<ForLarger>("ForLarger");
+  showAll<OfNumber>("OfNumber");
+  return 0;
+}

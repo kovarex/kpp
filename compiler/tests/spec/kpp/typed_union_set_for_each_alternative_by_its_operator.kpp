@@ -1,0 +1,125 @@
+// spec: design.md 8.5: `u[a] = x` for each alternative a of a loop, in a function template, and `u = x` in a generic lambda, run the operator= and the constructor of that alternative's class for x as it is given
+// factorio: none; until 2026-12-25 an object that is not const was taken for a const one (43 for 47), and a number by a constructor that is not marked implicit (51 for 52), without a word
+class Both
+{
+public:
+  Both() = default;
+  Both(i32 n) : n(n) {}
+  Both(const Both& other) : n(other.n * 10 + 1) {}
+  Both(Both& other) : n(other.n * 10 + 5) {}
+  Both(Both&& other) noexcept : n(other.n * 10 + 2) {}
+
+  Both& operator=(const Both& other)
+  {
+    this.n = other.n * 10 + 3;
+    return this;
+  }
+
+  Both& operator=(Both& other)
+  {
+    this.n = other.n * 10 + 7;
+    return this;
+  }
+
+  Both& operator=(Both&& other)
+  {
+    this.n = other.n * 10 + 4;
+    return this;
+  }
+
+  i32 n = 1;
+};
+
+class ByValue
+{
+public:
+  ByValue() = default;
+  ByValue(i32 n) : n(n) {}
+  ByValue(const ByValue& other) : n(other.n * 10 + 1) {}
+  ByValue(ByValue&& other) noexcept : n(other.n * 10 + 2) {}
+
+  ByValue& operator=(ByValue other)
+  {
+    this.n = other.n * 10 + 3;
+    return this;
+  }
+
+  i32 n = 1;
+};
+
+class FromNumber
+{
+public:
+  FromNumber() = default;
+  FromNumber(i32 n) : n(n * 10 + 1) {}
+  implicit FromNumber(i64 n) : n(i32(n) * 10 + 2) {}
+
+  i32 n = 1;
+};
+
+class TakesNumber
+{
+public:
+  TakesNumber() = default;
+  TakesNumber(i32 n) : n(n * 10 + 1) {}
+
+  TakesNumber& operator=(i32 n)
+  {
+    this.n = n * 10 + 7;
+    return this;
+  }
+
+  i32 n = 1;
+};
+
+union enum class U : u8
+{
+  { {Both, Both}, {ByValue, ByValue}, {FromNumber, FromNumber}, {TakesNumber, TakesNumber} }
+
+  i32 own = 7;
+};
+
+i32 numberOf(const U& u) { return u[].n; }
+
+template<bool HELD>
+void eachAlternative()
+{
+  for constexpr (auto a : alternatives(U))
+  {
+    a.type object;
+    object.n = 4;
+    const a.type constant = a.type();
+    U u = HELD ? U(a.tag) : a.tag == U::Tag::Both ? U(U::Tag::ByValue) : U(U::Tag::Both);
+    U v = u;
+    U w = u;
+    U x = u;
+    U y = u;
+    U z = u;
+    u[a] = object;
+    v[a] = constant;
+    w[a] = a.type();
+    x = object;
+    y[a] = std::move(object);
+    if constexpr (std::isSame<a.type, FromNumber> || std::isSame<a.type, TakesNumber>)
+      z[a] = 5;
+    std::print(HELD ? "held " : "another ", a.name, ": ", numberOf(u), " ", numberOf(v), " ", numberOf(w), " ");
+    std::println(numberOf(x), " ", numberOf(y), " ", numberOf(z));
+  }
+}
+
+int main()
+{
+  eachAlternative<true>();
+  eachAlternative<false>();
+  auto set = [](auto& u, auto&& value) {
+    u = std::forward<decltype(value)>(value);
+    return numberOf(u);
+  };
+  U u;
+  Both both(4);
+  const Both constant(4);
+  ByValue byValue(4);
+  std::println(set(u, both), " ", set(u, constant), " ", set(u, std::move(both)), " ", set(u, byValue), " ", set(u, ByValue(5)),
+               " ", set(u, FromNumber(5)));
+  return 0;
+}

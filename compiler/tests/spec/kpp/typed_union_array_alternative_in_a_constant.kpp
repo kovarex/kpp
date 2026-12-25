@@ -1,0 +1,124 @@
+// spec: an alternative that is an array is set through a temporary array whose elements move, copied and moved element by element, and assigned so where the same alternative is held, in a constant as in the program (design.md 8.5)
+// factorio: none; until 2026-12-25 none of it could be evaluated in a constant
+using Pair = Item[2];
+
+struct Log
+{
+  i64 events = 0;
+
+  void add(i32 event) { this.events = this.events * 10 + event; }
+};
+
+// Says what is done to it: copied (1), moved (2), copy assigned (3), move assigned (4), destroyed (5).
+class Item
+{
+public:
+  Item(i32 n, Log* log) : n(n), log(log) {}
+  Item(const Item& other) : n(other.n), log(other.log) { this.log->add(1); }
+  Item(Item&& other) : n(other.n), log(other.log)
+  {
+    this.log->add(2);
+    other.n = 0;
+  }
+  ~Item() { this.log->add(5); }
+
+  Item& operator=(const Item& other)
+  {
+    this.n = other.n;
+    this.log->add(3);
+    return this;
+  }
+
+  Item& operator=(Item&& other)
+  {
+    this.n = other.n;
+    this.log->add(4);
+    other.n = 0;
+    return this;
+  }
+
+  i32 n;
+  Log* log;
+};
+
+union enum class U : u8
+{
+  { {Number, i32}, {Pair, Pair}, {One, Item}, {Stop, void} }
+};
+
+i64 listed()
+{
+  Log log;
+  U a = U::Number(3);
+  a[U::Tag::Pair] = {Item(4, &log), Item(6, &log)};
+  return log.events * 100 + a[U::Tag::Pair][0].n * 10 + a[U::Tag::Pair][1].n;
+}
+
+i64 copiedOver(bool same, bool move)
+{
+  Log log;
+  U a = U::Number(3);
+  U b = U::Number(3);
+  if (same)
+    a[U::Tag::Pair] = {Item(1, &log), Item(2, &log)};
+  b[U::Tag::Pair] = {Item(4, &log), Item(6, &log)};
+  log.events = 0;
+  if (move)
+    a = std::move(b);
+  else
+    a = b;
+  return log.events * 100 + a[U::Tag::Pair][0].n * 10 + a[U::Tag::Pair][1].n;
+}
+
+i64 overAnother(bool move)
+{
+  Log log;
+  U a = U::One(8, &log);
+  U b = U::Number(3);
+  b[U::Tag::Pair] = {Item(4, &log), Item(6, &log)};
+  log.events = 0;
+  if (move)
+    a = std::move(b);
+  else
+    a = b;
+  return log.events * 100 + a[U::Tag::Pair][0].n * 10 + a[U::Tag::Pair][1].n;
+}
+
+i64 back()
+{
+  Log log;
+  U a = U::One(8, &log);
+  U b = U::Number(3);
+  b[U::Tag::Pair] = {Item(4, &log), Item(6, &log)};
+  log.events = 0;
+  b = a;
+  return log.events;
+}
+
+i64 made()
+{
+  Log log;
+  U b = U::Number(3);
+  b[U::Tag::Pair] = {Item(4, &log), Item(6, &log)};
+  log.events = 0;
+  U a = b;
+  U c = std::move(a);
+  return log.events * 100 + c[U::Tag::Pair][0].n * 10 + c[U::Tag::Pair][1].n;
+}
+
+int main()
+{
+  constexpr i64 LISTED = listed(), COPIED = copiedOver(false, false), MOVED = copiedOver(false, true);
+  constexpr i64 COPY_ASSIGNED = copiedOver(true, false), MOVE_ASSIGNED = copiedOver(true, true);
+  constexpr i64 COPIED_OVER = overAnother(false), MOVED_OVER = overAnother(true), BACK = back(), MADE = made();
+  std::println("listed: ", LISTED, " ", listed());
+  std::println("copied: ", COPIED, " ", copiedOver(false, false));
+  std::println("moved: ", MOVED, " ", copiedOver(false, true));
+  std::println("copy assigned: ", COPY_ASSIGNED, " ", copiedOver(true, false));
+  std::println("move assigned: ", MOVE_ASSIGNED, " ", copiedOver(true, true));
+  std::println("copied over an Item: ", COPIED_OVER, " ", overAnother(false));
+  std::println("moved over an Item: ", MOVED_OVER, " ", overAnother(true));
+  std::println("an Item over it: ", BACK, " ", back());
+  std::println("made of another: ", MADE, " ", made());
+  return 0;
+}

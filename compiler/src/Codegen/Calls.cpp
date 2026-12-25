@@ -1794,7 +1794,7 @@ auto codegen::Emitter::defaultedOperation(FunctionDecl* f, const Ty* t, const st
     P op = P(f->name.last().opToken);
     if (op == P::Assign)
     {
-      memberwiseAssign(thisArg, src, t, at, given == Given::Ending);
+      memberwiseAssign(thisArg, src, t, at, given);
       return {thisArg, types.lref(t), false};
     }
     if (op == P::EqEq || op == P::NotEq)

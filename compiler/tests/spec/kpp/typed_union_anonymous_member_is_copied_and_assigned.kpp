@@ -1,0 +1,144 @@
+// spec: design.md 8.5, "Data members of its own": an anonymous union or struct among the data members that a typed union declares is one of its own: initialized, copied, moved, assigned and destroyed with the union, kept where a value is assigned, in the program as in a constant
+// factorio: none; until 2026-12-25 it was left out, without a word: never initialized, garbage in a copy, kept by `a = b`; a constant refused such a union
+struct Log
+{
+  i64 events = 0;
+
+  void add(i32 event) { this.events = this.events * 10 + event; }
+};
+
+// Says when it is copied (1), assigned (3) and destroyed (5).
+class Counted
+{
+public:
+  Counted() = default;
+  Counted(i32 n, Log& log) : n(n), log(&log) {}
+  Counted(const Counted& other) : n(other.n), log(other.log) { this.add(1); }
+  ~Counted() { this.add(5); }
+
+  Counted& operator=(const Counted& other)
+  {
+    this.n = other.n;
+    this.log = other.log;
+    this.add(3);
+    return this;
+  }
+
+  i32 n = 4;
+
+private:
+  void add(i32 event)
+  {
+    if (this.log)
+      this.log->add(event);
+  }
+
+  Log* log = nullptr;
+};
+
+union enum class Input : u8
+{
+  { {Number, i32}, {Big, i64}, {Nothing, void} }
+
+  union
+  {
+    i32 tick = 5;
+    u32 bits;
+  };
+
+  struct
+  {
+    Counted counted;
+    i32 last = 6;
+  };
+};
+
+// (an anonymous member alone)
+union enum class Alone : u8
+{
+  { {Number, i32}, {Nothing, void} }
+
+  union
+  {
+    i32 tick = 7;
+    u32 bits;
+  };
+};
+
+enum class Way : u8 { Default, Value, Copied, Moved, Assigned, MoveAssigned, SetByValue, SetByName, InAnArray };
+
+i64 of(const Input& u) { return u.tick * 100 + u.counted.n * 10 + u.last; }
+
+i64 ran(Way way)
+{
+  Log log;
+  i64 number = 0;
+  {
+    Input a = Input::Number(1);
+    a.tick = 1;
+    a.counted = Counted(2, log);
+    a.last = 3;
+    log.events = 0;
+    switch (way)
+    {
+      case Way::Default:
+        Input b;
+        number = of(b);
+      case Way::Value:
+        Input b = i64(4);
+        number = of(b);
+      case Way::Copied:
+        Input b = a;
+        number = of(b);
+      case Way::Moved:
+        Input b = std::move(a);
+        number = of(b);
+      case Way::Assigned:
+        Input b;
+        b = a;
+        number = of(b);
+      case Way::MoveAssigned:
+        Input b = Input::Nothing();
+        b = std::move(a);
+        number = of(b);
+      case Way::SetByValue:
+        a = i64(4);
+        number = of(a);
+      case Way::SetByName:
+        a[Input::Tag::Big] = 4;
+        number = of(a);
+      case Way::InAnArray:
+        Input b[2] = {a, Input::Big(3)};
+        b[1] = b[0];
+        number = of(b[0]) * 1000 + of(b[1]);
+    }
+  }
+  return log.events * 1000000 + number;
+}
+
+i32 alone()
+{
+  Alone a = Alone::Number(1);
+  Alone b;
+  b.tick = 8;
+  const i32 first = a.tick;
+  a = b;
+  const Alone c = a;
+  return first * 100 + a.tick * 10 + c.tick;
+}
+
+template<Way WAY>
+void show()
+{
+  constexpr i64 IN_A_CONSTANT = ran(WAY);
+  std::println(WAY, ": ", IN_A_CONSTANT, " ", ran(WAY));
+}
+
+int main()
+{
+  for constexpr (auto way : enumerators(Way))
+    show<way.value>();
+  constexpr i32 ALONE = alone();
+  std::println("alone: ", ALONE, " ", alone());
+  return 0;
+}

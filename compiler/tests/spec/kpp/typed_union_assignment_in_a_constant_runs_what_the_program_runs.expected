@@ -1,0 +1,4 @@
+All: Copy 32 12 SetCopy 33 13 FromCopy 33 13 Move 42 22 Creator 454 254 SetMove 43 23 SetTemporary 455 255 FromMove 43 23 FromTemporary 456 256 Number 57 7 Nothing 50 0
+CopyConstructor: Copy 2 13 SetCopy 3 14 FromCopy 3 14 Move 2 13 Creator 4 15 SetMove 3 14 SetTemporary 5 16 FromMove 3 14 FromTemporary 6 17 Number 7 7 Nothing 0 0
+Moves: Move 42 22 Creator 454 254 SetMove 43 23 SetTemporary 455 255 FromMove 43 23 FromTemporary 456 256 Number 57 7 Nothing 50 0
+Constant: Copy 512 12 SetCopy 513 13 FromCopy 513 13 Move 512 12 Creator 5154 154 SetMove 513 13 SetTemporary 5155 155 FromMove 513 13 FromTemporary 5156 156 Number 57 7 Nothing 50 0

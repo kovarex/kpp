@@ -133,19 +133,24 @@
     void assignOwnMembers(ClassDecl* c, const Ty* t, const std::string& dst, const std::string& src, bool move, Node* at);
     // Copies (or moves) the alternative src holds into dst, tag included.
     void copyAlternative(ClassDecl* c, const Ty* t, const std::string& dst, const std::string& src, Given given, Node* at);
+    // As std::variant's copy assignment: an alternative whose copy can throw and whose move cannot is copied before what the
+    // union holds goes, so that a throw leaves it as it was, and moved from that copy.
+    bool copiedFirst(ClassDecl* c, const Ty* t, size_t index, Node* at);
     // dst holds another alternative than src: its copy assignment (design.md 8.5).
     void copyOverAlternative(ClassDecl* c, const Ty* t, const std::string& dst, const std::string& src, Node* at);
-    // Whether an alternative of this type is a class with an operator= to call.
-    bool alternativeAssignable(const Ty* altTy, Node* at);
-    // dst and src hold one alternative: src's assigned to dst's, by its operator=.
+    // dst and src hold one alternative: src's assigned to dst's, by its operator= where it has one to call.
     void assignHeldAlternative(ClassDecl* c, const Ty* t, const std::string& dst, const std::string& src, bool move, Node* at);
-    // `p[Integer] = 5`: setAlternative for the alternative the left operand names.
-    Value assignAlternative(BinaryExpr* b);
+    // `p[Integer] = 5`: setAlternative for the alternative that the left operand, `p[Integer]`, names.
+    Value assignAlternative(BinaryExpr* b, IndexExpr* named);
+
+    // Whether `u = x`, u of the typed union c, assigns the union that x converts to, by a constructor of c's own or an operator of
+    // x's class: no alternative has x's type.
+    bool convertsToUnion(ClassDecl* c, const Ty* t, BinaryExpr* b);
     // rhs assigned to alternative index of the union at obj (`u[Name] = rhs`, named being that
     // assignment, or `u = rhs`, null): as std::variant's assignment (design.md 8.5).
     Value setAlternative(ClassDecl* c, const Ty* t, const std::string& obj, size_t index, Expr* rhs, BinaryExpr* named, Node* at);
     // setAlternative for an alternative kept on the heap (design.md 8.5, "inline(N)").
-    Value setBoxedAlternative(ClassDecl* c, const Ty* t, const std::string& obj, size_t index, Expr* rhs, Node* at);
+    Value setBoxedAlternative(ClassDecl* c, const Ty* t, const std::string& obj, size_t index, Expr* rhs, ConversionContext context, Node* at);
     // Whether operator= f takes a cls (its copy or move assignment), no value of another type.
     bool isAssignmentOf(FunctionDecl* f, const Ty* cls, Node* at);
     // The tag values of a typed union's alternatives, in declaration order (the cases of a switch).

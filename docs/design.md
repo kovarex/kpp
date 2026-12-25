@@ -989,7 +989,8 @@ if (p == Property::Integer) use(p[Integer]);     // p[Integer] on another tag: r
 switch (p) { case Integer: return std::toString(p[Integer]); case Text: return p[Text]; ... }
 ```
 An alternative is written `{Name, type}`, the tag first as an enum's enumerator is; `{type, Name}` is an error
-("expected the name of the alternative: an alternative is written {Name, type}"). It may have the name of its type,
+("expected the name of the alternative: an alternative is written {Name, type}"). It is of any type but a reference,
+which no union holds (an error, [class.union.general] 2: write a pointer). It may have the name of its type,
 `{Circle, Circle}`: in the alternatives' types a name that is a tag's and a type's around the union is the type's. A
 union may have methods. `switch (p)` is exhaustive, as for a kpp enum; copying, assignment and destruction follow the
 tag. A default-constructed union holds its first alternative, default-constructed. The tag's type is the nested kpp
@@ -1115,11 +1116,25 @@ branch, so a hand-packed integer of a type and an index can be a union enum with
 - x is evaluated first, a temporary `T(...)` included: it may read what the union holds, directly or through a
   reference, and if that throws the union keeps its alternative.
 - The alternative held takes x by its operator= (for x of another type the one the checker chose for it, as `get<T>(v)
-  = x`). An alternative whose class has no usable operator= (a const member, a deleted operator=) is destroyed and
-  built anew from the source's, so the union stays copy and move assignable (the traits say so).
+  = x`), a class that only moves by its move assignment. An alternative that is const, or whose class has no operator=
+  for x (a const member, a deleted operator=, one that takes no const object where x is one), is destroyed and built
+  anew of x, so the union stays copy and move assignable (the traits say so).
 - Another alternative goes, and the new one is built in its place from x. Where building it from x can throw and the
   class's move cannot, a temporary of the class is built before anything goes, and moved: such a throw leaves the
   union as it was.
+- x is taken as it is given: an object of the class, of one derived from it, or what the conversion function of
+  another object refers to, by the operator= or the constructor that takes a const object, one that is not, one that
+  ends. x of another type makes the alternative as `Item item = x;` does, by a constructor marked `implicit` alone
+  (std::variant builds another alternative by an explicit one too), and as `Item(x)` where an operator= of the class's
+  own takes x.
+- An alternative that is a typed union itself takes x of the type of one of its own alternatives as `inner = x` does,
+  and keeps its data members.
+- An alternative that is an array has no operator= that takes x: x makes a temporary array, whose elements move to
+  the place. `a = b` assigns, copies or moves its elements one by one.
+
+A constant runs the same, in the same order. The traits, `noexcept` and a requirement (`requires { u[Name] = x; }`)
+ask for all that the assignment may run: the constructor that builds another alternative and the destructor of the one
+that goes, beside the operator= of the one held.
 
 As for std::variant, an x that refers into the alternative held is gone when x goes to the place itself: `u[Name] =
 move(u[Other].member)`, a copy that cannot throw, a class whose move can. A class with no copy or move constructor
@@ -1139,7 +1154,9 @@ orders before every other, and `switch` on it aborts as on any invalid enum valu
 
 *Data members of its own*: data members declared in the union enum's body are built by their default member
 initializers before the alternative, copied, moved and assigned before it, and destroyed after it, as any class's
-members; traits (trivially copyable, default constructible, nothrow) count them. They are laid out first, then the
+members; traits (trivially copyable, default constructible, nothrow) count them. `u[Name] = x` and `u = x` of an
+alternative's value keep them. One that is const or a reference leaves the union no assignment, as it does any class:
+`a = b` is an error that names it, `u[Name] = x` still sets the alternative. They are laid out first, then the
 tag, then the alternatives' storage, so members and tag share one head as a hand-written tagged union has them:
 `union enum InputAction : u16 { {...} u64 updateTick; u16 playerIndex; }` with 112 bytes of alternatives is 128
 bytes. The debugger shows them before `[tag]`. A constructor of the union's own (not a copy or move constructor)
@@ -1197,7 +1214,8 @@ reading the source's alternative stops on the alternative check ("the typed unio
 never at null; assignment of the same alternative assigns the value (a source moved from replaces it), `u[Big] = x`
 assigns the value held or allocates a new one; destruction destroys the value and frees it; comparison compares
 values. A union with a boxed alternative is neither trivially copyable nor trivially destructible (a Vector copies it
-element by element), and is no constant (it is made at run time). Not built yet: a boxed alternative aligned to more
+element by element), its copy may throw and its move of that alternative does not, whatever the alternative's class
+does, and it is no constant (it is made at run time). Not built yet: a boxed alternative aligned to more
 than 16 bytes (an error), and the debugger shows a boxed alternative as its address.
 
 The converter's union for a std::variant has std::variant's API for the code it does not rewrite: `get<T>()`,
@@ -1625,6 +1643,15 @@ const. An implicit or defaulted move constructor that a part's class makes delet
 of it. Two that take the object equally well are an error, for an object of a derived class too. A part whose class has
 a constructor template that takes the part better than its copy or move constructor is made by the template, marked
 `implicit` or not, as every part is initialized directly.
+
+An assignment decides alike, by how the other object is given (`GlobalScope::Given`): the class's operator= that
+overload resolution takes for it, one that takes its parameter by value among them, or the implicit one, which assigns
+each base, member and element as `part = other.part` does ([class.copy.assign] 12): by the copy or move assignment of
+its class, or by a function made of a template where that takes the part better (`operator=(Pointer<U>&&)` beside
+`operator=(const Pointer&)`, for a part that ends). No conversion function of the part's makes what an operator= takes
+there. The implicit one takes a const object only where every part's class has a copy assignment that takes one: that of
+a class with a part whose class has an `operator=(Part&)` alone is `operator=(X&)`, and `x = constant`, `x = X()` and
+`x = move(y)` are errors ([class.copy.assign] 2), as they are for a class that declares such an operator= itself.
 
 **Smaller rules of C++**, each as clang and g++ have it:
 - `c ? throw x : a` is `a`, its value category too.

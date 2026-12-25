@@ -944,10 +944,14 @@ enum class Direction : u8
   and an `i32` no `i64` one. Inside `p[...]` a lone name that is one of p's alternatives names it before any other
   lookup (a class or another enum's enumerator of that name does not take it; a variable of that name is an error),
   and the subscript takes only a tag of p's own, never an integer. Comparison, assignment and the valueless state are
-  `std::variant`'s; its `emplace` is the union's destructor and placement new from a tag.
+  `std::variant`'s, except that `p = p` leaves p as it is, that an alternative with no `operator=` for the value (a
+  const one, one of a class with a const member) is destroyed and built anew, where `std::variant` has no assignment,
+  and that `p[Name] = x` makes an alternative of another type's x as `Item item = x;` does, by a constructor marked
+  `implicit` alone. `std::variant`'s `emplace` is the union's destructor and placement new from a tag.
 - **Why:** a tag whose values each carry data of their own type is a common shape, written here without templates.
 - **See:** [design 8.5][d8]; specs `kpp/typed_unions_switch_copy`, `kpp/typed_union_comparisons`,
-  `kpp/typed_union_subscript_names_its_alternative_first`.
+  `kpp/typed_union_subscript_names_its_alternative_first`, `kpp/typed_union_const_alternative_is_built_anew`,
+  `kpp/typed_union_alternative_is_made_by_a_constructor_marked_implicit`.
 
 ```cpp
 union enum Property : u8

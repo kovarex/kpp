@@ -336,7 +336,7 @@ auto GlobalScope::Impl::forgetComputedAnswers(const std::function<bool(const Col
   forgetIn(keptCalls.shards, answers);
   forgetIn(specializationShards, answers);
   forgetIn(constLayouts, [&](ConstLayoutShard& shard) { std::erase_if(shard.layouts, [&](const auto& e) { return meets(e.second->uses); }); });
-  for (ConstAnswers* kept : {&copyRunsCode, &hasConstructorTemplate, &assignRunsCode})
+  for (ConstAnswers* kept : {&copyRunsCode, &hasConstructorTemplate, &assignRunsCode, &declaresOtherAssignment})
     forgetIn(kept->shards, answers);
   forgetIn(directBasesShards, answers);
   forgetIn(traitShards, [&](TraitShard& shard)
@@ -5158,7 +5158,8 @@ auto GlobalScope::Impl::constNamedValue(Expr* operand, const ConstValue& v) -> C
   return named;
 }
 
-auto GlobalScope::Impl::constClassOperator(const Ty* t, P op, const std::vector<const Ty*>& argTypes, Subst& subst, int depth, bool templates, const Ty* object) -> FunctionDecl*
+auto GlobalScope::Impl::constClassOperator(const Ty* t, P op, const std::vector<const Ty*>& argTypes, Subst& subst, int depth, bool templates, const Ty* object,
+                                           bool userDefined) -> FunctionDecl*
 {
   std::vector<FunctionDecl*> candidates = constMembersNamed(t, opSymbols[uint32_t(op)], subst, depth, templates);
   if (candidates.empty())
@@ -5166,7 +5167,8 @@ auto GlobalScope::Impl::constClassOperator(const Ty* t, P op, const std::vector<
   bool ambiguous = false;
   // (Until 2026-12-22 a const object was taken for one that is not, unless a candidate was ref-qualified: `*fixed` ran
   // `operator*()` where run time runs the `operator*() const` beside it, silently.)
-  FunctionDecl* f = chooseAmong(candidates, argTypes, subst.empty() ? nullptr : &subst, object ? object : types.unqualified(t), ambiguous);
+  FunctionDecl* f = chooseAmong(candidates, argTypes, subst.empty() ? nullptr : &subst, object ? object : types.unqualified(t), ambiguous, nullptr, nullptr, nullptr,
+                                nullptr, nullptr, nullptr, nullptr, nullptr, userDefined);
   return f && !ambiguous ? f : nullptr;
 }
 
@@ -6758,6 +6760,8 @@ auto GlobalScope::Impl::constFieldDefault(const ConstClassLayout& layout, size_t
 {
   const bool keeps = constTakeKeeps();
   VariableDecl* f = layout.fields[i];
+  if (constHoldsAlternative(layout, i))
+    return constFirstAlternative(layout, i, zero, depth);
   if (!f || !f->init)
     return constKeeping(keeps, [&] { return constEmpty(layout.fieldTypes[i], zero, depth + 1); });
   // (what is made of it holds what it gives, though its own walk names nothing of it: `Entry ENTRY;` with `i32 size = i32(Kind::Last);`
@@ -6778,10 +6782,48 @@ auto GlobalScope::Impl::constFieldDefault(const ConstClassLayout& layout, size_t
   return constKeeping(keeps, [&] { return constMemberFrom(layout.fieldTypes[i], init, fctx, depth + 1, !f->bracedInit); });
 }
 
+auto GlobalScope::Impl::constHoldsAlternative(const ConstClassLayout& layout, size_t i) -> bool
+{
+  const ClassDecl* def = layout.decl;
+  if (!def || !def->isTypedUnion || !layout.fieldTypes[i])
+    return false;
+  return layout.fields[i] ? layout.fields[i] == def->tagField : !def->alternatives.empty() && layout.fieldTypes[i]->decl == def->alternatives[0]->parent;
+}
+
+auto GlobalScope::Impl::constFirstAlternative(const ConstClassLayout& layout, size_t i, bool zero, int depth) -> std::optional<ConstValue>
+{
+  const Ty* t = layout.fieldTypes[i];
+  if (layout.fields[i])
+    return constArith().convert(ConstValue::integer(0), types.unqualified(t));
+  const ConstClassLayout* storage = constLayoutOf(t, depth + 1);
+  if (!storage || layout.decl->alternatives.empty())
+    return std::nullopt;
+  std::vector<ConstValue> held;
+  for (size_t k = 0; k < storage->fields.size(); ++k)
+  {
+    const Ty* type = storage->fieldTypes[k];
+    if (storage->fields[k] != layout.decl->alternatives[0])
+    {
+      held.push_back(ConstValue::unset(type));
+      continue;
+    }
+    // (one kept on the heap: at run time, as constTypedUnion)
+    const Subst* subst = layout.subst.empty() ? nullptr : &layout.subst;
+    const bool boxed = layout.decl->inlineLimit && constBoxedAlternative(layout.decl, type, subst, depth + 1) != std::optional<bool>(false);
+    std::optional<ConstValue> first = boxed ? std::nullopt : constEmpty(type, zero, depth + 1);
+    if (!first)
+      return std::nullopt;
+    held.push_back(std::move(*first));
+  }
+  return ConstValue::object(t, std::move(held));
+}
+
 auto GlobalScope::Impl::constFieldDefaultOn(const ConstClassLayout& layout, size_t i, bool zero, const ConstPlace& self, int depth) -> std::optional<ConstValue>
 {
   const bool keeps = constTakeKeeps();
   VariableDecl* f = layout.fields[i];
+  if (constHoldsAlternative(layout, i))
+    return constFirstAlternative(layout, i, zero, depth);
   // (a member of a class is made where it stands: what its constructor points at in it is there)
   ConstPlace at = self;
   at.path.push_back(layout.bases.size() + i);
@@ -6965,7 +7007,17 @@ auto GlobalScope::Impl::constMakeFrom(const Ty* t, const ConstObject& o, bool co
   ConstObject given = o;
   const std::optional<GlobalScope::ObjectFrom> from = constObjectFrom(t, given, copyInit);
   if (from && from->by == GlobalScope::ObjectFrom::By::Nothing)
-    return std::nullopt;
+  {
+    // A typed union of it: the alternative of its class, copied or moved (`U u = std::move(text);`, design.md 8.5).
+    size_t found = 0;
+    if (const std::optional<ConstUnion> u = o.category ? constUnion(t, depth) : std::nullopt)
+      constAlternativeFor(*u, own, found);
+    if (!found)
+      return std::nullopt;
+    const std::vector<std::optional<ConstPlace>> places{o.at};
+    const std::vector<uint8_t> categories{*o.category};
+    return Made(constConstruct(t, {o.value}, copyInit, depth + 1, nullptr, target, &places, &categories));
+  }
   return Made(from ? constMadeBy(t, given, *from, copyInit, depth, target) : std::nullopt);
 }
 
@@ -7431,6 +7483,14 @@ auto GlobalScope::Impl::constCopyGiven(const Ty* t, const ConstValue& v, const s
     const Ty* partType = isBase ? layout->bases[i] : layout->fieldTypes[i - layout->bases.size()];
     const VariableDecl* field = isBase ? nullptr : layout->fields[i - layout->bases.size()]; // (null: an anonymous union)
     const Given own = GlobalScope::partGiven(how.parts, partType->isConst, field && (field->flags & DF_Mutable));
+    if (!isBase && !field && constHoldsAlternative(*layout, i - layout->bases.size()))
+    {
+      std::optional<ConstValue> held = constCopyAlternatives(t, v, at, how.parts, depth);
+      if (!held)
+        return std::nullopt;
+      parts.push_back(std::move(*held));
+      continue;
+    }
     std::optional<ConstPlace> part = at;
     if (part)
     {
@@ -7459,6 +7519,41 @@ auto GlobalScope::Impl::constCopyPart(const Ty* t, const ConstValue& v, const st
   const ConstObject part{v, uint8_t(ends ? 2 : 1), at, GlobalScope::givenType(t, given, types)};
   const std::optional<std::optional<ConstValue>> made = constMakeFrom(t, part, false, depth);
   return made ? *made : std::nullopt;
+}
+
+auto GlobalScope::Impl::constCopyAlternatives(const Ty* t, const ConstValue& v, const std::optional<ConstPlace>& at, GlobalScope::Given given, int depth) -> std::optional<ConstValue>
+{
+  using Given = GlobalScope::Given;
+  const std::optional<ConstUnion> u = constUnion(t, depth);
+  const std::optional<ConstValue> tag = u ? constUnionTag(v, depth) : std::nullopt;
+  const ConstValue storage = tag ? constPartAt(v, u->storageAt) : ConstValue();
+  if (!storage.isObject() || !storage.parts || storage.parts->size() != u->storage->fieldTypes.size())
+    return std::nullopt;
+  std::vector<ConstValue> parts;
+  for (const Ty* type : u->storage->fieldTypes)
+    parts.push_back(ConstValue::unset(type));
+  const size_t which = tag->i >= 0 ? size_t(tag->i) : SIZE_MAX, held = u->partOf(which);
+  if (held >= parts.size() || (*storage.parts)[held].isUnset())
+    return ConstValue::object(u->storageType, std::move(parts)); // (it holds none, or a number that nothing was assigned to)
+  const Ty* type = u->alternative(which);
+  const ConstValue& value = (*storage.parts)[held];
+  if (!value.isObject())
+    parts[held] = value;
+  else
+  {
+    const Given own = GlobalScope::partGiven(given, type->isConst);
+    std::optional<ConstPlace> part;
+    if (at)
+    {
+      part = constAlternativePlace(*u, *at, which);
+      part->readOnly = part->readOnly || own == Given::ConstLvalue || own == Given::ConstEnding;
+    }
+    std::optional<ConstValue> copy = constCopyPart(type, value, part, own, depth + 1);
+    if (!copy)
+      return std::nullopt;
+    parts[held] = std::move(*copy);
+  }
+  return ConstValue::object(u->storageType, std::move(parts));
 }
 
 auto GlobalScope::Impl::constCopyClosure(const Ty* t, const ConstValue& v, const std::optional<ConstPlace>& at, GlobalScope::Given given, int depth) -> std::optional<ConstValue>
@@ -7521,15 +7616,28 @@ auto GlobalScope::Impl::constAssignRunsCode(const Ty* t) -> bool
     return false;
   return constAnswer(assignRunsCode, t, [&]() -> std::optional<bool>
   {
-    std::optional<bool> copy = assignableFromSelf(t, false, TraitForm::Trivially);
-    std::optional<bool> move = assignableFromSelf(t, true, TraitForm::Trivially);
-    return (copy && !*copy) || (move && !*move);
+    // (a const object that ends is assigned as a const one or as one that ends is, but by what takes it alone)
+    const Given forms[] = {Given::ConstLvalue, Given::Ending, Given::Lvalue, Given::ConstEnding};
+    return std::any_of(std::begin(forms), std::end(forms), [&](Given given) { return !assignableFrom(t, given, TraitForm::Trivially).value_or(true); });
   });
 }
 
-auto GlobalScope::Impl::constAssignObject(const ConstPlace& place, const Ty* t, const ConstValue& v, const std::optional<ConstPlace>& from, uint8_t category, int depth) -> bool
+auto GlobalScope::Impl::constGivenAs(const ConstObject& x) -> GlobalScope::Given
 {
+  const Ty* const written = x.type ? unqualifiedDeep(types.stripRef(x.type)) : nullptr;
+  const bool known = written && x.value.type && written == unqualifiedDeep(types.stripRef(x.value.type));
+  const GlobalScope::Given typed = known ? GlobalScope::givenAs(x.type) : GlobalScope::Given::Lvalue;
+  const bool constant = known ? typed == GlobalScope::Given::ConstLvalue || typed == GlobalScope::Given::ConstEnding : x.at && x.at->isConstant();
+  if (x.category.value_or(1) == 1)
+    return constant ? GlobalScope::Given::ConstLvalue : GlobalScope::Given::Lvalue;
+  return constant ? GlobalScope::Given::ConstEnding : GlobalScope::Given::Ending;
+}
+
+auto GlobalScope::Impl::constAssignObject(const ConstPlace& place, const Ty* t, const ConstObject& x, int depth) -> bool
+{
+  using Given = GlobalScope::Given;
   t = types.unqualified(types.stripRef(t));
+  const ConstValue& v = x.value;
   if (!v.isObject() || !constAssignRunsCode(t))
     return constWrite(place, v);
   if (depth > maxNestedLevels)
@@ -7544,50 +7652,60 @@ auto GlobalScope::Impl::constAssignObject(const ConstPlace& place, const Ty* t, 
     }
     return part;
   };
+  // Part i of the object, of type, assigned x's.
+  auto assignPart = [&](size_t i, const Ty* type, const ConstValue& part, Given as)
+  {
+    const uint8_t category = as == Given::Ending || as == Given::ConstEnding ? 2 : 1;
+    std::optional<ConstPlace> to = partOf(place, i, type); // (the value's part is already fitted to a bit field)
+    return constAssignObject(*to, type, ConstObject{part, category, partOf(x.at, i, type), GlobalScope::givenType(type, as, types)}, depth + 1);
+  };
+  const Given given = constGivenAs(x);
   if (t->kind == TyKind::Array)
   {
     for (size_t i = 0; i < v.parts->size(); ++i)
-      if (!constAssignObject(*partOf(place, i, t->inner), t->inner, (*v.parts)[i], partOf(from, i, t->inner), category, depth + 1))
+      if (!assignPart(i, t->inner, (*v.parts)[i], given))
         return false;
     return true;
   }
-  // The part's own copy or move assignment, as the right operand's category chooses it (a copied one const, as the implicit
-  // assignment's `const T& other` has it, where the class has an operator= from one).
-  Subst subst = substFor(t);
+  if (const std::optional<ConstUnion> u = constUnion(t, depth))
+    return constAssignUnion(*u, place, x, depth);
+  // f called with x, whose place presents it as given: what an operator=(T) takes is made of it by the constructor that takes it so.
+  auto call = [&](FunctionDecl* f, const Subst& with)
+  {
+    std::vector<std::optional<ConstPlace>> places{x.at};
+    if (places[0] && (given == Given::ConstLvalue || given == Given::ConstEnding))
+    {
+      places[0]->readOnly = true;
+      places[0]->mutablePart = false;
+    }
+    std::vector<uint8_t> categories{x.category.value_or(1)};
+    std::optional<ConstValue> self = (f->flags & DF_Delete) || !constDefinition(f) ? std::nullopt : constRead(place);
+    return self && constCallOn(f, with, {v}, &self, depth + 1, &place, &places, &categories);
+  };
+  // The class's own operator= that takes x as it presents itself, or another that takes it better.
+  Subst args;
+  if (FunctionDecl* const other = otherAssignment(t, given, &args))
+    return call(other, args);
   ClassDecl* def = classDefinition(t);
-  SpecialMembers own = def ? specialMembersOf(def, t) : SpecialMembers{};
-  FunctionDecl* f = category != 1 && own.moveAssign ? own.moveAssign : own.copyAssign ? own.copyAssign : own.copyAssignNonConst;
-  if (f && (f->flags & DF_Delete))
-    return false;
+  const SpecialMembers own = def ? specialMembersOf(def, t) : SpecialMembers{};
+  FunctionDecl* const f = own.assignmentFrom(given);
+  if (f ? (f->flags & DF_Delete) != 0 : own.copyAssignNonConst != nullptr)
+    return false; // (or it declares one that takes a non-const object alone)
   if (f && !constDefaulted(f))
-  {
-    if (!constDefinition(f))
-      return false;
-    std::vector<std::optional<ConstPlace>> places{from};
-    std::vector<uint8_t> categories{category};
-    std::optional<ConstValue> self = constRead(place);
-    return self && constCallOn(f, subst, {v}, &self, depth + 1, &place, &places, &categories);
-  }
+    return call(f, substFor(t));
   // No move assignment, declared or implicit ([class.copy.assign] 4): a move is a copy.
-  if (def && category != 1)
-  {
-    const SpecialMembers special = specialMembersOf(def, t);
-    if (!special.moveAssignDeclared && (special.copyCtorDeclared || special.moveCtorDeclared || special.copyAssignDeclared || special.destructor))
-      category = 1;
-  }
+  const bool copies = !own.moveAssignDeclared && (own.copyCtorDeclared || own.moveCtorDeclared || own.copyAssignDeclared || own.destructor);
+  const Given as = given == Given::Ending && !copies ? Given::Ending
+                 : !f                                ? assignedPartsAs(t, given, depth)
+                 : f == own.copyAssignNonConst       ? Given::Lvalue
+                                                     : Given::ConstLvalue;
   const ConstClassLayout* layout = constLayoutOf(t, depth);
   size_t n = layout ? layout->bases.size() + layout->fields.size() : 0;
   if (!layout || !v.parts || v.parts->size() != n)
     return false;
   for (size_t i = 0; i < n; ++i)
-  {
-    const Ty* partType = i < layout->bases.size() ? layout->bases[i] : layout->fieldTypes[i - layout->bases.size()];
-    std::optional<ConstPlace> to = partOf(place, i, partType);
-    if (i >= layout->bases.size())
-      to->bits = 0; // (the value's part is already fitted to a bit field)
-    if (!constAssignObject(*to, partType, constPartAt(v, i), partOf(from, i, partType), category, depth + 1))
+    if (!assignPart(i, i < layout->bases.size() ? layout->bases[i] : layout->fieldTypes[i - layout->bases.size()], constPartAt(v, i), as))
       return false;
-  }
   return true;
 }
 
@@ -7639,21 +7757,34 @@ auto GlobalScope::Impl::constCalledAssignment(CallExpr* c, const TypeContext& ct
   if (!places[0] && categories[0] == 0)
     places[0] = constMaterialize(values[0], values[0].type);
   // The parts of the object and of the operand that are target's.
-  auto toTarget = [&](ConstPlace& p, const ConstPath& path)
-  {
-    p.path.append(path.begin(), path.end());
-    p.type = target;
-    p.bits = 0;
-  };
-  std::optional<ConstPath> own = constBasePath(place->type, target, depth + 1);
-  std::optional<ConstPath> given = constBasePath(values[0].type, target, depth + 1);
-  std::optional<ConstValue> v = !given ? std::nullopt : given->empty() ? std::optional<ConstValue>(values[0]) : constPart(values[0], *given);
-  if (!own || !v)
+  const std::optional<ConstPath> own = constBasePath(place->type, target, depth + 1);
+  const std::optional<ConstObject> given = constBaseObject(ConstObject{values[0], categories[0], places[0], constGivenType(c->args[0])}, target, depth);
+  if (!own || !given)
     return std::nullopt;
-  toTarget(*place, *own);
-  if (places[0])
-    toTarget(*places[0], *given);
-  return constAssignObject(*place, target, *v, places[0], categories[0], depth + 1) ? constRead(*place) : std::nullopt;
+  place->path.append(own->begin(), own->end());
+  place->type = target;
+  place->bits = 0;
+  return constAssignObject(*place, target, *given, depth + 1) ? constRead(*place) : std::nullopt;
+}
+
+auto GlobalScope::Impl::constBaseObject(const ConstObject& o, const Ty* t, int depth) -> std::optional<ConstObject>
+{
+  t = types.unqualified(types.stripRef(t));
+  const Ty* const own = constObjectClass(o.value);
+  if (!own || own->kind != TyKind::Class || own == t)
+    return own == t ? std::optional<ConstObject>(o) : std::nullopt;
+  const std::optional<ConstPath> path = constBasePath(own, t, depth + 1);
+  std::optional<ConstValue> part = path ? constPart(o.value, *path) : std::nullopt;
+  if (!part)
+    return std::nullopt;
+  ConstObject base{std::move(*part), o.category, o.at, GlobalScope::givenType(t, constGivenAs(o), types)};
+  if (base.at)
+  {
+    base.at->path.append(path->begin(), path->end());
+    base.at->type = t;
+    base.at->bits = 0;
+  }
+  return base;
 }
 
 auto GlobalScope::Impl::constAssignConverted(const ConstPlace& place, const Ty* t, const ConstObject& o, FunctionDecl* own, const Subst& subst, int depth)
@@ -7681,7 +7812,7 @@ auto GlobalScope::Impl::constAssignConverted(const ConstPlace& place, const Ty* 
   if (bound->made)
     bound->place = constMaterialize(*bound->made, t);
   const std::optional<ConstValue> source = bound->place ? constRead(*bound->place) : bound->made;
-  return source && constAssignObject(place, t, *source, bound->place, reference->kind == TyKind::RRef ? 2 : 1, depth + 1);
+  return source && constAssignObject(place, t, ConstObject{*source, reference->kind == TyKind::RRef ? 2 : 1, bound->place, reference}, depth + 1);
 }
 
 auto GlobalScope::Impl::constGivenObject(Expr* init, const TypeContext& ctx, int depth, bool& ran) -> std::optional<ConstObject>
@@ -8598,22 +8729,9 @@ auto GlobalScope::Impl::constTypedUnion(const Ty* t, const ConstClassLayout& lay
                                         const std::vector<std::optional<ConstPlace>>* places, const std::vector<uint8_t>* categories) -> std::optional<ConstValue>
 {
   ClassDecl* def = layout.decl;
-  size_t tagAt = SIZE_MAX, storageAt = SIZE_MAX;
-  for (size_t i = 0; i < layout.fields.size(); ++i)
-    if (layout.fields[i] && layout.fields[i] == def->tagField)
-      tagAt = i;
-    else if (!layout.fields[i])
-      storageAt = i;
-  const ConstClassLayout* storage = storageAt != SIZE_MAX ? constLayoutOf(layout.fieldTypes[storageAt], depth + 1) : nullptr;
-  if (args.empty() || tagAt == SIZE_MAX || !storage || !layout.bases.empty())
+  const std::optional<ConstUnion> u = constUnion(t, depth);
+  if (args.empty() || !u || !layout.bases.empty())
     return std::nullopt;
-  const Ty* tagTy = types.unqualified(layout.fieldTypes[tagAt]);
-  auto alternativeType = [&](size_t k) -> const Ty* {
-    for (size_t i = 0; i < storage->fields.size(); ++i)
-      if (storage->fields[i] == def->alternatives[k])
-        return storage->fieldTypes[i];
-    return nullptr;
-  };
   size_t which = SIZE_MAX;
   std::vector<ConstValue> rest; // what the alternative is made of
   std::vector<std::optional<ConstPlace>> restPlaces;
@@ -8639,7 +8757,7 @@ auto GlobalScope::Impl::constTypedUnion(const Ty* t, const ConstClassLayout& lay
     o.type = written && written->size() == args.size() ? constGivenType((*written)[args.size() - 1]) : nullptr;
     return o;
   };
-  if (args[0].kind == ConstValue::Kind::Int && args[0].type && types.unqualified(args[0].type) == tagTy)
+  if (args[0].kind == ConstValue::Kind::Int && args[0].type && types.unqualified(args[0].type) == u->tagType)
   {
     which = size_t(args[0].i); // `U(U::Text, x)`
     takeFrom(1);
@@ -8648,12 +8766,7 @@ auto GlobalScope::Impl::constTypedUnion(const Ty* t, const ConstClassLayout& lay
   {
     const Ty* given = args[0].type ? types.typedUnionValueType(args[0].type) : nullptr; // (a function's: its pointer's)
     size_t found = 0;
-    for (size_t k = 0; k < def->alternatives.size(); ++k)
-      if (const Ty* at = alternativeType(k); given && at && types.unqualified(at) == given)
-      {
-        which = k;
-        ++found;
-      }
+    which = constAlternativeFor(*u, given, found);
     takeFrom(0);
     if (!found && constObjectClass(args[0]))
       if (std::optional<std::optional<ConstValue>> made = constMakeFrom(t, object(), implicitOnly, depth + 1))
@@ -8667,7 +8780,7 @@ auto GlobalScope::Impl::constTypedUnion(const Ty* t, const ConstClassLayout& lay
       return std::nullopt;
     }
   }
-  const Ty* alternative = which < def->alternatives.size() ? alternativeType(which) : nullptr;
+  const Ty* alternative = u->alternative(which);
   if (!alternative)
     return std::nullopt;
   // An alternative of an `inline(N)` union kept on the heap: built at run time (design.md 8.5).
@@ -8690,14 +8803,14 @@ auto GlobalScope::Impl::constTypedUnion(const Ty* t, const ConstClassLayout& lay
   if (!value)
     return std::nullopt;
   std::vector<ConstValue> alternatives;
-  for (size_t i = 0; i < storage->fields.size(); ++i)
-    alternatives.push_back(storage->fields[i] == def->alternatives[which] ? *value : ConstValue::unset(storage->fieldTypes[i]));
+  for (size_t i = 0; i < u->storage->fields.size(); ++i)
+    alternatives.push_back(i == u->partOf(which) ? *value : ConstValue::unset(u->storage->fieldTypes[i]));
   std::vector<ConstValue> parts;
   for (size_t i = 0; i < layout.fields.size(); ++i)
   {
-    std::optional<ConstValue> part = i == tagAt     ? constArith().convert(ConstValue::integer(int64_t(which)), tagTy)
-                                   : i == storageAt ? std::optional<ConstValue>(ConstValue::object(layout.fieldTypes[storageAt], std::move(alternatives)))
-                                                    : constFieldDefault(layout, i, true, depth);
+    std::optional<ConstValue> part = i == u->tagAt     ? constArith().convert(ConstValue::integer(int64_t(which)), u->tagType)
+                                   : i == u->storageAt ? std::optional<ConstValue>(ConstValue::object(u->storageType, std::move(alternatives)))
+                                                       : constFieldDefault(layout, i, true, depth);
     if (!part)
       return std::nullopt;
     parts.push_back(*part);
@@ -8705,21 +8818,267 @@ auto GlobalScope::Impl::constTypedUnion(const Ty* t, const ConstClassLayout& lay
   return ConstValue::object(t, std::move(parts));
 }
 
-auto GlobalScope::Impl::constUnionTag(const ConstValue& v, int depth) -> std::optional<ConstValue>
+auto GlobalScope::Impl::ConstUnion::partOf(size_t which) const -> size_t
 {
-  const Ty* t = v.isObject() && v.parts && v.type && !v.type->isBraceList() ? types.unqualified(types.stripRef(v.type)) : nullptr;
-  const ConstClassLayout* layout = t && t->kind == TyKind::Class ? constLayoutOf(t, depth + 1) : nullptr;
+  if (which < decl->alternatives.size())
+    for (size_t i = 0; i < storage->fields.size(); ++i)
+      if (storage->fields[i] == decl->alternatives[which])
+        return i;
+  return SIZE_MAX;
+}
+
+auto GlobalScope::Impl::ConstUnion::alternative(size_t which) const -> const Ty*
+{
+  const size_t at = partOf(which);
+  return at < storage->fieldTypes.size() ? storage->fieldTypes[at] : nullptr;
+}
+
+auto GlobalScope::Impl::constUnion(const Ty* t, int depth) -> std::optional<ConstUnion>
+{
+  t = t ? types.unqualified(types.stripRef(t)) : nullptr;
+  const ConstClassLayout* layout = t && t->kind == TyKind::Class && !t->isBraceList() ? constLayoutOf(t, depth + 1) : nullptr;
   if (!layout || !layout->decl || !layout->decl->isTypedUnion)
     return std::nullopt;
+  ConstUnion u{layout->decl, t};
   for (size_t i = 0; i < layout->fields.size(); ++i)
-    if (layout->fields[i] && layout->fields[i] == layout->decl->tagField)
+    if (constHoldsAlternative(*layout, i))
     {
-      size_t at = layout->bases.size() + i;
-      if (at >= v.parts->size() || (*v.parts)[at].kind != ConstValue::Kind::Int)
-        return std::nullopt;
-      return (*v.parts)[at];
+      (layout->fields[i] ? u.tagAt : u.storageAt) = layout->bases.size() + i;
+      (layout->fields[i] ? u.tagType : u.storageType) = types.unqualified(layout->fieldTypes[i]);
     }
-  return std::nullopt;
+  u.storage = u.tagType && u.storageType ? constLayoutOf(u.storageType, depth + 1) : nullptr;
+  return u.storage ? std::optional<ConstUnion>(u) : std::nullopt;
+}
+
+auto GlobalScope::Impl::constAlternativePlace(const ConstUnion& u, const ConstPlace& object, size_t which) -> ConstPlace
+{
+  ConstPlace at = object;
+  at.path.push_back(u.storageAt);
+  at.path.push_back(u.partOf(which));
+  at.type = u.alternative(which);
+  at.bits = 0;
+  return at;
+}
+
+auto GlobalScope::Impl::constAlternativeFor(const ConstUnion& u, const Ty* value, size_t& found) -> size_t
+{
+  size_t which = SIZE_MAX;
+  found = 0;
+  for (size_t k = 0; value && k < u.decl->alternatives.size(); ++k)
+    if (const Ty* type = u.alternative(k); type && types.unqualified(type) == value)
+    {
+      which = k;
+      ++found;
+    }
+  return which;
+}
+
+auto GlobalScope::Impl::constHoldAlternative(const ConstUnion& u, const ConstPlace& object, size_t which, const std::optional<ConstValue>& v) -> bool
+{
+  ConstPlace part = object;
+  part.path.push_back(u.storageAt);
+  part.type = u.storageType;
+  part.bits = 0;
+  if (v && !v->isUnset())
+  {
+    if (!constMakeAt(constAlternativePlace(u, object, which), *v)) // (the others hold nothing: constSetPart)
+      return false;
+  }
+  else
+  {
+    std::vector<ConstValue> none;
+    for (const Ty* type : u.storage->fieldTypes)
+      none.push_back(ConstValue::unset(type));
+    if (!constWrite(part, ConstValue::object(u.storageType, std::move(none))))
+      return false;
+  }
+  part.path.back() = u.tagAt;
+  part.type = u.tagType;
+  const std::optional<ConstValue> tag = constArith().convert(ConstValue::integer(int64_t(v ? which : u.decl->alternatives.size())), u.tagType);
+  return tag && constWrite(part, *tag);
+}
+
+auto GlobalScope::Impl::constEndAlternative(const ConstUnion& u, const ConstPlace& object, int depth) -> bool
+{
+  const std::optional<ConstValue> whole = constRead(object);
+  const std::optional<ConstValue> tag = whole ? constUnionTag(*whole, depth) : std::nullopt;
+  if (!tag || tag->i < 0 || !u.alternative(size_t(tag->i)))
+    return false;
+  const ConstPlace at = constAlternativePlace(u, object, size_t(tag->i));
+  const std::optional<ConstValue> held = constPartOrUnset(at);
+  return held && (held->isUnset() || constDestroy(at.type, *held, depth + 1, &at)) &&
+         constHoldAlternative(u, object, 0, std::nullopt);
+}
+
+auto GlobalScope::Impl::constReplaceAlternative(const ConstUnion& u, const ConstPlace& object, size_t which, const ConstObject& x, bool ends, int depth) -> bool
+{
+  using Given = GlobalScope::Given;
+  const ConstPlace at = constAlternativePlace(u, object, which);
+  if (!at.type || depth > maxNestedLevels)
+    return false;
+  if (u.decl->inlineLimit)
+  {
+    // (one kept on the heap: at run time, as constTypedUnion)
+    const Subst subst = substFor(u.type);
+    if (constBoxedAlternative(u.decl, at.type, subst.empty() ? nullptr : &subst, depth + 1) != std::optional<bool>(false))
+      return false;
+  }
+  const Ty* t = types.unqualified(at.type);
+  const Ty* own = constObjectClass(x.value);
+  auto replacedBy = [&](const std::function<std::optional<ConstValue>()>& make)
+  {
+    if (!constEndAlternative(u, object, depth))
+      return false;
+    const std::optional<ConstValue> v = make();
+    return v && constHoldAlternative(u, object, which, v);
+  };
+  if (static_cast<VariableDecl*>(u.decl->alternatives[which])->voidAlternative)
+    return replacedBy([&] { return constConstruct(t, {}, false, depth + 1); });
+  if (!isObjectType(t) && t->kind != TyKind::Array)
+  {
+    const std::optional<ConstValue> v = constConvertTo(x.value, t, depth + 1);
+    return v && replacedBy([&] { return v; });
+  }
+  // The object that is made before anything goes, moved to the place.
+  auto movedFrom = [&](const std::optional<ConstPlace>& made, bool endsNow)
+  {
+    const std::optional<ConstValue> v = made ? constRead(*made) : std::nullopt;
+    if (!v || !replacedBy([&] { return constCopyGiven(t, *v, made, Given::Ending, depth + 1); }))
+      return false;
+    if (!endsNow)
+      return true;
+    const std::optional<ConstValue> left = constPartOrUnset(*made);
+    if (left && !left->isUnset() && !constDestroy(t, *left, depth + 1, &*made))
+      return false;
+    made->binding().owns = false;
+    return true;
+  };
+  const bool prvalue = x.category == std::optional<uint8_t>(0);
+  if (t->kind == TyKind::Array)
+  {
+    // (no operator= to call: a temporary array, whose elements move to their place)
+    const std::optional<ConstValue> v = prvalue ? constConvertTo(x.value, t, depth + 1) : std::nullopt;
+    return v && movedFrom(constMaterialize(*v, t), false);
+  }
+  if (own == t && prvalue)
+    return movedFrom(x.at ? x.at : constMaterialize(x.value, t), false);
+  auto made = [&](ConstObject from) -> std::optional<ConstValue>
+  {
+    // (x is a temporary by then, as in the program: a constructor that takes its parameter by value moves it)
+    if (own && own != t && from.category == std::optional<uint8_t>(0))
+      from = ConstObject{from.value, 2, from.at ? from.at : constMaterialize(from.value, own), from.type};
+    // x of another type as `T item = x` takes it, but where an operator= of T's own does: as `T(x)`.
+    if (const std::optional<std::optional<ConstValue>> object = constMakeFrom(t, from, own != t && !ends, depth + 1))
+      return *object;
+    if (own == t || !ends)
+      return own == t ? std::nullopt : constConvertTo(from.value, t, depth + 1);
+    const std::vector<std::optional<ConstPlace>> places{from.at};
+    const std::vector<uint8_t> categories{from.category.value_or(0)};
+    return constConstruct(t, {from.value}, false, depth + 1, nullptr, nullptr, &places, &categories);
+  };
+  const auto [given, other] = own ? constGivenTypes(x) : std::pair<const Ty*, const Ty*>(x.type ? x.type : x.value.type, nullptr);
+  const bool straight = given && alternativeBuiltInPlace(t, given, ends);
+  if (!given || (other && alternativeBuiltInPlace(t, other, ends) != straight))
+    return false; // (whether it is const is not known here)
+  if (!straight)
+  {
+    const std::optional<ConstValue> v = made(x);
+    return v && movedFrom(constMaterialize(*v, t), ends || own == t);
+  }
+  return replacedBy([&]() -> std::optional<ConstValue>
+  {
+    // (x as it is once the alternative is gone: one that refers into it is gone too)
+    ConstObject now = x;
+    if (x.at)
+    {
+      const std::optional<ConstValue> v = constRead(*x.at);
+      if (!v)
+        return std::nullopt;
+      now.value = *v;
+    }
+    return made(now);
+  });
+}
+
+auto GlobalScope::Impl::constSetAlternative(const ConstUnion& u, const ConstPlace& object, size_t which, const ConstObject& x, int depth) -> bool
+{
+  const std::optional<ConstValue> whole = constRead(object);
+  const std::optional<ConstValue> tag = whole ? constUnionTag(*whole, depth) : std::nullopt;
+  const Ty* type = u.alternative(which);
+  if (!tag || !type)
+    return false;
+  if (tag->i != int64_t(which) || types.unqualified(type)->kind != TyKind::Class || !alternativeAssigned(type, constGivenAs(x), u.type).value_or(false))
+    return constReplaceAlternative(u, object, which, x, false, depth);
+  // (a prvalue is a temporary by then: an operator= that takes its parameter by value moves it)
+  ConstObject given = x;
+  if (given.category == 0 && given.value.isObject())
+    given = ConstObject{x.value, 2, x.at ? x.at : constMaterialize(x.value, type), x.type};
+  return constAssignObject(constAlternativePlace(u, object, which), type, given, depth + 1);
+}
+
+auto GlobalScope::Impl::constAssignUnion(const ConstUnion& u, const ConstPlace& place, const ConstObject& x, int depth) -> bool
+{
+  const ConstValue& v = x.value;
+  const std::optional<ConstPlace>& from = x.at;
+  if (from)
+    if (const ConstPlace to = constResolve(place), of = constResolve(*from); to.env == of.env && to.index == of.index && to.path == of.path)
+      return true; // `u = u`
+  // (a move that a part refuses is none: the copy takes the object that ends)
+  const bool move = constGivenAs(x) == GlobalScope::Given::Ending && typedUnionAssigned(u.type, u.decl, true, TraitForm::Plain, depth).value_or(false);
+  if (!move && !typedUnionAssigned(u.type, u.decl, false, TraitForm::Plain, depth).value_or(false))
+    return false;
+  const uint8_t as = move ? 2 : 1;
+  const GlobalScope::Given part = move ? GlobalScope::Given::Ending : GlobalScope::Given::ConstLvalue;
+  const ConstClassLayout* layout = constLayoutOf(u.type, depth);
+  if (!layout || !v.parts || v.parts->size() != layout->bases.size() + layout->fields.size())
+    return false;
+  auto partOf = [](const ConstPlace& whole, size_t i, const Ty* type)
+  {
+    ConstPlace part = whole;
+    part.path.push_back(i);
+    part.type = type;
+    part.bits = 0;
+    return part;
+  };
+  for (size_t i = 0; i < layout->fields.size(); ++i)
+  {
+    const size_t at = layout->bases.size() + i;
+    if (at == u.tagAt || at == u.storageAt)
+      continue;
+    const Ty* type = layout->fieldTypes[i];
+    const std::optional<ConstPlace> given = from ? std::optional<ConstPlace>(partOf(*from, at, type)) : std::nullopt;
+    if (!constAssignObject(partOf(place, at, type), type, ConstObject{constPartAt(v, at), as, given, GlobalScope::givenType(type, part, types)}, depth + 1))
+      return false;
+  }
+  const std::optional<ConstValue> tag = constUnionTag(v, depth);
+  const size_t which = tag && tag->i >= 0 ? size_t(tag->i) : SIZE_MAX, partAt = u.partOf(which);
+  const ConstValue storage = constPartAt(v, u.storageAt);
+  if (storage.isObject() && storage.parts && partAt < storage.parts->size() && (*storage.parts)[partAt].isUnset())
+    return constEndAlternative(u, place, depth) && constHoldAlternative(u, place, which, (*storage.parts)[partAt]); // (a number that nothing was assigned to)
+  const std::optional<ConstValue> held = tag ? constUnionAlternative(v, tag->i, depth) : std::nullopt;
+  if (!held)
+    return false;
+  const std::optional<ConstPlace> given = from ? std::optional<ConstPlace>(constAlternativePlace(u, *from, which)) : std::nullopt;
+  const Ty* type = u.alternative(which);
+  const ConstObject taken{*held, as, given, GlobalScope::givenType(type, part, types)};
+  if (types.unqualified(type)->kind != TyKind::Array)
+    return constSetAlternative(u, place, which, taken, depth);
+  // An array: each element assigned where the same alternative is held, else built in its place.
+  const std::optional<ConstValue> whole = constRead(place), old = whole ? constUnionTag(*whole, depth) : std::nullopt;
+  if (old && old->i == tag->i && alternativeAssigned(type, part, u.type).value_or(false))
+    return constAssignObject(constAlternativePlace(u, place, which), type, taken, depth + 1);
+  if (!old || !constEndAlternative(u, place, depth))
+    return false;
+  const std::optional<ConstValue> copy = constCopyGiven(type, *held, given, part, depth + 1);
+  return copy && constHoldAlternative(u, place, which, copy);
+}
+
+auto GlobalScope::Impl::constUnionTag(const ConstValue& v, int depth) -> std::optional<ConstValue>
+{
+  const std::optional<ConstUnion> u = v.isObject() && v.parts && v.type ? constUnion(v.type, depth) : std::nullopt;
+  if (!u || u->tagAt >= v.parts->size() || (*v.parts)[u->tagAt].kind != ConstValue::Kind::Int)
+    return std::nullopt;
+  return (*v.parts)[u->tagAt];
 }
 
 auto GlobalScope::Impl::constUnionAlternative(const ConstValue& v, int64_t which, int depth) -> std::optional<ConstValue>
@@ -8727,9 +9086,9 @@ auto GlobalScope::Impl::constUnionAlternative(const ConstValue& v, int64_t which
   std::optional<ConstValue> tag = constUnionTag(v, depth);
   if (!tag)
     return std::nullopt;
-  const ConstClassLayout* layout = constLayoutOf(types.unqualified(types.stripRef(v.type)), depth + 1);
-  ClassDecl* def = layout->decl;
-  if (which < 0 || uint64_t(which) >= def->alternatives.size())
+  const std::optional<ConstUnion> u = constUnion(v.type, depth);
+  const size_t part = which < 0 ? SIZE_MAX : u->partOf(size_t(which));
+  if (part == SIZE_MAX)
     return std::nullopt;
   if (tag->i != which)
   {
@@ -8737,23 +9096,10 @@ auto GlobalScope::Impl::constUnionAlternative(const ConstValue& v, int64_t which
       constWhy() = "the typed union holds another alternative";
     return std::nullopt;
   }
-  for (size_t i = 0; i < layout->fields.size(); ++i)
-  {
-    size_t at = layout->bases.size() + i;
-    if (layout->fields[i] || at >= v.parts->size() || !(*v.parts)[at].isObject() || !(*v.parts)[at].parts)
-      continue;
-    const ConstValue& storage = (*v.parts)[at];
-    const ConstClassLayout* inner = constLayoutOf(layout->fieldTypes[i], depth + 1);
-    for (size_t k = 0; inner && k < inner->fields.size(); ++k)
-      if (inner->fields[k] == def->alternatives[size_t(which)])
-      {
-        size_t part = inner->bases.size() + k;
-        if (part >= storage.parts->size() || (*storage.parts)[part].isUnset())
-          return std::nullopt;
-        return (*storage.parts)[part];
-      }
-  }
-  return std::nullopt;
+  const ConstValue* storage = u->storageAt < v.parts->size() ? &(*v.parts)[u->storageAt] : nullptr;
+  if (!storage || !storage->isObject() || !storage->parts || part >= storage->parts->size() || (*storage->parts)[part].isUnset())
+    return std::nullopt;
+  return (*storage->parts)[part];
 }
 
 auto GlobalScope::Impl::constRunChosen(FunctionDecl* ctor, const Ty* t, const ConstClassLayout& layout, const std::vector<ConstValue>& args, const std::vector<const Ty*>& argTypes, bool implicitOnly,
@@ -12861,34 +13207,29 @@ auto GlobalScope::Impl::constDestroy(const Ty* t, const ConstValue& v, int depth
     return cannot("a destruction the evaluator cannot run: of");
   if (def->isTypedUnion)
   {
-    // The alternative its tag names, destroyed where it is (design.md 8.5); the others hold nothing.
-    size_t tagAt = SIZE_MAX, storageAt = SIZE_MAX;
-    for (size_t i = 0; i < layout->fields.size(); ++i)
-      if (layout->fields[i] && layout->fields[i] == def->tagField)
-        tagAt = i;
-      else if (!layout->fields[i])
-        storageAt = i;
-    size_t nb = layout->bases.size();
-    const ConstClassLayout* storage = storageAt != SIZE_MAX ? constLayoutOf(layout->fieldTypes[storageAt], depth + 1) : nullptr;
-    if (!storage || tagAt == SIZE_MAX || nb + storageAt >= v.parts->size())
+    // The alternative its tag names, destroyed where it is (design.md 8.5); the others hold nothing. Then the data members of
+    // its own, the last first.
+    const std::optional<ConstUnion> u = constUnion(t, depth);
+    const std::optional<ConstValue> tag = constUnionTag(v, depth);
+    const Ty* alternative = u && tag && tag->i >= 0 ? u->alternative(size_t(tag->i)) : nullptr;
+    const ConstValue* storage = alternative && u->storageAt < v.parts->size() ? &(*v.parts)[u->storageAt] : nullptr;
+    if (!storage || !storage->isObject() || !storage->parts || u->partOf(size_t(tag->i)) >= storage->parts->size())
       return cannot("the destruction of a typed union the evaluator cannot run:");
-    const ConstValue& tag = (*v.parts)[nb + tagAt];
-    const ConstValue& held = (*v.parts)[nb + storageAt];
-    if (tag.kind != ConstValue::Kind::Int || tag.i < 0 || uint64_t(tag.i) >= def->alternatives.size() || !held.isObject() || !held.parts)
-      return cannot("the destruction of a typed union the evaluator cannot run:");
-    for (size_t i = 0; i < storage->fields.size(); ++i)
-      if (storage->fields[i] == def->alternatives[size_t(tag.i)] && storage->bases.size() + i < held.parts->size())
-      {
-        std::optional<ConstPlace> alternative = partAt(nb + storageAt, layout->fieldTypes[storageAt]);
-        if (alternative)
-        {
-          alternative->path.push_back(storage->bases.size() + i);
-          alternative->type = storage->fieldTypes[i];
-        }
-        const ConstValue& part = (*held.parts)[storage->bases.size() + i];
-        return part.isUnset() || constDestroy(storage->fieldTypes[i], part, depth + 1, alternative ? &*alternative : nullptr);
-      }
-    return cannot("the destruction of a typed union the evaluator cannot run:");
+    const std::optional<ConstPlace> held = at ? std::optional<ConstPlace>(constAlternativePlace(*u, *at, size_t(tag->i))) : std::nullopt;
+    const ConstValue& part = (*storage->parts)[u->partOf(size_t(tag->i))];
+    if (!part.isUnset() && !constDestroy(alternative, part, depth + 1, held ? &*held : nullptr))
+      return false;
+    for (size_t i = layout->fields.size(); i-- > 0;)
+    {
+      const size_t own = layout->bases.size() + i;
+      if (own == u->tagAt || own == u->storageAt || own >= v.parts->size() || layout->fieldTypes[i]->isReference())
+        continue;
+      const std::optional<ConstPlace> member = partAt(own, layout->fieldTypes[i]);
+      const std::optional<ConstValue> now = member ? constPartOrUnset(*member) : std::optional<ConstValue>((*v.parts)[own]);
+      if (!now || (!now->isUnset() && !constDestroy(layout->fieldTypes[i], *now, depth + 1, member ? &*member : nullptr)))
+        return false;
+    }
+    return true;
   }
   // (the one whose constraint holds for the class's arguments: until 2026-11-30 the last one written, so `~Opt() requires
   // (!trivial<T>) { ... }` beside `~Opt() requires trivial<T> = default` ran for an Opt<int> too)
@@ -14042,40 +14383,21 @@ auto GlobalScope::Impl::constPlaceOf(Expr* e, const TypeContext& ctx, int depth,
     }
     const Ty* at = array && array->type ? types.unqualified(array->type) : nullptr;
     bool classObject = array && array->isObject() && at && at->kind == TyKind::Class && !at->isBraceList();
-    if (const ConstClassLayout* layout = classObject ? constLayoutOf(at, depth + 1) : nullptr; layout && layout->decl && layout->decl->isTypedUnion)
+    if (const std::optional<ConstUnion> u = classObject ? constUnion(at, depth) : std::nullopt)
     {
       // `v[V::Number]` of a typed union (design.md 8.5): the alternative the enumerator names, which
       // the union must hold (it was no constant at compile time).
-      ClassDecl* def = layout->decl;
-      size_t tagAt = SIZE_MAX, storageAt = SIZE_MAX;
-      for (size_t i = 0; i < layout->fields.size(); ++i)
-        if (layout->fields[i] && layout->fields[i] == def->tagField)
-          tagAt = i;
-        else if (!layout->fields[i])
-          storageAt = i;
-      const ConstClassLayout* storage = storageAt != SIZE_MAX ? constLayoutOf(layout->fieldTypes[storageAt], depth + 1) : nullptr;
-      std::optional<ConstValue> which = storage && tagAt != SIZE_MAX ? constValue(x->args[0], ctx, depth + 1) : std::nullopt;
-      size_t nb = layout->bases.size();
-      if (!which || which->kind != ConstValue::Kind::Int || which->i < 0 || uint64_t(which->i) >= def->alternatives.size() ||
-          nb + tagAt >= array->parts->size())
+      const std::optional<ConstValue> which = constValue(x->args[0], ctx, depth + 1);
+      const std::optional<ConstValue> tag = constUnionTag(*array, depth);
+      if (!tag || !which || which->kind != ConstValue::Kind::Int || which->i < 0 || !u->alternative(size_t(which->i)))
         return std::nullopt;
-      const ConstValue& tag = (*array->parts)[nb + tagAt];
-      if (tag.kind != ConstValue::Kind::Int || tag.i != which->i)
+      if (tag->i != which->i)
       {
         if (constWhy().empty())
           constWhy() = "the typed union holds another alternative";
         return std::nullopt;
       }
-      for (size_t i = 0; i < storage->fields.size(); ++i)
-        if (storage->fields[i] == def->alternatives[size_t(which->i)])
-        {
-          base->path.push_back(nb + storageAt);
-          base->path.push_back(storage->bases.size() + i);
-          base->type = storage->fieldTypes[i];
-          base->bits = 0;
-          return base;
-        }
-      return std::nullopt;
+      return constAlternativePlace(*u, *base, size_t(which->i));
     }
     if (!base || (classObject && !calls))
       return std::nullopt; // (no call here: its index is not evaluated either, a String key never made and lost)
@@ -16053,6 +16375,21 @@ auto GlobalScope::Impl::constAssign(BinaryExpr* b, const TypeContext& ctx, int d
     const Ty* own = r ? constObjectClass(*r) : nullptr;
     return own && own->kind == TyKind::Class;
   };
+  std::optional<ConstPlace> place;
+  if (IndexExpr* named = r && P(b->op) == P::Assign ? alternativeNamed(b->lhs) : nullptr)
+  {
+    // `u[X] = x` of a typed union (design.md 8.5): where u holds another alternative, or X is not assigned, x takes the place of
+    // what u holds.
+    bool replaced = false;
+    place = constAssignedAlternative(named, constOperandObject(*r, &right, b->rhs), b, ctx, depth, replaced);
+    if (where && replaced)
+      *where = place;
+    if (!place || replaced)
+      return place ? constRead(*place) : std::nullopt;
+    // (x is a temporary by then: an operator= that takes its parameter by value moves it)
+    if (right.category == 0 && r->isObject() && r->type)
+      right = {right.place ? right.place : constMaterialize(*r, r->type), 2};
+  }
   if (assigned && assigned->isScalar() && b->call != OperatorCall::Function && wrapped())
     r = converted(assigned);
   // What the parameter of the operator function, or of the implicit assignment, makes of the right operand.
@@ -16068,7 +16405,8 @@ auto GlobalScope::Impl::constAssign(BinaryExpr* b, const TypeContext& ctx, int d
   }
   std::optional<ConstValue> ranLeft;
   setCallPlaceRan(false);
-  std::optional<ConstPlace> place = r ? constPlaceOf(b->lhs, ctx, depth + 1, true, &ranLeft) : std::nullopt;
+  if (!place && r)
+    place = constPlaceOf(b->lhs, ctx, depth + 1, true, &ranLeft);
   // `tie(a, b) = pair`: a class prvalue's operator runs on a temporary of the full expression, through
   // whose reference members it assigns what they refer to (the left operand evaluated once).
   if (!place && r && b->lhs->ty && !b->lhs->ty->isReference() && types.unqualified(b->lhs->ty)->kind == TyKind::Class)
@@ -16180,11 +16518,26 @@ auto GlobalScope::Impl::constAssign(BinaryExpr* b, const TypeContext& ctx, int d
     }
     if (!r)
       return std::nullopt;
-    if (r->isObject() && r->type && types.unqualified(types.stripRef(r->type)) == target && constAssignRunsCode(target))
+    if (const std::optional<ConstUnion> u = r->type && types.unqualified(types.stripRef(r->type)) != target ? constUnion(target, depth) : std::nullopt)
     {
-      // An implicit or defaulted operator= (`y = x` of a struct holding a String): member by
+      // `u = x` of a value of an alternative's type (design.md 8.5): that alternative is set.
+      size_t found = 0;
+      const size_t which = constAlternativeFor(*u, types.typedUnionValueType(r->type), found);
+      if (found > 1 || (found == 1 && !constSetAlternative(*u, *place, which, constOperandObject(*r, &right, b->rhs), depth)))
+        return std::nullopt;
+      if (found == 1)
+      {
+        if (where)
+          *where = place;
+        return constRead(*place);
+      }
+    }
+    if (const std::optional<ConstObject> x = constAssignRunsCode(target) ? constBaseObject(constOperandObject(*r, &right, braces ? nullptr : b->rhs), target, depth)
+                                                                         : std::nullopt)
+    {
+      // An implicit or defaulted operator= (`y = x` of a struct holding a String, or of one derived from it): member by
       // member, the right operand's parts referred to where they are (a move empties them).
-      if (!constAssignObject(*place, target, *r, right.place, right.category, depth + 1))
+      if (!constAssignObject(*place, target, *x, depth + 1))
         return std::nullopt;
       if (where)
         *where = place;
@@ -16256,11 +16609,64 @@ auto GlobalScope::Impl::constAssign(BinaryExpr* b, const TypeContext& ctx, int d
                          : constArith().binary(*base, *lo, *ro);
   }
   v = v ? constConvertTo(v, place->type, depth + 1) : std::nullopt;
-  if (!v || !constWrite(*place, *v))
+  if (v && target && target->kind == TyKind::Class && constObjectClass(*v) == target && constAssignRunsCode(target))
+  {
+    // (`flag = true` of a class with a constructor taking it: the object that it makes, assigned)
+    const std::optional<ConstPlace> temporary = constMaterialize(*v, target);
+    if (!constAssignObject(*place, target, ConstObject{*v, 0, temporary}, depth + 1))
+      return std::nullopt;
+    v = constRead(*place);
+  }
+  else if (!v || !constWrite(*place, *v))
     return std::nullopt;
   if (where)
     *where = place;
   return v;
+}
+
+auto GlobalScope::Impl::alternativeNamed(Expr* target) -> IndexExpr*
+{
+  while (target && target->kind == NodeKind::ParenExpr)
+    target = static_cast<ParenExpr*>(target)->inner;
+  auto* named = target && target->kind == NodeKind::IndexExpr ? static_cast<IndexExpr*>(target) : nullptr;
+  const Ty* u = named && named->base && named->args.size() == 1 ? named->base->ty : nullptr;
+  return u && Walker::typedUnionOf(types.unqualified(types.stripRef(u))) ? named : nullptr;
+}
+
+auto GlobalScope::Impl::constAssignedAlternative(IndexExpr* named, const ConstObject& x, const BinaryExpr* assignment, const TypeContext& ctx, int depth, bool& replaced)
+  -> std::optional<ConstPlace>
+{
+  std::optional<ConstValue> ran;
+  std::optional<ConstPlace> object = constPlaceOfObject(named->base, ctx, depth, true, &ran);
+  if (!object && ran && ran->isObject() && ran->type)
+    object = constMaterialize(*ran, ran->type);
+  const std::optional<ConstUnion> u = object && object->writable() ? constUnion(object->type, depth) : std::nullopt;
+  const std::optional<ConstValue> which = u ? constValue(named->args[0], ctx, depth + 1) : std::nullopt;
+  const std::optional<ConstValue> whole = which ? constRead(*object) : std::nullopt;
+  const std::optional<ConstValue> tag = whole ? constUnionTag(*whole, depth) : std::nullopt;
+  if (!tag || which->kind != ConstValue::Kind::Int || which->i < 0 || !u->alternative(size_t(which->i)))
+    return std::nullopt;
+  const ConstPlace at = constAlternativePlace(*u, *object, size_t(which->i));
+  const Ty* t = types.unqualified(at.type);
+  // An operator= of its class for a value of another type assigns it where the class itself is not assigned; so does x of the type of
+  // one of its alternatives where it is a typed union itself (`inner = x`).
+  const Ty* const cls = constObjectClass(x.value);
+  const bool another = cls != t, function = another && assignment->call == OperatorCall::Function && assignment->calleeMember;
+  const Ty* const taken = function ? constOperatorParameter(assignment, true, depth) : nullptr;
+  size_t found = 0;
+  if (const std::optional<ConstUnion> inner = another && !function && x.value.type ? constUnion(t, depth) : std::nullopt)
+    constAlternativeFor(*inner, types.typedUnionValueType(x.value.type), found);
+  const bool own = function ? !(taken && types.unqualified(types.stripRef(taken)) == t) : found == 1;
+  const bool none = static_cast<VariableDecl*>(u->decl->alternatives[size_t(which->i)])->voidAlternative;
+  // (an object of another class: the checker's choice; any other value makes a temporary)
+  const std::optional<bool> takes = tag->i != which->i || none || t->kind == TyKind::Array ? std::optional<bool>(false)
+                                    : cls && another ? alternativeTakes(at.type, constGivenTypes(x).first, assignment, u->type)
+                                                     : alternativeAssigned(at.type, another ? GlobalScope::Given::Ending : constGivenAs(x), u->type);
+  const bool assigned = takes.value_or(false) || (own && tag->i == which->i && !none && !at.type->isConst);
+  if (assigned)
+    return at;
+  replaced = true;
+  return constReplaceAlternative(*u, *object, size_t(which->i), x, own, depth) ? std::optional<ConstPlace>(at) : std::nullopt;
 }
 
 auto GlobalScope::Impl::constEnumUnary(UnaryExpr* u, P op, const TypeContext& ctx, int depth, ConstOperand* result) -> std::optional<std::optional<ConstValue>>

@@ -1,0 +1,60 @@
+// spec: a typed union that keeps an alternative on the heap (inline(N)) is never trivially copied: a copy allocates, so it may throw, and a move takes the allocation, so it does not, whatever the alternative's class does (design.md 8.5)
+// factorio: none; until 2026-12-25 the traits answered as if the alternative stood in the union: an array of 100 numbers on the heap was trivially assigned and its copy threw nothing
+using Numbers = std::Array<i32, 100>;
+
+class ThrowsMoved
+{
+public:
+  ThrowsMoved() {}
+  ThrowsMoved(const ThrowsMoved&) noexcept {}
+  ThrowsMoved(ThrowsMoved&&) {}
+  ThrowsMoved& operator=(const ThrowsMoved&) noexcept { return this; }
+  ThrowsMoved& operator=(ThrowsMoved&&) { return this; }
+
+  i64 numbers[4] = {};
+};
+
+union enum class InPlace : u8
+{
+  { {Small, i32}, {Big, Numbers} }
+};
+
+union enum class OnTheHeap : u8 inline(8)
+{
+  { {Small, i32}, {Big, Numbers} }
+};
+
+union enum class Fits : u8 inline(8)
+{
+  { {Small, i32}, {Big, i64} }
+};
+
+union enum class ThrowsInPlace : u8
+{
+  { {Small, i32}, {Big, ThrowsMoved} }
+};
+
+union enum class ThrowsOnTheHeap : u8 inline(8)
+{
+  { {Small, i32}, {Big, ThrowsMoved} }
+};
+
+template<typename T>
+void show(const char* name)
+{
+  std::println(name, ": trivially copied ", std::isTriviallyCopyConstructible<T>, ", copy assigned ",
+               std::isTriviallyCopyAssignable<T>, ", move assigned ", std::isTriviallyMoveAssignable<T>,
+               "; without a throw copied ", std::isNothrowCopyConstructible<T>, ", moved ", std::isNothrowMoveConstructible<T>,
+               ", copy assigned ", std::isNothrowCopyAssignable<T>,
+               ", move assigned ", std::isNothrowMoveAssignable<T>);
+}
+
+int main()
+{
+  show<InPlace>("InPlace");
+  show<OnTheHeap>("OnTheHeap");
+  show<Fits>("Fits");
+  show<ThrowsInPlace>("ThrowsInPlace");
+  show<ThrowsOnTheHeap>("ThrowsOnTheHeap");
+  return 0;
+}

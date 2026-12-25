@@ -232,14 +232,14 @@
     Value binary(BinaryExpr* b);
 
     // Whether e names an alternative of a typed union, `p[Integer]`.
-    bool alternativeNamed(Expr* e);
+    IndexExpr* alternativeNamed(Expr* e);
 
     // The object that b's right operand gives the implicit assignment operator of class t, a temporary made of it where it is of
-    // another type or a list, and whether it is moved from.
+    // another type or a list, and how it presents itself.
     struct AssignedObject
     {
       std::string address;
-      bool moved = false;
+      Given given = Given::Ending;
     };
     AssignedObject assignedObject(const Ty* t, BinaryExpr* b);
 

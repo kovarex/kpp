@@ -1,0 +1,4 @@
+ByValue: copied false false, moved true true
+a class that holds one: copied true true, moved true true
+NeitherThrows: copied true true, moved true true
+a class that holds one: copied true true, moved true true

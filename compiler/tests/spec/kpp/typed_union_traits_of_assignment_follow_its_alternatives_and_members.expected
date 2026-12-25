@@ -1,0 +1,16 @@
+a number: copied true true, trivially true, nothrow true; moved true true, trivially true, nothrow true
+a String: copied true true, trivially false, nothrow false; moved true true, trivially false, nothrow true
+a UniquePtr: copied false false, trivially false, nothrow false; moved true true, trivially false, nothrow true
+a copy constructor: copied true true, trivially false, nothrow true; moved true true, trivially false, nothrow true
+one that can throw: copied true true, trivially false, nothrow false; moved true true, trivially false, nothrow false
+a destructor: copied true true, trivially false, nothrow true; moved true true, trivially false, nothrow true
+a move constructor that can throw: copied true true, trivially true, nothrow true; moved true true, trivially false, nothrow false
+moved only: copied false false, trivially false, nothrow false; moved true true, trivially true, nothrow true
+a struct of a const: copied true true, trivially true, nothrow true; moved true true, trivially true, nothrow true
+a const number: copied true true, trivially true, nothrow true; moved true true, trivially true, nothrow true
+its own number: copied true true, trivially true, nothrow true; moved true true, trivially true, nothrow true
+its own String: copied true true, trivially false, nothrow false; moved true true, trivially false, nothrow true
+its own that only moves: copied false false, trivially false, nothrow false; moved true true, trivially true, nothrow true
+its own const: copied false false, trivially false, nothrow false; moved false false, trivially false, nothrow false
+its own struct of a const: copied false false, trivially false, nothrow false; moved false false, trivially false, nothrow false
+its own reference: copied false false, trivially false, nothrow false; moved false false, trivially false, nothrow false

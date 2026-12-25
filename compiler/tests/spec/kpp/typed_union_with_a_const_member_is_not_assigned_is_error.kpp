@@ -1,0 +1,74 @@
+// spec: a typed union whose own data member is const, a reference or of a class that is not assigned has no assignment, and neither has one with an alternative that cannot be copied: the error names the member (design.md 8.5)
+// factorio: none; until 2026-12-25 `a = b` wrote the const member and what the reference refers to, without a word
+// error: typed_union_with_a_const_member_is_not_assigned_is_error.kpp:54: error: Tagged is assigned by its implicit assignment, which is deleted: its member id is const (design.md 8.5)
+// error: typed_union_with_a_const_member_is_not_assigned_is_error.kpp:55: error: Tagged is assigned by its implicit assignment, which is deleted: its member id is const (design.md 8.5)
+// error: typed_union_with_a_const_member_is_not_assigned_is_error.kpp:59: error: Named is assigned by its implicit assignment, which is deleted: its member name's member id is const (design.md 8.5)
+// error: typed_union_with_a_const_member_is_not_assigned_is_error.kpp:64: error: Refers is assigned by its implicit assignment, which is deleted: its member n is a reference (design.md 8.5)
+// error: typed_union_with_a_const_member_is_not_assigned_is_error.kpp:67: error: Owner is assigned by its implicit assignment, which is deleted: its alternative Item of type int32^, whose copy constructor is deleted (design.md 8.5)
+// error: typed_union_with_a_const_member_is_not_assigned_is_error.kpp:71: error: Slot is assigned by its implicit assignment, which C++ defines as deleted: its member tagged's member id is const ([class.copy.assign] 2, 7)
+struct HoldsConst
+{
+  const i32 id = 0;
+};
+
+union enum class Tagged : u8
+{
+  { {Number, i32}, {Text, i64} }
+
+  Tagged(i32 id) : id(id) {}
+
+  const i32 id;
+};
+
+union enum class Named : u8
+{
+  { {Number, i32}, {Text, i64} }
+
+  HoldsConst name;
+};
+
+union enum class Refers : u8
+{
+  { {Number, i32}, {Text, i64} }
+
+  Refers(i32& n) : n(n) {}
+
+  i32& n;
+};
+
+union enum class Owner : u8
+{
+  { {Number, i32}, {Item, std::UniquePtr<i32>} }
+};
+
+struct Slot
+{
+  i32 index = 0;
+  Tagged tagged = Tagged(0);
+};
+
+int main()
+{
+  Tagged a(1);
+  Tagged b(2);
+  a = b;
+  a = std::move(b);
+  a[Tagged::Tag::Text] = 5; // (one alternative is: the const member stays)
+  Named c;
+  Named d;
+  c = d;
+  i32 n = 1;
+  i32 m = 2;
+  Refers e(n);
+  Refers f(m);
+  e = f;
+  Owner g;
+  Owner h;
+  g = h;
+  g = std::move(h);
+  Slot i;
+  Slot j;
+  i = j;
+  std::println(a.id, " ", c.name.id, " ", e.n, " ", g.tag(), " ", i.tagged.id);
+  return 0;
+}

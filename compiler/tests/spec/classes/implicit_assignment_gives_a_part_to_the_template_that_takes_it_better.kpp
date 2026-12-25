@@ -1,0 +1,125 @@
+// spec: design.md "struct and class": the implicit operator= assigns each base, member and element as `part = other.part` does, by an operator= made of a template where that takes the part better ([class.copy.assign] 12): the program, a constant, the traits and noexcept alike
+// factorio: none; until 2026-12-25 such a part was given to its copy assignment, 73 for 76, and the traits and noexcept answered for that one
+template<typename T>
+class Pointer
+{
+public:
+  Pointer(i32 n = 1) : n(n) {}
+  Pointer(const Pointer& other) noexcept : n(other.n * 10 + 1) {}
+
+  Pointer& operator=(const Pointer& other) noexcept
+  {
+    this.n = other.n * 10 + 3;
+    return this;
+  }
+
+  // (takes what a pointer of any type owns)
+  template<typename U>
+  Pointer& operator=(Pointer<U>&& other)
+  {
+    this.n = other.n * 10 + 6;
+    return this;
+  }
+
+  i32 n;
+};
+
+// one that is copied as its bytes, but for the template
+class Handle
+{
+public:
+  Handle(i32 n = 1) : n(n) {}
+  Handle(const Handle& other) = default;
+  Handle& operator=(const Handle& other) = default;
+
+  template<typename U>
+  Handle& operator=(U&& other) noexcept
+  {
+    this.n = other.n * 10 + 6;
+    return this;
+  }
+
+  i32 n;
+};
+
+template<typename Part>
+struct Member
+{
+  Part part;
+  i32 more = 2;
+};
+
+template<typename Part>
+struct Elements
+{
+  Part parts[2];
+};
+
+template<typename Part>
+struct Nested
+{
+  Member<Part> inner;
+};
+
+template<typename Part>
+class Derived : public Part
+{
+public:
+  i32 more = 2;
+};
+
+template<typename Part> i32& partOf(Member<Part>& object) { return object.part.n; }
+template<typename Part> i32& partOf(Elements<Part>& object) { return object.parts[1].n; }
+template<typename Part> i32& partOf(Nested<Part>& object) { return object.inner.part.n; }
+template<typename Part> i32& partOf(Derived<Part>& object) { return object.n; }
+
+enum class Way : u8 { Copied, CopiedOfConst, Moved, MovedOfConst, Made };
+
+template<typename Whole>
+i32 assigned(Way way)
+{
+  Whole a;
+  Whole b;
+  partOf(b) = 7;
+  const Whole& constant = b;
+  switch (way)
+  {
+    case Way::Copied: a = b;
+    case Way::CopiedOfConst: a = constant;
+    case Way::Moved: a = std::move(b);
+    case Way::MovedOfConst: a = static_cast<const Whole&&>(b);
+    case Way::Made: a = Whole();
+  }
+  return partOf(a);
+}
+
+template<typename Whole>
+void show(std::StringView name)
+{
+  constexpr i32 constants[] = {assigned<Whole>(Way::Copied), assigned<Whole>(Way::CopiedOfConst), assigned<Whole>(Way::Moved),
+                               assigned<Whole>(Way::MovedOfConst), assigned<Whole>(Way::Made)};
+  std::print(name, ":");
+  for (Way way : Way::values)
+    std::print(" ", assigned<Whole>(way), "=", constants[way]);
+  std::println("; trivially ", std::isTriviallyCopyAssignable<Whole>, " ", std::isTriviallyMoveAssignable<Whole>, " ",
+               std::isTriviallyCopyable<Whole>, ", nothrow ", std::isNothrowCopyAssignable<Whole>, " ",
+               std::isNothrowMoveAssignable<Whole>);
+}
+
+template<typename Part>
+void showAll()
+{
+  show<Member<Part>>("member");
+  show<Elements<Part>>("elements");
+  show<Nested<Part>>("nested");
+  show<Derived<Part>>("base");
+}
+
+i32 main()
+{
+  showAll<Pointer<i32>>();
+  showAll<Handle>();
+  std::println(std::isTriviallyCopyable<Handle>, " ", std::isTriviallyCopyAssignable<Handle>, " ",
+               std::isTriviallyMoveAssignable<Handle>);
+  return 0;
+}

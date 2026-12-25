@@ -1,0 +1,98 @@
+// spec: noexcept of `a = b`, `u[X] = x` and `u = x` of typed unions: true where neither the operator= of the alternative held nor the constructor that builds another can throw (design.md 8.5)
+// factorio: none; until 2026-12-25 `noexcept(a = b)` asked for the operator= alone and was true where the constructor that builds another alternative throws, and `noexcept(u[X] = x)` was an error
+class Quiet
+{
+public:
+  Quiet() = default;
+  Quiet(const Quiet& other) noexcept : n(other.n) {}
+
+  Quiet& operator=(const Quiet& other) noexcept
+  {
+    this.n = other.n;
+    return this;
+  }
+
+  i32 n = 0;
+};
+
+class ConstructorThrows
+{
+public:
+  ConstructorThrows() = default;
+  ConstructorThrows(const ConstructorThrows& other) : n(other.n) { release_assert(other.n != 7); }
+  ConstructorThrows(ConstructorThrows&& other) noexcept : n(other.n) {}
+
+  ConstructorThrows& operator=(const ConstructorThrows& other) noexcept
+  {
+    this.n = other.n;
+    return this;
+  }
+
+  ConstructorThrows& operator=(ConstructorThrows&& other) noexcept
+  {
+    this.n = other.n;
+    return this;
+  }
+
+  i32 n = 0;
+};
+
+class AssignmentThrows
+{
+public:
+  AssignmentThrows() = default;
+  AssignmentThrows(const AssignmentThrows& other) noexcept : n(other.n) {}
+
+  AssignmentThrows& operator=(const AssignmentThrows& other)
+  {
+    release_assert(other.n != 7);
+    this.n = other.n;
+    return this;
+  }
+
+  i32 n = 0;
+};
+
+// (built anew each time: it has no operator=)
+class NoAssignment
+{
+public:
+  NoAssignment() = default;
+  NoAssignment(const NoAssignment& other) : n(other.n) { release_assert(other.n != 7); }
+
+  NoAssignment& operator=(const NoAssignment&) = delete;
+
+  i32 n = 0;
+};
+
+template<typename T>
+union enum class Held : u8
+{
+  { {Number, i32}, {Item, T}, {Nothing, void} }
+};
+
+template<typename T>
+void show(std::StringView name)
+{
+  using U = Held<T>;
+  U a;
+  U b;
+  const T x;
+  T y;
+  std::println(name, ": a = b ", noexcept(a = b), ", moved ", noexcept(a = std::move(b)), "; a[Item] = x ",
+               noexcept(a[U::Tag::Item] = x), ", moved ",
+               noexcept(a[U::Tag::Item] = std::move(y)), "; a = x ", noexcept(a = x), ", moved ", noexcept(a = std::move(y)),
+               "; a[Number] = 1 ",
+               noexcept(a[U::Tag::Number] = 1), "; a = 1 ", noexcept(a = 1), "; nothing ", noexcept(a[U::Tag::Nothing] = void()));
+}
+
+int main()
+{
+  show<i64>("a number");
+  show<Quiet>("neither throws");
+  show<ConstructorThrows>("the copy constructor throws");
+  show<AssignmentThrows>("the assignment throws");
+  show<NoAssignment>("built anew");
+  show<std::String>("a String");
+  return 0;
+}

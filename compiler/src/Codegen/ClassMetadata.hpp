@@ -663,7 +663,10 @@
     // (constructorTakesObject).
     void constructFrom(const std::string& dst, const std::string& src, const Ty* t, Given given, Node* at);
 
-    // The same of an object that ends, by a constructor template that converts too, where that takes it better: a temporary.
+    // The same by a constructor template that converts too, where that takes the object better: copy-initialization, a parameter's.
+    void constructFromGiven(const std::string& dst, const std::string& src, const Ty* t, Given given, Node* at);
+
+    // The same of an object that ends: a temporary.
     void moveConstruct(const std::string& dst, const std::string& src, const Ty* t, Node* at);
 
     // The same of a local of t that is returned or thrown, by its name (implicitlyMovableLocal): as an object that ends or,
@@ -728,8 +731,11 @@
     // copy constructor counts is copied by it).
     void transferArray(const std::string& dst, const std::string& src, const Ty* t, Node* at, Given given, bool assign);
 
-    // Implicit copy assignment: user operator= where one exists, memberwise otherwise.
-    void assignObject(const std::string& dst, const std::string& src, const Ty* t, Node* at, bool move = false);
+    // The object of class t at dst assigned the one at src, which presents itself as given: by t's own operator= that takes it so,
+    // where one does, else by the implicit (or defaulted) one, base by base and member by member.
+    void assignObject(const std::string& dst, const std::string& src, const Ty* t, Node* at, Given given);
+    // The same by the operator= that overload resolution chooses, as for `a = b` of the two objects (GlobalScope::otherAssignment).
+    void assignByOther(const std::string& dst, const std::string& src, const Ty* t, Node* at, Given given);
 
     // Whether class t declares an operator= of its own (`using Base::operator=;` included): one that
     // does not has implicit ones (memberwise), which hide its bases'.
@@ -749,8 +755,9 @@
     // a const lvalue (assignmentDeleted): what defines t's implicit move (copy) assignment as deleted.
     bool partAssignmentDeleted(const Ty* t, bool move, Node* at, int depth = 0);
 
-    // Assigns the object at src to the one at dst base by base and member by member.
-    void memberwiseAssign(const std::string& dst, const std::string& src, const Ty* t, Node* at, bool move);
+    // Assigns the object at src to the one at dst base by base and member by member, each part presenting itself as given to its own
+    // assignment.
+    void memberwiseAssign(const std::string& dst, const std::string& src, const Ty* t, Node* at, Given given);
 
     // Initialises the object/scalar at addr of type t from an initializer expression,
     // constructing in place where the expression is a temporary.

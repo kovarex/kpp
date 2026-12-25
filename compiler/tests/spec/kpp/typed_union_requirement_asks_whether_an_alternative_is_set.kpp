@@ -1,0 +1,126 @@
+// spec: a requirement of `u[X] = x` or `u = x` holds where the assignment compiles: X is built of x where another alternative is held, so a class with a const member is set, and one with an operator= but no copy or move constructor is not (design.md 8.5)
+// factorio: none; until 2026-12-25 it asked for the operator= of X's class alone: false for a class with a const member, whose assignment compiles, and true for one that only assigns, whose assignment is an error
+class All
+{
+public:
+  All() {}
+  All(const All&) {}
+  All& operator=(const All&) { return this; }
+
+  i32 n = 0;
+};
+
+class OnlyMoves
+{
+public:
+  OnlyMoves() {}
+  OnlyMoves(const OnlyMoves&) = delete;
+  OnlyMoves(OnlyMoves&&) {}
+  OnlyMoves& operator=(const OnlyMoves&) = delete;
+
+  i32 n = 0;
+};
+
+class OnlyAssigns
+{
+public:
+  OnlyAssigns() {}
+  OnlyAssigns(const OnlyAssigns&) = delete;
+  OnlyAssigns& operator=(const OnlyAssigns&) { return this; }
+
+  i32 n = 0;
+};
+
+class Stays
+{
+public:
+  Stays() {}
+  Stays(const Stays&) = delete;
+  Stays& operator=(const Stays&) = delete;
+
+  i32 n = 0;
+};
+
+struct HoldsConst
+{
+  const i32 n = 0;
+};
+
+class OfANumber
+{
+public:
+  implicit OfANumber(i32 n) : n(n) {}
+
+  i32 n;
+};
+
+// (its constructor converts nothing implicitly, and its operator= takes no number)
+class MadeOfANumber
+{
+public:
+  MadeOfANumber(i32 n) : n(n) {}
+
+  i32 n;
+};
+
+class AssignedANumber
+{
+public:
+  AssignedANumber(i32 n) : n(n) {}
+
+  AssignedANumber& operator=(i32 n)
+  {
+    this.n = n;
+    return this;
+  }
+
+  i32 n;
+};
+
+// (an operator= for a number, and nothing that makes one of it)
+class OnlyAssignedANumber
+{
+public:
+  OnlyAssignedANumber() {}
+
+  OnlyAssignedANumber& operator=(i32 n)
+  {
+    this.n = n;
+    return this;
+  }
+
+  i32 n = 0;
+};
+
+template<typename T>
+union enum class Held : u8
+{
+  { {Text, std::String}, {Item, T}, {Nothing, void} }
+};
+
+template<typename T>
+void show(const char* name)
+{
+  using U = Held<T>;
+  std::println(name, ": u[X] = x ", requires (U u, T x) { u[U::Tag::Item] = x; }, ", a const x ",
+               requires (U u, const T x) { u[U::Tag::Item] = x; },
+               ", move(x) ", requires (U u, T x) { u[U::Tag::Item] = std::move(x); }, ", {} ",
+               requires (U u) { u[U::Tag::Item] = {}; },
+               ", 5 ", requires (U u) { u[U::Tag::Item] = 5; }, "; u = x ", requires (U u, T x) { u = x; }, ", move(x) ",
+               requires (U u, T x) { u = std::move(x); },
+               "; const u ", requires (const U u, T x) { u[U::Tag::Item] = x; });
+}
+
+int main()
+{
+  show<All>("All");
+  show<OnlyMoves>("OnlyMoves");
+  show<OnlyAssigns>("OnlyAssigns");
+  show<Stays>("Stays");
+  show<HoldsConst>("HoldsConst");
+  show<OfANumber>("OfANumber");
+  show<MadeOfANumber>("MadeOfANumber");
+  show<AssignedANumber>("AssignedANumber");
+  show<OnlyAssignedANumber>("OnlyAssignedANumber");
+  return 0;
+}

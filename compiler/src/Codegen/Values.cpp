@@ -2131,7 +2131,7 @@ auto codegen::Emitter::implicitAssignment(const std::string& addr, const Ty* obj
     unsupported(at, "assigning a value that is no object to " + types.toString(target, &symbols));
   if (canonicalClass(srcTy, at) != canonicalClass(target, at) && !baseAddress(srcTy, target, src.text, from, at))
     unsupported(at, "assigning " + types.toString(srcTy, &symbols) + " to " + types.toString(target, &symbols));
-  assignObject(dst, from, target, at, movable(arg));
+  assignObject(dst, from, target, at, movable(arg) ? Given::Ending : givenBy(arg));
   return {dst, types.lref(target)};
 }
 

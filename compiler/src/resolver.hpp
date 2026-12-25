@@ -1052,6 +1052,37 @@ public:
   // Whether making a t from another one that presents itself as given cannot throw, its constructor alone
   // (isNothrowMoveConstructible<t> asks its destructor too, as the libraries do). False where it cannot be told.
   bool constructsWithoutThrowing(const Ty* t, Given given);
+  // Whether an alternative that typed union u holds takes an object of its type, which presents itself as given, by its class's
+  // operator= (design.md 8.5): else it is destroyed and built anew.
+  bool alternativeAssigned(const Ty* alternative, Given given, const Ty* u);
+  // The same of a value of another type than the alternative's, of type given, by what the checker chose for assignment, `u[X] = x`
+  // (null: not known): the operator= of X's that takes it, or X's implicit one; none, where X has its own and none of them does.
+  bool alternativeTakes(const Ty* alternative, const Ty* given, const BinaryExpr* assignment, const Ty* u);
+  // Whether an alternative of class t that is set to a value of type given (an lvalue's a reference to it), where the union holds
+  // another, is built of it in its place, once what the union held is gone: where nothing throws that makes a t of the value, or
+  // where the class's move, by which a temporary would come there, may throw as well ([variant.assign] 13, 8.5). direct: made of it
+  // as `t(x)`, since an operator= of t's own takes x, not as `t item = x`.
+  bool alternativeBuiltInPlace(const Ty* t, const Ty* given, bool direct);
+  // What the implicit copy assignment of class t (or a defaulted one) gives its bases' and members' own assignments, the object of t
+  // presenting itself as given: const ones, or non-const ones where one of them takes no const object, t's own then being an
+  // operator=(T&) ([class.copy.assign] 2).
+  Given assignedPartsAs(const Ty* t, Given given);
+  // How the object of class t that an assignment of a value of type given takes presents itself: as the value does, where that is an
+  // object of t or of a class derived from it, as the reference that an object's conversion function gives, else as the temporary that
+  // the value converts to.
+  Given assignedObjectAs(const Ty* t, const Ty* given);
+  // Whether the copy assignment that class t declares is an operator=(T&) alone, which takes no const object and none that ends.
+  bool assignsNonConstAlone(const Ty* t);
+  // The operator= that assigns an object of class t another one, which presents itself as given, where that is none of t's copy and
+  // move assignments: a part of a class is assigned as `part = other.part` is ([class.copy.assign] 12), so that a function made of
+  // a template may take it better (`template<typename U> Pointer& operator=(Pointer<U>&&)` what ends, beside an `operator=(const
+  // Pointer&)` alone), or one for what t converts to, where t's own do not take it. Null where one of t's own does.
+  FunctionDecl* otherAssignment(const Ty* t, Given given);
+  // Whether such an operator= assigns t, or a part of it that its implicit or defaulted assignment assigns, from an object of t
+  // which presents itself as given.
+  bool assignedByOther(const Ty* t, Given given);
+  // Whether `a = move(b)` of typed union u moves what b holds: else it copies it, as where a class has no move assignment.
+  bool typedUnionMoves(const Ty* u);
   // Whether t's destructor may throw ([except.spec] 8); unknown where what a closure among its parts
   // holds by value is not known here (closureValueParts).
   std::optional<bool> destructorMayThrow(const Ty* t);

@@ -1,0 +1,74 @@
+// spec: `a = std::move(b)` of a const b copies, the parts of a class and of an array too, in a constant as in the program, and so does what a function returns as `const Text&&`
+// factorio: none; until 2026-12-25 a constant moved the parts of such an object, without a word: 54 for 53
+class Item
+{
+public:
+  Item(i32 n) : n(n) {}
+  Item(const Item& other) : n(other.n * 10 + 1) {}
+  Item(Item&& other) noexcept : n(other.n * 10 + 2) {}
+
+  Item& operator=(const Item& other)
+  {
+    this.n = other.n * 10 + 3;
+    return this;
+  }
+
+  Item& operator=(Item&& other)
+  {
+    this.n = other.n * 10 + 4;
+    return this;
+  }
+
+  i32 n;
+};
+
+struct Holds
+{
+  Item item = Item(1);
+  Item two[2] = {Item(2), Item(3)};
+};
+
+const Holds&& ending(const Holds& holds) { return static_cast<const Holds&&>(holds); }
+
+i32 of(const Holds& holds) { return (holds.item.n * 100 + holds.two[0].n) * 100 + holds.two[1].n; }
+
+i32 assigned(i32 way)
+{
+  const Holds constant{Item(5), {Item(6), Item(7)}};
+  Holds object{Item(5), {Item(6), Item(7)}};
+  Holds holds;
+  switch (way)
+  {
+    case 0:
+      holds = static_cast<const Holds&&>(constant);
+    case 1:
+      holds = ending(object);
+    case 2:
+      holds = std::move(object);
+    case 3:
+      holds = constant;
+    case 4:
+      holds.item = static_cast<const Item&&>(constant.item);
+    default:
+      holds = Holds{Item(5), {Item(6), Item(7)}};
+  }
+  return of(holds);
+}
+
+template<i32 WAY>
+void show()
+{
+  constexpr i32 IN_A_CONSTANT = assigned(WAY);
+  std::println(WAY, ": ", IN_A_CONSTANT, " ", assigned(WAY));
+}
+
+int main()
+{
+  show<0>();
+  show<1>();
+  show<2>();
+  show<3>();
+  show<4>();
+  show<5>();
+  return 0;
+}

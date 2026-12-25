@@ -1,0 +1,74 @@
+// spec: design.md 8.5, "Assignment": `u[Name] = {5, 6}` and `u[Name] = {}` make a new value of an alternative whose class has no usable operator= (a const member, a deleted operator=), as `u = x` does; in a constant as in the program
+// factorio: none; until 2026-12-25 such an assignment was refused: "is assigned by its implicit assignment, which C++ defines as deleted"
+struct Fixed
+{
+  const i32 a = 3;
+  i32 b = 4;
+};
+
+class NotAssigned
+{
+public:
+  NotAssigned() = default;
+  implicit NotAssigned(i32 a, i32 b) : a(a), b(b) {}
+  NotAssigned(const NotAssigned&) = default;
+  NotAssigned& operator=(const NotAssigned&) = delete;
+
+  i32 a = 1;
+  i32 b = 2;
+};
+
+union enum class U : u8
+{
+  { {Number, i32}, {Fixed, Fixed}, {Other, NotAssigned}, {Nothing, void} }
+};
+
+enum class Way : u8 { Empty, HeldEmpty, Values, HeldValues, OtherEmpty, OtherHeldEmpty, OtherHeldValues, Value };
+
+i32 of(const U& u)
+{
+  if (u == U::Tag::Fixed)
+    return u[U::Tag::Fixed].a * 10 + u[U::Tag::Fixed].b;
+  return u == U::Tag::Other ? u[U::Tag::Other].a * 10 + u[U::Tag::Other].b : 0;
+}
+
+i32 set(Way way)
+{
+  U number = U::Number(1);
+  U fixed = U::Fixed(Fixed{5, 6});
+  U other = U::Other(7, 8);
+  switch (way)
+  {
+    case Way::Empty:
+      number[U::Tag::Fixed] = {};
+    case Way::HeldEmpty:
+      fixed[U::Tag::Fixed] = {};
+    case Way::Values:
+      number[U::Tag::Fixed] = {1, 2};
+    case Way::HeldValues:
+      fixed[U::Tag::Fixed] = {1, 2};
+    case Way::OtherEmpty:
+      number[U::Tag::Other] = {};
+    case Way::OtherHeldEmpty:
+      other[U::Tag::Other] = {};
+    case Way::OtherHeldValues:
+      other[U::Tag::Other] = {3, 4};
+    case Way::Value:
+      number = Fixed{8, 9};
+  }
+  return (of(number) * 100 + of(fixed)) * 100 + of(other);
+}
+
+template<Way WAY>
+void show()
+{
+  constexpr i32 IN_A_CONSTANT = set(WAY);
+  std::println(WAY, ": ", IN_A_CONSTANT, " ", set(WAY));
+}
+
+int main()
+{
+  for constexpr (auto way : enumerators(Way))
+    show<way.value>();
+  return 0;
+}

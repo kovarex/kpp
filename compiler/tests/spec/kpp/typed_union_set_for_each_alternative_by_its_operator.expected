@@ -1,0 +1,9 @@
+held Both: 47 13 14 47 44 11
+held ByValue: 413 113 123 413 423 11
+held FromNumber: 4 1 1 4 4 52
+held TakesNumber: 4 1 1 4 4 57
+another Both: 452 112 12 452 42 11
+another ByValue: 412 112 12 412 42 11
+another FromNumber: 4 1 1 4 4 52
+another TakesNumber: 4 1 1 4 4 51
+47 43 44 412 523 51

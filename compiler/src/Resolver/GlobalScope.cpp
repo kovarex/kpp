@@ -1208,6 +1208,8 @@ bool GlobalScope::checkClassInstances(size_t& from)
       impl->checkInstanceDeclarations(cls, c, it->second);
     if (c->file && !c->file->isImported && Impl::isGivenTemplates(c))
       impl->checkGivenTemplates(cls, c);
+    if (c->file && !c->file->isImported && c->keyword == Kw::union_)
+      impl->checkInstanceUnion(cls, c);
     if (std::none_of(membersRead(c).begin(), membersRead(c).end(), [](Decl* m) { return m->kind == NodeKind::StaticAssertDecl; }))
       return; // (most have none: no substitution and context to build for them)
     Subst subst = impl->substFor(cls);
@@ -4061,6 +4063,53 @@ FunctionDecl* GlobalScope::destructorOf(const Ty* t)
 bool GlobalScope::constructsWithoutThrowing(const Ty* t, Given given)
 {
   return impl->constructibleFrom(t, given, Impl::TraitForm::Nothrow).value_or(false);
+}
+
+bool GlobalScope::alternativeAssigned(const Ty* alternative, Given given, const Ty* u)
+{
+  return impl->alternativeAssigned(alternative, given, impl->types.unqualified(u)).value_or(false);
+}
+
+bool GlobalScope::alternativeTakes(const Ty* alternative, const Ty* given, const BinaryExpr* assignment, const Ty* u)
+{
+  return impl->alternativeTakes(alternative, given, assignment, impl->types.unqualified(u)).value_or(false);
+}
+
+GlobalScope::Given GlobalScope::assignedPartsAs(const Ty* t, Given given)
+{
+  return impl->assignedPartsAs(t, given);
+}
+
+GlobalScope::Given GlobalScope::assignedObjectAs(const Ty* t, const Ty* given)
+{
+  return impl->assignedObjectAs(t, given);
+}
+
+bool GlobalScope::assignsNonConstAlone(const Ty* t)
+{
+  return impl->assignsNonConstAlone(t);
+}
+
+FunctionDecl* GlobalScope::otherAssignment(const Ty* t, Given given)
+{
+  return impl->otherAssignment(t, given);
+}
+
+bool GlobalScope::assignedByOther(const Ty* t, Given given)
+{
+  return impl->traitValue("assignedByOwn", {givenType(t, given, impl->types)}) == std::optional<bool>(false);
+}
+
+bool GlobalScope::alternativeBuiltInPlace(const Ty* t, const Ty* given, bool direct)
+{
+  return impl->alternativeBuiltInPlace(t, given, direct);
+}
+
+bool GlobalScope::typedUnionMoves(const Ty* u)
+{
+  u = impl->types.unqualified(u);
+  ClassDecl* def = impl->classDefinition(u);
+  return def && impl->typedUnionAssigned(u, def, true, Impl::TraitForm::Plain, 0).value_or(true);
 }
 
 std::optional<bool> GlobalScope::destructorMayThrow(const Ty* t)

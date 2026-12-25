@@ -1,0 +1,6 @@
+a number: a = b true, moved true; a[Item] = x true, moved true; a = x true, moved true; a[Number] = 1 true; a = 1 true; nothing true
+neither throws: a = b true, moved true; a[Item] = x true, moved true; a = x true, moved true; a[Number] = 1 true; a = 1 true; nothing true
+the copy constructor throws: a = b false, moved true; a[Item] = x false, moved true; a = x false, moved true; a[Number] = 1 true; a = 1 true; nothing true
+the assignment throws: a = b false, moved false; a[Item] = x false, moved false; a = x false, moved false; a[Number] = 1 true; a = 1 true; nothing true
+built anew: a = b false, moved false; a[Item] = x false, moved false; a = x false, moved false; a[Number] = 1 true; a = 1 true; nothing true
+a String: a = b false, moved true; a[Item] = x false, moved true; a = x false, moved true; a[Number] = 1 true; a = 1 true; nothing true

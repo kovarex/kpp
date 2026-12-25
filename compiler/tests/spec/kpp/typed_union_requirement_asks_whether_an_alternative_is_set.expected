@@ -1,0 +1,9 @@
+All: u[X] = x true, a const x true, move(x) true, {} true, 5 false; u = x true, move(x) true; const u false
+OnlyMoves: u[X] = x false, a const x false, move(x) true, {} true, 5 false; u = x false, move(x) true; const u false
+OnlyAssigns: u[X] = x false, a const x false, move(x) false, {} false, 5 false; u = x false, move(x) false; const u false
+Stays: u[X] = x false, a const x false, move(x) false, {} false, 5 false; u = x false, move(x) false; const u false
+HoldsConst: u[X] = x true, a const x true, move(x) true, {} true, 5 false; u = x true, move(x) true; const u false
+OfANumber: u[X] = x true, a const x true, move(x) true, {} true, 5 true; u = x true, move(x) true; const u false
+MadeOfANumber: u[X] = x true, a const x true, move(x) true, {} true, 5 false; u = x true, move(x) true; const u false
+AssignedANumber: u[X] = x true, a const x true, move(x) true, {} true, 5 true; u = x true, move(x) true; const u false
+OnlyAssignedANumber: u[X] = x true, a const x true, move(x) true, {} true, 5 false; u = x true, move(x) true; const u false

@@ -1,0 +1,9 @@
+member: 73=73 73=73 76=76 73=73 16=16; trivially false false false, nothrow true false
+elements: 73=73 73=73 76=76 73=73 16=16; trivially false false false, nothrow true false
+nested: 73=73 73=73 76=76 73=73 16=16; trivially false false false, nothrow true false
+base: 73=73 73=73 76=76 73=73 16=16; trivially false false false, nothrow true false
+member: 7=7 7=7 76=76 7=7 16=16; trivially true false false, nothrow true true
+elements: 7=7 7=7 76=76 7=7 16=16; trivially true false false, nothrow true true
+nested: 7=7 7=7 76=76 7=7 16=16; trivially true false false, nothrow true true
+base: 7=7 7=7 76=76 7=7 16=16; trivially true false false, nothrow true true
+true true false

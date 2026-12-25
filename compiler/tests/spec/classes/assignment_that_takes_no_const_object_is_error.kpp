@@ -1,0 +1,131 @@
+// spec: an object whose class is assigned by an `operator=(Item& other)` alone takes no const object and no temporary, nor does a class with such a member or base by its implicit operator=, or by one that is defaulted ([class.copy.assign] 2)
+// factorio: none; until 2026-12-25 each of these compiled, without a word: `item = Item(3)` ran the operator= on a temporary, `holds = constant` copied the bytes
+// error: assignment_that_takes_no_const_object_is_error.kpp:97: error: Item is assigned by its operator=(Item&), which takes no const object and no temporary ([class.copy.assign] 2)
+// error: assignment_that_takes_no_const_object_is_error.kpp:98: error: Item is assigned by its operator=(Item&), which takes no const object and no temporary ([class.copy.assign] 2)
+// error: assignment_that_takes_no_const_object_is_error.kpp:99: error: Item is assigned by its operator=(Item&), which takes no const object and no temporary ([class.copy.assign] 2)
+// error: assignment_that_takes_no_const_object_is_error.kpp:105: error: Holds is assigned by its implicit operator=(Holds&), which takes no const object and no temporary, as its member item of type Item takes none ([class.copy.assign] 2)
+// error: assignment_that_takes_no_const_object_is_error.kpp:106: error: Holds is assigned by its implicit operator=(Holds&), which takes no const object and no temporary, as its member item of type Item takes none ([class.copy.assign] 2)
+// error: assignment_that_takes_no_const_object_is_error.kpp:107: error: Holds is assigned by its implicit operator=(Holds&), which takes no const object and no temporary, as its member item of type Item takes none ([class.copy.assign] 2)
+// error: assignment_that_takes_no_const_object_is_error.kpp:111: error: Special is assigned by its implicit operator=(Special&), which takes no const object and no temporary, as its base of type Item takes none ([class.copy.assign] 2)
+// error: assignment_that_takes_no_const_object_is_error.kpp:112: error: Special is assigned by its implicit operator=(Special&), which takes no const object and no temporary, as its base of type Item takes none ([class.copy.assign] 2)
+// error: assignment_that_takes_no_const_object_is_error.kpp:116: error: HoldsTwo is assigned by its implicit operator=(HoldsTwo&), which takes no const object and no temporary, as its member holds of type Holds takes none ([class.copy.assign] 2)
+// error: assignment_that_takes_no_const_object_is_error.kpp:122: error: Defaulted is assigned by its operator=(Defaulted&), which takes no const object and no temporary ([class.copy.assign] 2)
+// error: assignment_that_takes_no_const_object_is_error.kpp:126: error: DefaultedConst is assigned by its defaulted operator=, which C++ defines as deleted: its member item of type Item takes no const object and no temporary ([class.copy.assign] 7)
+// error: assignment_that_takes_no_const_object_is_error.kpp:129: error: DefaultedMove is assigned by its defaulted operator=, which C++ defines as deleted: its member item of type Item takes no const object and no temporary ([class.copy.assign] 7)
+class Item
+{
+public:
+  Item(i32 n) : n(n) {}
+  Item(const Item& other) : n(other.n) {}
+
+  Item& operator=(Item& other)
+  {
+    this.n = other.n * 10 + 7;
+    return this;
+  }
+
+  i32 n;
+};
+
+struct Holds
+{
+  Item item = Item(1);
+};
+
+class Special : public Item
+{
+public:
+  Special(i32 n) : Item(n) {}
+};
+
+struct HoldsTwo
+{
+  Holds holds[2];
+};
+
+class Defaulted
+{
+public:
+  Defaulted() = default;
+
+  Defaulted& operator=(Defaulted&) = default;
+
+  Item item = Item(1);
+};
+
+class DefaultedConst
+{
+public:
+  DefaultedConst() = default;
+
+  DefaultedConst& operator=(const DefaultedConst&) = default;
+
+  Item item = Item(1);
+};
+
+class DefaultedMove
+{
+public:
+  DefaultedMove() = default;
+
+  DefaultedMove& operator=(DefaultedMove&&) = default;
+
+  Item item = Item(1);
+};
+
+template<typename T>
+concept TakesConst = requires (T& to, const T& from) { to = from; };
+template<typename T>
+concept TakesTemporary = requires (T& to) { to = T(1); };
+template<typename T>
+concept TakesObject = requires (T& to, T& from) { to = from; };
+
+static_assert(TakesObject<Item> && !TakesConst<Item> && !TakesTemporary<Item>);
+static_assert(TakesObject<Special> && !TakesConst<Special> && !TakesTemporary<Special>);
+static_assert(TakesObject<Holds> && !TakesConst<Holds> && !std::isCopyAssignable<Holds> && !std::isMoveAssignable<Holds>);
+static_assert(TakesObject<Defaulted> && !TakesConst<Defaulted>);
+static_assert(!std::isCopyAssignable<Defaulted> && !std::isMoveAssignable<Defaulted>);
+static_assert(!TakesObject<DefaultedConst> && !TakesConst<DefaultedConst> && !std::isCopyAssignable<DefaultedConst>);
+static_assert(!TakesObject<DefaultedMove> && !std::isMoveAssignable<DefaultedMove>);
+
+int main()
+{
+  const Item constant(4);
+  Item item(5);
+  Item other(6);
+  item = other;
+  item = constant;
+  item = Item(3);
+  item = std::move(other);
+
+  Holds holds;
+  Holds holdsOther;
+  const Holds holdsConstant;
+  holds = holdsOther;
+  holds = holdsConstant;
+  holds = Holds{Item(2)};
+  holds = std::move(holdsOther);
+
+  Special special(1);
+  const Special specialConstant(2);
+  special = specialConstant;
+  special = Special(3);
+
+  HoldsTwo two;
+  const HoldsTwo twoConstant;
+  two = twoConstant;
+
+  Defaulted defaulted;
+  Defaulted defaultedOther;
+  const Defaulted defaultedConstant;
+  defaulted = defaultedOther;
+  defaulted = defaultedConstant;
+
+  DefaultedConst never;
+  DefaultedConst neverOther;
+  never = neverOther;
+
+  DefaultedMove moved;
+  moved = DefaultedMove();
+  return item.n;
+}

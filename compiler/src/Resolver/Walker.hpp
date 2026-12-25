@@ -2301,9 +2301,12 @@
     // takes its value by copy, and the class around the part may not make that copy or end it.
     std::string deletedAssignment(const Ty* cls, bool move, int level, const std::string& prefix, bool defaulted = false, const Ty* from = nullptr,
                                   bool isBase = false, std::string* unmade = nullptr);
-    // Whether class cls's implicit assignment (move: from an rvalue), or its defaulted operator= f, assigns an object as C++ has it;
-    // says at token why not, but in a probe.
-    bool checkAssignmentOf(const Ty* cls, bool move, FunctionDecl* f, uint32_t token);
+    // Whether class cls's implicit assignment, or its defaulted operator= f, assigns an object that presents itself as given as C++
+    // has it; says at token why not, but in a probe.
+    bool checkAssignmentOf(const Ty* cls, GlobalScope::Given given, FunctionDecl* f, uint32_t token);
+    // The error of an object that is const, or that ends, given to an assignment of cls that takes a non-const object alone
+    // (Impl::assignsNoConst).
+    void reportAssignsNoConst(const Ty* cls, GlobalScope::Given given, uint32_t token);
     // `a = {5, 6}`, `a = {}`, `a += {5}` (b) of an object of a class (left: a's type): the operator function that overload
     // resolution chooses for the list, given what the list copy-list-initializes ([expr.ass] 10, [over.ics.list]), or the
     // class's implicit assignment from a temporary made as `T tmp = {5, 6};` would. The list is checked as that function's
@@ -2332,6 +2335,10 @@
     // converts to the class implicitly and when C++ does not define it as deleted (deletedAssignment). True while
     // either type is not known.
     bool probedAssignment(const Ty* l, const Ty* lhsOperand, const Ty* rhs);
+    // A requirement's probe of `u[X] = x` and of `u = x` of a value of X's type, X (alternative) of a class and x an argument of
+    // the type given, or of a braced list's: whether the alternative is set (design.md 8.5). x comes first, so a value of X's
+    // class is moved, and where u holds another alternative X is built of x, whatever operator= takes it where X is held.
+    bool probedAlternative(const Ty* alternative, const Ty* given, uint32_t token);
     // A requirement's probe of `a = b` of a scalar a (target): whether b (value, of type given) converts to a's type
     // ([expr.ass] 3), as an argument would: `requires(int*& p, int i) { p = i; }` is not met, nor `n = e` of a class e
     // without a conversion function to n's type. A literal (`p = 0`, a null pointer constant), a braced list, a class
