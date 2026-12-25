@@ -1727,7 +1727,9 @@ project files for an editor ("Project files for an IDE" above).
 - **`tools\release\package.cmd`** packages a built kpp into `build\release\`, named by kpp's own version ("Versions"
   below; `-Version` is an error). It runs package.ps1 with `-ExecutionPolicy Bypass`, because Windows' default policy
   forbids running scripts; `tools\sysroot\llvm-mingw.cmd` does the same for its script. It takes the toolchain from
-  `tools\sysroot\llvm-mingw.ps1` (pinned, SHA-256 checked, unpacked once into build\llvm-mingw). Its smoke test runs
+  `tools\sysroot\llvm-mingw.ps1` (pinned, SHA-256 checked, unpacked once into build\llvm-mingw). Windows' ThreadSanitizer
+  runtimes need Python: msvc's is the one in compiler\build, which build.cmd makes only when it finds Python (without it
+  the build warns and packaging stops), and windows-gnu's is built here, with the `python` on the PATH. Its smoke test runs
   `kpp new` and `kpp --no-server --run` with the packaged kpp outside the repository, as on a machine without Visual
   Studio: PATH cut to System32 and the Windows directory, with no INCLUDE, LIB, LIBPATH or KPP_CLANG. It checks three
   things:
@@ -1736,11 +1738,12 @@ project files for an editor ("Project files for an IDE" above).
   - the output;
   - that the program imports only Windows' own DLLs (llvm-objdump from the unpacked llvm-mingw, not shipped).
 
-  Then, with the same environment, `--target freebsd` builds an ELF FreeBSD program with the package's sysroot, and
-  `--target macos` links the spec's macos_stdlib_compiles_to_mach_o_objects into a Mach-O arm64 executable with the
-  bundled toolchain's ld64.lld, against the repository's stand-in SDK (a user brings a real one), and with
-  `--sanitize address` macos_sanitize_address_takes_its_runtime_along, which must load the package's ASan runtime by
-  its @rpath name and find it copied beside itself.
+  Then, with the same environment, the spec's sanitize_thread_data_race_is_reported, built with `--sanitize thread`, must
+  report its data race with the function and line and exit with 66, `--target freebsd` builds an ELF FreeBSD program with
+  the package's sysroot, and `--target macos` links the spec's macos_stdlib_compiles_to_mach_o_objects into a Mach-O
+  arm64 executable with the bundled toolchain's ld64.lld, against the repository's stand-in SDK (a user brings a real
+  one), and with `--sanitize address` macos_sanitize_address_takes_its_runtime_along, which must load the package's ASan
+  runtime by its @rpath name and find it copied beside itself.
 
   It then writes the zip, and the installer when Inno Setup 6 is installed (`-IsccPath` names an ISCC elsewhere).
   kpp-vscode.vsix needs Node.js (npm). Without npm, a package made by hand leaves it out, with one line saying so: its
