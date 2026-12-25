@@ -32,6 +32,7 @@ struct ThreadEnd
 {
   VectorClock* clock;
   uptr epoch;
+  u64 created; // when the thread was: an id becomes another's, which a DLL may have started unseen
 };
 
 using ThreadEnds = DenseMap<u32, ThreadEnd>;
@@ -43,9 +44,25 @@ static Mutex endsMutex;               // of threadEnds, and held while ended thr
 alignas(ThreadEnds) static char threadEndsPlace[sizeof(ThreadEnds)];
 static ThreadEnds* threadEnds;
 
+// What a thread created suspended starts after: ResumeThread releases into the place of the thread's id, not knowing whether
+// the thread runs already. Two that share a place are only ordered more.
+alignas(8) static char startPlaces[1 << 12][8];
+
+static uptr startPlaceOf(DWORD id) { return reinterpret_cast<uptr>(startPlaces[id / 4 % ARRAY_SIZE(startPlaces)]); }
+
+// (a handle of the thread's stays right after its end; 0 when it does not say)
+static u64 creationTime(HANDLE thread)
+{
+  FILETIME created, ended, kernel, user;
+  if (!GetThreadTimes(thread, &created, &ended, &kernel, &user))
+    return 0;
+  return static_cast<u64>(created.dwHighDateTime) << 32 | created.dwLowDateTime;
+}
+
 void attachMainThread()
 {
   set_cur_thread(reinterpret_cast<ThreadState*>(mainThread));
+  reinterpret_cast<ProgramThread*>(mainThread)->created = creationTime(GetCurrentThread());
   attachThreadLocals();
 }
 
@@ -55,6 +72,9 @@ bool holdsLoadersLock()
   const auto* lock = *reinterpret_cast<const RTL_CRITICAL_SECTION* const*>(process + 0x110); // PEB.LoaderLock
   return reinterpret_cast<uptr>(lock->OwningThread) == GetCurrentThreadId();
 }
+
+ScopedLastError::ScopedLastError() : error_(GetLastError()) {}
+ScopedLastError::~ScopedLastError() { SetLastError(error_); }
 
 static ThreadEnds& ends()
 {
@@ -73,6 +93,7 @@ static void processEnd(ProgramThread* thread)
     SlotLocker locker(thr);
     thr->clock.ReleaseStore(&end.clock);
     end.epoch = ctx->global_epoch;
+    end.created = thread->created;
     IncrementEpoch(thr);
   }
   // The heap gets the block back, and its next user has its own shadow written: nothing to reset, unlike the stack.
@@ -163,6 +184,7 @@ static void enterThread(ThreadState* thr, Tid tid, ThreadType type)
   ULONG_PTR stackEnd;
   GetCurrentThreadStackLimits(&stackBegin, &stackEnd);
   commitShadowOf(stackBegin, stackEnd - stackBegin);
+  reinterpret_cast<ProgramThread*>(thr)->created = creationTime(GetCurrentThread());
   ThreadStart(thr, tid, GetCurrentThreadId(), type);
   takeThreadLocals(thr, StackTrace::GetCurrentPc());
 }
@@ -187,6 +209,7 @@ struct StartArguments
   LPTHREAD_START_ROUTINE start;
   void* parameter;
   Tid tid;
+  bool suspended; // until the program resumes it
 };
 
 // By this name a report leaves it out of the thread's stack, where a tail call would have put its caller.
@@ -194,19 +217,41 @@ extern "C" __attribute__((disable_tail_calls)) DWORD WINAPI __tsan_thread_start_
 {
   const StartArguments arguments = *static_cast<StartArguments*>(pointer);
   InternalFree(pointer);
-  enterThread(prepareThread(), arguments.tid, ThreadType::Regular);
+  ThreadState* thr = prepareThread();
+  enterThread(thr, arguments.tid, ThreadType::Regular);
+  if (arguments.suspended)
+    Acquire(thr, StackTrace::GetCurrentPc(), startPlaceOf(GetCurrentThreadId()));
   return arguments.start(arguments.parameter);
+}
+
+// 0 for what is no thread. A handle that may only wait or resume does not tell its thread: a duplicate that may is asked.
+static DWORD threadIdOf(HANDLE handle, u64* created = nullptr)
+{
+  DWORD id = GetThreadId(handle);
+  if (id != 0 && created)
+    *created = creationTime(handle);
+  HANDLE asking;
+  if (id == 0 && GetLastError() == ERROR_ACCESS_DENIED &&
+      DuplicateHandle(GetCurrentProcess(), handle, GetCurrentProcess(), &asking, THREAD_QUERY_LIMITED_INFORMATION, FALSE, 0))
+  {
+    id = GetThreadId(asking);
+    if (created)
+      *created = creationTime(asking);
+    CloseHandle(asking);
+  }
+  return id;
 }
 
 void acquireThreadEnd(ThreadState* thr, void* handle)
 {
-  const DWORD id = GetThreadId(handle); // (0 for what is no thread)
+  u64 created = 0;
+  const DWORD id = threadIdOf(handle, &created);
   if (id == 0)
     return;
   Lock lock(&endsMutex);
   processEndedThreadsLocked();
   const auto* end = ends().find(id);
-  if (!end)
+  if (!end || end->second.created != created)
     return;
   SlotLocker locker(thr);
   if (end->second.epoch == ctx->global_epoch)
@@ -218,7 +263,7 @@ template<typename Create>
 static ALWAYS_INLINE HANDLE createThread(ThreadState* thr, LPTHREAD_START_ROUTINE start, void* parameter, DWORD flags, DWORD* id, Create create)
 {
   auto* arguments = static_cast<StartArguments*>(InternalAlloc(sizeof(StartArguments)));
-  *arguments = {start, parameter, kInvalidTid};
+  *arguments = {start, parameter, kInvalidTid, (flags & CREATE_SUSPENDED) != 0};
   DWORD threadId = 0;
   HANDLE thread = create(arguments, &threadId);
   const DWORD error = GetLastError();
@@ -278,5 +323,17 @@ SANITIZER_INTERFACE_ATTRIBUTE uintptr_t kpp_tsan__beginthreadex(void* attributes
                                                    arguments, flags | CREATE_SUSPENDED, reinterpret_cast<unsigned*>(created)));
   });
   return reinterpret_cast<uintptr_t>(thread);
+}
+
+SANITIZER_INTERFACE_ATTRIBUTE DWORD kpp_tsan_ResumeThread(HANDLE thread)
+{
+  if (holdsLoadersLock())
+    return ResumeThread(thread);
+  WrapperScope scope(GET_CALLER_PC());
+  const DWORD error = GetLastError();
+  if (const DWORD id = threadIdOf(thread))
+    Release(scope.thr, StackTrace::GetCurrentPc(), startPlaceOf(id));
+  SetLastError(error);
+  return ResumeThread(thread);
 }
 }

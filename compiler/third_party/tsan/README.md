@@ -21,6 +21,7 @@ x86-64. `compiler/tsan/build.py` builds it into a static library with kpp's own 
     the shadow of a large range is zeroed by its pages (`ZeroShadowRange`, shadow.cpp), as elsewhere, not written whole.
   - lib/tsan/rtl/tsan_interface.inc, tsan_rtl.h: `__tsan_func_entry` makes a thread known that the program did not start
     (`EnterForeignThread`, threads.cpp), and tsan_report.cpp says so of it, not that it is a GCD worker.
+  - lib/tsan/rtl/tsan_rtl.h: a report keeps the program's `GetLastError` (`ScopedLastError`, threads.cpp).
   - lib/tsan/rtl/tsan_rtl_report.cpp: a stack ends at `main` or `wmain`, or where the runtime starts a thread, however many
     frames of the C library's start are below.
   - lib/sanitizer_common/sanitizer_internal_defs.h: `SANITIZER_WEAK_DEFAULT_IMPL` is weak on Windows too, so that a program

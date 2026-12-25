@@ -1,0 +1,33 @@
+// spec: a report of `--sanitize thread` for Windows leaves the program's last error (GetLastError) and errno as they were: the access that raced comes between a system call and the program's look at its error
+// target: windows (its last error)
+// kpp: --sanitize thread
+// exit: 66
+extern "C" int GetExitCodeThread(void* thread, unsigned long* code);
+extern "C" void SetLastError(unsigned long error);
+extern "C" unsigned long GetLastError();
+extern "C" void Sleep(unsigned long milliseconds);
+
+i32 value = 0;
+
+unsigned long work(void*)
+{
+  ++value;
+  return 0;
+}
+
+int main()
+{
+  void* thread = std::win32::CreateThread(nullptr, 0, work, nullptr, 0, nullptr);
+  unsigned long code = 259;
+  while (code == 259) // (still active; asking orders nothing)
+  {
+    Sleep(1);
+    release_assert(GetExitCodeThread(thread, &code) != 0);
+  }
+  *std::platform::errnoLocation() = 5;
+  SetLastError(77);
+  ++value;
+  const unsigned long error = GetLastError();
+  std::println(error, " ", *std::platform::errnoLocation(), " ", value);
+  return 0;
+}

@@ -406,6 +406,18 @@ const char *GetObjectTypeFromTag(uptr tag);
 const char *GetReportHeaderFromTag(uptr tag);
 uptr TagFromShadowStackFrame(uptr pc);
 
+#if SANITIZER_WINDOWS  // kpp: compiler/tsan/threads.cpp.
+// Puts the thread's GetLastError back, which writing a report changes.
+class ScopedLastError {
+ public:
+  ScopedLastError();
+  ~ScopedLastError();
+
+ private:
+  const u32 error_;
+};
+#endif
+
 class ScopedReportBase {
  public:
   void AddMemoryAccess(uptr addr, uptr external_tag, Shadow s, Tid tid,
@@ -427,6 +439,9 @@ class ScopedReportBase {
   ~ScopedReportBase();
 
  private:
+#if SANITIZER_WINDOWS
+  ScopedLastError last_error_;  // kpp: (first: around all the report does)
+#endif
   ReportDesc *rep_;
   // Symbolizer makes lots of intercepted calls. If we try to process them,
   // at best it will cause deadlocks on internal mutexes.

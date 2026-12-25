@@ -31,10 +31,12 @@ windows_block_freed_again_by_c_code_is_reported
 windows_block_of_c_code_is_clean windows_c_library_locks_are_clean
 windows_cpp_library_blocks_are_clean windows_cpp_library_locks_are_clean windows_cpp_library_own_delete_runs
 windows_critical_section_is_clean windows_errno_is_clean
-windows_event_timeout_orders_nothing windows_exit_beside_running_threads windows_handles_are_clean
-windows_library_thread_locals_end windows_mains_thread_local_race_is_reported windows_memory_mapped_again_is_clean
-windows_own_function_is_not_wrapped windows_pool_work_is_clean windows_static_mutex_at_exit_is_clean
-windows_pool_thread_is_clean windows_pool_thread_race_is_reported write_after_atomic_notify_is_reported'''
+windows_event_timeout_orders_nothing windows_exit_beside_running_threads windows_handle_to_wait_alone_is_clean
+windows_handles_are_clean windows_library_thread_locals_end windows_mains_thread_local_race_is_reported
+windows_memory_mapped_again_is_clean windows_own_function_is_not_wrapped windows_pool_thread_is_clean
+windows_pool_thread_race_is_reported windows_pool_work_is_clean windows_pulsed_event_is_clean
+windows_report_keeps_last_error windows_static_mutex_at_exit_is_clean windows_suspended_thread_is_clean
+windows_thread_id_is_set_before_it_runs windows_write_after_resume_is_reported write_after_atomic_notify_is_reported'''
 # What a report says beside its being one.
 MESSAGES = {'destructor_changing_vptr_is_reported': 'data race on vptr (ctor/dtor vs virtual call)',
             'lock_order_inversion_is_reported': 'lock-order-inversion (potential deadlock)',
@@ -52,6 +54,7 @@ FUNCTIONS = {'condition_timeout_orders_nothing': 'kpp.main work', 'data_race_is_
              'race_after_longjmps_is_reported': 'write write', 'race_in_a_heap_block_is_reported': 'kpp.main work',
              'shared_mutex_writes_of_readers_are_reported': 'work work', 'use_of_a_freed_block_is_reported': 'kpp.main work',
              'windows_event_timeout_orders_nothing': 'kpp.main work', 'windows_pool_thread_race_is_reported': 'kpp.main work',
+             'windows_report_keeps_last_error': 'kpp.main work', 'windows_write_after_resume_is_reported': 'kpp.main work',
              'write_after_atomic_notify_is_reported': 'kpp.main work'}
 
 failures = 0
@@ -153,6 +156,7 @@ def main():
     handles = compile('handles.c', INSTRUMENT)
     run('handles', [handles], 0, '1 1\n42 42 5\n43\n7\n0 1\n1 1\n')
     run('a wait that timed out', [handles, 'race'], 66, ('258 77\n', ['WARNING: ThreadSanitizer: data race']))
+    run("a wait for an unseen thread with an ended one's id", [handles, 'unseen'], 66, ('2\n', ['WARNING: ThreadSanitizer: data race']))
     run('flushes by the background thread', [handles, 'long'], 0, ('1 1\n42 42 5\n43\n7\n0 1\n1 1\n', ['periodic memory flush']),
         {'TSAN_OPTIONS': 'flush_memory_ms=1:verbosity=1:atexit_sleep_ms=0'})
 
