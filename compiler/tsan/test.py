@@ -27,8 +27,9 @@ lock_order_of_ended_locks_is_clean names_the_test_that_raced race_after_exceptio
 race_after_longjmps_is_reported race_in_a_heap_block_is_reported shared_mutex_is_clean
 shared_mutex_writes_of_readers_are_reported suppressed_race_is_not_reported synchronized_is_clean thread_locals_are_clean
 use_of_a_freed_block_is_reported
+windows_block_freed_again_by_c_code_is_reported
 windows_block_of_c_code_is_clean windows_c_library_locks_are_clean
-windows_cpp_library_locks_are_clean
+windows_cpp_library_blocks_are_clean windows_cpp_library_locks_are_clean windows_cpp_library_own_delete_runs
 windows_critical_section_is_clean windows_errno_is_clean
 windows_event_timeout_orders_nothing windows_exit_beside_running_threads windows_handles_are_clean
 windows_library_thread_locals_end windows_mains_thread_local_race_is_reported windows_memory_mapped_again_is_clean
@@ -38,7 +39,8 @@ windows_pool_thread_is_clean windows_pool_thread_race_is_reported write_after_at
 MESSAGES = {'destructor_changing_vptr_is_reported': 'data race on vptr (ctor/dtor vs virtual call)',
             'lock_order_inversion_is_reported': 'lock-order-inversion (potential deadlock)',
             'race_in_a_heap_block_is_reported': 'Location is heap block of size 4000000 at ',
-            'use_of_a_freed_block_is_reported': 'WARNING: ThreadSanitizer: heap-use-after-free'}
+            'use_of_a_freed_block_is_reported': 'WARNING: ThreadSanitizer: heap-use-after-free',
+            'windows_block_freed_again_by_c_code_is_reported': 'WARNING: ThreadSanitizer: heap-use-after-free'}
 # Where the address of its race is in the heap block the report names.
 OFFSETS = {'race_in_a_heap_block_is_reported': 3600000}
 # The most functions the stacks of the main thread's and the other thread's access have.

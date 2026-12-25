@@ -1,0 +1,23 @@
+// spec: under `--sanitize thread` for Windows a block kpp code freed and a C library linked in (the C file beside it) frees or moves again is reported, and stays kpp code's until its thread gives it back: the library gets no block twice
+// target: windows (Linux's runtime intercepts them)
+// kpp: --sanitize thread
+// exit: 66
+extern "C" void dropBlock(void* block);
+extern "C" void* moveBlock(void* block);
+extern "C" void* makeBlock();
+
+int main()
+{
+  void* block = std::malloc(100);
+  std::free(block);
+  dropBlock(block);
+  void* moved = moveBlock(block);
+  release_assert(moved != block);
+  dropBlock(moved);
+  for (i32 i = 0; i < 200; ++i)
+    release_assert(makeBlock() != block);
+  for (i32 i = 0; i < 3000; ++i)
+    std::free(std::malloc(100));
+  std::println("end");
+  return 0;
+}

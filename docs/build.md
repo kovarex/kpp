@@ -255,7 +255,7 @@ not by an LLVM pass), so kpp has its own.
   - What a function the program defines itself does under a name of the table in Driver/ThreadSanitizer.cpp (its own
     `free`): kpp code and the C libraries call it, not the wrapper, so the detector learns nothing from the call. A
     program that defines one of the table's functions of Windows (`ReleaseMutex`) does not link, "already defined", nor
-    does one with a C library that defines one, or `free`.
+    does one with a C library that defines one, or `free`, `realloc` or `_aligned_free`.
   - What orders threads other than the functions of the table in Driver/ThreadSanitizer.cpp called from kpp code or a
     linked C library: threads and the waits for them, SRW locks, critical sections, condition variables, events,
     semaphores, mutexes, one-time initialization, `TrySubmitThreadpoolCallback`, `QueueUserWorkItem` and packets posted
@@ -267,9 +267,10 @@ not by an LLVM pass), so kpp has its own.
   - What caused the work of a thread kpp code did not start and gave no work: a DLL's callback. The thread is known from
     the first kpp function it runs, and nothing orders it after other threads.
   - Heap blocks a DLL gets or frees. One that kpp code wrote and a DLL freed leaves those writes behind: they can be
-    reported as a race with what kpp code does to the next block a DLL or C library gets there. (A block kpp code frees
-    leaves nothing: its thread holds it back for a while, up to 1 MB of them, in which a use of its first 1 KB is
-    reported, and clears its shadow before the system gets it.)
+    reported as a race with what kpp code does to the next block a DLL or C library gets there. (A block that a linked C or
+    C++ library frees or moves, by `free`, `realloc`, `_aligned_free` or `delete`, leaves nothing; one that kpp code had
+    freed before is reported as a use after free. A block kpp code frees leaves nothing: its thread holds it back for a
+    while, up to 1 MB of them, in which a use of its first 1 KB is reported, and clears its shadow before the system gets it.)
   - Uses of memory after its `VirtualFree` or `UnmapViewOfFile`: the next to get the address has new memory, also when
     `VirtualAlloc` or `MapViewOfFile` gave it. Memory that kpp code takes by another function (`VirtualAlloc2`,
     `MapViewOfFileEx`) where something unseen gave it back can be reported as a race with its earlier use.

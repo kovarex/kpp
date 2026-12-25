@@ -1,0 +1,26 @@
+// spec: under `--sanitize thread` for Windows a block kpp code wrote and a C++ library linked in (the C++ file beside it) gave back by `delete`, `delete[]`, an aligned type's `delete`, `realloc` or `_aligned_free` is new memory in the next thread it gives it to: no report
+// target: windows (Linux's runtime intercepts them)
+// kpp: --sanitize thread
+extern "C" i32* makeBlock(i32 kind);
+extern "C" void dropBlock(i32 kind, i32* block);
+
+void work()
+{
+  for (i32 kind = 0; kind < 5; ++kind)
+    for (i32 i = 0; i < 1000; ++i)
+    {
+      i32* block = makeBlock(kind);
+      block[0] = i;
+      block[999] = i;
+      dropBlock(kind, block);
+    }
+}
+
+int main()
+{
+  std::Thread first(work);
+  std::Thread second(work);
+  first.join();
+  second.join();
+  return 0;
+}

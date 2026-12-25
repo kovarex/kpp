@@ -182,13 +182,20 @@ public:
     this->release(pointer, record ? Max<uptr>(record->siz, 1) : 0, true);
   }
 
+  static bool isHeld(uptr block) { return LoadShadow(MemToShadow(block)) == Shadow::FreedMarker(); }
+
+  static ALWAYS_INLINE void reportFreedTwice(ThreadState* thr, uptr block, uptr size)
+  {
+    SlotLocker locker(thr);
+    MemoryRangeFreed(thr, StackTrace::GetCurrentPc(), block, size);
+    StoreShadow(MemToShadow(block), Shadow::FreedMarker()); // (the report took it away, and the block is still held)
+  }
+
 private:
   bool isRecorded(uptr block, uptr size) const
   {
     return this->thr->is_inited && !this->thr->ignore_interceptors && !IsOutsideLayout(block) && !IsOutsideLayout(block + size);
   }
-
-  static bool isHeld(uptr block) { return LoadShadow(MemToShadow(block)) == Shadow::FreedMarker(); }
 
   // size: the block's to the C library.
   ALWAYS_INLINE void release(void* pointer, uptr size, bool aligned)
@@ -199,14 +206,13 @@ private:
     const MBlock* record = ctx->metamap.GetBlock(block);
     // Another size is another block's: C code freed the one recorded, and C code got this one.
     const bool isOurs = record && size == Max<uptr>(record->siz, 1);
-    const bool isFreedTwice = !record && isHeld(block);
-    if (isOurs || isFreedTwice)
+    if (!record && isHeld(block))
+      return reportFreedTwice(this->thr, block, size);
+    if (isOurs)
     {
       SlotLocker locker(this->thr);
       MemoryRangeFreed(this->thr, StackTrace::GetCurrentPc(), block, size);
     }
-    if (isFreedTwice)
-      return; // (reported, and still held)
     // (after it: a report of this free names the block)
     forgetObjects(this->thr, block, size);
     if (!isOurs || size > HeldBlocks::LARGEST)
@@ -221,6 +227,32 @@ private:
     this->error = GetLastError();
   }
 };
+
+// Before the program's C and C++ libraries free or move a block, whose blocks stay unknown: what kpp code did with this one says
+// nothing about the next at its address. Its races are not looked for, as what orders C code's threads may be unseen. False,
+// and a report, for a block kpp code has freed, which its thread still holds back: it is not C code's to give to the system.
+// [memory, size): what the block takes of the heap, block with it.
+static ALWAYS_INLINE bool leaveToC(uptr block, uptr memory, uptr size, uptr caller)
+{
+  if (IsOutsideLayout(memory) || IsOutsideLayout(memory + size))
+    return true;
+  const LastError error;
+  // (a report, and forgetting what lies in the block, need the runtime's locks)
+  const bool mayLock = !holdsLoadersLock();
+  if (HeapScope::isHeld(block))
+  {
+    if (!mayLock)
+      return false;
+    WrapperScope scope(caller);
+    HeapScope::reportFreedTwice(scope.thr, block, memory + size - block);
+    return false;
+  }
+  // (a thread the runtime has not met stays so)
+  if (ThreadState* thr = cur_thread(); thr && thr->is_inited && mayLock)
+    forgetObjects(thr, memory, size);
+  MemoryResetRange(nullptr, 0, memory, size);
+  return true;
+}
 
 // A report asks here for the block an address is in. Reports are rare and allocations are not, so nothing but the meta
 // shadow is kept: the block is the last one that begins before the address, in the same reservation of memory.
@@ -287,21 +319,32 @@ SANITIZER_INTERFACE_ATTRIBUTE void kpp_tsan_free(void* block)
   scope.release(block);
 }
 
-// What `free` is in the program's C and C++ libraries, whose blocks stay unknown: what kpp code did with this one says
-// nothing about the next at its address. Its races are not looked for, as what orders C code's threads may be unseen.
+// What `free`, `realloc` and `_aligned_free` are in the program's C and C++ libraries.
 SANITIZER_INTERFACE_ATTRIBUTE void kpp_tsan_freeOfC(void* block)
+{
+  if (block && leaveToC(reinterpret_cast<uptr>(block), reinterpret_cast<uptr>(block), _msize(block), GET_CALLER_PC()))
+    free(block);
+}
+
+SANITIZER_INTERFACE_ATTRIBUTE void* kpp_tsan_reallocOfC(void* block, size_t size)
+{
+  if (!block || leaveToC(reinterpret_cast<uptr>(block), reinterpret_cast<uptr>(block), _msize(block), GET_CALLER_PC()))
+    return realloc(block, size);
+  // (reported: a program that goes on gets a block of its own)
+  void* moved = size ? malloc(size) : nullptr;
+  if (moved)
+    __builtin_memcpy(moved, block, Min<uptr>(_msize(block), size));
+  return moved;
+}
+
+SANITIZER_INTERFACE_ATTRIBUTE void kpp_tsan__aligned_freeOfC(void* block)
 {
   if (!block)
     return;
-  const LastError error;
-  if (const uptr at = reinterpret_cast<uptr>(block), size = _msize(block); !IsOutsideLayout(at) && !IsOutsideLayout(at + size))
-  {
-    // (a thread the runtime has not met stays so)
-    if (ThreadState* thr = cur_thread(); thr && thr->is_inited && !holdsLoadersLock())
-      forgetObjects(thr, at, size);
-    MemoryResetRange(nullptr, 0, at, size);
-  }
-  free(block);
+  // The C library keeps the address malloc gave it right before the block, and tells no size without the alignment.
+  void* const memory = reinterpret_cast<void**>(RoundDownTo(reinterpret_cast<uptr>(block), sizeof(void*)))[-1];
+  if (leaveToC(reinterpret_cast<uptr>(block), reinterpret_cast<uptr>(memory), _msize(memory), GET_CALLER_PC()))
+    _aligned_free(block);
 }
 
 // Always moves: in the C library's own the old block could be another thread's before the runtime knows it is freed.

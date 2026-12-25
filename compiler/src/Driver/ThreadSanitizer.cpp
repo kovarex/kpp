@@ -166,7 +166,8 @@ std::string libraryCopiesCommand(const Options& options)
   };
   for (std::string_view name : wrappedFunctions)
     rename(name, name);
-  rename("free", "freeOfC");
+  for (std::string_view name : {"_aligned_free", "free", "realloc"})
+    rename(name, std::string(name) + "OfC");
   const std::string file = options.exe + (cmd ? ".tsan.cmd" : ".tsan.sh");
   for (const auto& [path, text] : {std::pair(options.exe + ".tsan.names", &names), std::pair(file, &script)})
   {
@@ -222,6 +223,10 @@ void nameCppLibrary(Options& options)
           library = file.string();
     return;
   }
+  // The runtime's operator delete (compiler/tsan/delete.cpp) or a library's own, asked for before anything else: link.exe looks
+  // for what the C library's other forms of it name in the C library first.
+  for (const char* symbol : {"??3@YAXPEAX@Z", "??3@YAXPEAXW4align_val_t@std@@@Z"})
+    options.keepSymbols.push_back(symbol);
   // An object names it for the linker, which takes a function from the first library that has it: the copy.
   // (one that is not there yet may name it)
   auto usesIt = [&](const std::string& library)

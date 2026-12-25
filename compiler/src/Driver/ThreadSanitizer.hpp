@@ -11,7 +11,7 @@
 
   // The program's C and C++ libraries (--lib) in a sanitized Windows build: nothing intercepts their locks in the running
   // program, so the link takes copies (llvm-objcopy) whose uses of the system's locks, waits and threads are the runtime's
-  // wrappers too. Their accesses stay unseen, and their heap blocks unknown, but the shadow of one they free is cleared.
+  // wrappers too. Their accesses stay unseen, and their heap blocks unknown, but the shadow of one they free or move is cleared.
   // linkedLibrary is what the link names for a library, the library itself where nothing is to rename (a DLL's import
   // library); libraryCopiesCommand makes the copies, before the link in one shell line, since a project's own libraries are
   // built while kpp compiles. Empty when there are none.
