@@ -408,7 +408,8 @@
 
   // C++'s composite pointer type of two pointers: to their pointee when that is one type up to
   // qualifiers (cvCombined), to void when one is void, to the base when one points to a class derived from the
-  // other's; qualified as either pointee is. Null when the pointers have none.
+  // other's; qualified as either pointee is. Of two pointers to members of one type up to qualifiers: to one of the
+  // derived class. Null when the pointers have none.
   const Ty* compositePointer(const Ty* a, const Ty* b);
 
   // Two types alike but for the qualifiers of their pointees and their arrays' elements: the type with the qualifiers of

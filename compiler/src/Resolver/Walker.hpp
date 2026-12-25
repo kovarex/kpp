@@ -2616,6 +2616,8 @@
     // 4): to similar types, one to void and the other to an object, to a class and a class derived from it (classes not
     // both defined, or with a base not known, are not decided here: true), or to functions of one type but for noexcept.
     bool compositePointerFormed(const Ty* a, const Ty* b);
+    // The same of two pointers to members ([expr.type] 4.8): of one member type, of one class or one derived from the other.
+    bool compositeMemberPointerFormed(const Ty* a, const Ty* b);
     // Why the conditional `c ? x : y`, of branches of the types a and b (ae and be), has no type in C++, in an error's words,
     // or empty where it has one ([expr.cond] 2, 7): rules on scalars, void (beside a class too) and enumerations (an enum
     // class and an explicit type meet only their own type, design.md 33), empty for a class, a closure, a vector, a

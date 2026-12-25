@@ -6546,6 +6546,8 @@ One of its operands, or an object of its own, as C++ has it ([expr.cond]):
   operator const Text&() const`), is what that refers to.
 - Any other mix is an object of its own, which the operand picked initializes: `text = c ? name : Text(1);` copies
   name, and `c ? std::move(a) : b` moves a or copies b.
+- Two pointers meet as pointers to the base, to void or to the more qualified type, two pointers to members as pointers
+  to a member of the derived class ([expr.type] 4, `compositePointer`), and a comparison of two converts both so.
 - A reference bound to a conditional, or to a part of one, keeps the temporary that the operand picked is, or is a
   part of, as long as itself, as a reference bound to that operand does.
 

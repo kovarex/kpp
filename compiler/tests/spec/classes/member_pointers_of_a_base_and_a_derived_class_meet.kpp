@@ -1,0 +1,44 @@
+// spec: two pointers to members of one type, of a class and of one derived from it, compare as pointers to members of the derived class, whichever stands first, and so do the branches of a conditional ([expr.type] 4, [expr.eq] 4, [expr.cond] 7); a const member's meets a plain one's, a noexcept function's one that is not
+// factorio: none; until 2026-12-29 `ofFirst == ofBoth` was an error in kpp, while `ofBoth == ofFirst` was not
+extern "C" i32 printf(const char* format, ...);
+struct First
+{
+  i32 one;
+  i32 give() const noexcept { return 10 + this.one; }
+};
+struct Second
+{
+  i32 two;
+  i32 take() const { return 20 + this.two; }
+};
+struct Both : public First, public Second
+{
+  i32 three;
+};
+template<typename A, typename B> concept Compared = requires(A a, B b) { a == b; };
+static_assert(Compared<i32 First::*, i32 Both::*> && Compared<i32 Both::*, const i32 Second::*>);
+static_assert(!Compared<i32 First::*, i32 Second::*> && !Compared<i32 First::*, f32 Both::*>);
+i32 main()
+{
+  Both object{{1}, {2}, 3};
+  i32 First::* ofFirst = &First::one;
+  i32 Second::* ofSecond = &Second::two;
+  const i32 Second::* fixed = &Second::two;
+  i32 Both::* one = &First::one;
+  i32 Both::* two = &Second::two;
+  i32 Both::* three = &Both::three;
+  printf("%d %d %d %d\n", ofFirst == one, one == ofFirst, ofSecond == two, two == ofSecond);
+  printf("%d %d %d %d\n", ofFirst == two, two != ofFirst, fixed == two, ofSecond == three);
+  for (i32 i = 0; i < 2; ++i)
+  {
+    const bool first = i == 0;
+    printf("%d %d %d\n", object.*(first ? ofSecond : three), object.*(first ? three : ofSecond), object.*(first ? fixed : one));
+  }
+  i32 (First::*give)() const noexcept = &First::give;
+  i32 (Both::*given)() const = &First::give;
+  i32 (Second::*take)() const = &Second::take;
+  i32 (Both::*taken)() const = &Second::take;
+  printf("%d %d %d %d\n", give == given, taken == take, take == taken, given == taken);
+  printf("%d %d\n", (object.*(ofFirst == one ? give : given))(), (object.*(ofFirst == one ? take : given))());
+  return 0;
+}

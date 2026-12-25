@@ -1644,6 +1644,17 @@ auto GlobalScope::Impl::isArithmeticKind(const Ty* t) -> bool
 
 auto GlobalScope::Impl::compositePointer(const Ty* a, const Ty* b) -> const Ty*
 {
+  if (a->kind == TyKind::MemberPointer && b->kind == a->kind)
+  {
+    if (!a->inner || !b->inner || a->args.empty() || b->args.empty())
+      return nullptr;
+    const Ty* member = losesNoexcept(a->inner, b->inner)   ? b->inner
+                       : losesNoexcept(b->inner, a->inner) ? a->inner
+                                                           : cvCombined(a->inner, b->inner);
+    const Ty* ofA = types.unqualified(a->args[0]), *ofB = types.unqualified(b->args[0]);
+    const Ty* of = ofA == ofB || derivesFrom(ofA, ofB) ? ofA : derivesFrom(ofB, ofA) ? ofB : nullptr;
+    return member && of ? types.memberPointer(member, of) : nullptr;
+  }
   if (a->kind != TyKind::Pointer || b->kind != TyKind::Pointer || !a->inner || !b->inner)
     return nullptr;
   // (until 2026-12-23 none of `f32 (*)[4]` and `const f32 (*)[4]`, nor of `i32**` and `const i32* const*`)

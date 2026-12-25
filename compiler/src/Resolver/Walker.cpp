@@ -20537,8 +20537,8 @@ auto GlobalScope::Impl::Walker::builtinOperatorRefused(P op, const Ty* l, const 
         bool rnull = r->kind == TyKind::Nullptr || (r->isArithmetic() && zero(re));
         bool laddress = lp || l->kind == TyKind::MemberPointer || l->kind == TyKind::Nullptr;
         bool raddress = rp || r->kind == TyKind::MemberPointer || r->kind == TyKind::Nullptr;
-        if (numbers || (lp && rp && composite(l, r)) || (l->kind == TyKind::MemberPointer && r->kind == TyKind::MemberPointer) ||
-            (laddress && rnull) || (lnull && raddress))
+        if (numbers || (lp && rp && composite(l, r)) || (laddress && rnull) || (lnull && raddress) ||
+            (l->kind == TyKind::MemberPointer && r->kind == TyKind::MemberPointer && compositeMemberPointerFormed(l, r)))
           return {};
         // A pointer to a function and a void*, which have no composite pointer type ([expr.type] 4: void* takes pointers
         // to objects): clang and GCC compare them in a body as their extension (-Wpedantic's warning alone) and refuse them in
@@ -20655,6 +20655,19 @@ auto GlobalScope::Impl::Walker::compositePointerFormed(const Ty* a, const Ty* b)
   return !impl.classDefinition(pa) || !impl.classDefinition(pb) || hasUnknownBase(pa) || hasUnknownBase(pb);
 }
 
+auto GlobalScope::Impl::Walker::compositeMemberPointerFormed(const Ty* a, const Ty* b) -> bool
+{
+  a = types.unqualified(types.stripRef(a));
+  b = types.unqualified(types.stripRef(b));
+  if (a == b || !told(a) || !told(b) || a->args.empty() || b->args.empty() || impl.compositePointer(a, b))
+    return true;
+  const Ty* ofA = types.unqualified(a->args[0]);
+  const Ty* ofB = types.unqualified(b->args[0]);
+  if (ofA == ofB || ofA->kind != TyKind::Class || ofB->kind != TyKind::Class)
+    return false;
+  return !impl.classDefinition(ofA) || !impl.classDefinition(ofB) || hasUnknownBase(ofA) || hasUnknownBase(ofB);
+}
+
 auto GlobalScope::Impl::Walker::conditionalRefused(const Ty* a, const Ty* b, Expr* ae, Expr* be) -> std::string
 {
   // Until 2026-12-21 a conditional of two such operands that C++ refuses had the then branch's type: `false ? a : b` of
@@ -20715,7 +20728,12 @@ auto GlobalScope::Impl::Walker::conditionalRefused(const Ty* a, const Ty* b, Exp
   if ((address(da) && nullB) || (nullA && address(db)))
     return {};
   if (da->kind == TyKind::MemberPointer && db->kind == TyKind::MemberPointer)
-    return {}; // (not decided here)
+  {
+    if (compositeMemberPointerFormed(da, db))
+      return {};
+    return pair + "type: two pointers to members have one where the members' types are alike and one class is the other's base "
+                  "([expr.type] 4)";
+  }
   if (da->kind == TyKind::Pointer && db->kind == TyKind::Pointer)
   {
     if (compositePointerFormed(da, db))
@@ -20869,7 +20887,7 @@ auto GlobalScope::Impl::Walker::conditionalOfScalars(Expr* le, const Ty* at, Exp
     return a;
   if (address(b) && a->kind == TyKind::Nullptr)
     return b;
-  return a->kind == TyKind::Pointer && b->kind == TyKind::Pointer ? impl.compositePointer(a, b) : nullptr;
+  return address(a) && a->kind == b->kind ? impl.compositePointer(a, b) : nullptr;
 }
 
 auto GlobalScope::Impl::Walker::referenceCastRefused(const Expr* cast, const Expr* operand, const Ty* from, const Ty* to) -> std::string
@@ -26497,7 +26515,10 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         return record(e, arithmetic(operandType(c->then, a), operandType(c->else_, b))); // (`no ? u3 : -1`: an int, u3 a bit-field)
       // `on ? "true" : "false"`, `c ? buffer : fallback`, `c ? derived : base`, `c ? twice : handler`: arrays and functions
       // decay to pointers, and two pointers meet at their composite pointer type.
-      auto pointing = [](const Ty* t) { return t->kind == TyKind::Array || t->kind == TyKind::Pointer || t->kind == TyKind::Function; };
+      auto pointing = [](const Ty* t) {
+        const bool places = t->kind == TyKind::Array || t->kind == TyKind::Pointer || t->kind == TyKind::Function;
+        return places || t->kind == TyKind::MemberPointer;
+      };
       if (a != b && pointing(a) && pointing(b) && (a->kind != TyKind::Function || b->kind != TyKind::Function))
         if (const Ty* composite = impl.compositePointer(types.decay(a), types.decay(b)))
           return record(e, composite);

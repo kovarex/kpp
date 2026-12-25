@@ -689,6 +689,9 @@ auto codegen::Emitter::compare(P op, Value l, Value r, Node* at) -> Value
   if ((l.ty->kind == TyKind::MemberPointer || r.ty->kind == TyKind::MemberPointer) && (op == P::EqEq || op == P::NotEq))
   {
     const Ty* mt = l.ty->kind == TyKind::MemberPointer ? l.ty : r.ty;
+    if (l.ty->kind == r.ty->kind && l.ty != r.ty) // (a base's member and a derived class's: as the derived class's)
+      if (const Ty* composite = global.compositePointer(l.ty, r.ty))
+        mt = composite;
     l = convert(l, mt, at);
     r = convert(r, mt, at);
     bool function = mt->inner && mt->inner->kind == TyKind::Function;
