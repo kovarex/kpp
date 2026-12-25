@@ -1,7 +1,7 @@
 // spec: under `--sanitize thread` for Windows handlers and cleanups inside one another run whole, each call there of ThreadSanitizer's runtime (the C file beside it stands in for it) being the innermost one's: a handler in a handler, one in a destructor that an exception runs, an exception out of a handler, a loop left and gone on from a handler, atomic operations and copies of memory there
 // target: windows (Windows' exception handling alone has funclets)
 // kpp: --sanitize thread
-// env: KPP_TSAN_WINDOWS=none
+// env: KPP_TEST_TSAN_RUNTIME=none
 i32 counter = 0;
 std::Atomic<i32> hits;
 

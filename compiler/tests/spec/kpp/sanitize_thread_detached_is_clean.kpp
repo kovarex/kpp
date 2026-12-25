@@ -1,5 +1,5 @@
 // spec: under `--sanitize thread` a detached thread starts after what its creator did before, and an Atomic it stores orders its creator after it: no report, whether it has ended or not
-// target: linux (ThreadSanitizer's runtime is Linux's; Windows' own is not in kpp yet, compiler/tsan/test.py runs this with it)
+// target: linux windows (ThreadSanitizer's runtimes are theirs)
 // kpp: --sanitize thread
 int given = 0;
 int value = 0;

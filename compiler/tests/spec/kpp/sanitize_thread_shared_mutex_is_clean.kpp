@@ -1,5 +1,5 @@
 // spec: under `--sanitize thread` a SharedMutex orders its writer before the readers and the readers before the next writer, locked or taken by a try: no report
-// target: linux (ThreadSanitizer's runtime is Linux's; Windows' own is not in kpp yet, compiler/tsan/test.py runs this with it)
+// target: linux windows (ThreadSanitizer's runtimes are theirs)
 // kpp: --sanitize thread
 std::SharedMutex mutex;
 int value = 0;

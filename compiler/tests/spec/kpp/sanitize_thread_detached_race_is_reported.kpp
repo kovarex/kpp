@@ -1,5 +1,5 @@
 // spec: under `--sanitize thread` a variable a detached thread and its creator write with nothing ordering the two (a relaxed Atomic orders nothing) is a data race
-// target: linux (ThreadSanitizer's runtime is Linux's; Windows' own is not in kpp yet, compiler/tsan/test.py runs this with it)
+// target: linux windows (ThreadSanitizer's runtimes are theirs)
 // kpp: --sanitize thread
 // exit: 66
 int value = 0;

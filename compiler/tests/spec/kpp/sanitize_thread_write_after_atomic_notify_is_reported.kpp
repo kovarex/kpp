@@ -1,5 +1,5 @@
 // spec: under `--sanitize thread` Atomic::wait orders its thread after what came before the notify, not after what the notifying thread does next: that is a data race
-// target: linux (ThreadSanitizer's runtime is Linux's; Windows' own is not in kpp yet, compiler/tsan/test.py runs this with it)
+// target: linux windows (ThreadSanitizer's runtimes are theirs)
 // kpp: --sanitize thread
 // exit: 66
 int value = 0;

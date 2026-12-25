@@ -1,7 +1,7 @@
-// spec: `--sanitize thread` for Windows with a KPP_TSAN_WINDOWS that names no file is refused before anything is compiled, naming the file, not by the link
-// target: windows (the variable is Windows' runtime)
+// spec: `--sanitize thread` for Windows is refused before anything is compiled where kpp has no runtime beside itself, saying where it comes from, not by the link
+// target: windows (Windows' runtime is kpp's own)
 // kpp: --sanitize thread
-// env: KPP_TSAN_WINDOWS=no-such-runtime.a
+// env: KPP_TEST_TSAN_RUNTIME=no-such-runtime.a
 // exit: 2
-// error: --sanitize thread: KPP_TSAN_WINDOWS=no-such-runtime.a: there is no such file
+// error: lib\clang\19\lib\windows\no-such-runtime.a: a release of kpp has it; for a build of kpp, compiler\tsan\build.py makes it
 int main() { return 0; }

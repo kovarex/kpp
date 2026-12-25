@@ -1,7 +1,7 @@
 // spec: under `--sanitize thread` for Windows a catch's body and a destructor that an exception runs do what they do without it, although their loads and stores are instrumented (the C file beside it stands in for the runtime), and a throw's RaiseException, a DLL's function, is the runtime's wrapper where it wraps it
 // target: windows (Windows' exception handling alone has funclets)
 // kpp: --sanitize thread
-// env: KPP_TSAN_WINDOWS=none
+// env: KPP_TEST_TSAN_RUNTIME=none
 // env: KPP_TEST_TSAN_WRAP=RaiseException
 extern "C" i32 wrappedRaises;
 

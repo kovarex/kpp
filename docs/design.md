@@ -5528,11 +5528,14 @@ rule:
   test runner in the simulator, sanitizers.
 
 ## Sanitizers and debug checks
-- `--sanitize address` (AddressSanitizer: Windows, Linux and macOS arm64), `--sanitize thread` (ThreadSanitizer,
-  Linux only), a configuration's `sanitize(NAME)` in build.kpp, and the constants `config::sanitizeAddress` and
+- `--sanitize address` (AddressSanitizer: Windows, Linux and macOS arm64), `--sanitize thread` (ThreadSanitizer:
+  Linux and Windows x86-64), a configuration's `sanitize(NAME)` in build.kpp, and the constants `config::sanitizeAddress` and
   `config::sanitizeThread` (build.md, "Sanitizers"). A sanitizer kpp cannot give for a target is an error, never a
   build without it. kpp brings the runtimes the toolchains it links with lack, LLVM 19.1.7's, beside itself: Linux
-  x86-64's ThreadSanitizer and AddressSanitizer runtimes and macOS arm64's AddressSanitizer runtime (stage 8).
+  x86-64's ThreadSanitizer and AddressSanitizer runtimes and macOS arm64's AddressSanitizer runtime (stage 8). Windows'
+  ThreadSanitizer is LLVM 19.1.7's core with kpp's own layer for the system. It sees less than Linux's: the threads,
+  locks and memory of kpp's code, not what C code and DLLs do with them (build.md lists it; whether it keeps the name is
+  an open question).
 - `--sanitize undefined`, kpp's own checks of division by zero and float to integer conversions, through the assert
   hook (no runtime library), and `--sanitize overflow` for signed overflow, which kpp wraps (so not undefined there,
   and a sanitizer of its own); `config::sanitizeUndefined` and `config::sanitizeOverflow` say they are on. A program
@@ -5943,6 +5946,11 @@ kpp's own comes only once kpp is mature, with all its features.
 - **What a used library's build.kpp sees** (section 12, "What a library's build.kpp can do"): whether it gets the
   command line's `--set` values or none, and whether `kpp update` shows what changed in a library's build.kpp and C
   imports when an update is taken.
+- **The name of Windows' race detector:** may `--sanitize thread` (and `sanitize("thread")` in build.kpp) name a
+  detector that sees less than Linux's, its limits documented (build.md, "Sanitizers"), given that a sanitizer kpp
+  cannot give for a target is an error? It misses races in C code, and memory or locks of C code can make it report
+  what is no race. As built it has the name; the alternatives are a name of its own (`--sanitize thread-kpp`) or a
+  warning on each such build.
 - **SDL3's dynamic API in its kpp conversion:** SDL3 builds with its dynamic API on by SDL's default (SDL_dynapi.h):
   each public function calls through a table that the SDL3_DYNAMIC_API environment variable can fill from another SDL
   library. The conversion turns it off (programs/factorio/c-libraries/SDL3/source-edits.txt, as SDL_dynapi.h says a

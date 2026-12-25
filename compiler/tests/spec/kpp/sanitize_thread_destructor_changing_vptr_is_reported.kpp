@@ -1,5 +1,5 @@
 // spec: under `--sanitize thread` a base class's destructor that points the vtable pointer at its own class while another thread has made a virtual call on the object with nothing ordering the two is ThreadSanitizer's "data race on vptr (ctor/dtor vs virtual call)", exit code 66: the race Factorio's C++ CI found in TestRouter's LocalNetworkFixture (2026-11-14, its destructor against the TransferSource thread), which the vtable pointer's tag (kpp/sanitize_thread_destructor_keeps_vptr_without_report) must not hide. The threads meet through the C file beside it, which ThreadSanitizer does not see: until 2026-11-15 they met through kpp Atomics, and ThreadSanitizer reported nothing when the main thread's wait had acquired the worker's last call or the worker's spinning had filled its trace (CI's linux_spec exited 0)
-// target: linux (ThreadSanitizer's runtime is Linux's)
+// target: linux windows (ThreadSanitizer's runtimes are theirs)
 // kpp: --sanitize thread
 // exit: 66
 extern "C" void handshakeCalled();

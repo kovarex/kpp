@@ -137,6 +137,26 @@ add_executable(kpp
 )
 target_include_directories(kpp PRIVATE src)
 
+# ThreadSanitizer's runtime for Windows x86-64 and Visual Studio's toolchain (tsan/build.py), beside kpp, which links it
+# for --sanitize thread. The one for windows-gnu needs llvm-mingw's clang: the release's packaging builds it.
+if (MSVC AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+  find_package(Python3 COMPONENTS Interpreter)
+  if (Python3_FOUND)
+    get_filename_component(kpp_clang_directory "${CMAKE_CXX_COMPILER}" DIRECTORY)
+    set(kpp_tsan_library "${CMAKE_CURRENT_BINARY_DIR}/lib/clang/19/lib/windows/kpp_tsan-x86_64.lib")
+    file(GLOB kpp_tsan_own CONFIGURE_DEPENDS tsan/*.cpp tsan/*.h tsan/build.py)
+    file(GLOB_RECURSE kpp_tsan_llvm CONFIGURE_DEPENDS third_party/tsan/lib/*)
+    add_custom_command(OUTPUT "${kpp_tsan_library}"
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tsan/build.py" --clang "${kpp_clang_directory}/clang.exe"
+              --out "${CMAKE_CURRENT_BINARY_DIR}/lib/clang/19/lib/windows"
+      DEPENDS ${kpp_tsan_own} ${kpp_tsan_llvm}
+      COMMENT "ThreadSanitizer's runtime" VERBATIM)
+    add_custom_target(kpp_tsan ALL DEPENDS "${kpp_tsan_library}")
+  else()
+    message(WARNING "no Python: kpp is built without ThreadSanitizer's runtime for Windows, so --sanitize thread is refused")
+  endif()
+endif()
+
 # kpp's allocator (src/allocator.c, docs/build.md "The allocator"): rpmalloc 1.4.5, vendored in
 # third_party/rpmalloc, is malloc for the whole process on every host; kpp --version checks it. Its
 # source is rpmalloc's own, warnings and all. On Windows only the static C runtime lets an

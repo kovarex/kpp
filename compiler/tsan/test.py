@@ -1,9 +1,9 @@
 """Tests ThreadSanitizer's runtime for Windows (build.py): builds it, then builds and runs the programs in tests/ and the
-specification's snippets it is ready for, whose own runner has no such runtime.
+specification's sanitize_thread snippets, many times each and with a closer look at their reports than their own runner's.
 
   python compiler/tsan/test.py --clang CLANG --kpp KPP [--starts N]
 
-CLANG is as build.py's, whose target is the one tested; KPP a kpp.exe. --starts: how many times each kpp program runs in each configuration (100)."""
+CLANG is as build.py's, whose target is the one tested; KPP a kpp.exe, which gets the runtime beside it. --starts: how many times each kpp program runs in each configuration (100)."""
 import argparse
 import concurrent.futures
 import os
@@ -117,13 +117,13 @@ def main():
     parser.add_argument('--kpp', required=True, type=pathlib.Path)
     parser.add_argument('--starts', type=int, default=100)
     arguments = parser.parse_args()
-    out = build.output_of(arguments.clang)
+    out = build.beside(arguments.kpp)
     if subprocess.run([sys.executable, build.HERE / 'build.py', '--clang', arguments.clang, '--out', out],
                       stdout=subprocess.DEVNULL).returncode:
         return 1
     library = build.library_in(out, arguments.clang)
     target = 'windows' if build.is_msvc(arguments.clang) else 'windows-gnu'
-    programs = out / 'tests'
+    programs = build.objects_of(arguments.clang) / 'tests'
     programs.mkdir(exist_ok=True)
 
     def compile(source, flags):
@@ -177,7 +177,7 @@ def main():
                 subprocess.run([arguments.clang, '-O1', '-c', source.with_suffix('.c'), '-o', c_library[1]], check=True)
             subprocess.run([arguments.kpp, '--target', target, '--sanitize', 'thread', *mode, *c_library,
                             *(['--tests'] if is_test else []), '--exe', program, source], check=True, stdout=subprocess.DEVNULL,
-                           env={**os.environ, 'KPP_TSAN_WINDOWS': library.as_posix(), 'KPP_CLANG': arguments.clang.as_posix()})
+                           env={**os.environ, 'KPP_CLANG': arguments.clang.as_posix()})
             # (a program whose threads still run waits a second for their races at its end: not a hundred times)
             with concurrent.futures.ThreadPoolExecutor(8) as pool:
                 passed = sum(pool.map(lambda _: run(name, [program, *(['--jobs', '0'] if is_test else [])], code, expected,

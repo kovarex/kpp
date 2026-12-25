@@ -1,5 +1,5 @@
 // spec: under `--sanitize thread` two threads that write one variable while each holds a SharedMutex shared are a data race: a shared lock orders readers with writers, not with each other
-// target: linux (ThreadSanitizer's runtime is Linux's; Windows' own is not in kpp yet, compiler/tsan/test.py runs this with it)
+// target: linux windows (ThreadSanitizer's runtimes are theirs)
 // kpp: --sanitize thread
 // exit: 66
 std::SharedMutex mutex;

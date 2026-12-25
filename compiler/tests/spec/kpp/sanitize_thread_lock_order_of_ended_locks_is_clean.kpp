@@ -1,5 +1,5 @@
 // spec: under `--sanitize thread` a lock that lies where an ended one lay is a new lock: two locks on the stack, taken in one order by one call and in the other by the next, are no lock order inversion
-// target: linux (ThreadSanitizer's runtime is Linux's; Windows' own is not in kpp yet, compiler/tsan/test.py runs this with it)
+// target: linux windows (ThreadSanitizer's runtimes are theirs)
 // kpp: --sanitize thread
 int value = 0;
 

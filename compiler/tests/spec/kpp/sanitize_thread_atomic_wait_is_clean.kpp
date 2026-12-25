@@ -1,5 +1,5 @@
 // spec: under `--sanitize thread` a thread that Atomic::wait lets go on is after the store it waited for: no report
-// target: linux (ThreadSanitizer's runtime is Linux's; Windows' own is not in kpp yet, compiler/tsan/test.py runs this with it)
+// target: linux windows (ThreadSanitizer's runtimes are theirs)
 // kpp: --sanitize thread
 int value = 0;
 std::Atomic<int> turn;

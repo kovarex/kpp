@@ -4,8 +4,8 @@ part (the .cpp files beside this one), as one static library.
   python compiler/tsan/build.py --clang CLANG [--out DIR]
 
 The library is for CLANG's own target: windows-gnu with llvm-mingw's clang 19 (a kpp release's bin/clang.exe), msvc with
-Visual Studio's (VC/Tools/Llvm/x64/bin/clang.exe). Prints the library's path, which KPP_TSAN_WINDOWS takes (docs/build.md,
-"Sanitizers")."""
+Visual Studio's (VC/Tools/Llvm/x64/bin/clang.exe; compiler/build.cmd builds this one). It goes into DIR, else where
+compiler/build/kpp.exe looks for it (docs/build.md, "Sanitizers"). Prints its path."""
 import argparse
 import concurrent.futures
 import os
@@ -39,8 +39,12 @@ def is_msvc(clang):
     return 'windows-msvc' in subprocess.run([clang, '-print-target-triple'], check=True, capture_output=True, text=True).stdout
 
 
-def output_of(clang):
-    """Where the runtime for CLANG's target goes when --out does not say it."""
+def beside(kpp):
+    """Where a kpp.exe looks for the runtime."""
+    return kpp.parent / 'lib' / 'clang' / '19' / 'lib' / 'windows'
+
+
+def objects_of(clang):
     return HERE.parent / 'build' / 'tsan' / ('msvc' if is_msvc(clang) else 'windows-gnu')
 
 
@@ -54,11 +58,13 @@ def main():
     parser.add_argument('--out', type=pathlib.Path)
     arguments = parser.parse_args()
     clang = arguments.clang
-    out = (arguments.out or output_of(clang)).resolve()
+    out = (arguments.out or beside(HERE.parent / 'build' / 'kpp.exe')).resolve()
     out.mkdir(parents=True, exist_ok=True)
+    objects = objects_of(clang)
+    objects.mkdir(parents=True, exist_ok=True)
 
     def compile(source):
-        target = out / (source.stem + '.o')
+        target = objects / (source.stem + '.o')
         run = subprocess.run([clang, *FLAGS, '-MD', '-c', source, '-o', target], capture_output=True, text=True)
         return target, run.returncode, run.stderr
 

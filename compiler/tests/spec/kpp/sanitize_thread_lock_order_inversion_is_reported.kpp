@@ -1,5 +1,5 @@
 // spec: `--sanitize thread` reports two locks taken in both orders, a deadlock two threads can run into, as ThreadSanitizer's "lock-order-inversion (potential deadlock)", exit code 66, also when one thread alone took them and nothing waited (TSAN_OPTIONS=detect_deadlocks=0 turns these reports off)
-// target: linux (ThreadSanitizer's runtime is Linux's; Windows' own is not in kpp yet, compiler/tsan/test.py runs this with it)
+// target: linux windows (ThreadSanitizer's runtimes are theirs)
 // kpp: --sanitize thread
 // exit: 66
 std::Mutex first;

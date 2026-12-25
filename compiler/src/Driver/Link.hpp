@@ -36,6 +36,9 @@
   // release's own; tools\sysroot\llvm-linux.ps1 or llvm-linux.sh puts it beside a build of kpp), else its
   // clang's own (a Linux distribution's clang 19 with its compiler-rt, Ubuntu's libclang-rt-19-dev).
   std::filesystem::path linuxClangRuntime(const Options& options, const std::string& name);
+  // ThreadSanitizer's runtime for Windows x86-64 and the target's toolchain, kpp's own (compiler/tsan/build.py), beside
+  // kpp at lib\clang\19\lib\windows; empty when a test's program brings one.
+  std::filesystem::path windowsThreadRuntime(const Options& options);
   // LLVM's tool of that name (llvm-objcopy, llvm-profdata), beside clang or on PATH; empty where neither has it.
   std::filesystem::path llvmTool(const std::string& name);
 

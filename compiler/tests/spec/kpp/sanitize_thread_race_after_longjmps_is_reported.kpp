@@ -1,5 +1,5 @@
 // spec: under `--sanitize thread` the kpp functions that C code leaves by a longjmp are off the call stack ThreadSanitizer keeps: after 200,000 callbacks left so, which would overflow it, a race is still reported, by the stacks of the two accesses alone (Linux's runtime intercepts longjmp; for Windows a call of a C function puts the stack back to its depth before it)
-// target: linux (ThreadSanitizer's runtime is Linux's; Windows' own is not in kpp yet, compiler/tsan/test.py runs this with it)
+// target: linux windows (ThreadSanitizer's runtimes are theirs)
 // kpp: --sanitize thread
 // exit: 66
 extern "C" i32 protect(void (*callback)(i32), i32 value);

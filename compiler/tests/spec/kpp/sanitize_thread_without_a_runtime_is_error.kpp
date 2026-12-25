@@ -1,0 +1,5 @@
+// spec: `--sanitize thread` for a target ThreadSanitizer has no runtime for in kpp (Linux and Windows x86-64 have one) is refused, never a build without it
+// kpp: --target macos --sysroot {here}/macos_sdk_checked_before_the_build.sdk --sanitize thread
+// exit: 2
+// error: --sanitize thread: ThreadSanitizer has a runtime for Linux and Windows x86-64, not for --target macos
+int main() { return 0; }

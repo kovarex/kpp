@@ -1,5 +1,5 @@
 // spec: under `--sanitize thread` a race on an element of a heap block is reported, a block of megabytes that a thread writes far from its beginning too
-// target: linux (ThreadSanitizer's runtime is Linux's; Windows' own is not in kpp yet, compiler/tsan/test.py runs this with it)
+// target: linux windows (ThreadSanitizer's runtimes are theirs)
 // kpp: --sanitize thread
 // exit: 66
 std::Atomic<bool> done;

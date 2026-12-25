@@ -24,7 +24,8 @@ snippet says what it is about:
     // exit: 3                                   (the program's exit code; 0 or 1 when not given; with error
                                                   lines, the compiler's, 1 when not given)
     // target: windows (why)                     (the snippet is about that target alone: skipped for others;
-                                                  windows has windows-gnu too, windows-msvc is MSVC's ABI alone)
+                                                  windows has windows-gnu too, windows-msvc is MSVC's ABI alone;
+                                                  `linux windows` is both)
     // arch: x86_64 (why)                        (the snippet is about that processor alone, x86's SSE or cpuid:
                                                   skipped for the others' targets, linux-arm64's)
     // env: KPP_TEST_TAKEOVER=hasMark            (the snippet's build has this in its environment: a test hook of
@@ -490,12 +491,12 @@ def build_and_run(path, area, name, work):
                 expected_path = os.path.splitext(path)[0] + f".{variant}.release.expected"
                 break
     result = {"area": area, "name": name, "info": info, "note": ""}
-    target = info["target"].split()[0] if info["target"] else None # (`// target: windows (why)`)
+    named = targets(info)
     # (windows-gnu is Windows: a snippet about Windows is about it too, and its programs run here)
-    on_target = (target or TARGET) == TARGET or (TARGET == "windows-gnu" and target == "windows")
+    on_target = not named or TARGET in named or (TARGET == "windows-gnu" and "windows" in named)
     if TARGET and (not on_target or (TARGET != "windows-gnu" and not NATIVE and (info["run"] is not None or info["test"] is not None))):
         result["status"] = "skip"; return result
-    if not TARGET and target not in (None, "windows", "windows-msvc"):
+    if not TARGET and named and not {"windows", "windows-msvc"} & set(named):
         result["status"] = "skip"; return result
     if info["arch"] and info["arch"].split()[0] != ("arm64" if TARGET in ("linux-arm64", "macos") else "x86_64"):
         result["status"] = "skip"; return result
@@ -884,12 +885,17 @@ def snippet_files():
     return sorted(os.path.join(dp, f) for dp, dn, fn in os.walk(SNIPPETS) for f in fn if f.endswith(".kpp") and not is_companion(dp))
 
 
+def targets(info):
+    """The targets a snippet is about, from its header (`// target: linux windows (why)`); none: every one."""
+    return info["target"].split("(")[0].split() if info["target"] else []
+
+
 def windows_runs(info):
     """Whether Windows' own run (no --target: the one docs/spec-status.md lists) builds a snippet of this
     header: one about another target alone, or another processor, is skipped there. These are
     build_and_run's skips for that run, and each such run holds its results against this."""
-    target = info["target"].split()[0] if info["target"] else None
-    return target in (None, "windows", "windows-msvc") and not (info["arch"] and info["arch"].split()[0] != "x86_64")
+    named = targets(info)
+    return (not named or bool({"windows", "windows-msvc"} & set(named))) and not (info["arch"] and info["arch"].split()[0] != "x86_64")
 
 
 def doc_text():

@@ -814,18 +814,19 @@ int compile(int argc, char** argv)
       fprintf(stderr, "--sanitize address,thread: AddressSanitizer and ThreadSanitizer do not go together (clang refuses both)\n");
       return 2;
     }
-    // KPP_TSAN_WINDOWS: the runtime of ThreadSanitizer for Windows x86-64, a library linked by its path, or `none` (the
-    // program brings one: a test's stand-in). kpp has none of its own yet, so without the variable the target is refused.
-    const char* windowsRuntime = options.target.windows() && !options.target.arm64() ? getenv("KPP_TSAN_WINDOWS") : nullptr;
-    const std::string threadRuntime = windowsRuntime ? windowsRuntime : "";
-    if (options.sanitizeThread && options.target.os != Target::Os::Linux && threadRuntime.empty())
+    if (options.sanitizeThread && options.target.os != Target::Os::Linux && !(options.target.windows() && !options.target.arm64()))
     {
-      fprintf(stderr, "--sanitize thread: ThreadSanitizer has a runtime for Linux only, not for --target %s\n", options.target.name.c_str());
+      fprintf(stderr, "--sanitize thread: ThreadSanitizer has a runtime for Linux and Windows x86-64, not for --target %s\n", options.target.name.c_str());
       return 2;
     }
-    if (std::error_code ec; options.sanitizeThread && !threadRuntime.empty() && threadRuntime != "none" && !std::filesystem::is_regular_file(threadRuntime, ec))
+    // Windows' is kpp's own (compiler/tsan), one library for each of its two toolchains.
+    const std::filesystem::path threadRuntime = options.sanitizeThread && options.target.windows() ? windowsThreadRuntime(options) : std::filesystem::path();
+    if (std::error_code ec; !threadRuntime.empty() && !std::filesystem::is_regular_file(threadRuntime, ec))
     {
-      fprintf(stderr, "--sanitize thread: KPP_TSAN_WINDOWS=%s: there is no such file (ThreadSanitizer's runtime for Windows)\n", threadRuntime.c_str());
+      fprintf(stderr,
+              "--sanitize thread for --target %s needs ThreadSanitizer's runtime for Windows, which is not at %s: a release of kpp has it; "
+              "for a build of kpp, compiler\\tsan\\build.py makes it with a clang for that target\n",
+              options.target.name.c_str(), threadRuntime.string().c_str());
       return 2;
     }
     if (options.sanitizeAddress && options.target.os != Target::Os::Windows && options.target.os != Target::Os::Linux &&
@@ -891,8 +892,8 @@ int compile(int argc, char** argv)
         return 2;
       }
       options.clangFlags += (options.clangFlags.empty() ? "" : " ") + std::string(windowsThreadFlags);
-      if (threadRuntime != "none")
-        options.libs.push_back(threadRuntime);
+      if (!threadRuntime.empty())
+        options.libs.push_back(threadRuntime.string());
       options.incrementalLink = false;
       options.debugInfo = true; // (without a PDB a report names each function after the nearest exported one)
     }

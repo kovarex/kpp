@@ -195,8 +195,8 @@ beside threads that allocate, free each other's blocks and end (tests\servers.ps
 
 **Sanitizers.** `--sanitize address` builds with AddressSanitizer: every load and store of kpp's code is checked, and
 a use after free, a heap or stack overflow or a use after return stops the program with ASan's report and exit code
-1. `--sanitize thread` builds with ThreadSanitizer, for Linux only (clang has no runtime for Windows): an error for
-another target, never a build without it. kpp writes `sanitize_address` (or `sanitize_thread`) on every function it
+1. `--sanitize thread` builds with ThreadSanitizer, for Linux and Windows x86-64 (on Windows it sees less, below): an
+error for another target, never a build without it. kpp writes `sanitize_address` (or `sanitize_thread`) on every function it
 defines and passes `-fsanitize=...` to clang's compile and link: the attribute is what clang's instrumentation looks
 for, and clang's `-fsanitize=undefined` does nothing on kpp's IR (UBSan's checks are written by clang's front end,
 not by an LLVM pass), so kpp has its own.
@@ -240,22 +240,34 @@ not by an LLVM pass), so kpp has its own.
   `__tsan_vptr_read`/`__tsan_vptr_update`: a destructor's store of the pointer the object already has is no race with
   another thread's virtual call, and one that changes it is "data race on vptr (ctor/dtor vs virtual call)".
   `TSAN_OPTIONS=suppressions=FILE` takes a suppressions file.
-- Windows x86-64's ThreadSanitizer is unfinished: kpp instruments the program, and the runtime `python
-  compiler/tsan/build.py --clang CLANG` builds for CLANG's target, windows-gnu or msvc (LLVM's core, compiler/third_party/tsan, with kpp's part
-  for Windows, compiler/tsan) reports the data races of kpp code's threads, ordered by the standard library's locks,
-  condition variables, atomics and joins. A thread kpp code did not start (a thread pool's) is known from the first
-  kpp function it runs, and nothing orders it after the one that caused it. The heap is the C library's: a block kpp code
-  gets is its new owner's from then on, using it after its free is reported, and a report on its memory says who
-  allocated it. A block C code gets where kpp code freed one is not seen, so kpp code using it can be reported as a use
-  after that free. `python compiler/tsan/test.py --clang CLANG --kpp KPP` tests the runtime. DbgHelp gives a report's stacks
-  their names and lines, functions inlined by an optimized build included, from the PDB, so this build always writes one,
-  as with `--debug-info`. `TSAN_OPTIONS` is Linux's, and an option's path may have a drive's colon
-  (`suppressions=C:\work\tsan.txt`); a wrapped C function has its wrapper's name in a stack (`kpp_tsan_free`), and a
-  suppression of a file matches backslashes. The program's memory is covered below
-  0400'0000'0000 and from 7d00'0000'0000 (`MappingWindows`, tsan_platform.h); an access elsewhere is not checked, and the
-  program's end says how many there were. Shadow memory is committed as it is touched, by a vectored exception handler: a
-  debugger that stops at access violations stops there too. So kpp refuses `--sanitize thread` unless the environment
-  variable `KPP_TSAN_WINDOWS` names a runtime library, which the link takes by its path, or is `none` (the program brings one). clang's driver refuses the sanitizer for Windows, so the modules'
+- Windows x86-64's ThreadSanitizer reports the data races of kpp code's threads, ordered by the standard library's
+  locks, condition variables, atomics and joins, wrong lock orders, and uses of a heap block after its free. The exit
+  code after a report is 66, and `TSAN_OPTIONS` is as on Linux (`suppressions=C:\work\tsan.txt`: an option's path may
+  have a drive's colon). **What it does not see**, as nothing intercepts C functions in the running program:
+  - Loads and stores of C and C++ code, a project's own C sources included, and of the system's DLLs. (On Linux the C
+    library's functions are intercepted, and so checked, whoever calls them.)
+  - What orders threads other than the functions of the table in Driver/ThreadSanitizer.cpp called from kpp code
+    (`CreateThread`, `WaitForSingleObject` on a thread, the SRW locks and condition variables): a lock inside a C library,
+    an event, a semaphore, a critical section. Data that such a one alone guards is reported as a race.
+  - What caused the work of a thread kpp code did not start (a thread pool's): the thread is known from the first kpp
+    function it runs, and nothing orders it after the code that gave it the work.
+  - Heap blocks C code or a DLL gets. One that lies where kpp code freed a block can be reported as a use after that
+    free when kpp code reads it (`getaddrinfo`'s results, COM's strings): suppress the kpp function that reads it.
+  - Memory from 0400'0000'0000 to 7d00'0000'0000 (`MappingWindows`, tsan_platform.h), where Windows puts nothing by
+    itself: accesses there are not checked, and the program's end says how many there were.
+- Its shadow memory takes 2.5 bytes for each byte the program touches, all of it counted against the machine's commit
+  limit. It is committed as it is touched, by a vectored exception handler: a debugger that stops at access violations
+  stops there too.
+- Its runtime is kpp's own, as LLVM has none for Windows: LLVM's core (compiler/third_party/tsan) with kpp's part
+  (compiler/tsan), one static library per toolchain in `lib\clang\19\lib\windows\` beside kpp,
+  `libkpp_tsan-x86_64.a` for windows-gnu and `kpp_tsan-x86_64.lib` for msvc. A release has both. In a build of kpp
+  build.cmd makes msvc's when it finds Python, and `python compiler/tsan/build.py --clang CLANG` the one for CLANG's
+  target (llvm-mingw's clang: windows-gnu, which run_spec.py's `--target windows-gnu` needs). A build that finds
+  none is refused, naming the place. `python compiler/tsan/test.py --clang CLANG --kpp KPP` tests it.
+- Its reports' names and lines, functions inlined by an optimized build included, are DbgHelp's, from the PDB, so such a
+  build always writes one, as with `--debug-info`. A wrapped C function has its wrapper's name in a stack
+  (`kpp_tsan_free`), and a suppression of a file matches backslashes.
+- How kpp builds for it: clang's driver refuses the sanitizer for Windows, so the modules'
   compile gets it as `-Xclang -fsanitize=thread`, with `-mllvm -tsan-handle-cxx-exceptions=0`. The calls the pass adds in a handler or a cleanup lack the "funclet" operand
   bundle, without which LLVM cuts the code there, so a module that has any is compiled in two steps: clang instruments
   it into IR, kpp adds the bundles (`instrumentFunclets`), and clang compiles that without the pass. A function an

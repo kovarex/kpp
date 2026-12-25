@@ -1,7 +1,7 @@
-// spec: `--sanitize thread` for Windows x86-64, which KPP_TSAN_WINDOWS turns on while kpp has no runtime for it, instruments kpp's code: loads, stores, atomic operations, functions' entries and vtable pointers call ThreadSanitizer's runtime (here the C file beside it, which counts the calls: `none` links no other), and a C function the runtime wraps, called, taken the address of or used by the code kpp writes itself (new's malloc), is the runtime's wrapper, while a text that spells its name stays as written
+// spec: `--sanitize thread` for Windows x86-64 instruments kpp's code: loads, stores, atomic operations, functions' entries and vtable pointers call ThreadSanitizer's runtime (here the C file beside it, which counts the calls: `none` links no other), and a C function the runtime wraps, called, taken the address of or used by the code kpp writes itself (new's malloc), is the runtime's wrapper, while a text that spells its name stays as written
 // target: windows (Linux's runtime intercepts the functions itself)
 // kpp: --sanitize thread
-// env: KPP_TSAN_WINDOWS=none
+// env: KPP_TEST_TSAN_RUNTIME=none
 // env: KPP_TEST_TSAN_WRAP=twice
 extern "C" i32 twice(i32 value);
 extern "C" i32 reads;

@@ -95,6 +95,15 @@ std::filesystem::path linuxClangRuntime(const Options& options, const std::strin
   return runtime;
 }
 
+std::filesystem::path windowsThreadRuntime(const Options& options)
+{
+  // KPP_TEST_TSAN_RUNTIME (specs kpp/sanitize_thread_on_windows_*): another library's name, or `none`, the program brings a stand-in.
+  const char* test = getenv("KPP_TEST_TSAN_RUNTIME");
+  if (test && std::string_view(test) == "none")
+    return {};
+  return clangRuntime("windows", test ? test : options.target.gnu ? "libkpp_tsan-x86_64.a" : "kpp_tsan-x86_64.lib");
+}
+
 // --sanitize address for windows-gnu: MinGW-w64's AddressSanitizer is a DLL only (llvm-mingw's
 // libclang_rt.asan_dynamic-x86_64.dll, beside its clang, which needs that toolchain's libc++.dll and
 // libunwind.dll), so the executable gets a copy of each beside it and runs from anywhere. macOS's is a
