@@ -1,5 +1,9 @@
 // The heap of a Windows program for ThreadSanitizer's runtime. The blocks are the system's; the runtime is told of each,
 // and its record of one lies in the meta shadow of the block's first bytes. A block C code gets or frees stays unknown.
+//
+// C code can get any block the system has, so one kpp code frees goes back with nothing in its shadow: what kpp code did
+// with it would be a race with, or a use after free by, the next that reads what C code put there. The shadow of a freed
+// block is what a later use of it is found by, so a thread holds the blocks it freed last back for a while.
 #include "sanitizer_common/sanitizer_common.h"
 #include "shadow.h"
 #include "threads.h"
@@ -61,12 +65,73 @@ struct LastError
   ~LastError() { SetLastError(this->error); }
 };
 
+// Gives a block back to the system, all of whose shadow is as if never used.
+static void giveBack(void* block, uptr size, bool aligned)
+{
+  MemoryResetRange(nullptr, 0, reinterpret_cast<uptr>(block), size);
+  if (aligned)
+    _aligned_free(block);
+  else
+    free(block);
+}
+
+// The blocks a thread freed last, the oldest first.
+class HeldBlocks
+{
+  static constexpr uptr MOST_BLOCKS = 1024;
+  static constexpr uptr MOST_BYTES = 1 << 20;
+
+  struct Block
+  {
+    void* begin;
+    u32 size;
+    bool aligned;
+  };
+
+  Block blocks[MOST_BLOCKS];
+  uptr given; // how many blocks were ever given back, and added
+  uptr added;
+  uptr bytes;
+
+  void giveOldestBack()
+  {
+    const Block block = this->blocks[this->given++ % MOST_BLOCKS];
+    this->bytes -= block.size;
+    giveBack(block.begin, block.size, block.aligned);
+  }
+
+public:
+  // The system unmaps a larger block once it is free (from 508 KB on), so a use of it stops the program anyway.
+  static constexpr uptr LARGEST = MOST_BYTES / 2;
+
+  void add(void* begin, uptr size, bool aligned)
+  {
+    while (this->added != this->given && (this->added - this->given == MOST_BLOCKS || this->bytes + size > MOST_BYTES))
+      this->giveOldestBack();
+    this->blocks[this->added++ % MOST_BLOCKS] = {begin, static_cast<u32>(size), aligned};
+    this->bytes += size;
+  }
+
+  void giveAllBack()
+  {
+    while (this->added != this->given)
+      this->giveOldestBack();
+  }
+};
+
+void releaseHeldBlocks(ProgramThread* thread)
+{
+  if (!thread->heldBlocks)
+    return;
+  thread->heldBlocks->giveAllBack();
+  InternalFree(thread->heldBlocks);
+  thread->heldBlocks = nullptr;
+}
+
 // What a wrapper of the heap's functions does for its thread. (inlined: a report's frame is the wrapper's)
 class HeapScope : private LastError, public WrapperScope
 {
 public:
-  static constexpr uptr UNKNOWN_SIZE = 0; // (malloc's block of nothing has 1 byte)
-
   using WrapperScope::WrapperScope;
 
   ALWAYS_INLINE void* allocated(void* pointer, uptr size)
@@ -81,33 +146,52 @@ public:
     return pointer;
   }
 
-  // Before the block is the system's again: another thread may get it at once. usable: its size to the C library.
-  ALWAYS_INLINE void freed(void* pointer, uptr usable)
-  {
-    const uptr block = reinterpret_cast<uptr>(pointer);
-    if (!this->isRecorded(block, usable))
-      return;
-    const MBlock* record = ctx->metamap.GetBlock(block);
-    if (!record)
-      return;
-    const uptr size = record->siz;
-    // Another size is another block's: C code freed the one recorded, and C code got this one.
-    if (usable == UNKNOWN_SIZE || usable == Max<uptr>(size, 1))
-    {
-      SlotLocker locker(this->thr);
-      MemoryRangeFreed(this->thr, StackTrace::GetCurrentPc(), block, size);
-    }
-    // (last: a report of this free names the block)
-    forgetObjects(this->thr, block, size);
-  }
+  ALWAYS_INLINE void release(void* pointer) { this->release(pointer, _msize(pointer), false); }
 
-  // Ends the C library's part, whose last error is the program's.
-  void done() { this->error = GetLastError(); }
+  ALWAYS_INLINE void releaseAligned(void* pointer)
+  {
+    // (the C library asks for the alignment to tell the size: a block of C code's stays unknown)
+    const MBlock* record = this->isRecorded(reinterpret_cast<uptr>(pointer), 0) ? ctx->metamap.GetBlock(reinterpret_cast<uptr>(pointer)) : nullptr;
+    this->release(pointer, record ? Max<uptr>(record->siz, 1) : 0, true);
+  }
 
 private:
   bool isRecorded(uptr block, uptr size) const
   {
     return this->thr->is_inited && !this->thr->ignore_interceptors && !IsOutsideLayout(block) && !IsOutsideLayout(block + size);
+  }
+
+  static bool isHeld(uptr block) { return LoadShadow(MemToShadow(block)) == Shadow::FreedMarker(); }
+
+  // size: the block's to the C library.
+  ALWAYS_INLINE void release(void* pointer, uptr size, bool aligned)
+  {
+    const uptr block = reinterpret_cast<uptr>(pointer);
+    if (!this->isRecorded(block, size))
+      return aligned ? _aligned_free(pointer) : free(pointer);
+    const MBlock* record = ctx->metamap.GetBlock(block);
+    // Another size is another block's: C code freed the one recorded, and C code got this one.
+    const bool isOurs = record && size == Max<uptr>(record->siz, 1);
+    const bool isFreedTwice = !record && isHeld(block);
+    if (isOurs || isFreedTwice)
+    {
+      SlotLocker locker(this->thr);
+      MemoryRangeFreed(this->thr, StackTrace::GetCurrentPc(), block, size);
+    }
+    if (isFreedTwice)
+      return; // (reported, and still held)
+    // (after it: a report of this free names the block)
+    forgetObjects(this->thr, block, size);
+    if (!isOurs || size > HeldBlocks::LARGEST)
+      giveBack(pointer, size, aligned);
+    else
+    {
+      HeldBlocks*& held = reinterpret_cast<ProgramThread*>(this->thr)->heldBlocks;
+      if (!held)
+        held = static_cast<HeldBlocks*>(InternalCalloc(1, sizeof(HeldBlocks)));
+      held->add(pointer, size, aligned);
+    }
+    this->error = GetLastError();
   }
 };
 
@@ -176,9 +260,7 @@ SANITIZER_INTERFACE_ATTRIBUTE void kpp_tsan_free(void* block)
   if (!block)
     return;
   HeapScope scope(GET_CALLER_PC());
-  scope.freed(block, _msize(block));
-  free(block);
-  scope.done();
+  scope.release(block);
 }
 
 // Always moves: in the C library's own the old block could be another thread's before the runtime knows it is freed.
@@ -187,18 +269,15 @@ SANITIZER_INTERFACE_ATTRIBUTE void* kpp_tsan_realloc(void* block, size_t size)
   HeapScope scope(GET_CALLER_PC());
   if (!block)
     return scope.allocated(malloc(size), size);
-  const size_t usable = _msize(block);
   void* moved = nullptr;
   if (size)
   {
     moved = scope.allocated(malloc(size), size);
     if (!moved)
       return nullptr;
-    __builtin_memcpy(moved, block, Min(usable, size));
+    __builtin_memcpy(moved, block, Min<uptr>(_msize(block), size));
   }
-  scope.freed(block, usable);
-  free(block);
-  scope.done();
+  scope.release(block);
   return moved;
 }
 
@@ -213,9 +292,7 @@ SANITIZER_INTERFACE_ATTRIBUTE void kpp_tsan__aligned_free(void* block)
   if (!block)
     return;
   HeapScope scope(GET_CALLER_PC());
-  scope.freed(block, HeapScope::UNKNOWN_SIZE); // (the C library asks for the alignment to tell it)
-  _aligned_free(block);
-  scope.done();
+  scope.releaseAligned(block);
 }
 
 SANITIZER_INTERFACE_ATTRIBUTE void* kpp_tsan__aligned_realloc(void* block, size_t size, size_t alignment)
@@ -231,9 +308,7 @@ SANITIZER_INTERFACE_ATTRIBUTE void* kpp_tsan__aligned_realloc(void* block, size_
       return nullptr;
     __builtin_memcpy(moved, block, Min<uptr>(_aligned_msize(block, alignment, 0), size));
   }
-  scope.freed(block, HeapScope::UNKNOWN_SIZE);
-  _aligned_free(block);
-  scope.done();
+  scope.releaseAligned(block);
   return moved;
 }
 

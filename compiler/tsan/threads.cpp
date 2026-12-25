@@ -19,18 +19,13 @@
 #define NOGDI
 #include <windows.h>
 
+#include <errno.h>
+
 extern "C" const IMAGE_DOS_HEADER __ImageBase;
 extern "C" ULONG _tls_index;
 
 namespace __tsan
 {
-// Not in the thread's own thread-local storage, which is gone when its end is processed.
-struct ProgramThread
-{
-  ThreadState state; // (first: a ThreadState* of the runtime's is a ProgramThread*)
-  ProgramThread* nextEnded;
-};
-
 // What a waiter for a thread's end acquires. The clock is void after a reset of the shadow, which starts another epoch.
 struct ThreadEnd
 {
@@ -81,6 +76,7 @@ static void processEnd(ProgramThread* thread)
   // The heap gets the block back, and its next user has its own shadow written: nothing to reset, unlike the stack.
   thr->tls_addr = 0;
   thr->tls_size = 0;
+  releaseHeldBlocks(thread);
   Processor* processor = thr->proc();
   ThreadFinish(thr);
   ProcUnwire(processor, thr);
@@ -114,6 +110,9 @@ static void NTAPI noteThreadEnd(void*, DWORD reason, void*)
     return;
   set_cur_thread(nullptr);
   auto* thread = reinterpret_cast<ProgramThread*>(thr);
+  // C code may get their heap blocks next, whose memory is new to kpp code then.
+  MemoryResetRange(thr, 0, thr->tls_addr, thr->tls_size);
+  MemoryResetRange(thr, 0, thread->errorNumber, sizeof(int));
   uptr head = atomic_load_relaxed(&endedThreads);
   do
     thread->nextEnded = reinterpret_cast<ProgramThread*>(head);
@@ -135,6 +134,10 @@ static void takeThreadLocals(ThreadState* thr, uptr pc)
   thr->tls_size = size;
   const uptr aligned = RoundDownTo(begin, kShadowCell);
   MemoryRangeImitateWrite(thr, pc, aligned, RoundUpTo(begin + size, kShadowCell) - aligned);
+  // (so is its errno, in a block of the C library's)
+  const uptr errorNumber = reinterpret_cast<uptr>(&errno);
+  reinterpret_cast<ProgramThread*>(thr)->errorNumber = errorNumber;
+  MemoryRangeImitateWrite(thr, pc, RoundDownTo(errorNumber, kShadowCell), kShadowCell);
 }
 
 // The state the runtime's own allocations need already.

@@ -3,6 +3,20 @@
 
 namespace __tsan
 {
+class HeldBlocks;
+
+// Not in the thread's own thread-local storage, which is gone when its end is processed.
+struct ProgramThread
+{
+  ThreadState state; // (first: a ThreadState* of the runtime's is a ProgramThread*)
+  ProgramThread* nextEnded;
+  HeldBlocks* heldBlocks; // null until it frees one
+  uptr errorNumber;       // where its errno is
+};
+
+// Gives the heap back what an ending thread freed.
+void releaseHeldBlocks(ProgramThread* thread);
+
 // Gives the main thread its state, before any other thread exists.
 void attachMainThread();
 

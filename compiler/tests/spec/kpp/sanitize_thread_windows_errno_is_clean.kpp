@@ -1,0 +1,26 @@
+// spec: under `--sanitize thread` for Windows a thread's errno, which the C library keeps in a heap block of the thread's, is the thread's alone, also where kpp code freed a block or an ended thread had its errno: no report
+// target: windows (its C library)
+// kpp: --sanitize thread
+extern "C" int* _errno();
+
+std::Atomic<i32> ended;
+
+void work()
+{
+  *_errno() = 0;
+  for (i32 i = 0; i < 20; ++i)
+    for (usize size = 600; size < 1200; size += 16)
+      delete[] new u8[size];
+  release_assert(*_errno() == 0);
+  *_errno() = 5;
+  ended.fetchAdd(1, std::MemoryOrder::relaxed);
+}
+
+int main()
+{
+  for (i32 i = 0; i < 300; ++i)
+    std::Thread(work).detach();
+  while (ended.load(std::MemoryOrder::relaxed) != 300)
+    std::thisThread::yield();
+  return 0;
+}

@@ -136,11 +136,11 @@ Direct3D 11 device, 100 of each other kind. Smallest and largest address seen (t
   it. The sorted map was neither built nor measured: every allocation would update it.
 - Time of a `malloc` and `free` pair, one thread, 1,000 blocks held (plain and wrapped): 16 bytes 55 and 165 ns, 256 bytes 97 and
   300 ns, 4 KB 1.2 and 3.5 us, 64 KB 3 and 20 us. 1 GB takes 1.5 to 10 ms; its shadow, 2 GB, is committed at once.
-- **For step 9: a false report that is left.** C code's `malloc` can get the address of a block kpp code freed, and kpp code
-  using it is reported as "heap-use-after-free" (seen in a C test). Memory of the system's functions (`LocalAlloc`,
-  `getaddrinfo`) should do the same (not tried).
-  An idea, not tried: hold freed blocks back for a while, and clear their shadow just before the system gets them.
-  Wrapping `malloc` for the program's C files (`-Wl,--wrap`, or compiling them with the renaming) covers those alone.
+- **A block kpp code freed goes to the system with a cleared shadow** (step 9), or C code getting it (`getaddrinfo`, COM,
+  `errno`) had kpp code's reads of it reported as "heap-use-after-free". A use after a free is found while the thread
+  holds the block back (its last 1,024 blocks, 1 MB; blocks over 512 KB are not held, the system unmaps those). A pair of
+  `malloc` and `free` costs as much as before, within the noise of `heap.exe times`.
+  Left: a block kpp code wrote and C code freed. Only seeing C code's `free` would end that.
 
 ## Exceptions (step 6)
 

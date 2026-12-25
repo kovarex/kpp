@@ -1,6 +1,6 @@
 // What the wrappers of the heap's functions tell the runtime, and what they give the program: blocks that move, blocks of
 // one side freed by the other, last errors. With an argument: `free`, a block freed while another thread still writes it,
-// `moved`, a write to a block realloc moved, `inside`, a race in the last block of many, or `times`, what calls take.
+// `moved`, a write to a block realloc moved, `twice`, a block freed twice, `inside`, a race in the last block of many, or `times`, what calls take.
 #include <windows.h>
 #include <malloc.h>
 #include <stdio.h>
@@ -113,6 +113,13 @@ int main(int count, char** arguments)
     runUnordered(grow, &moved);
     int seen = block[3];
     return seen == 12345;
+  }
+  if (!strcmp(what, "twice"))
+  {
+    int* block = kpp_tsan_malloc(100);
+    kpp_tsan_free(block);
+    kpp_tsan_free(block);
+    return 0;
   }
   if (!strcmp(what, "inside"))
   {

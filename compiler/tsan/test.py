@@ -27,7 +27,7 @@ lock_order_of_ended_locks_is_clean names_the_test_that_raced race_after_exceptio
 race_after_longjmps_is_reported race_in_a_heap_block_is_reported shared_mutex_is_clean
 shared_mutex_writes_of_readers_are_reported suppressed_race_is_not_reported synchronized_is_clean thread_locals_are_clean
 use_of_a_freed_block_is_reported
-windows_pool_thread_is_clean windows_pool_thread_race_is_reported write_after_atomic_notify_is_reported'''
+windows_block_of_c_code_is_clean windows_errno_is_clean windows_pool_thread_is_clean windows_pool_thread_race_is_reported write_after_atomic_notify_is_reported'''
 # What a report says beside its being one.
 MESSAGES = {'destructor_changing_vptr_is_reported': 'data race on vptr (ctor/dtor vs virtual call)',
             'lock_order_inversion_is_reported': 'lock-order-inversion (potential deadlock)',
@@ -153,6 +153,8 @@ def main():
         ('', ['WARNING: ThreadSanitizer: data race', 'kpp_tsan_free', 'Location is heap block of size 100 at ']), offset=0)
     run('a block that moved', [heap, 'moved'], 66,
         ('', ['WARNING: ThreadSanitizer: heap-use-after-free', 'kpp_tsan_realloc']))
+    run('a block freed twice', [heap, 'twice'], 66,
+        ('', ['WARNING: ThreadSanitizer: heap-use-after-free', 'kpp_tsan_free']))
     run('a block among many', [heap, 'inside'], 66, ('', ['Location is heap block of size 48 at ', 'kpp_tsan_malloc']),
         offset=20)
     kpp_programs = [(TESTS / 'single_thread.kpp', 7, '20000 item 777 199990000 999998000001 1000\n'),

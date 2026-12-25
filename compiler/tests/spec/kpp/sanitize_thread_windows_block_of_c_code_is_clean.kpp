@@ -1,0 +1,32 @@
+// spec: under `--sanitize thread` for Windows a heap block that C code gets (here the path _getcwd returns) is no freed block to kpp code that reads it, also where kpp code freed one, or another thread wrote one, before: no report
+// target: windows (its C library)
+// kpp: --sanitize thread
+extern "C" char* _getcwd(char* buffer, int size);
+
+void work(i32 size)
+{
+  for (i32 i = 0; i < 300; ++i)
+  {
+    char* block = new char[usize(size)];
+    block[0] = 'a';
+    block[size - 1] = 'b';
+    delete[] block;
+    char* path = _getcwd(nullptr, size);
+    release_assert(path && path[0] != 0);
+    path[size - 1] = 'c';
+    std::free(path);
+  }
+}
+
+int main()
+{
+  for (i32 size : {600, 5000, 40000, 600000})
+  {
+    work(size);
+    std::Thread first(work, size);
+    std::Thread second(work, size);
+    first.join();
+    second.join();
+  }
+  return 0;
+}
