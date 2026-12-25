@@ -247,8 +247,11 @@ not by an LLVM pass), so kpp has its own.
   have a drive's colon). **What it does not see**, as nothing intercepts C functions in the running program:
   - Loads and stores of C and C++ code, a project's own C sources included, and of the system's DLLs. The locks, waits
     and threads of the C libraries linked in (`--lib`, build.kpp's `cLibrary`) are seen: the link takes copies of them,
-    `EXE.tsanN.NAME`, in which llvm-objcopy named the runtime's wrappers. It takes no object of clang's `-flto`. (On
-    Linux the C library's functions are intercepted, and so checked, whoever calls them.)
+    `EXE.tsanN.NAME`, in which llvm-objcopy named the runtime's wrappers. It takes no object of clang's `-flto`. A C++
+    library's `std::mutex`, `std::shared_mutex`, `std::condition_variable` and `std::thread` are seen too, as the static C++
+    library they are in is copied with it: Visual C++'s libcpmt.lib where a library names it (its debug one, libcpmtd.lib,
+    is not), and llvm-mingw's libc++.a (`-l:libc++.a`, which build.kpp's C++ libraries get). (On Linux the C library's
+    functions are intercepted, and so checked, whoever calls them.)
   - What a function the program defines itself does under a name of the table in Driver/ThreadSanitizer.cpp (its own
     `free`): kpp code and the C libraries call it, not the wrapper, so the detector learns nothing from the call. A
     program that defines one of the table's functions of Windows (`ReleaseMutex`) does not link, "already defined", nor
@@ -256,8 +259,9 @@ not by an LLVM pass), so kpp has its own.
   - What orders threads other than the functions of the table in Driver/ThreadSanitizer.cpp called from kpp code or a
     linked C library: threads and the waits for them, SRW locks, critical sections, condition variables, events,
     semaphores, mutexes, one-time initialization, `TrySubmitThreadpoolCallback`, `QueueUserWorkItem` and packets posted
-    to a completion port. Data that something else alone guards is reported as a race: a lock inside a DLL, a C
-    library's atomic operations, overlapped I/O, a thread pool's timers, waits and work objects,
+    to a completion port. Data that something else alone guards is reported as a race: a lock inside a DLL (a C++
+    library's `std::mutex` when its C++ library is one: `/MD`, `libc++.dll`), a C or C++ library's atomic operations,
+    `std::call_once` and static local variables, overlapped I/O, a thread pool's timers, waits and work objects,
     `MsgWaitForMultipleObjects`, a handle's duplicate (but a thread's). `std::happensBefore` and `std::happensAfter`
     (docs/stdlib/thread.md) in the kpp code on both sides tell the detector.
   - What caused the work of a thread kpp code did not start and gave no work: a DLL's callback. The thread is known from

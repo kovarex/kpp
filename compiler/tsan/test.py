@@ -28,6 +28,7 @@ race_after_longjmps_is_reported race_in_a_heap_block_is_reported shared_mutex_is
 shared_mutex_writes_of_readers_are_reported suppressed_race_is_not_reported synchronized_is_clean thread_locals_are_clean
 use_of_a_freed_block_is_reported
 windows_block_of_c_code_is_clean windows_c_library_locks_are_clean
+windows_cpp_library_locks_are_clean
 windows_critical_section_is_clean windows_errno_is_clean
 windows_event_timeout_orders_nothing windows_exit_beside_running_threads windows_handles_are_clean
 windows_library_thread_locals_end windows_mains_thread_local_race_is_reported windows_memory_mapped_again_is_clean
@@ -180,9 +181,15 @@ def main():
             program = programs / (source.stem + '.exe')
             program.unlink(missing_ok=True)
             c_library = []
-            if source.with_suffix('.c').exists():
+            for c_source in (source.with_suffix('.c'), source.with_suffix('.cpp')):
+                if not c_source.exists():
+                    continue
                 c_library = ['--lib', programs / (source.stem + '.o')]
-                subprocess.run([arguments.clang, '-O1', '-c', source.with_suffix('.c'), '-o', c_library[1]], check=True)
+                # (the define: Visual Studio 2022's clang takes a newer Visual C++'s headers where that is installed too)
+                cpp_flags = ['-std=c++17', '-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH'] if c_source.suffix == '.cpp' else []
+                subprocess.run([arguments.clang, *cpp_flags, '-O1', '-c', c_source, '-o', c_library[1]], check=True)
+                if c_source.suffix == '.cpp' and target == 'windows-gnu': # (an msvc object names its C++ library itself)
+                    c_library += ['--lib', '-l:libc++.a', '--lib', '-l:libunwind.a']
             subprocess.run([arguments.kpp, '--target', target, '--sanitize', 'thread', *mode, *c_library,
                             *(['--tests'] if is_test else []), '--exe', program, source], check=True, stdout=subprocess.DEVNULL,
                            env={**os.environ, 'KPP_CLANG': arguments.clang.as_posix()})

@@ -248,6 +248,9 @@ process's working set and its job object's commit. Spread of the times: under 10
     unseen, would be a new false report. `free` alone is replaced, by one that clears the block's shadow (`kpp_tsan_freeOfC`).
   - SDL finds its lock functions by GetProcAddress, so that is wrapped. `&AcquireSRWLockExclusive` is an import thunk's address with
     MinGW-w64, so the functions are compared by name, not by address.
+  - `std::mutex`, `std::thread` and the like call the system in the static C++ library, so that is copied too: libcpmt.lib (24 MB,
+    0.5 s of a link on a busy machine, only where a library names it) and libc++.a. An object's `/DEFAULTLIB:libcpmt` still loads
+    the original, but both linkers take a function from the copy, which comes first.
   - Instrumenting C code's loads and stores is not done: its unseen atomics (inline assembly, intrinsics of MSVC's) would need
     clang's pass over all of the library, C++ exceptions included, and nothing found so far asks for it.
 - **KPP-Factorio's 10,577 tests need no suppression any more**: 0 failed and no report, built by Visual Studio's

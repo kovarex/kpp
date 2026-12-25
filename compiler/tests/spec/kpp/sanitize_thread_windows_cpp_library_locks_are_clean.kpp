@@ -1,0 +1,56 @@
+// spec: under `--sanitize thread` for Windows what a C++ library linked in (the C++ file beside it) orders with std::mutex, std::shared_mutex, std::condition_variable and std::thread is ordered for kpp code: no report
+// target: windows (Linux's runtime intercepts what they call)
+// kpp: --sanitize thread
+extern "C" void lockIt();
+extern "C" void unlockIt();
+extern "C" void lockShared();
+extern "C" void unlockShared();
+extern "C" void lockWriting();
+extern "C" void unlockWriting();
+extern "C" void signalDone();
+extern "C" void awaitDone();
+extern "C" void startWork(void (*function)());
+extern "C" void joinWork();
+
+i32 given = 0;
+i32 guarded = 0;
+i32 sharedValue = 0;
+i32 seen = 0;
+i32 signalled = 0;
+
+void work()
+{
+  release_assert(given == 1);
+  for (i32 i = 0; i < 200; ++i)
+  {
+    lockIt();
+    ++guarded;
+    unlockIt();
+    lockWriting();
+    ++sharedValue;
+    unlockWriting();
+    lockShared();
+    i32 value = sharedValue;
+    unlockShared();
+    release_assert(value > 0);
+  }
+}
+
+void signalWork()
+{
+  signalled = 5;
+  signalDone();
+}
+
+int main()
+{
+  given = 1;
+  startWork(work);
+  startWork(work);
+  joinWork();
+  std::Thread thread(signalWork);
+  awaitDone();
+  seen = signalled;
+  thread.join();
+  return guarded == 400 && sharedValue == 400 && seen == 5 ? 0 : 1;
+}

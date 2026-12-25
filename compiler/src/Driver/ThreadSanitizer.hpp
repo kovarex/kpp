@@ -18,6 +18,10 @@
   std::string linkedLibrary(const Options& options, const std::string& library);
   std::string libraryCopiesCommand(const Options& options);
 
+  // Names the static C++ library of the toolchain that the program's C++ libraries use by its file among options.libs, so that
+  // it is copied as they are: the calls behind their std::mutex and std::thread are in it.
+  void nameCppLibrary(Options& options);
+
   // What instruments a module for Windows. clang's driver refuses -fsanitize=thread there, its compiler proper does not. The
   // pass cannot give functions of Windows' exception handling an exit on an exception's way out ("Scoped EH not supported").
   inline constexpr std::string_view windowsThreadFlags = "-Xclang -fsanitize=thread -mllvm -tsan-handle-cxx-exceptions=0";

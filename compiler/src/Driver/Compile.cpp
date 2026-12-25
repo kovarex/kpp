@@ -893,7 +893,10 @@ int compile(int argc, char** argv)
       }
       options.clangFlags += (options.clangFlags.empty() ? "" : " ") + std::string(windowsThreadFlags);
       if (!threadRuntime.empty())
+      {
+        nameCppLibrary(options);
         options.libs.push_back(threadRuntime.string());
+      }
       options.incrementalLink = false;
       options.debugInfo = true; // (without a PDB a report names each function after the nearest exported one)
     }

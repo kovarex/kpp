@@ -146,8 +146,10 @@ std::string libraryCopiesCommand(const Options& options)
         codegenExit = 1;
         return "";
       }
-      script += "\"" + tool + "\" \"--redefine-syms=" + options.exe + ".tsan.names\" \"" + library + "\" \"" + linkedLibrary(options, library) + "\"" +
-                (cmd ? " || exit /b 1\r\n" : "\n");
+      // (without debug information, whose PDB the linker would look for beside the copy)
+      const bool isVisualCpp = std::filesystem::path(library).filename() == "libcpmt.lib";
+      script += "\"" + tool + "\" " + (isVisualCpp ? "--strip-debug " : "") + "\"--redefine-syms=" + options.exe + ".tsan.names\" \"" +
+                library + "\" \"" + linkedLibrary(options, library) + "\"" + (cmd ? " || exit /b 1\r\n" : "\n");
     }
   if (tool.empty())
     return "";
@@ -178,6 +180,60 @@ std::string libraryCopiesCommand(const Options& options)
     }
   }
   return (cmd ? "call \"" : "sh \"") + file + "\" && ";
+}
+
+// Visual C++'s static C++ library, found where clang's link looks for it: it leaves that to LIB where that is set.
+static std::string visualCppLibrary(const Options& options)
+{
+  std::string said;
+  if (FILE* pipe = host::openPipe("\"" + clangPath() + "\"" + targetFlags(options) + " -### -Wl,kpp 2>&1", "r"))
+  {
+    char chunk[4096];
+    while (size_t n = fread(chunk, 1, sizeof chunk, pipe))
+      said.append(chunk, n);
+    host::closePipe(pipe);
+  }
+  std::vector<std::string> folders;
+  static constexpr std::string_view option = "\"-libpath:";
+  for (size_t at = said.find(option); at != std::string::npos; at = said.find(option, at))
+  {
+    std::string& folder = folders.emplace_back();
+    for (at += option.size(); at < said.size() && said[at] != '"'; ++at)
+      folder += said[at] == '\\' && at + 1 < said.size() ? said[++at] : said[at];
+  }
+  if (const char* list = getenv("LIB"))
+    for (std::string_view rest = list; !rest.empty(); rest.remove_prefix(std::min(rest.find(';'), rest.size() - 1) + 1))
+      folders.emplace_back(rest.substr(0, rest.find(';')));
+  std::error_code ec;
+  for (const std::string& folder : folders)
+    if (std::filesystem::path file = std::filesystem::path(folder) / "libcpmt.lib"; !folder.empty() && std::filesystem::is_regular_file(file, ec))
+      return file.string();
+  return "";
+}
+
+void nameCppLibrary(Options& options)
+{
+  if (options.target.gnu)
+  {
+    for (std::string& library : options.libs)
+      if (library == "-l:libc++.a")
+        if (std::filesystem::path file = std::filesystem::path(clangPath()).parent_path().parent_path() / "x86_64-w64-mingw32" / "lib" / "libc++.a";
+            std::filesystem::is_regular_file(file))
+          library = file.string();
+    return;
+  }
+  // An object names it for the linker, which takes a function from the first library that has it: the copy.
+  // (one that is not there yet may name it)
+  auto usesIt = [&](const std::string& library)
+  {
+    if (!isRenamed(options, library))
+      return false;
+    const std::string content = readWholeFile(library);
+    return content.empty() || content.find("libcpmt.lib") != std::string::npos || content.find("\"libcpmt\"") != std::string::npos;
+  };
+  if (std::any_of(options.libs.begin(), options.libs.end(), usesIt))
+    if (std::string file = visualCppLibrary(options); !file.empty())
+      options.libs.push_back(file);
 }
 
 // The name at `at` (after its `%`, or a block's label): `"..."` with its quotes, or a plain one.

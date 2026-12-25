@@ -57,6 +57,7 @@ would never merge without a conflict. --doc prints them.
 
 A <name>.c next to a snippet is a C library of its own: compiled with clang and linked into the
 snippet's executable (`--lib`), for what only a real C object shows (the variables it defines).
+A <name>.cpp is a C++ one, linked with its toolchain's C++ library (Windows' toolchains only).
 A <name>.files directory next to a snippet holds more kpp files of its program, compiled with it,
 for what only several files show (a name private to its file); they are no snippets themselves.
 A <name>.library.NAME directory is a library of the snippet's program, scoped by NAME (`--library-root
@@ -505,12 +506,19 @@ def build_and_run(path, area, name, work):
     os.makedirs(work, exist_ok=True)
     libs = []
     c_source = os.path.splitext(path)[0] + ".c"
+    is_cpp = os.path.exists(c_source + "pp")
+    # (the define: Visual Studio 2022's clang takes a newer Visual C++'s headers where that is installed too)
+    cpp_flags = ["-std=c++17", "-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"] if is_cpp else []
+    if is_cpp:
+        c_source += "pp"
     if os.path.exists(c_source):
         obj = os.path.join(work, "program.c.obj")
-        cc = subprocess.run([clang(), *C_TARGET_FLAGS, "-c", "-O1", "-o", obj, c_source], capture_output=True, text=True, encoding="utf-8", errors="replace")
+        cc = subprocess.run([clang(), *C_TARGET_FLAGS, *cpp_flags, "-c", "-O1", "-o", obj, c_source], capture_output=True, text=True, encoding="utf-8", errors="replace")
         if cc.returncode != 0:
             result["status"] = "FAIL"; result["note"] = f"its C source did not compile: {first_complaint(cc.stderr)}"; return finish(result)
         libs = ["--lib", obj]
+        if is_cpp and TARGET == "windows-gnu": # (an msvc object names its C++ library itself)
+            libs += ["--lib", "-l:libc++.a", "--lib", "-l:libunwind.a"]
     if info["run"] is not None or info["test"] is not None:
         return finish(run_command(path, info, modules + libs, expected_path, result, work))
     if is_steps(path):
