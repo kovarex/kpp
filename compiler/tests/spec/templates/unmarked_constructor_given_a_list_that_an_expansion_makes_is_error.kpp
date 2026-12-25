@@ -1,0 +1,54 @@
+// spec: each list that a pack's expansion makes in a brace list copy-initializes the part that it is for, as one written there ([dcl.init.aggr] 4.2, [over.match.list] 1, design.md "Explicit by default"): a list of one value takes no constructor that is not marked implicit, nor does a value inside it
+// factorio: none; until 2026-12-29 kpp built the first three
+// error: unmarked_constructor_given_a_list_that_an_expansion_makes_is_error.kpp:24: error: copy-list-initialising Kept by its constructor, which converts only when marked implicit (design.md "Explicit by default"): Kept(...) takes it (in Ns = 1, 2)
+// error: unmarked_constructor_given_a_list_that_an_expansion_makes_is_error.kpp:31: error: copy-initialising Kept from int32 by its constructor, which converts only when marked implicit (design.md "Explicit by default"): Kept(...) takes it (in Ns = 1, 2)
+// error: unmarked_constructor_given_a_list_that_an_expansion_makes_is_error.kpp:32: error: copy-list-initialising Kept by its constructor, which converts only when marked implicit (design.md "Explicit by default"): Kept(...) takes it (in Ns = 1, 2)
+// error: unmarked_constructor_given_a_list_that_an_expansion_makes_is_error.kpp:39: error: copy-initialising Kept from int32 by its constructor, which converts only when marked implicit (design.md "Explicit by default"): Kept(...) takes it (in Ns = 1, 2)
+class Kept
+{
+public:
+  Kept(i32 value) { this.sum = value; }
+
+  i32 sum;
+};
+
+struct Held
+{
+  Kept kept;
+  i32 other;
+};
+
+template<i32... Ns>
+i32 listed()
+{
+  Kept list[]{{Ns}...};
+  return list[0].sum;
+}
+
+template<i32... Ns>
+i32 inside()
+{
+  Held list[]{{Ns, 1}...};
+  Held lists[]{{{Ns}, 1}...};
+  return list[0].kept.sum + lists[0].kept.sum;
+}
+
+template<i32... Ns>
+i32 plain()
+{
+  Kept list[]{Ns...};
+  return list[0].sum;
+}
+
+template<i32... Ns>
+i32 named()
+{
+  Kept list[]{Kept(Ns)...};
+  Held lists[]{{Kept(Ns), 1}...};
+  return list[0].sum + lists[0].kept.sum;
+}
+
+i32 main()
+{
+  return listed<1, 2>() + inside<1, 2>() + plain<1, 2>() + named<1, 2>();
+}

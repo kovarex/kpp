@@ -1,0 +1,118 @@
+// spec: each element that a pack's expansion gives a brace list is narrowed for itself ([dcl.init.list] 7, [temp.variadic] 8): one 300 among the numbers of `u8 list[]{Ns...}` is an error, in an array, a static member, an aggregate's or a constructor's values, the lists that an expansion or a fold makes and those inside them, and so is an element that is no constant
+// factorio: none; until 2026-12-29 only `u8{Ns}...`, `{values...}` and a fold's `Box{Ns, 1}` were refused, in the others a 300 was cut to 44, silently
+// error: braces_cut_an_element_of_a_pack_is_error.kpp:46: error: a brace initialization narrows 300 (int32) to uint8, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in Ns = 300, 1)
+// error: braces_cut_an_element_of_a_pack_is_error.kpp:47: error: a brace initialization narrows 400 (int32) to uint8, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in Ns = 1, 200)
+// error: braces_cut_an_element_of_a_pack_is_error.kpp:64: error: a brace initialization narrows 300 (int32) to uint8, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in Ns = 300, 1)
+// error: braces_cut_an_element_of_a_pack_is_error.kpp:65: error: a brace initialization narrows 600 (int32) to uint8, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in Ns = 300, 1)
+// error: braces_cut_an_element_of_a_pack_is_error.kpp:66: error: a brace initialization narrows 300 (int32) to uint8, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in Ns = 300, 1)
+// error: braces_cut_an_element_of_a_pack_is_error.kpp:67: error: a brace initialization narrows 300 (int32) to uint8, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in Ns = 300, 1)
+// error: braces_cut_an_element_of_a_pack_is_error.kpp:68: error: a brace initialization narrows 300 (int32) to uint8, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in Ns = 300, 1)
+// error: braces_cut_an_element_of_a_pack_is_error.kpp:69: error: a brace initialization narrows 300 (int32) to uint8, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in Ns = 300, 1)
+// error: braces_cut_an_element_of_a_pack_is_error.kpp:70: error: a brace initialization narrows 300 (int32) to uint8, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in Ns = 300, 1)
+// error: braces_cut_an_element_of_a_pack_is_error.kpp:77: error: a brace initialization narrows 301 (int32) to uint8, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in Ns = 2, 301)
+// error: braces_cut_an_element_of_a_pack_is_error.kpp:83: error: a brace initialization narrows 400 (int32) to uint8, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in Ts = uint8, int32)
+// error: braces_cut_an_element_of_a_pack_is_error.kpp:84: error: a brace initialization narrows int32, which is no constant, to uint8 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in Ts = uint8, int32)
+// error: braces_cut_an_element_of_a_pack_is_error.kpp:91: error: a brace initialization narrows int32, which is no constant, to uint8 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in Ts = int32, int32)
+// error: braces_cut_an_element_of_a_pack_is_error.kpp:92: error: a brace initialization narrows int32, which is no constant, to uint8 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in Ts = int32, int32)
+// error: braces_cut_an_element_of_a_pack_is_error.kpp:99: error: a brace initialization narrows 256 (int32) to uint8, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in Ns = 254, 255)
+// error: braces_cut_an_element_of_a_pack_is_error.kpp:100: error: a brace initialization narrows int32, which is no constant, to uint8 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in Ns = 254, 255)
+// error: braces_cut_an_element_of_a_pack_is_error.kpp:109: error: a brace initialization narrows 256 (int32) to uint8, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in Ns = 1, 2, Ms = 255, 256)
+// error: braces_cut_an_element_of_a_pack_is_error.kpp:110: error: a brace initialization narrows 256 (int32) to uint8, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in Ns = 1, 2, Ms = 255, 256)
+extern "C" i32 printf(const char* format, ...);
+
+struct Box
+{
+  u8 held;
+  i32 other;
+};
+
+struct Two
+{
+  Box first;
+  Box second;
+};
+
+class Taker
+{
+public:
+  Taker(u8 a, i32 b) { this.sum = a + b; }
+
+  i32 sum;
+};
+
+template<i32... Ns>
+struct Listed
+{
+  static constexpr u8 list[]{Ns...};
+  static constexpr u8 twice[]{(Ns * 2)..., 5};
+};
+
+template<typename T>
+constexpr i32 amount = i32(sizeof(T)) * 100;
+
+template<typename T>
+const i32 atRun = printf("%d", i32(sizeof(T)));
+
+i32 seen(Box box)
+{
+  return box.held;
+}
+
+template<i32... Ns>
+i32 all()
+{
+  u8 list[]{Ns...};
+  u8 twice[]{(Ns * 2)..., 5};
+  Box box{Ns...};
+  Box boxes[]{{Ns, 1}...};
+  Two two{{Ns, 1}...};
+  const Taker taker{Ns...};
+  u8 made[]{u8{Ns}...};
+  return list[0] + twice[0] + box.held + boxes[0].held + two.first.held + taker.sum + made[0];
+}
+
+template<i32... Ns>
+i32 folded()
+{
+  return (seen(Box{Ns, 1}) + ...);
+}
+
+template<typename... Ts>
+i32 sizes()
+{
+  u8 list[]{amount<Ts>...};
+  u8 unknown[]{atRun<Ts>...};
+  return list[0] + unknown[0];
+}
+
+template<typename... Ts>
+i32 given(Ts... values)
+{
+  u8 list[]{values...};
+  Box boxes[]{{values, 1}...};
+  return list[0] + boxes[0].held;
+}
+
+template<i32... Ns>
+i32 nested(i32 number)
+{
+  Two list[]{{{Ns, 1}, {Ns + 1, 2}}...};
+  Box named[]{{number, Ns}...};
+  return list[0].first.held + named[0].held;
+}
+
+template<i32... Ns> struct Numbers {};
+
+template<i32... Ns, i32... Ms>
+i32 both(Numbers<Ns...>, Numbers<Ms...>)
+{
+  u8 inStep[][2]{{Ns, Ms}...};
+  u8 whole[][3]{{Ns, Ms...}...};
+  return inStep[0][1] + whole[0][1];
+}
+
+i32 main()
+{
+  const i32 more = nested<254, 255>(3) + both(Numbers<1, 2>{}, Numbers<255, 256>{});
+  return more + Listed<300, 1>::list[0] + Listed<1, 200>::twice[0] + all<300, 1>() + folded<2, 301>() + sizes<u8, i32>() + given(1, 2);
+}

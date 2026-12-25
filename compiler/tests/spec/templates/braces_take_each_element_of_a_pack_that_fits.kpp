@@ -1,0 +1,104 @@
+// spec: a pack's elements in a brace list are taken where each is a constant that its place holds ([dcl.init.list] 7, [temp.variadic] 8), whatever pattern makes it: a value of the pack, arithmetic, a variable template, braces of its own, a function's parameters of the element's type, lists inside the lists that an expansion makes, two packs in step
+// factorio: none
+extern "C" i32 printf(const char* format, ...);
+
+struct Box
+{
+  u8 held;
+  i32 other;
+};
+
+struct Two
+{
+  Box first;
+  Box second;
+};
+
+class Taker
+{
+public:
+  Taker(u8 a, i32 b) { this.sum = a + b; }
+
+  i32 sum;
+};
+
+template<i32... Ns>
+struct Listed
+{
+  static constexpr u8 list[]{Ns...};
+  static constexpr u8 half[]{(Ns / 2)..., 5};
+};
+
+template<typename T>
+constexpr i32 amount = i32(sizeof(T)) * 50;
+
+i32 seen(Box box)
+{
+  return box.held;
+}
+
+template<i32... Ns>
+void all()
+{
+  u8 list[]{Ns...};
+  u8 half[]{(Ns / 2)..., 5};
+  Box box{Ns...};
+  Box boxes[]{{Ns, 1000}...};
+  Two two{{Ns, 1000}...};
+  const Taker taker{Ns...};
+  u8 made[]{u8{Ns}...};
+  printf("%d %d | %d %d %d | %d %d | %d %d | %d %d %d | %d | %d %d\n", list[0], list[1], half[0], half[1], half[2], box.held, box.other, boxes[0].held,
+         boxes[1].held, two.first.held, two.second.held, two.second.other, taker.sum, made[0], made[1]);
+}
+
+template<i32... Ns>
+i32 folded()
+{
+  return (seen(Box{Ns, 1000}) + ...);
+}
+
+template<typename... Ts>
+void sizes()
+{
+  u8 list[]{amount<Ts>...};
+  printf("%d %d\n", list[0], list[1]);
+}
+
+template<typename... Ts>
+void given(Ts... values)
+{
+  u8 list[]{values...};
+  Box boxes[]{{values, 1000}...};
+  printf("%d %d %d %d\n", list[0], list[1], boxes[0].held, boxes[1].held);
+}
+
+template<i32 First, i32... Rest>
+void behind()
+{
+  u8 list[]{First, Rest..., 7, Rest...};
+  printf("%d %d %d %d\n", list[0], list[1], list[2], list[3]);
+}
+
+template<i32... Ns> struct Numbers {};
+
+template<i32... Ns, i32... Ms>
+void both(Numbers<Ns...>, Numbers<Ms...>)
+{
+  Two nested[]{{{Ns, Ms * 1000}, {Ns + 1, Ns * 1000}}...};
+  u8 inStep[][2]{{Ns, Ms}...};
+  u8 whole[][3]{{Ns, Ms...}...};
+  printf("%d %d %d %d | %d %d | %d %d %d\n", nested[1].first.held, nested[1].first.other, nested[1].second.held, nested[1].second.other, inStep[1][0],
+         inStep[1][1], whole[1][0], whole[1][1], whole[1][2]);
+}
+
+i32 main()
+{
+  printf("%d %d %d\n", Listed<255, 1>::list[0], Listed<255, 1>::list[1], Listed<255, 1>::half[0]);
+  all<200, 255>();
+  printf("%d\n", folded<200, 255>());
+  sizes<u8, i32>();
+  given(u8(4), u8(255));
+  behind<255, 254>();
+  both(Numbers<1, 254>{}, Numbers<255, 3>{});
+  return 0;
+}

@@ -9964,12 +9964,7 @@ auto GlobalScope::Impl::Walker::isEmptyExpansion(Expr* a) -> bool
 
 auto GlobalScope::Impl::Walker::packPattern(Expr* a) -> Expr*
 {
-  if (a->kind == NodeKind::UnaryExpr && !static_cast<UnaryExpr*>(a)->isKeyword && static_cast<UnaryExpr*>(a)->postfix &&
-      P(static_cast<UnaryExpr*>(a)->op) == P::Ellipsis && static_cast<UnaryExpr*>(a)->operand)
-    a = static_cast<UnaryExpr*>(a)->operand;
-  while (a->kind == NodeKind::ParenExpr && static_cast<ParenExpr*>(a)->inner)
-    a = static_cast<ParenExpr*>(a)->inner;
-  return a;
+  return unparenthesized(isExpansion(a) ? static_cast<UnaryExpr*>(a)->operand : a);
 }
 
 auto GlobalScope::Impl::Walker::argTypesOf(const Span<Expr*>& args, std::vector<Expr*>* from) -> std::vector<const Ty*>
@@ -10423,11 +10418,9 @@ struct GlobalScope::Impl::Walker::ListedElements
       parts.push_back({next++, part, ofArray, level > 0});
       return true;
     };
-    const Expr* e = values.from[next];
-    while (e && e->kind == NodeKind::ParenExpr && static_cast<const ParenExpr*>(e)->inner)
-      e = static_cast<const ParenExpr*>(e)->inner;
+    const Expr* e = values.from[next] ? w.packPattern(values.from[next]) : nullptr;
     if (e && e->kind == NodeKind::BraceInitExpr)
-      return whole();
+      return whole(); // (one that an expansion makes too, `{{Ns, 1}...}`: until 2026-12-29 none of the elements was checked)
     const Ty* g = values.types[next];
     const bool told = g && g->isKnown() && !w.types.isDependent(g) && !mentionsUnknown(g) && g->kind != TyKind::Pack;
     if ((!told && !namesAFunction(e)) || level > 16)
@@ -10517,7 +10510,7 @@ auto GlobalScope::Impl::Walker::listInitializationRefused(const Ty* t, Span<Expr
     ListedElements listed{*this, values};
     const bool told = listed.fill(k);
     for (const ListedPart& p : listed.parts)
-      if (elementRefused(values.from[p.element], values.types[p.element], p.part, depth))
+      if (elementRefused(values.at(p.element), p.part, depth))
         return true;
     return listed.unbound || (told && listed.next < n);
   };
@@ -10563,7 +10556,8 @@ auto GlobalScope::Impl::Walker::listInitializationRefused(const Ty* t, Span<Expr
         return true;
       if (listElement)
         for (size_t i = 0; i < n; ++i)
-          if (given[i]->isBraceList() ? elementRefused(from[i], given[i], listElement, depth) : from[i] && elementNarrows(from[i], given[i], listElement))
+          if (const ListedValue value = values.at(i);
+              given[i]->isBraceList() ? elementRefused(value, listElement, depth) : from[i] && elementNarrows(value, listElement))
             return true;
       return false;
     }
@@ -10580,7 +10574,8 @@ auto GlobalScope::Impl::Walker::listInitializationRefused(const Ty* t, Span<Expr
       if (Impl::memberwiseBesideConstructors(def))
       {
         const std::vector<ListedPart> parts = memberParts(def, k, values);
-        return parts.empty() || std::any_of(parts.begin(), parts.end(), [&](const ListedPart& p) { return elementRefused(from[p.element], given[p.element], p.part, depth); });
+        auto refused = [&](const ListedPart& p) { return elementRefused(values.at(p.element), p.part, depth); };
+        return parts.empty() || std::any_of(parts.begin(), parts.end(), refused);
       }
       // (overload resolution's ranking of the list too, which takes no constructor: a second opinion of the same rules)
       return list && impl.listInitRank(list, k, 0) >= NotViable;
@@ -10588,8 +10583,8 @@ auto GlobalScope::Impl::Walker::listInitializationRefused(const Ty* t, Span<Expr
     if ((chosen->flags & DF_Delete) || (depth > 0 && n == 1 && takesDirectlyAlone(chosen, inheritedFrom ? inheritedFrom : k)))
       return true;
     for (const ListedPart& p : constructorParts(chosen, inheritedFrom ? inheritedFrom : k, values))
-      if (given[p.element]->isBraceList() ? elementRefused(from[p.element], given[p.element], p.part, depth)
-                                          : elementNarrows(from[p.element], given[p.element], p.part))
+      if (const ListedValue value = values.at(p.element);
+          value.type->isBraceList() ? elementRefused(value, p.part, depth) : elementNarrows(value, p.part))
         return true;
     return false;
   }
@@ -10630,14 +10625,16 @@ auto GlobalScope::Impl::Walker::braceListRefused(const Ty* t, BraceInitExpr* lis
     if (!part || !part->isKnown() || types.isDependent(part) || Impl::mentionsUnknown(part) || given.size() != 1 || !given[0] || !given[0]->isKnown() ||
         types.isDependent(given[0]))
       return false;
-    if (elementRefused(e, given[0], part, depth))
+    if (elementRefused({e, given[0]}, part, depth))
       return true;
   }
   return false;
 }
 
-auto GlobalScope::Impl::Walker::elementRefused(Expr* e, const Ty* given, const Ty* part, int depth) -> bool
+auto GlobalScope::Impl::Walker::elementRefused(const ListedValue& value, const Ty* part, int depth) -> bool
 {
+  Expr* const e = value.from;
+  const Ty* const given = value.type;
   if (e && e->kind == NodeKind::BraceInitExpr)
   {
     auto* list = static_cast<BraceInitExpr*>(e);
@@ -10647,13 +10644,22 @@ auto GlobalScope::Impl::Walker::elementRefused(Expr* e, const Ty* given, const T
   const Ty* p = types.unqualified(types.stripRef(part));
   if (p->kind == TyKind::Array && !part->isReference())
     return false; // (a string literal: its length is not told here)
-  return impl.conversionRank(given, part, 0) >= NotViable || (p->isScalar() && elementNarrows(e, given, part)) || impl.initializationRefused(part, given);
+  return impl.conversionRank(given, part, 0) >= NotViable || (p->isScalar() && elementNarrows(value, part)) ||
+         impl.initializationRefused(part, given);
 }
 
-auto GlobalScope::Impl::Walker::elementNarrows(Expr* e, const Ty* given, const Ty* part) -> bool
+auto GlobalScope::Impl::Walker::elementNarrows(const ListedValue& value, const Ty* part) -> bool
 {
   std::string why;
-  return narrowsElement(e, given, part, why) || convertedNarrows(e, given, part, false, why);
+  return narrowsElement(value, part, why) || convertedNarrows(value.from, value.type, part, false, why);
+}
+
+auto GlobalScope::Impl::Walker::ListedValues::at(size_t i) const -> ListedValue
+{
+  size_t element = step;
+  if (isExpansion(from[i]))
+    element = i - size_t(std::find(from.begin(), from.end(), from[i]) - from.begin());
+  return {from[i], types[i], element, expanded};
 }
 
 auto GlobalScope::Impl::Walker::takesDirectlyAlone(FunctionDecl* constructor, const Ty* of) -> bool
@@ -10677,33 +10683,56 @@ auto GlobalScope::Impl::Walker::convertedNarrows(Expr* e, const Ty* given, const
   return function && !ambiguous && !(function->f->flags & DF_Constexpr) && narrows(e, function->result, part, why, true);
 }
 
-auto GlobalScope::Impl::Walker::listedValues(Span<Expr*> elements) -> std::vector<ListedValues>
+auto GlobalScope::Impl::Walker::listedValues(Span<Expr*> elements, size_t step) -> std::vector<ListedValues>
 {
   // (a pack named without its expansion: `(take(Box{args, 1}), ...)`)
-  auto inFold = [](const Expr* e)
-  {
-    return e && e->kind != NodeKind::BraceInitExpr && e->ty && e->ty->kind == TyKind::Pack &&
-           !(e->kind == NodeKind::UnaryExpr && static_cast<const UnaryExpr*>(e)->postfix && P(static_cast<const UnaryExpr*>(e)->op) == P::Ellipsis);
-  };
+  auto inFold = [](Expr* e)
+  { return e && e->kind != NodeKind::BraceInitExpr && e->ty && e->ty->kind == TyKind::Pack && !isExpansion(e); };
   Expr* const* pack = std::find_if(elements.begin(), elements.end(), inFold);
-  std::vector<ListedValues> lists(pack == elements.end() ? 1 : (*pack)->ty->args.size());
   if (pack == elements.end())
-    lists[0].types = argTypesOf(elements, &lists[0].from);
-  else
-    for (size_t i = 0; i < lists.size(); ++i)
-      for (Expr* e : elements)
+  {
+    ListedValues list;
+    list.types = argTypesOf(elements, &list.from);
+    list.step = step;
+    return {std::move(list)};
+  }
+  std::vector<ListedValues> lists;
+  const size_t count = (*pack)->ty->args.size();
+  for (size_t i = step == SIZE_MAX ? 0 : step; i < (step == SIZE_MAX ? count : std::min(count, step + 1)); ++i)
+  {
+    ListedValues& list = lists.emplace_back();
+    list.step = i;
+    for (Expr* e : elements)
+      if (inFold(e))
+      {
+        list.types.push_back(i < e->ty->args.size() ? argumentType(packPattern(e), e->ty->args[i], types) : nullptr);
+        list.from.push_back(e);
+      }
+      else
       {
         std::vector<Expr*> from;
         std::vector<const Ty*> given = argTypesOf(Span<Expr*>{&e, 1}, &from);
-        if (inFold(e))
-        {
-          given = {i < given.size() ? given[i] : nullptr};
-          from = {e};
-        }
-        lists[i].types.insert(lists[i].types.end(), given.begin(), given.end());
-        lists[i].from.insert(lists[i].from.end(), from.begin(), from.end());
+        list.types.insert(list.types.end(), given.begin(), given.end());
+        list.from.insert(list.from.end(), from.begin(), from.end());
       }
+  }
   return lists;
+}
+
+auto GlobalScope::Impl::Walker::expandedValues(Span<Expr*> elements, const Ty* list, size_t step) -> std::vector<ListedValues>
+{
+  if (!list || !list->isBraceList() || !list->inner)
+    return {};
+  const Span<const Ty*>& given = list->inner->args;
+  ListedValues values;
+  values.step = step;
+  values.expanded = true;
+  for (Expr* e : elements)
+    values.from.insert(values.from.end(), !isExpansion(e) ? 1 : e->ty && e->ty->kind == TyKind::Pack ? e->ty->args.size() : 0, e);
+  if (values.from.size() != given.size())
+    return {};
+  values.types.assign(given.begin(), given.end());
+  return {std::move(values)};
 }
 
 auto GlobalScope::Impl::Walker::listedParts(const Ty* t, Span<Expr*> elements, const ListedValues& values, bool braced, std::vector<ListedWhole>* made)
@@ -10802,13 +10831,16 @@ auto GlobalScope::Impl::Walker::memberParts(ClassDecl* def, const Ty* t, const L
   return parts;
 }
 
-auto GlobalScope::Impl::Walker::narrowsElement(Expr* e, const Ty* given, const Ty* part, std::string& why) -> bool
+auto GlobalScope::Impl::Walker::narrowsElement(const ListedValue& value, const Ty* part, std::string& why) -> bool
 {
-  if (!e || !e->ty || e->ty->kind != TyKind::Pack)
-    return narrows(e, given, part, why);
-  // (one of a pack's: what its pattern reads tells whether it may be a constant, not which one it is)
+  // (Until 2026-12-29 a pack's elements were asked only whether they could be constants: `u8 list[]{Ns...}` cut a 300 to 44,
+  // silently.)
+  Expr* e = value.from;
+  if (!e || !e->ty || (e->ty->kind != TyKind::Pack && !value.expanded))
+    return narrows(e, value.type, part, why);
   Expr* pattern = packPattern(e);
-  return pattern && surelyNotConstant(pattern) && narrows(pattern, given, part, why, true);
+  const bool told = value.element != SIZE_MAX;
+  return (told || surelyNotConstant(pattern)) && narrows(pattern, value.type, part, why, !told, value.element);
 }
 
 auto GlobalScope::Impl::Walker::reportHere(uint32_t token, const std::string& message) -> void
@@ -11703,7 +11735,7 @@ auto GlobalScope::Impl::Walker::checkParenthesizedArray(Span<Expr*> args, const 
     if (a->kind == NodeKind::BraceInitExpr)
     {
       checkExplicitListCopy(static_cast<BraceInitExpr*>(a), element, 1); // (an element's own braces, as in a list)
-      checkElementNarrowing(a, nullptr, element, 0);
+      checkElementNarrowing({a, nullptr}, element, 0);
       continue;
     }
     if (!a->ty || !a->ty->isKnown() || types.isDependent(a->ty) || Impl::mentionsUnknown(a->ty))
@@ -11863,7 +11895,7 @@ auto GlobalScope::Impl::Walker::checkConstruction(const Ty* t, Span<Expr*> args,
       checkListedParts(parts, values, 0);
       for (const ListedPart& p : parts)
         if (values.from[p.element] && values.from[p.element]->kind == NodeKind::BraceInitExpr)
-          checkElementNarrowing(values.from[p.element], nullptr, p.part, 0);
+          checkElementNarrowing({values.from[p.element], nullptr}, p.part, 0);
     }
     return;
   }
@@ -12159,11 +12191,13 @@ auto GlobalScope::Impl::Walker::checkListedParts(const std::vector<ListedPart>& 
     noteCharSignConversion(e, p.part);
     if (p.part->isReference() && checkReferenceBound(e->token, "the member", p.part, given, false))
       continue;
-    if (e->kind == NodeKind::BraceInitExpr)
+    if (Expr* pattern = packPattern(e); pattern->kind == NodeKind::BraceInitExpr)
     {
+      if (p.element + 1 < values.from.size() && values.from[p.element + 1] == e)
+        continue; // (`{{Ns, 1}...}`: its values have the types of the last element, the one walked last)
       Restore<bool> unsaid(zerosUnsaid);
       zerosUnsaid = zerosUnsaid || p.ofArray;
-      checkExplicitListCopy(static_cast<BraceInitExpr*>(e), p.part, depth + 1);
+      checkExplicitListCopy(static_cast<BraceInitExpr*>(pattern), p.part, depth + 1);
     }
     else if (given && given->isKnown() && !types.isDependent(given) && !Impl::mentionsUnknown(given))
     {
@@ -13034,51 +13068,152 @@ auto GlobalScope::Impl::Walker::checkExplicitListCopy(BraceInitExpr* b, const Ty
     reportExplicitError(b->token, "copy-list-initialising " + name + " by its explicit constructor, which only a direct-initialisation takes (" + name + "{...})");
 }
 
+auto GlobalScope::Impl::Walker::holdsNoConstant(VariableDecl* v, const QualifiedName& name, int depth) -> bool
+{
+  if (v->flags & (DF_Constexpr | DF_Typedef))
+    return false;
+  const bool member = v->parent && v->parent->kind == NodeKind::ClassDecl;
+  if (!v->structuredBindings.empty() || (member && !(v->flags & DF_Static)))
+    return true;
+  const Ty* t = hiddenObjectType(v, UINT32_MAX);
+  if (!t || types.isDependent(t))
+    return false;
+  if (Impl::isVolatileObject(t) || (!t->isReference() && !Impl::isConstObject(t)))
+    return true;
+  if (v->flags & DF_Extern)
+    return false;
+  // A const variable and a reference are what they were initialized with. This walk has read the initializer of one that a
+  // function declares, among whose names it stands; one without an initializer is an element that a range-for goes over.
+  if (Impl::declaredInFunction(v))
+    return std::any_of(locals.items.begin(), locals.items.end(), [&](const LocalStack::Item& item) { return item.decl == v; }) &&
+           (!v->init || surelyNotConstant(v->init, depth + 1));
+  // Another's names may be looked up at this moment, by another thread: read from the copy that constants are evaluated from.
+  if (name.empty() || name.last().hasTemplateArgs)
+    return false;
+  Subst ofClass;
+  const Span<Decl*> params = member ? Impl::effectiveParams(v->parent) : Span<Decl*>{};
+  if (!params.empty())
+  {
+    Subst around;
+    const bool qualified = name.parts.size() > 1 || name.typeQualifier;
+    if (qualified)
+      around = impl.qualifierSubst(name, ctx(), 0, v->parent->ownScope);
+    const Subst* arguments = qualified ? &around : Impl::substOf(v, ctx(), around);
+    for (Decl* p : params)
+    {
+      const Ty* a = arguments ? arguments->find(p) : nullptr;
+      if (!a)
+        return false;
+      ofClass.pairs.push_back({p, a});
+    }
+  }
+  VariableDecl* def = v->init ? v : impl.variableDefinitionFor(v, params.empty() ? nullptr : &ofClass);
+  if (!def->init)
+    return false;
+  if (def != v && !def->templateParams.empty())
+    impl.nameDefinitionParameters(def, params, ofClass);
+  Expr* init = impl.constInitializerOf(def, params.empty() ? nullptr : &ofClass);
+  return init != def->init && surelyNotConstant(init, depth + 1);
+}
+
 auto GlobalScope::Impl::Walker::surelyNotConstant(const Expr* e, int depth) -> bool
 {
   if (!e || depth > 16)
     return false;
+  auto scalar = [&](const Ty* t) { return t && t->isKnown() && types.unqualified(types.stripRef(t))->isScalar(); };
   switch (e->kind)
   {
     case NodeKind::NameExpr:
     {
-      Decl* d = static_cast<const NameExpr*>(e)->resolved;
-      if (!d)
-        return false;
-      if (d->kind == NodeKind::ParamDecl)
-        return true;
-      if (d->kind == NodeKind::VariableDecl && !(d->flags & (DF_Constexpr | DF_Typedef)))
-      {
-        const Ty* t = declaredHere(d);
-        return t && t->isKnown() && !t->isReference() && !Impl::isConstObject(t);
-      }
-      return false;
+      const auto* n = static_cast<const NameExpr*>(e);
+      Decl* d = n->resolved;
+      return d && (d->kind == NodeKind::ParamDecl ||
+                   (d->kind == NodeKind::VariableDecl && holdsNoConstant(static_cast<VariableDecl*>(d), n->name, depth)));
     }
     case NodeKind::MemberExpr:
     {
-      Decl* d = static_cast<const MemberExpr*>(e)->resolved;
-      return d && d->kind == NodeKind::VariableDecl && !(d->flags & (DF_Static | DF_Constexpr | DF_Typedef));
+      const auto* m = static_cast<const MemberExpr*>(e);
+      return m->resolved && m->resolved->kind == NodeKind::VariableDecl &&
+             holdsNoConstant(static_cast<VariableDecl*>(m->resolved), m->member, depth);
     }
     case NodeKind::CallExpr:
     {
-      const Expr* callee = static_cast<const CallExpr*>(e)->callee;
+      const auto* c = static_cast<const CallExpr*>(e);
+      if (namesType(c, c->ty)) // (`i32(number)`)
+        return c->args.size() == 1 && scalar(c->ty) && surelyNotConstant(c->args[0], depth + 1);
+      const Expr* callee = c->callee;
       Decl* d = callee && callee->kind == NodeKind::NameExpr ? static_cast<const NameExpr*>(callee)->resolved
                 : callee && callee->kind == NodeKind::MemberExpr ? static_cast<const MemberExpr*>(callee)->resolved
                 : nullptr;
-      return d && d->kind == NodeKind::FunctionDecl && !(d->flags & (DF_Constexpr | DF_Consteval));
+      if (!d || d->kind != NodeKind::FunctionDecl)
+        return false;
+      if (!(d->flags & (DF_Constexpr | DF_Consteval)))
+        return true;
+      // (a number given by value is read, whatever the function does with it)
+      const Span<Decl*> params = static_cast<FunctionDecl*>(d)->params;
+      for (size_t i = 0; i < c->args.size() && i < params.size() && !static_cast<ParamDecl*>(params[i])->isPack; ++i)
+        if (const Ty* p = declaredHere(params[i]); p && p->isKnown() && !p->isReference() && scalar(c->args[i]->ty))
+          if (surelyNotConstant(c->args[i], depth + 1))
+            return true;
+      return false;
     }
     case NodeKind::ParenExpr: return surelyNotConstant(static_cast<const ParenExpr*>(e)->inner, depth + 1);
     case NodeKind::UnaryExpr: return surelyNotConstant(static_cast<const UnaryExpr*>(e)->operand, depth + 1);
     case NodeKind::BinaryExpr:
-      return surelyNotConstant(static_cast<const BinaryExpr*>(e)->lhs, depth + 1) || surelyNotConstant(static_cast<const BinaryExpr*>(e)->rhs, depth + 1);
+    {
+      const auto* b = static_cast<const BinaryExpr*>(e);
+      const bool named = P(b->op) == P::Comma && unparenthesized(b->lhs)->kind == NodeKind::NameExpr; // (not read)
+      return (!named && surelyNotConstant(b->lhs, depth + 1)) || surelyNotConstant(b->rhs, depth + 1);
+    }
+    case NodeKind::ConditionalExpr:
+    {
+      const auto* c = static_cast<const ConditionalExpr*>(e);
+      if (surelyNotConstant(c->cond, depth + 1))
+        return true;
+      if (!c->then)
+        return false;
+      const bool then = surelyNotConstant(c->then, depth + 1), other = surelyNotConstant(c->else_, depth + 1);
+      if (then == other)
+        return then;
+      const std::string savedWhy = Impl::constWhy();
+      const std::optional<ConstValue> taken = probesSharedNodes() ? std::nullopt : impl.constValue(c->cond, ctx());
+      Impl::constWhy() = savedWhy;
+      return taken && taken->isScalar() && taken->truthKnown() && (taken->truthy() ? then : other);
+    }
     case NodeKind::CastExpr: return surelyNotConstant(static_cast<const CastExpr*>(e)->operand, depth + 1);
     case NodeKind::NamedCastExpr: return surelyNotConstant(static_cast<const NamedCastExpr*>(e)->operand, depth + 1);
-    case NodeKind::IndexExpr: return surelyNotConstant(static_cast<const IndexExpr*>(e)->base, depth + 1);
+    case NodeKind::FunctionalCastExpr:
+    {
+      const auto* c = static_cast<const FunctionalCastExpr*>(e);
+      return c->args.size() == 1 && scalar(c->ty) && surelyNotConstant(c->args[0], depth + 1);
+    }
+    case NodeKind::BraceInitExpr:
+    {
+      const auto* list = static_cast<const BraceInitExpr*>(e); // (`const i32 seen{number};`)
+      return list->args.size() == 1 && list->designators.empty() && surelyNotConstant(list->args[0], depth + 1);
+    }
+    case NodeKind::IndexExpr:
+    {
+      const auto* i = static_cast<const IndexExpr*>(e);
+      if (surelyNotConstant(i->base, depth + 1))
+        return true;
+      for (const Expr* a : i->args)
+        if (surelyNotConstant(a, depth + 1))
+          return true;
+      // (an element is a constant only of a constexpr array: [expr.const] 5.9)
+      const Expr* base = i->base;
+      while (base && base->kind == NodeKind::ParenExpr)
+        base = static_cast<const ParenExpr*>(base)->inner;
+      Decl* d = base && base->kind == NodeKind::NameExpr ? static_cast<const NameExpr*>(base)->resolved : nullptr;
+      const Ty* t = d && d->kind == NodeKind::VariableDecl && !(d->flags & DF_Constexpr) ? declaredHere(d) : nullptr;
+      return t && t->kind == TyKind::Array;
+    }
     default: return false;
   }
 }
 
-auto GlobalScope::Impl::Walker::narrows(Expr* e, const Ty* from, const Ty* to, std::string& why, bool notConstant) -> bool
+auto GlobalScope::Impl::Walker::narrows(Expr* e, const Ty* from, const Ty* to, std::string& why, bool notConstant,
+                                        size_t element) -> bool
 {
   const Ty* f = from ? types.unqualified(types.decay(from)) : nullptr; // (a function, an array and text convert as pointers: `bool b{twice}`)
   const Ty* t = to ? types.unqualified(types.stripRef(to)) : nullptr;
@@ -13125,7 +13260,8 @@ auto GlobalScope::Impl::Walker::narrows(Expr* e, const Ty* from, const Ty* to, s
   std::string source = types.toString(f, &impl.symbols);
   if (named)
     source = types.toString(named, &impl.symbols) + " (" + source + ")";
-  if ((f->kind == TyKind::Pointer || f->kind == TyKind::MemberPointer) && t->kind == TyKind::Bool)
+  if (t->kind == TyKind::Bool &&
+      (f->kind == TyKind::Pointer || f->kind == TyKind::MemberPointer || f->kind == TyKind::Function || f->kind == TyKind::Array))
   {
     why = source + " to bool";
     return true;
@@ -13162,16 +13298,26 @@ auto GlobalScope::Impl::Walker::narrows(Expr* e, const Ty* from, const Ty* to, s
     }
   // The exception: a constant the target holds. (A probe under arguments walks nodes other walks share, so it evaluates
   // nothing that may be kept on them, but a literal, read from its spelling: `T{300}` for a u8 member narrows there too.)
-  const Expr* bare = e;
-  while (bare && bare->kind == NodeKind::ParenExpr && static_cast<const ParenExpr*>(bare)->inner)
-    bare = static_cast<const ParenExpr*>(bare)->inner;
-  bool literal = bare && bare->kind == NodeKind::LiteralExpr;
+  Expr* bare = unparenthesized(e);
+  while (const auto* b = bare->kind == NodeKind::BinaryExpr ? static_cast<const BinaryExpr*>(bare) : nullptr)
+  {
+    // (a comma's value is its right operand's, and a variable that the left one names is not read)
+    const bool comma = !b->isKeyword && P(b->op) == P::Comma && b->call != OperatorCall::Function;
+    if (!comma || unparenthesized(b->lhs)->kind != NodeKind::NameExpr)
+      break;
+    bare = unparenthesized(b->rhs);
+  }
+  const bool literal = bare->kind == NodeKind::LiteralExpr;
   std::string savedWhy = Impl::constWhy();
-  std::optional<ConstValue> v = (probesSharedNodes() && !literal) || notConstant ? std::nullopt : impl.constValue(e, ctx());
+  std::optional<ConstValue> v = (probesSharedNodes() && !literal) || notConstant ? std::nullopt
+                                : element == SIZE_MAX                             ? impl.constValue(bare, ctx())
+                                                                                  : impl.constElement(bare, ctx(), element);
   Impl::constWhy() = savedWhy;
   if (!v || !v->isScalar())
   {
-    if (!notConstant && !surelyNotConstant(e))
+    // (Until 2026-12-29 only what surely is no constant: `u8{numbers[1]}` of a `const std::Vector<i32> numbers` was cut,
+    // silently.)
+    if (!notConstant && (probesSharedNodes() || inGenericTemplate()) && !surelyNotConstant(e))
       return false;
     why = source + ", which is no constant, to " + target;
     return true;
@@ -13300,12 +13446,23 @@ auto GlobalScope::Impl::Walker::checkEnumeratorFits(EnumDecl* e, EnumeratorDecl*
   ++count.before;
 }
 
+auto GlobalScope::Impl::Walker::asksNarrowing(const Ty* to, int depth) const -> bool
+{
+  if ((probing || !file) && !asksAccess)
+    return false;
+  return depth <= 8 && to && to->isKnown() && !types.isDependent(to) && !Impl::mentionsUnknown(to);
+}
+
 auto GlobalScope::Impl::Walker::checkListNarrowing(Span<Expr*> elements, const Ty* to, int depth, bool direct, bool named) -> void
 {
-  if (((probing || !file) && !asksAccess) || depth > 8 || !to || !to->isKnown() || types.isDependent(to) || Impl::mentionsUnknown(to))
-    return;
+  if (asksNarrowing(to, depth))
+    checkListNarrowing(elements, listedValues(elements), to, depth, direct, named);
+}
+
+auto GlobalScope::Impl::Walker::checkListNarrowing(Span<Expr*> elements, const std::vector<ListedValues>& lists, const Ty* to,
+                                                   int depth, bool direct, bool named) -> void
+{
   const Ty* t = types.unqualified(types.stripRef(to));
-  const std::vector<ListedValues> lists = listedValues(elements);
   if (t->kind == TyKind::Array && to->isReference() && lists.size() == 1 && lists[0].types.size() == 1 && lists[0].types[0] &&
       types.similar(types.stripRef(lists[0].types[0]), t))
     return; // (`{three}` for a `const i32 (&r)[3]` is that array, [dcl.init.list] 3.9)
@@ -13316,7 +13473,7 @@ auto GlobalScope::Impl::Walker::checkListNarrowing(Span<Expr*> elements, const T
       {
         if (depth == 0 && !named)
           noteZeroNull(values.from[0], t); // `static i32* p{0};`, `= {0}`
-        checkElementNarrowing(values.from[0], values.types[0], t, depth, direct, named);
+        checkElementNarrowing(values.at(0), t, depth, direct, named);
       }
     return;
   }
@@ -13338,23 +13495,35 @@ auto GlobalScope::Impl::Walker::checkListNarrowing(Span<Expr*> elements, const T
     }
     for (const ListedValues& values : lists)
       for (size_t i = 0; i < values.types.size() && i < values.from.size(); ++i)
-        checkElementNarrowing(values.from[i], values.types[i], t->inner, depth);
+        checkElementNarrowing(values.at(i), t->inner, depth);
     return;
   }
   for (const ListedValues& values : lists)
     for (const ListedPart& p : listedParts(t, elements, values))
-      checkElementNarrowing(values.from[p.element], values.types[p.element], p.part, depth);
+      checkElementNarrowing(values.at(p.element), p.part, depth);
 }
 
-auto GlobalScope::Impl::Walker::checkElementNarrowing(Expr* e, const Ty* type, const Ty* target, int depth, bool direct, bool named) -> void
+auto GlobalScope::Impl::Walker::checkElementNarrowing(const ListedValue& value, const Ty* target, int depth, bool direct,
+                                                      bool named) -> void
 {
+  Expr* const e = value.from;
+  const Ty* const type = value.type;
   if (!e || !target)
     return;
-  if (e->kind == NodeKind::BraceInitExpr)
+  if (Expr* pattern = packPattern(e); pattern->kind == NodeKind::BraceInitExpr)
   {
-    if (static_cast<BraceInitExpr*>(e)->designators.empty() && !static_cast<BraceInitExpr*>(e)->text)
-      checkListNarrowing(static_cast<BraceInitExpr*>(e)->args, target, depth + 1);
-    return;
+    auto* list = static_cast<BraceInitExpr*>(pattern);
+    if (!list->designators.empty() || list->text || !asksNarrowing(target, depth + 1))
+      return;
+    if (!value.expanded && !isExpansion(e))
+      return checkListNarrowing(list->args, listedValues(list->args, value.element), target, depth + 1, false, false);
+    const Ty* made = type; // (`Box boxes[]{{Ns, 1}...}`: the list that this element makes)
+    if (isExpansion(e))
+    {
+      const auto lists = std::find_if(expandedLists.rbegin(), expandedLists.rend(), [&](const auto& l) { return l.first == e; });
+      made = lists != expandedLists.rend() && value.element < lists->second.size() ? lists->second[value.element] : nullptr;
+    }
+    return checkListNarrowing(list->args, expandedValues(list->args, made, value.element), target, depth + 1, false, false);
   }
   if (!type || !type->isKnown() || type->kind == TyKind::Pack || types.isDependent(type) || Impl::mentionsUnknown(type) ||
       (target->isReference() && !types.isDependent(target) && !impl.bindsTemporary(target))) // (converts nothing: checkReferenceBound's error)
@@ -13375,7 +13544,7 @@ auto GlobalScope::Impl::Walker::checkElementNarrowing(Expr* e, const Ty* type, c
     reportCheck(e->token, "a brace initialization narrows " + why + " ([dcl.init.list] 7), after " +
                               types.toString(types.unqualified(types.stripRef(type)), &impl.symbols) +
                               "'s conversion function: C++ refuses it, a cast says it is meant");
-  else if (narrowsElement(e, type, target, why))
+  else if (narrowsElement(value, target, why))
     reportCheck(e->token, "a brace initialization narrows " + why + " ([dcl.init.list] 7): C++ refuses it, a cast says it is meant");
 }
 
@@ -19742,7 +19911,8 @@ auto GlobalScope::Impl::Walker::typeOfExpansion(UnaryExpr* u) -> const Ty*
   // (an init-capture's pack is bound by its local, typed as the element)
   std::vector<std::pair<Decl*, const Ty*>> captured = capturedPacksIn(u->operand);
   std::erase_if(captured, [&](const auto& pack) { return pack.second->args.size() != n; });
-  std::vector<const Ty*> elements;
+  std::vector<const Ty*> elements, lists;
+  const bool ofLists = packPattern(u)->kind == NodeKind::BraceInitExpr;
   forEachElement(expanded, n, caller, [&]
   {
     size_t mark = locals.mark();
@@ -19750,7 +19920,11 @@ auto GlobalScope::Impl::Walker::typeOfExpansion(UnaryExpr* u) -> const Ty*
     const Ty* e = walkExpr(u->operand);
     locals.pop(mark);
     elements.push_back(e ? e : types.unknown());
+    if (ofLists)
+      lists.push_back(braceListType(packPattern(u), impl.braceListDecl(), types));
   });
+  if (ofLists)
+    expandedLists.push_back({u, std::move(lists)});
   return types.pack(Span<const Ty*>{elements.data(), uint32_t(elements.size())});
 }
 
@@ -27382,7 +27556,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         std::string why;
         // (the one value that the cast to or from an explicit type takes, design.md 33: refused where it is narrowed alone)
         const bool casts = values.size() == 1 && values[0] && castsExplicitType(values[0]->ty, t) && (!list || list->designators.empty());
-        if (casts  ? narrowsElement(values[0], values[0]->ty, t, why)
+        if (casts  ? narrowsElement({values[0], values[0]->ty}, t, why)
             : list ? braceListRefused(t, list, 0, c)
                    : listInitializationRefused(t, elements, 0, c))
           return record(e, unknown(Why::Overload));

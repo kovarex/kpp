@@ -2718,7 +2718,8 @@ auto GlobalScope::Impl::constPacksIn(Expr* pattern, const TypeContext& ctx) -> s
 }
 
 auto GlobalScope::Impl::constExpand(Expr* pattern, const TypeContext& ctx, int depth, std::vector<std::optional<ConstPlace>>* places, std::vector<uint8_t>* categories, std::vector<const Ty*>* elementTypes, bool backwards, const std::function<bool(const ConstValue&)>* each,
-                                    const std::vector<const Ty*>* parameters, size_t firstParameter) -> std::optional<std::vector<ConstValue>>
+                                    const std::vector<const Ty*>* parameters, size_t firstParameter, size_t first)
+  -> std::optional<std::vector<ConstValue>>
 {
   if (!pattern || depth > 512)
     return std::nullopt;
@@ -2778,7 +2779,7 @@ auto GlobalScope::Impl::constExpand(Expr* pattern, const TypeContext& ctx, int d
   Expr* const written = pattern;
   std::vector<ConstValue> out;
   size_t placesFrom = places ? places->size() : 0, categoriesFrom = categories ? categories->size() : 0, typesFrom = elementTypes ? elementTypes->size() : 0;
-  for (size_t step = 0; step < count; ++step)
+  for (size_t step = first; step < count; ++step)
   {
     size_t k = backwards ? count - 1 - step : step;
     if (parameters && places && categories && !backwards && step > 0 && firstParameter + step - 1 < parameters->size() &&
@@ -2894,6 +2895,19 @@ auto GlobalScope::Impl::constExpand(Expr* pattern, const TypeContext& ctx, int d
       std::reverse(elementTypes->begin() + typesFrom, elementTypes->end());
   }
   return out;
+}
+
+auto GlobalScope::Impl::constElement(Expr* pattern, const TypeContext& ctx, size_t k) -> std::optional<ConstValue>
+{
+  auto element = [&]() -> std::optional<ConstValue>
+  {
+    if (!constPacksIn(pattern, ctx))
+      return constValue(pattern, ctx);
+    const std::function<bool(const ConstValue&)> alone = [](const ConstValue&) { return false; };
+    auto values = constExpand(pattern, ctx, 0, nullptr, nullptr, nullptr, false, &alone, nullptr, 0, k);
+    return values && !values->empty() ? std::optional<ConstValue>(std::move(values->front())) : std::nullopt;
+  };
+  return constOutermost(element, 0);
 }
 
 auto GlobalScope::Impl::constCallerArgumentStays(const Decl* param, const FunctionDecl* f) -> bool

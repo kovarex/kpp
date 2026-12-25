@@ -6517,6 +6517,20 @@ destroyed then. A constructor's member initializer that binds a reference member
 default member initializer, is an error: the temporary would end with the constructor ([class.base.init] 8). Constants
 follow the same rule.
 
+### What braces narrow
+
+Braces give no value to a type that may not hold it ([dcl.init.list] 7): no floating value to an integer, and no
+integer to a narrower one, to one of the other signedness that does not hold all its values, or to a floating type. A
+constant is given where the type holds its value: `u8{200}`, `f32{16}`. Constant is what the compiler evaluates, by
+whatever name: a const variable, a reference to one, a call, an element of a constexpr array. Any other value is an
+error: `const i32 count = given; u8{count}` is one for the parameter `given`; a cast, `u8(count)`, says that it is
+meant. Each element that a pack's expansion gives is judged for itself: `u8 list[]{Ns...}` takes 1 and 200 and refuses
+300, and so are the values of each list that one makes, `Box boxes[]{{Ns, 1}...}`. A template's own walk, which does
+not know its arguments, refuses only what has no constant value whatever they are (`Walker::surelyNotConstant`): what
+is written there reads a parameter, a variable that is not const, a const one or a reference that such a value
+initializes, a volatile object, an element of an array that is not constexpr, a structured binding, or calls a function
+that is not constexpr.
+
 ### The noexcept operator
 
 As in C++ ([except.spec] 6), it answers for any operand: what the operand names and what it calls without naming it

@@ -515,7 +515,7 @@ auto codegen::Emitter::convert(Value v, const Ty* to, Node* at, bool explicitCas
     append(fn, "  ", result(), " = icmp ne ", fromT, " ", v.text, ", 0\n");
     return {r, to};
   }
-  if ((fk == TyKind::Pointer || fk == TyKind::Nullptr) && tk == TyKind::Bool)
+  if ((fk == TyKind::Pointer || fk == TyKind::Nullptr || fk == TyKind::Function || fk == TyKind::Array) && tk == TyKind::Bool)
   {
     if (fk == TyKind::Nullptr && !explicitCast && context != ConversionContext::Direct) // ([conv.bool]: only `bool(nullptr)`, a direct initialisation)
       fail(at, "nullptr does not convert to bool without a cast");

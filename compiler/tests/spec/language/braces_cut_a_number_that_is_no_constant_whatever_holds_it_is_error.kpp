@@ -1,0 +1,103 @@
+// spec: a brace initialization narrows a number that is no constant whatever holds it ([dcl.init.list] 7, [expr.const] 5): a const variable that a parameter initialized, by itself, through another one, in parentheses, in braces, by a cast or `auto`; a reference to it; a static, a namespace's and a class's const that the program's start initializes; a conditional, a constexpr function's result and an element that such a number decides; an element of a const array, a structured binding, an element that a range-for goes over, a condition's variable, a capture, a volatile
+// factorio: none; until 2026-12-29 kpp built all but three, silently: `const i32 held = given; u8{held}` of 301 was 45
+// error: braces_cut_a_number_that_is_no_constant_whatever_holds_it_is_error.kpp:62: error: a brace initialization narrows int32, which is no constant, to uint8 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: braces_cut_a_number_that_is_no_constant_whatever_holds_it_is_error.kpp:63: error: a brace initialization narrows int32, which is no constant, to uint8 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: braces_cut_a_number_that_is_no_constant_whatever_holds_it_is_error.kpp:64: error: a brace initialization narrows int32, which is no constant, to uint8 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: braces_cut_a_number_that_is_no_constant_whatever_holds_it_is_error.kpp:65: error: a brace initialization narrows int32, which is no constant, to uint8 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: braces_cut_a_number_that_is_no_constant_whatever_holds_it_is_error.kpp:66: error: a brace initialization narrows int32, which is no constant, to uint8 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: braces_cut_a_number_that_is_no_constant_whatever_holds_it_is_error.kpp:67: error: a brace initialization narrows int32, which is no constant, to uint8 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: braces_cut_a_number_that_is_no_constant_whatever_holds_it_is_error.kpp:68: error: a brace initialization narrows int32, which is no constant, to uint8 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: braces_cut_a_number_that_is_no_constant_whatever_holds_it_is_error.kpp:69: error: a brace initialization narrows int32, which is no constant, to uint8 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: braces_cut_a_number_that_is_no_constant_whatever_holds_it_is_error.kpp:70: error: a brace initialization narrows int32, which is no constant, to uint8 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: braces_cut_a_number_that_is_no_constant_whatever_holds_it_is_error.kpp:71: error: a brace initialization narrows int32, which is no constant, to uint8 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: braces_cut_a_number_that_is_no_constant_whatever_holds_it_is_error.kpp:72: error: a brace initialization narrows int32, which is no constant, to uint8 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: braces_cut_a_number_that_is_no_constant_whatever_holds_it_is_error.kpp:73: error: a brace initialization narrows int32, which is no constant, to uint8 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: braces_cut_a_number_that_is_no_constant_whatever_holds_it_is_error.kpp:74: error: a brace initialization narrows int32, which is no constant, to uint8 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: braces_cut_a_number_that_is_no_constant_whatever_holds_it_is_error.kpp:75: error: a brace initialization narrows int32, which is no constant, to uint8 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: braces_cut_a_number_that_is_no_constant_whatever_holds_it_is_error.kpp:76: error: a brace initialization narrows int32, which is no constant, to uint8 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: braces_cut_a_number_that_is_no_constant_whatever_holds_it_is_error.kpp:77: error: a brace initialization narrows int32, which is no constant, to uint8 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: braces_cut_a_number_that_is_no_constant_whatever_holds_it_is_error.kpp:78: error: a brace initialization narrows int32, which is no constant, to uint8 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: braces_cut_a_number_that_is_no_constant_whatever_holds_it_is_error.kpp:79: error: a brace initialization narrows int32, which is no constant, to uint8 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: braces_cut_a_number_that_is_no_constant_whatever_holds_it_is_error.kpp:80: error: a brace initialization narrows int32, which is no constant, to uint8 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: braces_cut_a_number_that_is_no_constant_whatever_holds_it_is_error.kpp:81: error: a brace initialization narrows int32, which is no constant, to uint8 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: braces_cut_a_number_that_is_no_constant_whatever_holds_it_is_error.kpp:88: error: a brace initialization narrows int32, which is no constant, to uint8 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: braces_cut_a_number_that_is_no_constant_whatever_holds_it_is_error.kpp:89: error: a brace initialization narrows int32, which is no constant, to uint8 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: braces_cut_a_number_that_is_no_constant_whatever_holds_it_is_error.kpp:92: error: a brace initialization narrows int32, which is no constant, to uint8 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: braces_cut_a_number_that_is_no_constant_whatever_holds_it_is_error.kpp:94: error: a brace initialization narrows int32, which is no constant, to uint8 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: braces_cut_a_number_that_is_no_constant_whatever_holds_it_is_error.kpp:95: error: a brace initialization narrows int32, which is no constant, to uint8 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: braces_cut_a_number_that_is_no_constant_whatever_holds_it_is_error.kpp:96: error: a brace initialization narrows int32, which is no constant, to uint8 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: braces_cut_a_number_that_is_no_constant_whatever_holds_it_is_error.kpp:97: error: a brace initialization narrows int32, which is no constant, to uint8 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+struct Pair
+{
+  i32 first;
+  i32 second;
+};
+struct Limits
+{
+  static const i32 ofClass;
+};
+template<typename T> struct Table
+{
+  static const T first;
+};
+i32 number = 301;
+i32 read() { return number; }
+constexpr i32 same(i32 value) { return value; }
+const i32 ofNamespace = read();
+const i32& ofReference = number;
+const i32 Limits::ofClass = read();
+template<typename T> const T Table<T>::first = T(read());
+i32 cut(i32 given)
+{
+  const i32 held = given;
+  const i32 through = held;
+  const i32 braced{given};
+  const auto deduced = given;
+  const i32& reference = held;
+  const auto& whole = given;
+  static const i32 kept = given;
+  const volatile i32 changed = 5;
+  const i32 list[2] = {5, 6};
+  constexpr i32 fixed[2] = {5, 6};
+  i32 sum = u8{held};
+  sum += u8{through};
+  sum += u8{braced};
+  sum += u8{deduced};
+  sum += u8{reference};
+  sum += u8{whole};
+  sum += u8{kept};
+  sum += u8{changed};
+  sum += u8{(held)};
+  sum += u8{i32(held)};
+  sum += u8{static_cast<i32>(held)};
+  sum += u8{ofNamespace};
+  sum += u8{ofReference};
+  sum += u8{Limits::ofClass};
+  sum += u8{Table<i32>::first};
+  sum += u8{list[0]};
+  sum += u8{fixed[given & 1]};
+  sum += u8{same(given)};
+  sum += u8{given > 5 ? 5 : 6};
+  sum += u8{true ? held : 6};
+  return sum;
+}
+i32 cutInside(const Pair& pair)
+{
+  const Pair own = pair;
+  const auto [first, second] = own;
+  i32 sum = u8{first} + second;
+  sum += u8{own.first};
+  i32 list[2] = {first, second};
+  for (const i32& each : list)
+    sum += u8{each};
+  if (const i32 known = pair.second)
+    sum += u8{known};
+  auto copied = [first] { return u8{first}; };
+  auto referred = [&own] { return u8{own.second}; };
+  auto made = [value = pair.first] { return u8{value}; };
+  return sum + copied() + referred() + made();
+}
+i32 main()
+{
+  return cut(301) + cutInside(Pair{1, 2}) > 0 ? 0 : 1;
+}

@@ -369,6 +369,11 @@ inline const Expr* expansionPattern(const Expr* e)
   return e;
 }
 
+inline bool isExpansion(const Expr* e)
+{
+  return e && expansionPattern(e) != e;
+}
+
 // The type a brace list `{a, b, c}` presents to overload resolution: the brace list type
 // (TypeTable::braceList) of the first element's type, the first of a pack's for `{args...}` (null
 // when the elements are untyped or no class is given: the walk and the code generator give braceListDecl(), the

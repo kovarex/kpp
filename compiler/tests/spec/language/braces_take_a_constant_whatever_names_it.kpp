@@ -1,0 +1,23 @@
+// spec: a brace initialization takes a constant that its type holds, whatever names it ([dcl.init.list] 7): a const variable, one made of another, by `auto`, a cast or braces, a reference to a constant, a constexpr function's result, an element of a constexpr array, the branch that a constant condition takes, what a comma's right operand gives
+// factorio: none; until 2026-12-29 `u8{(count, 5)}` was an error and a value that a reference names was taken unread, `u8{reference}` of a constant 300 was 44
+extern "C" i32 printf(const char* format, ...);
+constexpr i32 same(i32 value) { return value; }
+const i32 ofNamespace = 200;
+const i32& ofReference = ofNamespace;
+i32 count = 7;
+i32 main()
+{
+  const i32 held = 5;
+  const i32 through = held + 1;
+  const i32 braced{7};
+  const auto deduced = 8;
+  const i32& reference = ofNamespace;
+  constexpr i32 fixed[2] = {9, 10};
+  printf("%d %d %d %d\n", u8{held}, u8{through}, u8{braced}, u8{deduced});
+  printf("%d %d %d\n", u8{ofNamespace}, u8{ofReference}, u8{reference});
+  printf("%d %d %d\n", u8{same(11)}, u8{fixed[1]}, u8{i32(held)});
+  printf("%d %d\n", u8{true ? held : count}, u8{(count, 5)});
+  auto inside = [&] { return u8{held}; };
+  printf("%d\n", inside());
+  return 0;
+}

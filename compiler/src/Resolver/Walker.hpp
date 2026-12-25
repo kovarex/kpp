@@ -1537,8 +1537,17 @@
     // rules are not told here (an element of unknown type, a class with an unknown member, an element its class's
     // conversion function makes). at: the expression that makes the object (constructionRefused).
     bool listInitializationRefused(const Ty* t, Span<Expr*> elements, int depth = 0, const Node* at = nullptr);
-    // The same of one element of a list, of type given, for the part that it initializes.
-    bool elementRefused(Expr* e, const Ty* given, const Ty* part, int depth);
+    // An element of a list as a value: its type, the expression that it comes from (argTypesOf's), and which element of a pack
+    // it is made of: its place in an expansion, or the step of a fold or an expansion whose pattern holds the list.
+    struct ListedValue
+    {
+      Expr* from;
+      const Ty* type;
+      size_t element = SIZE_MAX;
+      bool expanded = false; // in a list that an expansion makes: from's own type is that of the element walked last
+    };
+    // The same of one element of a list, for the part that it initializes.
+    bool elementRefused(const ListedValue& value, const Ty* part, int depth);
     // The same of a list as it is written, one that names members too (`{.x = 1}`: a name of no member, a member or two of one
     // union named twice, a value that its member does not take).
     bool braceListRefused(const Ty* t, BraceInitExpr* list, int depth = 0, const Node* at = nullptr);
@@ -1547,15 +1556,21 @@
     // Whether an object, of type given, narrows to the number part after the conversion function that converts it, one that is
     // not constexpr giving no constant; direct: a direct initialization, which takes an explicit one too.
     bool convertedNarrows(Expr* e, const Ty* given, const Ty* part, bool direct, std::string& why);
-    // Whether the element e of a list, of type given, narrows to part, itself or what converts it.
-    bool elementNarrows(Expr* e, const Ty* given, const Ty* part);
+    // Whether an element of a list narrows to part, itself or what converts it.
+    bool elementNarrows(const ListedValue& value, const Ty* part);
 
-    // The elements of a list as values: their types, and the expressions that they come from (argTypesOf's).
+    // The elements of a list as values.
     struct ListedValues
     {
       std::vector<const Ty*> types;
       std::vector<Expr*> from;
+      size_t step = SIZE_MAX; // the element of the packs that they name without an expansion
+      bool expanded = false;
+
+      ListedValue at(size_t i) const;
     };
+    // For each expansion of a list walked, `{{Ns, 1}...}`, the type of the list that each element makes (braceListType's).
+    std::vector<std::pair<const Expr*, std::vector<const Ty*>>> expandedLists;
     // An element (its index) and the part of an object that it initializes: an element of an array or of an InitializerList
     // (ofArray), a base, a member or a constructor's parameter; elided: a part of one of the list's own parts, whose braces are
     // left out.
@@ -1578,7 +1593,10 @@
     struct ListedElements;
     // The values of the elements, a pack's expansion by each of its own. With a pack named without its expansion among them, as in
     // `(take(Box{args, 1}), ...)`, the list has other values in every step of the fold: one entry for each.
-    std::vector<ListedValues> listedValues(Span<Expr*> elements);
+    // step: that element alone of the packs that a fold's pattern names, else each.
+    std::vector<ListedValues> listedValues(Span<Expr*> elements, size_t step = SIZE_MAX);
+    // The same of the list, of type list, that element step of an expansion makes; none where its elements' types are not known.
+    static std::vector<ListedValues> expandedValues(Span<Expr*> elements, const Ty* list, size_t step);
     // What each of the elements initializes, where `{elements}` makes a t: a part of an array or an aggregate (ListedElements), an
     // element of the InitializerList that a constructor of t takes, a parameter of the constructor that they choose, or, where
     // none takes them, a base or member of a struct beside its constructors (design.md 30). The elements whose part is not known
@@ -1929,13 +1947,13 @@
     // fewer bits, or an integer to a floating type, unless e is a constant the target holds (and,
     // for an integer, gives back); an integer to an integer type that cannot hold all its type's
     // values (a bit-field's: those of its width) unless e is a constant that fits; a pointer to
-    // bool. why: what the message says. A value the evaluator cannot tell is taken to fit unless e
-    // is surely no constant.
+    // bool. why: what the message says. A value that the evaluator cannot tell is no constant; where the
+    // walk may not ask for it, or a template's own parameters may decide it, one that surely is none.
     // notConstant: e's value is surely none (a conversion function's result that is not constexpr).
-    bool narrows(Expr* e, const Ty* from, const Ty* to, std::string& why, bool notConstant = false);
-    // The same of an element of a list, given its type: one of a pack's expansion, whose value is not told here, narrows where
-    // its pattern is surely no constant.
-    bool narrowsElement(Expr* e, const Ty* given, const Ty* part, std::string& why);
+    // element: e is a pack's pattern, and its value for that element meant.
+    bool narrows(Expr* e, const Ty* from, const Ty* to, std::string& why, bool notConstant = false, size_t element = SIZE_MAX);
+    // The same of an element of a list.
+    bool narrowsElement(const ListedValue& value, const Ty* part, std::string& why);
     // An enumerator of an enumeration with a fixed underlying type (written, or an enum class's int), its value just
     // walked: its value must be one of that type ([dcl.enum] 5, as clang has it). A written value is a converted
     // constant expression of the type, so one that narrows to it is an error; one with no value written is the one
@@ -1947,8 +1965,12 @@
       int64_t before = 0; // that value as the type holds it (an unsigned 64-bit one's bits)
     };
     void checkEnumeratorFits(EnumDecl* e, EnumeratorDecl* en, EnumCount& count);
-    // Whether e's value is surely no constant: it reads a parameter, a variable that is neither
-    // const nor constexpr, a data member, or calls a function that is not constexpr.
+    // Whether v, a variable that code names by name, surely holds no constant: a data member, one neither const nor constexpr or
+    // volatile, structured bindings, an element that a range-for goes over, a const one or a reference initialized with a value
+    // that is surely none.
+    bool holdsNoConstant(VariableDecl* v, const QualifiedName& name, int depth);
+    // Whether e's value, which the evaluator does not know, is surely no constant: it reads a parameter, such a variable or an
+    // element of an array that is not constexpr, or calls a function that is not constexpr or gives one such a value.
     bool surelyNotConstant(const Expr* e, int depth = 0);
     // The elements of a brace list initializing an object of type to, each checked for narrowing
     // against what it initializes: a scalar's one element, an array's or an aggregate's elements in
@@ -1958,8 +1980,12 @@
     // converted by an explicit conversion function, which a list's own elements, copies, may not.
     // named: `T{v}`, a cast by the type's name, which makes an explicit type of a number, and a number of it (design.md 33).
     void checkListNarrowing(Span<Expr*> elements, const Ty* to, int depth = 0, bool direct = false, bool named = false);
-    // One element, of type given, for the part target that it initializes.
-    void checkElementNarrowing(Expr* e, const Ty* given, const Ty* target, int depth, bool direct = false, bool named = false);
+    void checkListNarrowing(Span<Expr*> elements, const std::vector<ListedValues>& lists, const Ty* to, int depth, bool direct,
+                            bool named);
+    // Whether a list for an object of type to is checked here: the type is known, and errors are told or counted.
+    bool asksNarrowing(const Ty* to, int depth) const;
+    // One element for the part target that it initializes.
+    void checkElementNarrowing(const ListedValue& value, const Ty* target, int depth, bool direct = false, bool named = false);
     // Each argument of a call of to for its parameter, checked as the copy-initialization that it is (checkExplicitCopy).
     void checkExplicitArguments(const Called& to, const Span<Expr*>& args);
     void checkExplicitArguments(FunctionDecl* f, const Ty* fnTy, const Span<Expr*>& args) { checkExplicitArguments(called(f, fnTy), args); }
