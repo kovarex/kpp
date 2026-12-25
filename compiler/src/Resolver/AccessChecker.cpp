@@ -2147,6 +2147,8 @@ auto GlobalScope::Impl::checkConstexprVariable(VariableDecl* v, const Ty* t, con
           return ConstValue::address(types.pointer(a->type), a->target);
         },
         0);
+  if (!t->isReference())
+    value = withoutChangeable(std::move(value));
   std::string why = value ? std::string() : constWhy();
   ConstWhere at = constUnevaluated();
   bool needed = layoutNeeded;
@@ -2311,8 +2313,14 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
       return std::nullopt;
     LocalStack ofDeclaration(v);
     const Ty* t = convertType(v->type, contextOf(v, ofDeclaration, nullptr), depth + 1);
-    if (!(v->flags & DF_Constexpr) && !(t && t->isConst))
+    // A const object's value, and what a reference to const refers to ([expr.const] 5.9, 5.13); a volatile object's is read
+    // where the program runs alone. (Until 2026-12-29 `const volatile i32 port = 5;` was 5 wherever it was read, no load of it,
+    // silently, and `u8{limit}` of a `const i32& limit = LIMIT;` was cut: the reference had no value to look at.)
+    const Ty* object = t && t->isReference() ? t->inner : t;
+    if (!(v->flags & DF_Constexpr) && !(object && object->isConst))
       return std::nullopt;
+    if (object && isVolatileObject(object))
+      return refuseChangeable("read", object), std::nullopt;
     if (!def->init)
     {
       // `const InPlaceSecond inPlaceSecond;` (the library's tag, which Map's and HashMap's operator[] pass): a const
@@ -2332,8 +2340,9 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
       if (!u || u->kind != TyKind::Class || types.isDependent(u) || member || (v->flags & (DF_Extern | DF_ExternC)) ||
           (v->file && v->file->isImported))
         return std::nullopt;
-      return constEmpty(u, true, depth + 1);
+      return asRead(constEmpty(u, true, depth + 1), false, depth);
     }
+    const bool reference = t && t->isReference();
     // The definition's initializer, read from its file, evaluated where the declaration is (the class).
     // A constant local to a function body (`constexpr bool sign = isSigned<T>;`): its initializer
     // under the context it is used in, which has the instantiation's arguments (a lambda's in an expansion's pattern its
@@ -2344,7 +2353,8 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
       const TypeContext own = contextOfLocal(v, ctx, room);
       Restore requiredRestore(constRequired);
       constRequired = constRequired || (v->flags & DF_Constexpr) != 0;
-      return constInitialize(constDeducedType(v, convertType(v->type, own, depth + 1)), def->init, own, depth + 1);
+      const Ty* declared = constDeducedType(v, convertType(v->type, own, depth + 1));
+      return asRead(constInitialize(declared, def->init, own, depth + 1), reference, depth);
     }
     // A namespace's or a class's constant: what is computed of it depends on its initializer, as on a body run (a compile
     // server's edit of the initializer finds who read it).
@@ -2405,6 +2415,7 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
       if (!constEndTemps(temps, depth, value.has_value()))
         value.reset();
     }
+    value = asRead(std::move(value), reference, depth);
     if (evaluating && value)
       constGlobalValues().emplace(std::move(key), *value);
     return value;

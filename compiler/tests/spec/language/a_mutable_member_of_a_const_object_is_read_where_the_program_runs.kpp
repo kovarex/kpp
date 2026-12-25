@@ -1,0 +1,93 @@
+// spec: what a mutable member of a const object was made with is no constant, as in C++ ([expr.const] 5.9): a function's static local, a copy of the object and a reference to the member see what the program has written by then, of a const and of a constexpr object, of its base, its member and its element, of a variable template's object and through a function or a pointer; its other members are constants, and in an object that the evaluation itself makes a mutable member is one too
+// factorio: none; until 2026-12-29 the static locals here were made of what the objects had started with, silently
+extern "C" i32 printf(const char* format, ...);
+
+struct Counted
+{
+  mutable i32 count = 5;
+  i32 fixed = 6;
+
+  constexpr i32 next() const
+  {
+    this.count = this.count + 1;
+    return this.count;
+  }
+};
+
+struct Base
+{
+  mutable i32 held = 1;
+};
+
+struct Outer : Base
+{
+  Counted inner;
+  mutable Counted loose;
+  Counted list[2];
+};
+
+class Reader
+{
+public:
+  Reader(const Counted& from) { this.seen = from.count; }
+
+  i32 seen;
+};
+
+const Counted shared;
+constexpr Counted made;
+const Outer outer;
+template<typename T>
+const Counted instance;
+
+const i32& named = shared.count;
+const i32* const place = &shared.count;
+const Counted early = shared;
+
+i32 countOf(const Counted& object)
+{
+  return object.count;
+}
+
+constexpr i32 ofItsOwn()
+{
+  const Counted object;
+  object.count = 8;
+  Counted copy = object;
+  copy.count = copy.count + 1;
+  return object.next() + copy.count;
+}
+static_assert(ofItsOwn() == 18);
+static_assert(shared.fixed == 6 && outer.list[1].fixed == 6 && instance<i32>.fixed == 6);
+
+i32 main()
+{
+  shared.count = 15;
+  made.count = 16;
+  outer.held = 17;
+  outer.inner.count = 18;
+  outer.loose.fixed = 19;
+  outer.list[1].count = 20;
+  instance<i32>.count = 21;
+
+  static const i32 direct = shared.count;
+  static const i32 ofConstexpr = made.count;
+  static const i32 ofBase = outer.held;
+  static const i32 ofMember = outer.inner.count;
+  static const i32 ofMutable = outer.loose.fixed;
+  static const i32 ofElement = outer.list[1].count;
+  static const i32 ofInstance = instance<i32>.count;
+  printf("%d %d %d %d %d %d %d\n", direct, ofConstexpr, ofBase, ofMember, ofMutable, ofElement, ofInstance);
+
+  static const i32 called = countOf(shared);
+  static const i32 through = *place;
+  static const i32 byName = named;
+  static const Counted copy = shared;
+  static const Counted copyOfConstexpr = made;
+  static const Reader reader(shared);
+  static const i32 written = made.next();
+  printf("%d %d %d %d %d %d %d\n", called, through, byName, copy.count, copyOfConstexpr.count, reader.seen, written);
+
+  printf("%d %d %d %d\n", early.count, outer.list[0].count, made.count, ofItsOwn());
+  return 0;
+}

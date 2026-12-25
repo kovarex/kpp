@@ -1887,15 +1887,18 @@ allocation functions of its own too. The library's containers allocate with mall
 (docs/stdlib-conformance.md). Not built yet, and an error: an operator new that is a template.
 
 **Const and volatile.** A const object is never modified: a built-in assignment, compound assignment, increment or
-decrement of a const value, and the implicit copy or move assignment of a const class object, are errors ([expr.ass]
-1, [expr.pre.incr]), in a template's instance only when its function is emitted. `volatile T` alone is volatile, not
+decrement of a const value, and the implicit copy or move assignment of a const class object, are errors ([expr.ass] 1,
+[expr.pre.incr]), in a template's instance only when its function is emitted. `volatile T` alone is volatile, not
 const. A non-const member function is no candidate for a const object ([over.match.funcs] 4-5): calling one, or the
 class's own operator, on a const object is an error. A read or a write of a volatile scalar is `load volatile` or
 `store volatile`: through its name, a pointer, a reference, an element, a member of a volatile object, whose members
-are volatile as a const object's are const. In a volatile member function `this` is a volatile object, so its
-members are volatile, a mutable one too. Volatile overloads as const does: it is part of a member function's
-identity, its name in the IR and its out-of-line match, a `volatile` object takes volatile members only, and a
-qualification more is the worse conversion. Not built yet: a volatile class copied whole, and a volatile bit field,
+are volatile as a const object's are const. Its value is no constant, a const one's neither, nor is that of a `mutable`
+or volatile member of a const object, which the program may have written since the object was made ([expr.const] 5.9):
+no array bound, template argument or static assertion takes it, and a variable whose initializer reads or copies it is
+initialized where the program runs (`GlobalScope::Impl::asRead`). In a volatile member function `this` is a volatile
+object, so its members are volatile, a mutable one too. Volatile overloads as const does: it is part of a member
+function's identity, its name in the IR and its out-of-line match, a `volatile` object takes volatile members only, and
+a qualification more is the worse conversion. Not built yet: a volatile class copied whole, and a volatile bit field,
 are plain accesses.
 
 **Copies and moves.** What makes an object from another one of its class, or a closure from a closure, is one

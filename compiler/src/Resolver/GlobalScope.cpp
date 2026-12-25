@@ -3480,8 +3480,8 @@ std::optional<ConstValue> GlobalScope::evaluateInitializer(const Ty* t, Expr* e,
     Lent lent(hooks);
     return impl->constEmpty(t, false, 0);
   }
-  return inExpressionContext(impl, e, file, context, args, hooks,
-                             [&](const auto& ctx) { return t ? impl->constInitialize(t, e, ctx, 0) : impl->constValue(e, ctx, 0); });
+  return impl->withoutChangeable(inExpressionContext(impl, e, file, context, args, hooks, [&](const auto& ctx)
+  { return t ? impl->constInitialize(t, e, ctx, 0) : impl->constValue(e, ctx, 0); }));
 }
 
 bool GlobalScope::variableTemplateArgs(NameExpr* n, VariableDecl* v, const Ty* owner, ParsedFile* file, Decl* context, const TemplateArgs& args,
@@ -3512,7 +3512,7 @@ std::optional<ConstValue> GlobalScope::variableTemplateValueFor(VariableDecl* so
   ParsedFile* file = source->file;
   Impl::TokenScope tokenScope(file ? file->tokens : nullptr, file ? file->text : std::string_view());
   Lent lent(hooks);
-  return impl->variableInstanceValue(source, std::move(s), true);
+  return impl->withoutChangeable(impl->variableInstanceValue(source, std::move(s), true));
 }
 
 void GlobalScope::forgetMeasuredAnswers()

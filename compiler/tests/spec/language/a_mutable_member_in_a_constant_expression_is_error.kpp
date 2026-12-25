@@ -1,0 +1,74 @@
+// spec: no constant expression reads or copies a mutable member of an object that it did not make, a constexpr one's neither ([expr.const] 5.9): the program may have written it since; nor a member of an object that is one, nor a volatile member
+// factorio: none; until 2026-12-29 kpp took what the member had been made with for its value, silently: a static assertion held and a template chose by it, whatever the program had written there
+// error: a_mutable_member_in_a_constant_expression_is_error.kpp:46: error: static assertion whose condition is no constant: a read of a mutable member, which the program may have written since its object was made ([expr.const] 5.9)
+// error: a_mutable_member_in_a_constant_expression_is_error.kpp:47: error: static assertion whose condition is no constant: a read of a mutable member, which the program may have written since its object was made ([expr.const] 5.9)
+// error: a_mutable_member_in_a_constant_expression_is_error.kpp:48: error: static assertion whose condition is no constant: a read of a mutable member, which the program may have written since its object was made ([expr.const] 5.9)
+// error: a_mutable_member_in_a_constant_expression_is_error.kpp:49: error: static assertion whose condition is no constant: a read of a mutable member, which the program may have written since its object was made ([expr.const] 5.9)
+// error: a_mutable_member_in_a_constant_expression_is_error.kpp:50: error: static assertion whose condition is no constant: a read of a mutable member, which the program may have written since its object was made ([expr.const] 5.9)
+// error: a_mutable_member_in_a_constant_expression_is_error.kpp:51: error: static assertion whose condition is no constant: a read of a volatile object, which is made where the program runs ([expr.const] 5.9)
+// error: a_mutable_member_in_a_constant_expression_is_error.kpp:54: error: the constexpr variable number is no constant: a read of a mutable member, which the program may have written since its object was made ([expr.const] 5.9)
+// error: a_mutable_member_in_a_constant_expression_is_error.kpp:55: error: the constexpr variable copy is no constant: a copy of a mutable member, which the program may have written since its object was made ([expr.const] 5.9)
+// error: a_mutable_member_in_a_constant_expression_is_error.kpp:62: error: static assertion whose condition is no constant: a read of a mutable member, which the program may have written since its object was made ([expr.const] 5.9)
+// error: a_mutable_member_in_a_constant_expression_is_error.kpp:64: error: the argument for N of Number is a constant the compiler could not evaluate (a read of a mutable member, which the program may have written since its object was made ([expr.const] 5.9))
+// error: a_mutable_member_in_a_constant_expression_is_error.kpp:71: error: the bound of the array list is no constant: a read of a mutable member, which the program may have written since its object was made ([expr.const] 5.9)
+// error: a_mutable_member_in_a_constant_expression_is_error.kpp:72: error: the constexpr variable local is no constant: a read of a mutable member, which the program may have written since its object was made ([expr.const] 5.9)
+// error: a_mutable_member_in_a_constant_expression_is_error.kpp:73: error: a brace initialization narrows int32, which is no constant, to uint8 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+struct Counted
+{
+  mutable i32 count = 5;
+  i32 fixed = 6;
+};
+
+struct Outer
+{
+  Counted inner;
+  mutable Counted loose;
+};
+
+struct Device
+{
+  volatile i32 status = 7;
+  i32 port = 8;
+};
+
+template<i32 N>
+struct Number
+{
+  i32 held[N];
+};
+
+const Counted shared;
+constexpr Counted made;
+constexpr Outer outer;
+const Device device;
+constexpr const i32& named = made.count;
+
+static_assert(shared.count == 5);
+static_assert(made.count == 5);
+static_assert(outer.inner.count == 5);
+static_assert(outer.loose.fixed == 6);
+static_assert(named == 5);
+static_assert(device.status == 7);
+static_assert(shared.fixed == 6 && outer.inner.fixed == 6 && device.port == 8);
+
+constexpr i32 number = made.count;
+constexpr Counted copy = made;
+
+constexpr i32 ofCopy()
+{
+  const Counted own = made;
+  return own.count;
+}
+static_assert(ofCopy() == 5);
+
+i32 take(Number<made.count>* list)
+{
+  return list->held[0];
+}
+
+i32 main()
+{
+  i32 list[made.count]{};
+  constexpr i32 local = shared.count;
+  return list[0] + u8{shared.count} + local + take(nullptr);
+}

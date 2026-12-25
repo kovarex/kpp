@@ -1,0 +1,27 @@
+// spec: a volatile object's value is no constant, whatever it is initialized with, a const one's neither ([expr.const] 5.9): each read of it is a load, and no template argument, array bound, static assertion or constexpr variable takes it
+// factorio: none; until 2026-12-29 a const one was its initializer's value wherever its name was read, with no load, silently: what another program, the linker or a device wrote there was not seen
+// error: volatile_object_in_a_constant_expression_is_error.kpp:18: error: the bound of the array list is no constant: a read of a volatile object, which is made where the program runs ([expr.const] 5.9)
+// error: volatile_object_in_a_constant_expression_is_error.kpp:19: error: static assertion whose condition is no constant: a read of a volatile object, which is made where the program runs ([expr.const] 5.9)
+// error: volatile_object_in_a_constant_expression_is_error.kpp:20: error: static assertion whose condition is no constant: a read of a volatile object, which is made where the program runs ([expr.const] 5.9)
+// error: volatile_object_in_a_constant_expression_is_error.kpp:24: error: the argument for N of Number is a constant the compiler could not evaluate (a read of a volatile object, which is made where the program runs ([expr.const] 5.9))
+// error: volatile_object_in_a_constant_expression_is_error.kpp:25: error: the constexpr variable seen is no constant: a read of a volatile object, which is made where the program runs ([expr.const] 5.9)
+const volatile i32 port = 5;
+struct Device
+{
+  static const volatile i32 status;
+};
+const volatile i32 Device::status = 6;
+template<i32 N> struct Number
+{
+  static constexpr i32 value = N;
+};
+i32 list[port];
+static_assert(port == 5);
+static_assert(Device::status == 6);
+i32 main()
+{
+  const volatile i32 local = 7;
+  i32 all = Number<port>::value;
+  constexpr i32 seen = local;
+  return all + seen + list[0] + port + Device::status;
+}

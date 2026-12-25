@@ -19,7 +19,8 @@
 //   Pointers that share parts point into the same array, which is emitted once.
 // - Address: of a declaration, or of a part of a variable's value, or a lambda's function (ConstTarget).
 // - MemberPointer: of a data member (lowered to its offset) or a member function (ConstTarget).
-// - Unset: no initializer gave a value; for static storage that is zero.
+// - Unset: no initializer gave a value; for static storage that is zero. Or a mutable member that the program may have written
+//   since, or a volatile one (changeable): no global's data holds one.
 // - Cast: a pointer cast to a pointer type that is not its object's (`(Handler)&slot`, `reinterpret_cast<u8*>(&x)`, `(Item*)1`):
 //   parts is what was cast alone, an Address, a Pointer or a nonzero Int. No constant expression has one: it is made in the
 //   data of a global that needs none (ConstHooks::data) and only stored and copied there; whatever would compute with it, or
@@ -69,6 +70,12 @@ struct ConstValue
     c.type = type;
     return c;
   }
+  static ConstValue changeable(const Ty* type)
+  {
+    ConstValue c = unset(type);
+    c.i = 1;
+    return c;
+  }
   static ConstValue address(const Ty* type, ConstTarget target, Kind kind = Kind::Address)
   {
     ConstValue c;
@@ -92,6 +99,7 @@ struct ConstValue
   bool isAddress() const { return kind == Kind::Address; }
   bool isMemberPointer() const { return kind == Kind::MemberPointer; }
   bool isUnset() const { return kind == Kind::Unset; }
+  bool isChangeable() const { return isUnset() && i != 0; }
   bool isCast() const { return kind == Kind::Cast; }
   // A condition's value: a scalar's, or a pointer's (into an array, or a declaration's address:
   // never null).
@@ -118,7 +126,8 @@ struct ConstValue
   // type. Pointer, Address, Cast: a pointer type. MemberPointer: a member pointer type. Unset: a field's
   // or element's type that no initializer set (reading it is no constant).
   const Ty* type = nullptr;
-  // Int; Pointer: the element it points at (the parts' size is one past the end). Object: 0, or, while it stands nowhere yet,
+  // Int; Pointer: the element it points at (the parts' size is one past the end); Unset: 1 where changeable. Object: 0, or, while
+  // it stands nowhere yet,
   // the storage its constructor made it in, which a pointer to it names (GlobalScope::Impl::constSettled).
   int64_t i = 0;
   double f = 0.0;

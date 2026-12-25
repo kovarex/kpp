@@ -904,9 +904,9 @@
   std::vector<std::shared_ptr<ConstClassLayout>> uncachedConstLayouts;
   const ConstClassLayout* constLayoutOf(const Ty* t, int depth);
 
-  // An answer of the evaluator's about a class that it asks at each copy or assignment (constCopyRunsCode,
-  // constHasConstructorTemplate, constAssignRunsCode), kept by the class as constLayoutOf's layouts are: with what computing it
-  // read, which each asker is given, until an edit changes that (forgetCachedAnswers).
+  // An answer of the evaluator's about a class that it asks at each copy, assignment or read of a variable (constCopyRunsCode,
+  // constHasConstructorTemplate, constAssignRunsCode, constHoldsMutable), kept by the class as constLayoutOf's layouts are: with
+  // what computing it read, which each asker is given, until an edit changes that (forgetCachedAnswers).
   struct ConstAnswer
   {
     bool value;
@@ -922,7 +922,7 @@
   {
     ConstAnswerShard shards[16];
   };
-  ConstAnswers copyRunsCode, hasConstructorTemplate, assignRunsCode, declaresOtherAssignment;
+  ConstAnswers copyRunsCode, hasConstructorTemplate, assignRunsCode, declaresOtherAssignment, holdsMutable;
   // A thread's last ones in front of the shards (KnownConstLayout).
   struct KnownConstAnswer
   {
@@ -1016,6 +1016,30 @@
   bool constCopyRunsCode(const Ty* t);
   // Whether class t declares a constructor template, which may take an object of t better than its copy and move constructors.
   bool constHasConstructorTemplate(const Ty* t);
+
+  // Whether an object of type t may hold a mutable or volatile member: of its own, a base's, a member's, an element's, a captured
+  // copy's, or of an object that a reference member refers to, whose value its part holds.
+  bool constHoldsMutable(const Ty* t);
+  // The value v that a variable was initialized with as a constant expression reads it: the program may have written a mutable
+  // member of a const object since, and reads a volatile one where it runs, so its part is ConstValue::changeable ([expr.const]
+  // 5.9). None where the initializer copied such a part of another object, which the program does when it gets there; a
+  // reference (reference) names that object.
+  std::optional<ConstValue> asRead(std::optional<ConstValue> v, bool reference, int depth);
+  ConstValue constAsRead(const ConstValue& v, int depth);
+  // A part of an object's value: changes, its type where it is a mutable or volatile member; refers, whether it is the value of
+  // an object that a reference member or a capture by reference refers to.
+  struct ConstPartOf
+  {
+    const Ty* changes = nullptr;
+    bool refers = false;
+  };
+  std::vector<ConstPartOf> constPartsOf(const Ty* t, size_t count, int depth);
+  // The first changeable part of v, if any, but for the objects that it refers to.
+  const ConstValue* constChangeablePart(const ConstValue& v, int depth = 0);
+  // The value that a variable's data is written from: none where it holds such a part.
+  std::optional<ConstValue> withoutChangeable(std::optional<ConstValue> value);
+  // The reason why an evaluation has no value that would use ("read", "copy") such a part, or a volatile object, of type type.
+  static void refuseChangeable(const char* use, const Ty* type);
 
   // The class of an object's value, or its closure type; null for any other value (an array, a brace list, a number).
   const Ty* constObjectClass(const ConstValue& v);

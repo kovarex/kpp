@@ -4458,16 +4458,28 @@ auto GlobalScope::Impl::variableTemplateValue(VariableDecl* v, const NamePart& p
 
 auto GlobalScope::Impl::variableInstanceValue(VariableDecl* source, Subst sourceSubst, bool initial) -> std::optional<ConstValue>
 {
-  // One that is neither constexpr nor const is no constant, as a variable that is no template is none (constValueOfDecl).
-  // Until 2026-12-22 the value it starts with was one, silently: `static_assert(counter<i32> == 3)` held, whatever the
-  // program wrote there.
-  if (!initial && !(source->flags & DF_Constexpr))
+  // One that is neither constexpr nor const is no constant, nor a volatile one, nor the mutable members of an object, as those of
+  // a variable that is no template are none (constValueOfDecl). Until 2026-12-29 the value it starts with was one, silently:
+  // `static_assert(counter<i32> == 3)` held, whatever the program wrote there.
+  if (!initial)
   {
-    LocalStack own(source);
-    pushEnclosingTemplateParams(source, own);
-    const Ty* t = source->type ? convertType(source->type, contextOf(source, own, &sourceSubst), 1) : nullptr;
-    if (!t || !t->isConst)
-      return std::nullopt;
+    const Type* written = source->type;
+    while (written && written->kind == NodeKind::ConstType && !static_cast<const ConstType*>(written)->isVolatile)
+      written = static_cast<const ConstType*>(written)->inner;
+    const bool plain = !written || written->kind == NodeKind::BuiltinType || written->kind == NodeKind::AutoType;
+    const Ty* t = nullptr;
+    if (!plain || !(source->flags & DF_Constexpr)) // (a trait's `constexpr bool`: nothing to look up)
+    {
+      LocalStack own(source);
+      pushEnclosingTemplateParams(source, own);
+      t = source->type ? convertType(source->type, contextOf(source, own, &sourceSubst), 1) : nullptr;
+      const Ty* object = t && t->isReference() ? t->inner : t;
+      if (object && isVolatileObject(object))
+        return refuseChangeable("read", object), std::nullopt;
+      if (!(source->flags & DF_Constexpr) && !(object && object->isConst))
+        return std::nullopt;
+    }
+    return asRead(variableInstanceValue(source, std::move(sourceSubst), true), t && t->isReference(), 0);
   }
   // (one without an initializer: a class object default-initialized at namespace scope, below)
   if (!source->init && (!source->type || (source->parent && source->parent->kind == NodeKind::ClassDecl) || (source->flags & (DF_Extern | DF_ExternC))))

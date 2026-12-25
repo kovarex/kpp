@@ -2306,6 +2306,8 @@ auto GlobalScope::Impl::objectArgument(const ConstValue& v, int depth) -> const 
   for (const ConstValue& p : *v.parts)
   {
     const Ty* pt = p.type ? types.unqualified(p.type) : nullptr;
+    if (p.isChangeable())
+      return nullptr;
     if (p.isObject())
     {
       const Ty* inner = objectArgument(p, depth + 1);

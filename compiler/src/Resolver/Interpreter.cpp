@@ -381,7 +381,7 @@ auto GlobalScope::Impl::forgetComputedAnswers(const std::function<bool(const Col
   forgetIn(keptCalls.shards, answers);
   forgetIn(specializationShards, answers);
   forgetIn(constLayouts, [&](ConstLayoutShard& shard) { std::erase_if(shard.layouts, [&](const auto& e) { return meets(e.second->uses); }); });
-  for (ConstAnswers* kept : {&copyRunsCode, &hasConstructorTemplate, &assignRunsCode, &declaresOtherAssignment})
+  for (ConstAnswers* kept : {&copyRunsCode, &hasConstructorTemplate, &assignRunsCode, &declaresOtherAssignment, &holdsMutable})
     forgetIn(kept->shards, answers);
   forgetIn(directBasesShards, answers);
   forgetIn(traitShards, [&](TraitShard& shard)
@@ -6555,6 +6555,8 @@ auto GlobalScope::Impl::constPart(const ConstValue& v, const ConstPath& path) ->
     of = at;
     at = &(*at->parts)[index];
   }
+  if (at->isChangeable())
+    refuseChangeable("read", at->type);
   if (at->isUnset())
     return std::nullopt;
   if (!of)
@@ -7087,6 +7089,118 @@ auto GlobalScope::Impl::constHasConstructorTemplate(const Ty* t) -> bool
         return true;
     return false;
   });
+}
+
+auto GlobalScope::Impl::constHoldsMutable(const Ty* t) -> bool
+{
+  t = t ? types.unqualified(types.stripRef(t)) : nullptr;
+  while (t && t->kind == TyKind::Array)
+    t = t->inner ? types.unqualified(t->inner) : nullptr;
+  if (!t || (t->kind != TyKind::Class && t->kind != TyKind::Lambda) || t->isBraceList() || !t->isKnown() || types.isDependent(t))
+    return false;
+  return constAnswer(holdsMutable, t, [&]() -> std::optional<bool>
+  {
+    if (t->kind == TyKind::Lambda)
+    {
+      std::optional<std::vector<ClosureSlot>> slots = closureSlots(t);
+      if (!slots)
+        return std::nullopt;
+      auto holds = [&](const ClosureSlot& slot) { return !slot.byRef && constHoldsMutable(slot.type); };
+      return std::any_of(slots->begin(), slots->end(), holds);
+    }
+    const ConstClassLayout* layout = constLayoutOf(t, 0);
+    if (!layout)
+      return std::nullopt;
+    // (an object that a reference member refers to may be another t: the value tells)
+    auto mayHold = [&](const Ty* part)
+    { return part->isReference() ? !types.unqualified(types.stripRef(part))->isScalar() : constHoldsMutable(part); };
+    auto isMutable = [](const VariableDecl* field) { return field && (field->flags & DF_Mutable); };
+    return std::any_of(layout->fields.begin(), layout->fields.end(), isMutable) ||
+           std::any_of(layout->fieldTypes.begin(), layout->fieldTypes.end(), isVolatileObject) ||
+           std::any_of(layout->fieldTypes.begin(), layout->fieldTypes.end(), mayHold) ||
+           std::any_of(layout->bases.begin(), layout->bases.end(), mayHold);
+  });
+}
+
+auto GlobalScope::Impl::constPartsOf(const Ty* t, size_t count, int depth) -> std::vector<ConstPartOf>
+{
+  std::vector<ConstPartOf> parts(count);
+  t = types.unqualified(types.stripRef(t));
+  if (t->kind == TyKind::Lambda)
+  {
+    if (std::optional<std::vector<ClosureSlot>> slots = closureSlots(t))
+      for (size_t i = 0; i < count && i < slots->size(); ++i)
+        parts[i].refers = (*slots)[i].byRef;
+    return parts;
+  }
+  const ConstClassLayout* layout = t->kind == TyKind::Class ? constLayoutOf(t, depth) : nullptr;
+  if (!layout)
+    return parts;
+  for (size_t i = 0, at = layout->bases.size(); i < layout->fields.size() && at < count; ++i, ++at)
+  {
+    const VariableDecl* field = layout->fields[i];
+    const Ty* type = layout->fieldTypes[i];
+    parts[at].changes = (field && (field->flags & DF_Mutable)) || isVolatileObject(type) ? type : nullptr;
+    parts[at].refers = type->isReference();
+  }
+  return parts;
+}
+
+// Until 2026-12-29 a mutable member of a const object was the constant it had been initialized with, silently: after
+// `shared.count = 16;` of a `const Counted shared;` a function's `static const i32 number = shared.count;` was made 5.
+auto GlobalScope::Impl::constAsRead(const ConstValue& v, int depth) -> ConstValue
+{
+  if (!v.isObject() || !v.parts || depth > maxNestedLevels || !constHoldsMutable(v.type))
+    return v;
+  const std::vector<ConstPartOf> of = constPartsOf(v.type, v.parts->size(), depth);
+  std::vector<ConstValue> parts;
+  parts.reserve(v.parts->size());
+  for (size_t i = 0; i < v.parts->size(); ++i)
+    parts.push_back(of[i].changes ? ConstValue::changeable(of[i].changes) : constAsRead((*v.parts)[i], depth + 1));
+  ConstValue read = v;
+  read.parts = std::make_shared<const std::vector<ConstValue>>(std::move(parts));
+  return read;
+}
+
+auto GlobalScope::Impl::asRead(std::optional<ConstValue> v, bool reference, int depth) -> std::optional<ConstValue>
+{
+  if (!v || !v->isObject())
+    return v;
+  if (!reference && constChangeablePart(*v))
+    return std::nullopt;
+  return constAsRead(*v, depth);
+}
+
+auto GlobalScope::Impl::constChangeablePart(const ConstValue& v, int depth) -> const ConstValue*
+{
+  if (v.isChangeable())
+    return &v;
+  if (!v.isObject() || !v.parts || depth > maxNestedLevels || !constHoldsMutable(v.type))
+    return nullptr;
+  const std::vector<ConstPartOf> of = constPartsOf(v.type, v.parts->size(), depth);
+  for (size_t i = 0; i < v.parts->size(); ++i)
+    if (const ConstValue* changes = of[i].refers ? nullptr : constChangeablePart((*v.parts)[i], depth + 1))
+      return changes;
+  return nullptr;
+}
+
+auto GlobalScope::Impl::withoutChangeable(std::optional<ConstValue> value) -> std::optional<ConstValue>
+{
+  const ConstValue* changes = value ? constChangeablePart(*value) : nullptr;
+  if (!changes)
+    return value;
+  refuseChangeable("copy", changes->type);
+  return std::nullopt;
+}
+
+auto GlobalScope::Impl::refuseChangeable(const char* use, const Ty* type) -> void
+{
+  if (!constWhy().empty())
+    return;
+  const bool isVolatile = type && isVolatileObject(type);
+  constWhy() = std::string("a ") + use + " of a " +
+               (isVolatile ? "volatile object, which is made where the program runs ([expr.const] 5.9)"
+                           : "mutable member, which the program may have written since its object was made ([expr.const] 5.9)");
 }
 
 auto GlobalScope::Impl::constObjectClass(const ConstValue& v) -> const Ty*
