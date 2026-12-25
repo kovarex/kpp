@@ -1,0 +1,48 @@
+// spec: under `--sanitize thread` for Windows a thread started by _beginthreadex or CreateThread finds its id where its creator asked for it, however late the creator goes on: here the two share one processor, which the new thread takes first
+// target: windows (its threads)
+// kpp: --sanitize thread
+extern "C" u64 _beginthreadex(void* attributes, u32 stackSize, u32 (*start)(void*), void* parameter, u32 flags, u32* id);
+extern "C" void* GetCurrentProcess();
+extern "C" void* GetCurrentThread();
+extern "C" unsigned long GetCurrentThreadId();
+extern "C" int SetProcessAffinityMask(void* process, u64 mask);
+extern "C" int GetProcessAffinityMask(void* process, u64* mask, u64* systems);
+extern "C" int SetThreadPriority(void* thread, int priority);
+
+u32 begun = 0;
+unsigned long created = 0;
+i32 right = 0;
+
+u32 checkBegun(void*)
+{
+  right += begun == GetCurrentThreadId() ? 1 : 0;
+  return 0;
+}
+
+unsigned long checkCreated(void*)
+{
+  right += created == GetCurrentThreadId() ? 1 : 0;
+  return 0;
+}
+
+int main()
+{
+  u64 mask = 0;
+  u64 systems = 0;
+  release_assert(GetProcessAffinityMask(GetCurrentProcess(), &mask, &systems) != 0);
+  release_assert(SetProcessAffinityMask(GetCurrentProcess(), mask & (~mask + 1)) != 0);
+  release_assert(SetThreadPriority(GetCurrentThread(), -2) != 0); // (THREAD_PRIORITY_LOWEST)
+  for (i32 i = 0; i < 20; ++i)
+  {
+    begun = 0;
+    void* thread = (void*)_beginthreadex(nullptr, 0, checkBegun, nullptr, 0, &begun);
+    std::win32::WaitForSingleObject(thread, 0xFFFFFFFFu);
+    std::win32::CloseHandle(thread);
+    created = 0;
+    thread = std::win32::CreateThread(nullptr, 0, checkCreated, nullptr, 0, &created);
+    std::win32::WaitForSingleObject(thread, 0xFFFFFFFFu);
+    std::win32::CloseHandle(thread);
+  }
+  std::println(right);
+  return 0;
+}

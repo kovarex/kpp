@@ -271,15 +271,12 @@ SANITIZER_INTERFACE_ATTRIBUTE uintptr_t kpp_tsan__beginthreadex(void* attributes
   if (holdsLoadersLock())
     return _beginthreadex(attributes, stackSize, start, parameter, flags, id);
   WrapperScope scope(GET_CALLER_PC());
-  DWORD threadId = 0;
-  HANDLE thread = createThread(scope.thr, reinterpret_cast<LPTHREAD_START_ROUTINE>(start), parameter, flags, &threadId,
+  HANDLE thread = createThread(scope.thr, reinterpret_cast<LPTHREAD_START_ROUTINE>(start), parameter, flags, reinterpret_cast<DWORD*>(id),
                                [&](StartArguments* arguments, DWORD* created)
   {
     return reinterpret_cast<HANDLE>(_beginthreadex(attributes, stackSize, reinterpret_cast<_beginthreadex_proc_type>(__tsan_thread_start_func),
                                                    arguments, flags | CREATE_SUSPENDED, reinterpret_cast<unsigned*>(created)));
   });
-  if (id && thread)
-    *id = threadId;
   return reinterpret_cast<uintptr_t>(thread);
 }
 }
