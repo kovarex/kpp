@@ -875,7 +875,8 @@ namespace
       return true;
 #ifdef __linux__
     std::ifstream file("/proc/" + std::to_string(pid) + "/stat");
-    const std::string stat((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    std::string stat;
+    std::getline(file, stat, '\0'); // (all of it; empty, not a throw, where the process has gone since it was asked for above)
     const size_t name = stat.rfind(')'); // (`PID (NAME) STATE`, sixteen numbers, then how many threads)
     if (name == std::string::npos)
       return false;
