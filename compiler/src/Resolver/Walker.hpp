@@ -2290,6 +2290,8 @@
     // Whether a built-in subscript takes an index of the type subscriptIndexOf gives: an integral type or an unscoped
     // enumeration.
     bool subscriptIndexType(const Ty* t);
+    // Whether a built-in subscript takes the pointer, one to an object, and an error where it does not.
+    bool checkSubscripted(const Ty* pointer, uint32_t token);
     // The same of the index e of type t, of an array (which an enum class's value indexes too, design.md 8.4) or a pointer,
     // with an error where it is not taken.
     bool checkSubscriptIndex(Expr* e, const Ty* t, bool ofArray, uint32_t token);

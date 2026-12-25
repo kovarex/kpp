@@ -1,0 +1,29 @@
+// spec: %, &, |, ^, << and >> take integers, and an unscoped enumeration beside a floating value is the integer it is promoted to ([expr.mul] 2, [expr.shift] 1, [expr.bit.and] 1, [expr.ass] 6)
+// factorio: none; until 2026-12-29 kpp built `fraction % plain` as a floating remainder and `plain << fraction` as a shift, silently, and wrote the others to LLVM, which refused them
+// error: integer_operator_of_a_fraction_and_an_enumerator_is_error.kpp:15: error: no built-in % takes float and Plain: C++'s % takes two integers ([expr.mul] 2): std::fmod takes floating values
+// error: integer_operator_of_a_fraction_and_an_enumerator_is_error.kpp:16: error: no built-in & takes float and Plain: C++'s & takes two integers ([expr.bit.and] 1)
+// error: integer_operator_of_a_fraction_and_an_enumerator_is_error.kpp:17: error: no built-in | takes Plain and float: C++'s | takes two integers ([expr.or] 1)
+// error: integer_operator_of_a_fraction_and_an_enumerator_is_error.kpp:18: error: no built-in ^ takes float and Plain: C++'s ^ takes two integers ([expr.xor] 1)
+// error: integer_operator_of_a_fraction_and_an_enumerator_is_error.kpp:19: error: no built-in << takes Plain and float: C++'s shift takes two integers ([expr.shift] 1)
+// error: integer_operator_of_a_fraction_and_an_enumerator_is_error.kpp:20: error: no built-in >> takes float and Plain: C++'s shift takes two integers ([expr.shift] 1)
+// error: integer_operator_of_a_fraction_and_an_enumerator_is_error.kpp:21: error: no built-in %= takes float and Plain: %= is % and an assignment, and C++'s % takes two integers ([expr.mul] 2): std::fmod takes floating values
+// error: integer_operator_of_a_fraction_and_an_enumerator_is_error.kpp:22: error: no built-in &= takes float and Plain: &= is & and an assignment, and C++'s & takes two integers ([expr.bit.and] 1)
+// error: integer_operator_of_a_fraction_and_an_enumerator_is_error.kpp:23: error: no built-in <<= takes float and Plain: <<= is << and an assignment, and C++'s shift takes two integers ([expr.shift] 1)
+enum Plain { First, Second };
+f32 operators(f32 fraction, Plain plain)
+{
+  f32 all = fraction % plain;
+  all += fraction & plain;
+  all += plain | fraction;
+  all += fraction ^ plain;
+  all += plain << fraction;
+  all += fraction >> plain;
+  all %= plain;
+  all &= plain;
+  all <<= plain;
+  return all + fraction * plain + plain / fraction - plain + (fraction < plain);
+}
+i32 main()
+{
+  return i32(operators(1.5f, Second));
+}

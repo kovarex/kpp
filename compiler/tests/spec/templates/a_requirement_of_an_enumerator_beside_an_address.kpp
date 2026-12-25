@@ -1,0 +1,31 @@
+// spec: beside an address an unscoped enumeration is the number it is promoted to ([expr.add] 1, 2, [expr.eq] 2, [expr.sub] 1): it is added to a pointer to an object, taken from one and its index, never compared with an address or nullptr, no operand of delete ([expr.delete] 1); a void* and a pointer to a function are neither moved nor subscripted; a requirement of each holds exactly where code may write it
+// factorio: none; until 2026-12-29 `e == nullptr`, `p[e]` of a void* and `delete f` of a pointer to a function held, silently
+extern "C" i32 printf(const char* format, ...);
+using Fun = i32(i32);
+enum E { E0, E1 };
+enum class S { S0, S1 };
+struct B { i32 n; };
+template<typename T> concept Deletes = requires(T o) { delete o; };
+template<typename T> concept DeletesList = requires(T o) { delete[] o; };
+template<typename T> concept IsNull = requires(T o) { o == nullptr; };
+template<typename T> concept NullIs = requires(T o) { nullptr != o; };
+template<typename T> concept Ordered = requires(T o) { o < nullptr; };
+template<typename T, typename U> concept Adds = requires(T a, U b) { a + b; };
+template<typename T, typename U> concept Subtracts = requires(T a, U b) { a - b; };
+template<typename T, typename U> concept Compares = requires(T a, U b) { a == b; };
+template<typename T, typename U> concept AddsTo = requires(T& a, U b) { a += b; };
+template<typename T, typename U> concept Indexes = requires(T a, U b) { a[b]; };
+i32 main()
+{
+  printf("delete %d %d %d %d %d\n", i32(Deletes<void*>), i32(Deletes<const void*>), i32(Deletes<i32*>), i32(Deletes<Fun*>), i32(Deletes<E>));
+  printf("delete[] %d %d %d %d\n", i32(DeletesList<void*>), i32(DeletesList<i32*>), i32(DeletesList<Fun*>), i32(DeletesList<E>));
+  printf("null %d %d %d %d %d\n", i32(IsNull<E>), i32(IsNull<S>), i32(IsNull<i32>), i32(IsNull<i32*>), i32(IsNull<Fun*>));
+  printf("null %d %d %d %d %d\n", i32(NullIs<E>), i32(NullIs<S>), i32(NullIs<i32>), i32(NullIs<i32*>), i32(NullIs<Fun*>));
+  printf("order %d %d %d %d\n", i32(Ordered<E>), i32(Ordered<S>), i32(Ordered<i32*>), i32(Ordered<i32>));
+  printf("add %d %d %d %d %d %d\n", i32(Adds<void*, E>), i32(Adds<i32*, E>), i32(Adds<E, i32*>), i32(Adds<Fun*, E>), i32(Adds<i32*, S>), i32(Adds<E, E>));
+  printf("sub %d %d %d %d %d\n", i32(Subtracts<void*, E>), i32(Subtracts<i32*, E>), i32(Subtracts<E, i32*>), i32(Subtracts<Fun*, E>), i32(Subtracts<E, E>));
+  printf("equal %d %d %d %d %d %d\n", i32(Compares<i32*, E>), i32(Compares<E, i32*>), i32(Compares<E, i32>), i32(Compares<E, bool>), i32(Compares<E, void*>), i32(Compares<E, i32 B::*>));
+  printf("add to %d %d %d %d %d %d\n", i32(AddsTo<i32*, E>), i32(AddsTo<void*, E>), i32(AddsTo<i32, E>), i32(AddsTo<E, i32>), i32(AddsTo<f64, E>), i32(AddsTo<bool, E>));
+  printf("index %d %d %d %d %d\n", i32(Indexes<i32*, E>), i32(Indexes<E, i32*>), i32(Indexes<void*, E>), i32(Indexes<i32*, S>), i32(Indexes<Fun*, i32>));
+  return 0;
+}

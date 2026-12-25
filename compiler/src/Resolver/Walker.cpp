@@ -17340,6 +17340,17 @@ auto GlobalScope::Impl::Walker::checkSubscriptIndex(Expr* e, const Ty* t, bool o
   return false;
 }
 
+auto GlobalScope::Impl::Walker::checkSubscripted(const Ty* pointer, uint32_t token) -> bool
+{
+  const Ty* to = pointer->kind == TyKind::Pointer && pointer->inner ? types.unqualified(pointer->inner) : nullptr;
+  if (!to || (to->kind != TyKind::Void && to->kind != TyKind::Function))
+    return true;
+  if (!substituting)
+    reportHere(token, "the built-in subscript takes a pointer to an object, and this one is a " +
+                          types.toString(types.unqualified(pointer), &symbols) + " ([expr.sub] 1)");
+  return false;
+}
+
 auto GlobalScope::Impl::Walker::subscriptIndexType(const Ty* t) -> bool
 {
   if (!t || !t->isKnown())
@@ -20422,6 +20433,7 @@ auto GlobalScope::Impl::Walker::builtinOperatorRefused(P op, const Ty* l, const 
   };
   l = l ? types.unqualified(types.stripRef(l)) : nullptr;
   r = r ? types.unqualified(types.stripRef(r)) : nullptr;
+  const Ty* const left = l, *const right = r; // (as the program has them: an enumeration is its number below)
   static const std::pair<P, P> compound[] = {{P::PlusAssign, P::Plus},   {P::MinusAssign, P::Minus}, {P::StarAssign, P::Star},
                                              {P::SlashAssign, P::Slash}, {P::PercentAssign, P::Percent}, {P::AmpAssign, P::Amp},
                                              {P::PipeAssign, P::Pipe},   {P::CaretAssign, P::Caret}, {P::ShlAssign, P::Shl},
@@ -20429,11 +20441,27 @@ auto GlobalScope::Impl::Walker::builtinOperatorRefused(P op, const Ty* l, const 
   const auto* changes = std::find_if(std::begin(compound), std::end(compound), [&](const std::pair<P, P>& p) { return p.first == op; });
   if ((l && l->kind == TyKind::Enum) || (r && r->kind == TyKind::Enum))
   {
-    if (changes == std::end(compound))
-      return impl.enumOperatorRefused(op, l, r);
-    std::string refusal = impl.enumOperatorRefused(changes->second, l, r);
+    auto address = [](const Ty* t) {
+      const TyKind k = t ? t->kind : TyKind::Void;
+      const bool places = k == TyKind::Pointer || k == TyKind::Array || k == TyKind::Function;
+      return places || k == TyKind::Nullptr || k == TyKind::MemberPointer;
+    };
+    std::string refusal = impl.enumOperatorRefused(changes == std::end(compound) ? op : changes->second, l, r);
     // (`plain += 1` is `plain = plain + 1`, whose number converts to no enumeration)
-    return refusal.empty() && l && r && l->kind == TyKind::Enum && !explicitTypeOf(types, l) ? impl.castNeeded(arithmetic(l, r), l, false) : refusal;
+    if (changes != std::end(compound) && refusal.empty() && l && r && l->kind == TyKind::Enum && !explicitTypeOf(types, l))
+      return impl.castNeeded(arithmetic(l, r), l, false);
+    if (!refusal.empty() || (!r && op != P::Star))
+      return refusal;
+    if (!r)
+      return "no built-in * takes " + types.toString(l, &symbols) + ": C++'s unary * takes a pointer ([expr.unary.op] 1)";
+    // Beside an address or a floating value an unscoped one is the number it is promoted to: no `list - plain` of the plain one
+    // first, no `plain == nullptr`, no `plain + data` of a void*, no `1.5f % plain` (until 2026-12-29 a floating remainder).
+    const Ty*& plain = l->kind == TyKind::Enum ? l : r;
+    const Ty* beside = l->kind == TyKind::Enum ? r : l;
+    const bool fraction = beside->kind == TyKind::Float && op != P::Assign && op != P::Spaceship && !explicitTypeOf(types, plain);
+    if (!address(beside) && !fraction)
+      return {};
+    plain = promote(plain);
   }
   if (!ruled(l) || (r && !ruled(r)))
     return {};
@@ -20532,8 +20560,8 @@ auto GlobalScope::Impl::Walker::builtinOperatorRefused(P op, const Ty* l, const 
   };
   std::string spelled(punctuatorSpelling(op));
   auto refused = [&](const std::string& rule) {
-    return "no built-in " + spelled + " takes " + types.toString(l, &symbols) + (r ? " and " + types.toString(r, &symbols) : std::string()) +
-           ": " + rule;
+    return "no built-in " + spelled + " takes " + types.toString(left, &symbols) +
+           (right ? " and " + types.toString(right, &symbols) : std::string()) + ": " + rule;
   };
   if (!r)
     switch (op)
@@ -26105,6 +26133,8 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         later.judged = true;
         if (!checkSubscriptIndex(i->base, base, pointer->kind == TyKind::Array, i->token)) // (`1.5[list]`)
           return record(e, unknown(Why::Operator));
+        if (!checkSubscripted(pointer, i->token))
+          return record(e, unknown(Why::Operator));
         const Ty* type = element(pointer, i->args[0]);
         if (ownsNodes())
         {
@@ -26150,7 +26180,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
                                    ": a comma in brackets separates indexes, as in C++23 (write `a[(i, j)]` for the comma operator)");
           return record(e, types.lref(b->inner));
         }
-        if (!checkSubscriptIndex(i->args[0], firstIndex, b->kind == TyKind::Array, i->token))
+        if (!checkSubscriptIndex(i->args[0], firstIndex, b->kind == TyKind::Array, i->token) || !checkSubscripted(b, i->token))
           return record(e, unknown(Why::Operator));
         return record(e, element(b, i->base));
       }
@@ -26816,6 +26846,12 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
                (p->isArithmetic() || p->kind == TyKind::Enum || p->kind == TyKind::Nullptr || p->kind == TyKind::MemberPointer || p->kind == TyKind::Function))
         reportCheck(d->operand->token, "delete takes a pointer to an object, and this is a value of type " + types.toString(p, &symbols) + " ([expr.delete] 1)");
       const Ty* cls = p && p->kind == TyKind::Pointer && p->inner ? types.unqualified(p->inner) : nullptr;
+      if (cls && cls->kind == TyKind::Function)
+        reportCheck(d->operand->token, "delete takes a pointer to an object, and this is one to a function (" +
+                                         types.toString(p, &symbols) + ", [expr.delete] 1)");
+      // (a void* is one to no object: no well-formed delete, which code outside a requirement may write all the same)
+      if (cls && cls->kind == TyKind::Void && (probing || substituting))
+        return record(e, unknown(Why::Operator));
       while (d->isArray && cls && cls->kind == TyKind::Array && cls->inner)
         cls = types.unqualified(cls->inner); // (`delete[] rows` of arrays: the objects are their innermost elements)
       if (cls && cls->kind == TyKind::Class)

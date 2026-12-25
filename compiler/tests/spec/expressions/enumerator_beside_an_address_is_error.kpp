@@ -1,0 +1,64 @@
+// spec: beside an address an unscoped enumeration is the number it is promoted to: it is compared with no address and no nullptr, no pointer is taken from it, and it points to nothing ([expr.eq] 2, [expr.rel] 2, [expr.add] 2, [expr.delete] 1, [expr.unary.op] 1); a void* and a pointer to a function are not moved, subscripted or, the one to a function, deleted ([expr.add] 1, [expr.sub] 1)
+// factorio: none; until 2026-12-29 kpp built `e - p`, `f[1]` and `delete f`, silently, and wrote `data[1]` to LLVM, which refused it
+// error: enumerator_beside_an_address_is_error.kpp:35: error: no built-in == takes E and nullptr_t: C++'s == compares two numbers, two pointers of a common pointer type, two pointers to members, or one of them with nullptr ([expr.eq] 2)
+// error: enumerator_beside_an_address_is_error.kpp:36: error: no built-in < takes E and nullptr_t: C++'s < orders two numbers, or two pointers of a common pointer type: no std::nullptr_t and no pointer to a member ([expr.rel] 2)
+// error: enumerator_beside_an_address_is_error.kpp:37: error: no built-in + takes void* and E: C++'s + takes two numbers, or a pointer to an object and an integer ([expr.add] 1)
+// error: enumerator_beside_an_address_is_error.kpp:38: error: no built-in + takes int32(int32)* and E: C++'s + takes two numbers, or a pointer to an object and an integer ([expr.add] 1)
+// error: enumerator_beside_an_address_is_error.kpp:39: error: no built-in - takes void* and E: C++'s - takes two numbers, a pointer to an object and an integer, or two pointers to one type ([expr.add] 2)
+// error: enumerator_beside_an_address_is_error.kpp:40: error: no built-in - takes E and int32*: C++'s - takes two numbers, a pointer to an object and an integer, or two pointers to one type ([expr.add] 2)
+// error: enumerator_beside_an_address_is_error.kpp:41: error: no built-in - takes int32(int32)* and E: C++'s - takes two numbers, a pointer to an object and an integer, or two pointers to one type ([expr.add] 2)
+// error: enumerator_beside_an_address_is_error.kpp:42: error: no built-in == takes int32* and E: C++'s == compares two numbers, two pointers of a common pointer type, two pointers to members, or one of them with nullptr ([expr.eq] 2)
+// error: enumerator_beside_an_address_is_error.kpp:43: error: no built-in == takes E and int32*: C++'s == compares two numbers, two pointers of a common pointer type, two pointers to members, or one of them with nullptr ([expr.eq] 2)
+// error: enumerator_beside_an_address_is_error.kpp:44: error: no built-in == takes E and void*: C++'s == compares two numbers, two pointers of a common pointer type, two pointers to members, or one of them with nullptr ([expr.eq] 2)
+// error: enumerator_beside_an_address_is_error.kpp:45: error: no built-in == takes E and int32 B::*: C++'s == compares two numbers, two pointers of a common pointer type, two pointers to members, or one of them with nullptr ([expr.eq] 2)
+// error: enumerator_beside_an_address_is_error.kpp:46: error: no built-in < takes int32* and E: C++'s < orders two numbers, or two pointers of a common pointer type: no std::nullptr_t and no pointer to a member ([expr.rel] 2)
+// error: enumerator_beside_an_address_is_error.kpp:47: error: no built-in * takes E: C++'s unary * takes a pointer ([expr.unary.op] 1)
+// error: enumerator_beside_an_address_is_error.kpp:48: error: no built-in += takes void* and E: C++'s += changes a number by a number, or a pointer to an object by an integer ([expr.ass] 6)
+// error: enumerator_beside_an_address_is_error.kpp:49: error: no built-in ++ takes void*: C++'s ++ takes a number other than bool, or a pointer to an object ([expr.pre.incr] 1, [expr.post.incr] 1)
+// error: enumerator_beside_an_address_is_error.kpp:50: error: no built-in += takes int32(int32)* and int32: C++'s += changes a number by a number, or a pointer to an object by an integer ([expr.ass] 6)
+// error: enumerator_beside_an_address_is_error.kpp:51: error: no built-in ++ takes int32(int32)*: C++'s ++ takes a number other than bool, or a pointer to an object ([expr.pre.incr] 1, [expr.post.incr] 1)
+// error: enumerator_beside_an_address_is_error.kpp:52: error: the built-in subscript takes a pointer to an object, and this one is a void* ([expr.sub] 1)
+// error: enumerator_beside_an_address_is_error.kpp:53: error: the built-in subscript takes a pointer to an object, and this one is a void* ([expr.sub] 1)
+// error: enumerator_beside_an_address_is_error.kpp:54: error: the built-in subscript takes a pointer to an object, and this one is a int32(int32)* ([expr.sub] 1)
+// error: enumerator_beside_an_address_is_error.kpp:55: error: delete takes a pointer to an object, and this is one to a function (int32(int32)*, [expr.delete] 1)
+// error: enumerator_beside_an_address_is_error.kpp:56: error: delete takes a pointer to an object, and this is one to a function (int32(int32)*, [expr.delete] 1)
+// error: enumerator_beside_an_address_is_error.kpp:57: error: delete takes a pointer to an object, and this is a value of type E ([expr.delete] 1)
+using Fun = i32(i32);
+enum E { E0, E1 };
+struct B
+{
+  i32 n;
+};
+i32 all(E e, i32* p, void* data, Fun* f, i32 B::* member)
+{
+  i32 sum = i32(p - &p[e]) + i32((p + e) - p) + i32((e + p) - p) + (e == 1) + p[e] + e[p];
+  sum += e == nullptr;
+  sum += e < nullptr;
+  sum += (data + e) != nullptr;
+  sum += (f + e) != nullptr;
+  sum += (data - e) != nullptr;
+  (void)(e - p);
+  sum += (f - e) != nullptr;
+  sum += p == e;
+  sum += e == p;
+  sum += e == data;
+  sum += e == member;
+  sum += p < e;
+  sum += *e;
+  data += e;
+  ++data;
+  f += 1;
+  ++f;
+  (void)data[e];
+  (void)data[1];
+  (void)f[1];
+  delete f;
+  delete[] f;
+  delete e;
+  return sum;
+}
+i32 main()
+{
+  i32 n[2] = {1, 2};
+  return all(E1, n, n, nullptr, nullptr);
+}

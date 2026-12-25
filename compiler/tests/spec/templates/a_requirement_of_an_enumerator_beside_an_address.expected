@@ -1,0 +1,10 @@
+delete 0 0 1 0 0
+delete[] 0 1 0 0
+null 0 0 0 1 1
+null 0 0 0 1 1
+order 0 0 0 0
+add 0 1 1 0 0 1
+sub 0 1 0 0 1
+equal 0 0 1 1 0 0
+add to 1 0 1 0 1 1
+index 1 1 0 0 0
