@@ -20,7 +20,7 @@ INSTRUMENT = ['-O1', '-Wall', '-Werror', '-Xclang', '-fsanitize=thread', '-mllvm
 LIBRARIES = ['-lpsapi', '-ldbghelp']
 
 SPEC = build.HERE.parent / 'tests' / 'spec' / 'kpp'
-SNIPPETS = '''atomic_wait_is_clean blocks_between_threads_are_clean condition_timeout_is_clean
+SNIPPETS = '''annotated_order_is_clean atomic_wait_is_clean blocks_between_threads_are_clean condition_timeout_is_clean
 condition_timeout_orders_nothing data_race_is_reported destructor_changing_vptr_is_reported
 destructor_keeps_vptr_without_report detached_is_clean detached_race_is_reported lock_order_inversion_is_reported
 lock_order_of_ended_locks_is_clean names_the_test_that_raced race_after_exceptions_is_reported

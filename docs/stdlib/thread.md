@@ -56,6 +56,19 @@ The calling thread (what `std::this_thread` converts to):
   less returns at once.
 - `sleepUntil(t)` / `sleep_until(t)`: blocks until t has passed on t's clock.
 
+## happensBefore, happensAfter
+
+What the race detector (`--sanitize thread`) cannot see itself, an order that a C library or the system keeps:
+- `happensBefore(address)`: what the calling thread did so far comes before what a thread does after its
+  `happensAfter(address)`, when that call is the later one. Written just before the call that hands the work over.
+- `happensAfter(address)`: written just after the call that received it.
+
+address is any one that both threads know, such as the object's that is handed over; nothing is read or written there.
+The two order nothing themselves, and do nothing in a program built without the race detector. A pair where there is no
+order hides a race.
+
+*Differences from C++*: C++ has no such functions; ThreadSanitizer's are `__tsan_release` and `__tsan_acquire`.
+
 ## Mutex, RecursiveMutex, SharedMutex
 
 A mutex is held by at most one thread at a time; `unlock()` by the holder lets the next one in,

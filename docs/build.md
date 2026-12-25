@@ -251,13 +251,15 @@ not by an LLVM pass), so kpp has its own.
     initialization, `TrySubmitThreadpoolCallback`, `QueueUserWorkItem` and packets posted to a completion port. Data that
     something else alone guards is reported as a race: a lock inside a C library or a DLL, overlapped I/O, a thread pool's
     timers, waits and work objects, `MsgWaitForMultipleObjects`, a handle's duplicate (but a thread's).
+    `std::happensBefore` and `std::happensAfter` (docs/stdlib/thread.md) in the kpp code on both sides tell the detector.
   - What caused the work of a thread kpp code did not start and gave no work: a DLL's callback. The thread is known from the
     first kpp function it runs, and nothing orders it after other threads.
   - Heap blocks C code or a DLL gets or frees. One that kpp code wrote and C code freed leaves those writes behind: they
     can be reported as a race with what kpp code does to the next block C code gets there. (A block kpp code frees leaves
     nothing: its thread holds it back for a while, up to 1 MB of them, in which a use of it is reported, and clears its
     shadow before the system gets it.)
-  - What a prebuilt library or a system DLL does is out of reach for good: suppress the kpp function the report names (`race:SocketAddress::lookUp` in the suppressions file).
+  - What a prebuilt library or a system DLL does is out of reach for good: annotate the kpp code around it as above, or
+    suppress the kpp function the report names (`race:SocketAddress::lookUp` in the suppressions file).
   - Memory from 0400'0000'0000 to 7d00'0000'0000 (`MappingWindows`, tsan_platform.h), where Windows puts nothing by
     itself: accesses there are not checked, and the program's end says how many there were.
 - Its shadow memory takes 2.5 bytes for each byte the program touches, all of it counted against the machine's commit

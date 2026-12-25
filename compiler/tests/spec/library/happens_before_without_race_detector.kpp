@@ -1,0 +1,10 @@
+// spec: std::happensBefore and std::happensAfter do nothing in a program built without `--sanitize thread`: they need no runtime of ThreadSanitizer, and take null and any other address
+int main()
+{
+  const i32 value = 3;
+  std::happensBefore(&value);
+  std::happensAfter(&value);
+  std::happensBefore(nullptr);
+  std::happensAfter(nullptr);
+  return value - 3;
+}

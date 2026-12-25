@@ -31,7 +31,7 @@ Files:
 - [Variant](variant.md): one value of one of a template's types, where no typed union can be declared (std::variant)
 - [Tuple](tuple.md): Tuple, get, tie, makeTuple, forwardAsTuple, apply, tupleCat, TupleSize, IndexSequence, Pair's
   piecewise constructor (std::tuple and its helpers).
-- [Thread](thread.md): threads, Thread::Id, thisThread, mutexes, locks and condition variables
+- [Thread](thread.md): threads, Thread::Id, thisThread, happensBefore, mutexes, locks and condition variables
   (std::thread, std::mutex, std::unique_lock, std::condition_variable, std::condition_variable_any).
 - [Atomic](atomic.md): values that threads share without locks; AtomicFlag; AtomicRef<T>; Atomic<SharedPtr<T>>.
 - [Limits](limits.md): the properties of the arithmetic types (std::numeric_limits), Endian (std::endian) and the

@@ -1,0 +1,23 @@
+// spec: under `--sanitize thread` std::happensBefore and std::happensAfter with one address order what a thread did before the first before what another does after the second, where the detector does not see what orders them (here a relaxed Atomic, which orders nothing for it): no report
+// target: linux windows (ThreadSanitizer's runtimes are theirs)
+// kpp: --sanitize thread
+std::Atomic<bool> done;
+i32 value = 0;
+
+void work()
+{
+  value = 1;
+  std::happensBefore(&value);
+  done.store(true, std::MemoryOrder::relaxed);
+}
+
+int main()
+{
+  std::Thread thread(work);
+  while (!done.load(std::MemoryOrder::relaxed))
+    std::thisThread::yield();
+  std::happensAfter(&value);
+  ++value;
+  thread.join();
+  return value == 2 ? 0 : 1;
+}

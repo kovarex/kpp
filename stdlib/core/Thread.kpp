@@ -249,6 +249,25 @@ namespace thisThread
   void sleep_for(const Duration<Rep, Period>& d) { sleepFor(d); }
 }
 
+// What the race detector is told by happensBefore and happensAfter (ThreadSanitizer's interface).
+extern "C" void __tsan_release(void* address);
+extern "C" void __tsan_acquire(void* address);
+
+// Tell the race detector (`--sanitize thread`) of an order it cannot see, one that C code or the system
+// keeps: what a thread did before happensBefore(x) comes before what another does after a later
+// happensAfter(x). x is any address both know. They order nothing themselves, and do nothing without it.
+void happensBefore([[maybe_unused]] const void* address)
+{
+  if constexpr (config::sanitizeThread)
+    __tsan_release((void*)address);
+}
+
+void happensAfter([[maybe_unused]] const void* address)
+{
+  if constexpr (config::sanitizeThread)
+    __tsan_acquire((void*)address);
+}
+
 // A mutex (std::mutex): lock, unlock, tryLock; not re-entrant (a thread locking it again waits
 // for itself forever).
 class Mutex
