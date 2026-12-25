@@ -1222,6 +1222,8 @@ auto GlobalScope::Impl::closureCastNeeded(const Ty* closure, const Ty* to) -> st
   if (!hasFunctionPointerConversion(closure))
     return "a lambda with a capture list (`[k]`, `[&]`, `[=]`, `[&this]`, whatever it captures) used as a pointer to function: only a lambda with nothing in "
            "its brackets converts to one, as in C++ ([expr.prim.lambda.closure] 8)";
+  if (closureRuledOut(closure))
+    return "a lambda whose requires clause does not hold converts to no pointer to function ([expr.prim.lambda.closure] 8)";
   if (const LambdaExpr* l = lambdaOf(closure); l && !l->templateParams.empty())
     return "a generic lambda converts to no " + types.toString(types.unqualified(to), &symbols) + ": the parameters of its call operator, deduced from "
            "the pointer's, and its result are not the pointer's, or its constraints are not satisfied ([expr.prim.lambda.closure] 9)";
@@ -2336,10 +2338,19 @@ auto GlobalScope::Impl::closureForPointer(const Ty* closure, const Ty* fn, Subst
 
 auto GlobalScope::Impl::closureFunctionPointer(const Ty* closure, const Subst* s) -> const Ty*
 {
-  if (!closure || closure->kind != TyKind::Lambda || isGenericLambda(closure) || !hasFunctionPointerConversion(closure) || !closure->inner)
+  if (!closure || closure->kind != TyKind::Lambda || isGenericLambda(closure) || !hasFunctionPointerConversion(closure) || !closure->inner ||
+      closureRuledOut(closure))
     return nullptr;
   ClosureCall* call = closureCall(types.unqualified(closure));
   return types.pointer(types.function(closure->inner, closure->args, false, false, call && isNoexcept(&call->decl, s) == std::optional<bool>(true)));
+}
+
+auto GlobalScope::Impl::closureRuledOut(const Ty* closure) -> bool
+{
+  // (Until 2026-12-25 not asked where one converts to a pointer: `i32 (*p)() = []() requires (sizeof(T) < 8) {...};` of an i64
+  // called it, silently.)
+  ClosureCall* call = isGenericLambda(closure) ? nullptr : constrainedClosure(closure);
+  return call && constrainedAway(&call->decl, {});
 }
 
 auto GlobalScope::Impl::relatedTargetsOrder(const Ty* argument, const Ty* paramA, const Ty* paramB) -> int
@@ -2734,7 +2745,7 @@ auto GlobalScope::Impl::conversionRank(const Ty* arg, const Ty* param, int depth
         // converted to any pointer to function, so `take(i32 (*)(i32))` was chosen over `take(...)` for a lambda with
         // captures, a `[=]` capturing nothing or another signature, and isConvertible was true for them all, silently;
         // until 2026-12-23 a generic one still did.
-        if (!hasFunctionPointerConversion(a))
+        if (!hasFunctionPointerConversion(a) || closureRuledOut(a))
           return NotViable;
         Subst own;
         if (isGenericLambda(a) ? closureForPointer(a, types.unqualified(p->inner), own) == std::optional<const Ty*>(nullptr)
@@ -4998,6 +5009,15 @@ auto GlobalScope::Impl::constrainedName(const FunctionDecl* f) const -> std::str
   return f->name.empty() ? std::string("?") : maybeClosureCall(f) ? std::string("a lambda") : namePartText(f->name.last());
 }
 
+auto GlobalScope::Impl::instanceName(FunctionDecl* f, const Subst& classArgs) -> std::string
+{
+  if (closureCallOf(f))
+    return "the lambda's operator()";
+  const Ty* of = f->parent && f->parent->kind == NodeKind::ClassDecl ? substitute(selfType(f->parent), classArgs) : nullptr;
+  const std::string name = accessName(f);
+  return of && of->kind == TyKind::Class ? types.toString(of, &symbols) + name.substr(accessName(f->parent).size()) : name;
+}
+
 auto GlobalScope::Impl::constrainedClosure(const Ty* closure) -> ClosureCall*
 {
   LambdaExpr* l = lambdaOf(closure);
@@ -5853,9 +5873,14 @@ namespace
       for (size_t i = from; i < q.parts.size(); ++i)
       {
         const NamePart& part = q.parts[i];
-        auto placed = i == 0 && !part.special && !q.global ? places.find(part.symbol) : places.end();
+        const bool alone = i == 0 && !part.special && !q.global;
+        auto placed = alone ? places.find(part.symbol) : places.end();
         if (placed != places.end())
           out += "$" + std::to_string(placed->second);
+        else if (const Ty* argument = alone ? argumentOf(part.symbol) : nullptr)
+          out += "=" + std::to_string(uintptr_t(argument));
+        else if (const Decl* d = i + 1 == q.parts.size() && declared ? declared(q) : nullptr)
+          out += "@" + std::to_string(uintptr_t(d));
         else if (qualified || i + 1 == q.parts.size() || !part.templateArgs.empty())
           out += "#" + std::to_string(part.symbol) + "," + std::to_string(part.special) + "," + std::to_string(part.opToken);
         else
@@ -5864,9 +5889,20 @@ namespace
       }
     }
 
+    const Ty* argumentOf(uint32_t symbol) const
+    {
+      if (arguments)
+        for (const Subst::Pair& p : arguments->pairs)
+          if (p.param && p.param->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(p.param)->name == symbol)
+            return p.type;
+      return nullptr;
+    }
+
     uint32_t thisType = UINT32_MAX;
     uint32_t className = UINT32_MAX - 1;
     bool qualified = true;
+    const Subst* arguments = nullptr; // (its class's parameters as the types of an instance: sameConstraints)
+    std::function<const Decl*(const QualifiedName&)> declared; // (what another name names, for one that says it by its declaration)
     std::vector<std::string> classArguments;
     std::unordered_map<uint32_t, uint32_t> places;
     uint32_t next = 0;
@@ -5880,6 +5916,35 @@ auto GlobalScope::Impl::writtenConstraint(Span<Decl*> params, size_t first, cons
   names.placeParams(params);
   std::string constraints = names.ofParams(params, first); // (their constraints before the clause, as they are written)
   return constraints + names.of(const_cast<Expr*>(clause));
+}
+
+auto GlobalScope::Impl::sameConstraints(FunctionDecl* a, const Subst* ofA, FunctionDecl* b, const Subst* ofB) -> bool
+{
+  auto isConstrained = [](const FunctionDecl* f)
+  {
+    return f->requiresClause || std::any_of(f->templateParams.begin(), f->templateParams.end(), [](Decl* p)
+                                            { return static_cast<TemplateParamDecl*>(p)->isType && static_cast<TemplateParamDecl*>(p)->valueType; });
+  };
+  if (!isConstrained(a) && !isConstrained(b))
+    return true;
+  if (a->templateParams.size() != b->templateParams.size() || !a->requiresClause != !b->requiresClause)
+    return false;
+  auto written = [&](FunctionDecl* f, const Subst* of)
+  {
+    const LocalStack locals = constraintLocals(f, true);
+    WrittenNames names;
+    names.arguments = of;
+    names.declared = [&](const QualifiedName& q) -> const Decl* { return throughNamespaceUsing(lookupQualified(q, lexicalScopeOf(f), &locals, 0), 0).decl; };
+    names.placeParams(f->templateParams);
+    for (Decl* p : f->params)
+      names.place(static_cast<ParamDecl*>(p)->name);
+    std::string out;
+    for (Decl* p : f->templateParams)
+      if (static_cast<TemplateParamDecl*>(p)->isType) // (a constant's type is compared in the instance: Walker::withUsingOverloads)
+        out += names.of(static_cast<TemplateParamDecl*>(p)->valueType);
+    return out + names.of(f->requiresClause);
+  };
+  return written(a, ofA) == written(b, ofB);
 }
 
 auto GlobalScope::Impl::writtenDifference(const FunctionDecl* f, Decl* cls, const Ty* type, bool qualified) -> std::string
@@ -7416,9 +7481,18 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
     // the more constrained ([temp.func.order] 6.2.2; of two non-templates, [over.match.best] 2.6):
     // `template<SmallInt T>` over `template<Small T>` with SmallInt = Small<T> && integral<T>,
     // `requires integral<T>` over no requires clause. Two whose constraints neither subsumes stay
-    // tied: ambiguous (sameFunction keeps them apart). Until 2026-11-05 the first declared won. Of two instances' members
-    // that are no templates neither is the better by their constraints: they are no members of one class.
-    if (!someBetter && (templates || a.subst == b.subst) && a.f->templateParams.empty() == b.f->templateParams.empty() &&
+    // tied: ambiguous (sameFunction keeps them apart). Until 2026-11-05 the first declared won. Of members that are no
+    // templates neither is the better by their constraints but in one class: not two instances' members, nor a class's own
+    // and the one that a using-declaration brings in (until 2026-12-25 the more constrained of these). An instance is told by
+    // its arguments, which a caller may have for each candidate: std::isInvocable, false of a class with two such operators().
+    const bool friends = (a.f->flags & b.f->flags & DF_Friend) != 0;
+    auto oneInstance = [](const Subst* x, const Subst* y)
+    {
+      return x == y || (x && y && std::equal(x->pairs.begin(), x->pairs.end(), y->pairs.begin(), y->pairs.end(),
+                                             [](const Subst::Pair& p, const Subst::Pair& q) { return p.param == q.param && p.type == q.type; }));
+    };
+    const bool compared = templates || friends || (owningClassOf(a.f) == owningClassOf(b.f) && oneInstance(a.subst, b.subst));
+    if (!someBetter && compared && a.f->templateParams.empty() == b.f->templateParams.empty() &&
         (constrained(a.f) || constrained(b.f)) && equivalentParameters(a.f, b.f, a.subst, b.subst) && moreConstrained(a.f, b.f, a.subst, b.subst))
       return true;
     return someBetter;

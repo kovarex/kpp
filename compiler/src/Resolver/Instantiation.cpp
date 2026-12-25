@@ -1105,7 +1105,7 @@ auto GlobalScope::Impl::namedThroughUsings(const QualifiedName& name, const Look
     if (e.decl && e.decl->kind == NodeKind::FunctionDecl)
       functions.push_back(e);
   const size_t own = functions.size();
-  // The class's own function hides a base's of its parameters and qualifiers ([namespace.udecl] 14).
+  // The class's own function hides a base's of its parameters, qualifiers and constraints ([namespace.udecl] 14).
   auto hidden = [&](Decl* base)
   {
     const Ty* bt = declaredTypeOf(base, nullptr, depth + 1);
@@ -1113,7 +1113,8 @@ auto GlobalScope::Impl::namedThroughUsings(const QualifiedName& name, const Look
     for (size_t i = 0; i < own; ++i)
       if (const Ty* ot = declaredTypeOf(functions[i].decl, nullptr, depth + 1);
           bt && ot && bt->kind == TyKind::Function && ot->kind == TyKind::Function && (functions[i].decl->flags & quals) == (base->flags & quals) &&
-          ot->args.size() == bt->args.size() && std::equal(ot->args.begin(), ot->args.end(), bt->args.begin()))
+          ot->args.size() == bt->args.size() && std::equal(ot->args.begin(), ot->args.end(), bt->args.begin()) &&
+          sameConstraints(static_cast<FunctionDecl*>(functions[i].decl), nullptr, static_cast<FunctionDecl*>(base), nullptr))
         return true;
     return false;
   };
@@ -1368,7 +1369,8 @@ auto GlobalScope::Impl::functionArgument(const Lookup& l, Decl* param, int depth
     oneFunction = std::all_of(l.overloads->begin(), l.overloads->end(), [&](const Entry& e) {
       return e.decl && e.decl->kind == NodeKind::FunctionDecl && sameFunction(static_cast<FunctionDecl*>(l.decl), static_cast<FunctionDecl*>(e.decl));
     });
-  if (pt && pt->kind == TyKind::Auto && l.decl && l.decl->kind == NodeKind::FunctionDecl && oneFunction && l.decl->templateParams.empty())
+  if (pt && pt->kind == TyKind::Auto && l.decl && l.decl->kind == NodeKind::FunctionDecl && oneFunction && l.decl->templateParams.empty() &&
+      !constrainedAway(static_cast<FunctionDecl*>(l.decl), own))
     if (const Ty* named = namedType(l.decl, of, depth + 1); named && named->kind == TyKind::Function)
     {
       if (l.decl->parent && l.decl->parent->kind == NodeKind::ClassDecl && !(l.decl->flags & DF_Static))

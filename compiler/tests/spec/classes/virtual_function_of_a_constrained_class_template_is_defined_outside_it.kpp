@@ -1,0 +1,39 @@
+// spec: the requires clause that the definition of a member function outside its class template repeats is the class's ([temp.class.general] 3), none of the function's own: a virtual function is defined so, an override and a pure one's body too
+// factorio: ForceDataEditorGuiHelpers.kpp defines IntGuiSetting<T>::validate so; a guard beside classes/virtual_function_with_a_requires_clause_is_error, which has the function's own clause
+class Shape
+{
+public:
+  virtual i32 area() const = 0;
+};
+
+template<typename T> requires (sizeof(T) > 1)
+class Square : public Shape
+{
+public:
+  virtual i32 area() const override;
+  virtual i32 twice() const;
+  virtual i32 none() const = 0;
+};
+
+template<typename T> requires (sizeof(T) > 1)
+i32 Square<T>::area() const { return i32(sizeof(T) * sizeof(T)); }
+
+template<typename T> requires (sizeof(T) > 1)
+i32 Square<T>::twice() const { return 2 * this.area(); }
+
+template<typename T> requires (sizeof(T) > 1)
+i32 Square<T>::none() const { return 0; }
+
+class Four : public Square<i32>
+{
+public:
+  virtual i32 none() const override { return super::none() + 1; }
+};
+
+i32 main()
+{
+  const Four four;
+  const Shape& shape = four;
+  std::println(shape.area(), " ", four.twice(), " ", four.none());
+  return 0;
+}

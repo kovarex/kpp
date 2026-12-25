@@ -1,0 +1,23 @@
+// spec: a lambda that is not generic, written in a template whose arguments its requires clause does not hold for, is not called, converts to no pointer to function and has no call operator to name ([expr.prim.lambda.closure] 8): the traits and requirements say so
+// factorio: none; until 2026-12-25 the i64's converted to the pointer, silently, and the requirement that names its call operator held
+using Function = i32 (*)();
+
+template<typename F> i32 asked(F f)
+{
+  return i32(requires { f(); }) + 2 * i32(requires { static_cast<Function>(f); }) + 4 * i32(requires { +f; }) +
+         8 * i32(requires { &F::operator(); }) + 16 * i32(requires { f.operator()(); });
+}
+
+template<typename T> void show()
+{
+  auto f = []() requires (sizeof(T) < 8) { return 1; };
+  using F = decltype(f);
+  std::println(std::isConvertible<F, Function>, " ", std::isConstructible<Function, F>, " ", std::isInvocable<F>, " ", asked(f));
+}
+
+i32 main()
+{
+  show<i32>();
+  show<i64>();
+  return 0;
+}

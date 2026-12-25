@@ -1,0 +1,148 @@
+// spec: the requires clause of a class template's function edited in another file is followed by a compile server's next build: a requirement that asks for the function and a using-declaration beside one answer anew, and a call that no function takes now, or two, is an error
+// factorio: none; until 2026-12-25 the third step's call ran the function that its clause rules out, and size() the class's own in every step, silently
+// steps: any
+//--- step: the first clause holds for an i64, the second does not
+i32 main()
+{
+  std::println(Local<i64>().of(), " ", Beside<i64>().size(), " ", Asked<Local<i64>>, " ", asked(Local<i64>()));
+  return 0;
+}
+// expect: 1 2 true 1
+//--- file: local.kpp
+struct Base
+{
+  i32 size() const { return 2; }
+};
+template<typename T> struct Local
+{
+  i32 of() const requires (sizeof(T) < 16) { return 1; }
+};
+template<typename T> struct Beside : Base
+{
+  using Base::size;
+  i32 size() const requires (sizeof(T) < 8) { return 10; }
+};
+//--- file: asked.kpp
+template<typename L> concept Asked = requires (const L& l) { l.of(); };
+template<typename L> i32 asked(const L&)
+{
+  if constexpr (Asked<L>)
+    return 1;
+  return 3;
+}
+//--- step: neither does, and nothing calls the function
+i32 main()
+{
+  std::println(3, " ", Beside<i64>().size(), " ", Asked<Local<i64>>, " ", asked(Local<i64>()));
+  return 0;
+}
+// expect: 3 2 false 3
+//--- file: local.kpp
+struct Base
+{
+  i32 size() const { return 2; }
+};
+template<typename T> struct Local
+{
+  i32 of() const requires (sizeof(T) < 8) { return 1; }
+};
+template<typename T> struct Beside : Base
+{
+  using Base::size;
+  i32 size() const requires (sizeof(T) < 8) { return 10; }
+};
+//--- file: asked.kpp
+template<typename L> concept Asked = requires (const L& l) { l.of(); };
+template<typename L> i32 asked(const L&)
+{
+  if constexpr (Asked<L>)
+    return 1;
+  return 3;
+}
+//--- step: called all the same
+i32 main()
+{
+  std::println(Local<i64>().of(), " ", Beside<i64>().size(), " ", Asked<Local<i64>>, " ", asked(Local<i64>()));
+  return 0;
+}
+// error: Local<int64>::of cannot be called: its requires clause does not hold
+//--- file: local.kpp
+struct Base
+{
+  i32 size() const { return 2; }
+};
+template<typename T> struct Local
+{
+  i32 of() const requires (sizeof(T) < 8) { return 1; }
+};
+template<typename T> struct Beside : Base
+{
+  using Base::size;
+  i32 size() const requires (sizeof(T) < 8) { return 10; }
+};
+//--- file: asked.kpp
+template<typename L> concept Asked = requires (const L& l) { l.of(); };
+template<typename L> i32 asked(const L&)
+{
+  if constexpr (Asked<L>)
+    return 1;
+  return 3;
+}
+//--- step: the second holds, so two functions take the call
+i32 main()
+{
+  std::println(3, " ", Beside<i64>().size(), " ", Asked<Local<i64>>, " ", asked(Local<i64>()));
+  return 0;
+}
+// error: the call of size with () is ambiguous
+//--- file: local.kpp
+struct Base
+{
+  i32 size() const { return 2; }
+};
+template<typename T> struct Local
+{
+  i32 of() const requires (sizeof(T) < 8) { return 1; }
+};
+template<typename T> struct Beside : Base
+{
+  using Base::size;
+  i32 size() const requires (sizeof(T) < 16) { return 10; }
+};
+//--- file: asked.kpp
+template<typename L> concept Asked = requires (const L& l) { l.of(); };
+template<typename L> i32 asked(const L&)
+{
+  if constexpr (Asked<L>)
+    return 1;
+  return 3;
+}
+//--- step: the first step again
+i32 main()
+{
+  std::println(Local<i64>().of(), " ", Beside<i64>().size(), " ", Asked<Local<i64>>, " ", asked(Local<i64>()));
+  return 0;
+}
+// expect: 1 2 true 1
+//--- file: local.kpp
+struct Base
+{
+  i32 size() const { return 2; }
+};
+template<typename T> struct Local
+{
+  i32 of() const requires (sizeof(T) < 16) { return 1; }
+};
+template<typename T> struct Beside : Base
+{
+  using Base::size;
+  i32 size() const requires (sizeof(T) < 8) { return 10; }
+};
+//--- file: asked.kpp
+template<typename L> concept Asked = requires (const L& l) { l.of(); };
+template<typename L> i32 asked(const L&)
+{
+  if constexpr (Asked<L>)
+    return 1;
+  return 3;
+}

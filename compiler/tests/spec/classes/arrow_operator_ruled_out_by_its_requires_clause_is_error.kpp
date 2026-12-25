@@ -1,0 +1,24 @@
+// spec: an operator-> whose requires clause its class's arguments do not meet is no operator of the class's objects: `handle->id` is an error, in plain code and in a template's instance
+// factorio: none; a guard: the code generator refused both uses, "codegen does not support -> on something that is not a pointer yet"
+// error: arrow_operator_ruled_out_by_its_requires_clause_is_error.kpp:16: error: Handle<int64>::operator-> cannot be called: its requires clause does not hold (line 11)
+// error: arrow_operator_ruled_out_by_its_requires_clause_is_error.kpp:17: error: Handle<int64>::operator-> cannot be called: its requires clause does not hold (line 11) (in T = Handle<int64>)
+struct Item { i32 id = 7; };
+
+template<typename T>
+class Handle
+{
+public:
+  const Item* operator->() const requires (sizeof(T) < 8) { return &This::ITEM; }
+
+  static constexpr Item ITEM;
+};
+
+i32 ofHandle(const Handle<i64>& handle) { return handle->id; }
+template<typename T> i32 inTemplate(T handle) { return handle->id; }
+
+i32 main()
+{
+  Handle<i32> right;
+  std::println(right->id, " ", ofHandle(Handle<i64>()), " ", inTemplate(right), " ", inTemplate(Handle<i64>()));
+  return 0;
+}

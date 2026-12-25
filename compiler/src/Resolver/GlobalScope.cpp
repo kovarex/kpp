@@ -1210,6 +1210,8 @@ bool GlobalScope::checkClassInstances(size_t& from)
       impl->checkGivenTemplates(cls, c);
     if (c->file && !c->file->isImported && c->keyword == Kw::union_)
       impl->checkInstanceUnion(cls, c);
+    if (c->file && !c->file->isImported)
+      impl->checkInstanceDestructor(cls, c);
     if (std::none_of(membersRead(c).begin(), membersRead(c).end(), [](Decl* m) { return m->kind == NodeKind::StaticAssertDecl; }))
       return; // (most have none: no substitution and context to build for them)
     Subst subst = impl->substFor(cls);

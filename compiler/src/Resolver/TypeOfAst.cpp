@@ -2468,6 +2468,41 @@ auto GlobalScope::Impl::eligibleDestructor(ClassDecl* def, const Ty* of) -> Func
   return chosen;
 }
 
+auto GlobalScope::Impl::checkInstanceDestructor(const Ty* cls, ClassDecl* c) -> void
+{
+  std::vector<FunctionDecl*> written, eligible;
+  for (Decl* m : membersRead(c))
+    if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Destructor) && !(m->flags & DF_Friend))
+      written.push_back(static_cast<FunctionDecl*>(m));
+  if (std::none_of(written.begin(), written.end(), [](FunctionDecl* f) { return f->requiresClause; }))
+    return;
+  const Subst args = substFor(cls);
+  for (FunctionDecl* f : written)
+  {
+    const std::optional<bool> holds = f->requiresClause ? constraintValue(f->requiresClause, f, args) : true;
+    if (!holds)
+      return; // (what the clause itself says is wrong)
+    if (*holds)
+      eligible.push_back(f);
+  }
+  const std::string instance = types.toString(cls, &symbols);
+  if (eligible.empty())
+  {
+    reportCheckerError(c->file, written.front()->token,
+                       instance + " has no destructor: " + (written.size() == 1 ? "its requires clause does not hold" : "the requires clause of none holds") +
+                         " ([class.dtor] 4)");
+    return;
+  }
+  FunctionDecl* const chosen = eligibleDestructor(c, cls);
+  for (FunctionDecl* f : eligible)
+    if (f != chosen && !chosenByConstraints(chosen, f, args))
+    {
+      reportCheckerError(c->file, chosen->token, instance + " has two destructors, this one and that on " + placeFrom(c->file, f->file, f->token) +
+                                                   ": the requires clauses of both hold, and neither is the more constrained ([class.dtor] 4)");
+      return;
+    }
+}
+
 auto GlobalScope::Impl::publicBaseOf(const Ty* derived, const Ty* base, int depth) -> std::optional<bool>
 {
   derived = types.unqualified(types.stripRef(derived));
@@ -4191,6 +4226,9 @@ auto GlobalScope::Impl::triviallyDefaultConstructible(const Ty* t, int depth) ->
   ClassDecl* def = classDefinition(s.cls);
   if (!def)
     return std::nullopt;
+  const Subst args = substFor(s.cls);
+  bool ruledOut = false;
+  bool declared = false;
   for (Decl* m : membersRead(def))
   {
     if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef)) && static_cast<VariableDecl*>(m)->init)
@@ -4203,9 +4241,17 @@ auto GlobalScope::Impl::triviallyDefaultConstructible(const Ty* t, int depth) ->
       takesNone = takesNone && static_cast<ParamDecl*>(p)->defaultValue;
     if (!takesNone)
       continue; // (other constructors leave the implicit default one, kovarex 2026-11-17)
+    if (constrainedAway(f, args))
+    {
+      ruledOut = true;
+      continue;
+    }
     if ((f->flags & DF_Delete) || !defaultedWhereDeclared(f))
       return false;
+    declared = true;
   }
+  if (ruledOut && !declared)
+    return false; // (no default constructor at all, defaultConstructible)
   for (const ClassDecl::Base& b : def->bases)
     if (b.isVirtual)
       return false;

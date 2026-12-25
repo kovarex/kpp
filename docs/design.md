@@ -149,7 +149,14 @@ Clang's model, one file at a time with every name declared before its use, canno
     one whose constraints do not hold does not match, and of two with the same patterns, the one whose constraints
     subsume the other's is taken.
   - A requires clause after a function's parameters constrains a template, or a function of a class template; on any
-    other function it is an error ([dcl.decl] 4), since no call would ask it.
+    other function it is an error ([dcl.decl] 4), since no call would ask it, and so it is on a virtual function
+    ([class.virtual] 6), which each instance of its class has in its table.
+  - A function of a class template whose clause its class's arguments do not meet is called and named by nothing, also
+    where it is the only one of its name: with `i32 of() const requires (sizeof(T) < 8);`, `Local<i64>().of()` is an
+    error ("Local<int64>::of cannot be called: its requires clause does not hold"), so is `&Local<i64>::of`, and a
+    requirement that does either is false. It is declared all the same, so it hides its base's function of that name.
+  - The destructor that ends a class's objects is the one whose clause holds, the more constrained of two. An instance
+    of the class for which none holds, or two of which neither is the more constrained, is an error ([class.dtor] 4).
   - A compound requirement checks its result's type-constraint (`{ t.size() } -> Integral` is
     `Integral<decltype((t.size()))>`), and a nested requirement (`requires sizeof(T) <= 2;`) must evaluate to true.
   - A type-constraint names a concept ([temp.param] 2, [expr.prim.req.compound] 1.3): one naming a variable
@@ -4284,6 +4291,10 @@ the other base's.
   among them, each is a function of its own, ranked with its instance's arguments ([over.match.funcs]). `both ==
   i64(4)` runs Base<i64>'s operator on that base, and `Both both(i64(5));` makes that base by the inherited constructor
   and the other one by its default constructor ([class.inhctor.init]).
+- The class's own function hides the one of its parameters and qualifiers that a using-declaration brings in where the
+  constraints of both say the same too, each with its class's arguments ([namespace.udecl] 14). `i32 size() const
+  requires (sizeof(T) < 8)` beside `using Base::size;` leaves the class of an i64 the base's, and the class of an i32
+  both, which is ambiguous: of functions that are no templates, constraints decide between those of one class alone.
 - Two that take the arguments equally well are ambiguous, and so is a name that several bases have and no
   using-declaration decides. A member of a base that a class has twice is ambiguous though a using-declaration names it
   ([class.member.lookup]). Each of them is an error where the name is used.

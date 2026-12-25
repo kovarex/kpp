@@ -92,6 +92,9 @@
   // The pointer to its function that a closure converts to, noexcept as its call operator is under s: only of a lambda that
   // is not generic and has no lambda-capture ([expr.prim.lambda.closure] 8); null otherwise.
   const Ty* closureFunctionPointer(const Ty* closure, const Subst* s);
+  // Whether the requires clause of a lambda that is not generic does not hold for the arguments of the template around it: the
+  // closure is not called then and converts to no pointer. (A generic one's is asked with its own arguments: closureForPointer.)
+  bool closureRuledOut(const Ty* closure);
 
   // Rank of list-initializing an object of type p from a brace list's elements (C++'s
   // [over.ics.list]): a scalar from its one element (from none: value-initialized); a class from
@@ -593,6 +596,8 @@
   bool requiresHolds(FunctionDecl* f, const Subst& deduced);
   // f as a message about its constraints names it: "a lambda" for a closure's call operator.
   std::string constrainedName(const FunctionDecl* f) const;
+  // f as a message names it with the instance that it is a member of: `Local<int64>::of`.
+  std::string instanceName(FunctionDecl* f, const Subst& classArgs);
 
   // Whether f's associated constraints hold for the deduced arguments: its template parameters'
   // type-constraints (typeConstraintHolds), then its requires clause (requiresHolds). Until
@@ -769,6 +774,9 @@
   // The constraint of a template's header alone: those of its parameters from first on (params has the ones around them before
   // them) and its requires clause.
   std::string writtenConstraint(Span<Decl*> params, size_t first, const Expr* clause, bool qualified);
+  // Whether the constraints of two member functions say the same, as they are written, each with its class's arguments: a
+  // class's own function hides the one that a using-declaration brings in only where they do ([namespace.udecl] 14).
+  bool sameConstraints(FunctionDecl* a, const Subst* ofA, FunctionDecl* b, const Subst* ofB);
 
   // The definition that d says again, an earlier one of its name and scope ([basic.def.odr] 1), null where it says none: the
   // same specialization of a class, a variable or a function template, or the same function, d being a member defined outside its

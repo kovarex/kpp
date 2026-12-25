@@ -1,0 +1,55 @@
+// spec: a function of a class template whose own requires clause its class's arguments do not meet is no candidate of a call ([over.match.viable] 3), also where it is the only one of its name: of an object, through a pointer, by its class, in the class's own code, through a derived class, by its operator's name, in a function template and in a generic lambda
+// factorio: none; until 2026-12-25 each of these calls but `Local<i64>()(5)`, an error of the code generator, ran the function, silently
+// error: function_ruled_out_by_its_requires_clause_is_not_called_is_error.kpp:24: error: Asks<int64>::narrow cannot be called: its requires clause does not hold (line 23) (in T = int64)
+// error: function_ruled_out_by_its_requires_clause_is_not_called_is_error.kpp:29: error: Local<int64>::of cannot be called: its requires clause does not hold (line 16) (in T = int64)
+// error: function_ruled_out_by_its_requires_clause_is_not_called_is_error.kpp:32: error: Local<int64>::of cannot be called: its requires clause does not hold (line 16) (in T = Local<int64>)
+// error: function_ruled_out_by_its_requires_clause_is_not_called_is_error.kpp:34: error: Local<int64>::of cannot be called: its requires clause does not hold (line 16)
+// error: function_ruled_out_by_its_requires_clause_is_not_called_is_error.kpp:35: error: Local<int64>::of cannot be called: its requires clause does not hold (line 16)
+// error: function_ruled_out_by_its_requires_clause_is_not_called_is_error.kpp:36: error: Local<int64>::shared cannot be called: its requires clause does not hold (line 17)
+// error: function_ruled_out_by_its_requires_clause_is_not_called_is_error.kpp:37: error: Local<int64>::shared cannot be called: its requires clause does not hold (line 17)
+// error: function_ruled_out_by_its_requires_clause_is_not_called_is_error.kpp:38: error: Local<int64>::of cannot be called: its requires clause does not hold (line 16)
+// error: function_ruled_out_by_its_requires_clause_is_not_called_is_error.kpp:39: error: Local<int64>::operator() cannot be called: its requires clause does not hold (line 18)
+// error: function_ruled_out_by_its_requires_clause_is_not_called_is_error.kpp:40: error: Local<int64>::operator() cannot be called: its requires clause does not hold (line 18)
+// error: function_ruled_out_by_its_requires_clause_is_not_called_is_error.kpp:43: error: Local<int64>::of cannot be called: its requires clause does not hold (line 16) (in __auto_0 = Local<int64>)
+template<typename T> struct Local
+{
+  i32 of() const requires (sizeof(T) < 8) { return 1; }
+  static i32 shared() requires (sizeof(T) < 8) { return 2; }
+  i32 operator()(i32 n) const requires (sizeof(T) < 8) { return n; }
+};
+
+template<typename T> struct Asks
+{
+  i32 narrow() const requires (sizeof(T) < 8) { return 1; }
+  i32 ask() const { return this.narrow(); }
+};
+
+template<typename T> struct Derived : Local<T>
+{
+  i32 above() const { return super::of(); }
+};
+
+template<typename T> i32 asked(const T& value) { return value.of(); }
+
+i32 ofObject() { return Local<i64>().of(); }
+i32 throughPointer(const Local<i64>* local) { return local->of(); }
+i32 ofClass() { return Local<i64>::shared(); }
+i32 staticOfObject() { return Local<i64>().shared(); }
+i32 ofDerived() { return Derived<i64>().of(); }
+i32 called() { return Local<i64>()(5); }
+i32 calledByName() { return Local<i64>().operator()(5); }
+i32 inLambda()
+{
+  auto ask = [](const auto& value) { return value.of(); };
+  return ask(Local<i64>());
+}
+
+i32 main()
+{
+  Local<i32> right;
+  std::println(right.of(), Local<i32>::shared(), right(3), Asks<i32>().ask(), Derived<i32>().above(), asked(right));
+  std::println(ofObject(), throughPointer(nullptr), ofClass(), staticOfObject(), ofDerived(), called(), calledByName(),
+               inLambda());
+  std::println(Asks<i64>().ask(), Derived<i64>().above(), asked(Local<i64>()));
+  return 0;
+}

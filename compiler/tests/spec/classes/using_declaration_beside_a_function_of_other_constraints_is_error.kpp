@@ -1,0 +1,41 @@
+// spec: a class's own function and the one that a using-declaration brings in, alike but for their constraints, are both candidates; constraints decide between functions of one class alone ([over.match.best] 2.6), so a call that both take is ambiguous
+// factorio: none; until 2026-12-25 the class's own function hid the base's whatever the clauses said, so each call was 2, silently
+// error: using_declaration_beside_a_function_of_other_constraints_is_error.kpp:32: error: the call of size with () is ambiguous between int32() (
+// error: using_declaration_beside_a_function_of_other_constraints_is_error.kpp:33: error: the call of size with () is ambiguous between int32() (
+// error: using_declaration_beside_a_function_of_other_constraints_is_error.kpp:34: error: the call of size with () is ambiguous between int32() (
+class Plain
+{
+public:
+  i32 size() const { return 1; }
+};
+
+template<typename T> class Beside : public Plain
+{
+public:
+  using Plain::size;
+  i32 size() const requires (sizeof(T) < 8) { return 2; }
+};
+
+template<typename T> class Base
+{
+public:
+  i32 size() const requires (sizeof(T) < 8) { return 1; }
+};
+
+template<typename T> class Open : public Base<T>
+{
+public:
+  using Base<T>::size;
+  i32 size() const { return 2; }
+};
+
+i32 constrainedBesidePlain() { return Beside<i32>().size(); }
+i32 plainBesideConstrained() { return Open<i32>().size(); }
+template<typename L> i32 inTemplate(const L& l) { return l.size(); }
+
+i32 main()
+{
+  std::println(Beside<i64>().size(), " ", Open<i64>().size(), " ", constrainedBesidePlain(), " ", plainBesideConstrained(), " ",
+               inTemplate(Beside<i32>()));
+  return 0;
+}

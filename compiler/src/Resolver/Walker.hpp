@@ -1709,6 +1709,10 @@
     // A call of one plain function that takes its arguments neither by position nor by type, where why it does not by type
     // is known (impl.lastArgumentsByType.why: "its parameter mode is given twice by type ..."), design.md 32.
     void reportNotByType(const std::string& called, const std::vector<const Ty*>& argTypes, uint32_t token);
+    // Whether f, no template, is ruled out by its own requires clause under its class's arguments, `i32 of() const requires
+    // (sizeof(T) < 8)` of a Local<i64>: nothing calls or names it, also where it is the only function of its name
+    // ([over.match.viable] 3, [expr.prim.id.general] 5). An error then, `how` what the code does with it.
+    bool reportRuledOut(FunctionDecl* f, const Subst* classArgs, uint32_t token, const char* how);
     // A list's elements for class t (token: the list's, UINT32_MAX for the first element's): an aggregate's members take them,
     // and a class with constructors one of those (checkListConstruction).
     void checkAggregateElements(const Ty* t, Span<Expr*> elements, int depth = 0, uint32_t token = UINT32_MAX, bool ofBase = false);

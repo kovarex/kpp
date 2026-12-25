@@ -1,0 +1,51 @@
+// spec: nothing names a function of a class template whose own requires clause its class's arguments do not meet ([expr.prim.id.general] 5): neither its address, a member's and a static one's, nor its decay to a pointer, for a variable, an argument, a function template's argument or a template argument
+// factorio: none; until 2026-12-25 each of these but the template argument, an error of the code generator, was a pointer to the function, silently
+// error: function_ruled_out_by_its_requires_clause_is_not_named_is_error.kpp:21: error: Local<int64>::of cannot be named: its requires clause does not hold (line 12) (in T = int64)
+// error: function_ruled_out_by_its_requires_clause_is_not_named_is_error.kpp:28: error: Local<int64>::of cannot be named: its requires clause does not hold (line 12)
+// error: function_ruled_out_by_its_requires_clause_is_not_named_is_error.kpp:34: error: Local<int64>::shared cannot be named: its requires clause does not hold (line 13)
+// error: function_ruled_out_by_its_requires_clause_is_not_named_is_error.kpp:39: error: Local<int64>::shared cannot be named: its requires clause does not hold (line 13)
+// error: function_ruled_out_by_its_requires_clause_is_not_named_is_error.kpp:42: error: Local<int64>::shared cannot be named: its requires clause does not hold (line 13)
+// error: function_ruled_out_by_its_requires_clause_is_not_named_is_error.kpp:43: error: Local<int64>::shared cannot be named: its requires clause does not hold (line 13)
+// error: function_ruled_out_by_its_requires_clause_is_not_named_is_error.kpp:44: error: Local<int64>::shared cannot be named: its requires clause does not hold (line 13)
+template<typename T> struct Local
+{
+  i32 of() const requires (sizeof(T) < 8) { return 1; }
+  static i32 shared() requires (sizeof(T) < 8) { return 2; }
+};
+
+i32 call(i32 (*f)()) { return f(); }
+template<typename F> i32 callAny(F f) { return f(); }
+template<i32 (*F)()> i32 callGiven() { return F(); }
+template<typename T> i32 callOf()
+{
+  i32 (Local<T>::*f)() const = &Local<T>::of;
+  Local<T> local;
+  return (local.*f)();
+}
+
+i32 member()
+{
+  auto f = &Local<i64>::of;
+  Local<i64> local;
+  return (local.*f)();
+}
+i32 address()
+{
+  i32 (*f)() = &Local<i64>::shared;
+  return f();
+}
+i32 decayed()
+{
+  i32 (*f)() = Local<i64>::shared;
+  return f();
+}
+i32 argument() { return call(Local<i64>::shared); }
+i32 deduced() { return callAny(&Local<i64>::shared); }
+i32 given() { return callGiven<&Local<i64>::shared>(); }
+
+i32 main()
+{
+  std::println(callOf<i32>(), call(Local<i32>::shared), callAny(&Local<i32>::shared), callGiven<&Local<i32>::shared>());
+  std::println(callOf<i64>(), member(), address(), decayed(), argument(), deduced(), given());
+  return 0;
+}

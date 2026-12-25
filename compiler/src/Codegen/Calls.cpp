@@ -405,6 +405,9 @@ auto codegen::Emitter::useFunctionOnce(FunctionDecl* f, const TemplateArgs& args
   // address of. (Until 2026-12-23 the template's own ran, or the error was "no definition of it was found".)
   if (def != f && (def->flags & DF_Delete))
     unsupported(at ? at : f, "a call to the deleted function " + writtenName(f));
+  // (the checker's error, reportRuledOut, and this one where it let one through; a virtual function's clause is an error itself)
+  if (f->requiresClause && f->templateParams.empty() && !(f->flags & DF_Virtual) && !global.constraintsHold(f, args))
+    unsupported(at ? at : f, "a use of " + writtenName(f) + ", whose requires clause does not hold");
   // (`Flow::~Flow() = default;` out of line: the index made the declaration defaulted too, GlobalScope::settleDefaulted)
   if ((f->flags & DF_Default) && !f->body)
   {

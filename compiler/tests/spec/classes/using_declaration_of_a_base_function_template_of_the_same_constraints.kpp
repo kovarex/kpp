@@ -1,0 +1,40 @@
+// spec: a class's own function template hides the one that a using-declaration brings in where their parameters and constraints are the same, the template parameters taken by position: a requires clause before or after the parameters, a concept's parameter, and one about the class's argument ([namespace.udecl] 14)
+// factorio: none; until 2026-12-25 a constrained template hid nothing, so the first four calls were ambiguous: an error
+template<typename T> concept Small = sizeof(T) < 8;
+
+template<typename T> class Base
+{
+public:
+  template<typename U> i32 after(U) const requires (sizeof(U) < 8) { return 1; }
+  template<typename U> requires (sizeof(U) < 8) i32 before(U) const { return 1; }
+  template<Small U> i32 named(U) const { return 1; }
+  template<typename U> i32 ofClass(U) const requires Small<T> { return 1; }
+  template<typename U> i32 open(U) const { return 1; }
+  template<typename U> i32 closed(U) const requires Small<U> { return 1; }
+};
+
+template<typename T> class Derived : public Base<T>
+{
+public:
+  using Base<T>::after;
+  using Base<T>::before;
+  using Base<T>::named;
+  using Base<T>::ofClass;
+  using Base<T>::open;
+  using Base<T>::closed;
+  template<typename V> i32 after(V) const requires (sizeof(V) < 8) { return 2; }
+  template<typename V> requires (sizeof(V) < 8) i32 before(V) const { return 2; }
+  template<Small V> i32 named(V) const { return 2; }
+  template<typename V> i32 ofClass(V) const requires Small<T> { return 2; }
+  template<typename V> i32 open(V) const requires Small<V> { return 2; }
+  template<typename V> i32 closed(V) const { return 2; }
+};
+
+i32 main()
+{
+  const Derived<i32> derived;
+  std::println(derived.after(i32(1)), " ", derived.before(i32(1)), " ", derived.named(i32(1)), " ", derived.ofClass(i64(1)));
+  // Of two whose constraints differ the more constrained takes what both take, and the other one the rest.
+  std::println(derived.open(i32(1)), " ", derived.open(i64(1)), " ", derived.closed(i32(1)), " ", derived.closed(i64(1)));
+  return 0;
+}

@@ -1,0 +1,42 @@
+// spec: std::isInvocable and std::InvokeResult choose among a class's call operators as a call of the object does: of two alike but for their constraints the more constrained of those whose clause holds ([over.match.best] 2.6)
+// factorio: none; with kpp 0.2.3519 alone isInvocable was false of Scale<i8>, Scale<i32> and Derived<i8>, silently, and std::invoke did not take them
+template<typename T> concept Small = sizeof(T) < 8;
+template<typename T> concept Tiny = Small<T> && sizeof(T) < 3;
+
+template<typename T>
+class Scale
+{
+public:
+  i8 operator()(i32) const requires Tiny<T> { return 1; }
+  i16 operator()(i32) const requires Small<T> { return 2; }
+  i64 operator()(i32) const { return 8; }
+};
+
+// The same through a base, and for the object's own constness.
+template<typename T>
+class Derived : public Scale<T>
+{
+};
+
+template<typename T>
+class Turns
+{
+public:
+  i8 operator()() requires Small<T> { return 1; }
+  i16 operator()() { return 2; }
+  i64 operator()() const { return 8; }
+};
+
+template<typename F, typename... Args> usize sizeOfResult() { return sizeof(std::InvokeResult<F, Args...>); }
+
+i32 main()
+{
+  std::println(std::isInvocable<Scale<i8>, i32>, " ", std::isInvocable<Scale<i32>, i32>, " ", std::isInvocable<Scale<i64>, i32>,
+               " ", std::isInvocable<const Derived<i8>&, i32>);
+  std::println(sizeOfResult<Scale<i8>, i32>(), " ", sizeOfResult<Scale<i32>, i32>(), " ", sizeOfResult<Scale<i64>, i32>(), " ",
+               sizeOfResult<const Derived<i8>&, i32>());
+  std::println(sizeof(Scale<i8>()(1)), " ", sizeof(Scale<i32>()(1)), " ", sizeof(Scale<i64>()(1)), " ", sizeof(Derived<i8>()(1)));
+  std::println(sizeOfResult<Turns<i8>>(), " ", sizeOfResult<Turns<i64>>(), " ", sizeOfResult<const Turns<i8>>(), " ",
+               std::isInvocable<Turns<i8>&>);
+  return 0;
+}

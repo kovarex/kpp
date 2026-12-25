@@ -2637,6 +2637,15 @@ auto GlobalScope::Impl::Walker::reportNotByType(const std::string& called, const
   reportCheck(token, "no overload of " + called + " takes (" + list + "): " + impl.lastArgumentsByType.why);
 }
 
+auto GlobalScope::Impl::Walker::reportRuledOut(FunctionDecl* f, const Subst* classArgs, uint32_t token, const char* how) -> bool
+{
+  const Subst args = classArgs ? *classArgs : Subst{};
+  if (!f || !impl.constrainedAway(f, args))
+    return false;
+  reportCheck(token, impl.instanceName(f, args) + " cannot be " + how + ": its requires clause does not hold (" + Impl::placeFrom(file, f->file, f->token) + ")");
+  return true;
+}
+
 auto GlobalScope::Impl::Walker::calledText(const NamePart& name) const -> std::string
 {
   if (name.special == 2)
@@ -2835,10 +2844,20 @@ auto GlobalScope::Impl::Walker::checkTestDeclaration(FunctionDecl* f) -> void
 
 auto GlobalScope::Impl::Walker::checkConstrainsTemplate(FunctionDecl* f) -> void
 {
+  if (!f->requiresClause || activeSubst)
+    return;
   // (until 2026-12-23 passed over: `void save() requires(sizeof(void*) == 4);` was called wherever it stood)
-  if (f->requiresClause && f->templateParams.empty() && !activeSubst && !inGenericTemplate())
+  if (f->templateParams.empty() && !inGenericTemplate())
     reportCheck(f->requiresClause->token, "a requires-clause on a function that is no template, nor a member of a class template ([dcl.decl] 4): it would constrain no "
                                           "argument; `if constexpr` at the class's or the namespace's scope declares a function in some configurations only");
+  else if ((f->flags & (DF_Virtual | DF_Override | DF_Final | DF_Pure)) && f->classRequires != 1 && !probing && file && !file->isImported)
+  {
+    // (its own: the one of its class, which a definition outside it repeats, is before the other, if any. In a template's own walk
+    // reportCheck would leave it to the instances.)
+    const Expr* own = f->classRequires ? static_cast<const BinaryExpr*>(f->requiresClause)->rhs : f->requiresClause;
+    impl.reportCheckerError(file, own->token, "a virtual function takes no requires clause ([class.virtual] 6): each instance of its class has it, in its table of "
+                                              "virtual functions, whether the clause holds or not");
+  }
 }
 
 // Until 2026-12-01 such a specialisation was a function of its own, which a call of the name with any arguments ran:
@@ -4907,6 +4926,8 @@ auto GlobalScope::Impl::Walker::typeOfResolvedName(const Lookup& l, const NamePa
         if (bound())
           return impl.namedType(f, &s);
       }
+      if (onlyPlainCandidate(f, l.overloads) && reportRuledOut(f, args, e ? e->token : 0, "named"))
+        return unknown(Why::Name);
       return impl.namedType(f, args);
     }
     case NodeKind::ClassDecl:
@@ -5983,6 +6004,9 @@ auto GlobalScope::Impl::Walker::resolveName(NameExpr* e) -> const Ty*
           if (bound())
             return memberThroughThis(l, impl.namedType(f, &both), e);
         }
+        if (l.decl->kind == NodeKind::FunctionDecl && onlyPlainCandidate(l.decl, l.overloads) &&
+            reportRuledOut(static_cast<FunctionDecl*>(l.decl), &s, e->token, "named"))
+          return unknown(Why::Name); // (`&Local<i64>::of`)
         // `Bits<u64>::value<i8>` of `template<typename U> static constexpr U value`: its own arguments beside the instance's.
         // Until 2026-12-22 the instance's alone, "a local of unknown type" for `auto x = Bits<u64>::value<i8>;`.
         if (l.decl->kind == NodeKind::VariableDecl && e->name.last().hasTemplateArgs && !l.decl->templateParams.empty())
@@ -7218,6 +7242,8 @@ auto GlobalScope::Impl::Walker::closureCallNamed(NameExpr* e) -> const Ty*
                             "neither its address nor its type is known");
     return unknown(Why::Name);
   }
+  if (reportRuledOut(&call->decl, nullptr, e->token, "named"))
+    return unknown(Why::Name);
   e->resolved = &call->decl;
   ++stats.namesMember;
   return impl.namedFunctionType(&call->decl, call->signature, nullptr);
@@ -7287,8 +7313,12 @@ auto GlobalScope::Impl::Walker::objectForArrow(const Ty* t, const MemberExpr* m,
         arrow.type = impl.declaredTypeOf(pick, arrow.subst.pairs.empty() ? nullptr : &arrow.subst, 0);
       }
     }
-    if (arrow.decl && arrow.decl->kind == NodeKind::FunctionDecl)
-      noteCalled(m, static_cast<FunctionDecl*>(arrow.decl), t);
+    if (auto* f = arrow.decl && arrow.decl->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(arrow.decl) : nullptr)
+    {
+      if (reportRuledOut(f, &arrow.subst, m->token, "called"))
+        return types.unknown();
+      noteCalled(m, f, t);
+    }
     // `auto operator->() { return this->idIterator.operator->(); }`: what the body returns.
     if (arrow.decl && arrow.decl->kind == NodeKind::FunctionDecl &&
         (arrow.why == Why::Auto || (arrow.type && arrow.type->kind == TyKind::Function && impl.containsAuto(arrow.type->inner))))
@@ -7493,10 +7523,12 @@ auto GlobalScope::Impl::Walker::withUsingOverloads(const Lookup& l, const Ty* t,
   // read as its own, by position, of the same kinds, as g++ and clang have it (neither compares the
   // result types nor the defaults): Eigen's Map, whose `template<typename OtherDerived> Map&
   // operator=(const DenseBase<OtherDerived>&)` stands beside `using Base::operator=;` of MatrixBase's
-  // `Derived& operator=(const DenseBase<OtherDerived>&)`. Not where either is constrained (a
-  // requires-clause or a concept's parameter), whose template heads C++ compares: overload resolution
-  // chooses there. Until 2026-12-13 only plain functions hid, and a call of such a template was
-  // ambiguous: classes/using_declaration_of_a_base_function_template_hidden_by_the_class_s_own.
+  // `Derived& operator=(const DenseBase<OtherDerived>&)`. Until 2026-12-13 only plain functions hid, and a
+  // call of such a template was ambiguous:
+  // classes/using_declaration_of_a_base_function_template_hidden_by_the_class_s_own. A function hides only one of the
+  // same constraints (sameConstraints); where they differ, both are candidates. Until 2026-12-25 a function hid the base's
+  // whatever its own requires clause said: `i32 size() const requires (sizeof(T) < 8)` beside `using Base::size;` left the
+  // class of an i64 no size at all, and a template of the same constraints as the base's hid it nowhere.
   Subst ownArgs = owner ? impl.substFor(owner) : t && cls ? Subst{} : instanceArgs;
   auto inInstance = [&](FunctionDecl* f, const Subst* args)
   {
@@ -7505,21 +7537,9 @@ auto GlobalScope::Impl::Walker::withUsingOverloads(const Lookup& l, const Ty* t,
       ft = impl.declaredTypeOf(f, args, 0);
     return ft && ft->kind == TyKind::Function ? ft : nullptr;
   };
-  // (a function template whose template head C++ compares: a requires-clause, or a parameter that a concept constrains)
-  auto constrained = [](FunctionDecl* f)
-  {
-    if (f->requiresClause)
-      return true;
-    for (Decl* p : f->templateParams)
-      if (static_cast<TemplateParamDecl*>(p)->isType && static_cast<TemplateParamDecl*>(p)->valueType)
-        return true;
-    return false;
-  };
   auto hidden = [&](FunctionDecl* base, const Subst* baseSubst)
   {
     const uint32_t quals = DF_Const | DF_Volatile | DF_RefQual | DF_Static | DF_Variadic;
-    if (!base->templateParams.empty() && constrained(base))
-      return false;
     const Ty* bt = nullptr; // (computed for the first own function that could hide it)
     for (size_t i = 0; i < ownCount; ++i)
     {
@@ -7529,7 +7549,7 @@ auto GlobalScope::Impl::Walker::withUsingOverloads(const Lookup& l, const Ty* t,
         continue;
       // The base's template parameters as the class's function's, by position (`OtherDerived` of each).
       Subst asOwn;
-      bool alike = own->templateParams.empty() || !constrained(own);
+      bool alike = true;
       for (size_t k = 0; k < own->templateParams.size() && alike; ++k)
       {
         auto* op = static_cast<TemplateParamDecl*>(own->templateParams[k]);
@@ -7578,7 +7598,7 @@ auto GlobalScope::Impl::Walker::withUsingOverloads(const Lookup& l, const Ty* t,
       bool same = true;
       for (size_t a = 0; a < ot->args.size() && same; ++a)
         same = ot->args[a] == (asOwn.empty() ? bt->args[a] : impl.substitute(bt->args[a], asOwn));
-      if (same)
+      if (same && impl.sameConstraints(own, &ownArgs, base, baseSubst))
         return true;
     }
     return false;
@@ -10496,6 +10516,16 @@ auto GlobalScope::Impl::Walker::walkTemplateArgument(Node* arg) -> void
   walkingTemplateArgument = true;
   walkNode(arg);
   walkingTemplateArgument = outer;
+  // `Given<Local<i64>::shared>`: a name that was read as a type and is a function's (`&Local<i64>::shared` was told in its walk).
+  auto* named = arg && arg->kind == NodeKind::NamedType ? static_cast<NamedType*>(arg) : nullptr;
+  if (!named || !named->resolved || named->resolved->kind != NodeKind::FunctionDecl || !named->name.qualified())
+    return;
+  const Lookup l = impl.lookupQualified(named->name, ctx(), 0);
+  const Ty* instance = onlyPlainCandidate(l.decl, l.overloads) ? impl.staticMemberInstance(l, named->name, ctx(), 0) : nullptr;
+  if (!instance || instance->kind != TyKind::Class)
+    return;
+  const Subst s = impl.substFor(instance);
+  reportRuledOut(static_cast<FunctionDecl*>(l.decl), &s, named->token, "named");
 }
 
 auto GlobalScope::Impl::Walker::bindOperatorOperands(FunctionDecl* callee, bool member, Expr* lhs, Expr* rhs) -> void
@@ -16121,6 +16151,8 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
           reportDeductionConflict(d, l.overloads, argTypes, n->name.last(), nullptr, c->token); // `refConv(1, 2.0)` for `refConv(const T&, T)`
           reportTemplatesRejected(d, l.overloads, argTypes, c->args, n->name.last(), classSubst, nullptr, c->token); // `make(1)` for `make(T) -> typename T::Value`
         }
+        else if (reportRuledOut(static_cast<FunctionDecl*>(d), classSubst, c->token, "called"))
+          n->resolved = nullptr;
         else if (!impl.lastArgumentsByType.why.empty())
           reportNotByType(impl.namePartText(n->name.last()), argTypes, c->token); // `once(1, Mode::A, Mode::B)` (design.md 32)
         else if (auto* only = static_cast<FunctionDecl*>(d); !checkArgumentCount(&only->params, impl.declaredTypeOf(d, classSubst, 0), (only->flags & DF_Variadic) != 0, c->args, c->token,
@@ -16401,6 +16433,8 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
           reportDeductionConflict(r.decl, r.overloads, argTypes, last, object, m->token); // `box.both(1, 'c')` for `both(T, T)`
           reportTemplatesRejected(r.decl, r.overloads, argTypes, c->args, last, &r.subst, object, m->token); // `box.wide(1)` for `wide(T) requires (sizeof(T) > 4)`
         }
+        else if (reportRuledOut(static_cast<FunctionDecl*>(r.decl), &r.subst, m->token, "called"))
+          m->resolved = nullptr;
         else if (!impl.lastArgumentsByType.why.empty())
           reportNotByType(types.toString(types.unqualified(types.stripRef(object)), &impl.symbols) + "::" + impl.namePartText(last), argTypes, m->token);
         else if (auto* only = static_cast<FunctionDecl*>(r.decl);
@@ -16723,6 +16757,9 @@ auto GlobalScope::Impl::Walker::callResultOfValue(const Ty* t, CallExpr* c, cons
       }
       if (const Ty* through = surrogateCall())
         return through;
+      if (r.decl->kind == NodeKind::FunctionDecl && !r.instances && onlyPlainCandidate(r.decl, r.overloads) &&
+          reportRuledOut(static_cast<FunctionDecl*>(r.decl), &r.subst, c->token, "called"))
+        return unknown(Why::Overload);
       if (auto* only = static_cast<FunctionDecl*>(r.decl);
           !r.instances && onlyPlainCandidate(r.decl, r.overloads) && // `sink(d)` with a `void operator()(Base&& x)`, as for a name
           !checkArgumentCount(&only->params, impl.declaredTypeOf(only, &r.subst, 0), (only->flags & DF_Variadic) != 0, c->args, c->token, calleeName()))
@@ -19739,6 +19776,9 @@ auto GlobalScope::Impl::Walker::typeOfUnaryOperator(UnaryExpr* u, OperatorCall& 
         else if (Impl::isGenericLambda(s))
           reportHere(u->token, "`" + spelled + "closure` of a generic lambda: which instance's pointer is not known; convert it to the "
                                "pointer type wanted (`static_cast<i32 (*)(i32)>(closure)`)");
+        else if (impl.closureRuledOut(s))
+          reportHere(u->token, "`" + spelled + "closure` of a lambda whose requires clause does not hold: it converts to no pointer to "
+                               "function ([expr.prim.lambda.closure] 8)");
         else
           reportHere(u->token, "`" + spelled + "closure` of a lambda with a capture list: such a closure (`[k]`, `[&]`, `[=]`, "
                                "`[&this]`, whatever it captures) has no conversion to a pointer to function, as in C++ "

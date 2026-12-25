@@ -1,0 +1,58 @@
+// spec: the class's own function hides the one that a using-declaration brings in where the constraints of both say the same too, each with its class's arguments ([namespace.udecl] 14): where its own requires clause rules it out, the base's is called
+// factorio: none; until 2026-12-25 the class's own function hid the base's whatever its clause said, silently: beside.size() was 10, the requirements of Beside<i64> were false and Two<i64, i32>().size() was 3; `Beside<i64>::count()` was an error of the code generator
+class Plain
+{
+public:
+  i32 size() const { return 1; }
+  static i32 count() { return 2; }
+  i32 operator()() const { return 3; }
+};
+
+template<typename T> class Beside : public Plain
+{
+public:
+  using Plain::size;
+  using Plain::count;
+  using Plain::operator();
+  i32 size() const requires (sizeof(T) < 8) { return 10; }
+  static i32 count() requires (sizeof(T) < 8) { return 20; }
+  i32 operator()() const requires (sizeof(T) < 8) { return 30; }
+};
+
+template<typename T> class Base
+{
+public:
+  i32 size() const requires (sizeof(T) < 8) { return 1; }
+};
+
+// The same clause, with the class's own name for the parameter.
+template<typename Value> class Same : public Base<Value>
+{
+public:
+  using Base<Value>::size;
+  i32 size() const requires (sizeof(Value) < 8) { return 2; }
+};
+
+// The clause of each asks about another type, or about the same one.
+template<typename Key, typename Value> class Two : public Base<Value>
+{
+public:
+  using Base<Value>::size;
+  i32 size() const requires (sizeof(Key) < 8) { return 3; }
+};
+
+template<typename L> concept Sized = requires(const L& l) { l.size(); };
+template<typename L> concept Counted = requires { L::count(); };
+template<typename L> concept Called = requires(const L& l) { l(); };
+
+template<typename L> i32 sizeOf(const L& l) { return l.size(); }
+
+i32 main()
+{
+  const Beside<i64> beside;
+  std::println(beside.size(), " ", Beside<i64>::count(), " ", beside(), " ", sizeOf(beside));
+  std::println(Sized<Beside<i64>>, " ", Counted<Beside<i64>>, " ", Called<Beside<i64>>);
+  std::println(Same<i32>().size(), " ", sizeOf(Same<i32>()), " ", Sized<Same<i32>>, " ", Sized<Same<i64>>);
+  std::println(Two<i32, i32>().size(), " ", Two<i32, i64>().size(), " ", Two<i64, i32>().size(), " ", Sized<Two<i64, i64>>);
+  return 0;
+}

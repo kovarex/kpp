@@ -1,0 +1,26 @@
+// spec: an instance of a class template of whose destructors none has a requires clause that its arguments meet has no destructor, and one two of whose destructors do, neither the more constrained, has two: an error at the class ([class.dtor] 4), whatever the program does with it
+// factorio: none; until 2026-12-25 the One<i64> ended without a destructor and the first of Two<i32>'s two was run, silently
+// error: destructor_ruled_out_by_its_requires_clause_is_error.kpp:8: error: One<int64> has no destructor: its requires clause does not hold ([class.dtor] 4)
+// error: destructor_ruled_out_by_its_requires_clause_is_error.kpp:13: error: Two<int32> has two destructors, this one and that on line 14: the requires clauses of both hold, and neither is the more constrained ([class.dtor] 4)
+template<typename T> struct One
+{
+  T value = T(1);
+  ~One() requires (sizeof(T) < 8) { std::println("one ", this.value); }
+};
+template<typename T> struct Two
+{
+  T value = T(2);
+  ~Two() requires (sizeof(T) < 8) { std::println("small ", this.value); }
+  ~Two() requires (sizeof(T) < 5) { std::println("smaller ", this.value); }
+  ~Two() requires (sizeof(T) >= 8) { std::println("large ", this.value); }
+};
+
+i32 main()
+{
+  One<i32> right;
+  Two<i64> large;
+  One<i64> none;
+  Two<i32> both;
+  std::println(right.value, " ", large.value, " ", none.value, " ", both.value);
+  return 0;
+}

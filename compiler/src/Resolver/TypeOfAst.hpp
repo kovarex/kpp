@@ -485,6 +485,8 @@
   // any destructor written: TOptional<int32>'s `~TOptional() requires (!isTriviallyDestructible<T>)` made it not trivially
   // destructible, nor trivially copyable, silently (spec classes/constrained_special_members_of_a_class_template).
   FunctionDecl* eligibleDestructor(ClassDecl* def, const Ty* of);
+  // An error for instance cls of class template c that has no such destructor, though c declares one, or two alike ([class.dtor] 4).
+  void checkInstanceDestructor(const Ty* cls, ClassDecl* c);
 
   // Whether derived reaches base, a class it derives from, through bases it derives from publicly, so that converting a
   // derived object to it is accessible to all ([conv.ptr] 3, [class.access.base] 4), as std::is_convertible and
@@ -728,7 +730,7 @@
   // reach: of t's own constructor and destructor, at depth 0.
   std::optional<bool> defaultConstructible(const Ty* t, int depth = 0, const Ty* constructing = nullptr, bool isBase = false,
                                            Reach reach = Reach::PublicOnly);
-  // Whether f, a constructor of a class with these arguments, is none of it: its requires clause does not hold for them.
+  // Whether f, no template, is no member of a class with these arguments: its requires clause does not hold for them.
   bool constrainedAway(FunctionDecl* f, const Subst& classArgs);
 
   std::optional<bool> triviallyDefaultConstructible(const Ty* t, int depth = 0);

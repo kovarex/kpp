@@ -1,0 +1,36 @@
+// spec: a function that its own requires clause rules out is declared all the same, so it hides its base's function of that name ([class.member.lookup]): a requirement that calls it does not hold, and only a qualified name finds the base's
+// factorio: none; a guard: a repair that leaves such a function out of the class's scope finds the base's
+struct Base
+{
+  i32 size() const { return 1; }
+  static i32 count() { return 2; }
+  i32 operator()() const { return 3; }
+};
+
+template<typename T>
+struct Local : Base
+{
+  i32 size() const requires (sizeof(T) < 8) { return 10; }
+  static i32 count() requires (sizeof(T) < 8) { return 20; }
+  i32 operator()() const requires (sizeof(T) < 8) { return 30; }
+};
+
+template<typename L> concept Sized = requires(const L& l) { l.size(); };
+template<typename L> concept Counted = requires { L::count(); };
+template<typename L> concept Called = requires(const L& l) { l(); };
+
+template<typename L> auto sizeOf(const L& l, i32) -> decltype(l.size()) { return l.size(); }
+template<typename L> i32 sizeOf(const L&, ...) { return -1; }
+
+template<typename L> void show()
+{
+  std::println(Sized<L>, " ", Counted<L>, " ", Called<L>, " ", sizeOf(L(), 0), " ", L().Base::size(), " ", L::Base::count());
+}
+
+i32 main()
+{
+  show<Local<i32>>();
+  show<Local<i64>>();
+  std::println(Local<i32>().size(), " ", Local<i32>::count(), " ", Local<i32>()());
+  return 0;
+}

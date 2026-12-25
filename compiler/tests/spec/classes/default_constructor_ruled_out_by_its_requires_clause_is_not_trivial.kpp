@@ -1,0 +1,50 @@
+// spec: a class whose default constructor its requires clause rules out has none, so it is not trivially default constructible either, nor is a class that holds one or derives from it ([meta.unary.prop]), the constructor defaulted or not
+// factorio: none; until 2026-12-25 isTriviallyDefaultConstructible was true of the i64's Defaulted, Holds and Derived, silently, while isDefaultConstructible was false
+template<typename T>
+class Defaulted
+{
+public:
+  Defaulted() requires (sizeof(T) < 8) = default;
+
+  T value;
+};
+
+template<typename T>
+class Written
+{
+public:
+  Written() requires (sizeof(T) < 8) : value(T(1)) {}
+
+  T value;
+};
+
+template<typename T>
+class Holds
+{
+public:
+  Defaulted<T> held;
+};
+
+template<typename T>
+class Derived : public Defaulted<T>
+{
+};
+
+template<typename T> void show()
+{
+  std::println(std::isTriviallyDefaultConstructible<T>, " ", std::isDefaultConstructible<T>, " ",
+               std::isNothrowDefaultConstructible<T>, " ", std::isTriviallyCopyable<T>);
+}
+
+i32 main()
+{
+  show<Defaulted<i32>>();
+  show<Defaulted<i64>>();
+  show<Written<i32>>();
+  show<Written<i64>>();
+  show<Holds<i32>>();
+  show<Holds<i64>>();
+  show<Derived<i32>>();
+  show<Derived<i64>>();
+  return 0;
+}

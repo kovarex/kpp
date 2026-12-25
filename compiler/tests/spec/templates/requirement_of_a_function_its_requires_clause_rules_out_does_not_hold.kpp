@@ -1,0 +1,35 @@
+// spec: a requirement that calls or names a function of a class template whose own requires clause its class's arguments do not meet does not hold, nor does a substitution that does so form ([temp.deduct] 8): the next overload is taken
+// factorio: none; until 2026-12-25 the requirements for an i64 that name the function or call the operator held, silently, and named took its first overload
+struct Item { i32 id = 7; };
+
+template<typename T> struct Local
+{
+  i32 of() const requires (sizeof(T) < 8) { return 1; }
+  static i32 shared() requires (sizeof(T) < 8) { return 2; }
+  const Item* operator->() const requires (sizeof(T) < 8) { return nullptr; }
+};
+template<auto F> struct Given { };
+
+template<typename L> concept Calls = requires (const L& l) { l.of(); };
+template<typename L> concept Names = requires { &L::of; };
+
+template<typename L> auto named(i32) -> decltype(&L::of, 1) { return 1; }
+template<typename L> i32 named(...) { return 2; }
+template<typename L> auto called(const L& l, i32) -> decltype(l.of()) { return l.of(); }
+template<typename L> i32 called(const L&, ...) { return 2; }
+
+template<typename L> void show()
+{
+  std::println(Calls<L>, " ", Names<L>, " ", requires { L::shared(); }, " ", requires { &L::shared; }, " ",
+               requires { L::shared; }, " ", requires (const L& l) { l->id; });
+  std::println(requires { static_cast<i32 (*)()>(L::shared); }, " ", requires { typename Given<&L::of>; }, " ",
+               requires { typename Given<L::shared>; });
+  std::println(named<L>(0), " ", called(L(), 0));
+}
+
+i32 main()
+{
+  show<Local<i32>>();
+  show<Local<i64>>();
+  return 0;
+}

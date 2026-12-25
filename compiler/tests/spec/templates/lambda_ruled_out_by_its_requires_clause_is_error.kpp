@@ -1,0 +1,63 @@
+// spec: a lambda that is not generic, written in a template whose arguments its requires clause does not hold for, is not called ([over.match.viable] 3), by its operator's name neither, and converts to no pointer to function ([expr.prim.lambda.closure] 8), declared, assigned, returned or as an argument
+// factorio: none; until 2026-12-25 all of these but the two calls ran it, silently
+// error: lambda_ruled_out_by_its_requires_clause_is_error.kpp:16: error: no f takes (): its constraints are not satisfied (line 15) (in T = int64)
+// error: lambda_ruled_out_by_its_requires_clause_is_error.kpp:21: error: the lambda does not take (): its constraints are not satisfied (line 20) (in T = int64)
+// error: lambda_ruled_out_by_its_requires_clause_is_error.kpp:25: error: a lambda whose requires clause does not hold converts to no pointer to function ([expr.prim.lambda.closure] 8) (in T = int64)
+// error: lambda_ruled_out_by_its_requires_clause_is_error.kpp:31: error: a lambda whose requires clause does not hold converts to no pointer to function ([expr.prim.lambda.closure] 8) (in T = int64)
+// error: lambda_ruled_out_by_its_requires_clause_is_error.kpp:36: error: a lambda whose requires clause does not hold converts to no pointer to function ([expr.prim.lambda.closure] 8) (in T = int64)
+// error: lambda_ruled_out_by_its_requires_clause_is_error.kpp:38: error: a lambda whose requires clause does not hold converts to no pointer to function ([expr.prim.lambda.closure] 8) (in T = int64)
+// error: lambda_ruled_out_by_its_requires_clause_is_error.kpp:41: error: `+closure` of a lambda whose requires clause does not hold: it converts to no pointer to function ([expr.prim.lambda.closure] 8) (in T = int64)
+// error: lambda_ruled_out_by_its_requires_clause_is_error.kpp:47: error: the lambda's operator() cannot be named: its requires clause does not hold (line 46) (in T = int64)
+i32 call(i32 (*f)()) { return f(); }
+
+template<typename T> i32 called()
+{
+  auto f = []() requires (sizeof(T) < 8) { return 1; };
+  return f();
+}
+template<typename T> i32 calledByName()
+{
+  auto f = []() requires (sizeof(T) < 8) { return 1; };
+  return f.operator()();
+}
+template<typename T> i32 declared()
+{
+  i32 (*f)() = []() requires (sizeof(T) < 8) { return 1; };
+  return f();
+}
+template<typename T> i32 assigned()
+{
+  i32 (*f)() = nullptr;
+  f = []() requires (sizeof(T) < 8) { return 1; };
+  return f();
+}
+template<typename T> auto returned() -> i32 (*)()
+{
+  return []() requires (sizeof(T) < 8) { return 1; };
+}
+template<typename T> i32 argument() { return call([]() requires (sizeof(T) < 8) { return 1; }); }
+template<typename T> i32 promoted()
+{
+  auto f = +[]() requires (sizeof(T) < 8) { return 1; };
+  return f();
+}
+template<typename T> i32 named()
+{
+  auto f = []() requires (sizeof(T) < 8) { return 1; };
+  auto p = &decltype(f)::operator();
+  return (f.*p)();
+}
+
+template<typename T> i32 all()
+{
+  return called<T>() + calledByName<T>() + declared<T>() + assigned<T>() + returned<T>()() + argument<T>() + promoted<T>() +
+         named<T>();
+}
+
+i32 main()
+{
+  std::println(all<i32>());
+  std::println(called<i64>(), calledByName<i64>(), declared<i64>(), assigned<i64>(), returned<i64>()(), argument<i64>(),
+               promoted<i64>(), named<i64>());
+  return 0;
+}

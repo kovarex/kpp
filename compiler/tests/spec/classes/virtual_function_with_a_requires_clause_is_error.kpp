@@ -1,0 +1,27 @@
+// spec: a virtual function takes no requires clause ([class.virtual] 6): each instance of its class template has a place for it in its table of virtual functions, whether or not the clause holds
+// factorio: none; until 2026-12-25 the calls through a Shape<i64>& ran both functions, whose clauses do not hold, silently
+// error: virtual_function_with_a_requires_clause_is_error.kpp:10: error: a virtual function takes no requires clause ([class.virtual] 6): each instance of its class has it, in its table of virtual functions, whether the clause holds or not
+// error: virtual_function_with_a_requires_clause_is_error.kpp:18: error: a virtual function takes no requires clause ([class.virtual] 6): each instance of its class has it, in its table of virtual functions, whether the clause holds or not
+// error: virtual_function_with_a_requires_clause_is_error.kpp:25: error: Shape<int64>::area cannot be called: its requires clause does not hold (line 10)
+template<typename T>
+class Shape
+{
+public:
+  virtual i32 area() const requires (sizeof(T) < 8) { return 1; }
+  virtual i32 sides() const { return 4; }
+};
+
+template<typename T>
+class Square : public Shape<T>
+{
+public:
+  virtual i32 sides() const override requires (sizeof(T) < 8) { return 5; }
+};
+
+i32 main()
+{
+  const Square<i64> square;
+  const Shape<i64>& shape = square;
+  std::println(shape.area(), " ", shape.sides());
+  return 0;
+}

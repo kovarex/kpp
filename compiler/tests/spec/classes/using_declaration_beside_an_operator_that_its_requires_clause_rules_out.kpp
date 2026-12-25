@@ -1,0 +1,49 @@
+// spec: an operator of a base that a using-declaration brings in is called where the class's own one of its parameters is ruled out by its requires clause: a binary and a unary one, a subscript, a comparison with its rewritten form, and by the operator's name
+// factorio: none; until 2026-12-25 the class's own operator hid the base's whatever its clause said: "no operator+ between Derived<int64> and int32"
+class Base
+{
+public:
+  i32 operator+(i32 n) const { return 1 + n; }
+  i32 operator-() const { return 2; }
+  i32 operator[](i32 n) const { return 3 + n; }
+  bool operator==(const Base&) const { return true; }
+  bool operator==(i32 n) const { return n == 4; }
+  Base& operator+=(i32) { return this; }
+};
+
+template<typename T> class Derived : public Base
+{
+public:
+  using Base::operator+;
+  using Base::operator-;
+  using Base::operator[];
+  using Base::operator==;
+  using Base::operator+=;
+  i32 operator+(i32 n) const requires (sizeof(T) < 8) { return 10 + n; }
+  i32 operator-() const requires (sizeof(T) < 8) { return 20; }
+  i32 operator[](i32 n) const requires (sizeof(T) < 8) { return 30 + n; }
+  bool operator==(i32 n) const requires (sizeof(T) < 8) { return n == 40; }
+  Derived& operator+=(i32) requires (sizeof(T) < 8) { return this; }
+};
+
+template<typename L> concept Added = requires(const L& l) { l + 1; };
+template<typename L> concept Negated = requires(const L& l) { -l; };
+template<typename L> concept Read = requires(const L& l) { l[1]; };
+template<typename L> concept Compared = requires(const L& l) { l == 4; 4 != l; };
+
+template<typename L> void show(const L& l)
+{
+  std::println(l + 1, " ", -l, " ", l[1], " ", l == 4, " ", l != 40, " ", 4 == l, " ", 40 != l);
+}
+
+i32 main()
+{
+  Derived<i64> derived;
+  std::println(derived + 1, " ", -derived, " ", derived[1], " ", derived == 4, " ", derived != 40, " ", 4 == derived, " ",
+               40 != derived);
+  std::println(derived.operator+(1), " ", derived.operator-(), " ", derived.operator[](1), " ", derived.operator==(4), " ",
+               (derived += 1) == 4);
+  std::println(Added<Derived<i64>>, " ", Negated<Derived<i64>>, " ", Read<Derived<i64>>, " ", Compared<Derived<i64>>);
+  show(derived);
+  return 0;
+}
