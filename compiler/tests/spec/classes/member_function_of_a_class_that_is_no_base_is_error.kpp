@@ -3,7 +3,7 @@
 // error: member_function_of_a_class_that_is_no_base_is_error.kpp:31: error: Robot has no member Other::get: Other is none of its bases
 // error: member_function_of_a_class_that_is_no_base_is_error.kpp:32: error: Robot has no member Other::get: Other is none of its bases
 // error: member_function_of_a_class_that_is_no_base_is_error.kpp:33: error: Robot has no member Hook<Other, Other>::get: Hook<Other, Other> is none of its bases
-// error: member_function_of_a_class_that_is_no_base_is_error.kpp:34: error: Wheel has no member Robot::get: Robot is none of its bases
+// error: member_function_of_a_class_that_is_no_base_is_error.kpp:34: error: Wheel has no member Robot::ofBases: Robot is none of its bases
 struct Other
 {
   i32 number = 3;
@@ -31,7 +31,7 @@ struct Robot : Wheel, Hook<Robot, Wheel>
 i32 plain(const Robot& robot) { return robot.Other::get(); }
 i32 pointer(const Robot* robot) { return robot->Other::get(); }
 i32 instance(const Robot& robot) { return robot.Hook<Other, Other>::get(); }
-i32 derived(const Wheel& wheel) { return wheel.Robot::get(); }
+i32 derived(const Wheel& wheel) { return wheel.Robot::ofBases(); }
 i32 main()
 {
   Robot robot;
