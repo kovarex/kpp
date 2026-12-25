@@ -96,7 +96,9 @@ static void processEnd(ProgramThread* thread)
     end.created = thread->created;
     IncrementEpoch(thr);
   }
-  // The heap gets the block back, and its next user has its own shadow written: nothing to reset, unlike the stack.
+  // Both are other memory by now, whose shadow is not this thread's to reset: its end was noted with that done.
+  thr->stk_addr = 0;
+  thr->stk_size = 0;
   thr->tls_addr = 0;
   thr->tls_size = 0;
   releaseHeldBlocks(thread);
@@ -136,6 +138,8 @@ static void NTAPI noteThreadEnd(void*, DWORD reason, void*)
   // C code may get their heap blocks next, whose memory is new to kpp code then.
   MemoryResetRange(thr, 0, thr->tls_addr, thr->tls_size);
   MemoryResetRange(thr, 0, thread->errorNumber, sizeof(int));
+  // The rest of the end runs on the stack, but no kpp code. (it takes none of the runtime's locks)
+  DontNeedShadowFor(thr->stk_addr, thr->stk_size);
   uptr head = atomic_load_relaxed(&endedThreads);
   do
     thread->nextEnded = reinterpret_cast<ProgramThread*>(head);
@@ -167,7 +171,6 @@ static void takeThreadLocals(ThreadState* thr, uptr pc)
 // The state the runtime's own allocations need already.
 static ThreadState* prepareThread()
 {
-  // (an ended thread's stack may be this one's: its shadow is reset before this thread's is written)
   processEndedThreads();
   MaybeSpawnBackgroundThread();
   auto* thread = static_cast<ProgramThread*>(InternalAlloc(sizeof(ProgramThread), nullptr, alignof(ProgramThread)));

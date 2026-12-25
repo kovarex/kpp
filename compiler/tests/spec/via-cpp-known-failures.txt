@@ -56,11 +56,13 @@ build kpp/sanitize_thread_windows_handles_are_clean  --sanitize thread for Windo
 build kpp/sanitize_thread_windows_library_thread_locals_end  --sanitize thread for Windows is refused beside --via-cpp: the calls in an exception's handlers get their operand bundles in kpp's IR
 build kpp/sanitize_thread_windows_mains_thread_local_race_is_reported  --sanitize thread for Windows is refused beside --via-cpp: the calls in an exception's handlers get their operand bundles in kpp's IR
 build kpp/sanitize_thread_windows_memory_mapped_again_is_clean  --sanitize thread for Windows is refused beside --via-cpp: the calls in an exception's handlers get their operand bundles in kpp's IR
+build kpp/sanitize_thread_windows_memory_where_a_stack_was_is_clean  --sanitize thread for Windows is refused beside --via-cpp: the calls in an exception's handlers get their operand bundles in kpp's IR
 build kpp/sanitize_thread_windows_own_function_is_not_wrapped  --sanitize thread for Windows is refused beside --via-cpp: the calls in an exception's handlers get their operand bundles in kpp's IR
 build kpp/sanitize_thread_windows_pool_thread_is_clean  --sanitize thread for Windows is refused beside --via-cpp: the calls in an exception's handlers get their operand bundles in kpp's IR
 build kpp/sanitize_thread_windows_pool_thread_race_is_reported  --sanitize thread for Windows is refused beside --via-cpp: the calls in an exception's handlers get their operand bundles in kpp's IR
 build kpp/sanitize_thread_windows_pool_work_is_clean  --sanitize thread for Windows is refused beside --via-cpp: the calls in an exception's handlers get their operand bundles in kpp's IR
 build kpp/sanitize_thread_windows_pulsed_event_is_clean  --sanitize thread for Windows is refused beside --via-cpp: the calls in an exception's handlers get their operand bundles in kpp's IR
+build kpp/sanitize_thread_windows_race_where_a_stack_was_is_reported  --sanitize thread for Windows is refused beside --via-cpp: the calls in an exception's handlers get their operand bundles in kpp's IR
 build kpp/sanitize_thread_windows_report_keeps_last_error  --sanitize thread for Windows is refused beside --via-cpp: the calls in an exception's handlers get their operand bundles in kpp's IR
 build kpp/sanitize_thread_windows_static_mutex_at_exit_is_clean  --sanitize thread for Windows is refused beside --via-cpp: the calls in an exception's handlers get their operand bundles in kpp's IR
 build kpp/sanitize_thread_windows_suppressed_file_outside_ascii  --sanitize thread for Windows is refused beside --via-cpp: the calls in an exception's handlers get their operand bundles in kpp's IR

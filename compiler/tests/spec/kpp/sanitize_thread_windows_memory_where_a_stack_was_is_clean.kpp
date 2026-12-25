@@ -1,0 +1,45 @@
+// spec: under `--sanitize thread` for Windows memory the detector does not see taken (by a function it does not wrap) where an ended thread's stack was has nothing of that thread's, also before the detector has done what the thread's end needs: no report
+// target: windows (its functions)
+// kpp: --sanitize thread
+// exit: 0
+extern "C" void GetCurrentThreadStackLimits(u64* low, u64* high);
+extern "C" int GetExitCodeThread(void* thread, unsigned long* code);
+extern "C" void Sleep(unsigned long milliseconds);
+extern "C" void* GetModuleHandleA(const char* name);
+extern "C" void* GetProcAddress(void* module, const char* name);
+
+std::Atomic<u64> stack;
+
+unsigned long noteStack(void*)
+{
+  u64 low = 0;
+  u64 high = 0;
+  GetCurrentThreadStackLimits(&low, &high);
+  stack.store(low, std::MemoryOrder::relaxed);
+  return 0;
+}
+
+// Memory where the stack of an ended thread was; null where the system put something else there first.
+i32* takeStack()
+{
+  void* thread = std::win32::CreateThread(nullptr, 0, noteStack, nullptr, 0, nullptr);
+  unsigned long code = 259;
+  while (code == 259) // (still active; asking orders nothing)
+  {
+    Sleep(1);
+    release_assert(GetExitCodeThread(thread, &code) != 0);
+  }
+  auto allocate = (void* (*)(void*, usize, u32, u32))GetProcAddress(GetModuleHandleA("kernel32.dll"), "VirtualAlloc");
+  void* place = reinterpret_cast<void*>(stack.load(std::MemoryOrder::relaxed));
+  Sleep(1);
+  return reinterpret_cast<i32*>(allocate(place, 65536, 0x3000, 4));
+}
+
+int main()
+{
+  i32* memory = nullptr;
+  for (i32 tries = 0; !(memory = takeStack());)
+    release_assert(++tries <= 100);
+  ++memory[0];
+  return memory[0] == 1 ? 0 : 1;
+}

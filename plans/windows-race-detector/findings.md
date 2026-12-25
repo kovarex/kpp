@@ -107,7 +107,8 @@ Direct3D 11 device, 100 of each other kind. Smallest and largest address seen (t
     the loader's lock (measured), and a report holds the runtime's locks while it loads dbghelp.dll, which takes the
     loader's: registering there could deadlock (read, not seen). The pass begins every function it instruments with that call.
   - **A thread's end is only queued in the TLS callback**, for the same reason; the next thread that starts, waits for a
-    thread or exits does the rest.
+    thread or exits does the rest. The shadow of the stack is reset in the callback, without a lock: by the time the rest is
+    done other memory can be there, where a late reset hid a race and none yet made one up (both seen).
   - **`CloseHandle` is not wrapped.** A wait finds the thread by `GetThreadId(handle)`; the id stays the thread's while a
     handle is open, so duplicated handles work and a reused handle value cannot mislead. An id keeps its last clock
     with its thread's creation time, as Windows gives it to another thread after some 300,000 more (measured).

@@ -1,0 +1,60 @@
+// spec: under `--sanitize thread` for Windows a race in memory that took the place of an ended thread's stack is reported, though the detector does what the thread's end needs only after the first of the two accesses
+// target: windows (its functions)
+// kpp: --sanitize thread
+// exit: 66
+// stderr: WARNING: ThreadSanitizer: data race (pid=
+extern "C" void* VirtualAlloc(void* address, usize size, u32 type, u32 protection);
+extern "C" void GetCurrentThreadStackLimits(u64* low, u64* high);
+extern "C" int GetExitCodeThread(void* thread, unsigned long* code);
+extern "C" void Sleep(unsigned long milliseconds);
+
+std::Atomic<u64> stack;
+std::Atomic<i32*> given;
+
+unsigned long noteStack(void*)
+{
+  u64 low = 0;
+  u64 high = 0;
+  GetCurrentThreadStackLimits(&low, &high);
+  stack.store(low, std::MemoryOrder::relaxed);
+  return 0;
+}
+
+// Memory where the stack of a thread was that has ended, whose end no wait tells the detector; null where the system put
+// something else there first.
+i32* takeStack()
+{
+  void* thread = std::win32::CreateThread(nullptr, 0, noteStack, nullptr, 0, nullptr);
+  unsigned long code = 259;
+  while (code == 259) // (still active; asking orders nothing)
+  {
+    Sleep(1);
+    release_assert(GetExitCodeThread(thread, &code) != 0);
+  }
+  void* place = reinterpret_cast<void*>(stack.load(std::MemoryOrder::relaxed));
+  Sleep(1);
+  return reinterpret_cast<i32*>(VirtualAlloc(place, 65536, 0x3000, 4));
+}
+
+void write()
+{
+  i32* memory = nullptr;
+  while (!(memory = given.load(std::MemoryOrder::relaxed)))
+    Sleep(1);
+  memory[0] = 2;
+}
+
+void nothing() {}
+
+int main()
+{
+  std::Thread writer(write);
+  i32* memory = nullptr;
+  for (i32 tries = 0; !(memory = takeStack());)
+    release_assert(++tries <= 100);
+  memory[0] = 1;
+  std::Thread(nothing).join(); // (a start does what ended threads left)
+  given.store(memory, std::MemoryOrder::relaxed);
+  writer.join();
+  return 0;
+}

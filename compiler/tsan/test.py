@@ -34,8 +34,10 @@ windows_cpp_library_blocks_are_clean windows_cpp_library_locks_are_clean windows
 windows_critical_section_is_clean windows_errno_is_clean
 windows_event_timeout_orders_nothing windows_exit_beside_running_threads windows_handle_to_wait_alone_is_clean
 windows_handles_are_clean windows_library_thread_locals_end windows_mains_thread_local_race_is_reported
-windows_memory_mapped_again_is_clean windows_own_function_is_not_wrapped windows_pool_thread_is_clean
+windows_memory_mapped_again_is_clean windows_memory_where_a_stack_was_is_clean
+windows_own_function_is_not_wrapped windows_pool_thread_is_clean
 windows_pool_thread_race_is_reported windows_pool_work_is_clean windows_pulsed_event_is_clean
+windows_race_where_a_stack_was_is_reported
 windows_report_keeps_last_error windows_static_mutex_at_exit_is_clean windows_suspended_thread_is_clean
 windows_thread_id_is_set_before_it_runs windows_too_deep_recursion_is_reported
 windows_wild_pointer_is_reported windows_write_after_resume_is_reported write_after_atomic_notify_is_reported'''
@@ -58,6 +60,7 @@ FUNCTIONS = {'condition_timeout_orders_nothing': 'kpp.main work', 'data_race_is_
              'race_after_longjmps_is_reported': 'write write', 'race_in_a_heap_block_is_reported': 'kpp.main work',
              'shared_mutex_writes_of_readers_are_reported': 'work work', 'use_of_a_freed_block_is_reported': 'kpp.main work',
              'windows_event_timeout_orders_nothing': 'kpp.main work', 'windows_pool_thread_race_is_reported': 'kpp.main work',
+             'windows_race_where_a_stack_was_is_reported': 'kpp.main write',
              'windows_report_keeps_last_error': 'kpp.main work', 'windows_write_after_resume_is_reported': 'kpp.main work',
              'write_after_atomic_notify_is_reported': 'kpp.main work'}
 
