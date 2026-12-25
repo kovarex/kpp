@@ -185,27 +185,32 @@
     // The source text from one token up to (not including) another.
     std::string sourceText(uint32_t fromToken, uint32_t toToken);
 
-    // Builds a CallerLocation {file, line, column, function} for the call at `at`, in a fresh slot.
-    std::string callerLocation(const Ty* pt, Node* at);
-    // The same for the call whose default arguments are being emitted (callerSiteAt), from its own file.
+    // The function that the code being emitted is written in. A lambda's code is written in the function that the lambda is, in a
+    // default argument the parameter's, whichever function emits it; in none (a global's initializer, a data member's default), null.
+    FunctionDecl* functionWrittenIn() const;
+    // Builds a CallerLocation {file, line, column, function} for the call whose default arguments are being emitted
+    // (callerSiteAt), from its own file, in a fresh slot.
     std::string callerSiteLocation(const Ty* pt);
     // Around a default argument, written in `file`, of the call at `at`: `caller` in it, and in the defaults of the calls in it,
     // is that call's location, the outermost one's where that call is in a default argument itself. What it reports is of its
     // own file.
     struct DefaultArgumentScope
     {
-      DefaultArgumentScope(Emitter& e, Node* at, ParsedFile* file) : siteAt(e.callerSiteAt), siteFile(e.callerSiteFile), fileNow(e.currentFile)
+      DefaultArgumentScope(Emitter& e, Node* at, ParsedFile* file)
+        : siteAt(e.callerSiteAt), siteFile(e.callerSiteFile), siteIn(e.callerSiteIn), fileNow(e.currentFile)
       {
         if (!e.callerSiteAt)
         {
           e.callerSiteAt = at;
           e.callerSiteFile = e.currentFile;
+          e.callerSiteIn = e.functionWrittenIn();
         }
         e.currentFile = file;
       }
 
       Restore<Node*> siteAt;
       Restore<ParsedFile*> siteFile;
+      Restore<FunctionDecl*> siteIn;
       Restore<ParsedFile*> fileNow;
     };
     void noteTestCall(FunctionDecl* f, const TemplateArgs& args, Node* at);

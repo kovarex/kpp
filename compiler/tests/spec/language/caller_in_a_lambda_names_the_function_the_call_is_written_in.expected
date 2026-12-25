@@ -1,0 +1,7 @@
+first: takes takesInner takesGeneric typed Box::own Box::given
+       (none) (none) (none) (none) (none) (none)
+second: takes takesInner takesGeneric typed Box::own Box::given
+        (none) (none) (none) (none) (none) (none)
+globals: (none) (none)
+calls: calls/calls
+calls: callsInALambda/callsInALambda

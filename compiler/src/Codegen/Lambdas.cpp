@@ -1029,6 +1029,7 @@ auto codegen::Emitter::emitLambda(LambdaExpr* l, const Ty* t, const Ty* callTy, 
       constContext = nullptr;
   }
   resetFunctionState();
+  lambdaBody = l;
   if (sh.debugInfo && debuggerSpellingDiffers(name) && name == info.functionName)
   {
     // (its name in the debugger's spelling: as closureFor makes the IR name)

@@ -889,8 +889,23 @@ auto codegen::Emitter::sourceText(uint32_t fromToken, uint32_t toToken) -> std::
   return std::string(currentFile->text.substr(first.offset, last.offset + last.length - first.offset));
 }
 
-auto codegen::Emitter::callerLocation(const Ty* pt, Node* at) -> std::string
+auto codegen::Emitter::functionWrittenIn() const -> FunctionDecl*
 {
+  if (!lambdaBody)
+    return currentFunction;
+  Decl* d = lambdaBody->ownFunction ? lambdaBody->ownFunction->parent : lambdaBody->closure ? lambdaBody->closure->parent : nullptr;
+  // (one in the body of a lambda written outside any function is in that lambda's own, which has the closure's name, one nobody writes)
+  auto ofLambda = [&](const FunctionDecl* f) { return !f->name.empty() && sym(f->name.last().symbol).starts_with("__lambda_"); };
+  while (d && (d->kind != NodeKind::FunctionDecl || ofLambda(static_cast<const FunctionDecl*>(d))))
+    d = d->parent;
+  return static_cast<FunctionDecl*>(d);
+}
+
+auto codegen::Emitter::callerSiteLocation(const Ty* pt) -> std::string
+{
+  Restore<ParsedFile*> fileRestore(currentFile);
+  currentFile = callerSiteFile;
+  Node* at = callerSiteAt;
   const Ty* t = types.stripRef(pt);
   if (!t || !isClass(t))
     unsupported(at, "a caller location parameter whose type is not a class");
@@ -900,24 +915,17 @@ auto codegen::Emitter::callerLocation(const Ty* pt, Node* at) -> std::string
   std::string addr = newObjectSlot(t, at);
   uint32_t token = at->kind == NodeKind::CallExpr ? static_cast<CallExpr*>(at)->callee->token : at->token; // the callee's name
   auto [line, column] = lineColumnOf(token);
-  // In a lambda written in a function body: that function, not whichever function emitted the
-  // lambda first (which varies with the threads' order).
-  Decl* writtenIn = lambdaContext ? lambdaContext->parent : nullptr;
-  FunctionDecl* named = writtenIn && writtenIn->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(writtenIn) : currentFunction;
-  std::string function = named ? writtenName(named) : std::string();
+  // The function that the call is written in (functionWrittenIn). Until 2026-12-25 a call in a lambda that no function holds named
+  // the one that emitted the lambda first, which varied with the threads' order, one in a lambda in such a lambda that one's
+  // closure, and the default argument of a lambda's parameter the function that the lambda is written in, not the lambda's caller,
+  // all silently (spec language/caller_in_a_lambda_names_the_function_the_call_is_written_in).
+  std::string function = callerSiteIn ? writtenName(callerSiteIn) : std::string();
   append(fn, "  store ptr ", cStringConstant(programPathOf(currentFile)), ", ptr ", gep(info.name, addr, 0), "\n");
   std::string lineValue = lineOperand(line); // (its load first)
   append(fn, "  store i32 ", lineValue, ", ptr ", gep(info.name, addr, 1), "\n");
   append(fn, "  store i32 ", decimal(column), ", ptr ", gep(info.name, addr, 2), "\n");
   append(fn, "  store ptr ", cStringConstant(function), ", ptr ", gep(info.name, addr, 3), "\n");
   return addr;
-}
-
-auto codegen::Emitter::callerSiteLocation(const Ty* pt) -> std::string
-{
-  Restore<ParsedFile*> fileRestore(currentFile);
-  currentFile = callerSiteFile;
-  return callerLocation(pt, callerSiteAt);
 }
 
 auto codegen::Emitter::conditionHolds(FunctionDecl* f) -> bool

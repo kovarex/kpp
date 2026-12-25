@@ -1,0 +1,55 @@
+// spec: the function that a CallerLocation names is the one the call is written in, whichever function runs or compiles the code first: a call in a lambda that is a function's default argument is written in that function, one in a lambda in such a lambda too, one in a lambda that a global, a constant or a data member's default holds in none (an empty name, as in a global's initializer), and `caller` in the default argument of a lambda's parameter is the place of the lambda's call. (Until 2026-12-25 the first and the third named whichever function was compiled first, which varied from build to build, the second the lambda's own name, `__lambda_…`, and the last the function that the lambda is written in, all silently.)
+const char* nameOf(std::CallerLocation here = caller) { return here.function_name(); }
+const char* shown(const char* s) { return *s ? s : "(none)"; }
+
+const char* takes(const char* name = [] { return nameOf(); }()) { return name; }
+const char* takesInner(const char* name = [] { return [] { return nameOf(); }(); }()) { return name; }
+const char* takesGeneric(const char* name = [](auto n) { return n > 0 ? nameOf() : ""; }(1)) { return name; }
+template<typename T> const char* typed(const char* name = [] { return nameOf(); }()) { return name; }
+
+struct Box
+{
+  i32 n = 1;
+  const char* own() const { return [] { return nameOf(); }(); }
+  const char* given(const char* name = [] { return nameOf(); }()) const { return name; }
+};
+
+struct Kit
+{
+  const char* made = [] { return nameOf(); }();
+  const char* inner = [] { return [] { return nameOf(); }(); }();
+  std::Function<const char*()> held = [] { return nameOf(); };
+};
+
+const char* GLOBAL = nameOf();
+const char* GLOBAL_LAMBDA = [] { return nameOf(); }();
+inline constexpr auto LATER = [] { return nameOf(); };
+inline constexpr auto INNER = [] { return [] { return nameOf(); }(); };
+inline constexpr auto GENERIC = [](auto n) { return n > 0 ? nameOf() : ""; };
+
+// each used by two functions
+void first()
+{
+  std::println("first: ", takes(), " ", takesInner(), " ", takesGeneric(), " ", typed<i32>(), " ", Box().own(), " ", Box().given());
+  std::println("       ", shown(Kit().made), " ", shown(Kit().inner), " ", shown(Kit().held()), " ", shown(LATER()), " ", shown(INNER()), " ", shown(GENERIC(1)));
+}
+void second()
+{
+  std::println("second: ", takes(), " ", takesInner(), " ", takesGeneric(), " ", typed<i32>(), " ", Box().own(), " ", Box().given());
+  std::println("        ", shown(Kit().made), " ", shown(Kit().inner), " ", shown(Kit().held()), " ", shown(LATER()), " ", shown(INNER()), " ", shown(GENERIC(1)));
+}
+
+// a lambda's own default argument: the lambda's call
+auto maker() { return [](const char* name = nameOf(), const char* part = caller.function_name()) { return std::String(name) + "/" + part; }; }
+void calls() { std::println("calls: ", maker()()); }
+void callsInALambda() { std::println("calls: ", [] { return maker()(); }()); }
+
+i32 main()
+{
+  first();
+  second();
+  std::println("globals: ", shown(GLOBAL), " ", shown(GLOBAL_LAMBDA));
+  calls();
+  callsInALambda();
+  return 0;
+}
