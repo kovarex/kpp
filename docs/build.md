@@ -279,7 +279,11 @@ not by an LLVM pass), so kpp has its own.
   - What a DLL does, the system's or another, is out of reach for good: annotate the kpp code around it as above, or
     suppress the kpp function the report names (`race:SocketAddress::lookUp` in the suppressions file).
   - Memory from 0400'0000'0000 to 7d00'0000'0000 (`MappingWindows`, tsan_platform.h), where Windows puts nothing by
-    itself: accesses there are not checked, and the program's end says how many there were.
+    itself: accesses there are not checked, and the program's end says how many there were. The detector's own memory is
+    there (1000'0000'0000 to 2000'0000'0000 and 3000'0000'0000 to 3400'0000'0000): an access of kpp code's to it, through a
+    wrong pointer, is an error that stops the program with exit code 66. One of C code's is not seen and does not crash.
+  - A heap block's size after something the detector does not see changed it in place (`_expand`, a DLL's `HeapReAlloc`):
+    the block is taken for one of C code's, so a race with its `free` or a use after it is not reported.
 - Its shadow memory takes 2.5 bytes for each byte the program touches, all of it counted against the machine's commit
   limit. It is committed as it is touched, by a vectored exception handler: a debugger that stops at access violations
   stops there too.

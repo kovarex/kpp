@@ -421,7 +421,7 @@ ALWAYS_INLINE USED void MemoryAccess(ThreadState* thr, uptr pc, uptr addr,
                                      uptr size, AccessType typ) {
 #if SANITIZER_WINDOWS  // kpp: its shadow would be another address's.
   if (UNLIKELY(IsOutsideLayout(addr)))
-    return CountAccessOutsideLayout(addr);
+    return CountAccessOutsideLayout(thr, pc, addr);
 #endif
   RawShadow* shadow_mem = MemToShadow(addr);
   UNUSED char memBuf[4][64];
@@ -459,7 +459,7 @@ ALWAYS_INLINE USED void MemoryAccess16(ThreadState* thr, uptr pc, uptr addr,
                                        AccessType typ) {
 #if SANITIZER_WINDOWS  // kpp: its shadow would be another address's.
   if (UNLIKELY(IsOutsideLayout(addr)))
-    return CountAccessOutsideLayout(addr);
+    return CountAccessOutsideLayout(thr, pc, addr);
 #endif
   const uptr size = 16;
   FastState fast_state = thr->fast_state;
@@ -500,7 +500,7 @@ ALWAYS_INLINE USED void UnalignedMemoryAccess(ThreadState* thr, uptr pc,
                                               AccessType typ) {
 #if SANITIZER_WINDOWS  // kpp: its shadow would be another address's.
   if (UNLIKELY(IsOutsideLayout(addr)))
-    return CountAccessOutsideLayout(addr);
+    return CountAccessOutsideLayout(thr, pc, addr);
 #endif
   DCHECK_LE(size, 8);
   FastState fast_state = thr->fast_state;
@@ -681,7 +681,7 @@ template <bool is_read>
 void MemoryAccessRangeT(ThreadState* thr, uptr pc, uptr addr, uptr size) {
 #if SANITIZER_WINDOWS  // kpp: its shadow would be another address's.
   if (UNLIKELY(IsOutsideLayout(addr) || IsOutsideLayout(addr + size - 1)))
-    return CountAccessOutsideLayout(addr);
+    return CountAccessOutsideLayout(thr, pc, addr);
 #endif
   const AccessType typ =
       (is_read ? kAccessRead : kAccessWrite) | kAccessNoRodata;

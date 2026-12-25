@@ -1,0 +1,14 @@
+// spec: under `--sanitize thread` for Windows a kpp access through a wrong pointer that hits the detector's own memory, where the program has none, stops the program with an error that names the access, as it would crash without the detector
+// target: windows (its detector's memory)
+// kpp: --sanitize thread
+// exit: 66
+// stderr: FATAL: ThreadSanitizer: the program accessed 0x123400000000, which is the race detector's own memory
+u64 address = 0x123400000000;
+
+int main()
+{
+  i32* wrong = reinterpret_cast<i32*>(address);
+  *wrong = 5;
+  std::println("wrote ", *wrong);
+  return 0;
+}

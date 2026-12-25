@@ -37,13 +37,15 @@ windows_handles_are_clean windows_library_thread_locals_end windows_mains_thread
 windows_memory_mapped_again_is_clean windows_own_function_is_not_wrapped windows_pool_thread_is_clean
 windows_pool_thread_race_is_reported windows_pool_work_is_clean windows_pulsed_event_is_clean
 windows_report_keeps_last_error windows_static_mutex_at_exit_is_clean windows_suspended_thread_is_clean
-windows_thread_id_is_set_before_it_runs windows_write_after_resume_is_reported write_after_atomic_notify_is_reported'''
+windows_thread_id_is_set_before_it_runs
+windows_wild_pointer_is_reported windows_write_after_resume_is_reported write_after_atomic_notify_is_reported'''
 # What a report says beside its being one.
 MESSAGES = {'destructor_changing_vptr_is_reported': 'data race on vptr (ctor/dtor vs virtual call)',
             'lock_order_inversion_is_reported': 'lock-order-inversion (potential deadlock)',
             'race_in_a_heap_block_is_reported': 'Location is heap block of size 4000000 at ',
             'use_of_a_freed_block_is_reported': 'WARNING: ThreadSanitizer: heap-use-after-free',
-            'windows_block_freed_again_by_c_code_is_reported': 'WARNING: ThreadSanitizer: heap-use-after-free'}
+            'windows_block_freed_again_by_c_code_is_reported': 'WARNING: ThreadSanitizer: heap-use-after-free',
+            'windows_wild_pointer_is_reported': 'FATAL: ThreadSanitizer: the program accessed 0x123400000000'}
 # Where the address of its race is in the heap block the report names.
 OFFSETS = {'race_in_a_heap_block_is_reported': 3600000}
 # The most functions the stacks of the main thread's and the other thread's access have.
@@ -172,6 +174,9 @@ def main():
         'before: 1 1\nafter: 0 0\nagain: 1 1\nclocks ran out: 2\nsum: 7999998000000\n')
     run('an address outside the layout', [compile('outside.c', INSTRUMENT)], 0,
         ('6 a\n', ['WARNING: 6 accesses were not checked', 'the first: 0x50000000000']))
+    crash = compile('crash.c', INSTRUMENT)
+    for arguments_of_crash in ([], ['null']):
+        run(f'a jump to {"null" if arguments_of_crash else "the shadow memory"}', [crash, *arguments_of_crash], 0xC0000005, '')
     run('a taken address', [compile('taken.c', INSTRUMENT)], 66,
         ('', ['cannot reserve the shadow memory at 0x100000000000-0x200000000000', '0x123400000000 is taken']))
 

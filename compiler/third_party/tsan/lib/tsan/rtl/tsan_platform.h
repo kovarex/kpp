@@ -1079,7 +1079,7 @@ void InitializeShadowMemoryPlatform();
 // kpp: defined in compiler/tsan/shadow.cpp.
 void ResetShadowMemory();
 void ZeroShadowRange(uptr begin, uptr end);
-void CountAccessOutsideLayout(uptr addr);
+void CountAccessOutsideLayout(ThreadState *thr, uptr pc, uptr addr);
 #endif
 void WriteMemoryProfile(char *buf, uptr buf_size, u64 uptime_ns);
 int ExtractResolvFDs(void *state, int *fds, int nfd);

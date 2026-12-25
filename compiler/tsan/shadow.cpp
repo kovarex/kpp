@@ -38,7 +38,10 @@ static bool commit(uptr begin, uptr end)
 static LONG CALLBACK commitTouched(EXCEPTION_POINTERS* exception)
 {
   const EXCEPTION_RECORD& record = *exception->ExceptionRecord;
-  if (record.ExceptionCode != EXCEPTION_ACCESS_VIOLATION || !isShadow(record.ExceptionInformation[1]))
+  // (a jump to an address there faults again however much is committed: the program crashes as without the detector)
+  if (record.ExceptionCode != EXCEPTION_ACCESS_VIOLATION || record.ExceptionInformation[0] == EXCEPTION_EXECUTE_FAULT)
+    return EXCEPTION_CONTINUE_SEARCH;
+  if (!isShadow(record.ExceptionInformation[1]))
     return EXCEPTION_CONTINUE_SEARCH;
   const uptr begin = RoundDownTo(record.ExceptionInformation[1], CHUNK);
   if (!commit(begin, begin + CHUNK))
@@ -156,8 +159,15 @@ void ResetShadowMemory()
   forEachCommitted(ShadowBeg(), ShadowEnd(), ZeroShadowRange);
 }
 
-void CountAccessOutsideLayout(uptr address)
+void CountAccessOutsideLayout(ThreadState* thr, uptr pc, uptr address)
 {
+  // (it would succeed, and could change what the detector knows)
+  if (isShadow(address))
+  {
+    Printf("FATAL: ThreadSanitizer: the program accessed 0x%zx, which is the race detector's own memory, through a wrong pointer:\n", address);
+    PrintCurrentStack(thr, pc);
+    Die();
+  }
   if (atomic_fetch_add(&accessesOutside, 1, memory_order_relaxed) == 0)
     atomic_store_relaxed(&firstOutside, address);
 }

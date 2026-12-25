@@ -17,7 +17,8 @@ x86-64. `compiler/tsan/build.py` builds it into a static library with kpp's own 
   - lib/tsan/rtl/tsan_platform.h, tsan_rtl.h: `MappingWindows`, the memory layout of a Windows process, and
     `IsOutsideLayout`.
   - lib/tsan/rtl/tsan_rtl.cpp: a reset calls `ResetShadowMemory` (shadow.cpp), not a `memset` of the whole shadow.
-  - lib/tsan/rtl/tsan_rtl_access.cpp: an access outside the layout is counted, not recorded at another address's shadow;
+  - lib/tsan/rtl/tsan_rtl_access.cpp: an access outside the layout is counted, not recorded at another address's shadow
+    (one of the shadow itself stops the program);
     the shadow of a large range is zeroed by its pages (`ZeroShadowRange`, shadow.cpp), as elsewhere, not written whole.
   - lib/tsan/rtl/tsan_interface.inc, tsan_rtl.h: `__tsan_func_entry` makes a thread known that the program did not start
     (`EnterForeignThread`, threads.cpp), and tsan_report.cpp says so of it, not that it is a GCD worker.

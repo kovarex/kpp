@@ -132,6 +132,9 @@ Direct3D 11 device, 100 of each other kind. Smallest and largest address seen (t
   `UnmapViewOfFile` are wrapped for kpp code alone, to clear the shadow of their range.
 - **A wrapped name the program defines itself is left alone in every module and library** (`ownWrappedFunctions`). It works for the
   C library's names only: the runtime's use of `ReleaseMutex` brings the import library's, a duplicate symbol on both toolchains.
+- A block whose `_msize` is not its record's is taken for one C code got after freeing ours, so `_expand` (tried: a race with the
+  `free` after it is not reported) and an in-place `HeapReAlloc` of a DLL hide what comes after. Wrapping `_expand` and `_recalloc`
+  takes two names in Driver/ThreadSanitizer.cpp's table; nothing of kpp's or the game's calls them.
 - `realloc` always moves. In place, or in the C library's own move, the old block could be another thread's before the
   runtime marks it freed.
 - LLVM marks only a freed block's first 1 KB, so a later use further in is not reported as one.
