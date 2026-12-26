@@ -1,0 +1,19 @@
+// spec: [over.match.funcs.general] 5: no reference to a volatile type binds to an object that ends, so `operator i32() const volatile &` takes none, as `operator i32() &` takes none
+// factorio: none; until 2026-12-25 it was run for one, `const &` being all that was asked, silently
+// error: const_volatile_conversion_operator_takes_no_object_that_ends_is_error.kpp:15: error: a class (Port) does not convert to int32: it has no implicit conversion operator to a scalar
+// error: const_volatile_conversion_operator_takes_no_object_that_ends_is_error.kpp:16: error: a class (Port) does not convert to int32: it has no implicit conversion operator to a scalar
+struct Port
+{
+  implicit operator i32() const volatile & { return 1; }
+  implicit operator f64() & { return 2.5; }
+};
+i32 main()
+{
+  Port port;
+  i32 read = port;
+  std::println(read);
+  read = Port();
+  i32 other = Port();
+  std::println(read, " ", other);
+  return 0;
+}

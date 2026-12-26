@@ -1,0 +1,42 @@
+// spec: [over.ics.rank] 3.2.3, [over.match.best.general] 1: an object that ends prefers a `&&` function to a `const &` one, and that alone: one without a ref-qualifier takes it as well as a `const &` one does, and a static function takes every object as well as any other does. The arguments decide between them, then a function goes before a template's
+// factorio: none; until 2026-12-25 a function without a ref-qualifier was better than a `const &` one for an object that ends, and a static one than a const one: `Meter().plain(1)` ran the template's (2 for 1), silently, and `Meter().wide(1)` was refused as ambiguous
+struct Meter
+{
+  i32 plain(i32) const & { return 1; }
+  template<typename T> i32 plain(T) const { return 2; }
+
+  i32 wide(i32) const & { return 1; }
+  i32 wide(i64) const { return 2; }
+
+  i32 ends(i64) && { return 1; }
+  i32 ends(i32) const { return 2; }
+  i32 ends(i64) const & { return 3; }
+
+  i32 shared(i32) const { return 1; }
+  template<typename T> static i32 shared(T) { return 2; }
+
+  i32 counted(i32) const { return 1; }
+  static i32 counted(i64) { return 2; }
+
+  static i32 only(i32) { return 1; }
+  template<typename T> i32 only(T) { return 2; }
+};
+Meter made() { return Meter(); }
+const Meter fixed;
+i32 main()
+{
+  Meter meter;
+  std::println(meter.plain(1), " ", fixed.plain(1), " ", made().plain(1), " ", std::move(meter).plain(1), " ",
+               made().plain(i64(1)));
+  std::println(meter.wide(1), " ", fixed.wide(1), " ", made().wide(1), " ", std::move(meter).wide(1), " ", made().wide(i64(1)));
+  std::println(meter.ends(i64(1)), " ", fixed.ends(i64(1)), " ", made().ends(i64(1)), " ", std::move(meter).ends(i64(1)), " ",
+               meter.ends(1));
+  std::println(meter.shared(1), " ", fixed.shared(1), " ", made().shared(1), " ", std::move(meter).shared(1), " ",
+               made().shared(i64(1)));
+  std::println(meter.counted(1), " ", fixed.counted(1), " ", made().counted(1), " ", std::move(meter).counted(1), " ",
+               made().counted(i64(1)));
+  std::println(meter.only(1), " ", made().only(1), " ", std::move(meter).only(1), " ", made().only(i64(1)));
+  static_assert(made().plain(1) == 1 && made().wide(1) == 1 && made().ends(i64(1)) == 1); // (a constant's calls alike)
+  static_assert(fixed.shared(1) == 1 && made().counted(1) == 1);
+  return 0;
+}

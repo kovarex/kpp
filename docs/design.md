@@ -137,11 +137,12 @@ Clang's model, one file at a time with every name declared before its use, canno
   - A lambda's constraints (`[]<typename T> requires Small<T> (T x)`, `[](Integral auto x)`, a clause after its
     parameters) are its call operator's: they are checked for each call's arguments, by the traits that ask whether it
     can be called, and where it converts to a pointer to a function.
-  - Of two functions alike but for their constraints (the same parameters, template parameters taken by position),
-    the more constrained is chosen by C++'s subsumption ([temp.constr.order]): the constraints normalized through the
-    concepts they name, an atom being an expression with the arguments it is evaluated for, so that the atoms a
-    concept defines are the same wherever it is named, while `requires integral<T>` written in two templates is two
-    atoms. Constraints neither of which subsumes the other leave the call ambiguous, an error.
+  - Of two functions alike but for their constraints (the same parameters, template parameters taken by position, and
+    the same const and ref-qualifier, a member function without one being as one with `&`, and a template without one
+    as the other template), the more constrained is chosen by C++'s subsumption ([temp.constr.order]): the constraints
+    normalized through the concepts they name, an atom being an expression with the arguments it is evaluated for, so
+    that the atoms a concept defines are the same wherever it is named, while `requires integral<T>` written in two
+    templates is two atoms. Constraints neither of which subsumes the other leave the call ambiguous, an error.
   - A class template's constrained parameter, and an alias template's, is checked where the template is named with its
     arguments ([temp.names] 8): an argument that does not satisfy it is an error ("Brief<double>: T = double does not
     satisfy Short"). An overload whose parameters or result name one so for the call's arguments is no candidate, and a

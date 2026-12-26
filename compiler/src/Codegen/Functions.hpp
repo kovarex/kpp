@@ -52,6 +52,9 @@
 
     std::string computeFunctionName(FunctionDecl* f, const TemplateArgs& args, const Ty* classTy);
 
+    // A member function's const, volatile, & and &&, as a name ends in them (` const &&`): nothing for a static one.
+    static std::string qualifiersOf(const FunctionDecl* f);
+
     // The function as an error's `(in ...)` names it (currentContext): written as errors write types
     // (types.toString: `Item^`, `const Vector<int32>&`), its class with the instance's arguments, a
     // function template's arguments, its parameters and a const method's `const`, so that two

@@ -1580,7 +1580,7 @@ auto GlobalScope::Impl::calledOn(const FunctionDecl* f, const Ty* from) -> bool
   const auto qualifier = FunctionDecl::RefQualifier(f->refQualifier);
   if (from->kind == TyKind::LRef)
     return qualifier != FunctionDecl::RefQualifier::RValue;
-  return from->kind != TyKind::RRef || qualifier != FunctionDecl::RefQualifier::LValue || (f->flags & DF_Const);
+  return from->kind != TyKind::RRef || qualifier != FunctionDecl::RefQualifier::LValue || ((f->flags & DF_Const) && !(f->flags & DF_Volatile));
 }
 
 auto GlobalScope::Impl::contextualTypes(const Ty* from, ConversionKind kind) -> std::vector<const Ty*>
@@ -5310,7 +5310,14 @@ auto GlobalScope::Impl::equivalentParameters(FunctionDecl* a, FunctionDecl* b, c
   for (size_t i = 0; i < ta->args.size(); ++i)
     if (!ta->args[i] || !tb->args[i] || (s.empty() ? tb->args[i] : substitute(tb->args[i], s)) != ta->args[i])
       return false;
-  return (a->flags & (DF_Const | DF_Volatile | DF_RefQual)) == (b->flags & (DF_Const | DF_Volatile | DF_RefQual)) && a->refQualifier == b->refQualifier;
+  if ((a->flags & (DF_Const | DF_Volatile)) != (b->flags & (DF_Const | DF_Volatile)))
+    return false;
+  // The object parameters: without a ref-qualifier an lvalue reference as with `&` ([over.match.funcs.general] 4), and beside another
+  // template what that one's is ([temp.func.order] 3).
+  const auto qa = FunctionDecl::RefQualifier(a->refQualifier), qb = FunctionDecl::RefQualifier(b->refQualifier);
+  if (!a->templateParams.empty() && (qa == FunctionDecl::RefQualifier::None || qb == FunctionDecl::RefQualifier::None))
+    return true;
+  return (qa == FunctionDecl::RefQualifier::RValue) == (qb == FunctionDecl::RefQualifier::RValue);
 }
 
 auto GlobalScope::Impl::argumentFormsFit(Span<Decl*> own, FunctionDecl* f, const Ty* ft, const std::vector<const Ty*>& argTypes, const Subst& deduced,
@@ -7048,8 +7055,8 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
         continue;
       if (objectRvalue && f->refQualifier == FunctionDecl::RefQualifier::LValue && (!constMethod || (f->flags & DF_Volatile)))
         continue;
-      if (objectRvalue && f->refQualifier == FunctionDecl::RefQualifier::LValue)
-        c.refRank = 1;
+      if (objectRvalue && f->refQualifier != FunctionDecl::RefQualifier::None)
+        c.refRank = f->refQualifier == FunctionDecl::RefQualifier::RValue ? 1 : 2;
     }
     const Ty* ft = declaredTypeOf(f, classSubst, 0);
     // A parameter pack of its class's (`static bool Post(StringID err_message, Targs... args)` of CommandHelper<...,
@@ -7425,12 +7432,18 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
       }
     }
     // The implicit object parameters: an rvalue object binding `&&` over `const&` ([over.ics.rank]
-    // 3.2.3), then their constness (3.2.6).
-    int aObject = a.refRank != b.refRank ? a.refRank : a.thisRank, bObject = a.refRank != b.refRank ? b.refRank : b.thisRank;
-    if (aObject > bObject)
-      return false;
-    if (aObject < bObject)
-      someBetter = true;
+    // 3.2.3), then their constness (3.2.6). One without a ref-qualifier is as good as either, and a static function takes the
+    // object as well as any other does ([over.match.best.general] 1): until 2026-12-25 each was better than a `const&` one, a
+    // static one than a const one too, and `made().f(1)` ran `template<typename T> i32 f(T) const` before `i32 f(i32) const&`.
+    if (!((a.f->flags | b.f->flags) & DF_Static))
+    {
+      const bool byQualifier = a.refRank && b.refRank && a.refRank != b.refRank;
+      const int aObject = byQualifier ? a.refRank : a.thisRank, bObject = byQualifier ? b.refRank : b.thisRank;
+      if (aObject > bObject)
+        return false;
+      if (aObject < bObject)
+        someBetter = true;
+    }
     // The arguments match alike, and one candidate's Text parameter takes none of them (design.md
     // 14): the other wins, before the template tie-breakers, as it would if the Text took a piece
     // (C's `...`): make(String) over make(String&&, Text) given a String, which C++ calls

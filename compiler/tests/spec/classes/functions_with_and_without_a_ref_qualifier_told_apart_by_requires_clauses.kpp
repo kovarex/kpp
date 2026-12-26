@@ -1,0 +1,64 @@
+// spec: of `i32 get() const & requires Small<T>` and `i32 get() const` the more constrained is called: the object parameter of a function without a ref-qualifier is an lvalue reference as that of one with `&` is ([over.match.funcs.general] 4, [over.match.best.general] 2.6), of two templates it is what the other's is ([temp.func.order] 3), and two that their requires clauses tell apart may be declared beside each other ([over.load] 2). Conversion functions to two types alike. An object that a `&` one does not take is given to the other
+// factorio: none; until 2026-12-25 the declaration of such a member function was an error, and the call of such templates and conversions was refused, "ambiguous"
+template<typename T> concept Small = sizeof(T) < 8;
+template<typename T> concept Tiny = Small<T> && sizeof(T) < 2;
+
+template<typename T> struct Held
+{
+  i32 get() const & requires Small<T> { return 1; }
+  i32 get() const requires Tiny<T> { return 2; }
+  i32 get() const { return 3; }
+
+  implicit operator i32() const & requires Small<T> { return 1; }
+  implicit operator f64() const requires Tiny<T> { return 2.5; }
+  implicit operator const i64&() const { return this.number; }
+
+  i64 number = 3;
+};
+
+template<typename T> struct Kept // (both functions of a name are called, each for objects of its own)
+{
+  i32 sum(i32 n) & requires Small<T>
+  {
+    for (i32 i = 0; i < 3; ++i)
+      n += i;
+    return n;
+  }
+
+  i32 sum(i32 n)
+  {
+    for (i32 i = 0; i < 3; ++i)
+      n += 10;
+    return n;
+  }
+
+  template<typename... A> i32 count(A...) & requires Small<T> { return i32(sizeof...(A)); }
+  template<typename... A> i32 count(A...) { return 10 + i32(sizeof...(A)); }
+
+  template<typename A> i32 last(A) requires Small<T> { return 1; }
+  template<typename A> i32 last(A) && { return 2; }
+};
+
+i32 taken(u8 n) { return n; }
+
+template<typename T> void show()
+{
+  Held<T> held;
+  const Held<T> fixed;
+  std::println(held.get(), " ", fixed.get(), " ", Held<T>().get(), " ", std::move(held).get(), " ", taken(held), " ",
+               taken(fixed), " ", taken(Held<T>()));
+  Kept<T> kept;
+  std::println(kept.sum(1), " ", Kept<T>().sum(1), " ", kept.count(1, 2), " ", Kept<T>().count(1, 2), " ",
+               std::move(kept).last(1));
+}
+
+i32 main()
+{
+  show<i8>();
+  show<i32>();
+  show<i64>();
+  std::println(Kept<i32>().last(1), " ", Kept<i64>().last(1), " ", Kept<i64>().last(true));
+  static_assert(Held<i32>().get() == 1 && Held<i8>().get() == 2 && u8(Held<i32>()) == 1); // (a constant's calls alike)
+  static_assert(Kept<i32>().sum(1) == 31 && Kept<i32>().last(1) == 1);
+  return 0;
+}

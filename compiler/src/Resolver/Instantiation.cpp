@@ -1109,10 +1109,10 @@ auto GlobalScope::Impl::namedThroughUsings(const QualifiedName& name, const Look
   auto hidden = [&](Decl* base)
   {
     const Ty* bt = declaredTypeOf(base, nullptr, depth + 1);
-    const uint32_t quals = DF_Const | DF_Volatile | DF_RefQual | DF_Static;
     for (size_t i = 0; i < own; ++i)
       if (const Ty* ot = declaredTypeOf(functions[i].decl, nullptr, depth + 1);
-          bt && ot && bt->kind == TyKind::Function && ot->kind == TyKind::Function && (functions[i].decl->flags & quals) == (base->flags & quals) &&
+          bt && ot && bt->kind == TyKind::Function && ot->kind == TyKind::Function && (functions[i].decl->flags & DF_Static) == (base->flags & DF_Static) &&
+          sameObjects(static_cast<FunctionDecl*>(functions[i].decl), static_cast<FunctionDecl*>(base)) &&
           ot->args.size() == bt->args.size() && std::equal(ot->args.begin(), ot->args.end(), bt->args.begin()) &&
           sameConstraints(static_cast<FunctionDecl*>(functions[i].decl), nullptr, static_cast<FunctionDecl*>(base), nullptr))
         return true;

@@ -3767,7 +3767,7 @@ namespace
       return derived;
     }
 
-    // Whether two member functions of related classes are one virtual function: the name, const, and the
+    // Whether two member functions of related classes are one virtual function: the name, the qualifiers, and the
     // parameters' types (a template's dependent parameter type takes any: `f(T)` and `f(i32)` of B<i32>).
     bool sameVirtualFunction(GlobalScope& global, FunctionDecl* a, FunctionDecl* b)
     {
@@ -3775,7 +3775,8 @@ namespace
         return false;
       const NamePart& x = a->name.last();
       const NamePart& y = b->name.last();
-      if (x.symbol != y.symbol || x.special != y.special || x.opToken != y.opToken || a->params.size() != b->params.size() || (a->flags & DF_Const) != (b->flags & DF_Const))
+      if (x.symbol != y.symbol || x.special != y.special || x.opToken != y.opToken || a->params.size() != b->params.size() ||
+          (a->flags & (DF_Const | DF_Volatile)) != (b->flags & (DF_Const | DF_Volatile)) || a->refQualifier != b->refQualifier)
         return false;
       TypeTable& types = global.types();
       const Ty* first = global.typeOfDecl(a);

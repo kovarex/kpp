@@ -1,0 +1,70 @@
+// spec: [class.virtual] 2, [over.load] 2: virtual functions of one name and one list of parameters that only their qualifiers tell apart, `&` from `&&` and volatile from none, are functions of their own: each has its place in the class's table, is overridden alone, and is called for the objects that it takes, through a base's reference and through a pointer to the member function too
+// factorio: none; until 2026-12-25 const was the only qualifier that told two places of the table apart: the function declared last ran for its twin's objects too, silently (`shape.area()` gave 2, the `&&` one's, for 1)
+class Shape
+{
+public:
+  virtual i32 area() & { return 1; }
+  virtual i32 area() && { return 2; }
+  virtual i32 area() const & { return 3; }
+  virtual i32 area() const && { return 4; }
+  virtual i32 count() { return 5; }
+  virtual i32 count() volatile { return 6; }
+};
+class Square : public Shape
+{
+public:
+  virtual i32 area() & override { return 11; }
+  virtual i32 area() && override { return 12; }
+  virtual i32 area() const & override { return 13; }
+  virtual i32 area() const && override { return 14; }
+  virtual i32 count() override { return 15; }
+  virtual i32 count() volatile override { return 16; }
+};
+class Line : public Shape // (one of each two alone)
+{
+public:
+  virtual i32 area() && override { return 22; }
+  virtual i32 area() const & override { return 23; }
+  virtual i32 count() volatile override { return 26; }
+};
+class Named
+{
+public:
+  virtual const char* name() const { return "none"; }
+};
+class NamedLine : public Named, public Line // (its Shape is not at its start)
+{
+public:
+  virtual i32 area() & override { return 31; }
+  virtual i32 count() override { return 35; }
+};
+void show(Shape& shape)
+{
+  const Shape& fixed = shape;
+  volatile Shape& changing = shape;
+  std::println(shape.area(), " ", std::move(shape).area(), " ", fixed.area(), " ", static_cast<const Shape&&>(shape).area(),
+               " ", shape.count(), " ", changing.count());
+  i32 (Shape::*ofLvalue)() & = &Shape::area;
+  i32 (Shape::*ofRvalue)() && = &Shape::area;
+  i32 (Shape::*ofFixed)() const & = &Shape::area;
+  i32 (Shape::*plain)() = &Shape::count;
+  i32 (Shape::*ofChanging)() volatile = &Shape::count;
+  std::println((shape.*ofLvalue)(), " ", (std::move(shape).*ofRvalue)(), " ", (fixed.*ofFixed)(), " ", (shape.*plain)(), " ",
+               (changing.*ofChanging)());
+}
+i32 both(Shape& shape) { return shape.area() * 100 + std::move(shape).area(); }
+
+i32 main()
+{
+  Shape shape;
+  Square square;
+  Line line;
+  NamedLine named;
+  show(shape);
+  show(square);
+  show(line);
+  show(named);
+  std::println(named.name(), " ", Square().area(), " ", Line().area());
+  static_assert([]() { Line made; return both(made); }() == 122); // (a constant's calls alike)
+  return 0;
+}

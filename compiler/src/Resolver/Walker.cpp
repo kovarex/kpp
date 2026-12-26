@@ -2472,6 +2472,9 @@ auto GlobalScope::Impl::Walker::checkRefQualifierMix(FunctionDecl* f) -> void
     // const&` no overloads of each other: until 2026-11-08 this error.)
     if ((f->flags & DF_Conversion) && ft->inner != gt->inner)
       continue;
+    // (nor two that their requires clauses tell apart, [over.load] 2)
+    if (!impl.sameConstraints(f, nullptr, g, nullptr))
+      continue;
     impl.reportCheckerError(file, f->token, "the member function " + impl.namePartText(f->name.last()) +
                                               " has a ref qualifier and another overload of the same parameters has none");
     return;

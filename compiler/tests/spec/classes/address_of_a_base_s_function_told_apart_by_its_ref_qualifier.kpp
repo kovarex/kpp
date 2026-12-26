@@ -1,0 +1,24 @@
+// spec: [namespace.udecl] 14: a class's own `f() &` hides no `f() &&` that a using-declaration brings in from its base, two functions as they are: `&Derived::f` names both, and the pointer's type chooses
+// factorio: none; until 2026-12-25 the base's was taken for hidden, both having a ref-qualifier, and `Take<&Derived::f>` was refused ("a constant the compiler could not evaluate")
+struct Base
+{
+  i32 f() && { return 2; }
+};
+struct Derived : Base
+{
+  using Base::f;
+  i32 f() & { return 1; }
+};
+template<i32 (Derived::*F)() &> struct Give
+{
+  static i32 run() { Derived derived; return (derived.*F)(); }
+};
+template<i32 (Base::*F)() &&> struct Take
+{
+  static i32 run() { return (Base().*F)(); }
+};
+i32 main()
+{
+  std::println(Give<&Derived::f>::run(), " ", Take<&Derived::f>::run());
+  return 0;
+}

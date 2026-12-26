@@ -2033,7 +2033,10 @@ auto codegen::Emitter::methodKey(FunctionDecl* f) -> std::string
   size_t pos = full.rfind("::");
   std::string k = pos == std::string::npos ? full : full.substr(pos + 2);
   const Ty* ft = declType(f);
-  // Its parameters' types, and the one a conversion operator converts to, by their whole names, as the walk's overrideKey has them.
+  // Its parameters' types, and the one a conversion operator converts to, by their whole names, as the walk's overrideKey has them, and
+  // all its qualifiers (until 2026-12-25 const alone: `virtual i32 which() &` and `virtual i32 which() &&` had one slot, and so had a
+  // volatile one and one that is not: the one declared last was called for both, silently; spec
+  // classes/virtual_functions_told_apart_by_their_qualifiers).
   // (Until 2026-12-23 by the ones messages print: `virtual void visit(const a::Node&)` and `virtual void visit(const b::Node&)` had one
   // slot, and an override of one was called for both, silently; spec classes/virtual_functions_of_types_of_one_name_are_apart.)
   if (!f->name.empty() && f->name.last().special == 3 && ft && ft->kind == TyKind::Function && ft->inner)
@@ -2042,9 +2045,7 @@ auto codegen::Emitter::methodKey(FunctionDecl* f) -> std::string
   for (size_t i = 0; ft && ft->kind == TyKind::Function && i < ft->args.size(); ++i)
     append(k, (i ? ", " : ""), irString(ft->args[i]));
   k += ")";
-  if (f->flags & DF_Const)
-    k += " const";
-  return k;
+  return k + qualifiersOf(f);
 }
 
 auto codegen::Emitter::slotOf(const Ty* classTy, FunctionDecl* f, Node* at) -> int

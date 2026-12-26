@@ -200,13 +200,24 @@ auto codegen::Emitter::computeFunctionName(FunctionDecl* f, const TemplateArgs& 
   std::string params;
   for (size_t i = 0; ft && i < ft->args.size(); ++i)
     append(params, (i ? ", " : ""), irString(ft->args[i]));
-  // A const method is a different function from its non-const overload, and one qualified && from
-  // its overload qualified & (`which() &` beside `which() &&`; & and none never meet: [over.load] 2.3).
+  // A const method is a different function from its non-const overload, and one qualified && from its overload qualified &
+  // (`which() &` beside `which() &&`), and one qualified & from one without, which their requires clauses tell apart.
   // (a literal operator's name, `operator""_km`, has quotes, which an LLVM name escapes)
   for (size_t at = 0; (at = q.find('"', at)) != std::string::npos; at += 3)
     q.replace(at, 1, "\\22");
-  return "@\"" + q + "(" + params + ")" + ((f->flags & DF_Const) && !(f->flags & DF_Static) ? " const" : "") + ((f->flags & DF_Volatile) && !(f->flags & DF_Static) ? " volatile" : "") +
-         (f->refQualifier == FunctionDecl::RefQualifier::RValue && !(f->flags & DF_Static) ? " &&" : "") + "\"";
+  return "@\"" + q + "(" + params + ")" + qualifiersOf(f) + "\"";
+}
+
+auto codegen::Emitter::qualifiersOf(const FunctionDecl* f) -> std::string
+{
+  if (f->flags & DF_Static)
+    return {};
+  std::string q = (f->flags & DF_Const) ? " const" : "";
+  if (f->flags & DF_Volatile)
+    q += " volatile";
+  if (f->refQualifier != FunctionDecl::RefQualifier::None)
+    q += f->refQualifier == FunctionDecl::RefQualifier::RValue ? " &&" : " &";
+  return q;
 }
 
 auto codegen::Emitter::cSymbol(const std::string& name) -> std::string
@@ -295,8 +306,7 @@ auto codegen::Emitter::displayFunctionName(FunctionDecl* f, const TemplateArgs& 
   std::string params;
   for (size_t i = 0; ft && i < ft->args.size(); ++i)
     append(params, (i ? ", " : ""), spell(ft->args[i]));
-  return q + "(" + params + ")" + ((f->flags & DF_Const) && !(f->flags & DF_Static) ? " const" : "") + ((f->flags & DF_Volatile) && !(f->flags & DF_Static) ? " volatile" : "") +
-         (f->refQualifier == FunctionDecl::RefQualifier::RValue && !(f->flags & DF_Static) ? " &&" : "");
+  return q + "(" + params + ")" + qualifiersOf(f);
 }
 
 auto codegen::Emitter::lambdaSignatureOf(const Ty* callTy, Node* at) -> Signature
