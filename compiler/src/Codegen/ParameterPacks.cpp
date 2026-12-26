@@ -5,7 +5,7 @@
 
 auto codegen::Emitter::retypeForElement(const TemplateArgs& args, bool packElement, const std::vector<Stmt*>* path) -> void
 {
-  args.patternTyped = args.elementPacks.empty();
+  args.patternTyped = args.elementPacks.empty() || !args.elementPattern; // (none in a generic lambda's own code: its environment's element)
   if (retyped.lambda)
     global.retypeLambdaFor(retyped.lambdaTy, retyped.lambda, args, packElement);
   else if (retyped.initializer)
@@ -451,15 +451,23 @@ auto codegen::Emitter::typePacksIn(Node* n, std::vector<Decl*>& out, int depth) 
       for (Expr* a : static_cast<CallExpr*>(n)->args)
         visit(a);
       return;
-    // A template argument the parser read as a type, for a constant parameter a call or an index (templateArgument's
+    // `Size<Ts (*)(const Ts&)>`, `Size<const Ts[3]>` (in an expansion of an expression until 2026-12-26 none, an error), and
+    // a template argument the parser read as a type, for a constant parameter a call or an index (templateArgument's
     // asCall and asIndex): `args.get<twice(Is)>()...`, `args.get<sizes[Is]>()...` name Is too. Until 2026-11-30 the
     // pattern was emitted with Is whole, its argument no value: "emitting the function template get without its
     // argument I" (Unreal's TVariant VisitApplyEncoded, `GetValueAsIndexedType<DecodeIndex(EncodedIndex, VariantIndices,
     // VariantSizes)>()...`).
     case NodeKind::FunctionType:
+      visit(static_cast<FunctionType*>(n)->result);
+      for (Decl* p : static_cast<FunctionType*>(n)->params)
+        if (p && p->kind == NodeKind::ParamDecl && !static_cast<ParamDecl*>(p)->isPack) // (`T(Us...)`: an expansion of its own)
+          visit(static_cast<ParamDecl*>(p)->type);
+      visit(static_cast<FunctionType*>(n)->noexceptCondition);
       visit(static_cast<FunctionType*>(n)->asCall);
       return;
     case NodeKind::ArrayType:
+      visit(static_cast<ArrayType*>(n)->element);
+      visit(static_cast<ArrayType*>(n)->size);
       visit(static_cast<ArrayType*>(n)->asIndex);
       return;
     case NodeKind::LiteralExpr: case NodeKind::ThisExpr: case NodeKind::BuiltinType: case NodeKind::AutoType: return;

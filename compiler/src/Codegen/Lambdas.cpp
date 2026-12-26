@@ -216,24 +216,6 @@ auto codegen::Emitter::capturedElementPack(LambdaExpr* l, const LambdaCapture& c
   return only;
 }
 
-auto codegen::Emitter::genericLambdaRetypedPerElement(LambdaExpr* l) -> bool
-{
-  auto hasPack = [](Decl* d)
-  {
-    for (Decl* tp : d->templateParams)
-      if (tp->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(tp)->isPack)
-        return true;
-    return false;
-  };
-  for (Decl* tp : l->templateParams)
-    if (tp->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(tp)->isPack)
-      return true;
-  for (Decl* d = l->closure ? l->closure->parent : nullptr; d; d = d->parent)
-    if (hasPack(d))
-      return true;
-  return containsForConstexpr(l->body);
-}
-
 auto codegen::Emitter::bindingPlace(VariableDecl* v, uint32_t name, Node* at, const BitfieldInfo** bits) -> std::string
 {
   if (bits)
@@ -1073,7 +1055,7 @@ auto codegen::Emitter::emitLambda(LambdaExpr* l, const Ty* t, const Ty* callTy, 
     // written outside any function that is emitted on its own (emitOwnCallOperator). One
     // emitted on its own (a generic lambda's, one on demand) retypes nothing of its caller's.
     retyped = {};
-    if (l->templateParams.empty() ? l->ownFunction && retypedPerElement(l->body, *args) : genericLambdaRetypedPerElement(l))
+    if ((l->ownFunction || !l->templateParams.empty()) && retypedPerElement(l->body, *args))
     {
       LambdaExpr* own = global.privateLambdaInstance(t, l, *args);
       if (!own)
@@ -1120,8 +1102,11 @@ auto codegen::Emitter::emitLambda(LambdaExpr* l, const Ty* t, const Ty* callTy, 
   }
   // In a pack expansion's pattern: what it declares is of the element's types, that of the closure.
   std::optional<ElementClosure> element;
+  std::optional<ElementClosures> elements; // (a generic one's, emitted for a call of it that may be anywhere)
   if (!args && t->count > 0 && currentArgs && !currentArgs->elementPacks.empty())
     element.emplace(l, currentArgs->elementPacks, currentArgs->pairs, currentArgs->elementIndex);
+  else if (args && !l->templateParams.empty() && t->count > 0)
+    elements.emplace(global.patternPlace(t));
   if (l->closure && l->closure->file)
     currentFile = l->closure->file;
   if (sh.debugInfo)

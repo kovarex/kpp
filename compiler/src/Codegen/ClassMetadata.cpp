@@ -1057,7 +1057,7 @@ auto codegen::Emitter::packInitializerOf(const Ty* t, const Ty* baseTy, Span<Fun
       {
         // The pattern's element k: its mentions of the class's packs name their element k, the packs bound whole
         // (TemplateArgs::elementPacks), so that `sizeof...(Types)` in `Element<Types, sizeof...(Types)>(values)...`
-        // counts them all, as in the list of bases (the resolver's convertType, wholePacks). Until 2026-11-30 each pack
+        // counts them all, as in the list of bases (the resolver's convertType, Subst::Pair::pack). Until 2026-11-30 each pack
         // was bound to its element: sizeof... was no constant and no base matched, "names no direct base or data
         // member" (Unreal's TTupleBase; spec templates/sizeof_pack_in_a_pack_expansion_of_base_initializers).
         TemplateArgs one = args;
@@ -2486,6 +2486,7 @@ auto codegen::Emitter::memberInitializerAlone(const Ty* bt, VariableDecl* field,
       unsupported(at, "m.initializer of a member of an unknown class");
     TemplateArgs classArgs = global.classArgsOf(cls);
     Expr* init = instanceInitializer(field, classArgs);
+    const CodeArguments argsHere(global, field, classArgs);
     noteInlined(field); // (its code is the function's: withMemberInitializer)
     struct Restore
     {
@@ -2515,13 +2516,13 @@ auto codegen::Emitter::memberInitializerAlone(const Ty* bt, VariableDecl* field,
               initializerOf, initializerAloneAt, initializerAloneOf};
     locals[nullptr] = {"<no object>", nullptr, false}; // `this` in the initializer is an error (thisPointer); a nested object's own is its own
     currentClassTy = cls;
-    currentArgs = &classArgs;
+    currentArgs = argsHere.args;
     currentFile = field->file;
     initializerOf = field;
     initializerAloneAt = at;
     initializerAloneOf = field;
     OwnNodes own(*this);
-    initializeFrom(slot, t, nodesOfInitializer(field, init, classArgs), field, initializationContext(field->bracedInit));
+    initializeFrom(slot, t, nodesOfInitializer(field, init, *argsHere.args), field, initializationContext(field->bracedInit));
   }
   else if (isClass(t))
     defaultConstruct(slot, t, at);
@@ -4459,16 +4460,8 @@ auto codegen::Emitter::withCurrentArgs(const Ty* t, int depth) -> const Ty*
   switch (t->kind)
   {
     case TyKind::Param:
-      for (auto& [d, a] : currentArgs->pairs)
-        if (d == t->decl && a)
-        {
-          const Ty* bound = a;
-          // (of one element's expansion: the pattern's mention of the pack, that element)
-          if (a->kind == TyKind::Pack && currentArgs->elementIndex < a->args.size() &&
-              std::find(currentArgs->elementPacks.begin(), currentArgs->elementPacks.end(), d) != currentArgs->elementPacks.end())
-            bound = a->args[currentArgs->elementIndex];
-          return types.qualified(bound, t->isConst || bound->isConst, t->isVolatile || bound->isVolatile);
-        }
+      if (const Ty* bound = currentArgs->argumentOf(t->decl))
+        return types.qualified(bound, t->isConst || bound->isConst, t->isVolatile || bound->isVolatile);
       return t;
     case TyKind::Pointer: return types.qualified(types.pointer(withCurrentArgs(t->inner, depth + 1)), t->isConst, t->isVolatile);
     case TyKind::LRef: return types.lref(withCurrentArgs(t->inner, depth + 1));

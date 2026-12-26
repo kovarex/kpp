@@ -1,0 +1,32 @@
+// spec: the type of a pack of parameters is a pattern, in which another pack of parameters may be named: `[](decltype(args)... more)` in a function with `Ts... args`, `i32 of(decltype(args)... more)` in a class that it declares ([dcl.fct] 26, [temp.variadic] 5)
+// factorio: none
+template<typename... Ts> i32 bytes() { return (i32(sizeof(Ts)) + ... + 0); }
+
+template<typename... Ts> i32 ofALambda(Ts... args)
+{
+  return [](decltype(args)... more) { return bytes<decltype(more)...>() * 100 + (i32(more) + ... + 0); }(args...);
+}
+
+template<typename... Ts> i32 ofALambdaInALambda(Ts... args)
+{
+  return [](auto... all)
+  {
+    return [](const decltype(all)&... more) { return bytes<decltype(more + 1)...>() * 100 + (i32(more) + ... + 0); }(all...);
+  }(args...);
+}
+
+template<typename... Ts> i32 ofAMethod(Ts... args)
+{
+  struct Local
+  {
+    i32 of(decltype(args)... more) const { return bytes<decltype(more)...>() * 100 + (i32(more) + ... + 0); }
+  };
+  return Local().of(args...);
+}
+
+i32 main()
+{
+  std::println(ofALambda(i32(1), i64(2), i8(3)), " ", ofALambdaInALambda(i32(1), i64(2), i8(3)));
+  std::println(ofAMethod(i32(1), i64(2), i8(3)));
+  return 0;
+}

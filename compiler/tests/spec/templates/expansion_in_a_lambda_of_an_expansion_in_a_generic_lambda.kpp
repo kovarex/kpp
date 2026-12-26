@@ -1,0 +1,30 @@
+// spec: a fold and an expansion in a generic lambda that an expansion's pattern has, itself in a generic lambda whose pack it expands, have an element for each of that pack ([temp.variadic] 5)
+// factorio: none; until 2026-12-26 "a fold expression that expands no parameter pack", "a pack expansion that does not name a parameter pack"
+template<typename... Rs> constexpr i64 inOrder(Rs... results) { i64 all = 0; ((all = all * 1000 + results), ...); return all; }
+template<typename... Ts> constexpr i32 sum(Ts... values) { return (i32(values) + ... + 0); }
+
+i32 main()
+{
+  auto folded = []<typename... Ts>(Ts... args)
+  {
+    return inOrder([](auto x) { return i32(x) * 100 + (i32(sizeof(Ts)) + ...); }(args)...);
+  };
+  auto listed = []<typename... Ts>(Ts... args)
+  {
+    return inOrder([](auto x) { return i32(x) * 100 + sum(i32(sizeof(Ts))...); }(args)...);
+  };
+  auto captured = [](auto... args)
+  {
+    return inOrder([&](auto x) { return i32(x) * 100 + (i32(args) + ...) + sum(args, args...); }(args)...);
+  };
+  auto nested = [](auto... args)
+  {
+    return inOrder([&](auto x)
+    {
+      return [&](auto y) { return i32(y) * 100 + ((i32(args) * i32(sizeof(args))) + ...); }(x);
+    }(args)...);
+  };
+  std::println(folded(i32(1), i64(2), i8(3)), " ", listed(i32(1), i64(2), i8(3)));
+  std::println(captured(i32(1), i64(2), i8(3)), " ", nested(i32(1), i64(2), i8(3)));
+  return 0;
+}

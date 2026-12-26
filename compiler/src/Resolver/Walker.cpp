@@ -3027,7 +3027,8 @@ auto GlobalScope::Impl::Walker::checkElidedBound(VariableDecl* v, const Ty* decl
   if (const Ty* et = types.unqualified(t->inner); et->kind != TyKind::Array && et->kind != TyKind::Class)
     return; // (elements whose braces no value elides: an element for each value, or a string's characters)
   Span<Expr*> values = static_cast<BraceInitExpr*>(v->init)->args;
-  size_t count = impl.elementsFromValues(t->inner, values, [&](Expr* x) { return x->ty; }, activeSubst, &locals);
+  Subst storage;
+  size_t count = impl.elementsFromValues(t->inner, values, [&](Expr* x) { return x->ty; }, impl.withPacksWhole(ctx(), storage), &locals);
   if (count != t->count)
   {
     std::string name = v->name.empty() ? std::string("?") : impl.namePartText(v->name.last());
@@ -3227,7 +3228,6 @@ auto GlobalScope::Impl::Walker::ctx() const -> TypeContext
   TypeContext c{scope, &locals, activeSubst, &tokens, text};
   c.elementPacks = elementPacks;
   c.elementIndex = elementIndex;
-  c.wholePacks = expansionWhole; // (one element of an expansion typed: the packs whole, for the class's own name and sizeof...)
   return c;
 }
 
@@ -4074,7 +4074,7 @@ auto GlobalScope::Impl::Walker::resolveTypeName(NamedType* t) -> void
 {
   if (t->name.empty())
     return;
-  Lookup l = impl.lookupTypeName(t, scope, &locals, 0, activeSubst, elementPacks, elementIndex, expansionWhole);
+  Lookup l = impl.lookupTypeName(t, scope, &locals, 0, activeSubst, elementPacks, elementIndex);
   reportAmbiguity(l, t->name, t->token);
   noteImplicitMember(t, t->name, l, false); // (a constant the parser read as a type: `Box<limit>`, `sizeof(limit)`)
   bareMemberRule(t, t->name, l, false); // (the lookup gave the global already: what is left is the error)
@@ -4710,7 +4710,7 @@ auto GlobalScope::Impl::Walker::nameKind(const NamedType* t, ValueName& named) -
   if ((name.parts.size() == 1 && impl.builtinByName(name.parts[0].symbol)) || impl.typeTraitPart(name, scope, &locals, 0))
     return ArgumentKind::Type; // `uint32_t`, `RemoveConst<T>`
   // (as a type name is found: `Box<Value> Value;` names the Value around its class, `This` the class)
-  Lookup l = impl.lookupTypeName(t, scope, &locals, 0, activeSubst, elementPacks, elementIndex, expansionWhole);
+  Lookup l = impl.lookupTypeName(t, scope, &locals, 0, activeSubst, elementPacks, elementIndex);
   if (l.found == Found::No || l.ambiguousWith || !l.decl)
     return ArgumentKind::Unsure;
   // (a template parameter's own name is found dependent in its instances too, a name through one is known there only)
@@ -4896,7 +4896,7 @@ auto GlobalScope::Impl::Walker::typeOfResolvedName(const Lookup& l, const NamePa
       if (l.found == Found::Local)
         if (const Ty* walked = locals.deducedTypeOf(d))
           return walked; // a lambda's parameter as this walk typed it
-      const Ty* t = elementHere(d, declaredHere(d));
+      const Ty* t = declaredHere(d);
       if (l.found == Found::Local && static_cast<ParamDecl*>(d)->isPack && t && t->kind != TyKind::Pack && locals.holdsConstCopies(d))
         t = types.qualified(types.stripRef(t), true, types.stripRef(t)->isVolatile); // (the copy that a lambda holds of it)
       return impl.containsAuto(t) ? unknown(Why::Auto) : t;
@@ -4967,7 +4967,7 @@ auto GlobalScope::Impl::Walker::nameThrough(Node* n, Decl* d, const Ty* cls) -> 
 {
   namingClasses.classes[n] = cls;
   // (each element's of an expansion, or of a loop over them, whose one pattern this walk types once per element)
-  if (expansionWhole || elementWalks || (elementPacks && !elementPacks->empty()))
+  if (!expansionTrail.empty() || (activeSubst && activeSubst->ofElement()) || elementWalks || (elementPacks && !elementPacks->empty()))
     namingClasses.others[n].push_back({d, cls});
 }
 
@@ -5507,11 +5507,13 @@ auto GlobalScope::Impl::Walker::noteBaseConstructors(const FunctionDecl::CtorIni
   written.token = f->token;
   written.name = init.member;
   std::vector<Decl*> packs;
-  impl.packsNamedIn(&written, *activeSubst, packs, 0, &locals, scope);
+  Subst storage;
+  const Subst& whole = *Impl::withPacksWhole(ctx(), storage);
+  impl.packsNamedIn(&written, whole, packs, 0, &locals, scope);
   for (Expr* a : init.args)
-    impl.packsNamedIn(a, *activeSubst, packs, 0, &locals, scope);
-  const size_t count = packs.empty() ? 0 : activeSubst->find(packs[0])->args.size();
-  if (std::any_of(packs.begin(), packs.end(), [&](Decl* p) { return activeSubst->find(p)->args.size() != count; }))
+    impl.packsNamedIn(a, whole, packs, 0, &locals, scope);
+  const size_t count = packs.empty() ? 0 : whole.find(packs[0])->args.size();
+  if (std::any_of(packs.begin(), packs.end(), [&](Decl* p) { return whole.find(p)->args.size() != count; }))
     return;
   auto typeArguments = [&] // (their errors are said where the initializer is walked)
   {
@@ -9369,7 +9371,8 @@ auto GlobalScope::Impl::Walker::namesExpandedPack(Expr* pattern) -> bool
     return false;
   if (packParamIn(pattern))
     return true;
-  const Subst* whole = expansionWhole ? expansionWhole : activeSubst;
+  Subst storage;
+  const Subst* whole = impl.withPacksWhole(ctx(), storage);
   std::vector<Decl*> packs;
   if (whole)
     impl.packsNamedIn(pattern, *whole, packs, 0, &locals);
@@ -9700,8 +9703,8 @@ auto GlobalScope::Impl::Walker::returnTypeOfCall(FunctionDecl* f, const Subst* c
             line += " " + types.toString(impl.templateArgument(namePart->templateArgs[i], f->templateParams[i], ctx(), 0), &impl.symbols);
         line += " | subst:";
         if (activeSubst)
-          for (auto& [d, ty] : activeSubst->pairs)
-            line += " " + impl.debugName(static_cast<TemplateParamDecl*>(d)->name) + "=" + types.toString(ty, &impl.symbols);
+          for (const Subst::Pair& p : activeSubst->pairs)
+            line += " " + impl.debugName(static_cast<TemplateParamDecl*>(p.param)->name) + "=" + types.toString(p.type, &impl.symbols);
         fprintf(stderr, "%s\n", line.c_str());
       }
     }
@@ -14102,7 +14105,7 @@ auto GlobalScope::Impl::Walker::subscriptsThroughOperator(Type* t) -> Expr*
   auto* named = inner && inner->kind == NodeKind::NamedType ? static_cast<NamedType*>(inner) : nullptr;
   if (!named || !named->sizeofOperand)
     return nullptr;
-  Lookup l = impl.lookupTypeName(named, scope, &locals, 0, activeSubst, elementPacks, elementIndex, expansionWhole);
+  Lookup l = impl.lookupTypeName(named, scope, &locals, 0, activeSubst, elementPacks, elementIndex);
   Decl* d = l.ambiguousWith ? nullptr : l.decl;
   if (!d || d->when || !((d->kind == NodeKind::ParamDecl && !static_cast<ParamDecl*>(d)->isPack) || (d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef))))
     return nullptr;
@@ -14148,7 +14151,7 @@ auto GlobalScope::Impl::Walker::onlyCallReading(FunctionType* f) -> bool
     auto* named = t && t->kind == NodeKind::NamedType ? static_cast<NamedType*>(t) : nullptr;
     if (!named || named->name.empty())
       return false;
-    Lookup l = impl.lookupTypeName(named, scope, &locals, 0, activeSubst, elementPacks, elementIndex, expansionWhole);
+    Lookup l = impl.lookupTypeName(named, scope, &locals, 0, activeSubst, elementPacks, elementIndex);
     Decl* d = l.ambiguousWith ? nullptr : l.decl;
     if (!d)
       return false;
@@ -19161,10 +19164,10 @@ auto GlobalScope::Impl::Walker::memberPointerAccess(BinaryExpr* b, const Ty* lef
 auto GlobalScope::Impl::Walker::typeOfExpansion(UnaryExpr* u) -> const Ty*
 {
   // Inside another expansion's pattern, typed for one of its elements: this expansion expands its
-  // packs whole (`sumAll(args, args...)...`, [temp.variadic] 5), from the substitution that binds them
-  // whole (expansionWhole), not the element's (until 2026-11-09 the inner `args...` was that one
-  // element, sumAll(args, args...) of two arguments, which instantiated sumAll<uint32, uint32>).
-  const Subst* whole = expansionWhole ? expansionWhole : activeSubst;
+  // packs whole (`sumAll(args, args...)...`, [temp.variadic] 5), not the element's (until 2026-11-09 the inner
+  // `args...` was that one element, sumAll(args, args...) of two arguments, which instantiated sumAll<uint32, uint32>).
+  Subst storage;
+  const Subst* whole = impl.withPacksWhole(ctx(), storage);
   Decl* pd = whole ? packParamIn(u->operand) : nullptr;
   const Ty* pt = pd ? packType(pd, whole) : nullptr;
   // A pattern of no function parameter pack, of a template parameter pack: `get(Is)...` and `t.get<Is>()...` of `int... Is`
@@ -19240,9 +19243,10 @@ auto GlobalScope::Impl::Walker::typeOfExpansion(UnaryExpr* u) -> const Ty*
 auto GlobalScope::Impl::Walker::forEachElement(const std::vector<Decl*>& packs, size_t count, const Subst* around, const std::function<void()>& walk)
   -> void
 {
-  const Subst* whole = activeSubst;
-  const Subst* enclosing = expansionWhole;
-  AroundPattern localsAround(*this, around ? around : whole);
+  const Subst* const caller = activeSubst;
+  Subst storage;
+  const Subst* const whole = Impl::withPacksWhole(ctx(), storage); // (in the pattern of another expansion too)
+  AroundPattern localsAround(*this, around ? around : caller);
   Restore packsRestore(expandedPacks);
   expandedPacks = &packs;
   for (size_t i = 0; i < count; ++i)
@@ -19250,25 +19254,40 @@ auto GlobalScope::Impl::Walker::forEachElement(const std::vector<Decl*>& packs, 
     Subst one;
     for (const Subst::Pair& p : whole->pairs)
     {
-      bool pack = std::find(packs.begin(), packs.end(), p.param) != packs.end();
-      one.pairs.push_back({p.param, pack && p.type && p.type->kind == TyKind::Pack && p.type->args.size() == count ? p.type->args[i] : p.type});
+      const bool pack = p.type && p.type->kind == TyKind::Pack && p.type->args.size() == count && std::find(packs.begin(), packs.end(), p.param) != packs.end();
+      one.pairs.push_back(pack ? Subst::Pair{p.param, p.type->args[i], p.type} : p);
     }
     activeSubst = &one;
-    expansionWhole = whole; // (an expansion inside the pattern: its packs whole)
     elementWalks += i != 0; // (an `if constexpr` in a lambda in the pattern: every element's branch adds to those seen)
     {
       TrailScope trail(*this, true, uint32_t(i)); // (a lambda in the pattern: element i's closure)
       walk();
     }
     elementWalks -= i != 0;
-    expansionWhole = enclosing;
-    activeSubst = whole;
+    activeSubst = caller;
   }
 }
 
-auto GlobalScope::Impl::Walker::closureArguments() const -> const Subst*
+auto GlobalScope::Impl::Walker::patternPlaceOf(const LambdaExpr* l) const -> PatternPlace
 {
-  return expansionWhole && !expansionTrail.empty() ? expansionWhole : activeSubst;
+  PatternPlace place;
+  if (!activeSubst || expansionTrail.empty())
+    return place;
+  place.trail = expansionTrail;
+  for (const ElementClosure* c = elementClosures; c; c = c->around)
+  {
+    const bool own = c->lambda->closure && c->lambda->closure == l->closure;
+    // (one is there twice where the call operator of a generic lambda is typed in the walk of the pattern that the lambda is in)
+    auto noted = [&](const PatternLambda& other) { return other.lambda->closure == c->lambda->closure; };
+    if ((own || (Impl::declaredIn(c->lambda, l->closure) && Impl::sameInstance(*c, *activeSubst))) && std::none_of(place.lambdas.begin(), place.lambdas.end(), noted))
+      place.lambdas.insert(place.lambdas.begin(), *c);
+  }
+  return place;
+}
+
+auto GlobalScope::Impl::Walker::closureArguments(Subst& storage) const -> const Subst*
+{
+  return expansionTrail.empty() ? activeSubst : Impl::withPacksWhole(ctx(), storage);
 }
 
 auto GlobalScope::Impl::Walker::closureMark(const LambdaExpr* l) const -> int64_t
@@ -19279,7 +19298,7 @@ auto GlobalScope::Impl::Walker::closureMark(const LambdaExpr* l) const -> int64_
   // that it (and every name printed with it) is the same in every run. A body typed again
   // with no arguments at all (a function's `auto` return deduced on demand) is no
   // instantiation: its lambda is the one of the plain walk.
-  // In a pack expansion's pattern, typed for one element: the arguments binding the packs whole (expansionWhole, not
+  // In a pack expansion's pattern, typed for one element: the arguments binding the packs whole (closureArguments, not
   // the element's), and the elements the patterns around are typed for (expansionTrail), the same in the instance's
   // walk and in the code generator's for that element: a closure of its own per element, whatever the element's
   // type ([temp.variadic] 5). Until 2026-12-02 the instance's walk named it by the element's arguments, one closure
@@ -19290,9 +19309,10 @@ auto GlobalScope::Impl::Walker::closureMark(const LambdaExpr* l) const -> int64_
   // that declares a class was copied for each such element, and the code emitted, the copy of the pattern's element, kept what
   // the last element's walk gave it (`object.[m]` was the class's last member for every m).
   std::vector<Subst::Pair> instanceArgs;
-  if (const Subst* arguments = closureArguments())
+  Subst storage;
+  if (const Subst* arguments = closureArguments(storage))
     for (const Subst::Pair& p : arguments->pairs)
-      if (!declaredIn(l, p.param))
+      if (!l || !declaredIn(l, p.param))
         instanceArgs.push_back(p);
   if (instanceArgs.empty())
     return 0;
@@ -19308,18 +19328,18 @@ auto GlobalScope::Impl::Walker::closureMark(const LambdaExpr* l) const -> int64_
   auto writtenAt = [](const Decl* d)
   { return std::pair(d && d->file ? std::string_view(d->file->path) : std::string_view(), d ? d->token : 0); };
   std::vector<std::pair<std::string_view, uint32_t>> unnamed;
-  for (auto& [d, ty] : instanceArgs)
-    if (nameOf(d) == UINT32_MAX)
-      unnamed.push_back(writtenAt(d));
+  for (const Subst::Pair& p : instanceArgs)
+    if (nameOf(p.param) == UINT32_MAX)
+      unnamed.push_back(writtenAt(p.param));
   std::sort(unnamed.begin(), unnamed.end());
   unnamed.erase(std::unique(unnamed.begin(), unnamed.end()), unnamed.end());
   std::vector<std::string> printed;
-  for (auto& [d, ty] : instanceArgs)
+  for (const Subst::Pair& p : instanceArgs)
   {
-    uint32_t name = nameOf(d);
-    size_t rank = std::lower_bound(unnamed.begin(), unnamed.end(), writtenAt(d)) - unnamed.begin();
+    uint32_t name = nameOf(p.param);
+    size_t rank = std::lower_bound(unnamed.begin(), unnamed.end(), writtenAt(p.param)) - unnamed.begin();
     std::string key = name != UINT32_MAX ? std::string(symbols.name(name)) : "#" + std::to_string(rank);
-    printed.push_back(key + "=" + types.toString(ty, &symbols, true));
+    printed.push_back(key + "=" + types.toString(p.type, &symbols, true));
   }
   std::sort(printed.begin(), printed.end());
   for (uint32_t element : expansionTrail)
@@ -19387,26 +19407,24 @@ auto GlobalScope::Impl::Walker::keepsTypes(Expr* e) const -> bool
 }
 
 GlobalScope::Impl::Walker::ElementBinding::ElementBinding(Walker& w, const LambdaExpr* lambda, const ElementClosure* own)
-  : walker(w), around(w, w.activeSubst), bound(*w.activeSubst), subst(w.activeSubst), whole(w.expansionWhole), packs(w.elementPacks),
-    branches(w.keepConstexprBranches)
+  : walker(w), around(w, w.activeSubst), bound(*w.activeSubst), subst(w.activeSubst), packs(w.elementPacks), branches(w.keepConstexprBranches)
 {
   if (!own)
   {
     if (lambda)
-      own = &closure.emplace(lambda, *packs, Impl::argumentsOf(whole ? *whole : *subst), w.elementIndex);
+      own = &closure.emplace(lambda, *packs, Impl::argumentsOf(*subst), w.elementIndex);
     else
       for (Subst::Pair& p : bound.pairs)
-        if (const Ty* all = (whole ? whole : subst)->find(p.param); all && all->kind == TyKind::Pack && w.elementIndex < all->args.size() &&
-                                                                     std::find(packs->begin(), packs->end(), p.param) != packs->end())
-          p.type = all->args[w.elementIndex];
+        if (const Ty* all = p.whole(); all && all->kind == TyKind::Pack && w.elementIndex < all->args.size() &&
+                                       std::find(packs->begin(), packs->end(), p.param) != packs->end())
+          p = {p.param, all->args[w.elementIndex], all};
   }
   if (own)
     for (Subst::Pair& p : bound.pairs)
       for (const auto& [pack, all] : own->packs)
         if (p.param == pack)
-          p.type = all->args[own->index];
+          p = {pack, all->args[own->index], all};
   w.activeSubst = &bound;
-  w.expansionWhole = whole ? whole : subst;
   w.elementPacks = nullptr;
   w.keepConstexprBranches = false; // (an `if constexpr` in it: this element's branch)
 }
@@ -19414,20 +19432,18 @@ GlobalScope::Impl::Walker::ElementBinding::ElementBinding(Walker& w, const Lambd
 GlobalScope::Impl::Walker::ElementBinding::~ElementBinding()
 {
   walker.activeSubst = subst;
-  walker.expansionWhole = whole;
   walker.elementPacks = packs;
   walker.keepConstexprBranches = branches;
 }
 
 GlobalScope::Impl::Walker::ElementPacksWhole::ElementPacksWhole(Walker& w) : walker(w), subst(w.activeSubst)
 {
-  if (!w.expansionWhole || !subst || !w.elementPacks)
+  if (!subst || !w.elementPacks)
     return;
   again = *subst;
   for (Subst::Pair& p : again.pairs)
-    if (std::find(w.elementPacks->begin(), w.elementPacks->end(), p.param) != w.elementPacks->end())
-      if (const Ty* all = w.expansionWhole->find(p.param))
-        p.type = all;
+    if (p.pack && std::find(w.elementPacks->begin(), w.elementPacks->end(), p.param) != w.elementPacks->end())
+      p = {p.param, p.pack};
   w.activeSubst = &again;
 }
 
@@ -21886,7 +21902,8 @@ auto GlobalScope::Impl::Walker::walkType(Type* t) -> void
 auto GlobalScope::Impl::Walker::walkExpansionPattern(Node* pattern) -> void
 {
   // (inside another expansion's pattern, walked for one of its elements: this one's packs whole, as typeOfExpansion has it)
-  const Subst* whole = expansionWhole ? expansionWhole : activeSubst;
+  Subst storage;
+  const Subst* whole = impl.withPacksWhole(ctx(), storage);
   std::vector<Decl*> packs;
   if (whole && !(uint8_t(pattern->kind) <= uint8_t(NodeKind::PackType) && Impl::isBarePack(static_cast<Type*>(pattern))))
     impl.packsNamedIn(pattern, *whole, packs, 0, &locals, scope);
@@ -21980,12 +21997,16 @@ auto GlobalScope::Impl::Walker::walkParam(ParamDecl* p, bool instanceDefault) ->
   // View<A> and a View<B>, never a View<A, B>, whose static assertions were checked until 2026-12-22)
   const Ty* elements = p->isPack && activeSubst ? impl.expandedPattern(p, ctx(), 0) : nullptr;
   std::vector<Decl*> packs;
+  Subst storage;
   if (elements && !elements->args.empty())
-    impl.packsNamedIn(p->type, *activeSubst, packs, 0, &locals);
-  if (!packs.empty())
-    forEachElement(packs, elements->args.size(), nullptr, [&] { walkType(p->type); });
-  else
-    walkType(p->type);
+    impl.packsNamedIn(p->type, *Impl::withPacksWhole(ctx(), storage), packs, 0, &locals);
+  {
+    PatternScope pattern(*this, p->isPack); // (`decltype(a)... b` of a pack of parameters a)
+    if (!packs.empty())
+      forEachElement(packs, elements->args.size(), nullptr, [&] { walkType(p->type); });
+    else
+      walkType(p->type);
+  }
   --declaredTypes;
   checkNameInParentheses(p);
   if (!p->inheritedDefault)
@@ -22157,7 +22178,8 @@ auto GlobalScope::Impl::Walker::instanceDescription() const -> std::string
 {
   std::string out;
   std::vector<std::string> seen; // an out-of-line member's parameters repeat its class's
-  const Subst* args = expansionWhole ? expansionWhole : activeSubst; // (one element of an expansion typed: the instance's, the packs whole)
+  Subst storage;
+  const Subst* args = impl.withPacksWhole(ctx(), storage); // (one element of an expansion typed: the instance's, the packs whole)
   if (args)
     for (const Subst::Pair& p : args->pairs)
       if (p.param && p.param->kind == NodeKind::TemplateParamDecl)
@@ -26085,11 +26107,15 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       if (activeSubst && (own || elementPacks))
         elementBinding.emplace(*this, l, own);
       std::optional<ElementClosure> elementWalked; // (in an instance's walk, which binds the packs to the element: forEachElement)
-      if (!elementBinding && activeSubst && expandedPacks && expansionWhole && !expansionTrail.empty())
-        elementWalked.emplace(l, *expandedPacks, Impl::argumentsOf(*expansionWhole), expansionTrail.back());
+      if (!elementBinding && activeSubst && expandedPacks && !expansionTrail.empty())
+        elementWalked.emplace(l, *expandedPacks, Impl::argumentsOf(*activeSubst), expansionTrail.back());
       const int64_t instance = closureMark(l);
       // (one written in a lambda whose copy for the element this is walks that copy's own lambda: only the pattern's is copied)
-      LambdaExpr* elementCopy = activeSubst && !expansionTrail.empty() && instance != elementMark && ownsNodes() ? impl.takeElementCopy(l, instance, *activeSubst, scope) : nullptr;
+      LambdaExpr* elementCopy = activeSubst && !expansionTrail.empty() && instance != elementMark && ownsNodes()
+                                  ? impl.takeElementCopy(l, instance, *activeSubst, scope, patternPlaceOf(l))
+                                  : nullptr;
+      if (elementCopy && elementWalked)
+        elementWalked->lambda = elementCopy; // (l takes another copy's code at the next element)
       Restore markRestore(elementMark);
       elementMark = instance;
       // What the lambda can see, kept for typing its body for each call, or, of one written outside any function whose call
@@ -26278,8 +26304,9 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       if (instance != 0)
       {
         std::lock_guard lock(impl.lambdaInstanceSubstMutex);
+        Subst storage;
         if (!impl.lambdaInstanceSubsts.count(lambdaTy))
-          impl.lambdaInstanceSubsts.emplace(lambdaTy, *closureArguments());
+          impl.lambdaInstanceSubsts.emplace(lambdaTy, *closureArguments(storage));
       }
       if (ofElement)
       {
@@ -26306,6 +26333,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
           env.subst = *activeSubst;
         // (in the pattern the code generator types for one element too, its packs bound to that element, ElementBinding: the
         // call operator's instances are typed alike whichever walk recorded the closure last)
+        env.place = patternPlaceOf(l);
         env.tokens = &tokens;
         env.text = text;
         // (where what is wrong in its call operator for a call is said, whoever's walk typed the lambda. Until 2026-12-24 the walk's own
@@ -26481,7 +26509,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         if (l.decl && (l.decl->kind == NodeKind::VariableDecl || l.decl->kind == NodeKind::ParamDecl) && !(l.decl->flags & DF_Typedef))
         {
           t->operandDecl = l.decl;
-          t->operandType = elementHere(l.decl, declaredHere(l.decl)); // (`((typeid(args) == typeid(i32)) && ...)`: each element's)
+          t->operandType = declaredHere(l.decl); // (`((typeid(args) == typeid(i32)) && ...)`: each element's)
         }
         else
           t->operandType = typeOf(static_cast<Type*>(t->operand));
@@ -26591,7 +26619,6 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       Walker probe(impl, scratch, locals, tokens, text);
       probe.scope = scope;
       probe.activeSubst = activeSubst;
-      probe.expansionWhole = expansionWhole;
       probe.thisType = thisType;
       probe.probing = true;
       probe.asksAccess = true;

@@ -6484,11 +6484,12 @@ namespace
         p->isPack = true;
       if (at(P::LParen))
       {
-        // `float (*func)(float, float)`: a declarator, a constant parameter of the type it builds.
+        // `float (*func)(float, float)`: a declarator, a constant parameter of the type it builds (`float (*...funcs)(float)`: a pack).
         Declarator d;
         d.type = p->valueType;
         parseDeclarator(d, Scope::Local);
         p->valueType = d.type;
+        p->isPack = p->isPack || d.isPack;
         if (!d.name.empty())
           p->name = d.name.last().symbol;
       }

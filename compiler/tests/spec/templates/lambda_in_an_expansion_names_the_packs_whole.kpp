@@ -1,0 +1,56 @@
+// spec: a generic lambda in an expansion's pattern is a closure of its own for each element: in its code the pack's name is that element, and in an expansion there, `count<Ts...>()`, `Row<Ts...>`, `Row<Row<Ts, Ts...>...>`, the whole pack ([temp.variadic] 5)
+// factorio: none; until 2026-12-26 the whole pack was that one element there, silently (101, 201 and 301 for 103, 203 and 303)
+template<typename... Rs> constexpr i64 inOrder(Rs... results) { i64 all = 0; ((all = all * 100000 + results), ...); return all; }
+template<typename... Ts> constexpr i32 count() { return i32(sizeof...(Ts)); }
+template<typename... Ts> constexpr i32 bytes() { return (i32(sizeof(Ts)) + ... + 0); }
+template<i32... NS> constexpr i32 total() { return (NS + ... + 0); }
+template<typename... Ts> struct Row { static constexpr i32 BYTES = bytes<Ts...>(); };
+template<typename T> struct Opt { T value; };
+template<typename... Ts> constexpr i32 sum(Ts... values) { return (i32(values) + ... + 0); }
+
+template<typename... Ts> i64 counted(Ts... args)
+{
+  return inOrder([](auto x) { return i32(x) * 100 + count<Ts...>(); }(args)...);
+}
+
+template<typename... Ts> i64 ofClass(Ts... args)
+{
+  i64 all = 0;
+  ((all = all * 1000 + [](auto x) { return i32(x) * 100 + Row<Ts...>::BYTES; }(args)), ...);
+  return all;
+}
+
+template<typename... Ts> i64 both(Ts... args)
+{
+  return inOrder([]<typename V>(V x) { return i32(x) * 100 + bytes<Ts, Opt<Ts>...>(); }(args)...);
+}
+
+template<typename... Ts> i64 values(Ts... args)
+{
+  return inOrder([](auto x) { return i32(x) * 100 + total<i32(sizeof(Ts))...>(); }(args)...);
+}
+
+template<typename... Ts> i64 rows(Ts... args)
+{
+  return inOrder([](auto x) { return i32(x) * 100 + Row<Row<Ts, Ts...>...>::BYTES + Row<Opt<Row<Ts...>>, Ts>::BYTES; }(args)...);
+}
+
+template<typename... Ts> i64 declared(Ts... args)
+{
+  return inOrder([](auto x)
+  {
+    using All = Row<Ts...>;
+    using One = Opt<Ts>;
+    constexpr i32 N = bytes<Ts, Ts...>();
+    All row;
+    (void)row;
+    return i32(x) * 10000 + decltype(row)::BYTES * 100 + N + i32(sizeof(One));
+  }(args)...);
+}
+
+i32 main()
+{
+  std::println(counted(i32(1), i64(2), i8(3)), " ", ofClass(i32(1), i64(2), i8(3)), " ", both(i32(1), i64(2), i8(3)));
+  std::println(values(i32(1), i64(2), i8(3)), " ", rows(i32(1), i64(2), i8(3)), " ", declared(i32(1), i64(2), i8(3)));
+  return 0;
+}

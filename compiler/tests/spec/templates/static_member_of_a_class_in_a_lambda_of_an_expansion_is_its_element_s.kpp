@@ -1,0 +1,44 @@
+// spec: a static member of a class declared in a lambda of an expansion's pattern is an object for each element, and the lambdas and classes in its initializer are code of that element: the pack's name is the element in them, in an expansion the whole pack ([temp.variadic] 5)
+// factorio: none; until 2026-12-26 the whole pack was that one element there, silently (1023 for 1052)
+template<typename... Rs> constexpr i64 inOrder(Rs... results) { i64 all = 0; ((all = all * 10000 + results), ...); return all; }
+template<typename... Ts> i32 count() { return i32(sizeof...(Ts)); }
+template<typename... Ts> i32 bytes() { return (i32(sizeof(Ts)) + ... + 0); }
+
+template<typename... Ts> i64 lambdas(Ts... args)
+{
+  return inOrder([](Ts x)
+  {
+    struct Local
+    {
+      static inline i32 whole = [] { return count<Ts...>() * 10 + i32(sizeof(Ts)); }();
+      static inline i32 both = [](auto y) { return bytes<Ts, Ts...>() + i32(y); }(1);
+    };
+    return i32(x) * 1000 + Local::whole + Local::both;
+  }(args)...);
+}
+
+template<typename... Ts> i64 classes(Ts... args)
+{
+  return inOrder([](auto x)
+  {
+    struct Local
+    {
+      struct Inner
+      {
+        i32 n = count<Ts...>() * 10 + i32(sizeof(Ts));
+
+        i32 get() const { return this.n + bytes<Ts...>(); }
+      };
+
+      static inline Inner object;
+      static inline i32 number = Inner().get();
+    };
+    return i32(x) * 1000 + Local::object.get() + Local::number;
+  }(args)...);
+}
+
+i32 main()
+{
+  std::println(lambdas(i32(1), i64(2), i8(3)), " ", classes(i32(1), i64(2), i8(3)));
+  return 0;
+}

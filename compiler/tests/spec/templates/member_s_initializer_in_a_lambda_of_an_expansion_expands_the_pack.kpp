@@ -1,0 +1,64 @@
+// spec: the default initializer of a member of a class that a lambda of an expansion's pattern declares expands the whole pack for each element's class: in a fold, a call, a list and a lambda, `i32 n = (i32(sizeof(Ts)) * ... * 1);` ([temp.variadic] 5)
+// factorio: none
+template<typename... Rs> constexpr i64 inOrder(Rs... results) { i64 all = 0; ((all = all * 10000 + results), ...); return all; }
+template<typename... Ts> constexpr i32 digits(Ts... values) { i32 all = 0; ((all = all * 10 + i32(values)), ...); return all; }
+
+template<typename... Ts> i64 folds(Ts... args)
+{
+  return inOrder([](auto x)
+  {
+    struct Local
+    {
+      i32 sum = (i32(sizeof(Ts)) + ...);
+      i32 product = (i32(sizeof(Ts)) * ... * 1);
+    };
+    return i32(x) * 1000 + Local().sum * 10 + Local().product;
+  }(args)...);
+}
+
+template<typename... Ts> i64 calls(Ts... args)
+{
+  return inOrder([](Ts x)
+  {
+    struct Local
+    {
+      i32 sizes = digits(sizeof(Ts)...);
+      i32 own = i32(sizeof(Ts));
+    };
+    return i32(x) * 1000 + Local().sizes + Local().own;
+  }(args)...);
+}
+
+template<typename... Ts> i64 lists(Ts... args)
+{
+  return inOrder([](auto x)
+  {
+    struct Local
+    {
+      i32 values[3] = {i32(sizeof(Ts))...};
+      i32 count = i32(sizeof...(Ts));
+    };
+    const Local local;
+    return i32(x) * 1000 + local.values[0] * 100 + local.values[1] * 10 + local.values[2] + local.count;
+  }(args)...);
+}
+
+template<typename... Ts> i64 inLambdas(Ts... args)
+{
+  return inOrder([](auto x)
+  {
+    struct Local
+    {
+      i32 whole = [] { return digits(sizeof(Ts)...); }();
+      i32 each = digits([](auto y) { return i32(sizeof(Ts)) + i32(y); }(1)...);
+    };
+    return i32(x) * 1000 + Local().whole + Local().each;
+  }(args)...);
+}
+
+i32 main()
+{
+  std::println(folds(i32(1), i64(2), i8(3)), " ", calls(i32(1), i64(2), i8(3)));
+  std::println(lists(i32(1), i64(2), i8(3)), " ", inLambdas(i32(1), i64(2), i8(3)));
+  return 0;
+}

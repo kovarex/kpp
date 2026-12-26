@@ -1,0 +1,31 @@
+// spec: the code of a lambda in an expansion of its class's pack is the class's: it names the private members of the class's object, and those of a class whose friend the class is ([expr.prim.lambda.closure] 2, [class.access.general] 5)
+// factorio: none; until 2026-12-26 a generic lambda's was that of the class's instance for the one element: "Kept::base is private, named in Kept::object"
+template<typename... Rs> constexpr i64 inOrder(Rs... results) { i64 all = 0; ((all = all * 1000 + results), ...); return all; }
+
+template<typename... Ts> class Kept
+{
+public:
+  i64 object(Ts... args) { return inOrder([&](auto x) { return i32(x) * 10 + this.base; }(args)...); }
+  i64 called(Ts... args) { return inOrder([&](auto x) { return this.secret(i32(x)); }(args)...); }
+  i64 other(const Kept& kept, Ts... args) { return inOrder([&](auto x) { return i32(x) * 10 + kept.base; }(args)...); }
+  i32 gold(Ts... args) { return ([](auto x) { return Vault::gold(i32(x)); }(args) + ... + 0); }
+
+private:
+  i32 secret(i32 x) { return x * 100 + this.base; }
+
+  i32 base = i32(sizeof...(Ts)) * 2;
+};
+
+class Vault
+{
+  friend class Kept<i32, i64, i8>;
+
+  static i32 gold(i32 x) { return x * 10 + 5; }
+};
+
+i32 main()
+{
+  Kept<i32, i64, i8> kept;
+  std::println(kept.object(1, 2, 3), " ", kept.called(1, 2, 3), " ", kept.other(kept, 1, 2, 3), " ", kept.gold(1, 2, 3));
+  return 0;
+}

@@ -1,0 +1,34 @@
+// spec: the pack among the parameters of a function's type is expanded there, not by the expansion around, which may be of a pack of another length: `Row<Shape<Ts(Us...)>...>` of three Ts and two Us has three elements ([temp.variadic] 5)
+// factorio: none; until 2026-12-26 it had one, silently (1 for 3)
+template<typename... Ts>
+struct Row
+{
+  static constexpr i32 COUNT = i32(sizeof...(Ts));
+};
+
+template<typename F>
+struct Shape
+{
+  static constexpr i32 SIZE = 0;
+};
+
+template<typename R, typename... As>
+struct Shape<R(As...)>
+{
+  static constexpr i32 SIZE = i32(sizeof(R)) * 100 + (i32(sizeof(As)) + ... + 0);
+};
+
+template<typename... Ts, typename... Us> i32 count(Row<Ts...>, Row<Us...>) { return Row<Shape<Ts(Us...)>...>::COUNT; }
+
+template<typename... Ts, typename... Us> i32 countRows(Row<Ts...>, Row<Us...>)
+{
+  return Row<Shape<Ts(const Row<Us>&..., Us...)>...>::COUNT;
+}
+
+i32 main()
+{
+  Row<i32, i64, i8> three;
+  std::println(count(three, Row<i8, i16>()), " ", count(three, Row<>()), " ", count(three, Row<i8, i16, i32, i64>()));
+  std::println(countRows(three, Row<i8, i16>()), " ", countRows(three, Row<>()));
+  return 0;
+}

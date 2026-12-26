@@ -45,12 +45,14 @@
   // lambda's call operator, whose code is the pattern's.
   static Span<Decl*> classParamsOf(const Decl* d);
   // ctx's arguments as a class around the code and its members have them: inside a pattern typed or run for one element of an
-  // expansion, ctx.subst binds each pack that the expansion expands to that element and ctx.wholePacks binds them whole. The class
+  // expansion, ctx.subst binds each pack that the expansion expands to that element (Subst::Pair::pack). The class
   // and its members are declared outside of the pattern, so they have them whole, as their own expansions expand them
   // ([temp.variadic] 5). own: the class's parameters (effectiveParams, its enclosing templates' among them), where ctx.subst may
   // also hold others' that are the element's (the code's that names a member); every pack without it. storage holds the
   // substitution made, where one is.
   static const Subst* withPacksWhole(const TypeContext& ctx, Subst& storage, const Span<Decl*>* own = nullptr);
+  // ctx as an expansion written there has it, a pack among a function's parameters too: every pack whole.
+  static TypeContext expansionContext(const TypeContext& ctx, Subst& storage);
 
   // The type of an enum declaration. One declared in a class template is a type of each instance
   // (`Flag<A>::Enum` is not `Flag<B>::Enum`), so it carries the enclosing template's arguments as
@@ -513,6 +515,9 @@
   // template instantiations). Non-dependent results are cached on the declaration, and one under a substitution in
   // declaredShards (DeclaredAnswer).
   const Ty* declaredTypeOf(Decl* d, const Subst* subst, int depth);
+  // d's type where code under subst names it: the declared one, but of a function's or a lambda's pack of parameters an element's,
+  // the one that the expansion around the name binds the packs in its type to.
+  const Ty* typeOfNamed(Decl* d, const Subst* subst, int depth);
   // A declaration's type under a substitution (a class template's member given its instance's arguments: a member
   // function's signature, a member alias, a data member's type), kept by the declaration and the substitution, as a scope
   // chain's answer is (keptChain): computed as if asked from the top (a CachedEvaluation, as each one is), its names looked
@@ -529,13 +534,7 @@
   {
     bool same(const Decl* d, const Subst& s, bool inAssert) const
     {
-      if (decl != d || exact != inAssert || subst.failed != s.failed || subst.ofSpecialization != s.ofSpecialization ||
-          subst.pairs.size() != s.pairs.size())
-        return false;
-      for (size_t i = 0; i < s.pairs.size(); ++i)
-        if (subst.pairs[i].param != s.pairs[i].param || subst.pairs[i].type != s.pairs[i].type)
-          return false;
-      return true;
+      return decl == d && exact == inAssert && subst.failed == s.failed && subst.ofSpecialization == s.ofSpecialization && subst.pairs == s.pairs;
     }
 
     const Decl* decl;
@@ -576,32 +575,45 @@
   // it: a class declared in that body (its members, its bases) sees the instance's arguments.
   // Sharded by the copy's address: every instance walk records one, on every thread (one map
   // under one lock was a fifth of the parallel front end's waiting).
+  struct InstanceArguments
+  {
+    Subst subst;
+    std::unique_ptr<const PatternPlace> place; // of a lambda's copy in a pack expansion's pattern: null for any other
+  };
   struct InstanceSubstShard
   {
     std::mutex mutex;
-    std::unordered_map<const Decl*, Subst> substs;
+    std::unordered_map<const Decl*, InstanceArguments> records;
   };
   InstanceSubstShard instanceSubstShards[64];
   InstanceSubstShard& instanceSubstShard(const Decl* copy);
-  void recordInstanceSubst(const Decl* copy, const Subst& s);
+  void recordInstanceSubst(const Decl* copy, const Subst& s, const PatternPlace& place = {});
   // The substitution of the instance copy whose body declares the class d is (or is in), or null.
   // Only classes: the copy's own parameters and locals keep their written types, which the code
   // generator substitutes itself (packs included).
   const Subst* instanceSubstOf(const Decl* d);
-  // subst with the pairs of the instance d is declared in added (those subst binds stay).
+  // Where the code of d, a class that a lambda declares, or what is in one, is in the patterns of pack expansions: the lambda's place, as
+  // its copy's record has it.
+  PatternPlace patternPlaceOf(const Decl* d);
+  // subst with the pairs of the instance d is declared in added. Those subst binds stay, but for a pack of which d's code has one
+  // element, the closure's of an expansion's pattern: that element, with the pack it is of.
   Subst withInstanceSubst(const Decl* d, const Subst* subst);
-  // The substitution a walk of f's body (or of a copy's) is under for f's arguments subst (GlobalScope::typeFunctionFor), and
-  // records for a copy: subst, with the element's arguments added in a class of one element's copy of a `for constexpr`
-  // body (`L::size()` of such a class: called with no arguments of its own).
-  Subst bodySubst(FunctionDecl* f, Subst subst);
+  // The substitution a walk of the code of d (a function, a copy of one, a variable with its initializer) is under for its
+  // arguments subst (GlobalScope::typeFunctionFor), and records for a copy: subst, with the element's arguments added in a class
+  // of one element's copy of a `for constexpr` body (`L::size()` of such a class: called with no arguments of its own), and with
+  // the packs of which a class of a lambda in an expansion's pattern has one element.
+  Subst codeSubst(const Decl* d, Subst subst);
+  // What args, code generation's for a node in the code of context, bind there: codeSubst's, but whole the packs of which args says itself
+  // which element the node names (TemplateArgs::elementPacks), in an expansion in that code another one than the class around it has.
+  Subst argumentsIn(const Decl* context, const TemplateArgs& args);
 
   // The class template t's arguments for variable v from its initializer, as the walk deduces them
   // (CTAD: a constructor or deduction guide, else an aggregate's members); null when its values'
   // types are not known here.
   const Ty* deducedFromInitializer(const Ty* t, VariableDecl* v, const TypeContext& ctx);
 
-  // wholePacks: subst binds packs to an element's (boundToElement); this binds them whole.
-  const Ty* computeDeclaredType(Decl* d, const Subst* subst, int depth, const Subst* wholePacks = nullptr);
+  // (ofPattern: d is declared by a lambda in the pattern of the expansion whose element subst binds, boundToElement)
+  const Ty* computeDeclaredType(Decl* d, const Subst* subst, int depth, bool ofPattern = false);
   // `auto operator<=>(...)` as written: its return type a plain `auto` (no constraint, not decltype(auto)).
   static bool autoThreeWay(const FunctionDecl* f);
   // A class's defaulted `auto operator<=>` (a member or friend defaulted in it, or a member defaulted after it), whose type
@@ -664,26 +676,28 @@
   // not known.
   const Ty* expandedPattern(ParamDecl* pd, const TypeContext& ctx, int depth);
 
-  // s as an ElementClosure takes it.
+  // The arguments of s with its packs whole, as an ElementClosure and code generation take them.
   static std::vector<std::pair<Decl*, const Ty*>> argumentsOf(const Subst& s);
+  // The arguments s of d's code as code generation has them: the packs whole, and where s binds an element of them, which one.
+  TemplateArgs templateArgs(const Subst& s, const Decl* d);
   // Whether s holds the arguments of the instance that c's lambda is in: c's packs, whole or an element of each.
   static bool sameInstance(const ElementClosure& c, const Subst& s);
   // Whether d is declared in the lambda l, by its tokens: a parameter, a capture's variable, a declaration of its body.
   static bool declaredIn(const LambdaExpr* l, const Decl* d);
   // What a declaration in a lambda of an expansion's pattern (elementClosures) is typed and evaluated under: subst with each
-  // pack bound to the element the lambda's closure is one for, and with the packs whole, for an expansion in it.
-  struct ElementSubsts
+  // pack bound to the element the lambda's closure is one for.
+  static bool boundToElement(const Decl* d, const Subst* subst, Subst& out);
+  // What contextOfLocal makes for its context.
+  struct LocalContext
   {
-    Subst element;
-    Subst whole;
+    Subst element;                    // (boundToElement's)
     std::optional<LocalStack> locals; // (whereDeclared's)
   };
-  static bool boundToElement(const Decl* d, const Subst* subst, ElementSubsts& out);
   // ctx for the type or the initializer of d, a declaration of a function's body named where ctx is: ctx itself, or, for one
   // in such a lambda, the element's and not that of an expansion in the lambda's body which names d; for one around the
   // pattern that ctx's code is in, that place's (LocalStack::substOf). Its names are those in sight where it is declared
   // (whereDeclared).
-  TypeContext contextOfLocal(const Decl* d, const TypeContext& ctx, ElementSubsts& room);
+  TypeContext contextOfLocal(const Decl* d, const TypeContext& ctx, LocalContext& room);
   // Gives ctx, whose locals d, a declaration of a function's body, is among, the locals (kept in room) and the scope that d's
   // text (its type, a constant's initializer) names things in, where a block or a class declares one of its names between d
   // and the code that names d.
@@ -698,6 +712,7 @@
   // locals: where n is written, whose function parameter packs it may name (`decltype(*ps)...` of `Ps*... ps`): the
   // template packs their types are. scope (and locals): where n is written, which of two parameters of a name s binds it
   // names (an alias's own and those of the code naming it); without it, both.
+  void packsOfParameter(Decl* parameter, const Subst& s, std::vector<Decl*>& out, int depth, const LocalStack* locals, Scope* scope);
   void packsNamedIn(Node* n, const Subst& s, std::vector<Decl*>& out, int depth = 0, const LocalStack* locals = nullptr,
                     Scope* scope = nullptr);
 

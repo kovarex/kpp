@@ -97,6 +97,18 @@ struct LocalStack
     if (c->ownScope && (c->kind == NodeKind::EnumDecl || (c->kind == NodeKind::ClassDecl && !static_cast<const ClassDecl*>(c)->isClosure)))
       classFrames.push_back({mark(), c->ownScope});
   }
+  // The same where the code is reached without that body: it is nested's, which c declares (null: c's own). An enumeration's scope
+  // comes before the function's locals for its functions alone: a value of one of its enumerators sees those before it there
+  // (Impl::pushEnumeratorsBefore). Both see its name, which a class's scope has and an enumeration's does not.
+  void enterFor(const Decl* c, const Decl* nested)
+  {
+    if (c->kind != NodeKind::EnumDecl)
+      return enter(c);
+    if (const QualifiedName& name = static_cast<const EnumDecl*>(c)->name; name.parts.size() == 1)
+      push(name.parts[0].symbol, const_cast<Decl*>(c));
+    if (nested && nested->kind != NodeKind::EnumeratorDecl)
+      enter(c);
+  }
   void push(uint32_t symbol, Decl* decl, uint32_t token = UINT32_MAX)
   {
     if (symbol != UINT32_MAX)

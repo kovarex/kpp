@@ -1,0 +1,43 @@
+// spec: a lambda in the pattern of an expansion may have a pack of parameters of its own, `auto... more` or `Ts... more`: an expansion in its body expands that pack, `list(more...)`, each `more` with its own element's type ([temp.variadic] 5)
+// factorio: none
+template<typename... Rs> constexpr i64 inOrder(Rs... results) { i64 all = 0; ((all = all * 1000000 + results), ...); return all; }
+
+template<typename... Ts> i64 list(const Ts&... values)
+{
+  i64 all = 0;
+  ((all = all * 100 + i64(values) * 10 + i64(sizeof(Ts))), ...);
+  return all;
+}
+
+template<typename... Ts> i64 written(Ts... args)
+{
+  return inOrder([&](Ts... more) { return list(more...) + i64(args); }(args...)...);
+}
+
+template<typename... Ts> i64 deduced(Ts... args)
+{
+  return inOrder([](auto... more) { return list(more...) + i32(sizeof...(more)); }(args, i8(1), 2.0)...);
+}
+
+template<typename... Ts> i64 inLambdas(Ts... args)
+{
+  return inOrder([&](Ts... more)
+  {
+    return ([&] { return i64(sizeof(more)) * 1000 + list(more...); }() + ...) + i64(args);
+  }(args...)...);
+}
+
+template<typename... Ts> i64 given(Ts... args)
+{
+  return inOrder([](auto... more)
+  {
+    return ([](auto first, auto... rest) { return i64(sizeof(first)) * 1000 + list(rest...); }(more, more...) + ...);
+  }(args, i8(1), 2.0)...);
+}
+
+i32 main()
+{
+  std::println(written(i8(1), 2.5, i32(2)), " ", deduced(i8(1), 2.5, i32(2)));
+  std::println(inLambdas(i8(1), 2.5, i32(2)), " ", given(i8(1), 2.5, i32(2)));
+  return 0;
+}

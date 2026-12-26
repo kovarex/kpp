@@ -1,0 +1,33 @@
+// spec: a default argument of a lambda in an expansion's pattern, generic or not, and its written result type name its element by the pack's name and the whole pack in an expansion, as its code does ([temp.variadic] 5)
+// factorio: none; until 2026-12-26 the whole pack was the one element there, silently (114, 218 and 311 for 134, 238 and 331)
+template<typename... Rs> constexpr i64 inOrder(Rs... results) { i64 all = 0; ((all = all * 1000 + results), ...); return all; }
+template<typename... Ts> constexpr i32 count() { return i32(sizeof...(Ts)); }
+template<typename... Ts> constexpr i32 bytes() { return (i32(sizeof(Ts)) + ... + 0); }
+template<typename... Ts> struct Row { static constexpr i32 BYTES = bytes<Ts...>(); };
+
+template<typename... Ts> i64 generic(Ts... args)
+{
+  return inOrder([](auto x, i32 all = count<Ts...>(), i32 one = i32(sizeof(Ts)))
+  {
+    return i32(x) * 100 + all * 10 + one;
+  }(args)...);
+}
+
+template<typename... Ts> i64 plain(Ts... args)
+{
+  return inOrder([](Ts x, i32 all = count<Ts...>(), i32 both = bytes<Ts, Ts...>())
+  {
+    return i32(x) * 100 + all * 10 + both;
+  }(args)...);
+}
+
+template<typename... Ts> i64 result(Ts... args)
+{
+  return inOrder(decltype([](auto x) -> Row<Ts..., Ts> { (void)x; return {}; }(args))::BYTES...);
+}
+
+i32 main()
+{
+  std::println(generic(i32(1), i64(2), i8(3)), " ", plain(i32(1), i64(2), i8(3)), " ", result(i32(1), i64(2), i8(3)));
+  return 0;
+}

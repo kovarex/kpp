@@ -143,14 +143,9 @@ auto codegen::Emitter::alignmentValue(Expr* alignment, Decl* owner, const Templa
                             (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef)));
   if (d && !withArguments && d->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(d)->isType) // (`alignas(N)` of a value parameter: its value, below)
   {
-    const Ty* type = nullptr;
-    for (auto& [p, t] : args.pairs)
-      if (p == d)
-        type = t;
+    const Ty* type = args.argumentOf(d);
     if (!type && currentArgs)
-      for (auto& [p, t] : currentArgs->pairs)
-        if (p == d)
-          type = t;
+      type = currentArgs->argumentOf(d);
     if (type && type->kind != TyKind::Pack && type->isKnown())
     {
       if (types.isDependent(type))

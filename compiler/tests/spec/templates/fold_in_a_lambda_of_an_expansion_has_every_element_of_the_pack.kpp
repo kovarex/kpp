@@ -1,0 +1,59 @@
+// spec: a fold, an expansion in a list or in a call and `sizeof...` in a lambda that an expansion's pattern has take every element of the pack, a parameter pack that the lambda captures among them ([temp.variadic] 5)
+// factorio: none; until 2026-12-26 "a fold expression that expands no parameter pack", "sizeof... of something that is not a parameter pack", "a pack whose elements are unknown"
+template<typename... Rs> constexpr i64 inOrder(Rs... results) { i64 all = 0; ((all = all * 1000 + results), ...); return all; }
+template<typename... Ts> constexpr i32 sum(Ts... values) { return (i32(values) + ... + 0); }
+
+template<typename... Ts> i64 lengths(Ts... args)
+{
+  return inOrder([](auto x) { return i32(x) * 100 + i32(sizeof...(Ts)); }(args)...);
+}
+
+template<typename... Ts> i64 folded(Ts... args)
+{
+  return inOrder([](auto x) { return i32(x) * 100 + (i32(sizeof(Ts)) + ...); }(args)...);
+}
+
+template<typename... Ts> i64 arguments(Ts... args)
+{
+  return inOrder([&](auto x)
+  {
+    return i32(x) * 100 + sum(args...) + sum(args, args...) + ((i32(args) * i32(sizeof(Ts))) + ...);
+  }(args)...);
+}
+
+template<typename... Ts> i64 listed(Ts... args)
+{
+  return inOrder([](auto x)
+  {
+    const i32 list[] = {i32(sizeof(Ts))...};
+    alignas(Ts) u8 room[sizeof(Ts)] = {};
+    (void)room;
+    if constexpr (sizeof...(Ts) > 2)
+      return i32(x) * 100 + i32(sizeof(list)) + list[1] + i32(alignof(Ts));
+    return i32(x);
+  }(args)...);
+}
+
+template<typename... Ts> i64 plainly(Ts... args)
+{
+  return inOrder([](Ts x)
+  {
+    const i32 list[] = {i32(sizeof(Ts))...};
+    return i32(x) * 100 + i32(sizeof(list)) + list[0];
+  }(args)...);
+}
+
+template<typename... Ts> i64 nested(Ts... args)
+{
+  return inOrder([&](auto x)
+  {
+    return [&](auto y) { return i32(y) * 100 + (i32(sizeof(Ts)) + ...) + i32(sizeof(Ts)); }(x);
+  }(args)...);
+}
+
+i32 main()
+{
+  std::println(lengths(i32(1), i64(2), i8(3)), " ", folded(i32(1), i64(2), i8(3)), " ", arguments(i32(1), i64(2), i8(3)));
+  std::println(listed(i32(1), i64(2), i8(3)), " ", plainly(i32(1), i64(2), i8(3)), " ", nested(i32(1), i64(2), i8(3)));
+  return 0;
+}

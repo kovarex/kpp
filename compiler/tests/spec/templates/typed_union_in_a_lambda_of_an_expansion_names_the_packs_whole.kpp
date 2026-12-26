@@ -1,0 +1,25 @@
+// spec: a typed union declared in a lambda of an expansion's pattern is the closure's element's: its alternatives, and in its functions the pack's name is that element and the whole pack in an expansion, `count<Ts...>()` ([temp.variadic] 5)
+// factorio: none; until 2026-12-26 the whole pack was that one element in its functions, silently (11047 for 33047)
+template<typename... Rs> constexpr i64 inOrder(Rs... results) { i64 all = 0; ((all = all * 100000 + results), ...); return all; }
+template<typename... Ts> constexpr i32 count() { return i32(sizeof...(Ts)); }
+
+template<typename... Ts> i64 run(Ts... args)
+{
+  return inOrder([](auto x)
+  {
+    union enum class Action : u8
+    {
+      { {Give, Ts}, {Stop, void} }
+
+      i32 size() const { return count<Ts...>() * 100 + i32(sizeof(Ts)); }
+      i32 given() const { return this == Tag::Give ? i32(this[Tag::Give]) * count<Ts...>() : 7; }
+    };
+    return Action::Stop().size() * 10 + Action::Stop().given() + Action::Give(Ts(x)).given() * 10000;
+  }(args)...);
+}
+
+i32 main()
+{
+  std::println(run(i32(1), i64(2), i8(3)));
+  return 0;
+}

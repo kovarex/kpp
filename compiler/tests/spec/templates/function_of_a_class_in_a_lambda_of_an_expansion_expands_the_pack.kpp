@@ -1,0 +1,49 @@
+// spec: a function of a class declared in a lambda of an expansion's pattern may expand the pack, count it and declare what it is of: a fold, `sizeof...(Ts)`, a pack of parameters `Ts... values`, variables and parameters of the element's type, a lambda that it returns ([temp.variadic] 5)
+// factorio: none
+template<typename... Rs> constexpr i64 inOrder(Rs... results) { i64 all = 0; ((all = all * 100000 + results), ...); return all; }
+template<typename... Ts> constexpr i32 count() { return i32(sizeof...(Ts)); }
+template<typename... Ts> constexpr i32 sum(Ts... values) { return (i32(values) + ... + 0); }
+
+template<typename... Ts> i64 folds(Ts... args)
+{
+  return inOrder([](auto x)
+  {
+    struct Local
+    {
+      i32 bytes() const { return (i32(sizeof(Ts)) + ... + 0); }
+      i32 counted() const { return i32(sizeof...(Ts)) * 100 + sum(Ts(sizeof(Ts))...); }
+      i32 given(Ts... values) const { return (i32(values) + ... + 0) + i32(sizeof...(values)); }
+
+      i32 initialized = (i32(sizeof(Ts)) * ... * 1);
+    };
+    const Local local;
+    return i32(x) * 1000 + local.bytes() + local.counted() + local.given(Ts(5)...) + local.initialized;
+  }(args)...);
+}
+
+template<typename... Ts> i64 elements(Ts... args)
+{
+  return inOrder([](Ts x)
+  {
+    struct Local
+    {
+      i32 sized(Ts value) const
+      {
+        const Ts twice = Ts(value * 2);
+        return i32(sizeof(value)) * 10 + i32(twice) + count<Ts...>();
+      }
+
+      auto later() const
+      {
+        return [](Ts value) { return i32(sizeof(value)) * 10 + count<Ts...>(); };
+      }
+    };
+    return Local().sized(x) * 1000 + Local().later()(x);
+  }(args)...);
+}
+
+i32 main()
+{
+  std::println(folds(i32(1), i64(2), i8(3)), " ", elements(i32(1), i64(2), i8(3)));
+  return 0;
+}

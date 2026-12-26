@@ -1,0 +1,17 @@
+// spec: a lambda in an expansion's pattern whose requires clause the whole pack does not meet takes no call, though each element alone would meet it ([temp.variadic] 5, [over.match.viable] 3)
+// factorio: none; until 2026-12-26 the pack was the one element there and the call was taken, silently
+// error: requires_clause_of_a_lambda_in_an_expansion_that_the_whole_pack_does_not_meet_is_error.kpp:9: error: the lambda does not take (int32): with __auto_0 = int32, its constraints are not satisfied (line 9) (in Ts = int32, int64)
+// error: requires_clause_of_a_lambda_in_an_expansion_that_the_whole_pack_does_not_meet_is_error.kpp:9: error: the lambda does not take (int64): with __auto_0 = int64, its constraints are not satisfied (line 9) (in Ts = int32, int64)
+template<typename... Ts> constexpr i32 count() { return i32(sizeof...(Ts)); }
+
+template<typename... Ts> i32 alone(Ts... args)
+{
+  return ([](auto x) requires (count<Ts...>() == 1) { return i32(x); }(args) + ...);
+}
+
+i32 main()
+{
+  std::println(alone(i32(1)));
+  std::println(alone(i32(1), i64(2)));
+  return 0;
+}

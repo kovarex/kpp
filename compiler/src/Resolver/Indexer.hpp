@@ -180,12 +180,15 @@
   // and with its mark in their names, and those that names in it find. A copy that declares none stays the declaration's that the
   // lambda is written in. Until 2026-12-24 such a class had no scope: `[](auto x) { struct Local { i32 v = 9; }; return Local().v; }`
   // read the program's Local, silently.
-  // mark: the copy's in its classes' names, where instance is not all that tells it from the lambda's other copies (0: it is).
-  void indexLambdaCopy(LambdaExpr* l, const LambdaExpr* copied, const InstanceCopier& copier, Scope* scope, const Subst& instance, uint32_t mark = 0);
+  // place: where l's code is in the patterns of pack expansions. mark: the copy's in its classes' names, where instance is not all that
+  // tells it from the lambda's other copies (0: it is).
+  void indexLambdaCopy(LambdaExpr* l, const LambdaExpr* copied, const InstanceCopier& copier, Scope* scope, const Subst& instance, const PatternPlace& place,
+                       uint32_t mark = 0);
   // l, a lambda in the pattern of an expansion or a fold, about to be walked in scope for the element whose closure type has the
   // mark, element binding the packs to it: where it is generic or holds a generic lambda, or its code declares a class or an
   // enumeration, l gets its copy for that element, made the first time, and the answer is that copy; null for any other lambda.
-  LambdaExpr* takeElementCopy(LambdaExpr* l, int64_t mark, const Subst& element, Scope* scope);
+  // place: l's there.
+  LambdaExpr* takeElementCopy(LambdaExpr* l, int64_t mark, const Subst& element, Scope* scope, PatternPlace place);
   // f's local classes and enumerations: its body's, its constructor initializers' and its default arguments', whose lambdas'
   // functions are declared in f (indexLocalTypes).
   void indexFunctionLocalTypes(FunctionDecl* f, Scope* scope);

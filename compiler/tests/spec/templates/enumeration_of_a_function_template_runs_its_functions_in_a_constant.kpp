@@ -1,0 +1,38 @@
+// spec: a function, a default argument or a constructor of an enumeration that a function template declares names the template's parameters in a constant too: `constexpr i32 size = Step::Two.size();` with `sizeof(T)` in it
+// factorio: none
+template<typename... Ts> constexpr i32 howMany() { return i32(sizeof...(Ts)); }
+
+template<typename T> i32 one(T x)
+{
+  enum class Step : u8
+  {
+    { Low, High }
+
+    Step(bool wide, bool tall, i32 size = i32(sizeof(T))) { this = Step(u8(size > 4 && wide && tall ? 1 : 0)); }
+
+    i32 size(i32 by = i32(sizeof(T))) const { return by * 10 + i32(this) + i32(sizeof(T)) * 100; }
+  };
+  constexpr Step made = Step(true, true);
+  constexpr i32 size = made.size();
+  static_assert(made == (sizeof(T) > 4 ? Step::High : Step::Low));
+  return size * 10 + i32(x);
+}
+
+template<typename... Ts> i32 packs(Ts... args)
+{
+  enum class Step : i32
+  {
+    { One, Two }
+
+    i32 size() const { return howMany<Ts...>() + i32(this) * 100; }
+  };
+  constexpr i32 size = Step::Two.size();
+  static_assert(size == howMany<Ts...>() + 100);
+  return size * 10 + (i32(args) + ... + 0);
+}
+
+i32 main()
+{
+  std::println(one(i64(5)), " ", one(5), " ", packs(1, i64(2)));
+  return 0;
+}

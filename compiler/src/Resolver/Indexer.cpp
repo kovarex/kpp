@@ -635,7 +635,7 @@ auto GlobalScope::Impl::indexCopy(const InstanceCopier& copier, Node* copy, Scop
     indexLocalTypes(copy, scope, f);
 }
 
-auto GlobalScope::Impl::takeElementCopy(LambdaExpr* l, int64_t mark, const Subst& element, Scope* scope) -> LambdaExpr*
+auto GlobalScope::Impl::takeElementCopy(LambdaExpr* l, int64_t mark, const Subst& element, Scope* scope, PatternPlace place) -> LambdaExpr*
 {
   Arena& arena = instanceArena();
   if (!l->elementCopies)
@@ -677,7 +677,10 @@ auto GlobalScope::Impl::takeElementCopy(LambdaExpr* l, int64_t mark, const Subst
     made->mark = mark;
     made->lambda = copier.elementLambda(written);
     const uint32_t inNames = uint32_t(mark) ^ uint32_t(uint64_t(mark) >> 32);
-    indexLambdaCopy(made->lambda, written, copier, scope, element, inNames ? inNames : 1);
+    for (PatternLambda& around : place.lambdas)
+      if (around.lambda == l)
+        around.lambda = made->lambda; // (l takes another copy's code at the next element)
+    indexLambdaCopy(made->lambda, written, copier, scope, element, place, inNames ? inNames : 1);
     copy->next.store(made, std::memory_order_release);
     copy = made;
   }
@@ -685,7 +688,8 @@ auto GlobalScope::Impl::takeElementCopy(LambdaExpr* l, int64_t mark, const Subst
   return copy->lambda;
 }
 
-auto GlobalScope::Impl::indexLambdaCopy(LambdaExpr* l, const LambdaExpr* copied, const InstanceCopier& copier, Scope* scope, const Subst& instance, uint32_t mark) -> void
+auto GlobalScope::Impl::indexLambdaCopy(LambdaExpr* l, const LambdaExpr* copied, const InstanceCopier& copier, Scope* scope, const Subst& instance,
+                                        const PatternPlace& place, uint32_t mark) -> void
 {
   if ((!copier.declaresTypes && !(copier.declaresConstants && copier.holdsLambda) && !mark) || !copied->closure)
     return;
@@ -721,7 +725,7 @@ auto GlobalScope::Impl::indexLambdaCopy(LambdaExpr* l, const LambdaExpr* copied,
   own->body = l->body;
   own->instanceMark = mark ? mark : replaced && l->templateParams.empty() ? replaced->instanceMark : instanceMarkOf(instance);
   own->lambdaInstance = true;
-  recordInstanceSubst(own, instance);
+  recordInstanceSubst(own, instance, place);
   // (not the variables of its captures, which are initialized where the lambda is)
   auto captured = [&](const Decl* d) { return std::any_of(l->captures.begin(), l->captures.end(), [&](const LambdaCapture& c) { return c.decl == d; }); };
   copier.forEachCopied([&](Decl* d)
@@ -1213,13 +1217,6 @@ auto GlobalScope::Impl::pushEnclosingLocals(const Decl* d, LocalStack& out, bool
     for (Decl* p : c->templateParams)
       out.push(static_cast<TemplateParamDecl*>(p)->name, p);
   };
-  // The code is in c, for nested, which c declares (null: c is d itself). An enumeration's scope comes before the function's
-  // locals for its functions alone: a value of one of its enumerators sees those before it there (pushEnumeratorsBefore).
-  auto enter = [&](const Decl* c, const Decl* nested)
-  {
-    if (c->kind != NodeKind::EnumDecl || (nested && nested->kind != NodeKind::EnumeratorDecl))
-      out.enter(c);
-  };
   bool inBody = false;
   for (size_t i = chain.size(); i-- > 0;)
   {
@@ -1247,14 +1244,14 @@ auto GlobalScope::Impl::pushEnclosingLocals(const Decl* d, LocalStack& out, bool
     for (size_t j = i; j-- > 0 && chain[j]->kind != NodeKind::FunctionDecl;)
     {
       parameters(chain[j]);
-      enter(chain[j], j > 0 ? chain[j - 1] : d);
+      out.enterFor(chain[j], j > 0 ? chain[j - 1] : d);
     }
   }
   if (!inBody)
     return;
   parameters(d);
-  if (inside)
-    enter(d, nullptr); // (d a class of the body itself, whose members a walk of it reaches)
+  if (inside || d->kind == NodeKind::EnumDecl)
+    out.enterFor(d, nullptr); // (d a class of the body itself, whose members a walk of it reaches)
 }
 
 auto GlobalScope::Impl::pushEnumeratorsBefore(const EnumDecl* e, const Decl* until, LocalStack& out) -> void

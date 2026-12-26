@@ -1031,8 +1031,7 @@ std::vector<GlobalScope::LayoutStaticAssert> GlobalScope::layoutStaticAsserts()
       continue;
     LayoutStaticAssert& l = out.emplace_back();
     l.decl = a.decl;
-    for (const Subst::Pair& p : a.subst.pairs)
-      l.args.pairs.push_back({p.param, p.type});
+    l.args = impl->templateArgs(a.subst, a.decl);
     l.instance = a.instance;
     l.key = std::move(key);
   }
@@ -3192,18 +3191,34 @@ const Ty* GlobalScope::typeInInstanceOf(Decl* d, const Decl* in)
 std::vector<Decl*> GlobalScope::packsNamedIn(Node* written, const TemplateArgs& args)
 {
   std::vector<Decl*> packs;
-  Subst s = toSubst(args);
-  impl->packsNamedIn(written, s, packs);
+  impl->packsNamedIn(written, wholeSubst(args), packs);
   return packs;
+}
+
+const Ty* TemplateArgs::argumentOf(const Decl* parameter) const
+{
+  for (const auto& [param, bound] : pairs)
+    if (param == parameter && bound)
+    {
+      const bool one = bound->kind == TyKind::Pack && elementIndex < bound->args.size() &&
+                       std::find(elementPacks.begin(), elementPacks.end(), parameter) != elementPacks.end();
+      return one ? bound->args[elementIndex] : bound;
+    }
+  return nullptr;
 }
 
 ElementClosure::ElementClosure(const LambdaExpr* lambda, const std::vector<Decl*>& packs, const std::vector<std::pair<Decl*, const Ty*>>& args,
                                uint32_t index)
-  : lambda(lambda), index(index), around(elementClosures)
+  : PatternLambda{lambda, {}, index}, around(elementClosures)
 {
   for (const auto& [param, type] : args)
     if (type && type->kind == TyKind::Pack && index < type->args.size() && std::find(packs.begin(), packs.end(), param) != packs.end())
       this->packs.push_back({param, type});
+  elementClosures = this;
+}
+
+ElementClosure::ElementClosure(const PatternLambda& of) : PatternLambda(of), around(elementClosures)
+{
   elementClosures = this;
 }
 
@@ -3212,11 +3227,36 @@ ElementClosure::~ElementClosure()
   elementClosures = around;
 }
 
+void PatternPlace::bindElement(TemplateArgs& args) const
+{
+  for (const PatternLambda& l : lambdas)
+    for (const auto& [pack, whole] : l.packs)
+      for (auto& [param, bound] : args.pairs)
+        if (param == pack)
+          bound = whole;
+  if (lambdas.empty())
+    return;
+  args.elementPacks.clear();
+  for (const auto& [pack, whole] : lambdas.back().packs)
+    args.elementPacks.push_back(pack);
+  args.elementIndex = lambdas.back().index;
+}
+
+CodeArguments::CodeArguments(GlobalScope& global, const Decl* d, const TemplateArgs& given) : args(&given)
+{
+  const PatternPlace place = global.patternPlace(d);
+  if (place.empty())
+    return;
+  own = global.argumentsThere(d, given);
+  args = &own;
+  lambdas.emplace(place);
+}
+
 const Ty* GlobalScope::typeOfDeclIn(Decl* d, const TemplateArgs& args)
 {
   if (args.empty())
     return typeOfDecl(d);
-  Subst s = toSubst(args);
+  const Subst s = wholeSubst(args); // (a pack of parameters is the pack there: what is one element's says so itself, boundToElement)
   const Ty* t = impl->declaredTypeOf(d, &s, 0);
   if (d->kind == NodeKind::VariableDecl && d->parent && d->parent->kind == NodeKind::FunctionDecl && Impl::mentionsUnknown(t))
     if (const Ty* cached = d->cachedType.load(std::memory_order_acquire); cached && !Impl::mentionsUnknown(cached) && !impl->containsAuto(cached))
@@ -3228,7 +3268,7 @@ const Ty* GlobalScope::typeOfDeclIn(Decl* d, const TemplateArgs& args)
   if (d->kind == NodeKind::FunctionDecl && t && t->kind == TyKind::Function && impl->containsAuto(t->inner))
   {
     // `template<typename T> auto f(T)`: the return type its body deduced for these arguments.
-    if (const Ty* r = impl->deducedReturnOf(static_cast<FunctionDecl*>(d), s))
+    if (const Ty* r = impl->deducedReturnOf(static_cast<FunctionDecl*>(d), toSubst(args)))
       return impl->types.functionLike(t, r, t->args);
   }
   if (impl->containsAuto(t) && d->kind == NodeKind::VariableDecl)
@@ -3319,9 +3359,7 @@ static auto inExpressionContext(Impl* impl, Expr* e, ParsedFile* file, Decl* con
     impl->enterOwnScope(context, dc);
   if (context && context->kind == NodeKind::EnumDecl)
     dc.params.enumeratorValuesOf = context->ownScope; // (the code generator's: e is an enumerator's value, typeAmongItsOwn)
-  Subst s = toSubst(args);
-  if (impl->instanceSubstOf(context))
-    s = impl->withInstanceSubst(context, &s);
+  const Subst s = impl->argumentsIn(context, args);
   for (const Subst::Pair& p : s.pairs)
     if (Impl::namedIn(p.param, context) && !dc.params.find(static_cast<TemplateParamDecl*>(p.param)->name))
       dc.params.push(static_cast<TemplateParamDecl*>(p.param)->name, p.param);
@@ -3374,9 +3412,7 @@ bool GlobalScope::variableTemplateArgs(NameExpr* n, VariableDecl* v, const Ty* o
     classes = impl->substFor(owner);
   bool known = inExpressionContext(impl, n, file, context, args, hooks, [&](const auto& ctx)
   { return impl->variableTemplateSource(v, n->name.last(), ctx, 0, false, chosen, nullptr, &bound, owner ? &classes : nullptr) != nullptr; });
-  own.pairs.clear();
-  for (const Subst::Pair& p : bound.pairs)
-    own.pairs.push_back({p.param, p.type});
+  own = impl->templateArgs(bound, v);
   return known;
 }
 
@@ -3463,9 +3499,7 @@ auto GlobalScope::withTypeContextOf(Node* t, Decl* context, const TemplateArgs& 
   // inherited constructor): its members and the injected names of its bases are in scope.
   if (inClass && context && (context->kind == NodeKind::ClassDecl || context->kind == NodeKind::EnumDecl) && context->ownScope)
     impl->enterOwnScope(context, dc);
-  Subst s = toSubst(args);
-  if (impl->instanceSubstOf(context))
-    s = impl->withInstanceSubst(context, &s); // `ElemProvider<ElemType>` based on by a class of an instance's body
+  const Subst s = impl->argumentsIn(context, args); // `ElemProvider<ElemType>` based on by a class of an instance's body
   // A parameter args binds that context does not declare: a for constexpr variable
   // (`sizeof(E)` in `for constexpr (typename E : types<A, B>)`), found by its name too.
   for (const Subst::Pair& p : s.pairs)
@@ -3694,21 +3728,13 @@ FunctionDecl* GlobalScope::chooseConversion(const Ty* from, const Ty* to, Conver
   Subst args;
   FunctionDecl* f = impl->chooseConversion(from, to, kind, explicitCast, foundIn, &args, contextualBool, ambiguous);
   if (opArgs)
-  {
-    opArgs->pairs.clear();
-    for (const Subst::Pair& p : args.pairs)
-      opArgs->pairs.push_back({p.param, p.type});
-  }
+    *opArgs = impl->templateArgs(args, f);
   return f;
 }
 
 TemplateArgs GlobalScope::classArgsOf(const Ty* classType)
 {
-  TemplateArgs out;
-  Subst s = impl->substFor(classType);
-  for (const Subst::Pair& p : s.pairs)
-    out.pairs.push_back({p.param, p.type});
-  return out;
+  return impl->templateArgs(impl->substFor(classType), classType ? classType->decl : nullptr);
 }
 
 // f's template parameters bound to args, `this` of objectType.
@@ -3722,11 +3748,12 @@ static void pushLoopVariables(Locals& locals, const Subst& subst)
       locals.push(static_cast<TemplateParamDecl*>(p.param)->name, p.param);
 }
 
-// w types what it walks for the element of the packs that args name, where they name one (codegen's forEachPackElement).
+// w types what it walks for the element of the packs that args name, where they name a pattern's (codegen's forEachPackElement; not
+// a closure's, which its code has everywhere: PatternPlace::bindElement).
 template<typename Walker>
 static void walkForElement(Walker& w, const TemplateArgs& args)
 {
-  if (args.elementPacks.empty())
+  if (args.elementPacks.empty() || !args.elementPattern)
     return;
   w.elementArgs = &args;
   w.elementClosure = elementClosures;
@@ -3739,7 +3766,8 @@ const Ty* GlobalScope::typeFunctionFor(FunctionDecl* f, FunctionDecl* nodes, con
   Impl& impl = *this->impl;
   if (!f->file || !f->file->tokens)
     return nullptr;
-  Subst subst = impl.bodySubst(f, toSubst(args));
+  const Impl::ArgumentsOfCode of(impl, f, toSubst(args));
+  const Subst& subst = of.args;
   ResolveStats scratch;
   Impl::Walker w(impl, scratch, LocalStack(f), *f->file->tokens, f->file->text);
   w.file = checked ? f->file : nullptr;
@@ -3758,13 +3786,13 @@ const Ty* GlobalScope::typeFunctionFor(FunctionDecl* f, FunctionDecl* nodes, con
   w.scope = impl.lexicalScopeOf(f);
   if (f->name.parts.size() > 1)
     w.scope = w.semanticScopeFor(f, f->name);
-  w.activeSubst = subst.pairs.empty() ? nullptr : &subst; // no arguments: the generic pass again (lambda types keep their identity)
+  Impl::walkUnder(w, of);
   static bool debugCalls = getenv("KPP_DEBUG_CALLS") != nullptr;
   if (debugCalls)
   {
     std::string line = "retype " + impl.debugName(f->name.last().symbol) + ":";
-    for (auto& [d, ty] : subst.pairs)
-      line += " " + impl.debugName(static_cast<TemplateParamDecl*>(d)->name) + "=" + impl.types.toString(ty, &impl.symbols);
+    for (const Subst::Pair& p : subst.pairs)
+      line += " " + impl.debugName(static_cast<TemplateParamDecl*>(p.param)->name) + "=" + impl.types.toString(p.type, &impl.symbols);
     fprintf(stderr, "%s\n", line.c_str());
   }
   if (objectType)
@@ -3929,16 +3957,13 @@ VariableDecl* GlobalScope::sharedLocalOf(VariableDecl* v)
 
 TemplateArgs GlobalScope::argumentsAround(const Decl* d)
 {
-  TemplateArgs args;
   const Subst* own = nullptr;
-  for (; d && !own; d = d->parent)
-    if (d->elementMark && d->kind == NodeKind::VariableDecl)
-      own = impl->recordedArguments(d);
-    else if (d->kind == NodeKind::FunctionDecl)
-      own = impl->argumentsOfCopy(static_cast<const FunctionDecl*>(d));
-  if (own)
-    args.pairs = Impl::argumentsOf(*own);
-  return args;
+  for (const Decl* p = d; p && !own; p = p->parent)
+    if (p->elementMark && p->kind == NodeKind::VariableDecl)
+      own = impl->recordedArguments(p);
+    else if (p->kind == NodeKind::FunctionDecl)
+      own = impl->argumentsOfCopy(static_cast<const FunctionDecl*>(p));
+  return own ? impl->templateArgs(*own, d) : TemplateArgs{};
 }
 
 FunctionDecl* GlobalScope::privateInstance(FunctionDecl* f, const TemplateArgs& args, const Ty* objectType)
@@ -3963,7 +3988,7 @@ FunctionDecl* GlobalScope::privateInstance(FunctionDecl* f, const TemplateArgs& 
     impl->noteSharedLocals(copier);
     copy->instanceMark = shared->instanceMark;
     // What a walk of the copy records before it types it: its arguments (Impl::instanceSubstOf).
-    if (Subst s = impl->bodySubst(f, toSubst(args)); !s.pairs.empty())
+    if (Subst s = impl->codeSubst(f, toSubst(args)); !s.pairs.empty())
       impl->recordInstanceSubst(copy, s);
     if (!check)
       return copy;
@@ -4188,8 +4213,9 @@ bool GlobalScope::hasForeignVtable(const Ty* t)
   return impl->foreignVtableClass(t) != nullptr;
 }
 
-void GlobalScope::Impl::setUpInitializerWalk(Walker& w, VariableDecl* v, const Subst& subst)
+void GlobalScope::Impl::setUpInitializerWalk(Walker& w, VariableDecl* v, const ArgumentsOfCode& of)
 {
+  const Subst& subst = of.args;
   for (Decl* p = v; p; p = p->parent)
     for (Decl* tp : p->templateParams)
       w.locals.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
@@ -4198,45 +4224,48 @@ void GlobalScope::Impl::setUpInitializerWalk(Walker& w, VariableDecl* v, const S
   w.scope = lexicalScopeOf(v);
   if (v->name.parts.size() > 1)
     w.scope = w.semanticScopeFor(v, v->name);
-  w.activeSubst = subst.pairs.empty() ? nullptr : &subst;
+  walkUnder(w, of);
   if (Decl* cls = enclosingClassDecl(w.scope))
     w.thisType = thisTypeOf(substitute(selfType(cls), subst));
 }
 
-void GlobalScope::Impl::walkInitializerCopy(Walker& w, VariableDecl* v, const Subst& subst, Expr* init, const InstanceCopier* copier)
+void GlobalScope::Impl::walkInitializerCopy(Walker& w, VariableDecl* v, const ArgumentsOfCode& of, Expr* init, const InstanceCopier* copier)
 {
-  setUpInitializerWalk(w, v, subst);
+  setUpInitializerWalk(w, v, of);
   if (copier)
-    indexCopy(*copier, init, w.scope, &subst); // (the classes its lambdas declare: the copy's, as a function instance's are)
+    indexCopy(*copier, init, w.scope, &of.args); // (the classes its lambdas declare: the copy's, as a function instance's are)
   w.walkExpr(init);
   // (of a name of several functions the one of the declared type, as in a class that is no template: until 2026-12-24 the first of the
   // name, so that `Fn f = &Pool::of;` of a class template called a function of another type, silently)
-  w.bindInitializerAddresses(v, init, subst);
+  w.bindInitializerAddresses(v, init, of.args);
 }
 
-void GlobalScope::Impl::typeInitializerCopy(VariableDecl* v, const Subst& subst, InstanceRecord* record)
+void GlobalScope::Impl::typeInitializerCopy(VariableDecl* v, const Subst& args, InstanceRecord* record)
 {
+  const ArgumentsOfCode of(*this, v, args);
   InstanceCopier copier(instanceArena());
   record->init = copier.expression(v->init);
   ResolveStats scratch;
   Walker w(*this, scratch, LocalStack(v), *v->file->tokens, v->file->text);
-  walkInitializerCopy(w, v, subst, record->init, &copier);
+  walkInitializerCopy(w, v, of, record->init, &copier);
   markBuilt(record->state);
 }
 
-auto GlobalScope::Impl::checkInitializer(VariableDecl* v, const Subst& subst, Expr* source) -> InstanceRecord*
+auto GlobalScope::Impl::checkInitializer(VariableDecl* v, const Subst& args, Expr* source) -> InstanceRecord*
 {
-  if ((v->flags & (DF_Typedef | DF_Extern)) || !std::all_of(subst.pairs.begin(), subst.pairs.end(), [&](const Subst::Pair& p)
+  if ((v->flags & (DF_Typedef | DF_Extern)) || !std::all_of(args.pairs.begin(), args.pairs.end(), [&](const Subst::Pair& p)
       {
         return p.type && p.type->isKnown() && !types.isDependent(p.type) && !mentionsUnknown(p.type);
       }))
     return nullptr;
   // (keyed apart from the typing's record, which has no this type)
   bool producer = false;
-  InstanceRecord* checked = claimInstance(v, subst, types.pointer(types.voidType()), producer);
+  InstanceRecord* checked = claimInstance(v, args, types.pointer(types.voidType()), producer);
   if (!producer)
     return checked;
   {
+    const ArgumentsOfCode of(*this, v, args);
+    const Subst& subst = of.args;
     RecordInto into(&checked->deps);
     const bool closuresKept = source != v->init;
     InstanceCopier copier(instanceArena());
@@ -4245,7 +4274,7 @@ auto GlobalScope::Impl::checkInitializer(VariableDecl* v, const Subst& subst, Ex
     noteSharedLocals(copier);
     ResolveStats scratch;
     Walker w(*this, scratch, LocalStack(v), *v->file->tokens, v->file->text);
-    setUpInitializerWalk(w, v, subst);
+    setUpInitializerWalk(w, v, of);
     indexCopy(copier, copy, w.scope, &subst); // (the classes its lambdas' bodies declare: `struct Box { T a; };` in one)
     w.file = v->file;
     w.initializerOf = checked;
@@ -4328,10 +4357,7 @@ auto GlobalScope::Impl::checkReadInitializer(const InitializerRead& read) -> std
     return {record, record};
   }
   // (a default argument: found by the walk of the declaration's copy, that of the call's in code generation)
-  TemplateArgs args;
-  for (const Subst::Pair& p : read.subst.pairs)
-    args.pairs.push_back({p.param, p.type});
-  const InstanceRecord* record = functionInstance(static_cast<FunctionDecl*>(read.of), args, nullptr);
+  const InstanceRecord* record = functionInstance(static_cast<FunctionDecl*>(read.of), templateArgs(read.subst, read.of), nullptr);
   return {record, record->body ? record->body->params[read.parameter] : nullptr};
 }
 
@@ -4378,14 +4404,14 @@ void GlobalScope::typeInitializerFor(VariableDecl* v, Expr* init, const Template
   if (!v->file || !v->file->tokens)
     return;
   Impl& impl = *this->impl;
-  Subst subst = toSubst(args);
+  const Impl::ArgumentsOfCode of(impl, v, toSubst(args));
   ResolveStats scratch;
   Impl::Walker w(impl, scratch, LocalStack(v), *v->file->tokens, v->file->text);
   w.retypingElements = !copier;
   w.localTypesKept = !copier || copier->keepClosures;
   w.keepConstexprBranches = keepBranches;
   walkForElement(w, args);
-  impl.walkInitializerCopy(w, v, subst, init, copier);
+  impl.walkInitializerCopy(w, v, of, init, copier);
 }
 
 Expr* GlobalScope::privateInitializer(VariableDecl* v, Expr* init, const TemplateArgs& args)
@@ -4427,9 +4453,7 @@ VariableDecl* GlobalScope::variableTemplateFor(VariableDecl* primary, const Temp
   target.args = args.pairs;
   Subst s;
   VariableDecl* source = impl->constVariableInstance(target, s);
-  sourceArgs.pairs.clear();
-  for (const Subst::Pair& p : s.pairs)
-    sourceArgs.pairs.push_back({p.param, p.type});
+  sourceArgs = impl->templateArgs(s, source);
   return source;
 }
 
@@ -4449,15 +4473,25 @@ VariableDecl* GlobalScope::specializedVariableTemplate(VariableDecl* v)
 
 const Ty* GlobalScope::lambdaInstance(const Ty* lambdaTy, const TemplateArgs& own, TemplateArgs* fullArgs, LambdaExpr** body)
 {
-  Subst s = toSubst(own), full;
-  const Ty* callTy = impl->checkLambdaInstance(lambdaTy, s, &full, nullptr, body);
+  const Subst s = toSubst(own);
+  Impl::LambdaEnv env;
+  const Ty* callTy = impl->checkLambdaInstance(lambdaTy, s, &env, nullptr, body);
   if (fullArgs)
-  {
-    fullArgs->pairs.clear();
-    for (const auto& p : full.pairs)
-      fullArgs->pairs.push_back({p.param, p.type});
-  }
+    *fullArgs = Impl::codeArguments(env, s);
   return callTy;
+}
+
+PatternPlace GlobalScope::patternPlace(const Ty* lambdaTy)
+{
+  Impl::LambdaEnv env;
+  return impl->lambdaEnvOf(lambdaTy, env) ? std::move(env.place) : PatternPlace{};
+}
+
+PatternPlace GlobalScope::patternPlace(const Decl* d) { return impl->patternPlaceOf(d); }
+
+TemplateArgs GlobalScope::argumentsThere(const Decl* d, const TemplateArgs& given)
+{
+  return impl->templateArgs(impl->codeSubst(d, toSubst(given)), d);
 }
 
 bool GlobalScope::closureForPointer(const Ty* lambdaTy, const Ty* fn, TemplateArgs& own)
@@ -4488,8 +4522,7 @@ bool GlobalScope::closurePlace(const Ty* lambdaTy, TemplateArgs& args, const Ty*
     classType = !cls ? nullptr : cls->kind == NodeKind::EnumDecl ? impl->types.enumType(cls) : impl->substitute(impl->selfType(cls), *around);
     return true;
   }
-  args = {};
-  args.pairs = Impl::argumentsOf(env.subst);
+  args = Impl::codeArguments(env, {});
   const Ty* self = env.thisType && env.thisType->kind == TyKind::Pointer ? env.thisType->inner : env.thisType;
   classType = self ? impl->types.unqualified(impl->types.stripRef(self)) : nullptr;
   return true;
@@ -4529,7 +4562,7 @@ FunctionDecl* GlobalScope::contextOfCopy(LambdaExpr* l, Decl* context)
   if (const Subst* s = impl->instanceSubstOf(context))
   {
     own->attributes = ATTR_InstanceCopy;
-    impl->recordInstanceSubst(own, *s);
+    impl->recordInstanceSubst(own, *s, impl->patternPlaceOf(context));
   }
   return own;
 }
@@ -5953,14 +5986,10 @@ void GlobalScope::Impl::checkAgain(InstanceRecord* r)
     }
     if (!env.lambda || !env.tokens || !env.file || env.lambda->closure != r->of)
       return failed("a generic lambda's instance whose lambda is gone");
-    Subst full = env.subst;
-    for (const Subst::Pair& p : rc.subst.pairs)
-      if (!full.find(p.param))
-        full.pairs.push_back(p);
     RecordInto into(&r->deps);
     ResolveStats stats;
     stats.fileIndex = env.file->index;
-    runLambdaInstance(r, env, full, &stats);
+    runLambdaInstance(r, env, rc.subst, &stats);
   }
   else
   {

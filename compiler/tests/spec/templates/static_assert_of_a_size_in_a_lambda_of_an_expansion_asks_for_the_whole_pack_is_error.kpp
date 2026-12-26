@@ -1,0 +1,26 @@
+// spec: a `static_assert` in a lambda of an expansion's pattern is of the closure's element, one that asks for a class's size too: `count<Ts...>() == 1 && sizeof(Local) > sizeof(Ts)` does not hold for three elements ([temp.variadic] 5)
+// factorio: none; until 2026-12-26 the whole pack was the one element in it, and it held, silently
+// error: static_assert_of_a_size_in_a_lambda_of_an_expansion_asks_for_the_whole_pack_is_error.kpp:17: error: static assertion failed: count<Ts...>() == 1 && sizeof(Local) > sizeof(Ts) (in Ts = int32, int64, int8, __auto_0 = int32)
+// error: static_assert_of_a_size_in_a_lambda_of_an_expansion_asks_for_the_whole_pack_is_error.kpp:17: error: static assertion failed: count<Ts...>() == 1 && sizeof(Local) > sizeof(Ts) (in Ts = int32, int64, int8, __auto_0 = int64)
+// error: static_assert_of_a_size_in_a_lambda_of_an_expansion_asks_for_the_whole_pack_is_error.kpp:17: error: static assertion failed: count<Ts...>() == 1 && sizeof(Local) > sizeof(Ts) (in Ts = int32, int64, int8, __auto_0 = int8)
+template<typename... Ts> constexpr i32 count() { return i32(sizeof...(Ts)); }
+
+template<typename... Ts> i32 run(Ts... args)
+{
+  return ([](auto x)
+  {
+    struct Local
+    {
+      Ts value;
+      i8 end;
+    };
+    static_assert(count<Ts...>() == 1 && sizeof(Local) > sizeof(Ts));
+    return i32(sizeof(Local)) + i32(x);
+  }(args) + ...);
+}
+
+i32 main()
+{
+  std::println(run(i32(1), i64(2), i8(3)));
+  return 0;
+}

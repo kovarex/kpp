@@ -1570,7 +1570,7 @@ auto GlobalScope::Impl::absentStop(const Lookup& l) -> Lookup
 }
 
 auto GlobalScope::Impl::lookupTypeName(const NamedType* t, Scope* context, const LocalStack* locals, int depth, const Subst* subst,
-                                       const std::vector<Decl*>* elementPacks, uint32_t elementIndex, const Subst* wholePacks) -> Lookup
+                                       const std::vector<Decl*>* elementPacks, uint32_t elementIndex) -> Lookup
 {
   if (t->elaborated && t->name.parts.size() == 1 && !t->name.global && !t->name.parts[0].hasTemplateArgs)
     return lookupUnqualified(t->name.parts[0].symbol, context, locals, depth, true);
@@ -1591,15 +1591,15 @@ auto GlobalScope::Impl::lookupTypeName(const NamedType* t, Scope* context, const
       l.foundIn = l.scope;
       return l;
     }
-  Lookup l = lookupQualified(t->name, context, locals, depth, subst, elementPacks, elementIndex, wholePacks); // (`typename IsRef<Ts>::Type` in a pattern)
+  Lookup l = lookupQualified(t->name, context, locals, depth, subst, elementPacks, elementIndex); // (`typename IsRef<Ts>::Type` in a pattern)
   // A data member named like its type (`OnUpdateFunc* OnUpdateFunc = nullptr;`, `Box<Value> Value;`): its own type names
   // what is around its class, as a local's does (C++'s point of declaration, after the declarator, [basic.scope.pdecl] 1,
   // as clang and MSVC read it; gcc refuses it, -Wchanges-meaning). Anywhere else in the class the name is the member.
   // Until 2026-11-29 "'OnUpdateFunc' is a variable, not a type" (Unreal's TraceLog; language/member_named_like_its_type).
   if (ownMemberOfItsType(l, t))
-    return lookupQualified(t->name, lexicalScopeOf(l.decl->parent), locals, depth + 1, subst, elementPacks, elementIndex, wholePacks);
+    return lookupQualified(t->name, lexicalScopeOf(l.decl->parent), locals, depth + 1, subst, elementPacks, elementIndex);
   if (Decl* own = typedUnionAround(l, t))
-    if (Lookup around = lookupQualified(t->name, lexicalScopeOf(own), locals, depth + 1, subst, elementPacks, elementIndex, wholePacks); namesScope(around.decl))
+    if (Lookup around = lookupQualified(t->name, lexicalScopeOf(own), locals, depth + 1, subst, elementPacks, elementIndex); namesScope(around.decl))
       return around;
   return l;
 }
@@ -3860,11 +3860,11 @@ auto GlobalScope::Impl::tiedSpecializationsText(const std::vector<Decl*>& tied, 
 }
 
 auto GlobalScope::Impl::lookupQualified(const QualifiedName& name, Scope* context, const LocalStack* locals, int depth, const Subst* subst,
-                                        const std::vector<Decl*>* elementPacks, uint32_t elementIndex, const Subst* wholePacks) -> Lookup
+                                        const std::vector<Decl*>* elementPacks, uint32_t elementIndex) -> Lookup
 {
-  Lookup l = lookupWritten(name, context, locals, depth, subst, elementPacks, elementIndex, wholePacks);
+  Lookup l = lookupWritten(name, context, locals, depth, subst, elementPacks, elementIndex);
   if (l.found == Found::No && name.parts.size() > 1 && !name.typeQualifier)
-    l = lookupThroughTrait(name, context, locals, depth, subst, elementPacks, elementIndex, wholePacks);
+    l = lookupThroughTrait(name, context, locals, depth, subst, elementPacks, elementIndex);
   if (Decl* en = usingEnumerator(l.decl, depth))
     l.decl = en, l.overloads = nullptr, l.scope = nullptr;
   // Required `this.` (design.md 23c): here, for every reader of a marked name, the walk, the evaluator, a template
@@ -3875,7 +3875,7 @@ auto GlobalScope::Impl::lookupQualified(const QualifiedName& name, Scope* contex
 }
 
 auto GlobalScope::Impl::lookupThroughTrait(const QualifiedName& name, Scope* context, const LocalStack* locals, int depth, const Subst* subst,
-                                           const std::vector<Decl*>* elementPacks, uint32_t elementIndex, const Subst* wholePacks) -> Lookup
+                                           const std::vector<Decl*>* elementPacks, uint32_t elementIndex) -> Lookup
 {
   for (uint32_t n = 1; n <= 2 && n < name.parts.size(); ++n) // (`RemovePointer<T>::`, `std::RemovePointer<T>::`)
   {
@@ -3890,7 +3890,7 @@ auto GlobalScope::Impl::lookupThroughTrait(const QualifiedName& name, Scope* con
     rest.typeQualifier = &trait;
     rest.parts.data += n;
     rest.parts.count -= n;
-    return lookupWritten(rest, context, locals, depth + 1, subst, elementPacks, elementIndex, wholePacks);
+    return lookupWritten(rest, context, locals, depth + 1, subst, elementPacks, elementIndex);
   }
   return {};
 }
@@ -4004,7 +4004,7 @@ auto GlobalScope::Impl::inCodeOf(Scope* context, const Scope* cls) -> bool
 }
 
 auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context, const LocalStack* locals, int depth, const Subst* subst,
-                                      const std::vector<Decl*>* elementPacks, uint32_t elementIndex, const Subst* wholePacks) -> Lookup
+                                      const std::vector<Decl*>* elementPacks, uint32_t elementIndex) -> Lookup
 {
   Lookup out;
   if (name.empty() || depth > 24)
@@ -4015,7 +4015,6 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
   TypeContext own{context, locals, subst};
   own.elementPacks = elementPacks;
   own.elementIndex = elementIndex;
-  own.wholePacks = wholePacks;
   // What is declared around such a pattern has the packs whole: the class the name is written in, its bases, its member
   // aliases. Until 2026-12-23 `This::count`, `Same::count` of `using Same = Row<Ts...>;` in a pattern made a class of the one
   // element, whose static assertions were checked, and whose members were found where it picks a specialization.

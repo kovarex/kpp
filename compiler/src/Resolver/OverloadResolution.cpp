@@ -752,10 +752,7 @@ auto GlobalScope::Impl::nearerConversion(const ConversionFunction& a, const Conv
 
 auto GlobalScope::Impl::objectOf(const ConversionFunction& function) -> GlobalScope::ObjectFrom
 {
-  GlobalScope::ObjectFrom from{GlobalScope::ObjectFrom::By::Conversion, function.f, function.in, {}, function.result};
-  for (const Subst::Pair& pair : function.args.pairs)
-    from.args.pairs.push_back({pair.param, pair.type});
-  return from;
+  return {GlobalScope::ObjectFrom::By::Conversion, function.f, function.in, templateArgs(function.args, function.f), function.result};
 }
 
 auto GlobalScope::Impl::objectFrom(const Ty* t, const Ty* given, bool copyInit) -> GlobalScope::ObjectFrom
@@ -2319,12 +2316,13 @@ auto GlobalScope::Impl::closureTemplateArgs(const Ty* closure, const Subst& dedu
   {
     // The default arguments may name what is in sight around the lambda, its template's parameters too.
     ClosureCall* call = closureCall(types.unqualified(closure));
-    if (LambdaEnv env; call && lambdaEnvOf(call->closure, env))
-      for (const Subst::Pair& p : env.subst.pairs)
-        if (!all.find(p.param))
-          all.pairs.push_back(p);
-    if (!call || !fillDefaultTemplateArgs(&call->decl, all))
+    LambdaEnv env;
+    if (call)
+      lambdaEnvOf(call->closure, env);
+    ArgumentsOfCode of(env, all);
+    if (!call || !fillDefaultTemplateArgs(&call->decl, of.args))
       return std::nullopt;
+    all = of.args;
   }
   Subst own;
   for (Decl* p : l->templateParams)
@@ -4388,8 +4386,7 @@ auto GlobalScope::Impl::requirementsHold(RequiresExpr* r, Decl* owner, const Sub
   struct InProgress { RequiresExpr* r; std::vector<Subst::Pair> pairs; int level; };
   static thread_local std::vector<InProgress> inProgress;
   for (const InProgress& p : inProgress)
-    if (p.r == r && p.pairs.size() == s.pairs.size() &&
-        std::equal(p.pairs.begin(), p.pairs.end(), s.pairs.begin(), [](const Subst::Pair& x, const Subst::Pair& y) { return x.param == y.param && x.type == y.type; }))
+    if (p.r == r && std::equal(p.pairs.begin(), p.pairs.end(), s.pairs.begin(), s.pairs.end()))
     {
       cycleCutAt = std::min(cycleCutAt, p.level);
       return false;
@@ -4610,7 +4607,6 @@ auto GlobalScope::Impl::typeOfSignatureExpression(Expr* e, const TypeContext& ct
   probe.file = f ? f->file : nullptr;
   probe.scope = ctx.scope;
   probe.activeSubst = ctx.subst;
-  probe.expansionWhole = ctx.wholePacks; // (until 2026-12-22 not: `decltype(Holder::first())` in a pattern was another class's)
   probe.substituting = substituting;
   probe.asksAccess = through != nullptr;
   probe.unmade = ofDecltype ? Walker::madeLast(copy) : nullptr;
@@ -4623,8 +4619,6 @@ auto GlobalScope::Impl::typeOfSignatureExpression(Expr* e, const TypeContext& ct
   // no type outside its class, `Component::Container::Iterator Component::first() const {...}` "matches no declaration".)
   else if (const Ty* self = selfUnder(ctx))
     probe.thisType = types.pointer(self);
-  if (ctx.wholePacks && ctx.wholePacks != ctx.subst)
-    probe.expansionWhole = ctx.wholePacks;
   if (ctx.elementPacks && !ctx.elementPacks->empty())
   {
     // One element of a pack expansion's pattern: the packs' mentions name it, ctx.subst binding them whole. The pattern
@@ -5001,13 +4995,7 @@ auto GlobalScope::Impl::constraintsHold(FunctionDecl* f, const Subst& deduced) -
   // closure, which its type tells and whoever asks does not know (`[](auto x) requires (sizeof(x) <= sizeof(T)) {...}`).
   if (ClosureCall* call = maybeClosureCall(f) ? closureCallOf(f) : nullptr)
     if (LambdaEnv env; lambdaEnvOf(call->closure, env) && !env.subst.pairs.empty())
-    {
-      Subst all = deduced;
-      for (const Subst::Pair& p : env.subst.pairs)
-        if (!all.find(p.param))
-          all.pairs.push_back(p);
-      return constraintsHoldFor(f, all);
-    }
+      return constraintsHoldFor(f, ArgumentsOfCode(env, deduced).args);
   return constraintsHoldFor(f, deduced);
 }
 
@@ -7633,8 +7621,7 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
     const bool friends = (a.f->flags & b.f->flags & DF_Friend) != 0;
     auto oneInstance = [](const Subst* x, const Subst* y)
     {
-      return x == y || (x && y && std::equal(x->pairs.begin(), x->pairs.end(), y->pairs.begin(), y->pairs.end(),
-                                             [](const Subst::Pair& p, const Subst::Pair& q) { return p.param == q.param && p.type == q.type; }));
+      return x == y || (x && y && x->pairs == y->pairs);
     };
     const bool compared = templates || friends || (owningClassOf(a.f) == owningClassOf(b.f) && oneInstance(a.subst, b.subst));
     if (!someBetter && compared && a.f->templateParams.empty() == b.f->templateParams.empty() &&

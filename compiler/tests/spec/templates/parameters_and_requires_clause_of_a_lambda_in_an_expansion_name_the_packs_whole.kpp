@@ -1,0 +1,40 @@
+// spec: a parameter's type, a parameter pack `Ts... others`, a requires clause and a fold in a default argument of a lambda in an expansion's pattern have the whole pack, and its element by the pack's name ([temp.variadic] 5)
+// factorio: none; until 2026-12-26 the whole pack was the one element there: a requires clause that holds refused the call, `Row<Ts...>` was another class than the argument's, and `Ts... others` and the fold were errors
+template<typename... Rs> constexpr i64 inOrder(Rs... results) { i64 all = 0; ((all = all * 1000 + results), ...); return all; }
+template<typename... Ts> constexpr i32 bytes() { return (i32(sizeof(Ts)) + ... + 0); }
+template<typename... Ts> struct Row { static constexpr i32 BYTES = bytes<Ts...>(); };
+
+template<typename... Ts> i64 required(Ts... args)
+{
+  return inOrder([](auto x) requires (sizeof...(Ts) == 3 && bytes<Ts...>() == 13) { return i32(x) * 100; }(args)...);
+}
+
+template<typename... Ts> i64 parameter(Ts... args)
+{
+  return inOrder([](auto x, Row<Ts...> row, Row<Ts> one)
+  {
+    return i32(x) * 100 + decltype(row)::BYTES * 10 + decltype(one)::BYTES;
+  }(args, Row<Ts...>(), Row<Ts>())...);
+}
+
+template<typename... Ts> i64 rest(Ts... args)
+{
+  return inOrder([](Ts x, Ts... others) { return i32(x) * 100 + (i32(others) + ...); }(args, Ts(sizeof(Ts))...)...);
+}
+
+template<typename... Ts> i64 genericRest(Ts... args)
+{
+  return inOrder([](auto x, Ts... others) { return i32(x) * 100 + (i32(others) + ...); }(args, Ts(sizeof(Ts))...)...);
+}
+
+template<typename... Ts> i64 folded(Ts... args)
+{
+  return inOrder([](Ts x, i32 all = (i32(sizeof(Ts)) + ...)) { return i32(x) * 100 + all; }(args)...);
+}
+
+i32 main()
+{
+  std::println(required(i32(1), i64(2), i8(3)), " ", parameter(i32(1), i64(2), i8(3)));
+  std::println(rest(i32(1), i64(2), i8(3)), " ", genericRest(i32(1), i64(2), i8(3)), " ", folded(i32(1), i64(2), i8(3)));
+  return 0;
+}

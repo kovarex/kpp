@@ -1,0 +1,48 @@
+// spec: a generic lambda's own pack of parameters whose type names a pack of the function around it, `[](auto, Ts... more)`, is expanded in the lambda's code as any: `Sizes<i32(sizeof(more + 1))...>` has a size for each element ([temp.variadic] 5)
+// factorio: none; until 2026-12-26 it had one, silently (4 for 16)
+template<i32... Ns>
+struct Sizes
+{
+  static constexpr i32 SUM = (Ns + ... + 0);
+  static constexpr i32 COUNT = i32(sizeof...(Ns));
+};
+
+template<typename... Ts> i32 bytes() { return (i32(sizeof(Ts)) + ... + 0); }
+
+template<typename... Ts> i32 written(Ts... args)
+{
+  return [](auto, Ts... more) { return Sizes<i32(sizeof(more + 1))...>::SUM; }(1, args...);
+}
+
+template<typename... Ts> i32 withTheOther(Ts... args)
+{
+  return [](auto first, const Ts&... more)
+  {
+    return bytes<decltype(more + first)...>() * 100 + Sizes<i32(sizeof(more == 1))...>::COUNT;
+  }(2.5, args...);
+}
+
+template<typename... Ts> i32 constant(Ts... args)
+{
+  return []<typename First>(First, Ts... more)
+  {
+    constexpr i32 ALL = Sizes<i32(sizeof(more + 1))...>::SUM;
+    return ALL * 100 + (i32(more) + ...);
+  }(1, args...);
+}
+
+template<typename... Ts> i32 inALambda(Ts... args)
+{
+  return [](auto, Ts... more)
+  {
+    const i32 all = [&] { return Sizes<i32(sizeof(more + 1))...>::SUM; }();
+    return all * 100 + [&](auto) { return Sizes<i32(sizeof(more + 1))...>::COUNT; }(1);
+  }(1, args...);
+}
+
+i32 main()
+{
+  std::println(written(i32(1), i64(2), i8(3)), " ", withTheOther(i32(1), i64(2), i8(3)));
+  std::println(constant(i32(1), i64(2), i8(3)), " ", inALambda(i32(1), i64(2), i8(3)));
+  return 0;
+}

@@ -132,10 +132,8 @@
     uint32_t elementIndex = 0;
     // The lambdas of patterns whose call operators the code generator is emitting, the innermost first.
     const ElementClosure* elementClosure = nullptr;
-    // While an expansion's pattern is typed for one of its elements (typeOfExpansion): the substitution
-    // binding the packs whole, which an expansion inside the pattern expands; null outside.
-    const Subst* expansionWhole = nullptr;
-    // The packs that the innermost such expansion expands (forEachElement).
+    // While an expansion's pattern is typed for one of its elements (typeOfExpansion), for which activeSubst binds the packs
+    // (Subst::Pair::pack): those that the innermost such expansion expands (forEachElement).
     const std::vector<Decl*>* expandedPacks = nullptr;
     // The elements the patterns around the walk are typed for, the outermost first: typeOfExpansion's, and the code
     // generator's element (elementIndex) where its pattern is typed once. A lambda there is a closure of its own for
@@ -632,7 +630,7 @@
     // expansion's pattern typed for one element (elementPacks) naming that element.
     Lookup lookupHere(const QualifiedName& name)
     {
-      return impl.lookupQualified(name, scope, &locals, 0, activeSubst, elementPacks, elementIndex, expansionWhole);
+      return impl.lookupQualified(name, scope, &locals, 0, activeSubst, elementPacks, elementIndex);
     }
 
     // --- template instantiation: check bodies once per (template, arguments) ---
@@ -649,6 +647,7 @@
         return;
       Impl::OwnBudget budget; // (an evaluation that needs the instance first may be who asks)
       Impl::OrdinaryLayout ordinary;
+      const Impl::ArgumentsOfCode of(impl, templ, subst);
       ResolveStats local;
       // The places it records are the template's file's tokens (a statistic's "first at" names them):
       // that file's, not the requester's.
@@ -658,7 +657,8 @@
       sub.file = file;
       sub.scope = bodyScope;
       sub.thisType = bodyThis;
-      sub.activeSubst = &subst;
+      walkUnder(sub, of);
+      sub.activeSubst = &of.args; // (an instance for no arguments, a plain function's own copy, is one too)
       sub.instantiationDepth = instantiationDepth + 1;
       if (current && this->file)
       {
@@ -1280,23 +1280,21 @@
       Walker& walker;
       bool pushed;
     };
-    // The type of the declaration d where the walk names it.
+    // The type of the declaration d where the walk names it: of a function's parameter pack, whose name stands for an element of it,
+    // that element's.
     const Ty* declaredHere(Decl* d)
     {
       Subst around;
-      return impl.declaredTypeOf(d, expansionWhole ? Impl::substOf(d, ctx(), around) : locals.substOf(d, activeSubst), 0);
+      const Ty* t = impl.typeOfNamed(d, activeSubst && activeSubst->ofElement() ? Impl::substOf(d, ctx(), around) : locals.substOf(d, activeSubst), 0);
+      // (activeSubst may bind the packs in its type whole: those of a lambda that an expansion's pattern holds, and those of the
+      // pattern that the code generator types for one element)
+      const bool ofPack = d && d->kind == NodeKind::ParamDecl && t && t->kind == TyKind::Pack && !expansionTrail.empty();
+      return ofPack && expansionTrail.back() < t->args.size() ? t->args[expansionTrail.back()] : t;
     }
-    // t, the type of the variable or parameter d as the walk has it: of a function's parameter pack that the pattern of one
-    // element's expansion names, that element's.
-    const Ty* elementHere(const Decl* d, const Ty* t) const
-    {
-      const bool element = d->kind == NodeKind::ParamDecl && static_cast<const ParamDecl*>(d)->isPack && elementPacks && !elementPacks->empty() && t &&
-                           t->kind == TyKind::Pack && elementIndex < t->args.size();
-      return element ? t->args[elementIndex] : t;
-    }
-    // The arguments that a lambda walked here is an instance's closure for, and the mark that tells its type from the template's
-    // other instances' and from the pattern's other elements' (0 outside a template's instance).
-    const Subst* closureArguments() const;
+    // The arguments that a lambda walked here is an instance's closure for, the packs whole in a pack expansion's pattern (storage
+    // holds them there), and the mark that tells its type from the template's other instances' and from the pattern's other
+    // elements' (0 outside a template's instance).
+    const Subst* closureArguments(Subst& storage) const;
     int64_t closureMark(const LambdaExpr* l) const;
     // The mark of the innermost lambda being walked, 0 in none: one of the same mark in it is in no expansion's pattern of its own.
     int64_t elementMark = 0;
@@ -1343,7 +1341,6 @@
       AroundPattern around;
       Subst bound;
       const Subst* subst;
-      const Subst* whole;
       const std::vector<Decl*>* packs;
       bool branches;
       std::optional<ElementClosure> closure; // (of the element walked)
@@ -2705,6 +2702,9 @@
     // finds is cached on them. (A requirement's has a copy of its own, as an instance's walk has.)
     bool probesSharedNodes() const { return probing && activeSubst && !asksAccess; }
 
+    // Where the code of l, a lambda that the walk is at, is in the patterns of pack expansions.
+    PatternPlace patternPlaceOf(const LambdaExpr* l) const;
+
     // A template's own walk: a template parameter in scope that this walk binds to nothing.
     // Whether a function's signature is typed by its walk: a decltype or a deduced auto in its
     // return type or a parameter's.
@@ -2800,9 +2800,10 @@
   // lambda was written in, once per (lambda type, arguments) and kept; body gets the copy.
   // Returns the operator's function type (parameters and result), or null when the environment
   // is unknown, the result has no type, or the lambda is asked for while it is being typed.
-  const Ty* checkLambdaInstance(const Ty* lambdaTy, const Subst& own, Subst* fullOut, ResolveStats* statsInto, LambdaExpr** body = nullptr)
+  const Ty* checkLambdaInstance(const Ty* lambdaTy, const Subst& own, LambdaEnv* environment, ResolveStats* statsInto, LambdaExpr** body = nullptr)
   {
-    LambdaEnv env;
+    LambdaEnv found;
+    LambdaEnv& env = environment ? *environment : found;
     {
       std::lock_guard lock(lambdaEnvMutex);
       auto it = lambdaEnvs.find(lambdaTy);
@@ -2813,12 +2814,6 @@
     LambdaExpr* original = env.lambda;
     if (!original || !env.tokens || env.depth > 16)
       return nullptr;
-    Subst full = env.subst;
-    for (const Subst::Pair& p : own.pairs)
-      if (!full.find(p.param))
-        full.pairs.push_back(p);
-    if (fullOut)
-      *fullOut = full;
     bool producer;
     InstanceRecord* inst = claimInstance(original->closure, own, lambdaTy, producer);
     std::optional<RecordInto> into; // what typing the instance reads is its own
@@ -2843,19 +2838,39 @@
       inst->recheck->lambdaTy = lambdaTy;
       inst->recheck->subst = own;
     }
-    return runLambdaInstance(inst, env, full, statsInto, body);
+    return runLambdaInstance(inst, env, own, statsInto, body);
   }
 
-  // A generic lambda's call operator for the arguments full: its body copied and walked into inst.
-  const Ty* runLambdaInstance(InstanceRecord* inst, const LambdaEnv& env, const Subst& full, ResolveStats* statsInto, LambdaExpr** body = nullptr)
+  // The arguments that code generation emits the code of env's lambda under.
+  static TemplateArgs codeArguments(const LambdaEnv& env, const Subst& own)
+  {
+    TemplateArgs args;
+    args.pairs = argumentsOf(ArgumentsOfCode::with(env.subst, own));
+    env.place.bindElement(args);
+    return args;
+  }
+
+  // w walks some code under these arguments (none: as a template's own walk has it, where lambda types keep their identity): in a pack
+  // expansion's pattern with what the walk of that pattern has for the element (Walker::forEachElement).
+  static void walkUnder(Walker& w, const ArgumentsOfCode& of)
+  {
+    w.activeSubst = of.args.empty() ? nullptr : &of.args;
+    w.expansionTrail = of.place.trail;
+    if (!of.place.empty())
+      w.elementMark = w.closureMark(nullptr); // (the code is the element's alone, and so are the lambdas in it)
+  }
+
+  // A generic lambda's call operator for the arguments own: its body copied and walked into inst.
+  const Ty* runLambdaInstance(InstanceRecord* inst, const LambdaEnv& env, const Subst& own, ResolveStats* statsInto, LambdaExpr** body = nullptr)
   {
     LambdaExpr* original = env.lambda;
     tellEnvironment(env);
     OwnBudget budget;
     OrdinaryLayout ordinary; // (whoever asks first: subCheck)
+    const ArgumentsOfCode of(env, own);
     InstanceCopier copier(instanceArena());
     LambdaExpr* l = copier.lambdaInstance(original);
-    indexLambdaCopy(l, original, copier, env.scope, full);
+    indexLambdaCopy(l, original, copier, env.scope, of.args, env.place);
     inst->lambda = l;
     ++instBodies;
     inst->counted |= 1;
@@ -2869,7 +2884,7 @@
     sub.file = env.file;
     sub.scope = env.scope;
     sub.thisType = env.thisType;
-    sub.activeSubst = &full;
+    walkUnder(sub, of);
     sub.lambdaCopy = l; // (its errors l's: until 2026-12-01 none was reported, `[](auto x) { Number n = x; }(1)` ran silently)
     sub.instantiationDepth = env.depth + 1;
     sub.constCopyCaptures = env.constCopies;
@@ -2884,7 +2899,7 @@
     for (Decl* p : l->params)
     {
       sub.walkParam(static_cast<ParamDecl*>(p), true); // (its default argument's errors count where a call takes it)
-      const Ty* pt = declaredTypeOf(p, &full, 0);
+      const Ty* pt = declaredTypeOf(p, &of.args, 0);
       if (!(static_cast<ParamDecl*>(p)->isPack && spliceIfPack(pt, params)))
         params.push_back(pt);
     }
@@ -2903,7 +2918,7 @@
     if (Decl* code = const_cast<Decl*>(sub.locals.code); code && (accessWarnings || accessErrors)) // (the code it is written in)
     {
       Decl* cls = enclosingClassDecl(sub.scope);
-      sub.checkInstanceAccess(code, l, l->params, cls && cls->kind == NodeKind::ClassDecl ? substitute(selfType(cls), full) : nullptr);
+      sub.checkInstanceAccess(code, l, l->params, cls && cls->kind == NodeKind::ClassDecl ? sub.ofThisInstance(selfType(cls)) : nullptr);
     }
     if (!result)
       result = deduced ? types.decay(deduced) : sub.resultWithoutType(l->body);
@@ -2927,11 +2942,11 @@
   }
 
   // Types l, a copy of a lambda's parameters and body, or of its parameters alone (GlobalScope::privateLambdaInstance),
-  // for full in the environment the lambda was written in, as runLambdaInstance types a generic one's instance's
+  // for args in the environment the lambda was written in, as runLambdaInstance types a generic one's instance's
   // own copy; element: again, for one element of a pack bound (its elementPacks and index, the
   // `if constexpr` branches the whole instance took kept when keepBranches), as typeFunctionFor
   // retypes a function's copy (GlobalScope::retypeLambdaFor).
-  void typeLambdaCopy(LambdaExpr* l, const LambdaEnv& env, const Subst& full, const TemplateArgs* element, bool keepBranches)
+  void typeLambdaCopy(LambdaExpr* l, const LambdaEnv& env, const Subst& args, const TemplateArgs* element, bool keepBranches)
   {
     ResolveStats scratch;
     Walker sub(*this, scratch, env.locals, *env.tokens, env.text);
@@ -2939,14 +2954,15 @@
       sub.file = env.file;
     sub.scope = env.scope;
     sub.thisType = env.thisType;
-    sub.activeSubst = l->templateParams.empty() && full.pairs.empty() ? nullptr : &full;
+    const ArgumentsOfCode of(env, args);
+    walkUnder(sub, of);
     sub.instantiationDepth = env.depth + 1;
     sub.localTypesKept = true; // (l is a private copy)
     if (element)
     {
       sub.retypingElements = true;
       sub.keepConstexprBranches = keepBranches;
-      if (!element->elementPacks.empty())
+      if (element->elementPattern) // (else what the lambda is made for alone, which the environment says)
         sub.elementArgs = element;
     }
     sub.constCopyCaptures = env.constCopies;
@@ -3077,10 +3093,7 @@
     {
       if (def != f || given != (subst ? subst->pairs.size() : 0) || generation != instanceGeneration.load(std::memory_order_acquire))
         return false;
-      for (size_t i = 0; i < given; ++i)
-        if (pairs[i].param != subst->pairs[i].param || pairs[i].type != subst->pairs[i].type)
-          return false;
-      return true;
+      return !given || std::equal(pairs, pairs + given, subst->pairs.begin());
     }
   };
   // This thread's entry for def with subst, whatever it holds now; null: such an answer is not kept.
@@ -3210,12 +3223,12 @@
   // The copy of v's initializer in the instance of its template (or its class's) that subst makes, typed for record, which this
   // thread claimed for them: the one that constants and code generation (GlobalScope::instanceInitializer) both read, whichever
   // asks first.
-  void typeInitializerCopy(VariableDecl* v, const Subst& subst, InstanceRecord* record);
+  void typeInitializerCopy(VariableDecl* v, const Subst& args, InstanceRecord* record);
   // Its check there, once, as walkDecl checks a plain class's (Walker::checkInitialization), by a walk of a copy of its own of
   // source: v's initializer, or where that holds a lambda the typed copy, whose closures the check's keeps
   // (InstanceCopier::keepClosures). The record, which has the errors (instanceInitializerErrors); null where there is nothing to
   // check: an argument not known, a typedef's, an extern's.
-  InstanceRecord* checkInitializer(VariableDecl* v, const Subst& subst, Expr* source);
+  InstanceRecord* checkInitializer(VariableDecl* v, const Subst& args, Expr* source);
   // Checks the initializers that constant evaluations read (InitializerRead) and nothing has checked yet, on all threads, once the
   // walks and the emission are done: whether there were any, whose own evaluations may have read others.
   bool checkReadInitializers();
@@ -3228,9 +3241,9 @@
   void setUpDeclarationsWalk(Walker& w, ClassDecl* c, const Subst& subst);
   // w set up for v's initializer in that instance: in v's scope, its template parameters and the loop variables of subst named,
   // `this` the instance's.
-  void setUpInitializerWalk(Walker& w, VariableDecl* v, const Subst& subst);
+  void setUpInitializerWalk(Walker& w, VariableDecl* v, const ArgumentsOfCode& of);
   // w, made for it, types init, a copy of v's initializer that copier made (null: typed before), in that instance.
-  void walkInitializerCopy(Walker& w, VariableDecl* v, const Subst& subst, Expr* init, const InstanceCopier* copier);
+  void walkInitializerCopy(Walker& w, VariableDecl* v, const ArgumentsOfCode& of, Expr* init, const InstanceCopier* copier);
 
   // The default argument that a constant evaluation reads for p, a parameter of f as the call names f, where the definition's copy that
   // runs holds none of its own (it is written on a declaration apart from the body, or by another declaration of f: inheritedDefault),

@@ -882,7 +882,8 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
     failedUses.back().second.push_back(checked); // (a plain function's: no definition says that it is emitted)
   };
   currentFile = f->file;
-  currentArgs = args.empty() ? nullptr : &args;
+  const CodeArguments argsHere(global, original, args);
+  currentArgs = argsHere.args->empty() ? nullptr : argsHere.args;
   currentClassTy = classTy;
   if (!currentClassTy)
     if (Decl* cls = global.owningClass(f))

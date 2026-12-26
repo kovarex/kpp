@@ -330,8 +330,8 @@ auto GlobalScope::Impl::recordedArguments(const Decl* d) -> const Subst*
 {
   InstanceSubstShard& shard = instanceSubstShard(d);
   std::lock_guard lock(shard.mutex);
-  auto it = shard.substs.find(d);
-  return it == shard.substs.end() ? nullptr : &it->second; // (kept once recorded)
+  auto it = shard.records.find(d);
+  return it == shard.records.end() ? nullptr : &it->second.subst; // (kept once recorded)
 }
 
 auto GlobalScope::Impl::friendFunctionHolds(FunctionDecl* m, Decl* owner, const Ty* ownerType, const Decl* code, const Ty* self) -> bool
@@ -2281,8 +2281,8 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
       bool local = v->parent && v->parent->kind == NodeKind::FunctionDecl;
       if (local && (!(v->flags & DF_Constexpr) || v->name.parts.size() != 1))
         return std::nullopt;
-      ElementSubsts element;
-      const Ty* u = local ? convertType(v->type, contextOfLocal(v, ctx, element), depth + 1) : t;
+      LocalContext room;
+      const Ty* u = local ? convertType(v->type, contextOfLocal(v, ctx, room), depth + 1) : t;
       u = u ? types.unqualified(u) : nullptr;
       if (!u || u->kind != TyKind::Class || types.isDependent(u) || member || (v->flags & (DF_Extern | DF_ExternC)) ||
           (v->file && v->file->isImported))
@@ -2295,8 +2295,8 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
     // element's: contextOfLocal).
     if (v->parent && v->parent->kind == NodeKind::FunctionDecl && v->name.parts.size() == 1)
     {
-      ElementSubsts element;
-      const TypeContext own = contextOfLocal(v, ctx, element);
+      LocalContext room;
+      const TypeContext own = contextOfLocal(v, ctx, room);
       Restore requiredRestore(constRequired);
       constRequired = constRequired || (v->flags & DF_Constexpr) != 0;
       return constInitialize(constDeducedType(v, convertType(v->type, own, depth + 1)), def->init, own, depth + 1);

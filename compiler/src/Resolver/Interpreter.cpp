@@ -1833,9 +1833,12 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
             : s->operand && s->operand->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(s->operand)->resolved : nullptr;
         const Ty* pack = nullptr;
         if (d && d->kind == NodeKind::TemplateParamDecl)
-          pack = (ctx.wholePacks ? ctx.wholePacks : ctx.subst)->find(d); // (in a type's expansion, the pack whole)
+          pack = ctx.subst->findWhole(d); // (in an expansion's pattern too)
         else if (d && d->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(d)->isPack)
-          pack = declaredTypeOf(d, ctx.subst, depth + 1);
+        {
+          Subst whole;
+          pack = declaredTypeOf(d, withPacksWhole(ctx, whole), depth + 1);
+        }
         // (in the class template's own code its pack holds the parameter itself, no number of elements: until 2026-12-22 one, so
         // that `Num<sizeof...(Ts)>`, the result of a function which `using Alias = decltype(Holder::counted());` calls there, was
         // Num<1> in every instance, silently)
@@ -2603,8 +2606,8 @@ auto GlobalScope::Impl::constPacksIn(Expr* pattern, const TypeContext& ctx) -> s
   ConstPacks packs;
   if (ctx.subst)
   {
-    // Inside a pattern typed or run for one element of another expansion (ctx.wholePacks binds the packs whole, ctx.subst
-    // to that element): this expansion expands the packs it names whole, as C++ expands a pack by the innermost expansion
+    // Inside a pattern typed or run for one element of another expansion (ctx.subst binds its packs to that element,
+    // Subst::Pair::pack): this expansion expands the packs it names whole, as C++ expands a pack by the innermost expansion
     // naming it ([temp.variadic] 5), as the walk's typeOfExpansion does. Until 2026-11-30 it found no pack there, so a
     // local `constexpr usize sizes[] = { sizeOf<Args>... };` read in a fold's or an expansion's template argument
     // (`args.get<sizes[0]>()...`) was no constant: Unreal's TVariant VisitApplyEncoded, whose decltype(auto) result
@@ -2730,10 +2733,9 @@ auto GlobalScope::Impl::constExpand(Expr* pattern, const TypeContext& ctx, int d
     for (const auto& [pack, bound] : packs->types)
       for (Subst::Pair& q : one.pairs)
         if (q.param == pack)
-          q.type = bound->args[k];
+          q = {pack, bound->args[k], bound};
     TypeContext ectx = ctx;
     ectx.subst = one.empty() ? nullptr : &one;
-    ectx.wholePacks = ctx.wholePacks ? ctx.wholePacks : ctx.subst; // (the class's own name in the pattern: its packs whole)
     size_t mark = ctx.env ? ctx.env->size() : 0;
     const Ty* elementType = nullptr;
     for (size_t i : packs->values)
@@ -4863,7 +4865,7 @@ auto GlobalScope::Impl::constWholeObject(Expr* e, const TypeContext& ctx) -> boo
   Decl* d = source->kind == NodeKind::NameExpr   ? static_cast<NameExpr*>(source)->resolved
           : source->kind == NodeKind::MemberExpr ? static_cast<MemberExpr*>(source)->resolved
                                                  : nullptr;
-  const Ty* t = d && (d->kind == NodeKind::ParamDecl || d->kind == NodeKind::VariableDecl) ? declaredTypeOf(d, substOf(d, ctx), 0) : nullptr;
+  const Ty* t = d && (d->kind == NodeKind::ParamDecl || d->kind == NodeKind::VariableDecl) ? typeOfNamed(d, substOf(d, ctx), 0) : nullptr;
   return t && t->kind == TyKind::Class && t->isKnown() && !types.isDependent(t) && !mentionsUnknown(t);
 }
 
@@ -8576,11 +8578,13 @@ auto GlobalScope::Impl::arrayOfValues(const Ty* array, Span<Expr*> values, const
       return x->ty;
     return typeOfSignatureExpression(x, ctx);
   };
-  const size_t count = elementsFromValues(array->inner, values, typeOf, ctx.subst, ctx.locals);
+  Subst storage; // (in a lambda in the pattern of another expansion: an expansion among the values has its packs whole)
+  const Subst* whole = withPacksWhole(ctx, storage);
+  const size_t count = elementsFromValues(array->inner, values, typeOf, whole, ctx.locals);
   // (none known: every value an expansion of an empty pack, `T[0]`, as clang has it, whose size is 0)
   const bool none = count == 0 && !values.empty() && std::all_of(values.begin(), values.end(), [&](Expr* x) {
-    Decl* pack = constIsExpansion(x) && ctx.subst ? packNamedIn(static_cast<UnaryExpr*>(x)->operand, *ctx.subst, 0, ctx.locals) : nullptr;
-    const Ty* bound = pack ? ctx.subst->find(pack) : nullptr;
+    Decl* pack = constIsExpansion(x) && whole ? packNamedIn(static_cast<UnaryExpr*>(x)->operand, *whole, 0, ctx.locals) : nullptr;
+    const Ty* bound = pack ? whole->find(pack) : nullptr;
     return bound && bound->kind == TyKind::Pack && bound->args.empty();
   });
   return types.array(array->inner, uint32_t(count), none);
@@ -10034,7 +10038,7 @@ auto GlobalScope::Impl::constDesignated(Expr* x, const TypeContext& ctx, int dep
       {
         if (!constAutomatic(d))
           return std::nullopt;
-        const Ty* t = declaredTypeOf(d, substOf(d, ctx), depth + 1);
+        const Ty* t = typeOfNamed(d, substOf(d, ctx), depth + 1);
         ConstDesignated local{{}, t};
         local.target.decl = d;
         // `constexpr const Tile& first = tiles[0];` in a function: what it refers to.
@@ -11091,7 +11095,9 @@ auto GlobalScope::Impl::constCallClosure(LambdaExpr* l, const ConstValue& closur
   // (It was no constant, without a reason.)
   LambdaExpr* run = l;
   const Ty* instanceTy = nullptr;
-  Subst instance;
+  std::optional<ArgumentsOfCode> of;
+  std::optional<Subst> written;
+  const Subst* instance = nullptr;
   // (where the lambda is written, its names and its file's private ones, whoever calls it; none of the caller's locals)
   LocalStack instanceParams = l->closure ? namesAround(l->closure, l) : localsOf(ctx).withoutLocals();
   if (!l->templateParams.empty())
@@ -11116,7 +11122,9 @@ auto GlobalScope::Impl::constCallClosure(LambdaExpr* l, const ConstValue& closur
       own.pairs.push_back({original->templateParams[i], a});
     }
     LambdaExpr* body = nullptr;
-    instanceTy = checkLambdaInstance(lambdaTy, own, &instance, nullptr, &body);
+    LambdaEnv environment;
+    instanceTy = checkLambdaInstance(lambdaTy, own, &environment, nullptr, &body);
+    instance = &of.emplace(environment, own).args;
     if (!instanceTy || instanceTy->kind != TyKind::Function || !body || !body->body || body->params.size() != l->params.size() ||
         (instanceTy->args.size() != body->params.size() && !variadic)) // (its type lists a pack's elements)
       return std::nullopt;
@@ -11127,11 +11135,12 @@ auto GlobalScope::Impl::constCallClosure(LambdaExpr* l, const ConstValue& closur
   // parameters (until 2026-12-23 a body that names one was no constant: `[] (i32 x) { return x + i32(sizeof(T)); }`), and for
   // which an expansion's pattern in it is typed element by element (constExpand: until 2026-12-22 none, so
   // `((r = kind(args)), ...)` in `[&] { ... }` called for every element what it calls for the last one, in constants alone).
-  else if (std::optional<Subst> written = closureArguments(closure.type))
-    instance = std::move(*written);
-  for (const Subst::Pair& p : instance.pairs)
-    if (p.param && p.param->kind == NodeKind::TemplateParamDecl)
-      instanceParams.push(static_cast<TemplateParamDecl*>(p.param)->name, p.param);
+  else if ((written = closureArguments(closure.type)))
+    instance = &*written;
+  if (instance)
+    for (const Subst::Pair& p : instance->pairs)
+      if (p.param && p.param->kind == NodeKind::TemplateParamDecl)
+        instanceParams.push(static_cast<TemplateParamDecl*>(p.param)->name, p.param);
   // (Its body is what the walk of the function around it decided; a generic one's copy, what that copy's own check did: a run of it is
   // noted as a function's. Until 2026-12-23 it was not, and `u8 bytes[maker()(3)]` kept its bound, SILENT, when an edit elsewhere gave
   // the overload that the lambda of maker calls for an i32 another type: spec
@@ -11157,7 +11166,7 @@ auto GlobalScope::Impl::constCallClosure(LambdaExpr* l, const ConstValue& closur
   std::vector<ConstBinding> env;
   ConstFrame frame(&env);
   ParsedFile* file = l->closure && l->closure->file ? l->closure->file : nullptr;
-  TypeContext fctx{l->closure ? lexicalScopeOf(l->closure) : ctx.scope, &instanceParams, !instance.empty() ? &instance : nullptr,
+  TypeContext fctx{l->closure ? lexicalScopeOf(l->closure) : ctx.scope, &instanceParams, instance && !instance->empty() ? instance : nullptr,
                    file ? file->tokens : ctx.tokens, file ? file->text : ctx.text};
   fctx.env = &env;
   // The captures: one by reference, and `this`, referring to the object where it is; a copy, the
@@ -11492,8 +11501,9 @@ auto GlobalScope::Impl::constEnumConstruct(const Ty* t, const std::vector<ConstV
   def = ranEnumBody(def);
   depth = 0; // as a function's body (constRun): the call guard bounds the chain
   LocalStack params = namesAround(ctor), declaredParams = params;
-  TypeContext fctx = contextOf(ctor, params, nullptr, def);
-  TypeContext declared = contextOf(ctor, declaredParams, nullptr); // (the default arguments written in the enum)
+  const Subst* around = instanceSubstOf(ctor); // (of an enumeration that a template's code declares: what the instance around it binds)
+  TypeContext fctx = contextOf(ctor, params, around, def);
+  TypeContext declared = contextOf(ctor, declaredParams, around); // (the default arguments written in the enum)
   std::vector<ConstBinding> env;
   ConstFrame frame(&env);
   ConstRunning running(def->file);
@@ -11505,7 +11515,7 @@ auto GlobalScope::Impl::constEnumConstruct(const Ty* t, const std::vector<ConstV
       return none("a parameter pack");
     const Ty* type = constParameterType(p, fctx, depth + 1);
     const bool own = holdsDefault(p);
-    if (!constBindParameter(p, type, i, args, own ? p->defaultValue : constDefaultLeftOut(ctor, i, args, nullptr), own ? fctx : declared, depth, nullptr,
+    if (!constBindParameter(p, type, i, args, own ? p->defaultValue : constDefaultLeftOut(ctor, i, args, around), own ? fctx : declared, depth, nullptr,
                             nullptr, env))
       return std::nullopt;
   }
@@ -11599,8 +11609,9 @@ auto GlobalScope::Impl::constEnumMethod(FunctionDecl* f, ConstValue& self, const
   def = ranEnumBody(def);
   depth = 0; // as a function's body (constRun): the call guard bounds the chain
   LocalStack params = namesAround(f), declaredParams = params;
-  TypeContext fctx = contextOf(f, params, nullptr, def);
-  TypeContext declared = contextOf(f, declaredParams, nullptr); // (the default arguments written in the enum)
+  const Subst* around = instanceSubstOf(f); // (of an enumeration that a template's code declares: what the instance around it binds)
+  TypeContext fctx = contextOf(f, params, around, def);
+  TypeContext declared = contextOf(f, declaredParams, around); // (the default arguments written in the enum)
   std::vector<ConstBinding> env;
   ConstFrame frame(&env);
   ConstRunning running(def->file);
@@ -11612,7 +11623,7 @@ auto GlobalScope::Impl::constEnumMethod(FunctionDecl* f, ConstValue& self, const
       return none("a parameter pack");
     const Ty* type = constParameterType(p, fctx, depth + 1);
     const bool own = holdsDefault(p);
-    if (!constBindParameter(p, type, i, args, own ? p->defaultValue : constDefaultLeftOut(f, i, args, nullptr), own ? fctx : declared, depth, places,
+    if (!constBindParameter(p, type, i, args, own ? p->defaultValue : constDefaultLeftOut(f, i, args, around), own ? fctx : declared, depth, places,
                             categories, env))
       return std::nullopt;
   }
@@ -13798,7 +13809,7 @@ auto GlobalScope::Impl::constOwnLocal(Expr* e, const TypeContext& ctx) -> bool
       // reference, whose `return r;` copies a `const C&` and a `const C&&`; until 2026-11-08 it moved)
       Decl* d = n->resolved;
       if (d && (d->kind == NodeKind::ParamDecl || d->kind == NodeKind::VariableDecl))
-        if (const Ty* t = declaredTypeOf(d, substOf(d, ctx), 0); t && t->isReference())
+        if (const Ty* t = typeOfNamed(d, substOf(d, ctx), 0); t && t->isReference())
           return false;
       return true;
     }
@@ -13823,7 +13834,7 @@ auto GlobalScope::Impl::constRvalueReferenceLocal(Expr* e, const TypeContext& ct
     {
       if ((*ctx.env)[i].pack)
         return false;
-      const Ty* t = declaredTypeOf(d, substOf(d, ctx), 0);
+      const Ty* t = typeOfNamed(d, substOf(d, ctx), 0);
       return t && t->kind == TyKind::RRef;
     }
   return false;
@@ -15868,7 +15879,7 @@ auto GlobalScope::Impl::constRunCall(FunctionDecl* f, const std::vector<ConstVal
   KnownInstanceBody::Signature signature;
   auto knownBody = [&]
   {
-    return def != written && def->params.size() <= std::size(signature.params) && !fctx.elementPacks && !fctx.wholePacks && !fctx.variableTemplate
+    return def != written && def->params.size() <= std::size(signature.params) && !fctx.elementPacks && !fctx.variableTemplate
              ? knownInstanceBody(written, given)
              : nullptr;
   };

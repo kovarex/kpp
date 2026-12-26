@@ -1,0 +1,39 @@
+// spec: a friend defined in a class that a lambda of an expansion's pattern declares, and the functions of an enumeration there, are the closure's element's: the pack's name is that element in them, in an expansion the whole pack ([temp.variadic] 5)
+// factorio: none
+template<typename... Rs> constexpr i64 inOrder(Rs... results) { i64 all = 0; ((all = all * 10000 + results), ...); return all; }
+template<typename... Ts> constexpr i32 howMany() { return i32(sizeof...(Ts)); }
+
+template<typename... Ts> i64 friends(Ts... args)
+{
+  return inOrder([](Ts x)
+  {
+    struct Local
+    {
+      Ts own = Ts(3);
+
+      friend i32 weigh(const Local& local) { return howMany<Ts...>() * 100 + i32(sizeof(Ts)) + i32(local.own); }
+    };
+    return i32(x) * 1000 + weigh(Local());
+  }(args)...);
+}
+
+template<typename... Ts> i64 enumerations(Ts... args)
+{
+  return inOrder([](auto x)
+  {
+    enum class Step : i32
+    {
+      { One, Two }
+
+      i32 size() const { return howMany<Ts...>() * 10 + i32(sizeof(Ts)) + i32(this) * 100; }
+      static Step last() { return howMany<Ts...>() == 3 ? Step::Two : Step::One; }
+    };
+    return i32(x) * 1000 + Step::last().size();
+  }(args)...);
+}
+
+i32 main()
+{
+  std::println(friends(i32(1), i64(2), i8(3)), " ", enumerations(i32(1), i64(2), i8(3)));
+  return 0;
+}

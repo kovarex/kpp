@@ -213,6 +213,12 @@ Clang's model, one file at a time with every name declared before its use, canno
   partial specializations, calls and conversion functions: `Width<Row<T>>` and `Width<Row<T, Rest...>>` are more
   specialized than `Width<Row<Ts...>>`, and `f(Row<T, U>)` and `f(Row<i32, Rest...>)` are ambiguous for a
   `Row<i32, i64>`.
+- **What an expansion expands** ([temp.variadic] 5): every pack that its pattern names, also as an array's element or in
+  its bound (`Size<const Ts[3]>::N...`) and in a function's type (`Size<Ts (*)()>::N...`). A pack that has an expansion
+  of its own in the pattern is whole there and may be of another length: `Row<Shape<Ts(Us...)>...>` has as many elements
+  as Ts, each a function's type with every one of Us, and `Args<T(T...)>::COUNT...` gives each T with the whole pack.
+  The type of a pack of parameters is a pattern as well: `[](decltype(args)... more)`. An element may be of any type,
+  and a constant of any: an object, a pointer, a function (`template<i32 (*... FS)(i32)>`).
 - **An expansion of more than the pack's name** inside an argument (`Row<Opt<Ts>...>`, `Row<Two<K, Ts>...>`,
   `R (*)(Opt<As>...)`, `Row<T[NS]...>`) matches any number of arguments, none too, in a partial specialization, a call,
   a deduction guide, a conversion function's type and a generic lambda's pointer alike. Each argument has the form
@@ -4871,31 +4877,38 @@ What the sections above leave as C++ has it, and the rules kpp adds there:
   of a type of its own ([temp.variadic] 5). It is a part of the pattern by what it names of a pack without `...`: a
   capture (`sumOf([&args] { return args * 10; }...)`), which holds its own element, or a name in its body (`([&] {
   use<Ts>(args); }(), ...)`), which is that element's, a default capture holding it. `[&args...]` holds every element,
-  and `[&args]` outside an expansion is an error, the pack not expanded. What such a lambda declares (a variable, a
-  static one too, an alias, a constant, an array) is its own element's, also in an expansion or a fold in its body, which
-  takes the same pack whole: `([&] { Ts copy = args; (use(copy, args), ...); }(), ...)` gives `use` each element's copy
-  with every one of `args`, and the closure holds every element, each once. A capture's initializer names what is around
-  the lambda, as everywhere ([expr.prim.lambda.capture] 6): `[value = std::move(value)]` takes the element of a pack of
-  that name. A pack that a lambda captures (`[...held = args]`) is to the lambdas in it what a function's is. An `if
-  constexpr` in a lambda of a pattern takes the element's branch. The type checker names the closure of element i by the
-  instance's arguments and i (in an expansion inside another one, by the element of each), the same in the instance's
-  walk and in the code generator's for that element, so that the closure built is the one a call deduced. Not built yet,
-  an error: in a constant expression, a lambda of a pattern that expands a pack of the code around it.
+  and `[&args]` outside an expansion is an error, the pack not expanded. In all of the lambda's code (its default
+  arguments, requires clause, parameters and result type, its body, the lambdas in it, what a class or an enumeration
+  that it declares has, a `static_assert`) a pack's name is that element, and the whole pack where it is expanded there:
+  `([](auto x) { return count<Ts...>(); }(args) + ...)` counts all of Ts for each x, and so do `sizeof...(Ts)`, a fold
+  and a pack of parameters, `[](Ts... more)`, which is the lambda's own. It is its class's code, in a generic lambda
+  too: the class's own name is the class there, and its private members are known. What such a lambda declares (a
+  variable, a static one too, an alias, a constant, an array) is its own element's, also in an expansion or a fold in
+  its body, which takes the same pack whole: `([&] { Ts copy = args; (use(copy, args), ...); }(), ...)` gives `use` each
+  element's copy with every one of `args`, and the closure holds every element, each once. A capture's initializer names
+  what is around the lambda, as everywhere ([expr.prim.lambda.capture] 6): `[value = std::move(value)]` takes the
+  element of a pack of that name. A pack that a lambda captures (`[...held = args]`) is to the lambdas in it what a
+  function's is. An `if constexpr` in a lambda of a pattern takes the element's branch. The type checker names the
+  closure of element i by the instance's arguments and i (in an expansion inside another one, by the element of each),
+  the same in the instance's walk and in the code generator's for that element, so that the closure built is the one a
+  call deduced. Not built yet, an error: in a constant expression, a lambda of a pattern whose code names the element of
+  a pack of parameters that it captures (`[&] { return args; }`), and one that is not generic with a pack of parameters
+  of its own.
 - **What a function's code declares** (a class, an enumeration, an alias, a constant) is what its name means there, also
-  where the program has one of that name: in an expression, a type, a base clause, `members(T)` and the other
-  reflections, a template's argument, the type of a template's constant parameter (`template<Kind K>` in such a class or
-  of a lambda), and for a constant. The body of a lambda is such code wherever an expression holds the lambda: in a
-  function's body or its signature, the initializer of a variable or a data member, a default argument, a requires
-  clause, a template's argument, the default of its parameter, a base clause, an alias's type, the operand of
-  `noexcept`, `alignas`, `sizeof` or `decltype`, an array's bound, an enumerator's value. In a template it is each
-  instance's own, with every part of it (the default arguments and the requires clauses of its member templates, the
-  alternatives of a typed union), in a lambda with template parameters (`auto` ones too) each instance's of its call
-  operator, in the pattern of an expansion or a fold and in the body of a `for constexpr` each element's. The members of
-  such a class, the enumerators of such an enumeration and the parameters of a template in the class hide what the
-  function declares ([basic.lookup.unqual] 7, 10). A constant that a lambda reads without capturing it, or that a member
-  function of such a class reads, is the one that the name means there, however many functions, blocks, instances and
-  elements have one of that name. Not built yet, an error: an `enum class` or `flags` declared in a lambda inside a
-  template's arguments.
+  where the program has one of that name, and in the values of an enumeration's own enumerators and in its functions
+  ([basic.scope.pdecl] 3): in an expression, a type, a base clause, `members(T)` and the other reflections, a template's
+  argument, the type of a template's constant parameter (`template<Kind K>` in such a class or of a lambda), and for a
+  constant. The body of a lambda is such code wherever an expression holds the lambda: in a function's body or its
+  signature, the initializer of a variable or a data member, a default argument, a requires clause, a template's
+  argument, the default of its parameter, a base clause, an alias's type, the operand of `noexcept`, `alignas`, `sizeof`
+  or `decltype`, an array's bound, an enumerator's value. In a template it is each instance's own, with every part of it
+  (the default arguments and the requires clauses of its member templates, the alternatives of a typed union), in a
+  lambda with template parameters (`auto` ones too) each instance's of its call operator, in the pattern of an expansion
+  or a fold and in the body of a `for constexpr` each element's. The members of such a class, the enumerators of such an
+  enumeration and the parameters of a template in the class hide what the function declares ([basic.lookup.unqual] 7,
+  10). A constant that a lambda reads without capturing it, or that a member function of such a class reads, is the one
+  that the name means there, however many functions, blocks, instances and elements have one of that name. Not built
+  yet, an error: an `enum class` or `flags` declared in a lambda inside a template's arguments.
 - **nullptr is the null pointer; the literal 0 is no pointer.** An integer 0 of kpp's own sources that would become a
   pointer or member pointer without a cast is an error at the 0 itself: "the literal 0 is no pointer: write nullptr"
   (an initializer, a member initializer, a brace list's element, an assignment, a comparison either way round, an

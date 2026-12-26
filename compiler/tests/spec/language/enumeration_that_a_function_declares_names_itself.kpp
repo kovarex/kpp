@@ -1,0 +1,53 @@
+// spec: an enumeration that a function declares is what its name means from there on, also in its enumerators' values and in its own functions, where the program has another of that name, and for a constant as at run time ([basic.scope.pdecl] 3)
+// factorio: none; until 2026-12-26 the program's was meant in the values, in functions run for a constant, and in a template in `sizeof(Step::values)`, silently (51 for 2)
+enum class Step : u8
+{
+  { Low = 50, Middle = 60, High = 70 }
+
+  i32 way() const { return 1000; }
+};
+
+i32 values()
+{
+  enum class Step : u8 { Low = 1, High = u8(Step::Low) + 1 };
+  constexpr i32 high = i32(Step::High);
+  return i32(Step::High) * 10 + high;
+}
+
+i32 functions()
+{
+  enum class Step : u8
+  {
+    { Low, High }
+
+    i32 given(i32 value = i32(Step::High)) const { return value; }
+    i32 way() const { return 3; }
+    i32 turned(Step other = Step::High) const { return other.way() + i32(other); }
+    Step next() const { return this == Step::High ? Step::Low : Step::High; }
+    static Step first() { return Step::High; }
+  };
+  constexpr i32 given = Step::Low.given();
+  constexpr i32 turned = Step::Low.turned();
+  constexpr i32 next = i32(Step::Low.next());
+  constexpr i32 first = i32(Step::first());
+  return given * 1000 + turned * 100 + next * 10 + first + Step::Low.turned() * 10000;
+}
+
+template<typename T> i32 inTemplate(T x)
+{
+  enum class Step : u8
+  {
+    { Low, High }
+
+    i32 all() const { return i32(sizeof(Step::values)); }
+    i32 top() const { return i32(Step::High); }
+  };
+  constexpr i32 top = Step::Low.top();
+  return Step::Low.all() * 100 + top * 10 + i32(x);
+}
+
+i32 main()
+{
+  std::println(values(), " ", functions(), " ", inTemplate(5), " ", i32(Step::High));
+  return 0;
+}

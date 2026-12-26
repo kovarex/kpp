@@ -1,0 +1,181 @@
+// spec: A lambda in a pack expansion's pattern that names the packs whole does so in a compile server's incremental builds too: a generic
+// spec: one, one with a fold, and a member function and a member's initializer of a class that the lambda declares, after an edit of what they
+// spec: call, of the lines above them, of their own code and of the elements that they are made for
+// factorio: none; until 2026-12-26 a lambda there took the whole pack for its one element in a build from scratch too, silently
+// steps: any
+//--- step: the program
+i32 main()
+{
+  std::println(called(1, i64(2), i8(3)), " ", folded(1, i64(2), i8(3)), " ", declared(1, i64(2), i8(3)));
+  return 0;
+}
+// expect: 103203303 113213313 133233333
+//--- file: tools.kpp
+template<typename... Rs> i64 inOrder(Rs... results) { i64 all = 0; ((all = all * 1000 + results), ...); return all; }
+template<typename... Ts> constexpr i32 count() { return i32(sizeof...(Ts)); }
+//--- file: used.kpp
+template<typename... Ts> i64 called(Ts... args)
+{
+  return inOrder([](auto x) { return i32(x) * 100 + count<Ts...>(); }(args)...);
+}
+
+template<typename... Ts> i64 folded(Ts... args)
+{
+  return inOrder([](auto x) { return i32(x) * 100 + (i32(sizeof(Ts)) + ...); }(args)...);
+}
+
+template<typename... Ts> i64 declared(Ts... args)
+{
+  return inOrder([](auto x)
+  {
+    struct Local
+    {
+      i32 size() const { return count<Ts...>(); }
+
+      i32 held = count<Ts...>();
+    };
+    return i32(x) * 100 + Local().size() * 10 + Local().held;
+  }(args)...);
+}
+//--- step: what the lambdas call edited
+i32 main()
+{
+  std::println(called(1, i64(2), i8(3)), " ", folded(1, i64(2), i8(3)), " ", declared(1, i64(2), i8(3)));
+  return 0;
+}
+// expect: 106206306 113213313 166266366
+//--- file: tools.kpp
+template<typename... Rs> i64 inOrder(Rs... results) { i64 all = 0; ((all = all * 1000 + results), ...); return all; }
+template<typename... Ts> constexpr i32 count() { return i32(sizeof...(Ts)) * 2; }
+//--- file: used.kpp
+template<typename... Ts> i64 called(Ts... args)
+{
+  return inOrder([](auto x) { return i32(x) * 100 + count<Ts...>(); }(args)...);
+}
+
+template<typename... Ts> i64 folded(Ts... args)
+{
+  return inOrder([](auto x) { return i32(x) * 100 + (i32(sizeof(Ts)) + ...); }(args)...);
+}
+
+template<typename... Ts> i64 declared(Ts... args)
+{
+  return inOrder([](auto x)
+  {
+    struct Local
+    {
+      i32 size() const { return count<Ts...>(); }
+
+      i32 held = count<Ts...>();
+    };
+    return i32(x) * 100 + Local().size() * 10 + Local().held;
+  }(args)...);
+}
+//--- step: lines added above them
+i32 main()
+{
+  std::println(called(1, i64(2), i8(3)), " ", folded(1, i64(2), i8(3)), " ", declared(1, i64(2), i8(3)));
+  return 0;
+}
+// expect: 106206306 113213313 166266366
+//--- file: tools.kpp
+template<typename... Rs> i64 inOrder(Rs... results) { i64 all = 0; ((all = all * 1000 + results), ...); return all; }
+template<typename... Ts> constexpr i32 count() { return i32(sizeof...(Ts)) * 2; }
+//--- file: used.kpp
+// The lambdas.
+// Each names its packs whole.
+template<typename... Ts> i64 called(Ts... args)
+{
+  return inOrder([](auto x) { return i32(x) * 100 + count<Ts...>(); }(args)...);
+}
+
+template<typename... Ts> i64 folded(Ts... args)
+{
+  return inOrder([](auto x) { return i32(x) * 100 + (i32(sizeof(Ts)) + ...); }(args)...);
+}
+
+template<typename... Ts> i64 declared(Ts... args)
+{
+  return inOrder([](auto x)
+  {
+    struct Local
+    {
+      i32 size() const { return count<Ts...>(); }
+
+      i32 held = count<Ts...>();
+    };
+    return i32(x) * 100 + Local().size() * 10 + Local().held;
+  }(args)...);
+}
+//--- step: their own code edited
+i32 main()
+{
+  std::println(called(1, i64(2), i8(3)), " ", folded(1, i64(2), i8(3)), " ", declared(1, i64(2), i8(3)));
+  return 0;
+}
+// expect: 16026036 23033043 76086096
+//--- file: tools.kpp
+template<typename... Rs> i64 inOrder(Rs... results) { i64 all = 0; ((all = all * 1000 + results), ...); return all; }
+template<typename... Ts> constexpr i32 count() { return i32(sizeof...(Ts)) * 2; }
+//--- file: used.kpp
+// The lambdas.
+// Each names its packs whole.
+template<typename... Ts> i64 called(Ts... args)
+{
+  return inOrder([](auto x) { return i32(x) * 10 + count<Ts...>(); }(args)...);
+}
+
+template<typename... Ts> i64 folded(Ts... args)
+{
+  return inOrder([](auto x) { return i32(x) * 10 + (i32(sizeof(Ts)) + ...); }(args)...);
+}
+
+template<typename... Ts> i64 declared(Ts... args)
+{
+  return inOrder([](auto x)
+  {
+    struct Local
+    {
+      i32 size() const { return count<Ts...>(); }
+
+      i32 held = count<Ts...>();
+    };
+    return i32(x) * 10 + Local().size() * 10 + Local().held;
+  }(args)...);
+}
+//--- step: an element more
+i32 main()
+{
+  std::println(called(1, i64(2), i8(3), 4), " ", folded(1, i64(2), i8(3), 4), " ", declared(1, i64(2), i8(3), 4));
+  return 0;
+}
+// expect: 18028038048 27037047057 98108118128
+//--- file: tools.kpp
+template<typename... Rs> i64 inOrder(Rs... results) { i64 all = 0; ((all = all * 1000 + results), ...); return all; }
+template<typename... Ts> constexpr i32 count() { return i32(sizeof...(Ts)) * 2; }
+//--- file: used.kpp
+// The lambdas.
+// Each names its packs whole.
+template<typename... Ts> i64 called(Ts... args)
+{
+  return inOrder([](auto x) { return i32(x) * 10 + count<Ts...>(); }(args)...);
+}
+
+template<typename... Ts> i64 folded(Ts... args)
+{
+  return inOrder([](auto x) { return i32(x) * 10 + (i32(sizeof(Ts)) + ...); }(args)...);
+}
+
+template<typename... Ts> i64 declared(Ts... args)
+{
+  return inOrder([](auto x)
+  {
+    struct Local
+    {
+      i32 size() const { return count<Ts...>(); }
+
+      i32 held = count<Ts...>();
+    };
+    return i32(x) * 10 + Local().size() * 10 + Local().held;
+  }(args)...);
+}

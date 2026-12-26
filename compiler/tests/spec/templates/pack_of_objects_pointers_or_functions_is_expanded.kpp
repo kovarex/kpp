@@ -1,0 +1,62 @@
+// spec: a template parameter pack of constants of a class, of pointers, of functions, of members or of member functions is expanded as one of numbers is: each element by the pack's name, in a fold, a call, a list and a class's members ([temp.variadic] 5)
+// factorio: none; until 2026-12-26 "a template parameter whose value is not known here"
+struct Point
+{
+  i32 x = 0;
+  i32 y = 0;
+};
+
+struct Box
+{
+  i32 getA() const { return this.a; }
+  i32 getB() const { return this.b * 10; }
+
+  i32 a = 1;
+  i32 b = 2;
+};
+
+constexpr i32 first = 4;
+constexpr i32 second = 5;
+constexpr i32 number(Point p) { return p.x * 10 + p.y; }
+constexpr i32 number(const i32* p) { return *p; }
+i32 twice(i32 value) { return value * 2; }
+i32 thrice(i32 value) { return value * 3; }
+template<typename... Ts> constexpr i32 inOrder(Ts... values)
+{
+  i32 all = 0;
+  ((all = all * 100 + i32(values)), ...);
+  return all;
+}
+
+template<Point... PS> i32 points() { return (number(PS) + ... + 0); }
+template<Point... PS> i32 fields() { return inOrder(PS.x...) + (PS.y + ... + 0); }
+template<const i32*... PS> i32 pointers() { return inOrder(number(PS)..., *PS...); }
+template<i32 (*... FS)(i32)> i32 calls(i32 value) { return inOrder(FS(value)...); }
+template<i32 Box::*... MS> i32 members(const Box& box) { return inOrder(box.*MS...); }
+template<i32 (Box::*... MS)() const> i32 methods(const Box& box) { return inOrder((box.*MS)()...); }
+
+template<Point... PS> i32 listed()
+{
+  const Point all[] = {PS...};
+  i32 sum = 0;
+  for (const Point& p : all)
+    sum = sum * 100 + number(p);
+  return sum;
+}
+
+template<const i32*... PS> struct Pointers
+{
+  static i32 sum() { return (*PS + ... + 0); }
+  i32 inOrder() const { return ::inOrder(*PS...); }
+};
+
+i32 main()
+{
+  Box box;
+  std::println(points<Point{1, 2}, Point{3, 4}>(), " ", fields<Point{1, 2}, Point{3, 4}>(), " ", listed<Point{1, 2},
+               Point{3, 4}>());
+  std::println(pointers<&first, &second>(), " ", Pointers<&first, &second, &first>::sum(), " ", Pointers<&second,
+               &first>().inOrder());
+  std::println(calls<&twice, &thrice>(5), " ", members<&Box::a, &Box::b>(box), " ", methods<&Box::getA, &Box::getB>(box));
+  return 0;
+}

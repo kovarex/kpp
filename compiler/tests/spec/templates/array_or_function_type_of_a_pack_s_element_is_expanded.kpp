@@ -1,0 +1,69 @@
+// spec: a fold and the expansion of an expression expand a pack that their pattern names in an array's or a function's type, `(Shape<const Ts[3]>::SIZE + ...)`, `(Shape<Ts (*)()>::SIZE + ...)`: in the elements' type, the bound, the result, a parameter ([temp.variadic] 5)
+// factorio: none
+template<typename T>
+struct Shape
+{
+  static constexpr i32 SIZE = i32(sizeof(T));
+};
+
+template<typename R, typename... As>
+struct Shape<R(As...)>
+{
+  static constexpr i32 SIZE = i32(sizeof(R)) * 100 + (i32(sizeof(As)) + ... + 0);
+};
+
+template<typename R, typename... As>
+struct Shape<R (*)(As...)>
+{
+  static constexpr i32 SIZE = 5000 + Shape<R(As...)>::SIZE;
+};
+
+template<typename R, i32 N>
+struct Shape<R (&)[N]>
+{
+  static constexpr i32 SIZE = i32(sizeof(R)) * 1000 + N;
+};
+
+template<typename... Ts> i32 arrays(Ts...)
+{
+  return (Shape<const Ts[3]>::SIZE + ...) * 100000 + (Shape<Ts (&)[3]>::SIZE + ...);
+}
+
+template<typename... Ts> i32 bounds(Ts... values)
+{
+  return (Shape<i8[sizeof(Ts)]>::SIZE + ...) * 100 + (Shape<i8[sizeof(values) * 2]>::SIZE + ...);
+}
+
+template<typename... Ts> i32 functions(Ts... values)
+{
+  const i32 ofValues = (Shape<decltype(values)(i8)>::SIZE + ...);
+  return (Shape<Ts (*)()>::SIZE + ...) + (Shape<i8(const Ts*, Ts)>::SIZE + ...) * 100000 + ofValues * 7;
+}
+
+template<typename... Ts> i32 withTheWholePack(Ts...) { return (Shape<Ts (*)(const Ts&..., Ts)>::SIZE + ...); }
+
+template<typename... Ts, typename... Us> i32 withAnotherPack(Shape<Ts>..., Us...) { return (Shape<Ts(Us...)>::SIZE + ...); }
+
+template<typename... Ts> i32 listed(Ts...)
+{
+  const i32 all[] = {Shape<const Ts[3]>::SIZE..., Shape<i8 (*)(Ts)>::SIZE...};
+  return all[1] * 10000 + all[5];
+}
+
+template<typename... Ts> i32 called(Ts... args)
+{
+  i32 all = 0;
+  ((all = all * 100 + [](Ts x, i32 (*add)(Ts...))
+  {
+    return add(Ts(x)...) * 10 + i32(sizeof(x));
+  }(args, [](Ts... values) { return (i32(values) + ...); })), ...);
+  return all;
+}
+
+i32 main()
+{
+  std::println(arrays(i32(1), i64(2), i8(3)), " ", bounds(i32(1), i64(2), i8(3)), " ", functions(i32(1), i64(2), i8(3)));
+  std::println(withTheWholePack(i32(1), i64(2), i8(3)), " ", listed(i32(1), i64(2), i8(3)), " ", called(i32(1), i64(2), i8(3)));
+  std::println(withAnotherPack<i32, i64, i8>(Shape<i32>(), Shape<i64>(), Shape<i8>(), i8(1), i16(2)));
+  return 0;
+}

@@ -206,7 +206,7 @@
   // Those of class `from`, its own and those it inherits, that a conversion to `to` may run (chooseConversion's parameters).
   std::vector<ConversionFunction> conversionFunctions(const Ty* from, const Ty* to, ConversionKind kind, bool explicitCast, bool contextualBool);
   // What makes the object where it is this one (GlobalScope::objectFrom).
-  static GlobalScope::ObjectFrom objectOf(const ConversionFunction& function);
+  GlobalScope::ObjectFrom objectOf(const ConversionFunction& function);
   // Whether of two functions that an object is as good for a gives class t itself and b one derived from it: a constructor given
   // a's object is then the better, though two functions make them ([over.ics.rank] 3.3 has them alike; clang and g++ take a).
   bool nearerConversion(const ConversionFunction& a, const ConversionFunction& b, const Ty* t);

@@ -1,0 +1,55 @@
+// spec: a generic lambda's own pack of parameters whose type names a pack of the function around it, `[](auto, Ts... more)`, is expanded in template arguments of the lambda's code, `Sizes<i32(sizeof(more))...>`, `bytes<decltype(more)...>()`, also where the lambda stands in an expansion ([temp.variadic] 5)
+// factorio: none
+template<i32... Ns>
+struct Sizes
+{
+  static constexpr i32 SUM = (Ns + ... + 0);
+};
+
+template<typename T>
+struct Box
+{
+  static constexpr i32 SIZE = i32(sizeof(T));
+
+  T value;
+};
+
+template<typename... Rs> constexpr i64 inOrder(Rs... results) { i64 all = 0; ((all = all * 10000 + results), ...); return all; }
+template<typename... Ts> i32 bytes() { return (i32(sizeof(Ts)) + ... + 0); }
+template<i32... Ns> i32 sum() { return (Ns + ... + 0); }
+
+template<typename... Ts> i32 sizes(Ts... args)
+{
+  return [](auto first, Ts... more)
+  {
+    return Sizes<i32(sizeof(more))..., 1>::SUM + sum<i32(sizeof(first)), i32(sizeof(more))...>() * 100;
+  }(1, args...);
+}
+
+template<typename... Ts> i32 members(Ts...)
+{
+  return [](auto, Box<Ts>... more)
+  {
+    return Sizes<i32(sizeof(more.value))...>::SUM + Sizes<decltype(more)::SIZE...>::SUM * 100;
+  }(1, Box<Ts>()...);
+}
+
+template<typename... Ts> i64 inAFold(Ts... args)
+{
+  return [](auto, Ts... more) { return inOrder(Sizes<i32(sizeof(more)), i32(sizeof(Ts))>::SUM...); }(1, args...);
+}
+
+template<typename... Ts> i64 inAnExpansion(Ts... args)
+{
+  return inOrder([](auto first, Ts... more)
+  {
+    return bytes<decltype(more)...>() * 100 + sum<i32(sizeof(more))...>() * i32(first);
+  }(args, args...)...);
+}
+
+i32 main()
+{
+  std::println(sizes(i32(1), i64(2), i8(3)), " ", members(i32(1), i64(2), i8(3)));
+  std::println(inAFold(i32(1), i64(2), i8(3)), " ", inAnExpansion(i32(1), i64(2), i8(3)));
+  return 0;
+}

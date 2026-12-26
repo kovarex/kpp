@@ -314,6 +314,7 @@
       const Ty* cls = canonicalClass(t, v);
       TemplateArgs classArgs = global.classArgsOf(cls);
       Expr* init = instanceInitializer(v, classArgs);
+      const CodeArguments argsHere(global, v, classArgs);
       // The function being emitted holds the initializer's code, as it holds an inlined callee's body: once what the
       // initializer's walk decided changes (a call it makes bound to an overload added since, a function it calls taken out or
       // made private), the server gives the member as a changed global, and rebuildLLVM emits the function again
@@ -353,11 +354,11 @@
       } restore{*this, locals.count(nullptr) ? std::optional<Local>(locals[nullptr]) : std::nullopt, currentClassTy, currentArgs, currentFile, initializerOf};
       locals[nullptr] = object;
       currentClassTy = cls;
-      currentArgs = &classArgs;
+      currentArgs = argsHere.args;
       currentFile = v->file;
       initializerOf = v;
       OwnNodes own(*this);
-      emit(nodesOfInitializer(v, init, classArgs));
+      emit(nodesOfInitializer(v, init, *argsHere.args));
     }
 
     // `m.initializer` (design.md 8.3): the default value of field, a data member of the class the descriptor bt

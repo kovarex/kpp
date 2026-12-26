@@ -81,9 +81,6 @@
     // nodes see it: a context made for a declaration they name starts without it.
     const std::vector<Decl*>* elementPacks = nullptr;
     uint32_t elementIndex = 0;
-    // One element of a type's pack expansion (convertType's PackType, `Element<Types, sizeof...(Types)>...`):
-    // subst binds the packs to the element, this binds them whole, for `sizeof...` to count.
-    const Subst* wholePacks = nullptr;
     // The element is itself the expansion of another pack (`Row<Opt<Us>...>` given `Ts...` for its Us): what the pattern makes of
     // it is one too.
     bool openElement = false;
@@ -129,11 +126,11 @@
   // Lookup.hpp's lookups of a name and of a type's name, written in ctx's code.
   Lookup lookupQualified(const QualifiedName& name, const TypeContext& ctx, int depth)
   {
-    return lookupQualified(name, ctx.scope, ctx.locals, depth, ctx.subst, ctx.elementPacks, ctx.elementIndex, ctx.wholePacks);
+    return lookupQualified(name, ctx.scope, ctx.locals, depth, ctx.subst, ctx.elementPacks, ctx.elementIndex);
   }
   Lookup lookupTypeName(const NamedType* t, const TypeContext& ctx, int depth)
   {
-    return lookupTypeName(t, ctx.scope, ctx.locals, depth, ctx.subst, ctx.elementPacks, ctx.elementIndex, ctx.wholePacks);
+    return lookupTypeName(t, ctx.scope, ctx.locals, depth, ctx.subst, ctx.elementPacks, ctx.elementIndex);
   }
 
   // A written template argument that names only types that exist under ctx's substitution,

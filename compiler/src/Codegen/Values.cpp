@@ -2125,10 +2125,10 @@ auto codegen::Emitter::boundParameter(const QualifiedName& q) -> const Ty*
 {
   if (!currentArgs || q.parts.size() != 1 || q.parts[0].hasTemplateArgs || q.parts[0].symbol == UINT32_MAX)
     return nullptr;
-  for (const auto& [param, type] : currentArgs->pairs)
-    if (param && param->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(param)->name == q.parts[0].symbol &&
-        type && type->isKnown() && !types.isDependent(type))
-      return type;
+  for (const auto& [param, all] : currentArgs->pairs)
+    if (param && param->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(param)->name == q.parts[0].symbol)
+      if (const Ty* type = currentArgs->argumentOf(param); type && type->isKnown() && !types.isDependent(type))
+        return type;
   return nullptr;
 }
 

@@ -1267,9 +1267,10 @@
     if (subst.pairs.empty())
       return 0;
     std::vector<std::string> printed;
-    for (auto& [d, ty] : subst.pairs)
-      if (d && d->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(d)->name != UINT32_MAX)
-        printed.push_back(std::string(symbols.name(static_cast<TemplateParamDecl*>(d)->name)) + "=" + (ty ? types.toString(ty, &symbols, true) : std::string("?")));
+    for (const Subst::Pair& p : subst.pairs)
+      if (p.param && p.param->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(p.param)->name != UINT32_MAX)
+        printed.push_back(std::string(symbols.name(static_cast<TemplateParamDecl*>(p.param)->name)) + "=" +
+                          (p.type ? types.toString(p.type, &symbols, true) : std::string("?")));
     std::sort(printed.begin(), printed.end());
     uint64_t h = 1469598103934665603ull;
     for (const std::string& p : printed)
@@ -1948,6 +1949,7 @@
     Scope* scope = nullptr;
     const Ty* thisType = nullptr;
     Subst subst;                          // the enclosing instantiation's arguments
+    PatternPlace place; // in a pack expansion's pattern: the element that the closure is made for
     const std::vector<Token>* tokens = nullptr;
     std::string_view text;
     const ParsedFile* file = nullptr; // where its errors are reported
@@ -1957,6 +1959,31 @@
     bool answersKnown = false;
   };
   std::mutex lambdaEnvMutex;
+  // The arguments that some code is walked under, for as long as the object lives. In a pack expansion's pattern what the lambdas around
+  // the code declare is of the element that the closure is made for (ElementClosure), whoever asks for the code.
+  struct ArgumentsOfCode
+  {
+    // The code of env's lambda for the arguments own of its call operator's own parameters: those of the code around it with them.
+    ArgumentsOfCode(const LambdaEnv& env, const Subst& own) : place(env.place), args(with(env.subst, own)), closures(place) {}
+    // The code of d, a class, a function, a copy of one or a variable with its initializer, for its arguments subst (codeSubst).
+    ArgumentsOfCode(Impl& impl, const Decl* d, const Subst& subst) : place(impl.patternPlaceOf(d)), args(impl.codeSubst(d, subst)), closures(place) {}
+    ArgumentsOfCode(const ArgumentsOfCode&) = delete;
+    ArgumentsOfCode& operator=(const ArgumentsOfCode&) = delete;
+
+    static Subst with(Subst around, const Subst& own)
+    {
+      for (const Subst::Pair& p : own.pairs)
+        if (!around.find(p.param))
+          around.pairs.push_back(p);
+      return around;
+    }
+
+    PatternPlace place;
+    Subst args;
+
+  private:
+    ElementClosures closures;
+  };
   std::unordered_map<const Ty*, LambdaEnv> lambdaEnvs; // keyed by the lambda's type (one per enclosing instantiation)
 
   // ---- what the walk around a lambda tells of it, which others keep ----

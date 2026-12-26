@@ -1,0 +1,27 @@
+// spec: the requires clause and the noexcept of a function of a class that a lambda of an expansion's pattern declares are the closure's element's: `requires (count<Ts...>() == 3)` asks for the whole pack, `requires (sizeof(Ts) == 4)` for the element ([temp.variadic] 5)
+// factorio: none
+template<typename... Rs> constexpr i64 inOrder(Rs... results) { i64 all = 0; ((all = all * 10000 + results), ...); return all; }
+template<typename... Ts> constexpr i32 count() { return i32(sizeof...(Ts)); }
+
+template<typename... Ts> i64 run(Ts... args)
+{
+  return inOrder([](auto x)
+  {
+    struct Local
+    {
+      i32 whole() const requires (count<Ts...>() == 3) { return 1; }
+      i32 whole() const { return 2; }
+      i32 one() const requires (sizeof(Ts) == 4) { return 10; }
+      i32 one() const { return 20; }
+      i32 sure() const noexcept(sizeof...(Ts) == 3 && sizeof(Ts) > 1) { return 100; }
+    };
+    const Local local;
+    return i32(x) * 1000 + local.whole() + local.one() + (noexcept(local.sure()) ? 100 : 200);
+  }(args)...);
+}
+
+i32 main()
+{
+  std::println(run(i32(1), i64(2), i8(3)));
+  return 0;
+}

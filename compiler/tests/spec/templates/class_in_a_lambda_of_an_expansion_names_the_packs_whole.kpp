@@ -1,0 +1,75 @@
+// spec: what a class declared in a lambda of an expansion's pattern has (functions, constructors, a destructor, default arguments, the initializers of its members, a class in it, an array's bound) is the code of the closure's element, as the lambda's own is: the pack's name is that element there, and in an expansion, `count<Ts...>()`, the whole pack ([temp.variadic] 5)
+// factorio: none; until 2026-12-26 the whole pack was that one element there, silently (1011 for 1033)
+template<typename... Rs> constexpr i64 inOrder(Rs... results) { i64 all = 0; ((all = all * 10000 + results), ...); return all; }
+template<typename... Ts> constexpr i32 count() { return i32(sizeof...(Ts)); }
+template<typename... Ts> constexpr i32 bytes() { return (i32(sizeof(Ts)) + ... + 0); }
+template<typename... Ts> struct Row { static constexpr i32 BYTES = bytes<Ts...>(); };
+
+template<typename... Ts> i64 functions(Ts... args)
+{
+  return inOrder([](auto x)
+  {
+    struct Local
+    {
+      i32 whole() const { return count<Ts...>(); }
+      i32 both() const { return this.whole() * 10 + bytes<Ts, Ts...>(); }
+      static i32 row(Row<Ts...> given) { return decltype(given)::BYTES; }
+      operator i32() const { return count<Ts...>(); }
+    };
+    return i32(x) * 1000 + Local().both() + Local::row(Row<Ts...>()) + i32(Local());
+  }(args)...);
+}
+
+template<typename... Ts> i64 objects(Ts... args)
+{
+  i32 ended = 0;
+  const i64 all = inOrder([&ended](Ts x)
+  {
+    struct Local
+    {
+      Local(i32& ended) : ended(ended), made(count<Ts...>()) {}
+      ~Local() { this.ended = this.ended * 10 + count<Ts...>(); }
+      i32 given(i32 n = bytes<Ts...>()) const { return n; }
+
+      i32& ended;
+      i32 made;
+      i32 initialized = count<Ts...>();
+      i8 held[count<Ts...>()];
+    };
+    Local local(ended);
+    return i32(x) * 1000 + local.made + local.initialized + i32(sizeof(local.held)) + local.given();
+  }(args)...);
+  return all * 1000 + ended;
+}
+
+class Shape
+{
+public:
+  virtual i32 sides() const { return 0; }
+};
+
+template<typename... Ts> i64 inClasses(Ts... args)
+{
+  return inOrder([](auto x)
+  {
+    class Local : public Shape
+    {
+    public:
+      struct Inner
+      {
+        i32 size() const { return count<Ts...>(); }
+      };
+
+      virtual i32 sides() const override { return count<Ts...>() * 10 + Inner().size(); }
+    };
+    const Local local;
+    const Shape& shape = local;
+    return i32(x) * 1000 + shape.sides();
+  }(args)...);
+}
+
+i32 main()
+{
+  std::println(functions(i32(1), i64(2), i8(3)), " ", objects(i32(1), i64(2), i8(3)), " ", inClasses(i32(1), i64(2), i8(3)));
+  return 0;
+}

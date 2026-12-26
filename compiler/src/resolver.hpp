@@ -18,12 +18,15 @@
 #include <vector>
 
 struct Scope;
+class GlobalScope;
 class InstanceCopier;
 
 // Template parameter -> argument type, for queries about one instantiation.
 struct TemplateArgs
 {
   bool empty() const { return pairs.empty(); }
+  // What the pattern's own mention of parameter names: its argument, of a pack in elementPacks the element; null for one not bound here.
+  const Ty* argumentOf(const Decl* parameter) const;
 
   std::vector<std::pair<Decl*, const Ty*>> pairs;
   // While one element of a pack expansion is emitted: the packs its pattern expands and the
@@ -50,21 +53,78 @@ struct TemplateArgs
   std::vector<PatternAround> patternsAround;
 };
 
-// A lambda in a pack expansion's pattern whose body this thread types or emits for one element, for as long as the object
-// lives: what the lambda declares (`([&] { T copy = args; ... }(), ...)`: a variable, an alias, a constant) is that element's,
-// also where an expansion in its body names it for an element of its own.
-struct ElementClosure
+// A lambda in a pack expansion's pattern, or in one there, and the element that its closure is made for.
+struct PatternLambda
+{
+  const LambdaExpr* lambda = nullptr;
+  std::vector<std::pair<Decl*, const Ty*>> packs; // those that the pattern expands, each with its type, the pack whole
+  uint32_t index = 0;
+};
+
+// Where some code is in the patterns of pack expansions, each of whose elements has a closure of its own of every lambda in it
+// ([temp.variadic] 5): the elements that the patterns around it are typed for (Walker::expansionTrail), and the lambdas in them that the
+// code is of, both the outermost first. Empty outside.
+struct PatternPlace
+{
+  bool empty() const { return trail.empty(); }
+  // args, the arguments of the code, as code generation takes them there: the packs whole beside the element that the closure is made
+  // for (TemplateArgs::elementPacks).
+  void bindElement(TemplateArgs& args) const;
+
+  std::vector<uint32_t> trail;
+  std::vector<PatternLambda> lambdas;
+};
+
+// One whose body this thread types or emits for that element, for as long as the object lives: what the lambda declares
+// (`([&] { T copy = args; ... }(), ...)`: a variable, an alias, a constant) is that element's, also where an expansion in its
+// body names it for an element of its own.
+struct ElementClosure : PatternLambda
 {
   // args: the arguments that bind the packs whole.
   ElementClosure(const LambdaExpr* lambda, const std::vector<Decl*>& packs, const std::vector<std::pair<Decl*, const Ty*>>& args, uint32_t index);
+  explicit ElementClosure(const PatternLambda& of);
   ~ElementClosure();
   ElementClosure(const ElementClosure&) = delete;
   ElementClosure& operator=(const ElementClosure&) = delete;
 
-  const LambdaExpr* lambda;
-  std::vector<std::pair<Decl*, const Ty*>> packs; // each with its type, the pack whole
-  uint32_t index;
   const ElementClosure* around; // the one the thread was in before
+};
+
+// The lambdas of the patterns that some code is in, while that code is typed or emitted: a generic lambda's call operator, a function of
+// a class that a lambda declares, wherever a call asks for it, in that pattern or far from it.
+struct ElementClosures
+{
+  explicit ElementClosures(const PatternPlace& place)
+  {
+    for (const PatternLambda& lambda : place.lambdas)
+      closures.push_back(std::make_unique<ElementClosure>(lambda));
+  }
+  ~ElementClosures()
+  {
+    while (!closures.empty())
+      closures.pop_back();
+  }
+  ElementClosures(const ElementClosures&) = delete;
+  ElementClosures& operator=(const ElementClosures&) = delete;
+
+  std::vector<std::unique_ptr<ElementClosure>> closures;
+};
+
+// The arguments that code generation emits the code of d under, a function, or a variable with its initializer, for as long as the
+// object lives: those given, the instance's or the class's, which name what the code names. In a class that a lambda in a pack
+// expansion's pattern declares (`struct Local { i32 size() const { return count<Ts...>(); } };`) they bind the element that the closure
+// is made for: there as the lambda's own code has them (PatternPlace::bindElement, ElementClosure).
+struct CodeArguments
+{
+  CodeArguments(GlobalScope& global, const Decl* d, const TemplateArgs& given);
+  CodeArguments(const CodeArguments&) = delete;
+  CodeArguments& operator=(const CodeArguments&) = delete;
+
+  const TemplateArgs* args;
+
+private:
+  TemplateArgs own;
+  std::optional<ElementClosures> lambdas;
 };
 
 // Whether an expression names an object that outlives the expression (an lvalue): a variable or
@@ -1380,8 +1440,16 @@ public:
   // typed in the environment the lambda was written in, once, and kept (body gets the copy; its
   // captures and closure are the lambda's). Returns the operator's type (parameters and result)
   // or null; fullArgs gets the enclosing instantiation's arguments plus the lambda's own, for
-  // declarations in the body. Thread-safe.
+  // declarations in the body: for a lambda in a pack expansion's pattern as the code of that pattern has them, the packs whole
+  // beside the element that the closure is made for (TemplateArgs::elementPacks). Thread-safe.
   const Ty* lambdaInstance(const Ty* lambdaTy, const TemplateArgs& own, TemplateArgs* fullArgs, LambdaExpr** body);
+  // Where the code of the generic lambda of type lambdaTy is in the patterns of pack expansions. Thread-safe.
+  PatternPlace patternPlace(const Ty* lambdaTy);
+  // Where that of d is, a function or a variable of a class that a lambda declares. Thread-safe.
+  PatternPlace patternPlace(const Decl* d);
+  // The arguments that d's code there has: those given, and those of the instance that it is in, which a friend of such a class or a
+  // function of an enumeration is called without. Thread-safe.
+  TemplateArgs argumentsThere(const Decl* d, const TemplateArgs& given);
   // The template arguments of the generic lambda's call operator that a pointer to a function of type fn points to, once the
   // lambda is converted to one ([expr.prim.lambda.closure] 9); false where it does not convert.
   bool closureForPointer(const Ty* lambdaTy, const Ty* fn, TemplateArgs& own);
@@ -1396,7 +1464,7 @@ public:
   FunctionDecl* contextOfCopy(LambdaExpr* l, Decl* context);
   // Where the lambda of type lambdaTy is written, one with default arguments, which are typed and emitted there whoever calls it, or
   // one whose closure no code makes (Emitter::emitUnmadeCallOperator): args gets the arguments of the template's instance, or of the
-  // generic lambda's around it, that made the closure's type (one in an expansion's pattern: the packs bound to its element),
+  // generic lambda's around it, that made the closure's type (one in an expansion's pattern: as lambdaInstance gives them),
   // classType the type of the class around it, or null. False when that is not known.
   bool closurePlace(const Ty* lambdaTy, TemplateArgs& args, const Ty*& classType);
   // Retypes such a copy for args, as retypeFor retypes a function's (packElement alike).

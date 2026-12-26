@@ -711,21 +711,42 @@ namespace resolver_detail
   {
     struct Pair
     {
+      Pair() = default;
+      Pair(Decl* param, const Ty* type, const Ty* pack = nullptr) : param(param), type(type), pack(pack) {}
+      bool operator==(const Pair&) const = default;
+      const Ty* whole() const { return pack ? pack : type; }
+
       Decl* param;
       const Ty* type;
+      // Of a pack expansion's pattern for one element of the packs that it expands, whose names there are that element (type): the
+      // pack, which an expansion in the pattern expands ([temp.variadic] 5), `sizeof...` counts, and what is declared around the
+      // pattern has (Impl::withPacksWhole). Null for any other argument.
+      const Ty* pack;
     };
     const Ty* find(Decl* param) const
     {
+      const Pair* p = pairOf(param);
+      return p ? p->type : nullptr;
+    }
+    const Ty* findWhole(Decl* param) const
+    {
+      const Pair* p = pairOf(param);
+      return p ? p->whole() : nullptr;
+    }
+    // Whether an argument is one element of a pack.
+    bool ofElement() const { return std::any_of(pairs.begin(), pairs.end(), [](const Pair& p) { return p.pack; }); }
+    const Pair* pairOf(const Decl* param) const
+    {
       for (const Pair& p : pairs)
         if (p.param == param)
-          return p.type;
+          return &p;
       // In an instance of a generic lambda, a lambda of its body is a copy, with template parameters of its own, and what stands
       // around a declaration there is read from the body as it is written (Impl::collectVisibleLocalAliases), whose parameter
       // stands for the copy's.
       if (param && ofLambda(param))
         for (const Pair& p : pairs)
           if (p.param && p.param->token == param->token && p.param->file == param->file && ofLambda(p.param))
-            return p.type;
+            return &p;
       return nullptr;
     }
     static bool ofLambda(const Decl* param)
@@ -761,15 +782,25 @@ namespace resolver_detail
     bool ofSpecialization = false;
     // Deducing the pattern of a pack expansion from one argument: the packs of which this binds an element, none of them whole.
     const std::vector<Decl*>* elementPacks = nullptr;
-    // Substituting such a pattern for one element of its packs: the arguments with the packs whole, for the expansions in it.
-    const Subst* wholePacks = nullptr;
   };
-  // The arguments of a query about one instantiation, as the resolver binds them.
-  inline Subst toSubst(const TemplateArgs& args)
+  // args as they are, the packs whole.
+  inline Subst wholeSubst(const TemplateArgs& args)
   {
     Subst s;
     for (const auto& [param, type] : args.pairs)
       s.pairs.push_back({param, type});
+    return s;
+  }
+  // The arguments of a query about one instantiation, as the resolver binds them: in what a lambda of a pack expansion's pattern declares
+  // the packs of its element to that element, as the walk that declared it has them (Impl::templateArgs is the way back; not in a pattern
+  // that code generation types for one element after another, whose walk is told of them: TemplateArgs::elementPattern).
+  inline Subst toSubst(const TemplateArgs& args)
+  {
+    Subst s = wholeSubst(args);
+    if (!args.elementPacks.empty() && !args.elementPattern)
+      for (Subst::Pair& p : s.pairs)
+        if (const Ty* element = args.argumentOf(p.param); element && element != p.type)
+          p = {p.param, element, p.type};
     return s;
   }
 

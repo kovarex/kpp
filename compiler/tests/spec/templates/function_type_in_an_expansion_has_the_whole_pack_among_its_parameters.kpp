@@ -1,0 +1,48 @@
+// spec: a function's type whose parameters are a pack, `i32(Ts...)`, has every type of the pack among them also in the pattern of an expansion, where the pack's name alone is one element: `(Shape<Ts(Ts...)>::SIZE + ...)`, in a lambda there and in a class that the lambda declares ([temp.variadic] 5)
+// factorio: none; until 2026-12-26 it had the one element, silently (13313 for 13939)
+template<typename F>
+struct Shape
+{
+  static constexpr i32 SIZE = 0;
+};
+
+template<typename R, typename... As>
+struct Shape<R(As...)>
+{
+  static constexpr i32 SIZE = i32(sizeof(R)) * 1000 + i32(sizeof...(As)) * 100 + (i32(sizeof(As)) + ... + 0);
+};
+
+template<typename R, typename... As>
+struct Shape<R (*)(As...)>
+{
+  static constexpr i32 SIZE = 50000 + Shape<R(As...)>::SIZE;
+};
+
+template<typename... Rs> constexpr i64 inOrder(Rs... results) { i64 all = 0; ((all = all * 100000 + results), ...); return all; }
+
+template<typename... Ts> i32 folded(Ts...) { return (Shape<Ts(Ts...)>::SIZE + ...); }
+template<typename... Ts> i64 expanded(Ts...) { return inOrder(Shape<Ts(Ts...)>::SIZE...); }
+
+template<typename... Ts> i64 inLambda(Ts... args)
+{
+  return inOrder([](auto x) { return Shape<Ts(Ts...)>::SIZE + i32(x); }(args)...);
+}
+
+template<typename... Ts> i64 inClass(Ts... args)
+{
+  return inOrder([](Ts x)
+  {
+    struct Local
+    {
+      i32 (*run)(Ts...) = nullptr;
+    };
+    return Shape<decltype(Local().run)>::SIZE + i32(x);
+  }(args)...);
+}
+
+i32 main()
+{
+  std::println(folded(i32(1), i64(2), i8(3)), " ", expanded(i32(1), i64(2), i8(3)));
+  std::println(inLambda(i32(1), i64(2), i8(3)), " ", inClass(i32(1), i64(2), i8(3)));
+  return 0;
+}

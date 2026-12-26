@@ -1,0 +1,33 @@
+// spec: a lambda in an expansion of its class's pack names the class, all of its pack, by the class's own name, and an instance of one element by `Kept<Ts>` ([temp.local] 1, [temp.variadic] 5)
+// factorio: none; until 2026-12-26 the class's own name in a generic lambda there was the instance of the one element, silently (11, 21 and 31 for 13, 23 and 33)
+template<typename... Rs> constexpr i64 inOrder(Rs... results) { i64 all = 0; ((all = all * 100 + results), ...); return all; }
+
+template<typename... Ts> class Kept
+{
+public:
+  static constexpr i32 COUNT = i32(sizeof...(Ts));
+
+  static i64 called(Ts... args) { return inOrder([](auto x) { return Kept::secret(i32(x)); }(args)...); }
+  static i64 written(Ts... args) { return inOrder([](auto x) { return Kept<Ts...>::secret(i32(x)); }(args)...); }
+  static i64 plain(Ts... args) { return inOrder([](Ts x) { return Kept::secret(i32(x)); }(args)...); }
+  static i64 counted(Ts... args) { return inOrder([](auto x) { return i32(x) * 10 + Kept::COUNT; }(args)...); }
+  static i64 one(Ts... args) { return inOrder([](auto x) { return i32(x) * 10 + Kept<Ts>::COUNT; }(args)...); }
+  static i32 folded(Ts... args) { return ([](auto x) { return Kept::secret(i32(x)); }(args) + ... + 0); }
+
+  static i64 nested(Ts... args)
+  {
+    return inOrder([](Ts x) { return [](auto y) { return Kept::secret(i32(y)); }(x); }(args)...);
+  }
+
+private:
+  static i32 secret(i32 x) { return x * 10 + This::COUNT; }
+};
+
+i32 main()
+{
+  using All = Kept<i32, i64, i8>;
+  std::println(All::called(1, 2, 3), " ", All::written(1, 2, 3), " ", All::plain(1, 2, 3), " ", All::nested(1, 2, 3));
+  std::println(All::counted(1, 2, 3), " ", All::one(1, 2, 3), " ", Kept<i32>::called(4), " ", Kept<>::called());
+  std::println(All::folded(1, 2, 3), " ", Kept<>::folded());
+  return 0;
+}
