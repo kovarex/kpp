@@ -3583,6 +3583,15 @@ auto GlobalScope::Impl::atLeastAsSpecialized(ClassDecl* a, ClassDecl* b, Decl* p
   // expansion against an A that is one fails), so `V<T, Ts...>` and `V<Box<Us>...>` stay unordered.
   if (size_t at = trailingExpansionAt(a); at && !isPackParam(patterns[at - 1]) && trailingExpansionAt(b) != at)
     return false;
+  // (nor one inside an argument, `V<Row<Ts...>>` beside `V<Row<T, Ts...>>`)
+  std::vector<Decl*> packs;
+  for (const Ty* pattern : patterns)
+    if (!isPackParam(pattern))
+      packParamsIn(pattern, packs);
+  if (std::vector<const Ty*> own; !packs.empty() && specializationPatterns(b, primary, own, depth))
+    for (size_t i = 0; i < std::min(own.size(), patterns.size()); ++i)
+      if (expansionForOne(own[i], patterns[i]))
+        return false;
   std::vector<const Ty*> deduced;
   return matchPatterns(b, primary, patterns, deduced, depth);
 }

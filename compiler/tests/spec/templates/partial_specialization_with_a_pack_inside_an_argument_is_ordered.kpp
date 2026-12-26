@@ -1,0 +1,43 @@
+// spec: of two partial specializations that match, `Width<Row<T>>` is more specialized than `Width<Row<Ts...>>`, and `Width<Row<T, Rest...>>` too: an argument that is the expansion of a pack deduces none that is not one ([temp.deduct.type] 9), inside an argument as at the end of the specialization's own
+// factorio: none; until 2026-12-25 the one of the pack was taken where it is declared first, silently (`7 7 7 0` for the first line, `9 9 9 0` for the second, `1 1 1` for the last), and beside `Row<T, Rest...>` the two were ambiguous
+template<typename... Ts> struct Row {};
+template<i32... NS> struct Numbers {};
+template<typename T> struct Box {};
+
+template<typename T> struct Width { static constexpr i32 VALUE = 0; };
+template<typename... Ts> struct Width<Row<Ts...>> { static constexpr i32 VALUE = 7; };
+template<typename T> struct Width<Row<T>> { static constexpr i32 VALUE = 1; };
+
+template<typename T> struct Pair { static constexpr i32 VALUE = 0; };
+template<typename T, typename... Rest> struct Pair<Row<T, Rest...>> { static constexpr i32 VALUE = 9; };
+template<typename T, typename U> struct Pair<Row<T, U>> { static constexpr i32 VALUE = 2; };
+
+template<typename T> struct Sum { static constexpr i32 VALUE = 0; };
+template<typename... Ts> struct Sum<Row<Ts...>> { static constexpr i32 VALUE = 100; };
+template<typename T, typename... Rest> struct Sum<Row<T, Rest...>>
+{
+  static constexpr i32 VALUE = sizeof(T) + Sum<Row<Rest...>>::VALUE;
+};
+
+template<typename T> struct Total { static constexpr i32 VALUE = -1; };
+template<i32... NS> struct Total<Box<Numbers<NS...>>> { static constexpr i32 VALUE = 0; };
+template<i32 N, i32... NS> struct Total<Box<Numbers<N, NS...>>>
+{
+  static constexpr i32 VALUE = N + Total<Box<Numbers<NS...>>>::VALUE;
+};
+template<i32 N> struct Total<Box<Numbers<N, N>>> { static constexpr i32 VALUE = 1000 * N; };
+
+template<typename T> struct Returns { static constexpr i32 VALUE = 0; };
+template<typename R, typename... Args> struct Returns<Box<R(Args...)>> { static constexpr i32 VALUE = 1; };
+template<typename R, typename A> struct Returns<Box<R(A)>> { static constexpr i32 VALUE = 2; };
+
+i32 main()
+{
+  std::println(Width<Row<i32, i64>>::VALUE, " ", Width<Row<i32>>::VALUE, " ", Width<Row<>>::VALUE, " ", Width<i32>::VALUE);
+  std::println(Pair<Row<i32>>::VALUE, " ", Pair<Row<i32, i64>>::VALUE, " ", Pair<Row<i32, i64, i8>>::VALUE, " ",
+               Pair<Row<>>::VALUE);
+  std::println(Sum<Row<i32, i64, i8>>::VALUE, " ", Sum<Row<>>::VALUE);
+  std::println(Total<Box<Numbers<1, 2, 3>>>::VALUE, " ", Total<Box<Numbers<4, 4>>>::VALUE, " ", Total<Box<Numbers<>>>::VALUE);
+  std::println(Returns<Box<i32()>>::VALUE, " ", Returns<Box<void(i32)>>::VALUE, " ", Returns<Box<i32(i32, i64)>>::VALUE);
+  return 0;
+}

@@ -696,6 +696,11 @@
   // a pack before its last parameter (not ordered here).
   const Ty* orderingParam(FunctionDecl* f, const Ty* ft, size_t i, bool& fromPack);
 
+  // Whether an argument of a, or of a type in it, that is the expansion of a pack (`Row<Ts...>`, `Row<Ts*...>`) stands where p
+  // has an argument that is none: partial ordering deduces nothing there ([temp.deduct.type] 9), so that `Row<T, Ts...>` is
+  // more specialized than `Row<Ts...>`.
+  bool expansionForOne(const Ty* p, const Ty* a, int depth = 0);
+
   // One step of partial ordering: whether parameter type p of one template deduces from the
   // other's type a at the same argument, within s, the deduction for the whole call so far.
   // References and top-level qualifiers are removed and a's template parameters stand in as

@@ -5494,12 +5494,25 @@ auto GlobalScope::Impl::orderingParam(FunctionDecl* f, const Ty* ft, size_t i, b
   return i < n ? ft->args[i] : nullptr;
 }
 
+auto GlobalScope::Impl::expansionForOne(const Ty* p, const Ty* a, int depth) -> bool
+{
+  if (!p || !a || p->kind != a->kind || depth > 16)
+    return false;
+  auto expansion = [&](const Ty* t) { return isPackParam(t) || packUnderReferenceOrPointer(t); };
+  for (size_t i = 0; i < std::min(p->args.size(), a->args.size()); ++i)
+    if ((expansion(a->args[i]) && !expansion(p->args[i])) || expansionForOne(p->args[i], a->args[i], depth + 1))
+      return true;
+  return expansionForOne(p->inner, a->inner, depth + 1);
+}
+
 auto GlobalScope::Impl::orderingDeduces(const Ty* p, bool pFromPack, const Ty* a, bool aFromPack, Subst& s) -> bool
 {
   if (aFromPack && !pFromPack)
     return false;
   const Ty* pt = types.unqualified(types.stripRef(p));
   const Ty* at = types.unqualified(types.stripRef(a));
+  if (expansionForOne(pt, at))
+    return false;
   std::vector<Decl*> packs;
   if (pFromPack)
     packParamsIn(pt, packs);

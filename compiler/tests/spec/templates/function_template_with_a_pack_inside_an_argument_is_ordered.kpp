@@ -1,0 +1,27 @@
+// spec: `sum(Row<T, Rest...>)` is more specialized than `sum(Row<Ts...>)`, and a `Row<T, U>` than either: in partial ordering an argument of a class that is the expansion of a pack deduces none that is not one ([temp.deduct.type] 9), whether the parameter is a class, a reference to it or a function's type
+// factorio: none; until 2026-12-25 such a call was refused, "ambiguous"
+template<typename... Ts> struct Row {};
+template<typename T> struct Box {};
+
+template<typename... Ts> constexpr i32 sum(Row<Ts...>) { return 0; }
+template<typename T, typename... Rest> constexpr i32 sum(Row<T, Rest...>) { return i32(sizeof(T)) + sum(Row<Rest...>()); }
+
+template<typename... Ts> i32 count(const Row<Ts...>&) { return -1; }
+template<typename T, typename... Rest> i32 count(const Row<T, Rest...>&) { return 100 + i32(sizeof...(Rest)); }
+template<typename T, typename U> i32 count(const Row<T, U>&) { return 2; }
+
+template<typename... Ts> i32 nested(Box<Row<Ts...>>) { return i32(sizeof...(Ts)); }
+template<typename T, typename... Rest> i32 nested(Box<Row<T, Rest...>>) { return 10 + i32(sizeof...(Rest)); }
+
+template<typename R, typename... Args> i32 arity(Box<R(Args...)>) { return i32(sizeof...(Args)); }
+template<typename R, typename A, typename... Args> i32 arity(Box<R(A, Args...)>) { return 20 + i32(sizeof...(Args)); }
+
+i32 main()
+{
+  constexpr i32 SUM = sum(Row<i32, i64, i8>());
+  std::println(SUM, " ", sum(Row<i16>()), " ", sum(Row<>()));
+  std::println(count(Row<>()), " ", count(Row<i32>()), " ", count(Row<i32, i64>()), " ", count(Row<i32, i64, i8>()));
+  std::println(nested(Box<Row<>>()), " ", nested(Box<Row<i32>>()), " ", nested(Box<Row<i32, i64>>()));
+  std::println(arity(Box<void()>()), " ", arity(Box<void(i32)>()), " ", arity(Box<i32(i32, i64)>()));
+  return 0;
+}

@@ -208,6 +208,9 @@ Clang's model, one file at a time with every name declared before its use, canno
   call), so a partial specialization on arrays matches them, the more specialized of `T[N]` and `T[N][M]` taken. Two
   partial specializations that both match, neither more specialized than the other, are ambiguous: an error where the
   type is named.
+- **A pack inside an argument** orders templates as a pack at the end of the list does ([temp.deduct.type] 9), for
+  partial specializations and calls: `Width<Row<T>>` and `Width<Row<T, Rest...>>` are more specialized than
+  `Width<Row<Ts...>>`, and `f(Row<T, U>)` and `f(Row<i32, Rest...>)` are ambiguous for a `Row<i32, i64>`.
 - A partial specialization of a class or variable template one of whose parameters no argument it writes deduces
   (the parameter only in a value computed from it, `F<BoolConstant<isInt<T>>>`, in a name qualified by it, in a
   decltype, or in no argument) never matches, and is an error where it is declared, as C++ makes it ill-formed
