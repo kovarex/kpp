@@ -1440,14 +1440,10 @@ auto GlobalScope::Impl::closesUses(const Ty* t) -> bool
   return closesMembers(classScopeOf(t)) || (!pointer && closesObject(t));
 }
 
-auto GlobalScope::Impl::closesArguments(const Ty* fnTy, const std::vector<const Ty*>& given, const Subst& s) -> bool
+auto GlobalScope::Impl::closesArguments(Span<const Ty*> parameters, const std::vector<const Ty*>& given) -> bool
 {
   auto closes = [&](const Ty* t) { return closesUses(t); };
-  return std::any_of(given.begin(), given.end(), closes) || std::any_of(fnTy->args.begin(), fnTy->args.end(), [&](const Ty* p)
-  {
-    const Ty* t = types.isDependent(p) ? substitute(p, s) : p;
-    return t && t->kind == TyKind::Pack ? std::any_of(t->args.begin(), t->args.end(), closes) : closes(t);
-  });
+  return std::any_of(given.begin(), given.end(), closes) || std::any_of(parameters.begin(), parameters.end(), closes);
 }
 
 auto GlobalScope::Impl::usedUnnamed(const Ty* given, const Ty* to, bool direct, std::vector<NamingClasses::Unnamed>& out, int depth) -> void

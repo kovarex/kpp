@@ -1,0 +1,60 @@
+// spec: templates: a requirement about a call `refer(a, b)` of a function whose parameter pack is of a class template's instances (`const Held<Ts>&... held`) asks each parameter of the instance's: Held<i32> and Held<i8>, whatever a copy of them would be
+// factorio: none; until 2026-12-26 the parameters of such a call were asked as one of a wrong class, Held<i32, i8>: silently, `refer(a, b)` by reference was no expression (0.2.3526) or `take(a, b)` by value was one (0.2.3523), and `values(a, b)` of a pack's own types always was one
+template<typename T> class Held
+{
+public:
+  Held() {}
+  Held(const Held&) = delete;
+  T value = T();
+};
+
+template<typename T> class Kept
+{
+public:
+  Kept() {}
+  Kept(const Kept& other) : value(other.value) {}
+  T value = T();
+};
+
+template<typename... Ts> i32 refer(const Held<Ts>&... held) { return i32(sizeof...(held)); }
+template<typename... Ts> i32 take(Held<Ts>... held) { return i32(sizeof...(held)); }
+template<typename... Ts> i32 point(Held<Ts>*... held) { return i32(sizeof...(held)); }
+template<typename... Ts> i32 keep(Kept<Ts>... kept) { return i32(sizeof...(kept)); }
+template<typename T, typename... Ts> i32 after(const Held<T>&, const Held<Ts>&... held) { return i32(sizeof...(held)); }
+template<typename T, typename... Ts> i32 valuesAfter(const Held<T>&, Held<Ts>... held) { return i32(sizeof...(held)); }
+template<typename... Ts> i32 values(Ts... objects) { return i32(sizeof...(objects)); }
+
+template<typename T, typename U> concept Refers = requires (Held<T> a, Held<U> b) { refer(a, b); };
+template<typename T, typename U> concept Takes = requires (Held<T> a, Held<U> b) { take(a, b); };
+template<typename T, typename U> concept Points = requires (Held<T> a, Held<U> b) { point(&a, &b); };
+template<typename T, typename U> concept Keeps = requires (Kept<T> a, Kept<U> b) { keep(a, b); };
+template<typename T, typename U> concept RefersAfter = requires (Held<T> a, Held<U> b) { after(a, b, b); };
+template<typename T, typename U> concept TakesAfter = requires (Held<T> a, Held<U> b) { valuesAfter(a, b, b); };
+template<typename T, typename U> concept NoneAfter = requires (Held<T> a, Held<U>) { valuesAfter(a); };
+template<typename T, typename U> concept Written = requires (Held<T> a, Held<U> b) { refer<T, U>(a, b); };
+template<typename T, typename U> concept WrittenFirst = requires (Held<T> a, Held<U> b) { refer<T>(a, b); };
+template<typename T, typename U> concept WrittenOther = requires (Held<T> a, Held<U> b) { refer<U>(a, b); };
+template<typename T, typename U> concept Values = requires (Held<T> a, Held<U> b) { values(a, b); };
+template<typename T, typename U> concept KeptValues = requires (Kept<T> a, Kept<U> b) { values(a, b); };
+
+template<typename T, typename U> i32 counted(Held<T>& a, Held<U>& b)
+{
+  if constexpr (requires { refer(a, b); })
+    return refer(a, b);
+  else
+    return -1;
+}
+
+template<typename... As> auto called(i32, As&... objects) -> decltype(refer(objects...)) { return refer(objects...); }
+template<typename... As> i32 called(i64, As&...) { return -1; }
+
+i32 main()
+{
+  std::println(Refers<i32, i8>, " ", Takes<i32, i8>, " ", Points<i32, i8>, " ", Keeps<i32, i8>);
+  std::println(RefersAfter<i32, i8>, " ", TakesAfter<i32, i8>, " ", NoneAfter<i32, i8>);
+  std::println(Written<i32, i8>, " ", WrittenFirst<i32, i8>, " ", WrittenOther<i32, i8>);
+  std::println(Values<i32, i8>, " ", KeptValues<i32, i8>);
+  Held<i32> a;
+  Held<i8> b;
+  std::println(counted(a, b), " ", called(i32(0), a, b), " ", called(i32(0), a));
+}

@@ -166,6 +166,10 @@ Clang's model, one file at a time with every name declared before its use, canno
     of the class for which none holds, or two of which neither is the more constrained, is an error ([class.dtor] 4).
   - A compound requirement checks its result's type-constraint (`{ t.size() } -> Integral` is
     `Integral<decltype((t.size()))>`), and a nested requirement (`requires sizeof(T) <= 2;`) must evaluate to true.
+  - A requirement about a call, a signature's `decltype(f(x))` and std::isInvocable ask for the call's parameters too:
+    one that takes a value is made of its argument, so where a class cannot be copied, `take(a)` of `i32 take(NoCopy)`
+    is no call. Of a parameter pack each element is asked beside its own argument: `take(a, b)` of
+    `template<typename... Ts> i32 take(Held<Ts>... held)` for Held<i32> and for Held<i8>.
   - A type-constraint names a concept ([temp.param] 2, [expr.prim.req.compound] 1.3): one naming a variable
     template, a function or, in a compound requirement, a type is an error, as C++'s "expected concept name"; a
     template parameter's type name is a constant parameter of that type (`template<Mode M>`). What a class declares is

@@ -919,8 +919,8 @@
     void noteArguments(const Span<const Ty*>& params, const Span<Expr*>& args, bool variadic = false);
     // The same of the placement arguments of n, which the operator new of type fnTy takes.
     void notePlacement(const NewExpr* n, const Ty* fnTy);
-    // The same for the parameters of a function template, of type fnTy, whose types its arguments s make.
-    void noteDeducedArguments(const Ty* fnTy, const Subst& s, const Span<Expr*>& args);
+    // The same for the parameters of function template f, of type fnTy, whose types its arguments s make.
+    void noteDeducedArguments(const FunctionDecl* f, const Ty* fnTy, const Subst& s, const Span<Expr*>& args);
     // The same of the arguments that constructor chosen takes for an object of class c: one of c's own, or one that it inherits from
     // class inheritedFrom, or a template.
     void noteConstructorArguments(const Ty* c, FunctionDecl* chosen, const Ty* inheritedFrom, const Span<Expr*>& args);
@@ -1454,16 +1454,10 @@
     // Return type of calling `f` with the given arguments, deducing its template parameters. An
     // operator expression has no argument list: its operand types (operands) are deduced from.
     const Ty* returnTypeOfCall(FunctionDecl* f, const Subst* classSubst, const Span<Expr*>& args, const NamePart* namePart, CallExpr* call = nullptr, const std::vector<const Ty*>* operands = nullptr);
-    // A call of a function with these parameters (substituted by deduced, a template's deduction) and arguments of these
-    // types (argTypesOf's: an lvalue's an lvalue reference) initializes one it takes as an object of a class, or as a
-    // reference to a new one, by what C++ refuses there, a constructor or conversion function that is deleted
-    // (Impl::initializes). This and the ones below refuse nothing for its access, which is asked of each use apart (asksAccess).
-    bool argumentsRefusedInCall(Span<const Ty*> params, const Subst* deduced, const std::vector<const Ty*>& argTypes);
     // Whether `T(args)`, or `T t(args);`, with arguments of these types (argTypesOf's), is no construction
     // (Impl::constructible). False where that is not known. at: the expression that makes the object (`new T(args)` too).
+    // It refuses nothing for its access, which is asked of each use apart (asksAccess).
     bool constructionRefused(const Ty* t, const std::vector<const Ty*>& argTypes, const Node* at = nullptr);
-    // The same of `T t = x;`, x's type given: an element's of a list, an argument's (Impl::initializes).
-    bool initializationRefused(const Ty* t, const Ty* given);
     // While probing or substituting: whether `T{elements}` (a list naming no members) is no valid expression, by the rules a
     // function's body has for it, the checker's and the code generator's, which are C++'s list-initialization
     // ([dcl.init.list] 3) with kpp's constructions (design.md 29, 30): a scalar takes one element that converts to it

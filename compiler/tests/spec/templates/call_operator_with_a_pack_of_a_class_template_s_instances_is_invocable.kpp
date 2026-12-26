@@ -1,0 +1,49 @@
+// spec: templates: whether an object's call operator or a generic lambda, `[]<typename... Ts>(const Held<Ts>&... held)`, takes the arguments (std::isInvocable, a requirement, a trailing return type) is asked of each parameter of its instance, Held<i32> and Held<i8>; and so is whether the call may throw (noexcept)
+// factorio: none; until 2026-12-26 silently the other way for two elements and more with 0.2.3526: `f(objects...)` of a pack by reference took the overload that is left, a call that copies nothing was one that may throw (0.2.3523 refused that line); and isInvocable of an object was true where its pack takes values that cannot be copied
+template<typename T> class Held
+{
+public:
+  Held() {}
+  Held(const Held&) = delete;
+  T value = T();
+};
+
+template<typename T> class Kept
+{
+public:
+  Kept() {}
+  Kept(const Kept& other) : value(other.value) {}
+  T value = T();
+};
+
+struct Referring
+{
+  template<typename... Ts> i32 operator()(const Held<Ts>&... held) const { return i32(sizeof...(held)); }
+};
+
+struct Taking
+{
+  template<typename... Ts> i32 operator()(Held<Ts>... held) const { return i32(sizeof...(held)); }
+};
+
+template<typename F, typename... As> auto tried(i32, F f, As&... objects) -> decltype(f(objects...)) { return f(objects...); }
+template<typename F, typename... As> i32 tried(i64, F, As&...) { return -1; }
+
+i32 main()
+{
+  auto referring = []<typename... Ts>(const Held<Ts>&... held) { return i32(sizeof...(held)); };
+  auto taking = []<typename... Ts>(Held<Ts>... held) { return i32(sizeof...(held)); };
+  std::println(std::isInvocable<Referring, Held<i32>&, Held<i8>&>, " ", std::isInvocable<Taking, Held<i32>&, Held<i8>&>);
+  std::println(std::isInvocable<decltype(referring), Held<i32>&, Held<i8>&>, " ",
+               std::isInvocable<decltype(taking), Held<i32>&, Held<i8>&>);
+  Held<i32> a;
+  Held<i8> b;
+  std::println(tried(i32(0), Referring(), a, b), " ", tried(i32(0), Taking(), a, b));
+  std::println(tried(i32(0), referring, a, b), " ", tried(i32(0), taking, a, b));
+
+  Kept<i32> c;
+  Kept<i8> d;
+  auto keeping = []<typename... Ts>(Kept<Ts>... kept) noexcept { return i32(sizeof...(kept)); };
+  auto seeing = []<typename... Ts>(const Kept<Ts>&... kept) noexcept { return i32(sizeof...(kept)); };
+  std::println(noexcept(keeping(c, d)), " ", noexcept(keeping(c)), " ", noexcept(seeing(c, d)), " ", noexcept(seeing(c)));
+}

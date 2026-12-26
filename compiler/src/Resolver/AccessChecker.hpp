@@ -239,9 +239,9 @@
   bool closesObjectUncached(const Ty* t);
   // Whether a copy of an object of type t, its end or a conversion of it may be closed to some code, or that of a pointer to one to a base.
   bool closesUses(const Ty* t);
-  // Whether that is so of an argument of one of the types given, or of a parameter of function type fnTy under the arguments s of a
-  // template: what is written may be another type than what is given (`take<Shut>(3)`).
-  bool closesArguments(const Ty* fnTy, const std::vector<const Ty*>& given, const Subst& s);
+  // Whether that is so of an argument of one of the types given, or of a parameter that takes them: what is written may be another
+  // type than what is given (`take<Shut>(3)`).
+  bool closesArguments(Span<const Ty*> parameters, const std::vector<const Ty*>& given);
   // Whether the destructor of class t is closed to some code, or deleted.
   bool closesEnd(const Ty* t) { return traitValue("isDestructible", {t}) == std::optional<bool>(false); }
   // Whether a constructor or the destructor of a base or member of class t, or of one of an aggregate among them, may be closed to

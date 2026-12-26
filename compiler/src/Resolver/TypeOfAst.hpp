@@ -789,6 +789,13 @@
   // values taken, which the caller holds against the list's size.
   std::optional<bool> aggregateInitializerNothrow(const Ty* part, Span<Expr*> list, size_t& next, int depth, const Subst* subst = nullptr);
 
+  // Whether `T t = x;`, x's type given, is refused: an element's of a list, an argument's (initializes). False where that is
+  // not known. This and the next refuse nothing for its access, which is asked of each use apart.
+  bool initializationRefused(const Ty* t, const Ty* given);
+  // A call of a function with these parameters, one per argument as the call's instance has them, and arguments of these
+  // types (an lvalue's an lvalue reference) initializes one it takes as an object of a class, or as a reference to a new
+  // one, by what C++ refuses there, a constructor or conversion function that is deleted.
+  bool argumentsRefusedInCall(Span<const Ty*> params, const std::vector<const Ty*>& argTypes);
   // isInvocable: whether a value of type f can be called with arguments of these types (each a
   // reference type for an lvalue, as in C++'s declval). result, when given, is the call's type
   // where it is known; asked for a generic lambda's, its body is typed for the arguments.

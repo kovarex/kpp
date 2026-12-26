@@ -2169,7 +2169,8 @@ auto GlobalScope::Impl::constructorTakes(FunctionDecl* f, const std::vector<cons
     bindUndeducedPacksEmpty(f, d);
     if (!constraintsHold(f, d))
       return false;
-    ft = substitute(ft, d);
+    if (ft->kind == TyKind::Function)
+      ft = parametersUnder(f->templateParams, ft->args, d, ft->variadic);
   }
   if (!ft || ft->kind != TyKind::Function)
     return true;

@@ -5577,14 +5577,13 @@ auto GlobalScope::Impl::Walker::noteArguments(const Span<const Ty*>& params, con
       noteConversion(from[next], given[next], types.unqualified(types.stripRef(given[next])), false);
 }
 
-auto GlobalScope::Impl::Walker::noteDeducedArguments(const Ty* fnTy, const Subst& s, const Span<Expr*>& args) -> void
+auto GlobalScope::Impl::Walker::noteDeducedArguments(const FunctionDecl* f, const Ty* fnTy, const Subst& s, const Span<Expr*>& args) -> void
 {
   if (!notesAccess() || !fnTy || fnTy->kind != TyKind::Function || args.empty())
     return;
-  if (!impl.closesArguments(fnTy, argTypesOf(args), s))
-    return;
-  if (const Ty* made = impl.substitute(fnTy, s))
-    noteArguments(made->args, args); // `store(text)` of a `store(T value)`
+  const Ty* made = impl.parametersUnder(f->templateParams, fnTy->args, s); // `store(text)` of a `store(T value)`
+  if (made && impl.closesArguments(made->args, argTypesOf(args)))
+    noteArguments(made->args, args);
 }
 
 auto GlobalScope::Impl::Walker::noteConstructorArguments(const Ty* c, FunctionDecl* chosen, const Ty* inheritedFrom, const Span<Expr*>& args) -> void
@@ -5602,7 +5601,7 @@ auto GlobalScope::Impl::Walker::noteConstructorArguments(const Ty* c, FunctionDe
   }
   impl.deduceCall(chosen, fnTy, argTypesOf(args), s);
   impl.fillDefaultTemplateArgs(chosen, s);
-  noteDeducedArguments(fnTy, s, args);
+  noteDeducedArguments(chosen, fnTy, s, args);
 }
 
 auto GlobalScope::Impl::Walker::noteBoundMembers(const VariableDecl* v, const Ty* object) -> void
@@ -9616,7 +9615,10 @@ auto GlobalScope::Impl::Walker::returnTypeOfCall(FunctionDecl* f, const Subst* c
   // 16.6.2: `requires (NoCopy n) { take(n); }` of a take(NoCopy)). A template's is decided below, by its deduced parameters.
   auto copiesRefused = [&](const Ty* fnTy, const Subst* deduced)
   {
-    return (probing || substituting) && fnTy && fnTy->kind == TyKind::Function && argumentsRefusedInCall(fnTy->args, deduced, argTypes());
+    if ((!probing && !substituting) || !fnTy || fnTy->kind != TyKind::Function)
+      return false;
+    const Ty* made = deduced ? impl.parametersUnder(f->templateParams, fnTy->args, *deduced) : fnTy;
+    return made && impl.argumentsRefusedInCall(made->args, argTypes());
   };
   if (f->templateParams.empty() && copiesRefused(impl.declaredTypeOf(f, classSubst ? classSubst : activeSubst, 0), nullptr))
     return unknown(Why::Overload);
@@ -9643,7 +9645,7 @@ auto GlobalScope::Impl::Walker::returnTypeOfCall(FunctionDecl* f, const Subst* c
       {
         recordTemplateArgs(call, f->templateParams, s);
         checkBracedDeducedArguments(f, s, args);
-        noteDeducedArguments(fnTy, s, args);
+        noteDeducedArguments(f, fnTy, s, args);
       }
       if (const Ty* r = instantiateFunction(f, s, true, classSubst))
         return r;
@@ -9675,7 +9677,7 @@ auto GlobalScope::Impl::Walker::returnTypeOfCall(FunctionDecl* f, const Subst* c
     {
       recordTemplateArgs(call, f->templateParams, subst);
       checkBracedDeducedArguments(f, subst, args); // `std::exchange(handle, {})`
-      noteDeducedArguments(fnTy, subst, args);
+      noteDeducedArguments(f, fnTy, subst, args);
     }
     {
       static bool debugCalls = getenv("KPP_DEBUG_CALLS") != nullptr;
@@ -9737,35 +9739,6 @@ auto GlobalScope::Impl::Walker::returnTypeOfCall(FunctionDecl* f, const Subst* c
     return result;
   }
   return fnTy->inner;
-}
-
-auto GlobalScope::Impl::Walker::argumentsRefusedInCall(Span<const Ty*> params, const Subst* deduced, const std::vector<const Ty*>& argTypes) -> bool
-{
-  for (size_t i = 0; i < argTypes.size() && i < params.size(); ++i)
-  {
-    const Ty* param = params[i];
-    const Ty* given = argTypes[i];
-    if (!param || param->kind == TyKind::Pack)
-      return false; // (a pack's parameters: not lined up with the arguments here)
-    if (deduced && !deduced->pairs.empty())
-      param = impl.substitute(param, *deduced);
-    const Ty* t = param ? types.unqualified(types.stripRef(param)) : nullptr;
-    if (!t || !given || (t->kind != TyKind::Class && t->kind != TyKind::Lambda) || (param->isReference() && types.unqualified(types.stripRef(given)) == t) ||
-        types.stripRef(given)->isBraceList() || impl.isText(t))
-      continue;
-    // (one that does not convert so is another's to say: arguments given by type, design.md 32)
-    if (initializationRefused(param, given) && impl.conversionRank(given, param) < NotViable)
-      return true;
-  }
-  return false;
-}
-
-auto GlobalScope::Impl::Walker::initializationRefused(const Ty* t, const Ty* given) -> bool
-{
-  if (!t || !given || !given->isKnown() || types.isDependent(given))
-    return false;
-  return impl.traitValue("initializes", {t, given}) == std::optional<bool>(false) &&
-         impl.initializes(t, given, true, Impl::Reach::All) == std::optional<bool>(false);
 }
 
 auto GlobalScope::Impl::Walker::constructionRefused(const Ty* t, const std::vector<const Ty*>& argTypes, const Node* at) -> bool
@@ -9995,7 +9968,7 @@ auto GlobalScope::Impl::Walker::listInitializationRefused(const Ty* t, Span<Expr
       bool ambiguousList = false;
       if (listConstructorFor(k, elements, elements[0]->token, nullptr, nullptr, nullptr, &ambiguousList) || ambiguousList)
         return false; // (not told here)
-      return depth > 0 ? initializationRefused(k, given[0]) : constructionRefused(k, given, at);
+      return depth > 0 ? impl.initializationRefused(k, given[0]) : constructionRefused(k, given, at);
     }
   bool constructors = false;
   for (Decl* m : membersRead(def))
@@ -10102,7 +10075,7 @@ auto GlobalScope::Impl::Walker::elementRefused(Expr* e, const Ty* given, const T
   const Ty* p = types.unqualified(types.stripRef(part));
   if (p->kind == TyKind::Array && !part->isReference())
     return false; // (a string literal: its length is not told here)
-  return impl.conversionRank(given, part, 0) >= NotViable || (p->isScalar() && elementNarrows(e, given, part)) || initializationRefused(part, given);
+  return impl.conversionRank(given, part, 0) >= NotViable || (p->isScalar() && elementNarrows(e, given, part)) || impl.initializationRefused(part, given);
 }
 
 auto GlobalScope::Impl::Walker::elementNarrows(Expr* e, const Ty* given, const Ty* part) -> bool
@@ -16471,13 +16444,11 @@ auto GlobalScope::Impl::Walker::genericLambdaCall(const Ty* t, CallExpr* c, cons
   const Subst& own = *arguments; // in parameter order: the instantiation's key
   if (!closureConstraintsHold(t, own, argTypes, c))
     return unknown(Why::Overload);
-  // (`[](auto x) {}(n)` of a NoCopy n: x a NoCopy, copied by its deleted constructor)
-  if ((probing || substituting) && argumentsRefusedInCall(Span<const Ty*>{patterns.data(), uint32_t(patterns.size())}, &own, argTypes))
-    return unknown(Why::Overload);
   if (!c->args.empty())
   {
     const Ty* typed = impl.parametersUnder(l->templateParams, Span<const Ty*>{patterns.data(), uint32_t(patterns.size())}, own, t->variadic);
-    if ((probing || substituting) && !functionNamesConvert(typed->args, argTypes))
+    // (`[](auto x) {}(n)` of a NoCopy n: x a NoCopy, copied by its deleted constructor)
+    if ((probing || substituting) && (impl.argumentsRefusedInCall(typed->args, argTypes) || !functionNamesConvert(typed->args, argTypes)))
       return unknown(Why::Overload);
     checkValueArguments(callee, {l->params, typed}, c);
   }
@@ -16555,7 +16526,7 @@ auto GlobalScope::Impl::Walker::callResultOfValue(const Ty* t, CallExpr* c, cons
         continue;
       return false;
     }
-    return !argumentsRefusedInCall(params, nullptr, given); // (`take(n)` with a `void (*)(NoCopy)` take)
+    return !impl.argumentsRefusedInCall(params, given); // (`take(n)` with a `void (*)(NoCopy)` take)
   };
   if (const Ty* f = t->kind == TyKind::Pointer ? t->inner : t; f->kind == TyKind::Function)
   {
@@ -21431,7 +21402,9 @@ auto GlobalScope::Impl::Walker::canThrow(Expr* e, std::string& unsupported) -> b
           for (size_t i = 0; i < recorded.size(); ++i)
             own.pairs.push_back({f->templateParams[i], recorded[i]});
         bool any = canThrow(c->callee, unsupported);
-        any = callArgumentsThrow(f, impl.substitute(closure->signature, own), &own, c->args, unsupported) || any;
+        const Ty* taken = closure->signature;
+        taken = impl.parametersUnder(f->templateParams, taken->args, own, taken->variadic);
+        any = callArgumentsThrow(f, taken, &own, c->args, unsupported) || any;
         return functionThrows(f, own.empty() ? nullptr : &own, unsupported) || any || temporaryThrows(e);
       }
       // `o(1)`, an object's operator().
@@ -25533,7 +25506,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         if (!(probing || substituting) || argumentType(e, type, types)->isReference())
           return type;
         for (Expr* operand : {c->then, c->else_})
-          if (initializationRefused(type, argumentType(operand, operand->ty, types)))
+          if (impl.initializationRefused(type, argumentType(operand, operand->ty, types)))
             return record(e, conditionalUnformed(c));
         return type;
       };

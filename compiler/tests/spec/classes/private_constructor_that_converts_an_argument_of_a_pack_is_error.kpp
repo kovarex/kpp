@@ -1,0 +1,45 @@
+// spec: classes: an argument of a parameter pack of a class template's instances (`const Made<Ts>&... made`) that converts by a private constructor of its own element's class is an error, whichever element of the pack it is; a generic lambda's too
+// factorio: none; until 2026-12-26 taken without a word where it converts the pack's second element alone (0.2.3526), and in a call by name for every element (0.2.3523)
+// error: private_constructor_that_converts_an_argument_of_a_pack_is_error.kpp:27: error: Made::Made is private, named in the function first
+// error: private_constructor_that_converts_an_argument_of_a_pack_is_error.kpp:32: error: Made::Made is private, named in the function second
+// error: private_constructor_that_converts_an_argument_of_a_pack_is_error.kpp:38: error: Made::Made is private, named in the function ofLambda
+class Item
+{
+public:
+  Item() {}
+  i32 weight = 3;
+};
+
+template<typename T> class Made
+{
+public:
+  Made() {}
+  i32 weight = 0;
+
+private:
+  implicit Made(const Item& item) : weight(item.weight) {}
+};
+
+template<typename... Ts> i32 total(i32 more, const Made<Ts>&... made) { return (more + ... + made.weight); }
+
+i32 first(const Item& item, const Made<i8>& made)
+{
+  return total<i32, i8>(1, item, made);
+}
+
+i32 second(const Item& item, const Made<i32>& made)
+{
+  return total<i32, i8>(1, made, item);
+}
+
+i32 ofLambda(const Item& item, const Made<i32>& made)
+{
+  auto sum = []<typename... Ts>(i32 more, const Made<Ts>&... all) { return (more + ... + all.weight); };
+  return sum.operator()<i32, i8>(1, made, item);
+}
+
+i32 main()
+{
+  Item item;
+  return first(item, Made<i8>()) + second(item, Made<i32>()) + ofLambda(item, Made<i32>());
+}

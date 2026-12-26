@@ -5130,6 +5130,33 @@ auto GlobalScope::Impl::userConversionFunction(const Ty* from, const Ty* to) -> 
   return nullptr;
 }
 
+auto GlobalScope::Impl::initializationRefused(const Ty* t, const Ty* given) -> bool
+{
+  if (!t || !given || !given->isKnown() || types.isDependent(given))
+    return false;
+  return traitValue("initializes", {t, given}) == std::optional<bool>(false) &&
+         initializes(t, given, true, Reach::All) == std::optional<bool>(false);
+}
+
+auto GlobalScope::Impl::argumentsRefusedInCall(Span<const Ty*> params, const std::vector<const Ty*>& argTypes) -> bool
+{
+  for (size_t i = 0; i < argTypes.size() && i < params.size(); ++i)
+  {
+    const Ty* param = params[i];
+    const Ty* given = argTypes[i];
+    if (!param || param->kind == TyKind::Pack || param->isExpansion)
+      return false; // (a pack that is not known: not lined up with the arguments)
+    const Ty* t = types.unqualified(types.stripRef(param));
+    if (!t || !given || (t->kind != TyKind::Class && t->kind != TyKind::Lambda) || (param->isReference() && types.unqualified(types.stripRef(given)) == t) ||
+        types.stripRef(given)->isBraceList() || isText(t))
+      continue;
+    // (one that does not convert so is another's to say: arguments given by type, design.md 32)
+    if (initializationRefused(param, given) && conversionRank(given, param) < NotViable)
+      return true;
+  }
+  return false;
+}
+
 auto GlobalScope::Impl::invocable(const Ty* f, const std::vector<const Ty*>& args, const Ty** result) -> std::optional<bool>
 {
   for (const Ty* a : args)
@@ -5140,6 +5167,7 @@ auto GlobalScope::Impl::invocable(const Ty* f, const std::vector<const Ty*>& arg
   const Ty* c = types.unqualified(types.stripRef(f));
   if (c->kind == TyKind::Pointer && c->inner && c->inner->kind == TyKind::Function)
     c = c->inner;
+  auto passed = [&](const Ty* a) { return isObjectType(types.unqualified(a)) ? types.rref(a) : a; }; // (declval's: a value that ends)
   // Whether params take the arguments from the first-th on: as many as they are, or no fewer than required, where the
   // last ones have default arguments (a lambda's: until 2026-11-30 isInvocable<decltype([](i32 x, i32 by = 10) {...}),
   // i32> was false, where C++ has it true; spec templates/call_of_a_function_value_given_a_pack_in_a_signature).
@@ -5152,10 +5180,7 @@ auto GlobalScope::Impl::invocable(const Ty* f, const std::vector<const Ty*>& arg
     {
       if (!params[i] || !params[i]->isKnown() || types.isDependent(params[i]))
         return std::nullopt;
-      const Ty* a = args[first + i];
-      if (isObjectType(types.unqualified(a)))
-        a = types.rref(a); // (declval's: a value that ends)
-      if (std::optional<bool> taken = traitValue("initializes", {params[i], a}); !taken || !*taken)
+      if (std::optional<bool> taken = traitValue("initializes", {params[i], passed(args[first + i])}); !taken || !*taken)
         return taken;
     }
     return true;
@@ -5317,6 +5342,14 @@ auto GlobalScope::Impl::invocable(const Ty* f, const std::vector<const Ty*>& arg
     // that is not public: until 2026-12-01 isInvocable<Box, i32> of a private operator() was true. (A base's made public by
     // a using-declaration, in the class or a class between them, is public: accessOf and reachesMember say so.)
     if (!accessOf(chosen, nullptr, {}, classScopeOf(c), nullptr).allowed || !reachesMember(c, chosen, nullptr, {}))
+      return false;
+    // One whose parameter cannot be made of its argument: `operator()(NoCopy value)` given a `NoCopy&`.
+    std::vector<const Ty*> given;
+    for (const Ty* a : args)
+      given.push_back(passed(a));
+    const Subst own = argumentsOf(chosen, found[index].second, args);
+    if (const Ty* type = declaredTypeOf(chosen, own.empty() ? nullptr : &own, 0);
+        type && type->kind == TyKind::Function && argumentsRefusedInCall(type->args, given))
       return false;
     if (result)
     {

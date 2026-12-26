@@ -1,0 +1,68 @@
+// spec: templates: std::isInvocable of an object asks what its call operator, a template's instance too, makes of the arguments: a parameter taken by value, of a class that cannot be copied or moved from what is given, is no call ([meta.rel] 5), as for a lambda and a pointer to a function
+// factorio: none; until 2026-12-26 isInvocable of an object asked which call operator takes the arguments and nothing of its parameters, silently: true for each `false` here but that of an i8 given to Held<T>, and a pack `Ts... objects` of a requirement or a trailing return type took what cannot be copied
+template<typename T> class Held
+{
+public:
+  Held() {}
+  Held(const Held&) = delete;
+  T value = T();
+};
+
+template<typename T> class Moved
+{
+public:
+  Moved() {}
+  Moved(Moved&& other) : value(other.value) {}
+  T value = T();
+};
+
+struct Plain
+{
+  i32 operator()(Held<i32> held) const { return held.value; }
+};
+
+struct ByMove
+{
+  i32 operator()(Moved<i32> moved, i32 more = 1) const { return moved.value + more; }
+};
+
+struct Generic
+{
+  template<typename T> i32 operator()(Held<T> held) const { return i32(held.value); }
+};
+
+struct Values
+{
+  template<typename... Ts> i32 operator()(Ts... objects) const { return i32(sizeof...(objects)); }
+};
+
+struct Chosen
+{
+  i32 operator()(Held<i32>) const { return 1; }
+  i64 operator()(...) const { return 2; }
+};
+
+struct Pieces
+{
+  i32 operator()(std::Text text) const { return i32(std::toString(text).size()); }
+};
+
+template<typename F, typename... As> auto tried(i32, F f, As&... objects) -> decltype(f(objects...)) { return f(objects...); }
+template<typename F, typename... As> i32 tried(i64, F, As&...) { return -1; }
+
+i32 main()
+{
+  std::println(std::isInvocable<Plain, Held<i32>&>, " ", std::isInvocable<Plain, Held<i32>>);
+  std::println(std::isInvocable<ByMove, Moved<i32>&>, " ", std::isInvocable<ByMove, Moved<i32>>, " ",
+               std::isInvocable<ByMove, Moved<i32>, i32>);
+  std::println(std::isInvocable<Generic, Held<i8>&>, " ", std::isInvocable<Generic, i8>);
+  std::println(std::isInvocable<Values, i32, Held<i32>&>, " ", std::isInvocable<Values, i32, Moved<i32>>, " ",
+               std::isInvocable<Values, Moved<i32>&, i32>);
+  std::println(std::isInvocable<Chosen, Held<i32>&>, " ", std::isInvocable<Chosen, i32, i32>);
+  std::println(std::isInvocable<Pieces, i32, bool>, " ", std::isInvocable<Pieces, const char*>);
+  Held<i32> held;
+  Moved<i32> moved;
+  i32 number = 3;
+  std::println(tried(i32(0), Plain(), held), " ", tried(i32(0), ByMove(), moved), " ", tried(i32(0), Values(), moved));
+  std::println(tried(i32(0), Values(), number, number));
+}

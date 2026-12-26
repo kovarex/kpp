@@ -1,0 +1,45 @@
+// spec: classes: the inner list of `Outer{{a, b}, 100}` is taken by a constructor whose parameter pack is of a class template's instances, `template<typename... Ts> implicit Holder(const Box<Ts>&... boxes)`: each element beside its own parameter
+// factorio: none; until 2026-12-26 refused, "no constructor of Outer takes ({Box<int32>&, Box<int8>&}, int32)"
+template<typename T> struct Box
+{
+  T value = T();
+};
+
+struct Holder
+{
+  template<typename... Ts> implicit Holder(const Box<Ts>&... boxes) : count(i32(sizeof...(boxes))) {}
+
+  i32 count = 0;
+};
+
+struct Values
+{
+  template<typename... Ts> implicit Values(Box<Ts>... boxes) : count(i32(sizeof...(boxes)) + 10) {}
+
+  i32 count = 0;
+};
+
+struct Outer
+{
+  Outer(Holder holder, i32 more) : count(holder.count + more) {}
+  Outer(i32 a, i32 b) : count(a + b) {}
+
+  i32 count = 0;
+};
+
+struct Other
+{
+  Other(Values values, i32 more) : count(values.count + more) {}
+
+  i32 count = 0;
+};
+
+i32 main()
+{
+  Box<i32> a;
+  Box<i8> b;
+  Outer two{{a, b}, 100};
+  Outer one{{a}, 100};
+  Other other{{a, b, a}, 100};
+  std::println(two.count, " ", one.count, " ", other.count);
+}
