@@ -16,6 +16,8 @@
     // A class value as conversionOperator takes it: T& for an lvalue, T&& for an rvalue, T when its
     // value category is not known (Value::category; chooseConversion).
     const Ty* conversionObject(const Value& v);
+    // The same of an expression not yet emitted.
+    const Ty* conversionObject(Expr* e);
 
     // What a class's object converts to where the context asks for a pointer (`delete object`, ToPointer) or for an integer or
     // an enumeration (a switch, ToIntegral): by its conversion function to the one such type it converts to. Nothing where it has none.

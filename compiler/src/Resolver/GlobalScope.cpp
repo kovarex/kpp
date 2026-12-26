@@ -2082,7 +2082,7 @@ const Ty* GlobalScope::subscriptPointerOf(const Ty* object, bool* ambiguousOut) 
 const Ty* GlobalScope::dereferencedPointerOf(const Ty* object)
 {
   const Ty* only = impl->scalarConversionOf(object);
-  return only && only->kind == TyKind::Pointer ? only : impl->subscriptPointerOf(object, nullptr);
+  return only && only->kind == TyKind::Pointer ? only : impl->subscriptPointerOf(object, nullptr, true);
 }
 bool GlobalScope::builtinOperands(uint32_t op, const Ty* l, const Ty* r, const Ty** lc, const Ty** rc, bool* ambiguousOut)
 {

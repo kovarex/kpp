@@ -1,0 +1,51 @@
+// spec: of two conversion templates the more specialized is taken by the types they give ([temp.deduct.partial] 3.2) also where these have packs in their arguments: `operator Row<T, Rest...>()` before `operator Row<Ts...>()`, of one class or of its base; and the more constrained of two that give the same type, of two bases too
+// factorio: none; until 2026-12-25 two of one class, or of two bases, were ambiguous
+template<typename... Ts> struct Row { i32 n = 0; };
+template<usize N> struct Block { i32 n = 0; };
+struct Any
+{
+  template<typename... Ts> implicit operator Row<Ts...>() const { return Row<Ts...>{1}; }
+  template<typename T, typename... Rest> implicit operator Row<T, Rest...>() const { return Row<T, Rest...>{2}; }
+  template<typename T> implicit operator Row<T, T>() const { return Row<T, T>{3}; }
+};
+struct Base
+{
+  template<typename... Ts> implicit operator Row<Ts...>() const { return Row<Ts...>{4}; }
+  template<usize N> implicit operator Block<N>() const { return Block<N>{4}; }
+};
+struct Derived : Base
+{
+  template<typename T, typename... Rest> implicit operator Row<T, Rest...>() const { return Row<T, Rest...>{5}; }
+};
+struct Hiding : Base
+{
+  template<typename... Us> implicit operator Row<Us...>() const { return Row<Us...>{6}; }
+  template<usize M> implicit operator Block<M>() const { return Block<M>{6}; }
+};
+
+template<typename T> concept Small = sizeof(T) <= 4;
+template<typename T> concept SmallInteger = Small<T> && std::isIntegral<T>;
+struct Wide { template<Small T> implicit operator T() const { return T(7); } };
+struct Close { template<SmallInteger T> implicit operator T() const { return T(8); } };
+struct Both : Wide, Close {};
+
+i32 take(const Row<i32, i64>& row) { return row.n; }
+
+i32 main()
+{
+  Row<> none = Any();
+  Row<i32> one = Any();
+  Row<i32, i32> same = Any();
+  std::println(none.n, " ", one.n, " ", same.n, " ", take(Any()));
+  Row<> ofBase = Derived();
+  Row<i32> ofDerived = Derived();
+  std::println(ofBase.n, " ", ofDerived.n, " ", take(Derived()));
+  Row<> hidden = Hiding();
+  Block<4> block = Hiding();
+  std::println(hidden.n, " ", block.n, " ", take(Hiding()));
+  i32 integer = Both();
+  f32 real = Both();
+  constexpr i32 CONSTANT = Both();
+  std::println(integer, " ", real, " ", CONSTANT);
+  return 0;
+}

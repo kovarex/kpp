@@ -1,0 +1,40 @@
+// spec: a conversion template takes part in a built-in operator's choice ([over.built]): it converts the object to each candidate's type that it can give, beside the class's other conversion operators. `x + 1` takes the one to i32 where the template's gives pointers alone or its requires clause no other number, and `x == pointer` the template's where that gives the pointer's own type
+// factorio: none; until 2026-12-25 an object with a template alone was refused, and `pointer == other` compared what the other operator gives, silently (`true false` for the `false true`)
+struct Number
+{
+  implicit operator i32() const { return 3; }
+  template<typename T> implicit operator T*() const { return nullptr; }
+};
+struct Only { template<typename T> requires std::isSame<T, i32> implicit operator T() const { return 5; } };
+struct Pointer
+{
+  implicit operator i32*() const { return &This::own; }
+  template<typename T> implicit operator T*() const { return &This::other; }
+
+  static i32 own = 1;
+  static i32 other = 2;
+};
+struct Changing
+{
+  implicit operator i32() const { return 7; }
+  template<typename T> implicit operator T() { return T(8); }
+};
+
+i32 main()
+{
+  Number number;
+  std::println(number + 1, " ", -number, " ", number * number, " ", number < 4, " ", 10 - number);
+  Only only;
+  std::println(only + 1, " ", only == 5);
+  Pointer pointer;
+  const i32* own = &Pointer::own;
+  const i32* other = &Pointer::other;
+  std::println(pointer == own, " ", pointer == other, " ", &Pointer::own == pointer);
+  const Changing fixed;
+  std::println(fixed + 1, " ", -fixed);
+  i32 sum = 0;
+  sum += only;
+  sum = number;
+  std::println(sum);
+  return 0;
+}

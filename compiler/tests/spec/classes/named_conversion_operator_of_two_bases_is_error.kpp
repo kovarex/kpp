@@ -1,0 +1,21 @@
+// spec: `object.operator i32()` where two bases of the object's class have one each is ambiguous ([class.member.lookup]), also of two instances of one class template, and a const object calls no operator that is not const
+// factorio: none; until 2026-12-25 the first base's was called, and the one that is not const, silently
+// error: named_conversion_operator_of_two_bases_is_error.kpp:13: error: the call of Pair's conversion operator to int32 is ambiguous: two of its bases have one ([class.member.lookup])
+// error: named_conversion_operator_of_two_bases_is_error.kpp:14: error: the call of Instances's conversion operator to int32 is ambiguous: two of its bases have one ([class.member.lookup])
+// error: named_conversion_operator_of_two_bases_is_error.kpp:15: error: the member function a conversion operator is not const, and its object is a const Changing
+struct First { implicit operator i32() const { return 1; } };
+struct Second { implicit operator i32() const { return 2; } };
+struct Pair : First, Second { };
+template<typename T> struct Sized { implicit operator i32() const { return sizeof(T); } };
+struct Instances : Sized<i16>, Sized<i64> { };
+struct Changing { implicit operator i32() { return 3; } };
+
+i32 ofBases() { return Pair().operator i32(); }
+i32 ofInstances() { return Instances().operator i32(); }
+i32 ofConst(const Changing& object) { return object.operator i32(); }
+
+i32 main()
+{
+  std::println(ofBases(), " ", ofInstances(), " ", ofConst(Changing()));
+  return 0;
+}

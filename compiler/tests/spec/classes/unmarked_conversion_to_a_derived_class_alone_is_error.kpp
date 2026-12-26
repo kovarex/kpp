@@ -1,0 +1,19 @@
+// spec: `Item(alone)` of an object whose one conversion operator gives a class derived from Item and is not marked `implicit` is an error ([over.match.ref] 1), as `Item item(alone)` and `static_cast<const Item&>(alone)` are
+// factorio: none; until 2026-12-25 the Kin's Item was taken, silently
+// error: unmarked_conversion_to_a_derived_class_alone_is_error.kpp:10: error: a class (Alone) does not convert to int32: it has no implicit conversion operator to a scalar
+// error: unmarked_conversion_to_a_derived_class_alone_is_error.kpp:11: error: a class (Alone) does not convert to int32: it has no implicit conversion operator to a scalar
+// error: unmarked_conversion_to_a_derived_class_alone_is_error.kpp:12: error: static_cast<const Item&> does not convert Alone: neither class derives from the other, and no constructor or conversion function makes the one of the other ([expr.static.cast] 2-4)
+struct Item { i32 n = 0; };
+struct Kin : Item { Kin(i32 n) : Item(n) {} };
+struct Alone { operator Kin() const { return Kin(5); } };
+
+i32 cast(const Alone& alone) { return Item(alone).n; }
+i32 direct(const Alone& alone) { Item item(alone); return item.n; }
+i32 bound(const Alone& alone) { return static_cast<const Item&>(alone).n; }
+
+i32 main()
+{
+  Alone alone;
+  std::println(cast(alone), " ", direct(alone), " ", bound(alone));
+  return 0;
+}

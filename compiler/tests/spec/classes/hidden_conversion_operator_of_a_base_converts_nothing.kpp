@@ -1,0 +1,30 @@
+// spec: a conversion operator that a derived class's to the same type hides converts no object of the derived class ([class.conv.fct] 5), and a requirement that uses it as an operand of a built-in operator, a subscript, a call or a comparison does not hold: the derived class's own, which is not marked implicit, converts by a cast alone
+// factorio: none; until 2026-12-25 the requirements held, silently, by the operator of the base
+using Fn = i32 (*)(i32);
+i32 twice(i32 n) { return 2 * n; }
+
+struct Number { implicit operator i32() const { return 5; } };
+struct OwnNumber : Number { operator i32() const { return 6; } };
+struct Pointer { i32 value = 7; implicit operator i32*() { return &this.value; } };
+struct OwnPointer : Pointer { operator i32*() { return &this.value; } };
+struct Function { implicit operator Fn() const { return twice; } };
+struct OwnFunction : Function { operator Fn() const { return twice; } };
+
+template<typename L> void show(const char* name)
+{
+  std::println(name, " ", requires (L l) { l + 1; }, " ", requires (L l) { -l; }, " ", requires (L l) { l == 1; }, " ",
+               requires (L l, i32* p) { p[l]; }, " ", requires (L l) { l[0]; }, " ", requires (L l) { *l; }, " ",
+               requires (L l, i32* p) { l == p; }, " ", requires (L l) { l(1); }, " ", requires (L l) { i32(l); }, " ",
+               std::isConvertible<L, i32>, " ", std::isConvertible<L, i32*>);
+}
+
+i32 main()
+{
+  show<Number>("Number");
+  show<OwnNumber>("OwnNumber");
+  show<Pointer>("Pointer");
+  show<OwnPointer>("OwnPointer");
+  show<Function>("Function");
+  show<OwnFunction>("OwnFunction");
+  return 0;
+}

@@ -1,0 +1,31 @@
+// spec: a conversion template of a derived class hides its base's template that gives the same type but for the parameters' names, whatever the const and the requires clauses of the two, one that does not hold too: `held == pointer` compares by the class's `operator const void*()` then, no const i32* is made of the object, and a const object converts by no template that is not const
+// factorio: none; until 2026-12-25 the base's converted the object where the derived class's requires clause does not hold (`true true` for the first `false true`), and no comparison asked a template: `void ` for the `large `, silently
+struct Base
+{
+  template<typename T> implicit operator const T*() const { std::print("base "); return nullptr; }
+  implicit operator const void*() const { std::print("void "); return &this; }
+};
+struct Large : Base
+{
+  template<typename U> implicit operator const U*() const requires (sizeof(U) >= 8) { std::print("large "); return nullptr; }
+};
+struct Changing : Base { template<typename U> implicit operator const U*() { std::print("changing "); return nullptr; } };
+struct Pointers : Base { template<typename U> implicit operator U*() const { std::print("pointers "); return nullptr; } };
+
+i32 main()
+{
+  const Large large;
+  Changing changing;
+  const Changing fixed;
+  const Pointers pointers;
+  i32 number = 1;
+  f64 real = 1;
+  std::println(large == &number);
+  std::println(large == &real);
+  std::println(changing == &number);
+  std::println(fixed == &number);
+  std::println(pointers == &number);
+  std::println(std::isConvertible<const Large&, const i32*>, " ", std::isConvertible<const Large&, const f64*>);
+  std::println(std::isConvertible<const Changing&, const i32*>, " ", std::isConvertible<const Pointers&, const i32*>);
+  return 0;
+}

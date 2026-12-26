@@ -1,0 +1,36 @@
+// spec: a built-in operator on an object of a class with a conversion operator and a template that takes the object as well is ambiguous ([over.built], [over.ics.rank] 3.3): the template's function gives every other number exactly, and a pointer to const where the other gives one to non-const
+// factorio: none; until 2026-12-25 the operator that is no template's was taken, silently: 4 for `number + 1`, -3, true, 9 for `*pointer` and false for `pointer == nullptr`; the subscript alone was refused
+// error: built_in_operator_beside_a_conversion_template_is_ambiguous_is_error.kpp:22: error: the built-in + of Number and int32 is ambiguous: more than one of the built-in candidates takes the operands' conversions equally well ([over.match.oper] 3.3, [over.built])
+// error: built_in_operator_beside_a_conversion_template_is_ambiguous_is_error.kpp:23: error: the built-in - of Number is ambiguous: more than one of the built-in candidates takes the operands' conversions equally well ([over.match.oper] 3.3, [over.built])
+// error: built_in_operator_beside_a_conversion_template_is_ambiguous_is_error.kpp:24: error: the built-in == of Number and int32 is ambiguous: more than one of the built-in candidates takes the operands' conversions equally well ([over.match.oper] 3.3, [over.built])
+// error: built_in_operator_beside_a_conversion_template_is_ambiguous_is_error.kpp:25: error: the built-in * of Pointer is ambiguous: it converts to two pointer types by two conversion operators, neither better for it ([over.match.oper] 3.3, [over.ics.rank] 3.3)
+// error: built_in_operator_beside_a_conversion_template_is_ambiguous_is_error.kpp:26: error: the built-in subscript of Pointer is ambiguous: it converts to two pointer types by two conversion operators, neither better for it ([over.match.oper] 3.3, [over.ics.rank] 3.3)
+// error: built_in_operator_beside_a_conversion_template_is_ambiguous_is_error.kpp:27: error: the built-in == of Pointer and nullptr_t is ambiguous: more than one of the built-in candidates takes the operands' conversions equally well ([over.match.oper] 3.3, [over.built])
+struct Number
+{
+  implicit operator i32() const { return 3; }
+  template<typename T> implicit operator T() const { return T(4); }
+};
+struct Pointer
+{
+  implicit operator i32*() const { return &This::own; }
+  template<typename T> implicit operator T*() const { return &This::own; }
+
+  static i32 own = 9;
+};
+
+i32 sum(const Number& number) { return number + 1; }
+i32 negated(const Number& number) { return -number; }
+bool equal(const Number& number) { return number == 3; }
+i32 pointee(const Pointer& pointer) { return *pointer; }
+i32 element(const Pointer& pointer) { return pointer[0]; }
+bool isNull(const Pointer& pointer) { return pointer == nullptr; }
+
+i32 main()
+{
+  Number number;
+  Pointer pointer;
+  std::println(sum(number), " ", negated(number), " ", equal(number), " ", pointee(pointer), " ", element(pointer), " ",
+               isNull(pointer));
+  return 0;
+}

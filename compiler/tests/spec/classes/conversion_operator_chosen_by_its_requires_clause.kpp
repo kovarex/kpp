@@ -1,0 +1,47 @@
+// spec: of the conversion operators of one class to one type, those whose requires clause its class's arguments meet are candidates, and the more constrained of two is chosen ([over.match.best.general] 2.6), whichever is declared first: in a variable's initialization, an argument, a cast, an operand, a condition, a call of what it gives, in an instance of a function template and in a constant alike
+// factorio: none; until 2026-12-25 a class with two such operators had no conversion, "ambiguous"
+template<typename T> concept Small = sizeof(T) < 8;
+template<typename T> concept Tiny = Small<T> && sizeof(T) < 2;
+using Fn = i32 (*)();
+i32 one() { return 1; }
+i32 two() { return 2; }
+
+template<typename T> struct Number
+{
+  implicit operator i32() const requires Tiny<T> { return 3; }
+  implicit operator i32() const { return 1; }
+  implicit operator i32() const requires Small<T> { return 2; }
+};
+template<typename T> struct Flag
+{
+  implicit operator bool() const requires Small<T> { return true; }
+  implicit operator bool() const { return false; }
+};
+template<typename T> struct Function
+{
+  implicit operator Fn() const { return one; }
+  implicit operator Fn() const requires Small<T> { return two; }
+};
+template<typename T> struct Derived : Number<T> { };
+
+i32 take(i32 n) { return n; }
+
+template<typename T> void show()
+{
+  Number<T> number;
+  const i32 made = number;
+  constexpr i32 constant = Number<T>();
+  constexpr i32 cast = i32(Derived<T>()) + take(Number<T>()) * 10;
+  std::println(made, " ", take(number), " ", i32(number), " ", number + 10, " ", -number, " ", number == made, " ", constant,
+               " ", cast);
+  std::println(Flag<T>() ? "small" : "large", " ", !Flag<T>(), " ", Function<T>()(), " ", take(Derived<T>()));
+}
+
+i32 main()
+{
+  show<i8>();
+  show<i32>();
+  show<i64>();
+  std::println(i32(Number<i8>()), " ", i32(Number<i32>()), " ", i32(Number<i64>()));
+  return 0;
+}

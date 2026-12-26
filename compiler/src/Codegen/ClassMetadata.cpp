@@ -2002,7 +2002,7 @@ auto codegen::Emitter::constructInto(const std::string& addr, const Ty* t, Span<
   }
   if (c->isTypedUnion && args.size() == 1 && args[0]->ty && args[0]->ty->isKnown() && !isPackExpansion(args[0]) && // an expansion: its element, below
       !ownConstructorTakes(c, t, args, at) && // (`InputAction(input)`: the union's own constructor, below)
-      !(isClass(types.stripRef(args[0]->ty)) && conversionOperator(types.unqualified(types.stripRef(args[0]->ty)), t, at)))
+      !(isClass(types.stripRef(args[0]->ty)) && conversionOperator(conversionObject(args[0]), t, at, nullptr, !copyInit)))
   {
     // `Shape a(s)`, `Shape(7)`, a member initializer `shape(s)`, `new (slot) Shape(x)`: as
     // copy-initialization, a value of the union itself copies or moves it, any other the
@@ -2592,7 +2592,7 @@ auto codegen::Emitter::initializesWhole(const Ty* et, Expr* value, Node* at) -> 
   if (canonicalClass(vt, at) == canonicalClass(et, at))
     return true;
   std::vector<std::pair<std::string, uint32_t>> path;
-  return basePath(vt, et, path, at) || conversionOperator(vt, et, at);
+  return basePath(vt, et, path, at) || objectFromOf(et, conversionObject(value), true, at).by != GlobalScope::ObjectFrom::By::Nothing;
 }
 
 auto codegen::Emitter::elidedValues(const Ty* t, Span<Expr*> values, size_t start, Node* at, int depth) -> size_t
@@ -4240,7 +4240,7 @@ auto codegen::Emitter::initializeFrom(const std::string& addr, const Ty* t, Expr
     bool dependent = initIsClass && types.isDependent(initTy);
     bool sameClass = initIsClass && !dependent && canonicalClass(initTy, at) == canonicalClass(t, at);
     if (ClassDecl* u = typedUnionOf(t, at); u && !sameClass && !dependent && init->kind != NodeKind::BraceInitExpr && initTy && initTy->isKnown() &&
-        !(initIsClass && conversionOperator(types.unqualified(types.stripRef(initTy)), t, at)) && // (`implicit operator InputAction()`: below)
+        !(initIsClass && conversionOperator(conversionObject(init), t, at)) && // (`implicit operator InputAction()`: below)
         !ownConstructorTakes(u, t, Span<Expr*>{&init, 1}, at))
     {
       // `AIState s = Patrolling{1};`, `return Attacking{n};`: the alternative of the value's

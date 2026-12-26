@@ -1,0 +1,14 @@
+refers 1 2 1
+gives 3 4 1
+both 5 6 1
+fixed 7 8 1
+lvalue 5 6 1
+fixedLvalue 5 1 2
+made lvalue 5 1 2
+refers 2: 1,2 1,2
+gives 2: 3,4 3,4
+both 2: 5,6 5,6
+fixed 2: 7,8 7,8
+lvalue 2: 5,6 5,6
+fixedLvalue 1: 5,5
+made lvalue 1: 5,5

@@ -570,7 +570,7 @@ auto GlobalScope::Impl::chooseConstructor(const Ty* classType, const std::vector
       Candidate c{f, {rank}, 0, 0, {param->isReference()}, {param}};
       c.subst = args;
       c.index = candidates.size() + madeOf.size();
-      c.conversion = function != nullptr;
+      c.conversion = function;
       c.plainObject = function && !function->refQualified();
       c.resultRank = function ? function->rank : 0;
       madeOf.push_back(function);
@@ -642,7 +642,7 @@ auto GlobalScope::Impl::chooseConstructor(const Ty* classType, const std::vector
     if (types.unqualified(types.stripRef(best->result)) == p)
       return addFunction(*best);
     add(best->f, types.lref(types.qualified(p, true, false)), 5, &best->args, best);
-    viable.back().conversion = false; // (its parameter is a constructor's)
+    viable.back().conversion = nullptr; // (its parameter is a constructor's)
   };
   size_t index = 0;
   bool ambiguous = false;
@@ -735,7 +735,7 @@ auto GlobalScope::Impl::conversionToCopy(const Ty* t, ClassDecl* def, const Ty* 
   // object is as good for: by the one that gives the class itself, where the other gives one derived from it, else alike
   // ([over.ics.rank] 3.3).
   // (The move by a function that gives t by value is t made where it is, by no constructor.)
-  const bool two = !copied.empty() && !moved.empty() && !(copy && move && copy->f == move->f);
+  const bool two = !copied.empty() && !moved.empty() && !(copy && move && copy->same(*move));
   const bool byCopy = moved.empty() || (two && copy && move && nearerConversion(*copy, *move, t));
   ambiguous = two && !byCopy ? !copy || !move || move->result->isReference() || !nearerConversion(*move, *copy, t) : byCopy ? copiedTied : movedTied;
   functions = std::move(byCopy ? copied : moved);
@@ -785,7 +785,7 @@ auto GlobalScope::Impl::referenceFrom(const Ty* reference, const Ty* given, bool
       auto isLvalue = [](const ConversionFunction& f) { return f.result->kind == TyKind::LRef; };
       const bool lvalue = reference->kind == TyKind::LRef && std::any_of(converting.begin(), converting.end(), isLvalue);
       std::erase_if(functions, [&](const ConversionFunction& f) {
-        return std::none_of(converting.begin(), converting.end(), [&](const ConversionFunction& c) { return c.f == f.f; }) &&
+        return std::none_of(converting.begin(), converting.end(), [&](const ConversionFunction& c) { return c.same(f); }) &&
                (lvalue || isLvalue(f) || !types.referenceCompatible(object(f), bound));
       });
     }
@@ -1272,9 +1272,15 @@ auto GlobalScope::Impl::assignedFrom(const Ty* t, const Ty* given, const Ty*& re
   GlobalScope::ObjectFrom moved = referenceFrom(types.rref(t), given, false);
   if (moved.by == By::Nothing)
     return copied;
-  // Two conversions by one function are told apart by what binds its result ([over.ics.rank] 3.3), by two they are alike.
+  // Two conversions by one function are told apart by what binds its result ([over.ics.rank] 3.3), by two they are alike, but
+  // where the function that takes the object best of all gives the lvalue that is copied, as for a call (compareUserDefined).
   if (copied.by != By::Nothing && (copied.by != moved.by || copied.function != moved.function))
+  {
+    if (copied.by == By::Conversion && moved.by == By::Conversion && copied.result->kind == TyKind::LRef && !moved.result->isReference())
+      if (const GlobalScope::ObjectFrom best = objectFrom(t, given, true); best.by == By::Conversion && best.function == copied.function)
+        return copied;
     moved.by = By::Ambiguous;
+  }
   reference = types.rref(t);
   return moved;
 }
@@ -1495,147 +1501,157 @@ auto GlobalScope::Impl::ambiguousCopy(const Ty* from, const Ty* to, const std::v
   return ambiguous;
 }
 
+template<typename Candidate>
+auto GlobalScope::Impl::conversionsFound(const Ty* cls, Candidate&& candidate, bool ofOneName) -> std::vector<ConversionFunction>
+{
+  std::vector<ConversionFunction> found;
+  struct Declared
+  {
+    const Ty* type; // it gives
+    FunctionDecl* f;
+  };
+  // What a class's function hides in its bases: one to the same type ([class.conv.fct]), whatever the const, `&` and requires
+  // clause of the two, as clang and g++ have it; two templates' types are the same but for the parameters' names
+  // (`template<class T> operator T*()` in both).
+  auto hides = [&](const Declared& a, const Declared& b)
+  {
+    if (a.f->templateParams.empty() || b.f->templateParams.empty())
+      return a.type == b.type;
+    Subst names;
+    for (size_t i = 0; i < std::min(a.f->templateParams.size(), b.f->templateParams.size()); ++i)
+      names.pairs.push_back({b.f->templateParams[i], types.param(a.f->templateParams[i])});
+    return substitute(b.type, names) == a.type;
+  };
+  struct Searched
+  {
+    const Ty* cls;
+    std::vector<Declared> hiding; // the functions of the classes derived from it, on the way to it alone (two bases of one class hide nothing of each other)
+    bool named = false;           // one of those classes has a function of the one name
+  };
+  std::vector<Searched> classes{{cls ? types.unqualified(types.stripRef(cls)) : nullptr, {}}};
+  for (size_t i = 0; i < classes.size() && i < 64; ++i)
+  {
+    Searched at = std::move(classes[i]);
+    ClassDecl* def = at.cls && at.cls->kind == TyKind::Class && !types.isDependent(at.cls) ? classDefinition(at.cls) : nullptr;
+    if (!def)
+      continue;
+    const Subst args = substFor(at.cls);
+    std::vector<Declared> own;
+    bool named = false;
+    for (Decl* m : membersRead(def))
+    {
+      if (m->kind != NodeKind::FunctionDecl || !(m->flags & DF_Conversion))
+        continue;
+      const Ty* ft = declaredTypeOf(m, args.empty() ? nullptr : &args, 0);
+      const Ty* declared = ft && ft->kind == TyKind::Function && ft->inner && ft->inner->isKnown() ? ft->inner : nullptr;
+      ConversionFunction function{static_cast<FunctionDecl*>(m), at.cls, args, declared};
+      if (declared)
+      {
+        const Declared here{declared, function.f};
+        if (std::any_of(at.hiding.begin(), at.hiding.end(), [&](const Declared& derived) { return hides(derived, here); }))
+          continue;
+        own.push_back(here);
+      }
+      if (!candidate(function) || (ofOneName && at.named))
+        continue;
+      named = true;
+      if (!constrainedAway(function.f, args))
+        found.push_back(std::move(function));
+    }
+    at.hiding.insert(at.hiding.end(), own.begin(), own.end());
+    std::vector<const Ty*> bases;
+    if (directBases(at.cls, def, bases))
+      for (const Ty* b : bases)
+        classes.push_back({types.unqualified(b), at.hiding, at.named || named});
+  }
+  return found;
+}
+
+auto GlobalScope::Impl::conversionsFound(const Ty* cls) -> std::vector<ConversionFunction>
+{
+  return conversionsFound(cls, [](const ConversionFunction&) { return true; });
+}
+
+auto GlobalScope::Impl::calledOn(const FunctionDecl* f, const Ty* from) -> bool
+{
+  const Ty* object = types.stripRef(from);
+  if ((object->isConst && !(f->flags & DF_Const)) || (object->isVolatile && !(f->flags & DF_Volatile)))
+    return false;
+  const auto qualifier = FunctionDecl::RefQualifier(f->refQualifier);
+  if (from->kind == TyKind::LRef)
+    return qualifier != FunctionDecl::RefQualifier::RValue;
+  return from->kind != TyKind::RRef || qualifier != FunctionDecl::RefQualifier::LValue || (f->flags & DF_Const);
+}
+
 auto GlobalScope::Impl::contextualTypes(const Ty* from, ConversionKind kind) -> std::vector<const Ty*>
 {
   std::vector<const Ty*> found;
-  std::function<void(const Ty*, int)> scan = [&](const Ty* cls, int level) {
-    ClassDecl* def = cls && cls->kind == TyKind::Class && !types.isDependent(cls) ? classDefinition(cls) : nullptr;
-    if (!def || level > 8)
-      return;
-    Subst args = substFor(cls);
-    for (Decl* m : membersRead(def))
-    {
-      // (a template gives no type of its own: it takes the one that the others give)
-      if (m->kind != NodeKind::FunctionDecl || !(m->flags & DF_Conversion) || !m->templateParams.empty() ||
-          isExplicit(static_cast<FunctionDecl*>(m), args.empty() ? nullptr : &args))
-        continue;
-      const Ty* ft = declaredTypeOf(m, args.empty() ? nullptr : &args, 0);
-      const Ty* given = ft && ft->kind == TyKind::Function && ft->inner && ft->inner->isKnown() ? types.unqualified(types.stripRef(ft->inner)) : nullptr;
-      if (!given)
-        continue;
-      const bool taken = kind == ConversionKind::ToPointer ? given->kind == TyKind::Pointer
-                                                           : given->kind == TyKind::Enum || given->kind == TyKind::Int || given->kind == TyKind::Char ||
-                                                               given->kind == TyKind::Bool;
-      if (taken && std::find(found.begin(), found.end(), given) == found.end())
-        found.push_back(given);
-    }
-    std::vector<const Ty*> bases;
-    if (directBases(cls, def, bases))
-      for (const Ty* b : bases)
-        scan(types.unqualified(b), level + 1);
-  };
-  scan(from ? types.unqualified(types.stripRef(from)) : nullptr, 0);
+  for (const ConversionFunction& c : conversionsFound(from))
+  {
+    // (a template gives no type of its own: it takes the one that the others give)
+    if (c.isTemplate() || !c.result || isExplicit(c))
+      continue;
+    const Ty* given = types.unqualified(types.stripRef(c.result));
+    const bool taken = kind == ConversionKind::ToPointer ? given->kind == TyKind::Pointer
+                                                         : given->kind == TyKind::Enum || given->kind == TyKind::Int || given->kind == TyKind::Char ||
+                                                             given->kind == TyKind::Bool;
+    if (taken && std::find(found.begin(), found.end(), given) == found.end())
+      found.push_back(given);
+  }
   return found;
 }
 
 auto GlobalScope::Impl::conversionFunctions(const Ty* from, const Ty* to, ConversionKind kind, bool explicitCast, bool contextualBool)
   -> std::vector<ConversionFunction>
 {
-  const Ty* object = from ? types.stripRef(from) : nullptr; // (its const: a const object calls const operators only)
-  const Ty* start = object ? types.unqualified(object) : nullptr;
+  const Ty* object = from ? types.stripRef(from) : nullptr;
   const Ty* target = to ? types.unqualified(types.stripRef(to)) : nullptr;
-  if (!start || start->kind != TyKind::Class || types.isDependent(start) || !target)
+  if (!object || object->kind != TyKind::Class || types.isDependent(object) || !target)
     return {};
-  bool constObject = object->isConst;
-  bool volatileObject = object->isVolatile; // (a volatile object calls volatile operators only, as const)
-  // Every conversion operator of the class and its bases (C++ [class.conv.fct]: a base's is hidden by
-  // one of a derived class to the same type), with the class declaring it and its arguments.
-  std::vector<ConversionFunction> candidates;
-  struct Searched
+  const bool named = kind == ConversionKind::Named;
+  std::vector<ConversionFunction> candidates = conversionsFound(object, [&](ConversionFunction& c)
   {
-    const Ty* cls;
-    // What the classes derived from it, on the way to it alone, convert to (two bases of one class hide nothing of each other).
-    std::vector<const Ty*> hidden;
-    std::vector<std::pair<const Ty*, TyKind>> hiddenTemplates; // their templates': the type and the form declared
-  };
-  std::vector<Searched> classes{{start, {}, {}}};
-  for (size_t i = 0; i < classes.size() && i < 64; ++i)
-  {
-    Searched at = std::move(classes[i]);
-    const Ty* cls = at.cls;
-    ClassDecl* def = classDefinition(cls);
-    if (!def)
-      continue;
-    Subst args = substFor(cls);
-    std::vector<const Ty*> ownResults;
-    std::vector<std::pair<const Ty*, TyKind>> ownTemplateResults;
-    for (Decl* m : membersRead(def))
-    {
-      if (m->kind != NodeKind::FunctionDecl || !(m->flags & DF_Conversion))
-        continue;
-      auto* f = static_cast<FunctionDecl*>(m);
-      const Ty* ft = declaredTypeOf(m, args.empty() ? nullptr : &args, 0);
-      if (!ft || ft->kind != TyKind::Function || !ft->inner || !ft->inner->isKnown())
-        continue;
-      Subst fargs = args;
-      const Ty* result = ft->inner;
-      if (!f->templateParams.empty())
-      {
-        // `template<class T> operator T()`, `operator const T&()`, `operator T*()`: T deduced from
-        // the type converted to, the operator a candidate only when its constraints hold for it.
-        deduce(types.unqualified(types.stripRef(result)), target, fargs);
-        if (fargs.failed)
-          continue;
-        // The parameters deduction leaves unbound take their defaults, and one naming no type for this target makes the
-        // template no candidate for it, as for a call (fillDefaultTemplateArgs): OpenTTD's LibraryLoader::Function, `template
-        // <typename T, typename = EnableIf<isFunction<T>>> operator T*() const`. Until 2026-12-02 such a template was no
-        // candidate for any type, "no implicit conversion operator", and silently none where the class has another one:
-        // `template<typename T, typename = EnableIf<(sizeof(T) >= 4)>> operator T()` beside `operator i8()` gave an i32 99.
-        if (!fillDefaultTemplateArgs(f, fargs))
-          continue;
-        bool bound = true;
-        for (Decl* p : f->templateParams)
-          bound = bound && fargs.find(p) && fargs.find(p)->isKnown() && !types.isDependent(fargs.find(p));
-        if (!bound || !constraintsHold(f, fargs))
-          continue;
-        result = substitute(result, fargs);
-        if (!result || !result->isKnown())
-          continue;
-      }
-      // Hidden by a derived class's operator to the same type ([class.conv.fct] 5), which `i32&` and `i32` are not.
-      if (f->templateParams.empty() && std::find(at.hidden.begin(), at.hidden.end(), result) != at.hidden.end())
-        continue;
-      // A conversion function template, by a derived class's of the same form (`template<class T> operator T()` in both,
-      // the same name, [class.member.lookup]) giving the same type: MapDeserialiser's over Deserialiser's (until
-      // 2026-11-20 both candidates, ambiguous, and `Data(mapInput)` was Data's member-wise construction from it).
-      const Ty* form = types.unqualified(types.stripRef(ft->inner));
-      if (!f->templateParams.empty() &&
-          std::find(at.hiddenTemplates.begin(), at.hiddenTemplates.end(), std::pair<const Ty*, TyKind>{result, form->kind}) != at.hiddenTemplates.end())
-        continue;
-      if (!f->templateParams.empty())
-        ownTemplateResults.push_back({result, form->kind});
-      ownResults.push_back(result);
-      candidates.push_back({f, cls, fargs, result});
-    }
-    at.hidden.insert(at.hidden.end(), ownResults.begin(), ownResults.end());
-    at.hiddenTemplates.insert(at.hiddenTemplates.end(), ownTemplateResults.begin(), ownTemplateResults.end());
-    std::vector<const Ty*> bases;
-    if (directBases(cls, def, bases))
-      for (const Ty* b : bases)
-        if (b && b->kind == TyKind::Class && !types.isDependent(b))
-          classes.push_back({types.unqualified(b), at.hidden, at.hiddenTemplates});
-  }
+    if (!c.result || !c.isTemplate())
+      return c.result && (!named || c.result == to);
+    // `template<class T> operator T()`, `operator const T&()`, `operator T*()`: T deduced from
+    // the type converted to, the operator a candidate only when its constraints hold for it. One named by its type from that
+    // type as it is written ([temp.mem] 6): `object.operator const i32&()` is `operator T&()` with T const i32.
+    if (named)
+      deduceArgument(c.result, to, c.args, 1);
+    else
+      deduce(types.unqualified(types.stripRef(c.result)), target, c.args);
+    if (c.args.failed)
+      return false;
+    // The parameters deduction leaves unbound take their defaults, and one naming no type for this target makes the
+    // template no candidate for it, as for a call (fillDefaultTemplateArgs): OpenTTD's LibraryLoader::Function, `template
+    // <typename T, typename = EnableIf<isFunction<T>>> operator T*() const`. Until 2026-12-02 such a template was no
+    // candidate for any type, "no implicit conversion operator", and silently none where the class has another one:
+    // `template<typename T, typename = EnableIf<(sizeof(T) >= 4)>> operator T()` beside `operator i8()` gave an i32 99.
+    if (!fillDefaultTemplateArgs(c.f, c.args))
+      return false;
+    for (Decl* p : c.f->templateParams)
+      if (const Ty* bound = c.args.find(p); !bound || !bound->isKnown() || types.isDependent(bound))
+        return false;
+    if (!constraintsHold(c.f, c.args))
+      return false;
+    c.result = substitute(c.result, c.args);
+    return c.result && c.result->isKnown() && (!named || c.result == to);
+  }, named);
+  // (a name that two bases have is ambiguous whatever object it is called on, [class.member.lookup] 6: bestConversion)
+  const bool ofTwoBases = named && std::any_of(candidates.begin(), candidates.end(), [&](const ConversionFunction& c) { return c.in != candidates.front().in; });
   // The object's value category where the caller gives it (an lvalue as T&, an rvalue as T&&;
   // a plain T: not known, every candidate as for both): its implicit object parameter binds an
   // lvalue for `operator T() &`, an rvalue for `operator T() &&`, and a non-const `&` binds no
   // rvalue ([over.match.funcs] 5); `operator int() &` beside `operator int() &&` (until
   // 2026-11-08 ambiguous to every caller).
-  bool objectLvalue = from->kind == TyKind::LRef, objectRvalue = from->kind == TyKind::RRef;
   // Each viable candidate with its rank, lower better: the standard conversion from its result to the target (an
   // exact match 0, a class derived from the target 1, then C++'s ranking of the scalar conversions).
   std::vector<ConversionFunction> viable;
   for (ConversionFunction& c : candidates)
   {
-    bool constOp = (c.f->flags & DF_Const) != 0;
-    bool volatileOp = (c.f->flags & DF_Volatile) != 0;
-    if ((constObject && !constOp) || (volatileObject && !volatileOp))
-      continue; // a const object calls a const operator only, a volatile object a volatile one
-    auto qualifier = FunctionDecl::RefQualifier(c.f->refQualifier);
-    if (objectLvalue && qualifier == FunctionDecl::RefQualifier::RValue)
+    if (!ofTwoBases && !calledOn(c.f, from))
       continue;
-    if (objectRvalue && qualifier == FunctionDecl::RefQualifier::LValue && !constOp)
-      continue;
-    bool isExplicitOne = isExplicit(c.f, c.args.empty() ? nullptr : &c.args);
+    bool isExplicitOne = isExplicit(c);
     const Ty* ret = types.unqualified(types.stripRef(c.result));
     int rank = NotViable;
     switch (kind)
@@ -1643,6 +1659,9 @@ auto GlobalScope::Impl::conversionFunctions(const Ty* from, const Ty* to, Conver
       case ConversionKind::ToPointer:
       case ConversionKind::ToIntegral:
         rank = !isExplicitOne && ret == target ? 0 : NotViable;
+        break;
+      case ConversionKind::Named:
+        rank = 0;
         break;
       case ConversionKind::ToObject:
         rank = !c.result->isReference() && ret == target && (explicitCast || !isExplicitOne) ? 0 : NotViable;
@@ -1660,8 +1679,8 @@ auto GlobalScope::Impl::conversionFunctions(const Ty* from, const Ty* to, Conver
         // An explicit one only in a direct-initialization (a cast; a condition, contextually to bool) and
         // only where it gives the type itself, or a pointer that a qualification conversion makes it ([over.match.conv] 1.1):
         // `explicit operator float()` is no way to bool beside an implicit `operator short()` (until 2026-11-08 both were,
-        // ambiguous), and `operator i32*()` one to a `const i32*`.
-        if (isExplicitOne && !((explicitCast || (contextualBool && target->kind == TyKind::Bool)) && (exact || derived || types.qualificationConverts(ret, target))))
+        // ambiguous), and `operator i32*()` one to a `const i32*`. No class derived from the type ([over.match.ref] 1).
+        if (isExplicitOne && !((explicitCast || (contextualBool && target->kind == TyKind::Bool)) && (exact || types.qualificationConverts(ret, target))))
           break;
         if (exact)
           rank = 0;
@@ -1681,8 +1700,8 @@ auto GlobalScope::Impl::conversionFunctions(const Ty* from, const Ty* to, Conver
       continue;
     c.rank = rank;
     c.to = target;
-    c.addedQualifiers = int(constOp && !constObject) + int(volatileOp && !volatileObject);
-    c.rvalueBinding = objectRvalue && qualifier == FunctionDecl::RefQualifier::RValue;
+    c.addedQualifiers = int((c.f->flags & DF_Const) && !object->isConst) + int((c.f->flags & DF_Volatile) && !object->isVolatile);
+    c.rvalueBinding = from->kind == TyKind::RRef && FunctionDecl::RefQualifier(c.f->refQualifier) == FunctionDecl::RefQualifier::RValue;
     viable.push_back(std::move(c));
   }
   return viable;
@@ -1719,7 +1738,31 @@ auto GlobalScope::Impl::compareSources(const Ty* a, const Ty* b, const Ty* to) -
   return a->kind == TyKind::Pointer && b->kind == TyKind::Pointer && a->inner && b->inner ? nearer(a->inner, b->inner) : 0;
 }
 
-auto GlobalScope::Impl::bestConversion(const std::vector<ConversionFunction>& functions, bool& ambiguous) -> const ConversionFunction*
+auto GlobalScope::Impl::moreConstrainedConversion(const ConversionFunction& a, const ConversionFunction& b) -> bool
+{
+  const Subst ofA = substFor(a.in), ofB = substFor(b.in);
+  if (a.isTemplate())
+  {
+    // Two templates: first the more specialized, by the types that they convert to ([temp.deduct.partial] 3.2).
+    const Ty* at = declaredTypeOf(a.f, ofA.empty() ? nullptr : &ofA, 0);
+    const Ty* bt = declaredTypeOf(b.f, ofB.empty() ? nullptr : &ofB, 0);
+    if (!at || !bt || at->kind != TyKind::Function || bt->kind != TyKind::Function || !at->inner || !bt->inner)
+      return false;
+    Subst fromA, fromB;
+    bool takesA = orderingDeduces(bt->inner, false, at->inner, false, fromA), takesB = orderingDeduces(at->inner, false, bt->inner, false, fromB);
+    orderReferences(at->inner, bt->inner, takesA, takesB);
+    if (takesA != takesB)
+      return takesA;
+    if (!takesA)
+      return false;
+  }
+  // (of functions of two classes that are no templates neither)
+  const Subst *argsA = ofA.empty() ? nullptr : &ofA, *argsB = ofB.empty() ? nullptr : &ofB;
+  return (a.isTemplate() || a.in == b.in) && (constrained(a.f) || constrained(b.f)) && equivalentParameters(a.f, b.f, argsA, argsB) &&
+         moreConstrained(a.f, b.f, argsA, argsB);
+}
+
+auto GlobalScope::Impl::bestConversion(const std::vector<ConversionFunction>& functions, bool& ambiguous, bool named) -> const ConversionFunction*
 {
   // The implicit object parameter first, then the result's conversion ([over.match.best] 2.1 before
   // 2.2): of two reference bindings of the object, an rvalue one to an rvalue where both functions are
@@ -1730,6 +1773,9 @@ auto GlobalScope::Impl::bestConversion(const std::vector<ConversionFunction>& fu
   // template's specialization beats one that is ([over.match.best] 2.4: `operator bool()` over
   // `template<class T> operator T()` with T = bool in `if (x)`). -1: a better, 1: b better.
   auto compare = [&](const ConversionFunction& a, const ConversionFunction& b) -> int {
+    // (two bases' functions of one name: the object chooses neither, but a template's is looked for beside the others)
+    if (named && a.in != b.in)
+      return a.isTemplate() == b.isTemplate() ? 0 : a.isTemplate() ? 1 : -1;
     if (a.refQualified() && b.refQualified() && a.rvalueBinding != b.rvalueBinding)
       return a.rvalueBinding ? -1 : 1;
     if (a.addedQualifiers != b.addedQualifiers)
@@ -1739,14 +1785,15 @@ auto GlobalScope::Impl::bestConversion(const std::vector<ConversionFunction>& fu
     if (a.rank == 3 && a.to)
       if (const int better = compareSources(a.result, b.result, a.to))
         return better;
-    return a.isTemplate() == b.isTemplate() ? 0 : a.isTemplate() ? 1 : -1;
+    if (a.isTemplate() != b.isTemplate())
+      return a.isTemplate() ? 1 : -1;
+    return moreConstrainedConversion(a, b) ? -1 : moreConstrainedConversion(b, a) ? 1 : 0;
   };
-  // The best: better than every other (two indistinguishable ones C++'s ambiguity).
+  // The best: better than every other (two indistinguishable ones C++'s ambiguity: an operator that two instances of a class
+  // template have, `struct Both : Base<i32>, Base<i64>`, or that a class has twice, by a base it has twice, is two of them).
   ambiguous = false;
   for (const ConversionFunction& v : functions)
-    if (std::all_of(functions.begin(), functions.end(), [&](const ConversionFunction& w) {
-          return w.f == v.f || compare(v, w) < 0; // (one operator reached through two bases is one candidate)
-        }))
+    if (std::all_of(functions.begin(), functions.end(), [&](const ConversionFunction& w) { return &w == &v || compare(v, w) < 0; }))
       return &v;
   ambiguous = !functions.empty();
   return nullptr;
@@ -1767,7 +1814,7 @@ auto GlobalScope::Impl::chooseConversion(const Ty* from, const Ty* to, Conversio
   }
   const std::vector<ConversionFunction> functions = ambiguous ? std::vector<ConversionFunction>() : conversionFunctions(from, to, kind, explicitCast, contextualBool);
   // (none, or two equally good: C++'s ambiguity, which codegen reports as no conversion)
-  const ConversionFunction* best = ambiguous ? nullptr : bestConversion(functions, ambiguous);
+  const ConversionFunction* best = ambiguous ? nullptr : bestConversion(functions, ambiguous, kind == ConversionKind::Named);
   if (ambiguousOut)
     *ambiguousOut = ambiguous;
   if (foundIn)
@@ -2810,55 +2857,62 @@ auto GlobalScope::Impl::conversionRank(const Ty* arg, const Ty* param, int depth
   return NotViable;
 }
 
-auto GlobalScope::Impl::scalarConversionOf(const Ty* cls) -> const Ty*
+auto GlobalScope::Impl::scalarConversionOf(const Ty* cls, bool templates) -> const Ty*
 {
   const Ty* found = nullptr;
-  bool ambiguous = false;
-  collectScalarConversions(types.unqualified(types.stripRef(cls)), found, ambiguous, 0);
-  return ambiguous ? nullptr : found;
+  for (const ConversionFunction& c : conversionsFound(cls))
+  {
+    if (templates && c.isTemplate() && !isExplicit(c))
+      return nullptr;
+    const Ty* t = c.result && !types.isDependent(c.result) && !isExplicit(c) ? types.unqualified(types.stripRef(c.result)) : nullptr;
+    if (!t || t->kind == TyKind::Class || t->kind == TyKind::Void || t->kind == TyKind::Lambda)
+      continue;
+    if (found && found != t)
+      return nullptr;
+    found = t;
+  }
+  return found;
 }
 
-auto GlobalScope::Impl::subscriptPointerOf(const Ty* object, bool* ambiguousOut) -> const Ty*
+auto GlobalScope::Impl::addQualifiedPointers(std::vector<const Ty*>& pointers, bool volatileToo) -> void
+{
+  for (size_t i = 0, n = pointers.size(); i < n; ++i)
+  {
+    const Ty* pointee = pointers[i]->kind == TyKind::Pointer ? pointers[i]->inner : nullptr;
+    if (!pointee || pointee->kind == TyKind::Function || (pointee->isConst && !volatileToo))
+      continue;
+    const Ty* qualified = types.pointer(types.qualified(pointee, true, pointee->isVolatile || pointee->isConst));
+    if (std::find(pointers.begin(), pointers.end(), qualified) == pointers.end())
+      pointers.push_back(qualified);
+  }
+}
+
+auto GlobalScope::Impl::subscriptPointerOf(const Ty* object, bool* ambiguousOut, bool dereferenced) -> const Ty*
 {
   if (ambiguousOut)
     *ambiguousOut = false;
   const Ty* cls = object ? types.unqualified(types.stripRef(object)) : nullptr;
   if (!cls || cls->kind != TyKind::Class || !cls->isKnown() || types.isDependent(cls))
     return nullptr;
-  // The pointers to objects the class's implicit conversion operators give, its own and inherited ones. None where one
-  // is a template's: a candidate for every T, not taken here.
+  // The pointers to objects the class's implicit conversion operators give, its own and inherited ones.
   std::vector<const Ty*> results;
-  bool templated = false;
-  std::function<void(const Ty*, int)> scan = [&](const Ty* k, int level) {
-    ClassDecl* kd = k && k->kind == TyKind::Class ? classDefinition(k) : nullptr;
-    if (!kd || level > 8)
-      return;
-    Subst ks = substFor(k);
-    for (Decl* m : membersRead(kd))
+  bool anyTemplate = false;
+  for (const ConversionFunction& c : conversionsFound(cls))
+  {
+    if (isExplicit(c))
+      continue;
+    if (c.isTemplate())
     {
-      if (m->kind != NodeKind::FunctionDecl || !(m->flags & DF_Conversion) || isExplicit(static_cast<FunctionDecl*>(m), ks.empty() ? nullptr : &ks))
-        continue;
-      if (!m->templateParams.empty())
-      {
-        templated = true;
-        continue;
-      }
-      const Ty* ft = declaredTypeOf(m, ks.empty() ? nullptr : &ks, 0);
-      const Ty* r = ft && ft->kind == TyKind::Function && ft->inner && ft->inner->isKnown() && !types.isDependent(ft->inner)
-                        ? types.unqualified(types.stripRef(ft->inner))
-                        : nullptr;
-      if (r && r->kind == TyKind::Pointer && r->inner && r->inner->isKnown() && r->inner->kind != TyKind::Function && r->inner->kind != TyKind::Void &&
-          std::find(results.begin(), results.end(), r) == results.end())
-        results.push_back(r);
+      anyTemplate = true;
+      continue;
     }
-    std::vector<const Ty*> bases;
-    if (directBases(k, kd, bases))
-      for (const Ty* b : bases)
-        scan(b, level + 1);
-  };
-  scan(cls, 0);
-  if (templated)
-    return nullptr;
+    const Ty* r = c.result && !types.isDependent(c.result) ? types.unqualified(types.stripRef(c.result)) : nullptr;
+    if (r && r->kind == TyKind::Pointer && r->inner && r->inner->isKnown() && r->inner->kind != TyKind::Function && r->inner->kind != TyKind::Void &&
+        std::find(results.begin(), results.end(), r) == results.end())
+      results.push_back(r);
+  }
+  if (anyTemplate)
+    addQualifiedPointers(results, !dereferenced);
   // Each such pointer type a built-in candidate `T& operator[](T*, std::ptrdiff_t)`, which the object takes by the
   // operator chooseConversion chooses for it. One whose operator gives another type loses to the candidate of that type,
   // the same operator with a better second standard conversion (`operator int*()` beside `operator const int*() const`
@@ -2986,6 +3040,7 @@ auto GlobalScope::Impl::builtinOperands(P op, const Ty* l, const Ty* r, const Ty
         std::find(pointers.begin(), pointers.end(), t) == pointers.end())
       pointers.push_back(t);
   };
+  bool anyTemplate = false; // (a template's function gives no type of its own: it converts the object to each candidate's)
   for (size_t i = 0; i < count && !pointerComparison; ++i)
   {
     const Ty* t = operands[i] ? types.unqualified(types.stripRef(operands[i])) : nullptr;
@@ -2993,44 +3048,26 @@ auto GlobalScope::Impl::builtinOperands(P op, const Ty* l, const Ty* r, const Ty
       return false;
     if (t->kind == TyKind::Class)
     {
-      // (A class converting to a pointer or an enumeration, or by an operator template: candidates
-      // not taken here.)
-      bool other = false;
-      std::function<void(const Ty*, int)> scan = [&](const Ty* k, int level) {
-        ClassDecl* kd = k && k->kind == TyKind::Class ? classDefinition(k) : nullptr;
-        if (!kd || level > 8)
-          return;
-        Subst ks = substFor(k);
-        for (Decl* m : membersRead(kd))
+      // (A class converting to an enumeration: candidates not taken here.)
+      for (const ConversionFunction& c : conversionsFound(t))
+      {
+        if (c.isTemplate())
         {
-          if (m->kind != NodeKind::FunctionDecl || !(m->flags & DF_Conversion))
-            continue;
-          if (!static_cast<FunctionDecl*>(m)->templateParams.empty())
-          {
-            other = true;
-            continue;
-          }
-          const Ty* ft = declaredTypeOf(m, ks.empty() ? nullptr : &ks, 0);
-          const Ty* res = ft && ft->kind == TyKind::Function && ft->inner ? types.unqualified(types.stripRef(ft->inner)) : nullptr;
-          if (!res || !res->isKnown() || types.isDependent(res))
-            other = true;
-          else if (res->kind == TyKind::Pointer)
-          {
-            // (none of the promoted arithmetic types takes a pointer)
-            if (takesPointers && !isExplicit(static_cast<FunctionDecl*>(m), ks.empty() ? nullptr : &ks))
-              addPointer(res);
-          }
-          else if (!(res->isArithmetic() && res->kind != TyKind::Vector) && res->kind != TyKind::Class)
-            other = true; // (a class result converts the operand to no scalar)
+          anyTemplate = anyTemplate || !isExplicit(c);
+          continue;
         }
-        std::vector<const Ty*> bases;
-        if (directBases(k, kd, bases))
-          for (const Ty* b : bases)
-            scan(b, level + 1);
-      };
-      scan(t, 0);
-      if (other)
-        return false;
+        const Ty* res = c.result && !types.isDependent(c.result) ? types.unqualified(types.stripRef(c.result)) : nullptr;
+        if (!res)
+          return false;
+        if (res->kind == TyKind::Pointer)
+        {
+          // (none of the promoted arithmetic types takes a pointer)
+          if (takesPointers && !isExplicit(c))
+            addPointer(res);
+        }
+        else if (!(res->isArithmetic() && res->kind != TyKind::Vector) && res->kind != TyKind::Class)
+          return false; // (a class result converts the operand to no scalar)
+      }
       anyClass = true;
     }
     else if (additive && (t->kind == TyKind::Pointer || t->kind == TyKind::Array))
@@ -3048,6 +3085,8 @@ auto GlobalScope::Impl::builtinOperands(P op, const Ty* l, const Ty* r, const Ty
       for (size_t j = 0; j < i; ++j)
         if (const Ty* composite = compositePointer(pointers[i], pointers[j]))
           addPointer(composite);
+  if (anyTemplate && !pointerComparison)
+    addQualifiedPointers(pointers, r && (types.stripRef(l)->kind != TyKind::Class || types.stripRef(r)->kind != TyKind::Class));
   // The promoted arithmetic types ([over.built] 2), the integral ones first.
   std::vector<const Ty*> promoted{types.intType(32), types.intType(32, true), types.longType(), types.longType(true), types.intType(64), types.intType(64, true)};
   if (!integralOnly)
@@ -3064,6 +3103,8 @@ auto GlobalScope::Impl::builtinOperands(P op, const Ty* l, const Ty* r, const Ty
     FunctionDecl* f = nullptr;
     int rank = 0;
     const Ty* result = nullptr; // what f gives
+    const Ty* in = nullptr;     // the class whose function f is
+    const Ty* from = nullptr;   // what the standard conversion converts: result, or an operand of no class
   };
   auto sequence = [&](const Ty* operand, const Ty* param, Sequence& out) -> bool
   {
@@ -3073,7 +3114,7 @@ auto GlobalScope::Impl::builtinOperands(P op, const Ty* l, const Ty* r, const Ty
       int rank = conversionRank(t, param, 0, false);
       if (rank >= 4)
         return false;
-      out = {false, nullptr, rank};
+      out = {false, nullptr, rank, nullptr, nullptr, types.decay(t)};
       return true;
     }
     Subst opArgs;
@@ -3092,16 +3133,20 @@ auto GlobalScope::Impl::builtinOperands(P op, const Ty* l, const Ty* r, const Ty
     int rank = res ? conversionRank(res, param, 0, false) : NotViable;
     if (rank >= 4)
       return false;
-    out = {true, f, rank, res};
+    out = {true, f, rank, res, foundIn, res};
     return true;
   };
-  // -1: a better, 1: b better, 0: neither ([over.ics.rank] 2, 3.2, 3.3).
-  auto compare = [](const Sequence& a, const Sequence& b) -> int {
+  // Of the conversions to the parameters pa and pb, -1: a better, 1: b better, 0: neither ([over.ics.rank] 2, 3.2, 3.3).
+  auto compare = [&](const Sequence& a, const Ty* pa, const Sequence& b, const Ty* pb) -> int
+  {
     if (a.userDefined != b.userDefined)
       return a.userDefined ? 1 : -1;
-    if (a.userDefined && (!a.f || a.f != b.f))
+    if (a.userDefined && (!a.f || a.f != b.f || a.in != b.in || a.result != b.result))
       return 0;
-    return a.rank < b.rank ? -1 : a.rank > b.rank ? 1 : 0;
+    if (a.rank != b.rank)
+      return a.rank < b.rank ? -1 : 1;
+    // (`&number` is made a const i32* rather than a const volatile one, 3.2.5, and a pointer to the nearer base, 4.4)
+    return a.from && a.from->kind == TyKind::Pointer && pa->kind == TyKind::Pointer && pb->kind == TyKind::Pointer ? relatedTargetsOrder(a.from, pa, pb) : 0;
   };
   struct Candidate
   {
@@ -3155,7 +3200,7 @@ auto GlobalScope::Impl::builtinOperands(P op, const Ty* l, const Ty* r, const Ty
       bool better = false, worse = false;
       for (size_t i = 0; i < count; ++i)
       {
-        int k = compare(c.sequences[i], d.sequences[i]);
+        int k = compare(c.sequences[i], c.params[i], d.sequences[i], d.params[i]);
         better = better || k < 0;
         worse = worse || k > 0;
       }
@@ -3187,8 +3232,11 @@ auto GlobalScope::Impl::builtinOperands(P op, const Ty* l, const Ty* r, const Ty
   // everywhere.)
   auto taken = [&](size_t i) {
     const Ty* t = i < count ? types.unqualified(types.stripRef(operands[i])) : nullptr;
+    // (a bool as the promoted type where another function, one that gives a pointer, would make a bool of the object)
     if (const Ty* result = i < count ? best->sequences[i].result : nullptr; result && (result->isArithmetic() || result->kind == TyKind::Pointer))
-      return result;
+      return result->kind != TyKind::Bool || chooseConversion(operands[i], result, ConversionKind::ToType, false, nullptr, nullptr, false) == best->sequences[i].f
+               ? result
+               : best->params[i];
     const bool pointer = t && (t->kind == TyKind::Pointer || t->kind == TyKind::Array || t->kind == TyKind::Function);
     return pointer || (best->ofPointers && t && t->kind != TyKind::Class) ? types.decay(operands[i]) : best->params[i];
   };
@@ -3221,37 +3269,27 @@ auto GlobalScope::Impl::pointerComparisonCandidates(P op, const Ty* l, const Ty*
     return false;
   // The pointers the class's implicit conversion operators give, its own and inherited ones; a pointer converts to no
   // other result (an arithmetic type, an enumeration, a class), so those make no candidate here.
-  bool notTaken = false;
-  std::function<void(const Ty*, int)> scan = [&](const Ty* k, int level) {
-    ClassDecl* kd = k && k->kind == TyKind::Class ? classDefinition(k) : nullptr;
-    if (!kd || level > 8)
-      return;
-    Subst ks = substFor(k);
-    for (Decl* m : membersRead(kd))
+  bool notTaken = false, anyTemplate = false;
+  for (const ConversionFunction& c : conversionsFound(a))
+  {
+    if (isExplicit(c))
+      continue;
+    if (c.isTemplate())
     {
-      if (m->kind != NodeKind::FunctionDecl || !(m->flags & DF_Conversion) || isExplicit(static_cast<FunctionDecl*>(m), ks.empty() ? nullptr : &ks))
-        continue;
-      if (!m->templateParams.empty())
-      {
-        notTaken = true;
-        continue;
-      }
-      const Ty* ft = declaredTypeOf(m, ks.empty() ? nullptr : &ks, 0);
-      const Ty* res = ft && ft->kind == TyKind::Function && ft->inner ? types.unqualified(types.stripRef(ft->inner)) : nullptr;
-      if (!res || !res->isKnown() || types.isDependent(res))
-        notTaken = true;
-      else if (res->kind == TyKind::MemberPointer || res->kind == TyKind::Nullptr)
-        notTaken = notTaken || null; // (nullptr converts to a pointer to member too, and is a nullptr_t)
-      else if (res->kind == TyKind::Pointer && std::find(out.begin(), out.end(), res) == out.end())
-        out.push_back(res);
+      anyTemplate = true;
+      continue;
     }
-    std::vector<const Ty*> bases;
-    if (directBases(k, kd, bases))
-      for (const Ty* base : bases)
-        scan(base, level + 1);
-  };
-  scan(a, 0);
-  if (notTaken || out.empty())
+    const Ty* res = c.result && !types.isDependent(c.result) ? types.unqualified(types.stripRef(c.result)) : nullptr;
+    if (!res)
+      notTaken = true;
+    else if (res->kind == TyKind::MemberPointer || res->kind == TyKind::Nullptr)
+      notTaken = notTaken || null; // (nullptr converts to a pointer to member too, and is a nullptr_t)
+    else if (res->kind == TyKind::Pointer && std::find(out.begin(), out.end(), res) == out.end())
+      out.push_back(res);
+  }
+  if (anyTemplate && null)
+    notTaken = notTaken || chooseConversion(types.unqualified(types.stripRef(l)) == a ? l : r, b, ConversionKind::ToType, false, nullptr, nullptr, false);
+  if (notTaken || (out.empty() && !(anyTemplate && !null)))
   {
     out.clear();
     return true;
@@ -3268,6 +3306,8 @@ auto GlobalScope::Impl::pointerComparisonCandidates(P op, const Ty* l, const Ty*
     if (std::find(out.begin(), out.end(), other) == out.end())
       out.push_back(other);
   }
+  if (anyTemplate)
+    addQualifiedPointers(out, true);
   return true;
 }
 
@@ -3306,7 +3346,7 @@ auto GlobalScope::Impl::freeOperatorAgainstBuiltin(FunctionDecl* f, const Subst*
     if (!t || t->kind != TyKind::Class)
       continue;
     anyClass = true;
-    reached[i] = contextualBool ? (convertsByOperator(t, types.boolType(), 0, 0, true) ? types.boolType() : nullptr) : scalarConversionOf(t);
+    reached[i] = contextualBool ? (convertsByOperator(t, types.boolType(), 0, 0, true) ? types.boolType() : nullptr) : scalarConversionOf(t, false);
     if (!reached[i])
       return 1; // no built-in operator takes it
   }
@@ -3372,7 +3412,7 @@ auto GlobalScope::Impl::memberOperatorAgainstBuiltin(FunctionDecl* f, const Subs
       return t;
     if (contextualBool)
       return convertsByOperator(t, types.boolType(), 0, 0, true) ? types.boolType() : nullptr;
-    return scalarConversionOf(t);
+    return scalarConversionOf(t, false);
   };
   const Ty* lb = reached(l);
   const Ty* rb = reached(r);
@@ -3382,36 +3422,7 @@ auto GlobalScope::Impl::memberOperatorAgainstBuiltin(FunctionDecl* f, const Subs
   return userDefined && r->kind != TyKind::Class ? -1 : 1;
 }
 
-auto GlobalScope::Impl::collectScalarConversions(const Ty* cls, const Ty*& found, bool& ambiguous, int depth) -> void
-{
-  if (!cls || cls->kind != TyKind::Class || depth > 8)
-    return;
-  Scope* s = classScopeOf(cls);
-  if (!s || !s->owner || s->owner->kind != NodeKind::ClassDecl)
-    return;
-  Subst subst = substFor(cls);
-  for (Decl* m : membersRead(static_cast<ClassDecl*>(s->owner)))
-  {
-    if (m->kind != NodeKind::FunctionDecl || !(m->flags & DF_Conversion) || isExplicit(static_cast<FunctionDecl*>(m), &subst))
-      continue;
-    const Ty* ft = declaredTypeOf(m, &subst, 0);
-    if (!ft || ft->kind != TyKind::Function || !ft->inner || !ft->inner->isKnown() || types.isDependent(ft->inner))
-      continue;
-    const Ty* t = types.unqualified(types.stripRef(ft->inner));
-    if (t->kind == TyKind::Class || t->kind == TyKind::Void || t->kind == TyKind::Lambda)
-      continue;
-    if (found && found != t)
-      ambiguous = true;
-    found = t;
-  }
-  ClassDecl* def = classDefinition(cls);
-  std::vector<const Ty*> bases;
-  if (def && directBases(cls, def, bases))
-    for (const Ty* b : bases)
-      collectScalarConversions(b, found, ambiguous, depth + 1);
-}
-
-auto GlobalScope::Impl::convertsByOperator(const Ty* a, const Ty* param, int depth, int baseDepth, bool allowExplicit, bool rvalues) -> bool
+auto GlobalScope::Impl::convertsByOperator(const Ty* a, const Ty* param, int depth, int baseDepth, bool allowExplicit) -> bool
 {
   (void)depth;
   (void)baseDepth;
@@ -3440,27 +3451,15 @@ auto GlobalScope::Impl::convertsByOperator(const Ty* a, const Ty* param, int dep
     return any(a, 0);
   }
   // The one rule codegen converts by (design.md 24, chooseConversion), so that an overload is viable
-  // through an operator exactly when the call can run it. rvalues: a parameter binding an rvalue,
-  // which an operator returning an lvalue reference does not give.
+  // through an operator exactly when the call can run it.
   // (An ambiguous conversion is still a user-defined one, the overload viable; a call that chooses it is an error.)
   if (param->kind == TyKind::LRef && param->inner && !isConstObject(param->inner))
     return referenceFrom(param, object, allowExplicit).by != GlobalScope::ObjectFrom::By::Nothing; // (a non-const `T&`)
   Subst args;
   bool ambiguous = false;
-  FunctionDecl* f = chooseConversion(object, param, GlobalScope::ConversionKind::ToType, allowExplicit, nullptr, &args, allowExplicit, &ambiguous);
-  if (ambiguous || !f)
-    return ambiguous;
-  if (rvalues)
-  {
-    const Ty* ft = declaredTypeOf(f, args.empty() ? nullptr : &args, 0);
-    const Ty* result = ft && ft->kind == TyKind::Function ? ft->inner : nullptr;
-    if (result && !f->templateParams.empty())
-      result = substitute(result, args);
-    if (result && result->kind == TyKind::LRef && result->inner && result->inner->kind != TyKind::Function)
-      return false;
-  }
-  return true;
+  return chooseConversion(object, param, GlobalScope::ConversionKind::ToType, allowExplicit, nullptr, &args, allowExplicit, &ambiguous) || ambiguous;
 }
+
 auto GlobalScope::Impl::whenMemberHolds(Decl* m, const Subst& subst, int depth) -> std::optional<bool>
 {
   Decl* c = m ? m->parent : nullptr;
@@ -3592,35 +3591,6 @@ auto GlobalScope::Impl::constNamedReturn(const Stmt* body, const Ty* result, con
   return candidate;
 }
 
-auto GlobalScope::Impl::conversionFunctionTo(const Ty* a, const Ty* target, Subst& subst, int baseDepth) -> FunctionDecl*
-{
-  if (baseDepth > 8 || !target)
-    return nullptr;
-  Scope* s = classScopeOf(a);
-  if (!s || !s->owner || s->owner->kind != NodeKind::ClassDecl)
-    return nullptr;
-  Subst own = substFor(a);
-  for (Decl* m : membersRead(static_cast<ClassDecl*>(s->owner)))
-  {
-    if (m->kind != NodeKind::FunctionDecl || !(m->flags & DF_Conversion) || !m->templateParams.empty())
-      continue;
-    const Ty* ft = declaredTypeOf(m, own.pairs.empty() ? nullptr : &own, 0);
-    if (ft && ft->kind == TyKind::Function && types.unqualified(ft->inner) == types.unqualified(target))
-    {
-      subst = own;
-      return static_cast<FunctionDecl*>(m);
-    }
-  }
-  ClassDecl* def = classDefinition(a);
-  std::vector<const Ty*> bases;
-  if (def && directBases(a, def, bases))
-    for (const Ty* b : bases)
-      if (b->kind == TyKind::Class)
-        if (FunctionDecl* f = conversionFunctionTo(b, target, subst, baseDepth + 1))
-          return f;
-  return nullptr;
-}
-
 // [over.call.object] 2: an object no call operator of which takes the arguments is called through
 // what a conversion function of it gives, a pointer or a reference to a function: the type (as the
 // conversion gives it) of the one whose parameters take them best; null for none. A surrogate never
@@ -3628,41 +3598,20 @@ auto GlobalScope::Impl::conversionFunctionTo(const Ty* a, const Ty* target, Subs
 auto GlobalScope::Impl::surrogateFunction(const Ty* object, const std::vector<const Ty*>& args, bool& ambiguous, FunctionDecl** chosen, const Ty** only) -> const Ty*
 {
   ambiguous = false;
-  bool constObject = isConstObject(types.stripRef(object));
-  bool volatileObject = object && types.stripRef(object)->isVolatile;
-  std::vector<std::pair<const Ty*, FunctionDecl*>> given;
-  std::function<void(const Ty*, int)> collect = [&](const Ty* cls, int depth)
+  std::vector<const Ty*> given;
+  for (const ConversionFunction& c : conversionsFound(object))
   {
-    Scope* s = cls && cls->kind == TyKind::Class && depth <= 8 ? classScopeOf(cls) : nullptr;
-    if (!s || !s->owner || s->owner->kind != NodeKind::ClassDecl)
-      return;
-    Subst subst = substFor(cls);
-    for (Decl* m : membersRead(static_cast<ClassDecl*>(s->owner)))
-    {
-      if (m->kind != NodeKind::FunctionDecl || !(m->flags & DF_Conversion) || !m->templateParams.empty() ||
-          isExplicit(static_cast<FunctionDecl*>(m), &subst) || (constObject && !(m->flags & DF_Const)) ||
-          (volatileObject && !(m->flags & DF_Volatile)))
-        continue;
-      const Ty* ft = declaredTypeOf(m, &subst, 0);
-      const Ty* t = ft && ft->kind == TyKind::Function ? ft->inner : nullptr;
-      if (!t || !t->isKnown() || types.isDependent(t))
-        continue;
-      const Ty* callee = types.unqualified(types.stripRef(t));
-      if (callee->kind == TyKind::Pointer)
-        callee = types.unqualified(callee->inner);
-      if (callee->kind == TyKind::Function && std::none_of(given.begin(), given.end(), [&](const auto& g) { return g.first == t; }))
-        given.push_back({t, static_cast<FunctionDecl*>(m)});
-    }
-    ClassDecl* def = classDefinition(cls);
-    std::vector<const Ty*> bases;
-    if (def && directBases(cls, def, bases))
-      for (const Ty* b : bases)
-        collect(b, depth + 1);
-  };
-  collect(types.unqualified(types.stripRef(object)), 0);
+    if (!c.result || types.isDependent(c.result) || isExplicit(c) || !calledOn(c.f, object))
+      continue;
+    const Ty* callee = types.unqualified(types.stripRef(c.result));
+    if (callee->kind == TyKind::Pointer)
+      callee = types.unqualified(callee->inner);
+    if (callee->kind == TyKind::Function && std::find(given.begin(), given.end(), c.result) == given.end())
+      given.push_back(c.result);
+  }
   const Ty* best = nullptr;
   std::vector<int> bestRanks;
-  for (const auto& [t, function] : given)
+  for (const Ty* t : given)
   {
     const Ty* callee = types.unqualified(types.stripRef(t));
     callee = callee->kind == TyKind::Pointer ? types.unqualified(callee->inner) : callee;
@@ -3680,16 +3629,17 @@ auto GlobalScope::Impl::surrogateFunction(const Ty* object, const std::vector<co
       worse = worse || ranks[i] > bestRanks[i];
     }
     if (better && !worse)
-    {
       best = t, bestRanks = ranks, ambiguous = false;
-      if (chosen)
-        *chosen = function;
-    }
     else if (better == worse)
       ambiguous = true;
   }
+  // The function that gives it, as any conversion of the object to that type runs it: two alike (two bases have one each) are an
+  // ambiguous call.
+  if (best && !ambiguous)
+    if (FunctionDecl* f = chooseConversion(object, best, ConversionKind::ToType, false, nullptr, nullptr, false, &ambiguous); chosen)
+      *chosen = f;
   if (only)
-    *only = !best && given.size() == 1 ? given[0].first : nullptr;
+    *only = !best && given.size() == 1 ? given[0] : nullptr;
   return best;
 }
 
@@ -5536,6 +5486,18 @@ auto GlobalScope::Impl::moreQualified(const Ty* x, const Ty* y) -> bool
   return (x->isConst || !y->isConst) && (x->isVolatile || !y->isVolatile) && (x->isConst != y->isConst || x->isVolatile != y->isVolatile);
 }
 
+auto GlobalScope::Impl::orderReferences(const Ty* a, const Ty* b, bool& ofA, bool& ofB) -> void
+{
+  if (!ofA || !ofB || !a->isReference() || !b->isReference())
+    return;
+  if (a->kind != b->kind)
+    (a->kind == TyKind::LRef ? ofB : ofA) = false;
+  else if (moreQualified(a->inner, b->inner))
+    ofB = false;
+  else if (moreQualified(b->inner, a->inner))
+    ofA = false;
+}
+
 auto GlobalScope::Impl::moreSpecialized(FunctionDecl* a, FunctionDecl* b, size_t count, const Subst* ofA, const Subst* ofB) -> bool
 {
   const Ty* at = declaredTypeOf(a, ofA, 0);
@@ -5553,17 +5515,7 @@ auto GlobalScope::Impl::moreSpecialized(FunctionDecl* a, FunctionDecl* b, size_t
       return false;
     bool aOk = aAtLeast && orderingDeduces(tb, bPack, ta, aPack, fromA);
     bool bOk = bAtLeast && orderingDeduces(ta, aPack, tb, bPack, fromB);
-    if (aOk && bOk && ta->isReference() && tb->isReference())
-    {
-      if (ta->kind == TyKind::LRef && tb->kind == TyKind::RRef)
-        bOk = false;
-      else if (tb->kind == TyKind::LRef && ta->kind == TyKind::RRef)
-        aOk = false;
-      else if (moreQualified(ta->inner, tb->inner))
-        bOk = false;
-      else if (moreQualified(tb->inner, ta->inner))
-        aOk = false;
-    }
+    orderReferences(ta, tb, aOk, bOk);
     aAtLeast = aOk;
     bAtLeast = bOk;
     if (!aAtLeast)
@@ -6936,7 +6888,9 @@ auto GlobalScope::Impl::compareUserDefined(const Ty* arg, const Ty* paramA, int 
                                      : pa->kind != TyKind::Class && pb->kind != TyKind::Class;
     const Ty* resultA = from->kind == TyKind::Class && !from->isBraceList() && pa != pb && oneFunction ? viaFunction(pa, fa) : nullptr;
     const Ty* resultB = resultA ? viaFunction(pb, fb) : nullptr;
-    if (resultA && resultB && fa == fb && resultA->isKnown() && !types.isDependent(resultA))
+    // (two specializations of one conversion function template are two functions: `f(i32)` beside `f(f64)` given an object with
+    // a `template<typename T> operator T()` is ambiguous; until 2026-12-25 the first declared was called, silently)
+    if (resultA && resultB && fa == fb && resultA == resultB && resultA->isKnown() && !types.isDependent(resultA))
     {
       const Ty* result = types.unqualified(types.stripRef(resultA));
       int ra = conversionRank(result, pa), rb = conversionRank(result, pb);
@@ -6996,15 +6950,15 @@ auto GlobalScope::Impl::compareUserDefined(const Ty* arg, const Ty* paramA, int 
       const bool lvalueFirst = paramA->kind == TyKind::LRef;
       const GlobalScope::ObjectFrom& named = lvalueFirst ? a : b;
       const GlobalScope::ObjectFrom& made = lvalueFirst ? b : a;
-      if (paramA->kind == paramB->kind || named.by != By::Conversion || made.by != By::Conversion || named.result->kind != TyKind::LRef)
+      // (but what an `operator Item&&()` refers to, which the rvalue reference is bound to directly, is as good)
+      if (paramA->kind == paramB->kind || named.by != By::Conversion || made.by != By::Conversion || named.result->kind != TyKind::LRef ||
+          made.result->isReference())
         return 0;
       if (pa->kind == TyKind::Class)
       {
         const GlobalScope::ObjectFrom best = objectFrom(pa, arg, true);
         return best.by == By::Conversion && best.function == named.function ? (lvalueFirst ? -1 : 1) : 0;
       }
-      if (made.result->isReference()) // (to a number: what the rvalue reference is bound to directly is as good)
-        return 0;
       Subst opArgs;
       bool twoOperators = false;
       const FunctionDecl* best =
@@ -7487,6 +7441,8 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
       return a.resultRank < b.resultRank;
     if (!someBetter && a.f->templateParams.empty() && !b.f->templateParams.empty())
       return true;
+    if (!someBetter && a.conversion && b.conversion && a.conversion->isTemplate() == b.conversion->isTemplate())
+      return moreConstrainedConversion(*a.conversion, *b.conversion);
     const bool templates = !a.f->templateParams.empty() && !b.f->templateParams.empty();
     if (!someBetter && templates && moreSpecialized(a.f, b.f, argTypes.size(), a.subst, b.subst))
       return true; // `f(Vector<T>)` over `f(T&)`: C++'s partial ordering of function templates

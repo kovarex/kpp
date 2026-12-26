@@ -1,0 +1,41 @@
+// spec: a call of overloads that an object takes through a conversion operator template, each through another specialization, is ambiguous: these are two functions, and nothing compares what they give ([over.ics.rank] 3.3); a requirement of such a call does not hold. One that another argument decides is called
+// factorio: none; until 2026-12-25 what the first overload's specialization gives was weighed for both, silently: `1 1 5` for three errors in C++, and the requirements held
+// error: overloads_reached_through_a_conversion_template_are_ambiguous_is_error.kpp:32: error: the call of over with (Any) is ambiguous between int32(double) (
+// error: overloads_reached_through_a_conversion_template_are_ambiguous_is_error.kpp:33: error: the call of over with (Refers) is ambiguous between int32(double) (
+// error: overloads_reached_through_a_conversion_template_are_ambiguous_is_error.kpp:34: error: the call of one with (Any) is ambiguous between int32(const char*) (
+class Any
+{
+public:
+  template<typename T> implicit operator T() const { return T(1); }
+};
+
+class Refers
+{
+public:
+  template<typename T> implicit operator const T&() const
+  {
+    static const T value = T(2);
+    return value;
+  }
+};
+
+i32 over(i32) { return 1; }
+i32 over(f64) { return 2; }
+i32 beside(f64, i32) { return 3; }
+i32 beside(i32, i64) { return 4; }
+i32 one(f64) { return 5; }
+i32 one(const char*) { return 6; }
+
+template<typename T>
+concept Overloaded = requires (const T& object) { over(object); };
+
+i32 ofValue() { return over(Any()); }
+i32 ofReference() { return over(Refers()); }
+i32 ofPointer() { return one(Any()); }
+
+i32 main()
+{
+  std::println(beside(Any(), 1), " ", Overloaded<Any>, " ", Overloaded<Refers>);
+  std::println(ofValue(), " ", ofReference(), " ", ofPointer());
+  return 0;
+}

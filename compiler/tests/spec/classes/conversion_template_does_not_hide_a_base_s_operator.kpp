@@ -1,0 +1,23 @@
+// spec: a conversion operator of a derived class hides a base's to the same type ([class.conv.fct] 5), and a template hides a base's template of the same form alone: `template<typename T> implicit operator T() const` beside an inherited `implicit operator i32() const`, which is no template and so the better one ([over.match.best.general] 2.4)
+// factorio: none; until 2026-12-25 the derived class's template hid it, silently: 2 for the first 1
+struct Base { implicit operator i32() const { return 1; } };
+struct Derived : Base { template<typename T> implicit operator T() const { return T(2); } };
+
+struct Other { template<typename T> implicit operator T() const { return T(1); } };
+struct Own : Other { implicit operator i32() const { return 2; } };
+struct Again : Other { template<typename T> implicit operator T() const { return T(3); } };
+
+i32 take(i32 n) { return n; }
+
+i32 main()
+{
+  i32 number = Derived();
+  i64 large = Derived();
+  constexpr i32 constant = Derived();
+  std::println(number, " ", large, " ", constant, " ", take(Derived()), " ", i32(Derived()));
+  i32 own = Own();
+  i64 inherited = Own();
+  i32 again = Again();
+  std::println(own, " ", inherited, " ", again);
+  return 0;
+}

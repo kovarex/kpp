@@ -1199,7 +1199,8 @@
   // that is et's, derived from it or converting to it), and the value no list. A value of a type not
   // known is et's own. Codegen's initializesWhole follows the same rule.
   bool bracesElided(const Ty* et, Expr* value, const Ty* vt, int depth);
-  // The same for a constant (bracesElidedAround), and for a value of type vt that is or is not a string literal.
+  // The same for a constant (bracesElidedAround), and for a value of type vt that is or is not a string literal (vt: an
+  // lvalue's a T&, an rvalue's a T&&, a T of either: which conversion function an object runs).
   bool bracesElidedAround(const Ty* et, const ConstValue& value, int depth);
   bool bracesElided(const Ty* et, bool literal, const Ty* vt, int depth);
 

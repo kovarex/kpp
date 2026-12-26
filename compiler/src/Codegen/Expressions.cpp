@@ -3135,7 +3135,7 @@ auto codegen::Emitter::assignedObject(const Ty* t, BinaryExpr* b) -> AssignedObj
     if (std::optional<std::string> bound = boundByConversion(reference, b->rhs, false, b))
       return {*bound, reference->kind == TyKind::RRef ? Given::Ending : Given::ConstLvalue};
   }
-  if (otherClass && (conversionOperator(from, t, b) || findConstructor(t, {argumentType(b->rhs, b->rhs->ty, types)}, b) ||
+  if (otherClass && (conversionOperator(conversionObject(b->rhs), t, b) || findConstructor(t, {argumentType(b->rhs, b->rhs->ty, types)}, b) ||
                      global.converts(argumentType(b->rhs, b->rhs->ty, types), t)))
     return {convertedTemporary(t, b->rhs, b)}; // (a typed union from an alternative's value)
   // A temporary of the class, destroyed at the statement's end.

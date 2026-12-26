@@ -162,7 +162,7 @@
   // initializer_list<InElementType>, RawAllocatorArgsType&&...)` of a TArray); a pack of a constructor template's own is
   // none, as clang and g++ have it.
   bool isListConstructor(FunctionDecl* f, const Subst& s);
-  // A class with a conversion operator, its own or a base's (any: it may make the class a construction takes).
+  // A class with a conversion operator, its own or a base's: any, also one that no use of an object finds (conversionsFound).
   bool hasConversionOperator(const Ty* k, int level = 0);
   // Whether a value of type `from` copy-initialises class `to` by an ambiguous conversion ([over.match.copy] 1.1,
   // [over.best.ics] 10): two of its converting constructors, or one and a conversion function of the value's class, take the
@@ -183,7 +183,22 @@
 
     bool refQualified() const { return FunctionDecl::RefQualifier(this->f->refQualifier) != FunctionDecl::RefQualifier::None; }
     bool isTemplate() const { return !this->f->templateParams.empty(); }
+    // (one declaration in two instances of a class template is two functions)
+    bool same(const ConversionFunction& other) const { return this->f == other.f && this->in == other.in; }
   };
+  // The conversion functions that a use of an object of class cls finds, its own and those it inherits, its own class's first:
+  // none that a derived class's to the same type hides ([class.conv.fct] 5: `i32&` and `i32` are two types; a template's, one of
+  // the same form alone), and none that its own requires clause rules out ([over.match.viable] 3), which hides a base's all the
+  // same. The result of a template is as it is declared, of its own parameters; null: not known here.
+  std::vector<ConversionFunction> conversionsFound(const Ty* cls);
+  // The same, each with what candidate makes of it (a template's parameters deduced, its result): false where it is none.
+  // ofOneName: they are what one name finds (`object.operator T()`), a class's own hides all of its bases'.
+  template<typename Candidate>
+  std::vector<ConversionFunction> conversionsFound(const Ty* cls, Candidate&& candidate, bool ofOneName = false);
+  bool isExplicit(const ConversionFunction& function) { return this->isExplicit(function.f, function.args.empty() ? nullptr : &function.args); }
+  // Whether member function f is called on an object given as `from`: a const object calls const ones only, a volatile one
+  // volatile ones, an lvalue (T&) none declared `&&`, an rvalue (T&&) none declared `&` that is not const (a plain T: not known).
+  bool calledOn(const FunctionDecl* f, const Ty* from);
   // The types that a contextual implicit conversion could make of an object of class `from` ([conv] 5: `delete object` a pointer,
   // ToPointer; a switch's condition an integer or an enumeration, ToIntegral): what its conversion functions, and those it
   // inherits, that are not explicit give, whatever object each of them is called on. The conversion is to the one there is.
@@ -200,8 +215,12 @@
   // 5: `const T&` what a function refers to before a temporary). Null where there is none, or two alike (ambiguous, with the
   // functions between which it is).
   const ConversionFunction* conversionToCopy(const Ty* t, ClassDecl* def, const Ty* object, std::vector<ConversionFunction>& functions, bool& ambiguous);
-  // The one of them that is better than every other; null where two are equally good (ambiguous) or there is none.
-  const ConversionFunction* bestConversion(const std::vector<ConversionFunction>& functions, bool& ambiguous);
+  // Whether a is better than b, which is as good by all that comes before ([over.match.best.general] 2.5, 2.6): the more
+  // specialized of two templates, then the more constrained of two functions of one class.
+  bool moreConstrainedConversion(const ConversionFunction& a, const ConversionFunction& b);
+  // The one of them that is better than every other; null where two are equally good (ambiguous) or there is none. named: they are
+  // what one name finds, of which two bases' are equally good whatever the object.
+  const ConversionFunction* bestConversion(const std::vector<ConversionFunction>& functions, bool& ambiguous, bool named = false);
   // Which of two types converts better to the type `to` where both conversions have the rank of a conversion ([over.ics.rank]
   // 3.2.1, 4): what is no pointer to a bool, a pointer that needs no qualification conversion besides, a `Middle*` to a
   // `Base*` or a `void*` before a `Derived*`. -1: a, 1: b, 0: neither.
@@ -278,10 +297,15 @@
 
   // The type a class operand of a built-in operator converts to (`area < smallBlueprintAreaSize`
   // with a Const<float>): the result of its one non-explicit conversion operator to a non-class
-  // type, its own or inherited (under its arguments); null when it has none or several.
-  const Ty* scalarConversionOf(const Ty* cls);
-  // GlobalScope::subscriptPointerOf says what it does.
-  const Ty* subscriptPointerOf(const Ty* object, bool* ambiguousOut);
+  // type, its own or inherited (under its arguments); null when it has none or several. A template's may give any other type
+  // too: null beside one (builtinOperands ranks them), unless templates is false.
+  const Ty* scalarConversionOf(const Ty* cls, bool templates = true);
+  // Adds `const T*` for each `T*` among them and, where volatileToo, `const volatile T*` for each `const T*`: a built-in operator's
+  // candidates are of these too ([over.built]), and a class that gives the one by one conversion function and the other by another,
+  // a template's, is taken as neither. (clang's candidates: the volatile ones where an operand is of no class.)
+  void addQualifiedPointers(std::vector<const Ty*>& pointers, bool volatileToo);
+  // GlobalScope::subscriptPointerOf says what it does; for `*object` where dereferenced.
+  const Ty* subscriptPointerOf(const Ty* object, bool* ambiguousOut, bool dereferenced = false);
   // A class object as chooseConversion takes it, from the type an argument presents to overload
   // resolution (argumentType's: an lvalue T&, an xvalue T&&, a prvalue T): an lvalue as T&, an
   // rvalue as T&&, which a ref-qualified conversion operator tells apart.
@@ -301,7 +325,7 @@
   // class takes part through its conversion operators to pointers alone, whatever else it converts to (uLang's TSPtrG:
   // `operator ObjectType*() const` beside `operator bool()`). out: the T* worth ranking, each pointer such an operator
   // gives, the other operand's own and their composite pointer types; empty where the class converts to no pointer,
-  // or where an operator template or one to a pointer to member or nullptr_t makes candidates not taken here. False
+  // or where an operator to a pointer to member or nullptr_t, a template's too, makes candidates not taken here. False
   // when the operands are not a class and a pointer.
   bool pointerComparisonCandidates(P op, const Ty* l, const Ty* r, std::vector<const Ty*>& out);
   // A free operator function f (subst: its class's arguments, for a friend of an instance) against
@@ -323,12 +347,6 @@
   // with exact free operators, converted for every platform.
   int memberOperatorAgainstBuiltin(FunctionDecl* f, const Subst* subst, P op, const Ty* lhs, const Ty* rhs);
 
-  void collectScalarConversions(const Ty* cls, const Ty*& found, bool& ambiguous, int depth);
-
-  // Whether a non-explicit conversion operator of class a, or of one of its bases (under a's
-  // arguments: `Const<float> : Value<float>` with Value's `operator const T&()`), gives a value
-  // that converts to param by a standard conversion. With rvalues, only one that gives a value or
-  // an rvalue reference counts (what an rvalue reference binds), not one that gives an lvalue.
   // Whether t names a member of a class no longer dependent that has none such (a substitution failure).
   bool namesMissingMember(const Ty* t, int depth = 0);
   // Whether t names a member of a class (`typename X<...>::type`), anywhere in it.
@@ -343,7 +361,11 @@
   Formed signatureForms(FunctionDecl* f, const Subst& s, FormingNote* note = nullptr);
   // The error of a constant of f's type or of a default template argument, undecided under s (constWhy: the reason).
   std::string undecidedConstant(FunctionDecl* f, const Subst& s);
-  bool convertsByOperator(const Ty* a, const Ty* param, int depth, int baseDepth = 0, bool allowExplicit = false, bool rvalues = false);
+  // Whether a conversion operator of class a, or of one of its bases (under a's arguments: `Const<float> : Value<float>` with
+  // Value's `operator const T&()`), gives what converts to param by a standard conversion: one that an object given so calls
+  // (a: an lvalue's a T&, an rvalue's a T&&, a T of either), an explicit one with allowExplicit alone. An ambiguous conversion
+  // is one too.
+  bool convertsByOperator(const Ty* a, const Ty* param, int depth, int baseDepth = 0, bool allowExplicit = false);
   // Whether a non-explicit constructor of class p that one argument is enough for takes arg by a standard conversion, its own
   // or one a `using Base::Base;` inherits (not the base's copy or move constructor): a user-defined conversion.
   bool convertsByConstructor(const Ty* arg, const Ty* p, int depth);
@@ -381,9 +403,6 @@
   // it is not volatile; else null.
   const VariableDecl* constNamedReturn(const Stmt* body, const Ty* result, const TypeContext& ctx, int depth);
 
-  // The conversion function of class a (or of a base, whose arguments subst gets) to exactly the
-  // type target, as a conversion-function-id names it: `commands.operator AllowedCommands::Enum()`.
-  FunctionDecl* conversionFunctionTo(const Ty* a, const Ty* target, Subst& subst, int baseDepth = 0);
   // The function type or the pointer to one that a conversion function of object gives and that takes args, as the call `object(args)`
   // calls it ([over.call.object] 2); chosen: set to that conversion function.
   // (only: set to the type that the one such conversion gives, where the object has no other and its function does not take the
@@ -402,8 +421,8 @@
     bool zeroAsPointer = false; // it takes a literal 0 as a pointer, which kpp's own sources never do (design.md, "The core language")
     // A conversion function beside constructors (chooseConstructor): its one parameter is its implicit object parameter, which
     // without a ref-qualifier binds an object that ends as it does any other (plainObject, [over.ics.rank] 3.2.3), and of two
-    // the better result decides before their being templates does ([over.match.best] 2.2).
-    bool conversion = false;
+    // the better result decides before their being templates does ([over.match.best] 2.2), then moreConstrainedConversion.
+    const ConversionFunction* conversion = nullptr;
     bool plainObject = false;
     int resultRank = 0;
     const Subst* subst = nullptr; // the class arguments it is typed with (chooseAmong's candidateSubsts)
@@ -710,6 +729,10 @@
 
   // Whether type x is more cv-qualified than y.
   static bool moreQualified(const Ty* x, const Ty* y);
+
+  // Of two types of which each deduces the other, both references: an lvalue reference is the more specialized, then the more
+  // cv-qualified one ([temp.deduct.partial] 9). ofA, ofB: whether a, b is at least as specialized as the other.
+  static void orderReferences(const Ty* a, const Ty* b, bool& ofA, bool& ofB);
 
   // C++'s partial ordering of function templates ([temp.deduct.partial], [temp.func.order]):
   // whether a is more specialised than b for a call with `count` arguments. a is at least as

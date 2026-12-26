@@ -1,0 +1,58 @@
+// spec: `object.operator i32*()` finds a conversion template's function that gives exactly that type beside the others ([temp.mem] 6): one of the object's class hides its base's as any function of that name does, one that is no template's goes before it, the more specialized of two templates too, and the template's argument is what the type as it is written gives (`operator const i32&()` is `operator T&()` with T const i32)
+// factorio: none; until 2026-12-25 a template's function was found by no name: the base's was called for it, silently (1 for each of the first three 2s), and with no other there was an error
+struct Base
+{
+  implicit operator const i32&() const { return this.n; }
+  implicit operator i32*() { return &this.n; }
+
+  i32 n = 1;
+};
+struct Derived : Base
+{
+  template<typename T> implicit operator T&() const { return this.own; }
+  template<typename T> implicit operator T*() { return &this.own; }
+  i32 ofBase() { return *super::operator i32*(); }
+
+  i32 own = 2;
+};
+struct Beside
+{
+  template<typename T> implicit operator T() const { return T(3); }
+  implicit operator i32() const { return 4; }
+};
+struct Forms
+{
+  template<typename T> implicit operator T() const { return T(); }
+  template<typename T> implicit operator T*() const { return &This::shared; }
+
+  static i32 shared = 5;
+};
+struct Narrow : Base
+{
+  template<typename T> requires (sizeof(T) < 4) implicit operator const T&() const { return This::small; }
+
+  static const i8 small = 6;
+};
+template<typename E> struct Giving
+{
+  template<typename T> requires (sizeof(T) == sizeof(E)) implicit operator T() const { return T(sizeof(E)); }
+};
+struct Both : Giving<i32>, Giving<i64> {};
+
+template<typename T, typename Object> T named(Object& object) { return object.operator T(); }
+
+i32 main()
+{
+  Derived derived;
+  std::println(derived.operator const i32&(), " ", *derived.operator i32*(), " ", *(&derived)->operator i32*(), " ",
+               derived.ofBase());
+  Beside beside;
+  std::println(beside.operator i32(), " ", beside.operator i64(), " ", beside.operator f64());
+  Forms forms;
+  std::println(*forms.operator i32*(), " ", forms.operator i32());
+  Narrow narrow;
+  std::println(narrow.operator const i32&(), " ", narrow.operator const i8&());
+  std::println(named<const i32&>(derived), " ", named<i32>(beside), " ", named<i16>(beside), " ", *named<i32*>(forms));
+  std::println(Both().Giving<i64>::operator i64(), " ", Both().Giving<i32>::operator i32());
+  return 0;
+}

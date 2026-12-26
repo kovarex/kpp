@@ -38,6 +38,12 @@ auto codegen::Emitter::conversionObject(const Value& v) -> const Ty*
   return v.category == Value::Category::Lvalue ? types.lref(v.ty) : types.rref(v.ty);
 }
 
+auto codegen::Emitter::conversionObject(Expr* e) -> const Ty*
+{
+  const Ty* given = argumentType(e, withCurrentArgs(e->ty), types);
+  return isClass(given) ? types.rref(given) : given;
+}
+
 auto codegen::Emitter::conversionOperator(const Ty* from, const Ty* to, Node* at, const Ty** foundIn, bool explicitCast, TemplateArgs* opArgs,
                                           ConversionContext context) -> FunctionDecl*
 {

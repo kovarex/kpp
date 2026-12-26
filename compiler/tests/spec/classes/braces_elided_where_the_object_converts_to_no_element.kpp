@@ -1,0 +1,87 @@
+// spec: a value in a list initializes the part it stands for where its object converts to that part, by the conversion operator that this object takes: one that gives a reference (`operator Item&()`), and the one of two that its constness or value category picks; an object that the operator does not take (a const or a made one for `operator Item() &`) begins the part's own values, its braces elided ([dcl.init.aggr] 15, 16). The bound of an array counted from its values follows
+// factorio: none; until 2026-12-25 `Item items[] = {refers, refers};` was an array of one, refused for its second value, and an `operator Item() &` took a const object's place
+struct Item
+{
+  i32 a = 0;
+  i32 b = 0;
+};
+
+class Refers
+{
+public:
+  implicit operator Item&() { return this.item; }
+  implicit operator i32() const { return 9; }
+
+  Item item{1, 2};
+};
+
+class Gives
+{
+public:
+  implicit operator Item() const { return Item{3, 4}; }
+  implicit operator i32() const { return 8; }
+};
+
+class Both
+{
+public:
+  implicit operator Item() & { return Item{5, 6}; }
+  implicit operator Item() const & { return Item{7, 8}; }
+  implicit operator i32() const { return 6; }
+};
+
+class Lvalue
+{
+public:
+  implicit operator Item() & { return Item{5, 6}; }
+  implicit operator i32() const { return 5; }
+};
+
+struct Holds
+{
+  Item item;
+  i32 after = -1;
+};
+
+void show(const char* what, const Holds& h) { std::println(what, " ", h.item.a, " ", h.item.b, " ", h.after); }
+
+template<usize N>
+void showAll(const char* what, const Item (&items)[N])
+{
+  std::print(what, " ", N, ":");
+  for (const Item& item : items)
+    std::print(" ", item.a, ",", item.b);
+  std::println("");
+}
+
+i32 main()
+{
+  Refers refers;
+  Gives gives;
+  Both both;
+  const Both fixed;
+  Lvalue lvalue;
+  const Lvalue fixedLvalue;
+  show("refers", Holds{refers, 1});
+  show("gives", Holds{gives, 1});
+  show("both", Holds{both, 1});
+  show("fixed", Holds{fixed, 1});
+  show("lvalue", Holds{lvalue, 1});
+  show("fixedLvalue", Holds{fixedLvalue, 1, 2});
+  show("made lvalue", Holds{Lvalue(), 1, 2});
+  Item a[] = {refers, refers};
+  Item b[] = {gives, gives};
+  Item c[] = {both, both};
+  Item d[] = {fixed, fixed};
+  Item e[] = {lvalue, lvalue};
+  Item f[] = {fixedLvalue, fixedLvalue};
+  Item g[] = {Lvalue(), Lvalue()};
+  showAll("refers", a);
+  showAll("gives", b);
+  showAll("both", c);
+  showAll("fixed", d);
+  showAll("lvalue", e);
+  showAll("fixedLvalue", f);
+  showAll("made lvalue", g);
+  return 0;
+}

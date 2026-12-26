@@ -1,0 +1,28 @@
+// spec: `both.operator i64()` of a class with the bases Num<i32> and Num<i64> calls Num<i64>'s conversion operator on that base, by its own name as through a qualifier
+// factorio: none; until 2026-12-25 it called Num<i32>'s on the i32, silently: the 4 and what lies behind it for the 8, and `4 4` for the pointers' `8 4`
+template<typename T> struct Num
+{
+  implicit operator T() const { return this.value; }
+  implicit operator T*() { return &this.value; }
+
+  T value;
+};
+struct Both : Num<i32>, Num<i64>
+{
+  Both() : Num<i32>(4), Num<i64>(8) {}
+
+  i64 wide() const { return this.operator i64(); }
+  i64 qualified() const { return Num<i64>::operator i64(); }
+};
+struct Further : Both { i64 inherited() const { return super::operator i64(); } };
+
+template<typename T> T named(const Both& both) { return both.operator T(); }
+
+i32 main()
+{
+  Both both;
+  std::println(both.operator i32(), " ", both.operator i64(), " ", *both.operator i64*(), " ", *both.operator i32*());
+  std::println(both.wide(), " ", both.qualified(), " ", both.Num<i64>::operator i64(), " ", (&both)->operator i64());
+  std::println(Further().operator i64(), " ", Further().inherited(), " ", named<i32>(both), " ", named<i64>(both));
+  return 0;
+}

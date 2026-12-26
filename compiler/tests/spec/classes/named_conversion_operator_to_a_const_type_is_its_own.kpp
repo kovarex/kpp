@@ -1,0 +1,53 @@
+// spec: `operator const i32()` and `operator i32()` are two functions, also in one class ([class.conv.fct]): `object.operator i32()` names the second alone, one of a derived class does not hide the base's of the other type, and a requirement of the one does not hold for a class that has the other only
+// factorio: none; until 2026-12-25 either name called the first of the two, silently: `2 2 2 2`, `false true`, `3 3 3 3`, and the requirement of one held for the other
+struct Item
+{
+  i32 n = 0;
+};
+
+class Base
+{
+public:
+  implicit operator i32() const { return 1; }
+  implicit operator Item() const { return Item{1}; }
+  implicit operator i32*() { return &this.number; }
+
+  i32 number = 5;
+};
+
+class Leaf : public Base
+{
+public:
+  implicit operator const i32() const { return 2; }
+  implicit operator const Item() const { return Item{2}; }
+  implicit operator i32* const() { return nullptr; }
+};
+
+class Both
+{
+public:
+  implicit operator i64() const { return 3; }
+  implicit operator const i64() const { return 4; }
+  implicit operator Item() const { return Item{3}; }
+  implicit operator const Item() const { return Item{4}; }
+};
+
+template<typename T>
+concept GivesNumber = requires (const T& object) { object.operator i32(); };
+template<typename T>
+concept GivesConstNumber = requires (const T& object) { object.operator const i32(); };
+template<typename T>
+concept GivesConstLong = requires (const T& object) { object.operator const i64(); };
+
+i32 main()
+{
+  Leaf leaf;
+  std::println(leaf.operator i32(), " ", leaf.operator const i32(), " ", leaf.operator Item().n, " ",
+               leaf.operator const Item().n);
+  std::println(leaf.operator i32*() != nullptr, " ", leaf.operator i32* const() == nullptr);
+  const Both both;
+  std::println(both.operator i64(), " ", both.operator const i64(), " ", both.operator Item().n, " ",
+               both.operator const Item().n);
+  std::println(GivesNumber<Leaf>, " ", GivesConstNumber<Leaf>, " ", GivesConstNumber<Base>, " ", GivesConstLong<Base>);
+  return 0;
+}

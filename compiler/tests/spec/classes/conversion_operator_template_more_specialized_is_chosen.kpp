@@ -1,0 +1,45 @@
+// spec: of two conversion operator templates of a class that both give the type asked for, the one that converts to the more specialized type is chosen ([temp.deduct.partial] 3.2: `operator T*()` beside `operator T()`), then the more constrained of two that are alike ([over.match.best.general] 2.6), in the program and in a constant alike
+// factorio: none; until 2026-12-25 a class with two such templates converted to no pointer, "ambiguous"
+template<typename T> concept Integer = std::isIntegral<T>;
+template<typename T> struct Box { T value = T(5); };
+
+struct Any
+{
+  template<typename T> implicit operator T() const { return T(1); }
+  template<typename T> implicit operator T*() const { return nullptr; }
+  template<typename T> implicit operator Box<T>() const { return Box<T>(T(3)); }
+};
+struct Constrained
+{
+  template<typename T> implicit operator T() const { return T(1); }
+  template<Integer T> implicit operator T() const { return T(2); }
+};
+struct Reversed
+{
+  template<typename T> implicit operator T() const requires Integer<T> { return T(2); }
+  template<typename T> implicit operator T() const { return T(1); }
+};
+struct Derived : Constrained { };
+
+i32 take(i32 n) { return n; }
+f64 takeFloat(f64 n) { return n; }
+
+i32 main()
+{
+  Any any;
+  i32 number = any;
+  i32* pointer = any;
+  Box<i32> box = any;
+  std::println(number, " ", pointer == nullptr, " ", box.value);
+  Constrained constrained;
+  Reversed reversed;
+  i64 integer = constrained;
+  f64 real = constrained;
+  std::println(integer, " ", real, " ", take(reversed), " ", takeFloat(reversed), " ", take(Derived()), " ",
+               takeFloat(Derived()));
+  constexpr i32 constant = Constrained();
+  constexpr f64 realConstant = Reversed();
+  constexpr Box<i64> boxConstant = Any();
+  std::println(constant, " ", realConstant, " ", boxConstant.value);
+  return 0;
+}

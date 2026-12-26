@@ -1,0 +1,33 @@
+// spec: a conversion operator that is not marked `implicit` counts in a cast and a direct initialization where it gives the type itself ([over.match.conv] 1, [over.match.ref] 1), not one derived from it: `Item(source)` runs `operator const Item&()` beside `operator const Kin&()`, and an object that converts to a Kin alone makes no Item
+// factorio: none; until 2026-12-25 the one that gives a Kin was run, silently: `2 2 2 2` for the first line, and an Alone made an Item
+struct Item { i32 n = 0; };
+struct Kin : Item { Kin(i32 n) : Item(n) {} };
+struct Source
+{
+  operator const Kin&() { return this.kin; }
+  operator const Item&() const { return this.item; }
+
+  Kin kin = Kin(2);
+  Item item = Item(1);
+};
+struct Marked
+{
+  implicit operator Kin() const { return Kin(3); }
+  operator Item() const { return Item(4); }
+};
+struct Alone { operator Kin() const { return Kin(5); } };
+
+i32 main()
+{
+  Source source;
+  const Source fixed;
+  Item direct(source);
+  const Item& bound = static_cast<const Item&>(source);
+  std::println(direct.n, " ", Item(source).n, " ", static_cast<Item>(source).n, " ", bound.n);
+  std::println(Item(fixed).n, " ", Kin(source).n, " ", Kin(Alone()).n, " ", Item(Kin(Alone())).n);
+  Item copied = Marked();
+  std::println(copied.n, " ", Item(Marked()).n);
+  std::println(std::isConstructible<Item, Alone>, " ", std::isConstructible<Kin, Alone>, " ",
+               std::isConstructible<Item, Source&>);
+  return 0;
+}

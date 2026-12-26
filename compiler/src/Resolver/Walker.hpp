@@ -1086,6 +1086,11 @@
     // The object of an operator function as overload resolution takes it, a class's with its value category: an lvalue T&,
     // anything else T&& ([over.match.funcs] 4: `Ops()(0)` calls `operator()(int) &&`). A plain T says nothing of it.
     const Ty* objectOperand(const Expr* e, const Ty* t);
+    // The conversion function that `object.operator T()` calls (type: T), one of the object's class or of a base to exactly that
+    // type, chosen by the object (as objectOperand has it) as any member function is; functionType: its type. The call records
+    // which instance's function it is, and a template's arguments. Null where there is none; an error where two bases have one, or
+    // the object is const or no lvalue and the function takes none such.
+    FunctionDecl* namedConversion(CallExpr* call, const Ty* object, const Ty* type, uint32_t token, const Ty*& functionType);
 
     // Looks a member up in the class of `objectTy` (after stripping references and const).
     // The instantiation a member found in scope `in` belongs to, seen through an object of type t
@@ -2365,6 +2370,9 @@
     // converts to the class implicitly and when C++ does not define it as deleted (deletedAssignment). True while
     // either type is not known.
     bool probedAssignment(const Ty* l, const Ty* lhsOperand, const Ty* rhs);
+    // Whether the implicit copy and move assignment of class cls take `given`, an object of another class, by two conversions
+    // of which neither is the better (GlobalScope::assignedFrom).
+    bool ambiguousAssignment(const Ty* cls, const Ty* given);
     // A requirement's probe of `u[X] = x` and of `u = x` of a value of X's type, X (alternative) of a class and x an argument of
     // the type given, or of a braced list's: whether the alternative is set (design.md 8.5). x comes first, so a value of X's
     // class is moved, and where u holds another alternative X is built of x, whatever operator= takes it where X is held.
@@ -2392,7 +2400,7 @@
     // Explicit by default: a conversion operator of class t (or of a base) to a scalar that has no mark, which a built-in
     // operator does not take (toFunction: to a pointer or reference to a function, which a call of a t does not take);
     // scalar: what it gives, as declared. Null when there is none, or while converting.
-    FunctionDecl* unmarkedScalarConversion(const Ty* t, const Ty*& scalar, int depth = 0, bool toFunction = false);
+    FunctionDecl* unmarkedScalarConversion(const Ty* t, const Ty*& scalar, bool toFunction = false);
     // The built-in operator op (as written: `+`, `[]`) on a class operand side that converts only through such an
     // operator: the rule's error naming it, true; false when side has none.
     bool reportUnmarkedOperand(const Ty* side, const std::string& op, uint32_t token);

@@ -209,8 +209,9 @@ Clang's model, one file at a time with every name declared before its use, canno
   partial specializations that both match, neither more specialized than the other, are ambiguous: an error where the
   type is named.
 - **A pack inside an argument** orders templates as a pack at the end of the list does ([temp.deduct.type] 9), for
-  partial specializations and calls: `Width<Row<T>>` and `Width<Row<T, Rest...>>` are more specialized than
-  `Width<Row<Ts...>>`, and `f(Row<T, U>)` and `f(Row<i32, Rest...>)` are ambiguous for a `Row<i32, i64>`.
+  partial specializations, calls and conversion functions: `Width<Row<T>>` and `Width<Row<T, Rest...>>` are more
+  specialized than `Width<Row<Ts...>>`, and `f(Row<T, U>)` and `f(Row<i32, Rest...>)` are ambiguous for a
+  `Row<i32, i64>`.
 - A partial specialization of a class or variable template one of whose parameters no argument it writes deduces
   (the parameter only in a value computed from it, `F<BoolConstant<isInt<T>>>`, in a name qualified by it, in a
   decltype, or in no argument) never matches, and is an error where it is declared, as C++ makes it ill-formed
@@ -1666,9 +1667,10 @@ a class with a part whose class has an `operator=(Part&)` alone is `operator=(X&
 **Smaller rules of C++**, each as clang and g++ have it:
 - `c ? throw x : a` is `a`, its value category too.
 - An object no call operator of which takes the arguments is called through a conversion to a pointer or a reference
-  to a function, chosen by the arguments among its conversions; a call operator that takes them is used first, where
-  C++ can call the two ambiguous (`t(4)` with `operator()(long)` and a conversion to `int (*)(int)`: kpp calls the
-  operator).
+  to a function, chosen among its marked conversions by how each takes the object and by how its function takes every
+  argument, two alike being an error ([over.call.object] 2); std::isInvocable, std::InvokeResult and std::Function ask
+  the same. A call operator that takes the arguments is used first, where C++ can call the two ambiguous (`t(4)` with
+  `operator()(long)` and a conversion to `int (*)(int)`: kpp calls the operator).
 - A lambda holds a copy as the variable's own type, const only where that is; the body of one that is not `mutable`
   sees it as const, and a lambda in it that captures it copies a const object. `[&w = e]` declares `auto& w = e`.
 - An array captured by copy is copied element by element.
@@ -6068,19 +6070,36 @@ the constants, the type traits and code generation ask (`GlobalScope::objectFrom
   to its own class or to a base of it is never called ([class.conv.fct] 4).
 - **Among conversion functions** the one is taken that takes the object best (const, `&`, `&&`), then the one whose
   result needs the better conversion ([over.match.best] 2.2, [over.ics.rank]): a pointer without an added const before
-  one with it, a nearer base's before a farther one's. A derived class's function hides a base's only where both
-  convert to one type, and two bases' functions alike are an error.
+  one with it, a nearer base's before a farther one's; then a function before a template's, the more specialized of
+  two templates by the types they convert to, and the more constrained of two that one class declares. One whose own
+  requires clause does not hold converts nothing. Two alike are an error: those of two bases too, though one class
+  template declares both, and two specializations of one template (`f(s)` of `f(i32)` and `f(f64)`, given s with a
+  `template<typename T> operator T()`).
+- **A derived class's function hides a base's** where both convert to exactly one type (`operator const i32()` hides
+  no `operator i32()`), whatever their const, `&`, `&&` and requires clauses, one that does not hold too; the types of
+  two templates are the same but for the parameters' names (`operator T*()` in both). What is hidden converts nothing.
+- **`s.operator T()`** names the functions that convert to exactly T, a template's too, its parameters deduced from T
+  as it is written (`operator const i32&()` is `template<typename U> operator U&()` with U a `const i32`); those of a
+  class hide its bases'. s picks one of them as a call of any member function does: by its const and its value
+  category, a function before a template's, the more specialized of two templates, by requires clauses, and ambiguously
+  where two bases have one each. `s.Base::operator T()` and `super::operator T()` name the base's.
+- **An unmarked function** converts s in a direct initialization and a cast alone, and only where it gives the type
+  itself, or a pointer that a qualification conversion makes it: one that gives a class derived from T makes no T
+  ([over.match.conv] 1, [over.match.ref] 1).
 - **A number, an enumeration or a pointer** is the result of one conversion function and at most one standard
   conversion; braces around s narrow after the function as they do before it. `switch (s)`, `delete s` and the count of
   `new T[s]` take the one type of their kind that s's marked functions name, none or several being an error ([conv] 5).
   An operand of a built-in operator is what the function gives, with no second conversion ([over.match.oper] 9), and
-  the index of a subscript an integer or an unscoped enumeration.
+  the index of a subscript an integer or an unscoped enumeration. A template that takes s takes part in that choice for
+  each type it can give ([over.built]): beside an `operator i32()` it gives every other number, so `s + 1` is ambiguous,
+  and beside an `operator i32*()` a `const i32*`, so `*s`, `s[0]` and `s == nullptr` are.
 - **A reference to a T** given s binds what a function gives as an lvalue of T (for a `T&&`, as an object that ends);
   a `const T&` or a `T&&` binds a temporary otherwise, which is made as a copy-initialization makes a T. Where s's best
   function gives an lvalue, a `T&&` binds nothing: an error ([dcl.init.ref] 5, [over.match.ref]). Direct
   initializations take unmarked functions for it too, never unmarked constructors.
 - **Two overloads** `f(const T&)` and `f(T&&)`, given s, are alike where two different functions serve them, an
-  error, unless the function that takes s best of all gives an lvalue.
+  error, unless the function that takes s best of all gives an lvalue and the `T&&` would bind a new object. An
+  assignment `t = s` picks one of T's implicit operators, the copy's and the move's, by the same rule.
 
 ### What a reference binds, and how long a temporary lives
 

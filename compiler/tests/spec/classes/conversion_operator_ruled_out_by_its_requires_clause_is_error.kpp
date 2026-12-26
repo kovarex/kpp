@@ -1,0 +1,65 @@
+// spec: a conversion operator of a class template whose requires clause its class's arguments do not meet converts nothing ([over.match.viable] 3): not a variable's, an argument's or a result's initializer, a cast, an operand, a condition, an index or a call
+// factorio: none; until 2026-12-25 each of these ran the operator, silently
+// error: conversion_operator_ruled_out_by_its_requires_clause_is_error.kpp:40: error: a class (Number<int64>) does not convert to int32: it has no implicit conversion operator to a scalar
+// error: conversion_operator_ruled_out_by_its_requires_clause_is_error.kpp:43: error: a class (Number<int64>) does not convert to int32: it has no implicit conversion operator to a scalar
+// error: conversion_operator_ruled_out_by_its_requires_clause_is_error.kpp:45: error: no operator+ between Number<int64> and int32
+// error: conversion_operator_ruled_out_by_its_requires_clause_is_error.kpp:46: error: the built-in subscript takes an integer ([expr.sub] 1), and Number<int64> converts to none
+// error: conversion_operator_ruled_out_by_its_requires_clause_is_error.kpp:54: error: no operator* takes Pointer<int64>
+// error: conversion_operator_ruled_out_by_its_requires_clause_is_error.kpp:36: error: codegen does not support a conversion from Number<int64> to int32 yet (in given<int64>(), requested by main())
+// error: conversion_operator_ruled_out_by_its_requires_clause_is_error.kpp:44: error: codegen does not support a conversion from Number<int64> to int32 yet (in cast())
+// error: conversion_operator_ruled_out_by_its_requires_clause_is_error.kpp:49: error: codegen does not support a conversion from Flag<int64> to bool yet (in condition())
+// error: conversion_operator_ruled_out_by_its_requires_clause_is_error.kpp:53: error: codegen does not support a conversion from Flag<int64> to bool yet (in negated())
+// error: conversion_operator_ruled_out_by_its_requires_clause_is_error.kpp:55: error: codegen does not support Pointer has no operator[] yet (in indexed())
+// error: conversion_operator_ruled_out_by_its_requires_clause_is_error.kpp:56: error: codegen does not support Function has no operator() yet (in called())
+using Fn = i32 (*)();
+const i32 NUMBERS[2] = {1, 2};
+i32 one() { return 1; }
+
+template<typename T> struct Number
+{
+  implicit operator i32() const requires (sizeof(T) < 8) { return 1; }
+};
+template<typename T> struct Flag
+{
+  implicit operator bool() const requires (sizeof(T) < 8) { return true; }
+};
+template<typename T> struct Pointer
+{
+  implicit operator const i32*() const requires (sizeof(T) < 8) { return NUMBERS; }
+};
+template<typename T> struct Function
+{
+  implicit operator Fn() const requires (sizeof(T) < 8) { return one; }
+};
+
+i32 take(i32 n) { return n; }
+template<typename T> i32 given() { return Number<T>(); }
+
+i32 variable()
+{
+  i32 n = Number<i64>();
+  return n;
+}
+i32 argument() { return take(Number<i64>()); }
+i32 cast() { return i32(Number<i64>()); }
+i32 operand() { return Number<i64>() + 1; }
+i32 index() { return NUMBERS[Number<i64>()]; }
+i32 condition()
+{
+  if (Flag<i64>())
+    return 1;
+  return 2;
+}
+bool negated() { return !Flag<i64>(); }
+i32 pointed() { return *Pointer<i64>(); }
+i32 indexed() { return Pointer<i64>()[1]; }
+i32 called() { return Function<i64>()(); }
+
+i32 main()
+{
+  std::println(take(Number<i32>()), given<i32>(), Number<i32>() + 1, NUMBERS[Number<i32>()], !Flag<i32>(), *Pointer<i32>(),
+               Pointer<i32>()[1], Function<i32>()());
+  std::println(variable(), argument(), given<i64>(), cast(), operand(), index(), condition(), negated(), pointed(), indexed(),
+               called());
+  return 0;
+}

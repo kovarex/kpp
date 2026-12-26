@@ -1,0 +1,63 @@
+// spec: an object no call operator of which takes the arguments is called through the conversion to a function that the object and the arguments choose together ([over.call.object] 2): by its constness and value category, by requires clauses, a derived class's hiding a base's to the same type; a requirement of such a call, std::isInvocable, std::InvokeResult, std::invoke and std::Function say the same
+// factorio: none; until 2026-12-25 a requirement of a call held, silently, that a const object's or a temporary's conversions do not take (`true true` for the four lines of false ones), and std::isInvocable was false of every class that converts to a function, so that std::invoke and std::Function refused it
+using Number = i32 (*)(i32);
+using Text = i32 (*)(const char*);
+i32 once(i32 n) { return n; }
+i32 twice(i32 n) { return 2 * n; }
+i32 length(const char* text) { return text ? 5 : 0; }
+
+class Both
+{
+public:
+  implicit operator Number() { return once; }
+  implicit operator Text() const { return length; }
+};
+
+class Category
+{
+public:
+  implicit operator Number() & { return once; }
+  implicit operator Text() && { return length; }
+};
+
+class Derived : public Both
+{
+public:
+  implicit operator Text() const { return nullptr; }
+  implicit operator Number() const { return twice; }
+};
+
+template<typename T>
+class Local
+{
+public:
+  implicit operator Number() const requires (sizeof(T) < 8) { return once; }
+  implicit operator Text() const { return length; }
+};
+
+template<typename F> void show(const char* name)
+{
+  std::println(name, " ", requires (F f) { static_cast<F>(f)(1); }, " ", requires (F f) { static_cast<F>(f)("a"); }, " ",
+               std::isInvocable<F, i32>, " ", std::isInvocable<F, const char*>);
+}
+
+i32 main()
+{
+  Both both;
+  const Both fixed;
+  Category category;
+  const Derived derived;
+  std::println(both(4), " ", both("a"), " ", fixed("a"), " ", category(4), " ", Category()("a"), " ", derived(4), " ",
+               Local<i32>()(4), " ", Local<i64>()("a"));
+  std::println(std::invoke(both, 4), " ", std::invoke(fixed, "a"), " ", std::invoke(Category(), "a"), " ",
+               std::invoke(derived, 4));
+  std::Function<i32(i32)> function = both;
+  std::println(function(4), " ", sizeof(std::InvokeResult<Both&, i32>));
+  show<Both&>("Both&");
+  show<const Both&>("const Both&");
+  show<Category&>("Category&");
+  show<Category>("Category");
+  show<Local<i32>>("Local<i32>");
+  show<Local<i64>>("Local<i64>");
+  return 0;
+}

@@ -1,0 +1,63 @@
+// spec: in a constant too, a value in a list initializes the part it stands for where its object converts to that part by a conversion operator that this object takes, `operator const Item&() const` among them, and else begins the part's own values, its braces elided ([dcl.init.aggr] 15, 16): the bound of the array and its elements, at namespace scope and in a constexpr function
+// factorio: none; until 2026-12-25 `constexpr Item items[] = {fixed, fixed};` of a const object with an `operator Item() &` was no constant, and one of `operator const Item&()` was an array of one
+struct Item
+{
+  i32 a = 0;
+  i32 b = 0;
+};
+
+class Both
+{
+public:
+  implicit operator Item() const & { return Item{7, 8}; }
+  implicit operator Item() && { return Item{9, 10}; }
+  implicit operator i32() const { return 6; }
+};
+
+class Lvalue
+{
+public:
+  implicit operator Item() & { return Item{5, 6}; }
+  implicit operator i32() const { return 5; }
+};
+
+class Refers
+{
+public:
+  implicit operator const Item&() const { return this.item; }
+  implicit operator i32() const { return 4; }
+
+  Item item{1, 2};
+};
+
+constexpr Both BOTH;
+constexpr Lvalue LVALUE;
+constexpr Refers REFERS;
+constexpr Item A[] = {BOTH, BOTH};
+constexpr Item B[] = {Both(), Both()};
+constexpr Item C[] = {LVALUE, LVALUE};
+constexpr Item D[] = {Lvalue(), Lvalue()};
+constexpr Item E[] = {REFERS, REFERS};
+constexpr usize SIZE = sizeof(Item);
+constexpr i32 SUM_A = A[0].a * 100 + A[1].b;
+constexpr i32 SUM_B = B[0].a * 100 + B[1].b;
+constexpr i32 SUM_C = C[0].a * 100 + C[0].b;
+constexpr i32 SUM_D = D[0].a * 100 + D[0].b;
+constexpr i32 SUM_E = E[0].a * 100 + E[1].b;
+
+i32 local()
+{
+  Lvalue value;
+  Item items[] = {value, value};
+  const Lvalue fixed;
+  Item fixedItems[] = {fixed, fixed};
+  return i32(sizeof(items) / SIZE) * 1000 + items[1].b * 100 + i32(sizeof(fixedItems) / SIZE) * 10 + fixedItems[0].b;
+}
+constexpr i32 LOCAL = local();
+
+i32 main()
+{
+  std::println(sizeof(A) / SIZE, " ", sizeof(B) / SIZE, " ", sizeof(C) / SIZE, " ", sizeof(D) / SIZE, " ", sizeof(E) / SIZE);
+  std::println(SUM_A, " ", SUM_B, " ", SUM_C, " ", SUM_D, " ", SUM_E, " ", LOCAL, " ", local());
+  return 0;
+}

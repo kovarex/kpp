@@ -1,0 +1,28 @@
+// spec: `handle + 1` of a class with an `operator bool() const` and an `operator const i64*()` that is not const adds the bool: the built-in + of two numbers takes the 1 as it is, that of a pointer would convert it ([over.match.oper] 3.3), and the handle is converted by the function that this + was chosen with
+// factorio: none; until 2026-12-25 the pointer's function was run, which takes the object better, and the pointer made a bool, silently: `2 -1 3 false`
+struct Handle
+{
+  implicit operator bool() const { return false; }
+  implicit operator const i64*() { return &This::wide; }
+
+  static i64 wide = 5;
+};
+struct Ending
+{
+  implicit operator bool() const & { return false; }
+  implicit operator const i64*() && { return &This::wide; }
+
+  static i64 wide = 5;
+};
+constexpr i32 sum() { Handle handle; return handle + 1; }
+constexpr i32 SUM = sum();
+
+i32 main()
+{
+  Handle handle;
+  std::println(handle + 1, " ", -handle, " ", handle * 3, " ", handle == 0);
+  std::println(Ending() + 1, " ", -Ending(), " ", 1 + Ending(), " ", SUM);
+  const Handle fixed;
+  std::println(fixed + 1, " ", handle ? 1 : 2, " ", fixed ? 1 : 2);
+  return 0;
+}

@@ -5421,7 +5421,7 @@ auto GlobalScope::Impl::Walker::noteOperands(const Expr* e) -> void
         case P::Star:
           to = builtinOperand(u->operand->ty);
           if (!to)
-            to = impl.subscriptPointerOf(impl.conversionObject(given(u->operand)), nullptr);
+            to = impl.subscriptPointerOf(impl.conversionObject(given(u->operand)), nullptr, true);
           break;
         case P::Minus: case P::Plus: case P::Tilde:
           to = builtinOperand(u->operand->ty);
@@ -6315,8 +6315,9 @@ auto GlobalScope::Impl::Walker::safeNavigationOptional(const Ty* value, const Ex
   {
     // A pointer of a class: its default is the empty one (and an Optional stays one Optional).
     MemberResult arrow = memberOf(value, impl.opSymbols[uint32_t(P::Arrow)], nullptr, 0, false);
-    Subst s;
-    if (arrow.decl && impl.conversionFunctionTo(value, types.boolType(), s))
+    const FunctionDecl* toBool =
+      arrow.decl ? impl.chooseConversion(types.unqualified(value), types.boolType(), GlobalScope::ConversionKind::Named, true, nullptr, nullptr) : nullptr;
+    if (toBool && toBool->templateParams.empty())
       return nullptr;
   }
   Decl* optional = impl.optionalDecl();
@@ -7278,6 +7279,42 @@ auto GlobalScope::Impl::Walker::objectOperand(const Expr* e, const Ty* t) -> con
   if (!e || !e->ty || !e->ty->isKnown() || !object || object->kind != TyKind::Class)
     return t;
   return isLvalueExpression(e) || e->ty->kind == TyKind::LRef || t->kind == TyKind::LRef ? types.lref(object) : types.rref(object);
+}
+
+auto GlobalScope::Impl::Walker::namedConversion(CallExpr* call, const Ty* object, const Ty* type, uint32_t token, const Ty*& functionType) -> FunctionDecl*
+{
+  const Ty* cls = types.unqualified(types.stripRef(object));
+  bool ambiguous = false;
+  std::vector<Impl::ConversionFunction> functions = impl.conversionFunctions(object, type, GlobalScope::ConversionKind::Named, true, false);
+  const Impl::ConversionFunction* found = impl.bestConversion(functions, ambiguous, true);
+  if (ambiguous)
+  {
+    const bool ofOneClass = std::all_of(functions.begin(), functions.end(), [&](const Impl::ConversionFunction& f) { return f.in == functions.front().in; });
+    reportCheck(token, "the call of " + types.toString(cls, &impl.symbols) + "'s conversion operator to " + types.toString(type, &impl.symbols) +
+                         (ofOneClass && std::any_of(functions.begin(), functions.end(), [](const Impl::ConversionFunction& f) { return f.isTemplate(); })
+                            ? " is ambiguous: two of its templates give one, neither more specialized nor more constrained"
+                            : " is ambiguous: two of its bases have one ([class.member.lookup])"));
+  }
+  else if (!found)
+  {
+    // One that this object does not call: what is wrong with it.
+    functions = impl.conversionFunctions(cls, type, GlobalScope::ConversionKind::Named, true, false);
+    found = impl.bestConversion(functions, ambiguous, true);
+    checkConstObjectCall(found ? found->f : nullptr, object, token);
+    checkRefQualifiedCall(found ? found->f : nullptr, object, token);
+  }
+  functionType = found ? impl.declaredTypeOf(found->f, found->args.empty() ? nullptr : &found->args, 0) : nullptr;
+  if (!functionType || functionType->kind != TyKind::Function)
+    return nullptr;
+  if (!probesSharedNodes())
+  {
+    // (of which instance of its class template it is, where the object's class has several: `both.operator i64()` of a class with
+    // the bases Num<i32> and Num<i64>)
+    call->calleeClass = found->in->args.empty() ? nullptr : found->in;
+    if (found->isTemplate())
+      recordTemplateArgs(call, found->f->templateParams, found->args);
+  }
+  return found->f;
 }
 
 auto GlobalScope::Impl::Walker::objectForArrow(const Ty* t, const MemberExpr* m, int depth) -> const Ty*
@@ -11473,9 +11510,15 @@ auto GlobalScope::Impl::Walker::checkConstruction(const Ty* t, Span<Expr*> args,
     // codegen takes it, not T's members from the value; until 2026-11-20 "a Deserialiser does not convert to
     // std::String" for SelectedPrototypeData)
     if (argTypes.size() == 1)
-      if (const Ty* a = types.unqualified(types.stripRef(argTypes[0]));
-          a->kind == TyKind::Class && a != c && !types.isDependent(a) && impl.convertsByOperator(a, c, 0, 0, true))
-        return;
+      if (const Ty* a = types.unqualified(types.stripRef(argTypes[0])); a->kind == TyKind::Class && a != c && !types.isDependent(a))
+      {
+        const GlobalScope::ObjectFrom::By by = impl.objectFrom(c, argTypes[0], false).by;
+        if (by == GlobalScope::ObjectFrom::By::Ambiguous)
+          reportCheck(token, "the construction of " + types.toString(c, &symbols) + " from (" + types.toString(argTypes[0], &symbols) +
+                               ") is ambiguous: more than one of its conversion operators converts to it equally well");
+        if (by == GlobalScope::ObjectFrom::By::Ambiguous || by == GlobalScope::ObjectFrom::By::Conversion)
+          return;
+      }
     checkAggregateElements(c, args); // an aggregate: its members take the arguments
     return;
   }
@@ -15438,7 +15481,8 @@ auto GlobalScope::Impl::Walker::arrangeConstructionByType(const Ty* t, Span<Expr
   // (one value of the class, of a class derived from it or of a class converting by an operator: its copy, move or
   // conversion, which no declared constructor is chosen for, as checkConstruction leaves it)
   if (argTypes.size() == 1)
-    if (const Ty* a = types.unqualified(types.stripRef(argTypes[0])); a == t || (a->kind == TyKind::Class && (impl.isBaseClass(t, a) || impl.convertsByOperator(a, t, 0, 0, true))))
+    if (const Ty* a = types.unqualified(types.stripRef(argTypes[0]));
+        a == t || (a->kind == TyKind::Class && (impl.isBaseClass(t, a) || impl.convertsByOperator(impl.conversionObject(argTypes[0]), t, 0, 0, true))))
       return;
   impl.lastArgumentsByType = {};
   bool ambiguous = false;
@@ -15781,12 +15825,13 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
       written.name.parts.count -= 1;
       const Ty* q = typeOf(&written);
       walkType(n->name.last().convType);
-      Subst cs;
+      const Ty* self = thisType ? types.stripRef(thisType->kind == TyKind::Pointer ? thisType->inner : thisType) : nullptr;
+      const Ty* ft = nullptr;
       if (FunctionDecl* conv = q && q->isKnown() && !types.isDependent(q)
-                                   ? impl.conversionFunctionTo(types.unqualified(types.stripRef(q)), typeOf(n->name.last().convType), cs)
+                                   ? namedConversion(c, types.lref(types.qualified(types.unqualified(types.stripRef(q)), self && self->isConst, self && self->isVolatile)),
+                                                     typeOf(n->name.last().convType), n->token, ft)
                                    : nullptr)
       {
-        const Ty* ft = impl.declaredTypeOf(conv, cs.pairs.empty() ? nullptr : &cs, 0);
         n->resolved = conv;
         ++stats.callsResolved;
         record(n, ft);
@@ -16330,10 +16375,10 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
     {
       // `commands.operator AllowedCommands::Enum()`: the class's conversion function to that type.
       walkType(last.convType);
-      Subst cs;
-      if (FunctionDecl* conv = impl.conversionFunctionTo(types.unqualified(types.stripRef(object)), typeOf(last.convType), cs))
+      const Ty* ft = nullptr;
+      if (FunctionDecl* conv = namedConversion(c, m->op == P::Arrow || m->op == P::SafeArrow ? types.lref(types.stripRef(object)) : objectOperand(m->base, object),
+                                               typeOf(last.convType), m->token, ft))
       {
-        const Ty* ft = impl.declaredTypeOf(conv, cs.pairs.empty() ? nullptr : &cs, 0);
         m->resolved = conv;
         ++stats.membersBound;
         record(m, ft);
@@ -16697,7 +16742,7 @@ auto GlobalScope::Impl::Walker::callResultOfValue(const Ty* t, CallExpr* c, cons
       bool ambiguous = false;
       FunctionDecl* conversion = nullptr;
       const Ty* only = nullptr;
-      const Ty* through = impl.surrogateFunction(t, argTypesOf(c->args), ambiguous, &conversion, &only);
+      const Ty* through = impl.surrogateFunction(objectOperand(c->callee, t), argTypesOf(c->args), ambiguous, &conversion, &only);
       if (!through)
       {
         if (only && !r.decl) // (the one function there is does not take the arguments: what is wrong with them, as for the pointer itself)
@@ -16790,7 +16835,7 @@ auto GlobalScope::Impl::Walker::callResultOfValue(const Ty* t, CallExpr* c, cons
       return through;
     // `fn(4)` through a conversion to a function that has no mark (explicit by default: no surrogate call, as C++ forms
     // none of an explicit one): the rule's error (codegen said "S has no operator()").
-    if (const Ty* to = nullptr; !r.decl && c && !probing && unmarkedScalarConversion(t, to, 0, true))
+    if (const Ty* to = nullptr; !r.decl && c && !probing && unmarkedScalarConversion(t, to, true))
       reportExplicitError(c->token, "the call of an object of " + types.toString(types.unqualified(t), &impl.symbols) + " takes it only by its conversion operator to " +
                                       types.toString(to, &impl.symbols) + ", which converts only when marked implicit (design.md \"Explicit by default\")");
     return r.why == Why::Member ? unknown(Why::Member) : types.unknown();
@@ -17870,6 +17915,17 @@ auto GlobalScope::Impl::Walker::deletedDefaultedAssignment(const Ty* cls, Functi
   return part.empty() && deletedAssignment(own, false, 0, {}, true).empty() ? std::string() : why;
 }
 
+auto GlobalScope::Impl::Walker::ambiguousAssignment(const Ty* cls, const Ty* given) -> bool
+{
+  const Ty* own = types.unqualified(types.stripRef(cls));
+  const Ty* from = types.unqualified(types.stripRef(given));
+  if (own->kind != TyKind::Class || from->kind != TyKind::Class || from->isBraceList() || from == own || Impl::mentionsUnknown(own) || Impl::mentionsUnknown(from) ||
+      types.isDependent(own) || types.isDependent(from) || typedUnionOf(own) || Impl::lambdaOf(own) || Impl::lambdaOf(from) || impl.isBaseClass(own, from))
+    return false;
+  const Ty* reference = nullptr;
+  return impl.assignedFrom(own, given, reference).by == GlobalScope::ObjectFrom::By::Ambiguous;
+}
+
 auto GlobalScope::Impl::Walker::probedAssignment(const Ty* l, const Ty* lhsOperand, const Ty* rhs) -> bool
 {
   if (!l || !rhs || !l->isKnown() || !rhs->isKnown() || types.isDependent(l) || types.isDependent(rhs) || Impl::mentionsUnknown(l) || Impl::mentionsUnknown(rhs))
@@ -17899,6 +17955,8 @@ auto GlobalScope::Impl::Walker::probedAssignment(const Ty* l, const Ty* lhsOpera
   // The value converted to the class implicitly (explicit by default, an unmarked constructor converts nothing:
   // Vector's assign took the assignment path for a Counted of an unmarked Counted(int)).
   if (!rhs->isBraceList() && impl.conversionRank(rhs, types.lref(types.qualified(own, true, false)), 0) >= NotViable)
+    return false;
+  if (ambiguousAssignment(own, rhs))
     return false;
   // A copy from an lvalue of the class (or of one derived from it), else a move, by one C++ does not define as deleted.
   const GlobalScope::Given given = impl.assignedObjectAs(own, rhs);
@@ -18002,59 +18060,33 @@ auto GlobalScope::Impl::Walker::builtinOperand(const Ty* t) -> const Ty*
   return impl.scalarConversionOf(s);
 }
 
-auto GlobalScope::Impl::Walker::unmarkedScalarConversion(const Ty* t, const Ty*& scalar, int depth, bool toFunction) -> FunctionDecl*
+auto GlobalScope::Impl::Walker::unmarkedScalarConversion(const Ty* t, const Ty*& scalar, bool toFunction) -> FunctionDecl*
 {
-  const Ty* c = t ? types.unqualified(types.stripRef(t)) : nullptr;
-  ClassDecl* def = c && c->kind == TyKind::Class && c->isKnown() && !types.isDependent(c) ? impl.classDefinition(c) : nullptr;
-  if (!def || depth > 8 || !explicitByDefaultOn())
+  if (!explicitByDefaultOn())
     return nullptr;
+  const std::vector<Impl::ConversionFunction> conversions = impl.conversionsFound(t);
   // None where the class (or a base) converts implicitly in some way, a template's or a condition's too: then what fails
   // is not the mark (the game tests' DynamicEntityPointer, `template<typename T> implicit operator T()` beside an
   // unmarked operator bool, assigned to a pointer).
-  std::function<bool(const Ty*, int)> convertsImplicitly = [&](const Ty* k, int level) -> bool
+  for (const Impl::ConversionFunction& c : conversions)
+    if ((c.f->flags & DF_Implicit) || c.f->explicitCondition)
+    {
+      if ((c.f->flags & DF_Implicit) && implicitUsesOn())
+        noteImplicitAsked(c.f->file, c.f->token); // (its mark decides the error: --implicit-uses)
+      return nullptr;
+    }
+  for (const Impl::ConversionFunction& c : conversions)
   {
-    ClassDecl* kd = k && k->kind == TyKind::Class ? impl.classDefinition(k) : nullptr;
-    if (!kd || level > 8)
-      return false;
-    for (Decl* m : membersRead(kd))
-      if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Conversion) &&
-          ((m->flags & DF_Implicit) || static_cast<FunctionDecl*>(m)->explicitCondition))
-      {
-        if ((m->flags & DF_Implicit) && implicitUsesOn())
-          noteImplicitAsked(m->file, m->token); // (its mark decides the error: --implicit-uses)
-        return true;
-      }
-    std::vector<const Ty*> kb;
-    if (impl.directBases(k, kd, kb))
-      for (const Ty* b : kb)
-        if (convertsImplicitly(b, level + 1))
-          return true;
-    return false;
-  };
-  if (depth == 0 && convertsImplicitly(c, 0))
-    return nullptr;
-  Subst s = impl.substFor(c);
-  for (Decl* m : membersRead(def))
-  {
-    if (m->kind != NodeKind::FunctionDecl || !(m->flags & DF_Conversion) || (m->flags & (DF_Implicit | DF_Explicit)) ||
-        static_cast<FunctionDecl*>(m)->explicitCondition || !m->templateParams.empty())
+    if ((c.f->flags & DF_Explicit) || c.isTemplate() || !c.result)
       continue;
-    const Ty* fnTy = impl.declaredTypeOf(m, s.pairs.empty() ? nullptr : &s, 0);
-    const Ty* r = fnTy && fnTy->kind == TyKind::Function && fnTy->inner ? types.unqualified(types.stripRef(fnTy->inner)) : nullptr;
-    if (!r || !r->isKnown())
-      continue;
+    const Ty* r = types.unqualified(types.stripRef(c.result));
     bool function = r->kind == TyKind::Function || (r->kind == TyKind::Pointer && r->inner && types.unqualified(r->inner)->kind == TyKind::Function);
     if (toFunction ? function : !function && (r->isArithmetic() || r->kind == TyKind::Enum || r->kind == TyKind::Pointer))
     {
-      scalar = toFunction ? fnTy->inner : r;
-      return static_cast<FunctionDecl*>(m);
+      scalar = toFunction ? c.result : r;
+      return c.f;
     }
   }
-  std::vector<const Ty*> bases;
-  if (impl.directBases(c, def, bases))
-    for (const Ty* b : bases)
-      if (FunctionDecl* f = unmarkedScalarConversion(b, scalar, depth + 1, toFunction))
-        return f;
   return nullptr;
 }
 
@@ -18735,7 +18767,14 @@ auto GlobalScope::Impl::Walker::typeOfBinaryOperator(BinaryExpr* b, OperatorCall
         const Ty* given = argumentType(b->rhs, r, types);
         ClassDecl* const u = typedUnionOf(ls);
         if (given && given->isKnown() && !setsAlternative(b->lhs) && !(u && impl.alternativeOf(types.unqualified(ls), u, given)))
-          checkAssignmentOf(ls, impl.assignedObjectAs(ls, given), nullptr, b->token);
+        {
+          if (ambiguousAssignment(ls, given))
+            reportCheck(b->token, "the assignment of " + types.toString(types.unqualified(types.stripRef(given)), &symbols) + " to " +
+                                    types.toString(types.unqualified(ls), &symbols) + " is ambiguous: the implicit copy and move assignment take it by two "
+                                    "conversions ([over.ics.rank] 3.3)");
+          else
+            checkAssignmentOf(ls, impl.assignedObjectAs(ls, given), nullptr, b->token);
+        }
       }
       // `a = b` by a defaulted operator= of the class's own (`S& operator=(const S&) = default;`): one C++ defines as
       // deleted, as it would the implicit one, is an error, and a requirement's probe of it is not met (the probe was
@@ -18844,7 +18883,7 @@ auto GlobalScope::Impl::Walker::typeOfBinaryOperator(BinaryExpr* b, OperatorCall
       if (!unmarked && !rc)
         unmarked = reportUnmarkedOperand(r, text, b->token);
       // (codegen said "S has no operator== yet", in the test runner's text for a check's comparison)
-      if (comparison && !unmarked && !Impl::mentionsUnknown(ls) && !Impl::mentionsUnknown(rs))
+      if (comparison && !unmarked && !saidAmbiguous && !Impl::mentionsUnknown(ls) && !Impl::mentionsUnknown(rs))
         reportMissingComparison(b, l, r, nullptr, nullptr);
       // (and until 2026-12-22 "S has no operator+", its --check silent)
       else if (op != P::Assign && op != P::DotStar && op != P::ArrowStar && !comparison && !unmarked && !saidAmbiguous && !Impl::mentionsUnknown(ls) &&
@@ -19731,7 +19770,13 @@ auto GlobalScope::Impl::Walker::typeOfUnaryOperator(UnaryExpr* u, OperatorCall& 
     // `*buffer` of a class converting to several pointers: the candidates `T& operator*(T*)`, those of its subscript
     // ([over.built] 6; until 2026-12-22 of an unknown type)
     if (!c && op == P::Star)
-      c = impl.subscriptPointerOf(impl.conversionObject(argumentType(u->operand, t, types)), nullptr);
+    {
+      bool ambiguous = false;
+      c = impl.subscriptPointerOf(impl.conversionObject(argumentType(u->operand, t, types)), &ambiguous, true);
+      if ((said = ambiguous && !probing))
+        reportCheck(u->token, "the built-in * of " + types.toString(types.unqualified(types.stripRef(t)), &symbols) + " is ambiguous: it converts to two "
+                              "pointer types by two conversion operators, neither better for it ([over.match.oper] 3.3, [over.ics.rank] 3.3)");
+    }
     if (!c)
     {
       // (the code generator's error alone until 2026-12-22; `*this` has its own, design.md 23d)
@@ -20287,7 +20332,7 @@ auto GlobalScope::Impl::Walker::conditionalOfScalars(Expr* le, const Ty* at, Exp
   const Ty* b = types.unqualified(types.stripRef(bt));
   auto scalar = [&](const Ty* t) {
     t = types.unqualified(types.stripRef(t));
-    return t->kind == TyKind::Class ? impl.scalarConversionOf(t) : types.decay(t);
+    return t->kind == TyKind::Class ? impl.scalarConversionOf(t, false) : types.decay(t);
   };
   a = scalar(a);
   b = scalar(b);

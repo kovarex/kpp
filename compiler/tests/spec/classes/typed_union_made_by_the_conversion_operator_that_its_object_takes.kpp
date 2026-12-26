@@ -1,0 +1,91 @@
+// spec: a typed union is made of an object whose class converts to it by the conversion operator that this object takes, by its constness and value category, wherever a value makes one: a variable, a result, an argument, a member's initializer, a part of a list, `new`, an assignment; a direct-initialization takes one not marked implicit too, and std::isConstructible says the same
+// factorio: none; until 2026-12-25 "has no alternative of type Source" where the class has more than one such operator
+struct Item
+{
+  i32 n = 0;
+};
+
+union enum class Held : u8
+{
+  { {Number, i32}, {Thing, Item} }
+
+  void show(const char* what) const
+  {
+    if (this == Tag::Number)
+      std::println(what, " number ", this[Tag::Number]);
+    else
+      std::println(what, " thing ", this[Tag::Thing].n);
+  }
+};
+
+class Source
+{
+public:
+  implicit operator Held() & { return Held::Thing(Item{1}); }
+  implicit operator Held() const & { return Held::Thing(Item{2}); }
+  implicit operator Held() && { return Held::Thing(Item{3}); }
+  implicit operator i32() const { return 9; }
+};
+
+class Unmarked
+{
+public:
+  operator Held() { return Held::Thing(Item{4}); }
+};
+
+struct Holder
+{
+  Held held;
+};
+
+class Member
+{
+public:
+  Member(Source& source) : held(source) {}
+  Held held;
+};
+
+void take(Held held) { held.show("take"); }
+Held give(Source& source) { return source; }
+
+i32 main()
+{
+  Source source;
+  const Source fixed;
+  Held a = source;
+  a.show("copy");
+  Held b = fixed;
+  b.show("copy fixed");
+  Held c = Source();
+  c.show("copy made");
+  Held d(source);
+  d.show("direct");
+  Held e(fixed);
+  e.show("direct fixed");
+  Held f{Source()};
+  f.show("braces made");
+  a = fixed;
+  a.show("assigned fixed");
+  a = source;
+  a.show("assigned");
+  a = Source();
+  a.show("assigned made");
+  take(source);
+  take(fixed);
+  take(Source());
+  give(source).show("give");
+  Member(source).held.show("member");
+  Holder g{source};
+  g.held.show("part");
+  Holder h{fixed};
+  h.held.show("part fixed");
+  Held* n = new Held(source);
+  n->show("new");
+  delete n;
+  Unmarked unmarked;
+  Held(unmarked).show("unmarked");
+  std::println(std::isConstructible<Held, Source&>, " ", std::isConstructible<Held, const Source&>, " ",
+               std::isConstructible<Held, Source>, " ", std::isConstructible<Held, Unmarked&>, " ",
+               std::isConstructible<Held, const Unmarked&>, " ", std::isConvertible<Unmarked&, Held>);
+  return 0;
+}

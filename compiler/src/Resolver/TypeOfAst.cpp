@@ -5164,7 +5164,7 @@ auto GlobalScope::Impl::classConstructible(const Ty* t, const std::vector<const 
     {
       if (const Ty* value = alternativeOf(t, def, args[0]))
         return traitValue("constructs", {value, args[0]});
-      return first->kind == TyKind::Class && convertsByOperator(first, t, 0, 0, true);
+      return first->kind == TyKind::Class && objectFrom(t, conversionObject(args[0]), false).by == By::Conversion;
     }
     if (!def->tagEnum || first->kind != TyKind::Enum || first->decl != def->tagEnum)
       return false;
@@ -5371,8 +5371,21 @@ auto GlobalScope::Impl::invocable(const Ty* f, const std::vector<const Ty*>& arg
     };
     if (!callOperators(callOperators, c, found, 0))
       return std::nullopt;
-    if (found.empty() || ambiguousLookup)
+    // Where no call operator takes the call, the function that a conversion of the object gives, as `object(1)` calls it
+    // ([over.call.object] 2; until 2026-12-25 not asked: false of a class that converts to a function, silently).
+    auto throughConversion = [&]() -> std::optional<bool>
+    {
+      bool ambiguous = false;
+      FunctionDecl* conversion = nullptr;
+      const Ty* through = surrogateFunction(f->kind == TyKind::LRef ? f : types.rref(types.stripRef(f)), args, ambiguous, &conversion);
+      if (!through || ambiguous || !conversion || !accessOf(conversion, nullptr, {}, classScopeOf(c), nullptr).allowed || !reachesMember(c, conversion, nullptr, {}))
+        return false;
+      return invocable(through, args, result);
+    };
+    if (ambiguousLookup)
       return false;
+    if (found.empty())
+      return throughConversion();
     std::vector<FunctionDecl*> candidates;
     std::vector<Subst> classArgs; // (each under its own class's: two instances of one class template declare two functions)
     for (const auto& [fn, owner] : found)
@@ -5390,8 +5403,10 @@ auto GlobalScope::Impl::invocable(const Ty* f, const std::vector<const Ty*>& arg
     size_t index = 0;
     FunctionDecl* chosen = chooseAmong(candidates, args, nullptr, f->kind == TyKind::LRef ? f : types.rref(callee), ambiguous, nullptr, nullptr, nullptr, nullptr,
                                        &each, &index);
-    if (!chosen || ambiguous)
+    if (ambiguous)
       return false;
+    if (!chosen)
+      return throughConversion();
     if (const ClosureCall* closure = closureCallOf(chosen)) // (of a lambda's closure, a base)
       return invocable(f->kind == TyKind::LRef ? types.lref(types.qualified(closure->closure, callee->isConst, callee->isVolatile))
                                                : types.qualified(closure->closure, callee->isConst, callee->isVolatile), args, result);
@@ -5401,7 +5416,7 @@ auto GlobalScope::Impl::invocable(const Ty* f, const std::vector<const Ty*>& arg
         ((callee->isConst && !(chosen->flags & DF_Const)) || (callee->isVolatile && !(chosen->flags & DF_Volatile)) ||
          (f->kind == TyKind::LRef ? chosen->refQualifier == FunctionDecl::RefQualifier::RValue
                                   : chosen->refQualifier == FunctionDecl::RefQualifier::LValue && (!(chosen->flags & DF_Const) || (chosen->flags & DF_Volatile)))))
-      return false;
+      return throughConversion();
     // A private or protected one is no call from outside the class, where the trait asks ([meta.rel] 5), nor one of a base
     // that is not public: until 2026-12-01 isInvocable<Box, i32> of a private operator() was true. (A base's made public by
     // a using-declaration, in the class or a class between them, is public: accessOf and reachesMember say so.)

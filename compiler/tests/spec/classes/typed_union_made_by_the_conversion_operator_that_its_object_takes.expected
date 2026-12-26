@@ -1,0 +1,19 @@
+copy thing 1
+copy fixed thing 2
+copy made thing 3
+direct thing 1
+direct fixed thing 2
+braces made thing 3
+assigned fixed thing 2
+assigned thing 1
+assigned made thing 3
+take thing 1
+take thing 2
+take thing 3
+give thing 1
+member thing 1
+part thing 1
+part fixed thing 2
+new thing 1
+unmarked thing 4
+true true true true false false

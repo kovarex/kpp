@@ -1,0 +1,43 @@
+// spec: `item = source` takes Item's implicit copy or move assignment as `take(const Item&)` and `take(Item&&)` are chosen for a source with a conversion operator for each: where the one that takes the source best gives an lvalue it is the copy, of the Item that the lvalue names
+// factorio: none; until 2026-12-25 the assignment was refused, "ambiguous", where the operators give a class derived from Item
+struct Item { i32 n = 0; };
+struct Kin : Item { Kin(i32 n) : Item(n) {} };
+struct Source
+{
+  implicit operator Kin&() { return this.kin; }
+  implicit operator Kin() const { return Kin(2); }
+
+  Kin kin = Kin(1);
+};
+struct Ending
+{
+  implicit operator const Kin&() && { return this.kin; }
+  implicit operator Kin() const & { return Kin(4); }
+
+  Kin kin = Kin(3);
+};
+struct Holder { Item item; };
+
+i32 take(const Item& item) { return item.n; }
+i32 take(Item&& item) { return 100 + item.n; }
+
+i32 main()
+{
+  Source source;
+  const Source fixed;
+  Ending ending;
+  Item item;
+  item = source;
+  std::print(item.n, " ", take(source), " ");
+  item = fixed;
+  std::print(item.n, " ", take(fixed), " ");
+  item = Ending();
+  std::print(item.n, " ", take(Ending()), " ");
+  item = ending;
+  std::println(item.n, " ", take(ending));
+  Holder holder;
+  holder.item = source;
+  source.kin.n = 5;
+  std::println(holder.item.n, " ", take(source), " ", std::isAssignable<Item&, Source&>, " ", std::isAssignable<Item&, Ending>);
+  return 0;
+}

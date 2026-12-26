@@ -615,7 +615,7 @@ auto codegen::Emitter::convertsToUnion(ClassDecl* c, const Ty* t, BinaryExpr* b)
 {
   const Ty* from = types.stripRef(b->rhs->ty);
   return !setsAlternative(c, t, from, b) &&
-         (findConstructor(t, {argumentType(b->rhs, b->rhs->ty, types)}, b) || (isClass(from) && conversionOperator(from, t, b)));
+         (findConstructor(t, {argumentType(b->rhs, b->rhs->ty, types)}, b) || (isClass(from) && conversionOperator(conversionObject(b->rhs), t, b)));
 }
 
 auto codegen::Emitter::assignAlternative(BinaryExpr* b, IndexExpr* named) -> Value

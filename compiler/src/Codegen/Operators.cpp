@@ -1308,7 +1308,8 @@ auto codegen::Emitter::callValue(CallExpr* c, const std::string& sret) -> Value
     if (called.ty)
       return called;
     // A conversion to a pointer or a reference to a function: `fn(4)`.
-    const Ty* through = global.surrogateFunction(callee->ty ? withCurrentArgs(callee->ty) : fnValue.ty, argTypesOf(c->args));
+    fnValue = withCheckedConst(fnValue, callee);
+    const Ty* through = global.surrogateFunction(conversionObject(fnValue), argTypesOf(c->args));
     if (!through)
       missingOperator(c, fnValue.ty, "operator()");
     Value target = convert(fnValue, through, c);

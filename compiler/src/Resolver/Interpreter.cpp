@@ -5168,7 +5168,7 @@ auto GlobalScope::Impl::constPointerOf(const ConstObject& o, bool subscript, int
   if (!own || own->kind != TyKind::Class)
     return std::nullopt;
   const Ty* only = subscript ? nullptr : scalarConversionOf(own);
-  const Ty* pointer = only && only->kind == TyKind::Pointer ? only : subscriptPointerOf(conversionObject(constGivenTypes(o).first), nullptr);
+  const Ty* pointer = only && only->kind == TyKind::Pointer ? only : subscriptPointerOf(conversionObject(constGivenTypes(o).first), nullptr, !subscript);
   return pointer ? constScalarFrom(o, pointer, depth + 1) : std::nullopt;
 }
 
@@ -8467,7 +8467,8 @@ auto GlobalScope::Impl::bracesElided(const Ty* et, Expr* value, const Ty* vt, in
   Expr* inner = value;
   while (inner->kind == NodeKind::ParenExpr)
     inner = static_cast<ParenExpr*>(inner)->inner;
-  return bracesElided(et, inner->kind == NodeKind::LiteralExpr && static_cast<LiteralExpr*>(inner)->literalKind == TokenKind::String, vt, depth);
+  return bracesElided(et, inner->kind == NodeKind::LiteralExpr && static_cast<LiteralExpr*>(inner)->literalKind == TokenKind::String,
+                      conversionObject(argumentType(inner, vt, types)), depth);
 }
 
 auto GlobalScope::Impl::bracesElidedAround(const Ty* et, const ConstValue& value, int depth) -> bool
@@ -8484,6 +8485,7 @@ auto GlobalScope::Impl::bracesElided(const Ty* et, bool literal, const Ty* vt, i
   if (!et || et->isReference() || depth > maxNestedLevels)
     return false;
   et = types.unqualified(et);
+  const Ty* given = vt;
   vt = vt && vt->isKnown() && !types.isDependent(vt) ? types.unqualified(types.stripRef(vt)) : nullptr;
   if (et->kind == TyKind::Array)
   {
@@ -8500,7 +8502,7 @@ auto GlobalScope::Impl::bracesElided(const Ty* et, bool literal, const Ty* vt, i
     return false;
   if (vt->kind != TyKind::Class)
     return true; // a number, a pointer, an enumerator: no aggregate is made from one
-  return vt != et && !derivesFrom(vt, et) && !convertsByOperator(vt, et, 0, 0, false, true);
+  return vt != et && !derivesFrom(vt, et) && !convertsByOperator(given, et, 0);
 }
 
 auto GlobalScope::Impl::valuesForElement(const Ty* et, Span<Expr*> values, size_t start, const std::function<const Ty*(Expr*)>& typeOf, int depth) -> size_t

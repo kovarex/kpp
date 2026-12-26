@@ -1,0 +1,26 @@
+// spec: an object of a class with two instances of one class template as bases converts by neither's conversion operator where both give what is asked for equally well: they are two functions, though declared once ([over.match.best.general] 2), as those of two other bases are; a trait and a requirement about it are false
+// factorio: none; until 2026-12-25 the first base's converted it, silently: 1 for an error in C++, and std::isConvertible<Both, f64> held
+// error: conversion_by_two_instances_of_a_class_template_is_error.kpp:14: error: the conversion of Both to double is ambiguous: more than one of its conversion operators converts to it equally well
+// error: conversion_by_two_instances_of_a_class_template_is_error.kpp:17: error: the conversion of Both to double is ambiguous: more than one of its conversion operators converts to it equally well (in cast(const Both&))
+template<typename T> struct Base
+{
+  T value = T(1);
+  implicit operator T() const { return this.value; }
+};
+struct Both : Base<i32>, Base<i64> { };
+
+f64 initialized(const Both& both)
+{
+  f64 number = both;
+  return number;
+}
+f64 cast(const Both& both) { return f64(both); }
+i32 exact(const Both& both) { return both; }
+
+i32 main()
+{
+  Both both;
+  std::println(std::isConvertible<Both, i32>, " ", std::isConvertible<Both, f64>, " ", exact(both), " ", initialized(both), " ",
+               cast(both));
+  return 0;
+}

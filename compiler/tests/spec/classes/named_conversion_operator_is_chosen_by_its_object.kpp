@@ -1,0 +1,42 @@
+// spec: `object.operator i32()` calls the conversion operator to that type that the object takes, as a call of any member function does ([over.call.func]): a const object the const one, an rvalue the one declared `&&`, an object of a derived class the one that its class's does not hide, and `super::operator i32()` the base's
+// factorio: none; until 2026-12-25 the first one declared was called, silently, also a non-const one on a const object: `1 1 1 1 1 1`
+struct Both
+{
+  implicit operator i32() { return 1; }
+  implicit operator i32() const { return 2; }
+};
+struct Category
+{
+  implicit operator i32() & { return 1; }
+  implicit operator i32() && { return 2; }
+};
+struct Derived : Both { };
+struct Own : Both
+{
+  implicit operator i32() const { return 3; }
+  i32 inherited() { return super::operator i32(); }
+  i32 inheritedConst() const { return super::operator i32(); }
+};
+template<typename T> struct Local
+{
+  implicit operator T() const requires (sizeof(T) < 8) { return T(4); }
+  implicit operator T() const { return T(5); }
+};
+
+template<typename T, typename Object> T named(Object& object) { return object.operator T(); }
+
+i32 main()
+{
+  Both both;
+  const Both fixed;
+  Category category;
+  Derived derived;
+  const Derived fixedDerived;
+  std::println(both.operator i32(), " ", fixed.operator i32(), " ", category.operator i32(), " ", Category().operator i32(),
+               " ", derived.operator i32(), " ", fixedDerived.operator i32());
+  Own own;
+  const Own* pointer = &own;
+  std::println(own.operator i32(), " ", pointer->operator i32(), " ", own.inherited(), " ", pointer->inheritedConst());
+  std::println(named<i32>(both), " ", named<i32>(fixed), " ", Local<i32>().operator i32(), " ", Local<i64>().operator i64());
+  return 0;
+}
