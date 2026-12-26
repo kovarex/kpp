@@ -5184,39 +5184,29 @@ auto GlobalScope::Impl::invocable(const Ty* f, const std::vector<const Ty*>& arg
         return false;
       return accepts(c->args, false, 0, l->params.size() == c->args.size() ? required : SIZE_MAX);
     }
-    // A generic lambda: its `auto` parameters deduce from the arguments.
+    // A generic lambda: its `auto` parameters deduce from the arguments, each of them (`[](auto x, auto y = 3)` takes no one alone).
     Subst deduced;
-    deduceParams(l->params, c->args, args, deduced);
-    std::vector<const Ty*> params;
-    bool pack = false;
-    for (const Ty* p : c->args)
-    {
-      const Ty* s = substitute(p, deduced);
-      if (s->kind == TyKind::Pack)
-      {
-        pack = true;
-        for (const Ty* e : s->args)
-          params.push_back(e);
-      }
-      else
-        params.push_back(s);
-    }
-    if (!pack && args.size() != params.size())
+    if (!deducesCall(l->templateParams, l->params, c->args, args, deduced))
       return false;
-    std::optional<bool> taken = accepts(Span<const Ty*>{params.data(), uint32_t(params.size())}, pack);
-    if ((result || constrainedCall) && taken && *taken)
-    {
-      if (std::optional<Subst> own = closureTemplateArgs(c, deduced))
-      {
-        if (constrainedCall && !constraintsHold(&constrainedCall->decl, *own))
-          return false;
-        // (its result: that of its call operator for these arguments, its body typed for them, as genericLambdaCall has it)
-        if (result)
-          if (const Ty* callTy = checkLambdaInstance(c, *own, nullptr, nullptr); callTy && callTy->kind == TyKind::Function)
-            *result = callTy->inner;
-      }
-    }
-    return taken;
+    for (Decl* p : l->templateParams)
+      if (auto* tp = static_cast<TemplateParamDecl*>(p); !tp->isPack && !tp->defaultArg && !deduced.find(p))
+        return false;
+    size_t required = 0;
+    for (Decl* p : l->params)
+      required += !static_cast<ParamDecl*>(p)->isPack && !static_cast<ParamDecl*>(p)->defaultValue;
+    const Ty* made = parametersUnder(l->templateParams, c->args, deduced);
+    if (const std::optional<bool> taken = accepts(made->args, false, 0, required); !taken || !*taken)
+      return taken;
+    const std::optional<Subst> own = closureTemplateArgs(c, deduced);
+    if (!own)
+      return std::nullopt;
+    if (constrainedCall && !constraintsHold(&constrainedCall->decl, *own))
+      return false;
+    // (its result: that of its call operator for these arguments, its body typed for them, as genericLambdaCall has it)
+    if (result)
+      if (const Ty* callTy = checkLambdaInstance(c, *own, nullptr, nullptr); callTy && callTy->kind == TyKind::Function)
+        *result = callTy->inner;
+    return true;
   }
   if (c->kind == TyKind::Class)
   {

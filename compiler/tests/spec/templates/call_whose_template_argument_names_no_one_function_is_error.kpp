@@ -1,0 +1,41 @@
+// spec: a template argument of a call that names no function of the parameter's type, or several for an `auto` one, is an error, also where it stands in parentheses or names a function called on an object without its `&`
+// factorio: none; until 2026-12-26 `member<Reader::plain>()`, `pointer<&alone<i64>>()`, `any<(&two)>()` and `any<Reader::plain>()` were taken silently
+// error: call_whose_template_argument_names_no_one_function_is_error.kpp:27: error: codegen does not support emitting the function template member without its argument F yet (in memberWithoutAddress())
+// error: call_whose_template_argument_names_no_one_function_is_error.kpp:28: error: codegen does not support emitting the function template pointer without its argument F yet (in pointerToMember())
+// error: call_whose_template_argument_names_no_one_function_is_error.kpp:29: error: codegen does not support emitting the function template pointer without its argument F yet (in noTemplate())
+// error: call_whose_template_argument_names_no_one_function_is_error.kpp:30: error: codegen does not support emitting the function template any without its argument F yet (in anyOfTwo())
+// error: call_whose_template_argument_names_no_one_function_is_error.kpp:31: error: codegen does not support emitting the function template any without its argument F yet (in anyInParentheses())
+// error: call_whose_template_argument_names_no_one_function_is_error.kpp:32: error: codegen does not support emitting the function template any without its argument F yet (in anyOfTheTemplates())
+// error: call_whose_template_argument_names_no_one_function_is_error.kpp:33: error: codegen does not support emitting the function template any without its argument F yet (in anyTemplate())
+// error: call_whose_template_argument_names_no_one_function_is_error.kpp:34: error: codegen does not support emitting the function template any without its argument F yet (in anyMember())
+// error: call_whose_template_argument_names_no_one_function_is_error.kpp:35: error: codegen does not support emitting the function template anyPointer without its argument F yet (in anyPointerToMember())
+template<typename T> i32 only(T) { return i32(sizeof(T)); }
+template<typename T> i32 two(T) { return 1; }
+i32 two(i64) { return 2; }
+i32 alone(i64) { return 3; }
+
+struct Reader
+{
+  i32 plain(i64) const { return 4; }
+};
+
+template<i32 (*F)(i64)> i32 pointer() { return F(1); }
+template<i32 (Reader::*F)(i64) const> i32 member() { return (Reader().*F)(1); }
+template<auto F> i32 any() { return i32(sizeof(F)); }
+template<auto* F> i32 anyPointer() { return i32(sizeof(F)); }
+
+i32 memberWithoutAddress() { return member<Reader::plain>(); }
+i32 pointerToMember() { return pointer<Reader::plain>(); }
+i32 noTemplate() { return pointer<&alone<i64>>(); }
+i32 anyOfTwo() { return any<&two>(); }
+i32 anyInParentheses() { return any<(&two)>(); }
+i32 anyOfTheTemplates() { return any<&two<>>(); }
+i32 anyTemplate() { return any<only>(); }
+i32 anyMember() { return any<Reader::plain>(); }
+i32 anyPointerToMember() { return anyPointer<&Reader::plain>(); }
+
+i32 main()
+{
+  return memberWithoutAddress() + pointerToMember() + noTemplate() + anyOfTwo() + anyInParentheses() + anyOfTheTemplates() +
+         anyTemplate() + anyMember() + anyPointerToMember();
+}

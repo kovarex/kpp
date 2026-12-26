@@ -1,0 +1,94 @@
+// spec: a name of several functions, or of a template, given to a call is an error where no parameter's type chooses one of them ([over.over]): an address, a bool, a number, `...`, a pointer that none of them has the type of; in constants alike
+// factorio: none; until 2026-12-26 `lvaluePointer(&over)` and `first(beside)` were taken silently, in constants `lvaluePointer(over)` and `lvaluePointer(&beside)` too
+// error: name_of_several_functions_that_no_parameter_takes_is_error.kpp:68: error: the argument for f (int32(int64)*&) of lvaluePointer is no lvalue of its type (it is int32(int64)): a non-const reference binds an lvalue of its type, or of a class derived from it, never a temporary ([dcl.init.ref] 5)
+// error: name_of_several_functions_that_no_parameter_takes_is_error.kpp:69: error: the argument for f (int32(int64)*&) of lvaluePointer is no lvalue of its type (it is int32(int64)*): a non-const reference binds an lvalue of its type, or of a class derived from it, never a temporary ([dcl.init.ref] 5)
+// error: name_of_several_functions_that_no_parameter_takes_is_error.kpp:70: error: the argument for f (int32(int64)*&) of lvaluePointer is no lvalue of its type (it is int32(int64)): a non-const reference binds an lvalue of its type, or of a class derived from it, never a temporary ([dcl.init.ref] 5)
+// error: name_of_several_functions_that_no_parameter_takes_is_error.kpp:71: error: `over` names several functions (int32(int64) at line 31 and int32(int8) at line 32), and none of them is a int64(int32) ([over.over])
+// error: name_of_several_functions_that_no_parameter_takes_is_error.kpp:72: error: `only` is a function template, and no instance of it is a int64(int32) ([over.over])
+// error: name_of_several_functions_that_no_parameter_takes_is_error.kpp:73: error: `beside` names several functions (int32(T) at line 29 and int32(int64) at line 30), and nothing here gives the type that chooses one of them ([over.over]): give it a function pointer's type, `R (*p)(A) = &beside;` or `static_cast<R (*)(A)>(&beside)`
+// error: name_of_several_functions_that_no_parameter_takes_is_error.kpp:74: error: `over` names several functions (int32(int64) at line 31 and int32(int8) at line 32), and nothing here gives the type that chooses one of them ([over.over]): give it a function pointer's type, `R (*p)(A) = &over;` or `static_cast<R (*)(A)>(&over)`
+// error: name_of_several_functions_that_no_parameter_takes_is_error.kpp:75: error: `over` names several functions (int32(int64) at line 31 and int32(int8) at line 32), and nothing here gives the type that chooses one of them ([over.over]): give it a function pointer's type, `R (*p)(A) = &over;` or `static_cast<R (*)(A)>(&over)`
+// error: name_of_several_functions_that_no_parameter_takes_is_error.kpp:76: error: `only` is a function template, and nothing here gives the type that chooses its arguments ([over.over]): give it a function pointer's type, `R (*p)(A) = &only;` or `static_cast<R (*)(A)>(&only)`
+// error: name_of_several_functions_that_no_parameter_takes_is_error.kpp:77: error: `Reader::plain` names several functions (int32(int64) at line 37 and int32(int8) at line 38), and none of them is a int32(double) const ([over.over])
+// error: name_of_several_functions_that_no_parameter_takes_is_error.kpp:78: error: `over` names several functions (int32(int64) at line 31 and int32(int8) at line 32), and nothing here gives the type that chooses one of them ([over.over]): give it a function pointer's type, `R (*p)(A) = &over;` or `static_cast<R (*)(A)>(&over)`
+// error: name_of_several_functions_that_no_parameter_takes_is_error.kpp:79: error: `only` is a function template, and nothing here gives the type that chooses its arguments ([over.over]): give it a function pointer's type, `R (*p)(A) = &only;` or `static_cast<R (*)(A)>(&only)`
+// error: name_of_several_functions_that_no_parameter_takes_is_error.kpp:80: error: `over` names several functions (int32(int64) at line 31 and int32(int8) at line 32), and nothing here gives the type that chooses one of them ([over.over]): give it a function pointer's type, `R (*p)(A) = &over;` or `static_cast<R (*)(A)>(&over)`
+// error: name_of_several_functions_that_no_parameter_takes_is_error.kpp:81: error: `beside` names several functions (int32(T) at line 29 and int32(int64) at line 30), and nothing here gives the type that chooses one of them ([over.over]): give it a function pointer's type, `R (*p)(A) = &beside;` or `static_cast<R (*)(A)>(&beside)`
+// error: name_of_several_functions_that_no_parameter_takes_is_error.kpp:82: error: `over` names several functions (int32(int64) at line 31 and int32(int8) at line 32), and nothing here gives the type that chooses one of them ([over.over]): give it a function pointer's type, `R (*p)(A) = &over;` or `static_cast<R (*)(A)>(&over)`
+// error: name_of_several_functions_that_no_parameter_takes_is_error.kpp:83: error: `only` is a function template, and nothing here gives the type that chooses its arguments ([over.over]): give it a function pointer's type, `R (*p)(A) = &only;` or `static_cast<R (*)(A)>(&only)`
+// error: name_of_several_functions_that_no_parameter_takes_is_error.kpp:84: error: `over` names several functions (int32(int64) at line 31 and int32(int8) at line 32), and none of them is a int64(int32) ([over.over])
+// error: name_of_several_functions_that_no_parameter_takes_is_error.kpp:85: error: `beside` names several functions (int32(T) at line 29 and int32(int64) at line 30), and none of them is a int64(int32) ([over.over])
+// error: name_of_several_functions_that_no_parameter_takes_is_error.kpp:86: error: `over` names several functions (int32(int64) at line 31 and int32(int8) at line 32), and none of them is a int64(int32) ([over.over])
+// error: name_of_several_functions_that_no_parameter_takes_is_error.kpp:87: error: `only` is a function template, and no instance of it is a int64(int32) ([over.over])
+// error: name_of_several_functions_that_no_parameter_takes_is_error.kpp:88: error: the argument for f (int32(int64)*&) of lvaluePointer is no lvalue of its type (it is int32(int64)): a non-const reference binds an lvalue of its type, or of a class derived from it, never a temporary ([dcl.init.ref] 5)
+// error: name_of_several_functions_that_no_parameter_takes_is_error.kpp:89: error: the argument for f (int32(int64)*&) of lvaluePointer is no lvalue of its type (it is int32(int64)*): a non-const reference binds an lvalue of its type, or of a class derived from it, never a temporary ([dcl.init.ref] 5)
+// error: name_of_several_functions_that_no_parameter_takes_is_error.kpp:90: error: a pointer (int32(int64)*) does not convert to const void* without a cast
+// error: name_of_several_functions_that_no_parameter_takes_is_error.kpp:91: error: a pointer (int32(int64)*) does not convert to const void* without a cast
+// error: name_of_several_functions_that_no_parameter_takes_is_error.kpp:92: error: a pointer (int32(int64)*) does not convert to const void* without a cast
+template<typename T> i32 only(T) { return 5; }
+template<typename T> i32 beside(T) { return 1; }
+i32 beside(i64) { return 2; }
+i32 over(i64) { return 3; }
+i32 over(i8) { return 4; }
+template<typename T = i64> i32 filled(T) { return 5; }
+
+struct Reader
+{
+  i32 plain(i64) const { return 8; }
+  i32 plain(i8) const { return 9; }
+};
+
+struct Fixed
+{
+  Fixed(i64 (*f)(i32)) : n(i32(f(1))) {}
+
+  i32 n = 0;
+};
+
+struct Kept
+{
+  i32 run(i64 (*f)(i32)) const { return i32(f(1)); }
+};
+
+i32 lvaluePointer(i32 (*&f)(i64)) { return f(1); }
+i32 other(i64 (*f)(i32)) { return i32(f(1)); }
+i32 others(i64 (*f)(i32)) { return i32(f(1)); }
+i32 others(i64 (*f)(f64)) { return i32(f(1)); }
+i32 number(i32 n) { return n; }
+i32 truth(bool b) { return b ? 1 : 0; }
+i32 address(const void* p) { return p ? 1 : 0; }
+i32 member(i32 (Reader::*f)(f64) const) { return (Reader().*f)(1); }
+template<typename F> i32 whole(F f) { return f(i64(1)); }
+template<typename T> i32 first(i32 (*)(T)) { return i32(sizeof(T)); }
+template<typename T> i32 given(i64 (*f)(T), T x) { return i32(f(x)); }
+
+i32 main()
+{
+  i32 sum = 0;
+  sum += lvaluePointer(over); // the address of a function is no lvalue
+  sum += lvaluePointer(&over);
+  sum += lvaluePointer(only);
+  sum += other(over);
+  sum += other(&only);
+  sum += others(beside);
+  sum += number(over);
+  sum += truth(over); // no type that chooses one of them
+  sum += address(only);
+  sum += member(&Reader::plain);
+  sum += whole(over);
+  sum += whole(&only);
+  sum += first(over);   // two of them have a pointer's type that gives T
+  sum += first(beside); // a template among them: T is given by nothing
+  sum += given(over, 2.5);
+  sum += given(only, 1);
+  sum += Fixed(over).n;
+  sum += Fixed{beside}.n;
+  sum += Kept().run(over);
+  sum += [](i64 (*f)(i32)) { return i32(f(1)); }(only);
+  static_assert(lvaluePointer(over) == 3);
+  static_assert(lvaluePointer(&beside) == 2);
+  static_assert(address(filled<>) == 1); // one function, whose pointer does not convert
+  static_assert(address(&filled<i64>) == 1);
+  static_assert([](const void* p) { return p != nullptr; }(filled<>));
+  return sum;
+}

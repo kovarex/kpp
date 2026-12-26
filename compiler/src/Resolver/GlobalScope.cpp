@@ -2643,6 +2643,8 @@ const Ty* GlobalScope::typeOfAst(Type* t, Decl* context)
 }
 
 FunctionDecl* GlobalScope::declarationOf(FunctionDecl* def) { return impl->declarationOfDefinition(def); }
+uint64_t GlobalScope::signatureMark(FunctionDecl* f) { return impl->signatureMark(f); }
+std::vector<FunctionDecl*> GlobalScope::templatesBeside(FunctionDecl* f) { return impl->templatesBeside(f); }
 
 Decl* GlobalScope::owningClass(Decl* d) { return impl->owningClassOf(d); }
 bool GlobalScope::programAllocationFunctions() { return impl->programAllocationFunctions(); }
@@ -3608,15 +3610,36 @@ void GlobalScope::deduceArgs(FunctionDecl* f, const std::vector<const Ty*>& argT
     const Ty* t = s.find(p);
     if (!t && static_cast<TemplateParamDecl*>(p)->isPack)
       t = impl->types.pack({}); // a pack no argument deduces is empty (`OnHeap(Args&&...)` default-constructing)
-    if (t)
-    {
-      bool known = false;
-      for (auto& [d, ty] : args.pairs)
-        known = known || d == p;
-      if (!known)
-        args.pairs.push_back({p, t});
-    }
+    if (!t)
+      continue;
+    auto known = std::find_if(args.pairs.begin(), args.pairs.end(), [&](const auto& pair) { return pair.first == p; });
+    if (known == args.pairs.end())
+      args.pairs.push_back({p, t});
+    else if (t->kind == TyKind::Pack && known->second && known->second->kind == TyKind::Pack && t->args.size() > known->second->args.size())
+      known->second = t; // (a pack of which args has the first elements: `count<i32>(1, 2)`)
   }
+}
+
+bool GlobalScope::deduceArgsFromType(FunctionDecl* f, const Ty* t, TemplateArgs& args)
+{
+  Subst s = toSubst(args);
+  if (!impl->deduceFromType(f, t, s, 0) || !impl->fillDefaultTemplateArgs(f, s))
+    return false;
+  for (Decl* p : f->templateParams)
+  {
+    const Ty* argument = s.find(p);
+    if (!argument && static_cast<TemplateParamDecl*>(p)->isPack)
+      argument = impl->types.pack({});
+    if (!argument)
+      return false;
+    // (a pack of which args has the first elements has all of them now)
+    auto known = std::find_if(args.pairs.begin(), args.pairs.end(), [&](const auto& pair) { return pair.first == p; });
+    if (known == args.pairs.end())
+      args.pairs.push_back({p, argument});
+    else
+      known->second = argument;
+  }
+  return true;
 }
 
 bool GlobalScope::constraintsHold(FunctionDecl* f, const TemplateArgs& args)

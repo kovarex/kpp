@@ -1,0 +1,414 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives: the body, an explicit specialization and the result of a function template whose instance is a template argument, a pointer's value and a constant's call
+// factorio: none; until 2026-12-26 a function template's instance was no template argument: "the argument for F of Take is a constant the compiler could not evaluate"
+// steps: any
+//--- step: a template whose instance is an argument
+i32 main()
+{
+  i64 (*p)(i64) = one;
+  constexpr i64 CONSTANT = Take<&one<i64>>::run();
+  std::println(Take<&one<i64>>::run(), " ", take<one<i64>>(), " ", p(1), " ", held(one<i64>), " ", CONSTANT, " ",
+               Take<&one<i32>>::run());
+  return 0;
+}
+// expect: 30 6 3 6 30 30
+//--- file: take.kpp
+template<auto F>
+struct Take
+{
+  static constexpr i64 run() { return i64(F(1)) * 10; }
+};
+
+template<i64 (*F)(i64)>
+i64 take()
+{
+  i64 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += F(1);
+  return sum;
+}
+
+i64 held(i64 (*f)(i64)) { return f(2); }
+//--- file: ones.kpp
+template<typename T>
+T one(T x)
+{
+  T sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += x;
+  return sum;
+}
+//--- step: its body edited
+i32 main()
+{
+  i64 (*p)(i64) = one;
+  constexpr i64 CONSTANT = Take<&one<i64>>::run();
+  std::println(Take<&one<i64>>::run(), " ", take<one<i64>>(), " ", p(1), " ", held(one<i64>), " ", CONSTANT, " ",
+               Take<&one<i32>>::run());
+  return 0;
+}
+// expect: 1030 206 103 106 1030 1030
+//--- file: take.kpp
+template<auto F>
+struct Take
+{
+  static constexpr i64 run() { return i64(F(1)) * 10; }
+};
+
+template<i64 (*F)(i64)>
+i64 take()
+{
+  i64 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += F(1);
+  return sum;
+}
+
+i64 held(i64 (*f)(i64)) { return f(2); }
+//--- file: ones.kpp
+template<typename T>
+T one(T x)
+{
+  T sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += x;
+  return sum + 100;
+}
+//--- step: an explicit specialization of that instance added
+i32 main()
+{
+  i64 (*p)(i64) = one;
+  constexpr i64 CONSTANT = Take<&one<i64>>::run();
+  std::println(Take<&one<i64>>::run(), " ", take<one<i64>>(), " ", p(1), " ", held(one<i64>), " ", CONSTANT, " ",
+               Take<&one<i32>>::run());
+  return 0;
+}
+// expect: 2030 406 203 206 2030 1030
+//--- file: take.kpp
+template<auto F>
+struct Take
+{
+  static constexpr i64 run() { return i64(F(1)) * 10; }
+};
+
+template<i64 (*F)(i64)>
+i64 take()
+{
+  i64 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += F(1);
+  return sum;
+}
+
+i64 held(i64 (*f)(i64)) { return f(2); }
+//--- file: ones.kpp
+template<typename T>
+T one(T x)
+{
+  T sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += x;
+  return sum + 100;
+}
+
+template<>
+i64 one(i64 x)
+{
+  i64 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += x;
+  return sum + 200;
+}
+//--- step: the specialization edited
+i32 main()
+{
+  i64 (*p)(i64) = one;
+  constexpr i64 CONSTANT = Take<&one<i64>>::run();
+  std::println(Take<&one<i64>>::run(), " ", take<one<i64>>(), " ", p(1), " ", held(one<i64>), " ", CONSTANT, " ",
+               Take<&one<i32>>::run());
+  return 0;
+}
+// expect: 3030 606 303 306 3030 1030
+//--- file: take.kpp
+template<auto F>
+struct Take
+{
+  static constexpr i64 run() { return i64(F(1)) * 10; }
+};
+
+template<i64 (*F)(i64)>
+i64 take()
+{
+  i64 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += F(1);
+  return sum;
+}
+
+i64 held(i64 (*f)(i64)) { return f(2); }
+//--- file: ones.kpp
+template<typename T>
+T one(T x)
+{
+  T sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += x;
+  return sum + 100;
+}
+
+template<>
+i64 one(i64 x)
+{
+  i64 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += x;
+  return sum + 300;
+}
+//--- step: a plain function beside them: a pointer takes it, a name with written arguments does not
+i32 main()
+{
+  i64 (*p)(i64) = one;
+  constexpr i64 CONSTANT = Take<&one<i64>>::run();
+  std::println(Take<&one<i64>>::run(), " ", take<one<i64>>(), " ", p(1), " ", held(one<i64>), " ", CONSTANT, " ",
+               Take<&one<i32>>::run());
+  return 0;
+}
+// expect: 3030 606 503 306 3030 1030
+//--- file: take.kpp
+template<auto F>
+struct Take
+{
+  static constexpr i64 run() { return i64(F(1)) * 10; }
+};
+
+template<i64 (*F)(i64)>
+i64 take()
+{
+  i64 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += F(1);
+  return sum;
+}
+
+i64 held(i64 (*f)(i64)) { return f(2); }
+//--- file: ones.kpp
+template<typename T>
+T one(T x)
+{
+  T sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += x;
+  return sum + 100;
+}
+
+template<>
+i64 one(i64 x)
+{
+  i64 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += x;
+  return sum + 300;
+}
+
+i64 one(i64 x)
+{
+  i64 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += x;
+  return sum + 500;
+}
+//--- step: the specialization taken out
+i32 main()
+{
+  i64 (*p)(i64) = one;
+  constexpr i64 CONSTANT = Take<&one<i64>>::run();
+  std::println(Take<&one<i64>>::run(), " ", take<one<i64>>(), " ", p(1), " ", held(one<i64>), " ", CONSTANT, " ",
+               Take<&one<i32>>::run());
+  return 0;
+}
+// expect: 1030 206 503 106 1030 1030
+//--- file: take.kpp
+template<auto F>
+struct Take
+{
+  static constexpr i64 run() { return i64(F(1)) * 10; }
+};
+
+template<i64 (*F)(i64)>
+i64 take()
+{
+  i64 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += F(1);
+  return sum;
+}
+
+i64 held(i64 (*f)(i64)) { return f(2); }
+//--- file: ones.kpp
+template<typename T>
+T one(T x)
+{
+  T sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += x;
+  return sum + 100;
+}
+
+i64 one(i64 x)
+{
+  i64 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += x;
+  return sum + 500;
+}
+//--- step: the template edited beside the plain function
+i32 main()
+{
+  i64 (*p)(i64) = one;
+  constexpr i64 CONSTANT = Take<&one<i64>>::run();
+  std::println(Take<&one<i64>>::run(), " ", take<one<i64>>(), " ", p(1), " ", held(one<i64>), " ", CONSTANT, " ",
+               Take<&one<i32>>::run());
+  return 0;
+}
+// expect: 7030 1406 503 706 7030 7030
+//--- file: take.kpp
+template<auto F>
+struct Take
+{
+  static constexpr i64 run() { return i64(F(1)) * 10; }
+};
+
+template<i64 (*F)(i64)>
+i64 take()
+{
+  i64 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += F(1);
+  return sum;
+}
+
+i64 held(i64 (*f)(i64)) { return f(2); }
+//--- file: ones.kpp
+template<typename T>
+T one(T x)
+{
+  T sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += x;
+  return sum + 700;
+}
+
+i64 one(i64 x)
+{
+  i64 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += x;
+  return sum + 500;
+}
+//--- step: the plain function taken out
+i32 main()
+{
+  i64 (*p)(i64) = one;
+  constexpr i64 CONSTANT = Take<&one<i64>>::run();
+  std::println(Take<&one<i64>>::run(), " ", take<one<i64>>(), " ", p(1), " ", held(one<i64>), " ", CONSTANT, " ",
+               Take<&one<i32>>::run());
+  return 0;
+}
+// expect: 7030 1406 703 706 7030 7030
+//--- file: take.kpp
+template<auto F>
+struct Take
+{
+  static constexpr i64 run() { return i64(F(1)) * 10; }
+};
+
+template<i64 (*F)(i64)>
+i64 take()
+{
+  i64 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += F(1);
+  return sum;
+}
+
+i64 held(i64 (*f)(i64)) { return f(2); }
+//--- file: ones.kpp
+template<typename T>
+T one(T x)
+{
+  T sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += x;
+  return sum + 700;
+}
+//--- step: a result that its body says
+i32 main()
+{
+  i64 (*p)(i64) = one;
+  constexpr i64 CONSTANT = Take<&one<i64>>::run();
+  std::println(Take<&one<i64>>::run(), " ", take<one<i64>>(), " ", p(1), " ", held(one<i64>), " ", CONSTANT, " ",
+               Take<&one<i32>>::run());
+  return 0;
+}
+// expect: 8030 1606 803 806 8030 8030
+//--- file: take.kpp
+template<auto F>
+struct Take
+{
+  static constexpr i64 run() { return i64(F(1)) * 10; }
+};
+
+template<i64 (*F)(i64)>
+i64 take()
+{
+  i64 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += F(1);
+  return sum;
+}
+
+i64 held(i64 (*f)(i64)) { return f(2); }
+//--- file: ones.kpp
+template<typename T>
+auto one(T x)
+{
+  T sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += x;
+  return sum + 800;
+}
+//--- step: the first one again
+i32 main()
+{
+  i64 (*p)(i64) = one;
+  constexpr i64 CONSTANT = Take<&one<i64>>::run();
+  std::println(Take<&one<i64>>::run(), " ", take<one<i64>>(), " ", p(1), " ", held(one<i64>), " ", CONSTANT, " ",
+               Take<&one<i32>>::run());
+  return 0;
+}
+// expect: 30 6 3 6 30 30
+//--- file: take.kpp
+template<auto F>
+struct Take
+{
+  static constexpr i64 run() { return i64(F(1)) * 10; }
+};
+
+template<i64 (*F)(i64)>
+i64 take()
+{
+  i64 sum = 0;
+  for (i32 i = 0; i < 2; ++i)
+    sum += F(1);
+  return sum;
+}
+
+i64 held(i64 (*f)(i64)) { return f(2); }
+//--- file: ones.kpp
+template<typename T>
+T one(T x)
+{
+  T sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += x;
+  return sum;
+}

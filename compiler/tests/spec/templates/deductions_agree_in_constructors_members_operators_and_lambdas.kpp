@@ -1,0 +1,88 @@
+// spec: what the parameters of a constructor, a member, an operator, a conversion function and a lambda deduce for one template parameter must agree, as a function's ([temp.deduct.type] 2): `Maker(Two<T, const T>)` takes no Two<const i32, const i32>, `all(Row<Ts...>, Ts...)` no (Row<i32, i64>(), 1, 2), and no Many is deduced from these
+// factorio: none; until 2026-12-26 the last parameter, or the last place in one, decided alone: the first line printed 11222, the requirements of the wrong calls held, silently
+template<typename... Ts>
+struct Row {};
+
+template<typename A, typename B>
+struct Two {};
+
+template<typename T>
+struct Same
+{
+  Same(T, T) {}
+};
+
+template<typename T>
+struct Held
+{
+  Held(Two<T, const T>) {}
+};
+
+template<typename... Ts>
+struct Many
+{
+  Many(Row<Ts...>, Ts...) {}
+};
+
+struct Maker
+{
+  template<typename T> Maker(Two<T, const T>) : made(1) {}
+  template<typename... Ts> Maker(Row<Ts...>, Ts...) : made(2) {}
+  Maker(...) : made(3) {}
+
+  i32 made;
+};
+
+struct Caller
+{
+  template<typename T> i32 at(Two<T, const T>) { return 1; }
+  i32 at(...) { return 2; }
+  template<typename... Ts> i32 all(Row<Ts...>, Ts...) { return 1; }
+  i32 all(...) { return 2; }
+  template<typename... Ts> i32 operator()(Row<Ts...>, Ts...) { return 1; }
+  i32 operator()(...) { return 2; }
+  template<typename T> i32 operator[](Two<T, const T>) { return 1; }
+  template<typename T> i32 operator[](T) { return 2; }
+};
+
+template<typename T> i32 operator+(Two<T, const T>, i32) { return 1; }
+template<typename A, typename B> i32 operator+(Two<A, B>, i32) { return 2; }
+
+struct Gives
+{
+  template<typename T> implicit operator Two<T, const T>() const { return Two<T, const T>(); }
+};
+
+i32 takes(Two<i32, const i32>, i32) { return 1; }
+i32 takes(Two<const i32, const i32>, i64) { return 2; }
+i32 takes(...) { return 3; }
+
+auto pack = []<typename... Ts>(Row<Ts...>, Ts...) { return i32(sizeof...(Ts)); };
+auto pair = []<typename T>(Two<T, const T>) { return 1; };
+
+template<typename F, typename... As> constexpr bool called = requires (F f, As... given) { f(given...); };
+template<typename... As> constexpr bool madeSame = requires (As... given) { Same(given...); };
+template<typename... As> constexpr bool madeHeld = requires (As... given) { Held(given...); };
+template<typename... As> constexpr bool madeMany = requires (As... given) { Many(given...); };
+
+i32 main()
+{
+  using Right = Two<i32, const i32>;
+  using Wrong = Two<const i32, const i32>;
+  using Both = Row<i32, i64>;
+  std::println(Maker(Right()).made, Maker(Wrong()).made, Maker(Both(), 1, i64(2)).made, Maker(Both(), 1, 2).made,
+               Maker(Both(), 1).made);
+  Caller caller;
+  std::println(caller.at(Right()), caller.at(Wrong()), caller.all(Both(), 1, i64(2)), caller.all(Both(), 1, 2),
+               caller.all(Both(), 1));
+  std::println(caller(Both(), 1, i64(2)), caller(Both(), 1, 2), caller(Both(), 1), caller[Right()], caller[Wrong()]);
+  std::println(Right() + 1, Wrong() + 1, takes(Gives(), 1), takes(Gives(), i64(1)));
+  std::println(pack(Both(), 1, i64(2)), pair(Right()));
+  std::println(called<decltype(pack), Both, i32, i64>, " ", called<decltype(pack), Both, i32, i32>, " ",
+               called<decltype(pack), Both, i32>);
+  std::println(std::isInvocable<decltype(pack), Both, i32, i64>, " ", std::isInvocable<decltype(pack), Both, i32, i32>, " ",
+               std::isInvocable<decltype(pack), Both, i32>);
+  std::println(called<decltype(pair), Right>, " ", called<decltype(pair), Wrong>, " ", std::isInvocable<decltype(pair), Wrong>);
+  std::println(madeSame<i32, i32>, " ", madeSame<i32, i64>, " ", madeHeld<Right>, " ", madeHeld<Wrong>);
+  std::println(madeMany<Both, i32, i64>, " ", madeMany<Both, i32, i32>, " ", madeMany<Both, i32>);
+}

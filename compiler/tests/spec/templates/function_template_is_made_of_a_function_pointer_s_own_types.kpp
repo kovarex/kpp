@@ -1,0 +1,91 @@
+// spec: the arguments of a function template that a function pointer of a known type takes, or that an explicit specialization specializes, are deduced from the function's type as it is ([temp.deduct.funcaddr], [temp.deduct.decl]), not as a call's from its arguments: a parameter by value is a reference where the type has one, a result deduces too, each parameter of a pack has its own element, and explicit arguments give a pack its first ones. A generic lambda's pointer the same, but for a `T&&`, which takes an lvalue reference only as a function template's
+// factorio: none; until 2026-12-26 "is a function template, and no instance of it is a ..."
+extern "C" int printf(const char* format, ...);
+
+struct Item
+{
+  Item(i32 n) : n(n) {}
+  Item(const Item& other) : n(other.n) { ++This::copies; }
+
+  static i32 copies = 0;
+  i32 n = 0;
+};
+
+template<typename T> i32 kind()
+{
+  return std::isSame<T, const Item&> ? 1 : std::isSame<T, Item&> ? 2 : std::isSame<T, Item&&> ? 3 :
+         std::isSame<T, Item> ? 4 : std::isSame<T, i32> ? 5 : 6;
+}
+
+template<typename T> i32 byValue(T item) { return kind<T>() * 100 + item.n; }
+template<typename T> i32 forwarded(T&& item) { return kind<T>() * 100 + item.n; }
+template<typename T> i32 byConstReference(const T& item) { return kind<T>() * 100 + item.n; }
+template<typename T> T same(T item) { return item; }
+template<typename R> R made() { return R(7); }
+template<typename R, typename A> R changed(A a) { return R(a); }
+template<typename... Ts> i32 all(Ts... items)
+{
+  i32 sum = 0;
+  ((sum = sum * 10 + kind<Ts>()), ...);
+  return sum * 100 + (items.n + ...);
+}
+template<typename... Ts> i32 allForwarded(Ts&&... items)
+{
+  i32 sum = 0;
+  ((sum = sum * 10 + kind<Ts>()), ...);
+  return sum * 100 + (items.n + ...);
+}
+template<typename T, typename... Ts> i32 rest(T, Ts...) { return kind<T>() * 10 + i32(sizeof...(Ts)); }
+
+template<typename T> i32 special(T item) { return 100 + item.n; }
+template<> i32 special(const Item& item) { return 200 + item.n; }
+template<> i32 special(Item item) { return 300 + item.n; }
+
+struct Reader
+{
+  template<typename T> i32 read(T item) const { return kind<T>() * 100 + item.n + this.more; }
+  template<typename T> static i32 count(T item) { return kind<T>() * 100 + item.n; }
+
+  i32 more = 1000;
+};
+
+i32 constant(i32 (*function)(const Item&), const Item& item) { return function(item); }
+
+const i64 BY_POINTER = [] { i64 (*function)(i32) = changed; return function(8); }();
+
+i32 main()
+{
+  Item item(9);
+  i32 (*a)(const Item&) = byValue;
+  i32 (*b)(Item&) = byValue;
+  i32 (*c)(Item&&) = byValue;
+  i32 (*d)(Item) = byValue;
+  printf("%d %d %d", a(item), b(item), c(std::move(item)));
+  i32 copiesBefore = Item::copies;
+  i32 fromACopy = d(item);
+  printf(" copies %d, %d copies %d\n", copiesBefore, fromACopy, Item::copies);
+  i32 (*e)(const Item&) = forwarded;
+  i32 (*f)(Item&&) = forwarded;
+  i32 (*g)(const Item&) = byConstReference;
+  printf("%d %d %d\n", e(item), f(std::move(item)), g(item));
+  const Item& (*h)(const Item&) = same;
+  i64 (*i)() = made;
+  i64 (*j)(i32) = changed;
+  printf("%d %d %d %d\n", i32(&h(item) == &item), i32(i()), i32(j(5)), i32(BY_POINTER));
+  i32 (*k)(const Item&, Item, Item&) = all;
+  i32 (*l)(const Item&, Item&&, Item&) = allForwarded;
+  i32 (*m)(const Item&, Item&) = all<const Item&>;
+  printf("%d %d %d\n", k(item, item, item), l(item, std::move(item), item), m(item, item));
+  i32 (*n)(Item&, i32, const Item&) = rest<Item&>;
+  i32 (*o)(const Item&) = special;
+  i32 (*p)(Item) = special;
+  i32 (*q)(Item&) = special;
+  printf("%d %d %d %d\n", n(item, 1, item), o(item), p(item), q(item));
+  i32 (Reader::*r)(const Item&) const = &Reader::read;
+  i32 (*s)(Item&) = &Reader::count;
+  printf("%d %d %d\n", (Reader().*r)(item), s(item), constant(byValue, item));
+  i32 (*t)(const Item&) = [](auto x) -> i32 { return kind<decltype(x)>() * 100 + x.n; };
+  i32 (*u)(const Item&, Item) = [](auto... x) -> i32 { return i32(sizeof...(x)) * 100 + (kind<decltype(x)>() + ...); };
+  const Item& (*v)(const Item&) = []<typename T>(T x) -> T { return x; };
+  printf("%d %d %d\n", t(item), u(item, item), i32(&v(item) == &item));
+}

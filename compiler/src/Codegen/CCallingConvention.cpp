@@ -528,8 +528,7 @@ auto codegen::Emitter::callIndirectC(const std::string& fnText, const Ty* ft, Sp
     else
       addArgument(arg);
   }
-  if (!ft->variadic && position > ft->args.size())
-    tooManyArguments(c, position, ft->args.size());
+  checkArgumentCount(c, position, ft->args.size(), ft->variadic);
   bool slot = s.hasSret && cResult.inMemory;
   std::vector<std::string> passed; // (handOverArguments: before the lowering)
   for (auto& [t, text] : argList)

@@ -1,0 +1,42 @@
+// spec: a function template has an instance for a function pointer only where its parameters, each deduced from the type at its place, are one argument each ([temp.deduct.funcaddr], [temp.deduct.type] 2): `f(T*, T)` is no `(const i32*, i32)`, whose first parameter makes T a const i32 and whose second an i32; a generic lambda the same, and an explicit specialization specializes no such template
+// factorio: none; until 2026-12-26 the first three were taken, the instance of a const i32, silently
+// error: function_template_that_no_arguments_make_of_a_pointer_s_type_is_error.kpp:13: error: an explicit specialization of other (`template<>`), but no function template other of its scope has its type: declare the template it specializes (a declaration without a body is one), or drop `template<>` for a function of its own
+// error: function_template_that_no_arguments_make_of_a_pointer_s_type_is_error.kpp:17: error: `pointee` is a function template, and no instance of it is a int32(const int32*, int32) ([over.over])
+// error: function_template_that_no_arguments_make_of_a_pointer_s_type_is_error.kpp:23: error: a generic lambda converts to no int32(const int32*, int32)*: the parameters of its call operator, deduced from the pointer's, and its result are not the pointer's, or its constraints are not satisfied ([expr.prim.lambda.closure] 9)
+// error: function_template_that_no_arguments_make_of_a_pointer_s_type_is_error.kpp:29: error: `held` is a function template, and no instance of it is a int32(Opt<const int32>, int32) ([over.over])
+// error: function_template_that_no_arguments_make_of_a_pointer_s_type_is_error.kpp:35: error: `last` is a function template, and no instance of it is a int32(int32, const int32*) ([over.over])
+template<typename T> i32 pointee(T*, T) { return i32(sizeof(T)); }
+template<typename T> i32 last(T, T*) { return i32(sizeof(T)); }
+template<typename T> struct Opt {};
+template<typename T> i32 held(Opt<T>, T) { return i32(sizeof(T)); }
+template<typename T> i32 other(T, T*) { return i32(sizeof(T)); }
+template<> i32 other(i32, const i32*) { return 4; }
+
+i32 first()
+{
+  i32 (*p)(const i32*, i32) = pointee;
+  return p(nullptr, 1);
+}
+
+i32 second()
+{
+  i32 (*p)(const i32*, i32) = []<typename T>(T*, T) -> i32 { return i32(sizeof(T)); };
+  return p(nullptr, 1);
+}
+
+i32 third()
+{
+  i32 (*p)(Opt<const i32>, i32) = held;
+  return p(Opt<const i32>(), 1);
+}
+
+i32 fourth()
+{
+  i32 (*p)(i32, const i32*) = last;
+  return p(1, nullptr);
+}
+
+i32 main()
+{
+  std::println(first(), " ", second(), " ", third(), " ", fourth());
+}

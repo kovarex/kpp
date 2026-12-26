@@ -1,0 +1,80 @@
+// spec: template arguments written for a pack give its first elements, and the call's arguments, a class's own among them, the others ([temp.arg.explicit] 9): `count<i32>(Row<i32, i64>())` is `count<i32, i64>`, so with a function's type, a member, a lambda and a pointer to a function; first elements that are others than the argument's are no call
+// factorio: none; until 2026-12-26 the pack was the written arguments alone where a class or a function's type gives the others, so that `count<i32>(row)` ran the `count(...)` beside it, silently, and lambdas and pointers so given were errors
+template<typename... Ts>
+struct Row {};
+
+template<typename T>
+struct Opt {};
+
+template<typename A, typename B>
+struct Two {};
+
+// 7, then a digit for each element, by its size
+template<typename... Ts>
+i32 kinds()
+{
+  i32 all = 7;
+  ((all = all * 10 + i32(sizeof(Ts))), ...);
+  return all;
+}
+
+template<typename... Ts> i32 count(Row<Ts...>) { return kinds<Ts...>(); }
+template<typename... Ts> i32 count(...) { return -1; }
+
+template<typename... Ts> i32 wrapped(Row<Opt<Ts>...>) { return kinds<Ts...>(); }
+template<typename... Ts> i32 wrapped(...) { return -1; }
+
+template<typename... Ts> i32 called(i32 (*)(Ts...)) { return kinds<Ts...>(); }
+template<typename... Ts> i32 called(...) { return -1; }
+
+template<typename... Ts> i32 inside(Opt<Row<Ts...>>*) { return kinds<Ts...>(); }
+template<typename... Ts> i32 inside(...) { return -1; }
+
+template<typename... Ts> i32 both(Row<Ts...>, Ts...) { return kinds<Ts...>(); }
+template<typename... Ts> i32 both(...) { return -1; }
+
+template<typename K, typename... Ts> i32 after(Row<K, Ts...>) { return kinds<K, Ts...>(); }
+template<typename... Ts> i32 after(...) { return -1; }
+
+template<typename... Ts> i32 parameters(Two<Ts, Opt<Ts>>...) { return kinds<Ts...>(); }
+template<typename... Ts> i32 parameters(...) { return -1; }
+
+template<typename... Ts> i32 values(Ts...) { return kinds<Ts...>(); }
+template<typename... Ts> i32 rest(Ts..., i8) { return kinds<Ts...>(); }
+
+struct Counter
+{
+  template<typename... Ts> i32 count(Row<Ts...>) { return kinds<Ts...>(); }
+  template<typename... Ts> i32 count(...) { return -1; }
+  template<typename... Ts> static i32 values(Ts...) { return kinds<Ts...>(); }
+};
+
+auto counting = []<typename... Ts>(Row<Ts...>) { return kinds<Ts...>(); };
+auto counted = []<typename... Ts>(Ts...) { return kinds<Ts...>(); };
+auto keyed = []<typename K, typename... Ts>(Row<Ts...>, Opt<Ts>...) { return kinds<K, Ts...>(); };
+
+i32 taking(i32, i64) { return 0; }
+
+i32 main()
+{
+  Row<i32, i64> row;
+  std::println(count<>(row), " ", count<i32>(row), " ", count<i32, i64>(row), " ", count<i64>(row), " ",
+               count<i32, i64, i8>(row));
+  std::println(wrapped<i32>(Row<Opt<i32>, Opt<i64>>()), " ", wrapped<i64>(Row<Opt<i32>, Opt<i64>>()));
+  std::println(called<i32>(taking), " ", called<i32, i64>(&taking), " ", called<i64>(&taking));
+  std::println(inside<i32>((Opt<Row<i32, i64>>*)nullptr), " ", inside<i64>((Opt<Row<i32, i64>>*)nullptr));
+  std::println(both<i32>(row, 1, i64(2)), " ", both<i32>(row, i8(1), i64(2)), " ", both<i32>(row, i8(1), i8(2)), " ",
+               both<i32, i64>(row, i8(1), i8(2)));
+  std::println(after<i32>(Row<i32, i64, i8>()), " ", after<i32, i64>(Row<i32, i64, i8>()), " ",
+               after<i32, i8>(Row<i32, i64, i8>()));
+  std::println(parameters<i32>(Two<i32, Opt<i32>>(), Two<i64, Opt<i64>>()), " ",
+               parameters<i64>(Two<i32, Opt<i32>>(), Two<i64, Opt<i64>>()));
+  std::println(values<i64>(1, 2), " ", values<i64, i8>(1, 2, i16(3)), " ", rest<i64>(1, i8(2)), " ", rest<>(i8(2)));
+  Counter counter;
+  std::println(counter.count<i32>(row), " ", counter.count<i64>(row), " ", Counter::values<i8>(1, 2));
+  std::println(counting.operator()<i32>(row), " ", counted.operator()<i64>(1, 2), " ",
+               keyed.operator()<i8, i32>(row, Opt<i32>(), Opt<i64>()));
+  i32 (*pointer)(i8, i64) = &values<i8>;
+  i32 (*lists)(Row<i16, i32>) = &count<i16>;
+  std::println(pointer(1, 2), " ", lists({}));
+}

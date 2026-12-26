@@ -1,0 +1,37 @@
+// spec: a function beside one of the same parameters and a C variadic `...`: two functions, each called and named by what tells them apart, the arguments given and a function pointer's type; so are two templates of them and two member functions
+// factorio: none; until 2026-12-26 both had one name in the program: an error of LLVM's back end, "invalid redefinition of function 'g(int32)'", and of two templates' instances the first one asked for ran for both, silently
+i32 loop(i32 n, i32 mark)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += n;
+  return sum * 10 + mark;
+}
+
+i32 g(i32 a) { return loop(a, 1); }
+i32 g(i32 a, ...) { return loop(a, 2); }
+
+template<typename T> i32 h(T a) { return loop(i32(a), 3); }
+template<typename T> i32 h(T a, ...) { return loop(i32(a), 4); }
+
+struct Row
+{
+  i32 at(i32 a) const { return loop(a + this.base, 5); }
+  i32 at(i32 a, ...) const { return loop(a + this.base, 6); }
+
+  i32 base = 0;
+};
+
+i32 main()
+{
+  i32 (*one)(i32) = g;
+  i32 (*any)(i32, ...) = g;
+  std::println(one(1), " ", any(1, 2, 3), " ", g(1, 2));
+  i32 (*oneOf)(i32) = h;
+  i32 (*anyOf)(i32, ...) = h;
+  std::println(oneOf(1), " ", anyOf(1, 2, 3), " ", h(1, 2));
+  i32 (Row::*oneIn)(i32) const = &Row::at;
+  Row row{1};
+  std::println((row.*oneIn)(1), " ", row.at(1, 2));
+  return 0;
+}

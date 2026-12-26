@@ -1,0 +1,37 @@
+// spec: in a result type, a clause, a default template argument, an array's bound and any other decltype or sizeof, a call that is given the name of several functions, or of a template, is typed as in a function's code
+// factorio: none; until 2026-12-26 the names were refused there: "nothing here gives the type that chooses one of them"
+i32 over(i8) { return 3; }
+i32 over(i64) { return 4; }
+template<typename T> i32 only(T) { return 100 + i32(sizeof(T)); }
+
+template<typename T> T given(i32 (*f)(T), T x) { return T(f(x)); }
+
+template<typename T> auto result(T x) -> decltype(given(over, x)) { return given(over, x); }
+template<typename T> i32 inBody(T x) { return i32(sizeof(given(over, x))); }
+template<typename T, i32 N = i32(sizeof(given(over, T())))> i32 defaulted(T) { return N; }
+template<typename T> requires (sizeof(given(over, T())) == 1) i32 required(T) { return 1; }
+template<typename T> i32 required(T) { return 2; }
+
+template<typename T>
+struct Holds
+{
+  static constexpr i32 SIZE = i32(sizeof(given(over, T())));
+  using Type = decltype(given(over, T()));
+
+  i8 array[sizeof(given(over, T()))] = {};
+  Type value = 1;
+};
+
+decltype(given(over, i8(1))) small = 1;
+decltype(given(only, i64(1))) large = 1;
+i32 sizes[sizeof(given(over, i8(1)))];
+
+i32 main()
+{
+  std::println(result(i8(1)), " ", sizeof(result(i8(1))), " ", result(i64(1)), " ", sizeof(result(i64(1))));
+  std::println(inBody(i8(1)), " ", inBody(i64(1)), " ", defaulted(i8(1)), " ", defaulted(i64(1)), " ", required(i8(1)), " ",
+               required(i64(1)));
+  std::println(Holds<i8>::SIZE, " ", Holds<i64>::SIZE, " ", sizeof(Holds<i8>().array), " ", sizeof(Holds<i64>().value));
+  std::println(sizeof(small), " ", sizeof(large), " ", sizeof(sizes) / sizeof(i32), " ", small + large + sizes[0]);
+  return 0;
+}

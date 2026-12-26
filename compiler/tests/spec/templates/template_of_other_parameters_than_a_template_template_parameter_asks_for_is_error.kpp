@@ -15,9 +15,9 @@
 // error: template_of_other_parameters_than_a_template_template_parameter_asks_for_is_error.kpp:107: error: a template argument for Made's Box, a template template parameter, is Two, a template of other parameters than it asks for ([temp.arg.template] 3): C++ refuses it
 // error: template_of_other_parameters_than_a_template_template_parameter_asks_for_is_error.kpp:108: error: a template argument for sized's Box, a template template parameter, is Two, a template of other parameters than it asks for ([temp.arg.template] 3): C++ refuses it
 // error: template_of_other_parameters_than_a_template_template_parameter_asks_for_is_error.kpp:114: error: a template argument for Single's Box, a template template parameter, is Two, a template of other parameters than it asks for ([temp.arg.template] 3): C++ refuses it (in Box = Two)
-// error: template_of_other_parameters_than_a_template_template_parameter_asks_for_is_error.kpp:109: error: codegen does not support a call that did not resolve yet (in ofAFunction())
-// error: template_of_other_parameters_than_a_template_template_parameter_asks_for_is_error.kpp:110: error: codegen does not support a call that did not resolve yet (in ofAFunctionAType())
-// error: template_of_other_parameters_than_a_template_template_parameter_asks_for_is_error.kpp:111: error: codegen does not support a call that did not resolve yet (in ofAFunctionAnInstance())
+// error: template_of_other_parameters_than_a_template_template_parameter_asks_for_is_error.kpp:109: error: no nothing takes (): a template argument for its Box, a template template parameter, is Num, a template of other parameters than it asks for ([temp.arg.template] 3) (line 90)
+// error: template_of_other_parameters_than_a_template_template_parameter_asks_for_is_error.kpp:110: error: no nothing takes (): a template argument for its Box, a template template parameter, is int32, no template ([temp.arg.template] 1) (line 90)
+// error: template_of_other_parameters_than_a_template_template_parameter_asks_for_is_error.kpp:111: error: no nothing takes (): a template argument for its Box, a template template parameter, is Two<int32, int32>, no template ([temp.arg.template] 1) (line 90)
 template<typename A, typename B>
 struct Two
 {

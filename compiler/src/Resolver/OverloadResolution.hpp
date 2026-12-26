@@ -634,14 +634,10 @@
   std::optional<int64_t> nonPositiveArrayBound(FunctionDecl* f, const Subst& deduced);
 
   // Whether each argument has the form of its parameter (patternFits) where that names one of own, the parameters
-  // deduction binds: what fails a deduction before the deduced arguments are put into f's type.
-  bool argumentFormsFit(Span<Decl*> own, FunctionDecl* f, const Ty* ft, const std::vector<const Ty*>& argTypes, const Subst& deduced, size_t given);
-  // Whether each argument deduces what the call deduced ([temp.deduct.type] 2: a template
-  // parameter deduced from two arguments gets the same type from each, else deduction fails):
-  // deduceCall keeps a parameter's first deduction, so `f(1, 2.5)` of `template<class T> T f(T, T)`
-  // took T = int and converted 2.5 to 2 where C++ has no such call. given: deduced's leading pairs
-  // that are no deduction (the class's arguments, explicit ones), which an argument converts to.
-  bool deductionsAgree(FunctionDecl* f, const Ty* ft, const std::vector<const Ty*>& argTypes, const Subst& deduced, size_t given);
+  // deduction binds: what fails a deduction (deducesCall) before the deduced arguments are put into the function's type. given: the
+  // arguments that are no deduction (the class's, explicit ones), which an argument converts to.
+  bool argumentFormsFit(Span<Decl*> own, Span<Decl*> params, Span<const Ty*> patterns, const std::vector<const Ty*>& argTypes, const Subst& given,
+                        DeductionFailure* failure);
 
   // A constraint in normal form ([temp.constr.normal]): atomic constraints under && and ||. An
   // atom is an expression with its parameter mapping, the arguments its owner's template
@@ -695,7 +691,12 @@
   // the other way. false when either's cannot be normalized, or their template parameter counts differ.
   bool moreConstrained(FunctionDecl* a, FunctionDecl* b, const Subst* ofA, const Subst* ofB);
 
-  // Whether a and b take the same parameter types, b's template parameters taken as a's position by
+  // Whether two templates' parameters are equivalent, each with the one at its place ([temp.over.link] 6): of one kind, a pack
+  // or not, constants of one type, templates that have equivalent parameters. ofA, ofB: the arguments of the class of each.
+  // Constraints order two templates only where they are.
+  bool equivalentHeads(Span<Decl*> a, Span<Decl*> b, const Subst* ofA, const Subst* ofB);
+
+  // Whether a and b take the same parameter types, b's template parameters, equivalent to a's, taken as a's position by
   // position (the condition under which constraints order two functions).
   bool equivalentParameters(FunctionDecl* a, FunctionDecl* b, const Subst* ofA, const Subst* ofB);
 
@@ -915,8 +916,8 @@
   // constraints ([temp.constr.constr]) or its signature not forming under the deduced arguments ([temp.deduct] 8),
   // "with T = int32, its constraints are not satisfied", "with T = int32, its result type does not form". Empty for
   // any other reason, or one not known (a pack, a Text or C ellipsis, an argument whose type is not known or a brace
-  // list).
-  std::string candidateRejection(FunctionDecl* f, const std::vector<const Ty*>& argTypes, const Subst* classSubst);
+  // list). written: the class's arguments with the explicit ones after them, where the call has some.
+  std::string candidateRejection(FunctionDecl* f, const std::vector<const Ty*>& argTypes, const Subst* classSubst, const Subst* written = nullptr);
   // How many arguments a function of these parameters takes, least and most, where each of its parameter packs has the
   // elements its class's arguments give (`static bool Post(StringID err_message, Targs... args)` of CommandHelper<...,
   // StationID>, `Box(Ts... ts)` of Box<i32, i32>): ft, its type under them, has a parameter per element and is no variadic

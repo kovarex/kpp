@@ -182,6 +182,8 @@ auto codegen::Emitter::computeFunctionName(FunctionDecl* f, const TemplateArgs& 
       append(q, (written++ ? ", " : ""), one);
     }
     q += ">";
+    if (!debuggerNamesNow)
+      q += signatureMark(f);
   }
   else if ((f->flags & DF_Specialization) && f->isTemplate)
   {
@@ -200,12 +202,32 @@ auto codegen::Emitter::computeFunctionName(FunctionDecl* f, const TemplateArgs& 
   std::string params;
   for (size_t i = 0; ft && i < ft->args.size(); ++i)
     append(params, (i ? ", " : ""), irString(ft->args[i]));
+  if (ft && ft->variadic)
+    params += params.empty() ? "..." : ", ...";
   // A const method is a different function from its non-const overload, and one qualified && from its overload qualified &
   // (`which() &` beside `which() &&`), and one qualified & from one without, which their requires clauses tell apart.
   // (a literal operator's name, `operator""_km`, has quotes, which an LLVM name escapes)
   for (size_t at = 0; (at = q.find('"', at)) != std::string::npos; at += 3)
     q.replace(at, 1, "\\22");
   return "@\"" + q + "(" + params + ")" + qualifiersOf(f) + "\"";
+}
+
+auto codegen::Emitter::signatureMark(FunctionDecl* f) -> const std::string&
+{
+  if (signatureMarksOf != sh.debugGeneration)
+  {
+    signatureMarks.clear();
+    signatureMarksOf = sh.debugGeneration;
+  }
+  auto [it, isNew] = signatureMarks.try_emplace(f);
+  if (isNew)
+    if (const uint64_t mark = global.signatureMark(f))
+    {
+      char buf[24];
+      snprintf(buf, sizeof buf, "#%llx", (unsigned long long)mark);
+      it->second = buf;
+    }
+  return it->second;
 }
 
 auto codegen::Emitter::qualifiersOf(const FunctionDecl* f) -> std::string

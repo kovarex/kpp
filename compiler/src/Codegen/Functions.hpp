@@ -51,6 +51,11 @@
     std::string specialisationArgs(ClassDecl* spec);
 
     std::string computeFunctionName(FunctionDecl* f, const TemplateArgs& args, const Ty* classTy);
+    // GlobalScope::signatureMark as the names of function template f's instances have it after their arguments (`lists<int32>#8c5e1f03(...)`),
+    // empty for none: worked out once in a build, as an edit may add another template of f's name.
+    const std::string& signatureMark(FunctionDecl* f);
+    std::unordered_map<FunctionDecl*, std::string> signatureMarks;
+    uint32_t signatureMarksOf = 0; // (the Shared::debugGeneration they are of)
 
     // A member function's const, volatile, & and &&, as a name ends in them (` const &&`): nothing for a static one.
     static std::string qualifiersOf(const FunctionDecl* f);

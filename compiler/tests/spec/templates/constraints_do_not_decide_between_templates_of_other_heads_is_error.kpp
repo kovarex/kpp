@@ -1,0 +1,53 @@
+// spec: constraints decide between two templates only where their template parameters are equivalent, each with the one at its place ([temp.func.order] 6.2.2, [temp.over.link] 6): not a constant beside a type, two constants of other types, a pack beside none or template template parameters of other heads; and between two partial specializations only where each parameter stands at its place in both patterns too ([temp.spec.partial.order]). Else two templates that take the arguments alike are ambiguous
+// factorio: none; until 2026-12-26 the constrained one was taken, silently
+// error: constraints_do_not_decide_between_templates_of_other_heads_is_error.kpp:35: error: the partial specializations of InClass<Two<int32, int64>> are ambiguous: InClass<Two<A, B>> (
+// error: constraints_do_not_decide_between_templates_of_other_heads_is_error.kpp:42: error: the call of constantAndPack with (int32) is ambiguous between int32(T) (
+// error: constraints_do_not_decide_between_templates_of_other_heads_is_error.kpp:43: error: the call of constantAndType with (int32) is ambiguous between int32(T) (
+// error: constraints_do_not_decide_between_templates_of_other_heads_is_error.kpp:44: error: the call of constantsOfTwoTypes with (int32) is ambiguous between int32(T) (
+// error: constraints_do_not_decide_between_templates_of_other_heads_is_error.kpp:45: error: the call of templatesOfTwoHeads with (One<int32>) is ambiguous between int32(TT) (
+// error: constraints_do_not_decide_between_templates_of_other_heads_is_error.kpp:46: error: the call of read with (int32) is ambiguous between int32(T) (
+// error: constraints_do_not_decide_between_templates_of_other_heads_is_error.kpp:47: error: the partial specializations of InClass<Two<int32, int64>> are ambiguous: InClass<Two<A, B>> (
+// error: constraints_do_not_decide_between_templates_of_other_heads_is_error.kpp:48: error: the partial specializations of IN_VARIABLE<Two<int32, Row<int64, int8>>> are ambiguous: IN_VARIABLE<Two<A, Row<Bs...>>> (
+template<typename T> concept Small = sizeof(T) < 5;
+template<typename A, typename B> struct Two {};
+template<typename... Ts> struct Row {};
+template<typename T> struct One {};
+
+template<typename T, i32 N = 2> i32 constantAndPack(T) { return 1; }
+template<typename T, typename... Us> requires Small<T> i32 constantAndPack(T) { return 2; }
+
+template<typename T, i32 N = 2> i32 constantAndType(T) { return 1; }
+template<typename T, typename U = T> requires Small<T> i32 constantAndType(T) { return 2; }
+
+template<typename T, i32 N = 2> i32 constantsOfTwoTypes(T) { return 1; }
+template<typename T, i64 N = 2> requires Small<T> i32 constantsOfTwoTypes(T) { return 2; }
+
+template<template<typename...> typename TT, typename A> i32 templatesOfTwoHeads(TT<A>) { return 1; }
+template<template<typename> typename TT, typename A> requires Small<A> i32 templatesOfTwoHeads(TT<A>) { return 2; }
+
+struct Reader
+{
+  template<typename T, bool B = true> i32 read(T) const { return 1; }
+  template<typename T, typename U = T> requires Small<T> i32 read(T) const { return 2; }
+};
+
+template<typename T> struct InClass { static const i32 VALUE = 0; };
+template<typename A, typename B> struct InClass<Two<A, B>> { static const i32 VALUE = 1; };
+template<typename B, typename A> requires Small<A> struct InClass<Two<A, B>> { static const i32 VALUE = 2; };
+
+template<typename T> const i32 IN_VARIABLE = 0;
+template<typename... Bs, typename A> const i32 IN_VARIABLE<Two<A, Row<Bs...>>> = 1;
+template<typename A, typename... Bs> requires Small<A> const i32 IN_VARIABLE<Two<A, Row<Bs...>>> = 2;
+
+i32 first() { return constantAndPack(1); }
+i32 second() { return constantAndType(1); }
+i32 third() { return constantsOfTwoTypes(1); }
+i32 fourth() { return templatesOfTwoHeads(One<i32>()); }
+i32 fifth() { return Reader().read(1); }
+i32 sixth() { return InClass<Two<i32, i64>>::VALUE; }
+i32 seventh() { return IN_VARIABLE<Two<i32, Row<i64, i8>>>; }
+
+i32 main()
+{
+  std::println(first(), " ", second(), " ", third(), " ", fourth(), " ", fifth(), " ", sixth(), " ", seventh());
+}

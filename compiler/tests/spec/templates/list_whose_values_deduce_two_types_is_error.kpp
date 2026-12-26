@@ -1,0 +1,40 @@
+// spec: a list whose values deduce two types for a template's parameter, or another than the other arguments do, makes no call ([temp.deduct.call] 1), and the error names them: `with(2.5, {1, 2.5})` of a `with(T, std::InitializerList<T>)`, `std::Array{1, 2.5}`
+// factorio: none; until 2026-12-26 `with(2.5, {1, 2.5})` and `with(2.5, {1, 2})` were with<f64>, silently; the others were errors about a narrowing, or a call that did not resolve
+// error: list_whose_values_deduce_two_types_is_error.kpp:28: error: no with takes (double, std::InitializerList<int32>): the values of argument 2 (int32, double) deduce no one std::InitializerList<T> ([temp.deduct.call])
+// error: list_whose_values_deduce_two_types_is_error.kpp:29: error: no with takes (int32, std::InitializerList<int32>): the values of argument 2 (int32, double) deduce no one std::InitializerList<T> ([temp.deduct.call])
+// error: list_whose_values_deduce_two_types_is_error.kpp:30: error: no with takes (double, std::InitializerList<int32>): T deduced as double from argument 1 and as int32 from argument 2 ([temp.deduct.call])
+// error: list_whose_values_deduce_two_types_is_error.kpp:31: error: no with takes (int32, std::InitializerList<int32>): the values of argument 2 (int32, const char[2]&) deduce no one std::InitializerList<T> ([temp.deduct.call])
+// error: list_whose_values_deduce_two_types_is_error.kpp:32: error: no nested takes (std::InitializerList<std::InitializerList<int32>>): the values of argument 1 (std::InitializerList<int32>, std::InitializerList<double>) deduce no one std::InitializerList<std::InitializerList<T>> ([temp.deduct.call])
+// error: list_whose_values_deduce_two_types_is_error.kpp:33: error: no array takes (std::InitializerList<int32>, int32): the values of argument 1 (int32, double) deduce no one const T[N] ([temp.deduct.call])
+// error: list_whose_values_deduce_two_types_is_error.kpp:34: error: no array takes (std::InitializerList<int32>, double): T deduced as int32 from argument 1 and as double from argument 2 ([temp.deduct.call])
+// error: list_whose_values_deduce_two_types_is_error.kpp:35: error: no Holder::member takes (int32, std::InitializerList<int32>): the values of argument 2 (int32, double) deduce no one std::InitializerList<T> ([temp.deduct.call])
+// error: list_whose_values_deduce_two_types_is_error.kpp:36: error: no lambda takes (int32, std::InitializerList<int32>): the values of argument 2 (int32, double) deduce no one std::InitializerList<T> (line 22)
+// error: list_whose_values_deduce_two_types_is_error.kpp:37: error: no constructor or deduction guide of Array deduces its arguments from (int32, double)
+template<typename T> i32 with(T first, std::InitializerList<T> all) { return i32(sizeof(first)) + i32(all.size()); }
+template<typename T> i32 nested(std::InitializerList<std::InitializerList<T>> all) { return i32(all.size()); }
+template<typename T, i32 N> i32 array(const T (&all)[N], T last) { return i32(sizeof(all)) + i32(sizeof(last)); }
+
+struct Holder
+{
+  template<typename T> i32 member(T, std::InitializerList<T> all) { return i32(all.size()); }
+};
+
+auto lambda = []<typename T>(T, std::InitializerList<T> all) { return i32(all.size()); };
+
+i32 main()
+{
+  Holder holder;
+  i32 sum = 0;
+  sum += with(2.5, {1, 2.5});
+  sum += with(1, {1, 2.5});
+  sum += with(2.5, {1, 2});
+  sum += with(1, {1, "a"});
+  sum += nested({{1, 2}, {2.5}});
+  sum += array({1, 2.5}, 1);
+  sum += array({1, 2}, 2.5);
+  sum += holder.member(1, {1, 2.5});
+  sum += lambda(1, {1, 2.5});
+  auto values = std::Array{1, 2.5};
+  (void)holder, (void)values;
+  return sum;
+}

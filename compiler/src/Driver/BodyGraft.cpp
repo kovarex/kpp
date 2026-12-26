@@ -3837,6 +3837,20 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     for (const Decl* f : retypedNow)
       if (const Decl* cls = kept.codegen ? global.owningClass(const_cast<Decl*>(f)) : nullptr)
         describeAgain(*kept.codegen, cls);
+    // (a function template's names say which of its name it is of where another of them may have the same instance: those of the
+    // others beside one that the edit gave another type, added or took out)
+    std::vector<const Decl*> beside;
+    auto namedBeside = [&](const Decl* d)
+    {
+      auto* f = d->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(const_cast<Decl*>(d)) : nullptr;
+      if (f && !f->templateParams.empty())
+        for (FunctionDecl* g : global.templatesBeside(f))
+          beside.push_back(g);
+    };
+    std::for_each(retypedNow.begin(), retypedNow.end(), namedBeside);
+    std::for_each(kept.addedFunctions.begin(), kept.addedFunctions.end(), namedBeside);
+    std::for_each(kept.removedFunctions.begin(), kept.removedFunctions.end(), namedBeside);
+    retypedNow.insert(retypedNow.end(), beside.begin(), beside.end());
     std::string renamed;
     if (codegenCanFollow && kept.codegen && !retypedNow.empty() && !namesStand(*kept.codegen, retypedNow, renamed))
       inFull("codegen's name " + renamed + " is another function's now: its declared type changed");

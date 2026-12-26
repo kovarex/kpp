@@ -1,0 +1,70 @@
+// spec: a function given as a template argument must be one of the parameter's type ([temp.arg.nontype] 2): an instance of written arguments that has another type, a function called on an object without its `&`, and a name of several functions, in parentheses too, for an `auto` parameter are none
+// factorio: none; until 2026-12-26 `Take<&two<i8>>`, `Any<Reader::plain>` and four of the calls were taken silently, and `pointer<&two<i8>>()` ran the plain two
+// error: function_as_a_template_argument_of_another_type_is_error.kpp:50: error: a template argument of type int32(int64) const Reader::* does not convert to int32(int64)*, the type of Take's F
+// error: function_as_a_template_argument_of_another_type_is_error.kpp:51: error: a template argument of type int32(int8)* does not convert to int32(int64)*, the type of Take's F
+// error: function_as_a_template_argument_of_another_type_is_error.kpp:52: error: the argument for F of Take is a constant the compiler could not evaluate
+// error: function_as_a_template_argument_of_another_type_is_error.kpp:53: error: the argument for F of Any is a constant the compiler could not evaluate
+// error: function_as_a_template_argument_of_another_type_is_error.kpp:54: error: the argument for F of Any is a constant the compiler could not evaluate
+// error: function_as_a_template_argument_of_another_type_is_error.kpp:55: error: the argument for F of Any is a constant the compiler could not evaluate
+// error: function_as_a_template_argument_of_another_type_is_error.kpp:56: error: the argument for F of Any is a constant the compiler could not evaluate
+// error: function_as_a_template_argument_of_another_type_is_error.kpp:57: error: a template argument of type int32(int64) const Reader::* does not convert to int32(int64)*, the type of pointer's F
+// error: function_as_a_template_argument_of_another_type_is_error.kpp:57: error: static assertion whose condition the compiler cannot evaluate yet
+// error: function_as_a_template_argument_of_another_type_is_error.kpp:58: error: a template argument of type int32(int8)* does not convert to int32(int64)*, the type of pointer's F
+// error: function_as_a_template_argument_of_another_type_is_error.kpp:58: error: static assertion whose condition the compiler cannot evaluate yet
+// error: function_as_a_template_argument_of_another_type_is_error.kpp:59: error: a template argument of type int32(int8)* does not convert to int32(int64)*, the type of pointer's F
+// error: function_as_a_template_argument_of_another_type_is_error.kpp:59: error: static assertion whose condition the compiler cannot evaluate yet
+// error: function_as_a_template_argument_of_another_type_is_error.kpp:60: error: static assertion whose condition the compiler cannot evaluate yet
+// error: function_as_a_template_argument_of_another_type_is_error.kpp:61: error: static assertion whose condition the compiler cannot evaluate yet
+// error: function_as_a_template_argument_of_another_type_is_error.kpp:62: error: static assertion whose condition the compiler cannot evaluate yet
+// error: function_as_a_template_argument_of_another_type_is_error.kpp:63: error: a template argument of type int32(int64)* does not convert to int32(int64) const Reader::*, the type of member's F
+// error: function_as_a_template_argument_of_another_type_is_error.kpp:63: error: static assertion whose condition the compiler cannot evaluate yet
+// error: function_as_a_template_argument_of_another_type_is_error.kpp:64: error: static assertion whose condition the compiler cannot evaluate yet
+// error: function_as_a_template_argument_of_another_type_is_error.kpp:65: error: `Reader::plain` is called on an object: its name alone is no value ([expr.prim.id.general] 3), and `&Reader::plain` is a pointer to it
+// error: function_as_a_template_argument_of_another_type_is_error.kpp:65: error: static assertion whose condition the compiler cannot evaluate yet
+// error: function_as_a_template_argument_of_another_type_is_error.kpp:66: error: static assertion whose condition the compiler cannot evaluate yet
+// error: function_as_a_template_argument_of_another_type_is_error.kpp:67: error: static assertion whose condition the compiler cannot evaluate yet
+// error: function_as_a_template_argument_of_another_type_is_error.kpp:68: error: static assertion whose condition the compiler cannot evaluate yet
+template<typename T> i32 only(T) { return i32(sizeof(T)); }
+template<typename T> i32 two(T) { return 1; }
+i32 two(i64) { return 2; }
+i32 alone(i64) { return 3; }
+
+struct Reader
+{
+  i32 plain(i64) const { return 4; }
+  template<typename T> i32 read(T) const { return 5; }
+  static i32 make(i64) { return 6; }
+};
+
+template<i32 (*F)(i64)> struct Take { static constexpr i32 SIZE = 1; };
+template<auto F> struct Any { static constexpr i32 SIZE = 1; };
+template<i32 (*F)(i64)> i32 pointer() { return F(1); }
+template<i32 (&F)(i64)> i32 reference() { return F(1); }
+template<i32 (Reader::*F)(i64) const> i32 member() { return (Reader().*F)(1); }
+template<auto F> i32 any() { return i32(sizeof(F)); }
+template<auto* F> i32 anyPointer() { return i32(sizeof(F)); }
+
+i32 main()
+{
+  i32 sum = 0;
+  sum += Take<&Reader::plain>::SIZE;       // a pointer to a member
+  sum += Take<&two<i8>>::SIZE;             // the template's instance for an i8, not the plain two(i64)
+  sum += Take<Reader::read>::SIZE;         // called on an object
+  sum += Any<&two>::SIZE;                  // several functions, and no type that chooses one
+  sum += Any<&two<>>::SIZE;
+  sum += Any<only>::SIZE;
+  sum += Any<Reader::plain>::SIZE;         // without `&` a function that is called on an object is no value
+  static_assert(pointer<&Reader::plain>() == 4);
+  static_assert(pointer<&only<i8>>() == 1);
+  static_assert(pointer<&two<i8>>() == 1);
+  static_assert(pointer<&alone<i64>>() == 3); // template arguments of a function that is no template
+  static_assert(pointer<Reader::plain>() == 4);
+  static_assert(reference<Reader::plain>() == 4);
+  static_assert(member<&Reader::make>() == 6);
+  static_assert(member<Reader::plain>() == 4);
+  static_assert(member<&(Reader::plain)>() == 4); // in parentheses it is no pointer to a member
+  static_assert(any<(&two)>() == 8);
+  static_assert(any<Reader::plain>() == 8);
+  static_assert(anyPointer<&Reader::plain>() == 8);
+  return sum;
+}

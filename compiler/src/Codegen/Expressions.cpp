@@ -57,6 +57,14 @@ auto codegen::Emitter::isOrDerivesFrom(const Ty* derived, const Ty* base, Node* 
   return basePath(derived, base, path, at);
 }
 
+// The own arguments of a function template's instance that a template argument is (Ty::functionArguments), added to its class's.
+static void addArgumentsOf(const Ty* given, TemplateArgs& fargs)
+{
+  const Span<const Ty*> own = given->functionArguments();
+  for (size_t i = 0; i < own.size(); ++i)
+    fargs.pairs.push_back({given->decl->templateParams[i], own[i]});
+}
+
 auto codegen::Emitter::addressedTemplateArgs(FunctionDecl* f, NameExpr* n, Expr* e, TemplateArgs& fargs) -> void
 {
   const NamePart& last = n->name.last();
@@ -119,19 +127,9 @@ auto codegen::Emitter::addressedTemplateArgs(FunctionDecl* f, NameExpr* n, Expr*
   const Ty* typed = e->ty ? withCurrentArgs(types.unqualified(types.stripRef(e->ty))) : nullptr;
   if (typed && (typed->kind == TyKind::Pointer || typed->kind == TyKind::MemberPointer))
     typed = typed->inner;
-  if (given < f->templateParams.size() && typed && typed->kind == TyKind::Function && typed->isKnown() && !types.isDependent(typed))
-  {
-    std::vector<const Ty*> paramTypes(typed->args.begin(), typed->args.end());
-    global.deduceArgs(f, paramTypes, fargs);
-    given = 0;
-    for (Decl* p : f->templateParams)
-      for (auto& [d, t] : fargs.pairs)
-        if (d == p)
-        {
-          ++given;
-          break;
-        }
-  }
+  if ((given < f->templateParams.size() || packAt < f->templateParams.size()) && typed && typed->kind == TyKind::Function && typed->isKnown() &&
+      !types.isDependent(typed) && global.deduceArgsFromType(f, typed, fargs))
+    given = f->templateParams.size();
   if (packAt < f->templateParams.size() && given + 1 == f->templateParams.size() &&
       std::none_of(fargs.pairs.begin(), fargs.pairs.end(), [&](const auto& pair) { return pair.first == f->templateParams[packAt]; }))
     bindPack();
@@ -589,17 +587,11 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
             auto lock = sharedLock();
             sh.functionArguments.insert(given->decl);
           }
-          NameExpr name{};
-          name.kind = NodeKind::NameExpr;
-          name.token = e->token;
-          name.resolved = given->decl;
-          UnaryExpr address{};
-          address.kind = NodeKind::UnaryExpr;
-          address.token = e->token;
-          address.op = uint32_t(P::Amp);
-          address.operand = &name;
-          address.ty = ofType;
-          return unary(&address);
+          const Ty* cls = ofType->args.empty() ? nullptr : withCurrentArgs(ofType->args[0]);
+          if (!cls || (types.unqualified(cls)->kind != TyKind::Lambda && !isClass(cls)))
+            unsupported(e, "a pointer to a member function given as a template argument whose class is not known");
+          auto* f = static_cast<FunctionDecl*>(given->decl);
+          return memberFunctionPointer(f, cls, ofType, [&](TemplateArgs& fargs) { addArgumentsOf(given, fargs); }, e);
         }
         if (given && given->decl && given->decl->kind == NodeKind::FunctionDecl)
         {
@@ -620,6 +612,7 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
               unsupported(e, "a static member function given as a template argument whose class's instance is not known");
             fargs = global.classArgsOf(classTy);
           }
+          addArgumentsOf(given, fargs); // (`&size<i16>`)
           return {useFunction(f, fargs, classTy, e), given->inner};
         }
         // `template<int* P>` given &g: the variable's address (until 2026-11-08 "a template parameter whose value is
@@ -811,17 +804,11 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
             return {parameterNamesConstant(function), e->ty};
           if (which == "pointer" && bt->inner && types.unqualified(bt->inner)->kind == TyKind::MemberPointer)
           {
-            NameExpr name{};
-            name.kind = NodeKind::NameExpr;
-            name.token = e->token;
-            name.resolved = function;
-            UnaryExpr address{};
-            address.kind = NodeKind::UnaryExpr;
-            address.token = e->token;
-            address.op = uint32_t(P::Amp);
-            address.operand = &name;
-            address.ty = types.unqualified(bt->inner);
-            return unary(&address);
+            const Ty* pointer = types.unqualified(bt->inner);
+            const Ty* cls = pointer->args.empty() ? nullptr : withCurrentArgs(pointer->args[0]);
+            if (!cls || !isClass(cls) || !function->templateParams.empty())
+              unsupported(e, "the pointer of a descriptor of methods(T) whose class or template arguments are not known");
+            return memberFunctionPointer(function, cls, pointer, [](TemplateArgs&) {}, e);
           }
           unsupported(e, "a descriptor of methods(T) has name, pointer, isNoDiscard and parameterNames only");
         }
@@ -2479,6 +2466,73 @@ auto codegen::Emitter::arrayDelete(const std::string& p, const Ty* t, Node* at, 
   startBlock(endL);
 }
 
+auto codegen::Emitter::memberFunctionPointer(FunctionDecl* f, const Ty* cls, const Ty* mp, const std::function<void(TemplateArgs&)>& ownArguments, Expr* at)
+  -> Value
+{
+  if (const Ty* closure = types.unqualified(types.stripRef(cls)); closure->kind == TyKind::Lambda)
+  {
+    // `&L::operator()` of a lambda's closure type L: its call operator, the function a call of the lambda calls
+    // (callClosure), which a call through the pointer gives the closure object first, then the result's place, as any
+    // member function's (a closure has no base: the plain model). A generic lambda's call operator is a template, which
+    // `&L::operator()` names no one function of: the walk's error.
+    if (LambdaExpr* l = lambdaOf(closure); !l || !l->templateParams.empty())
+      unsupported(at, "the address of a generic lambda's call operator");
+    ClosureInfo info = closureFor(closure, at);
+    const Ty* callTy = types.function(closure->inner ? closure->inner : types.voidType(), closure->args, false);
+    {
+      auto lock = sharedLock();
+      sh.closureCalls.emplace(info.functionName, closure);
+    }
+    if (recordingRequests())
+      withoutFailing([&] { recordRequestDeclaration(info.functionName, declarationText(lambdaSignatureOf(callTy, at), info.functionName)); });
+    emitCallOperatorOnDemand(closure, callTy, info.functionName);
+    return {info.functionName, mp};
+  }
+  // `&Calc::mul`: the function itself; a call through it passes the object first. A virtual
+  // function, or one of a base at another place in the object, goes through a thunk that
+  // calls the object's override, or moves `this` to that base.
+  const Ty* key = canonicalClass(cls, at);
+  const Ty* owner = key;
+  if (Decl* ownerDecl = global.owningClass(f); ownerDecl && ownerDecl->kind == NodeKind::ClassDecl && classDef(ownerDecl, at) != classDef(key->decl, at))
+    if (const Ty* base = baseInstantiation(key, ownerDecl, at))
+      owner = base;
+  std::vector<std::pair<std::string, uint32_t>> path;
+  if (owner != key)
+    basePath(key, owner, path, at);
+  bool moved = false;
+  for (auto& [structName, index] : path)
+    moved = moved || index != 0;
+  int slot = f->templateParams.empty() ? slotOf(owner, f, at) : -1;
+  // (`&Bindable::debugChildren<Binder<T>>`: a member template's instance, its own arguments with its class's)
+  auto itself = [&]
+  {
+    TemplateArgs fargs = global.classArgsOf(owner);
+    if (!f->templateParams.empty())
+      ownArguments(fargs);
+    return useFunction(f, fargs, owner, at);
+  };
+  if (hasBaseAtOffset(key, at))
+  {
+    // The multiple model: the function as its own class's (a virtual one through that class's
+    // thunk reading the object's vtable), `this` moved to that class by the adjustment.
+    if (!f->templateParams.empty() && moved)
+      unsupported(at, "the address of a member function template of a base at another place in the object");
+    std::string function = slot >= 0 ? memberFunctionThunk(owner, owner, {}, f, slot, at) : itself();
+    std::optional<uint64_t> offset = owner == key ? std::optional<uint64_t>(0) : baseOffsetIn(key, owner, at);
+    if (!offset)
+      unsupported(at, "a pointer to a member function of " + types.toString(owner, &symbols) + " as one of " + types.toString(key, &symbols));
+    // (typed as key's: `&T::luaIndex` in LuaBinder<T> was typed with its declaring template's own
+    // parameters, whose representation is not known)
+    const Ty* typed = types.isDependent(mp) ? types.memberPointer(withCurrentArgs(mp->inner), key) : mp;
+    return {memberFunctionValue(function, std::to_string(*offset)), typed};
+  }
+  if (slot < 0 && !moved)
+    return {itself(), mp};
+  if (!f->templateParams.empty())
+    unsupported(at, "the address of a member function template of a base at another place in the object");
+  return {memberFunctionThunk(key, owner, path, f, slot, at), mp};
+}
+
 auto codegen::Emitter::unary(UnaryExpr* u) -> Value
 {
   if (u->isKeyword)
@@ -2512,80 +2566,10 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
       if (q && isClass(q) && !types.isDependent(q))
         cls = q;
     }
-    if (const Ty* closure = cls ? types.unqualified(types.stripRef(cls)) : nullptr;
-        d && d->kind == NodeKind::FunctionDecl && closure && closure->kind == TyKind::Lambda)
+    if (d && d->kind == NodeKind::FunctionDecl && cls && (types.unqualified(types.stripRef(cls))->kind == TyKind::Lambda || isClass(cls)))
     {
-      // `&L::operator()` of a lambda's closure type L: its call operator, the function a call of the lambda calls
-      // (callClosure), which a call through the pointer gives the closure object first, then the result's place, as any
-      // member function's (a closure has no base: the plain model). A generic lambda's call operator is a template, which
-      // `&L::operator()` names no one function of: the walk's error.
-      if (LambdaExpr* l = lambdaOf(closure); !l || !l->templateParams.empty())
-        unsupported(u, "the address of a generic lambda's call operator");
-      ClosureInfo info = closureFor(closure, u);
-      const Ty* callTy = types.function(closure->inner ? closure->inner : types.voidType(), closure->args, false);
-      {
-        auto lock = sharedLock();
-        sh.closureCalls.emplace(info.functionName, closure);
-      }
-      if (recordingRequests())
-        withoutFailing([&] { recordRequestDeclaration(info.functionName, declarationText(lambdaSignatureOf(callTy, u), info.functionName)); });
-      emitCallOperatorOnDemand(closure, callTy, info.functionName);
-      return {info.functionName, mp};
-    }
-    if (d && d->kind == NodeKind::FunctionDecl && cls && isClass(cls))
-    {
-      // `&Calc::mul`: the function itself; a call through it passes the object first. A virtual
-      // function, or one of a base at another place in the object, goes through a thunk that
-      // calls the object's override, or moves `this` to that base.
       auto* f = static_cast<FunctionDecl*>(d);
-      const Ty* key = canonicalClass(cls, u);
-      const Ty* owner = key;
-      if (Decl* ownerDecl = global.owningClass(f); ownerDecl && ownerDecl->kind == NodeKind::ClassDecl && classDef(ownerDecl, u) != classDef(key->decl, u))
-        if (const Ty* base = baseInstantiation(key, ownerDecl, u))
-          owner = base;
-      std::vector<std::pair<std::string, uint32_t>> path;
-      if (owner != key)
-        basePath(key, owner, path, u);
-      bool moved = false;
-      for (auto& [structName, index] : path)
-        moved = moved || index != 0;
-      int slot = f->templateParams.empty() ? slotOf(owner, f, u) : -1;
-      if (hasBaseAtOffset(key, u))
-      {
-        // The multiple model: the function as its own class's (a virtual one through that class's
-        // thunk reading the object's vtable), `this` moved to that class by the adjustment.
-        if (!f->templateParams.empty() && moved)
-          unsupported(u, "the address of a member function template of a base at another place in the object");
-        std::string function;
-        if (slot >= 0)
-          function = memberFunctionThunk(owner, owner, {}, f, slot, u);
-        else
-        {
-          TemplateArgs fargs = global.classArgsOf(owner);
-          if (!f->templateParams.empty())
-            addressedTemplateArgs(f, n, u, fargs);
-          function = useFunction(f, fargs, owner, u);
-        }
-        std::optional<uint64_t> offset = owner == key ? std::optional<uint64_t>(0) : baseOffsetIn(key, owner, u);
-        if (!offset)
-          unsupported(u, "a pointer to a member function of " + types.toString(owner, &symbols) + " as one of " + types.toString(key, &symbols));
-        // (typed as key's: `&T::luaIndex` in LuaBinder<T> was typed with its declaring template's own
-        // parameters, whose representation is not known)
-        const Ty* typed = types.isDependent(mp) ? types.memberPointer(withCurrentArgs(mp->inner), key) : mp;
-        return {memberFunctionValue(function, std::to_string(*offset)), typed};
-      }
-      if (slot < 0 && !moved)
-      {
-        // `&Bindable::debugChildren<Binder<T>>`: a member template's instance, its own
-        // arguments with its class's.
-        TemplateArgs fargs = global.classArgsOf(owner);
-        if (!f->templateParams.empty())
-          addressedTemplateArgs(f, n, u, fargs);
-        return {useFunction(f, fargs, owner, u), mp};
-      }
-      if (!f->templateParams.empty())
-        unsupported(u, "the address of a member function template of a base at another place in the object");
-      return {memberFunctionThunk(key, owner, path, f, slot, u), mp};
+      return memberFunctionPointer(f, cls, mp, [&](TemplateArgs& fargs) { addressedTemplateArgs(f, n, u, fargs); }, u);
     }
     if (!d || d->kind != NodeKind::VariableDecl || !cls || !isClass(cls))
       unsupported(u, "a pointer to a member that is neither a field nor a function");

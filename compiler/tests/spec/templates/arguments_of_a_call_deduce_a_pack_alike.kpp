@@ -1,0 +1,76 @@
+// spec: the parameters of a call deduce the same elements for a pack, the pack of parameters at its end too, an element for each argument that is left ([temp.deduct.type] 2, 10): `all(Row<Ts...>, Ts...)` takes (Row<i32, i64>(), 1, i64(2)), and neither (Row<i32, i64>(), 1, 2) nor (Row<i32, i64>(), 1)
+// factorio: none; until 2026-12-26 the last parameter to deduce a pack decided alone: the first line printed `2 2 2 -1 0`, and `all(Row<i32, i64>(), 1)` ran with an argument that nobody passed, silently
+template<typename... Ts>
+struct Row {};
+
+template<typename T>
+struct Opt {};
+
+template<typename A, typename B>
+struct Two {};
+
+template<typename T>
+struct Id
+{
+  using Type = T;
+};
+
+template<typename... Ts> i32 all(Row<Ts...>, Ts...) { return i32(sizeof...(Ts)); }
+i32 all(...) { return -1; }
+
+template<typename... Ts> i32 references(Row<Ts...>, const Ts&...) { return i32(sizeof...(Ts)); }
+i32 references(...) { return -1; }
+
+template<typename... Ts> i32 forwarded(Row<Ts...>, Ts&&...) { return i32(sizeof...(Ts)); }
+i32 forwarded(...) { return -1; }
+
+template<typename... Ts> i32 pointers(Row<Ts...>*, const Ts*...) { return i32(sizeof...(Ts)); }
+i32 pointers(...) { return -1; }
+
+template<typename... Ts> i32 wrapped(Row<Ts...>, Opt<const Ts>...) { return i32(sizeof...(Ts)); }
+i32 wrapped(...) { return -1; }
+
+template<typename... Ts> i32 twice(Two<Ts, const Ts>...) { return i32(sizeof...(Ts)); }
+i32 twice(...) { return -1; }
+
+template<typename K, typename... Ts> i32 keyed(Opt<K>, Two<const K, Ts>...) { return i32(sizeof...(Ts)); }
+i32 keyed(...) { return -1; }
+
+template<typename... Ts> i32 called(i32 (*)(Ts...), Ts...) { return i32(sizeof...(Ts)); }
+i32 called(...) { return -1; }
+
+// The elements that the first parameter alone deduces: the arguments convert to them, as many as they are.
+template<typename... Ts> i32 converted(Row<Ts...>, typename Id<Ts>::Type...) { return i32(sizeof...(Ts)); }
+i32 converted(...) { return -1; }
+
+// A pack of constants, from the bounds of arrays.
+template<i32... Ns> i32 bounds(Row<i32[Ns]...>*, const i32 (&... arrays)[Ns]) { return i32(sizeof...(Ns)); }
+i32 bounds(...) { return -1; }
+
+i32 taking(i32, i64) { return 0; }
+
+const i32 NUMBER = 5;
+const i32 PAIR[2] = {1, 2};
+const i32 TRIPLE[3] = {1, 2, 3};
+i32 variable = 6;
+
+i32 main()
+{
+  std::println(all(Row<i32, i64>(), 1, i64(2)), " ", all(Row<i32, i64>(), 1, 2), " ", all(Row<i32, i64>(), 1), " ",
+               all(Row<i32>(), 1, 2), " ", all(Row<>()));
+  std::println(all(Row<const i32>(), 1), " ", all(Row<i32&>(), variable), " ", all(Row<i32>(), variable));
+  std::println(references(Row<i32>(), NUMBER), " ", references(Row<const i32>(), NUMBER), " ", references(Row<i64>(), NUMBER));
+  std::println(forwarded(Row<i32>(), 5), " ", forwarded(Row<i32>(), variable), " ", forwarded(Row<i32&>(), variable), " ",
+               forwarded(Row<i64>(), 5));
+  std::println(pointers((Row<i32>*)nullptr, &NUMBER), " ", pointers((Row<const i32>*)nullptr, &NUMBER), " ",
+               pointers((Row<i32, i32>*)nullptr, &NUMBER));
+  std::println(wrapped(Row<i32>(), Opt<const i32>()), " ", wrapped(Row<const i32>(), Opt<const i32>()));
+  std::println(twice(Two<i32, const i32>()), " ", twice(Two<i32, const i32>(), Two<const i32, const i32>()));
+  std::println(keyed(Opt<i32>(), Two<const i32, i8>(), Two<const i32, i16>()), " ",
+               keyed(Opt<const i32>(), Two<const i32, i8>()));
+  std::println(called(taking, 1, i64(2)), " ", called(taking, 1, 2), " ", called(taking, 1));
+  std::println(converted(Row<i32, i64>(), 1, 2), " ", converted(Row<i32, i64>(), 1), " ", converted(Row<i32, i64>()), " ",
+               converted(Row<i32, i64>(), 1, 2, 3));
+  std::println(bounds((Row<i32[2], i32[3]>*)nullptr, PAIR, TRIPLE), " ", bounds((Row<i32[2], i32[3]>*)nullptr, PAIR), " ",
+               bounds((Row<i32[2], i32[3]>*)nullptr, PAIR, PAIR));
+}

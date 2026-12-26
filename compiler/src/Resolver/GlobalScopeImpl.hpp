@@ -782,6 +782,13 @@ namespace resolver_detail
     bool ofSpecialization = false;
     // Deducing the pattern of a pack expansion from one argument: the packs of which this binds an element, none of them whole.
     const std::vector<Decl*>* elementPacks = nullptr;
+    // Deducing a pattern: how many of the pairs, the first ones, were there before it (Impl::bind).
+    uint32_t given = 0;
+    bool wasGiven(const Decl* param) const
+    {
+      const Pair* p = pairOf(param);
+      return p && p < pairs.begin() + given;
+    }
   };
   // args as they are, the packs whole.
   inline Subst wholeSubst(const TemplateArgs& args)

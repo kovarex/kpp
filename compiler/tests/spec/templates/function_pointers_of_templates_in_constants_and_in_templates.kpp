@@ -1,0 +1,74 @@
+// spec: a function template that a function pointer of a known type takes is deduced from that type ([temp.deduct.funcaddr]) wherever the pointer is made: in a constant, a static array, a member's initializer, an argument, a result, a template's instance, and in the template's own code, whose instance's arguments are no other one's
+// factorio: none; until 2026-12-26 "is a function template, and no instance of it is a ..."
+extern "C" int printf(const char* format, ...);
+
+struct Item
+{
+  i32 n = 0;
+};
+
+template<typename T> i32 kind()
+{
+  return std::isSame<T, const Item&> ? 1 : std::isSame<T, Item&> ? 2 : std::isSame<T, Item> ? 4 : std::isSame<T, i32> ? 5 : 6;
+}
+
+template<typename T> i32 of(T item) { return kind<T>() * 100 + item.n; }
+template<typename... Ts> i32 all(Ts... items)
+{
+  i32 sum = 0;
+  ((sum = sum * 10 + kind<Ts>()), ...);
+  return sum * 100 + (items.n + ...);
+}
+
+using Reads = i32 (*)(const Item&);
+
+constexpr Reads READS = of;
+constexpr i32 (*READS_TWO)(const Item&, Item) = all;
+const i32 IN_A_CONSTANT = READS(Item(3)) + READS_TWO(Item(1), Item(2));
+
+struct Table
+{
+  Reads first = of;
+  i32 (*second)(Item&) = of;
+  static constexpr Reads LAST[2] = {of, all};
+};
+
+i32 given(Reads reads, const Item& item) { return reads(item); }
+Reads made() { return of; }
+
+template<typename T> i32 throughATemplate(T& item)
+{
+  i32 (*reads)(const T&) = of;
+  i32 (*writes)(T&) = all;
+  return reads(item) * 1000 + writes(item);
+}
+
+// the instance of an Item names the one of a const Item&, not itself
+template<typename T> i32 chained(T item, i32 depth)
+{
+  if (depth == 0)
+    return kind<T>();
+  i32 (*next)(const Item&, i32) = chained;
+  return kind<T>() * 10 + next(item, 0);
+}
+
+template<typename T> struct Holder
+{
+  template<typename U> static i32 both(T, U) { return kind<T>() * 10 + kind<U>(); }
+  i32 ask(T item) const
+  {
+    i32 (*asks)(T, const T&) = This::both;
+    return asks(item, item);
+  }
+};
+
+i32 main()
+{
+  Item item(7);
+  printf("%d %d %d\n", READS(item), READS_TWO(item, item), IN_A_CONSTANT);
+  Table table;
+  printf("%d %d %d %d\n", table.first(item), table.second(item), Table::LAST[0](item), Table::LAST[1](item));
+  printf("%d %d %d\n", given(of, item), given(all, item), made()(item));
+  printf("%d %d %d\n", throughATemplate(item), chained(item, 1), Holder<Item>().ask(item));
+  printf("%d %d\n", static_cast<i32 (*)(const Item&)>(of)(item), static_cast<i32 (*)(Item&, const Item&)>(&all)(item, item));
+}

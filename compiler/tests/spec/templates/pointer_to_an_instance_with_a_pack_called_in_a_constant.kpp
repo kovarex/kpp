@@ -1,0 +1,35 @@
+// spec: a call in a constant through a pointer to an instance of a template with a pack of parameters, a constant pointer or a parameter that is given the template's name, gives the pack the arguments that the pointer's type has
+// factorio: none; until 2026-12-26 "the constexpr variable CONSTANTS is no constant", and the names given to a call were refused in constants too
+template<typename T> i32 only(T) { return 100 + i32(sizeof(T)); }
+template<typename... Ts> i32 packed(Ts...) { return 200 + i32((0 + ... + sizeof(Ts))); }
+template<typename... Ts> i32 weighed(Ts... values) { i32 all = 0; ((all = all * 10 + i32(values)), ...); return all; }
+template<typename T, typename... Ts> i32 rest(T first, Ts... more) { return 1000 * i32(first) + weighed(more...); }
+
+template<typename T, typename U> i32 pair(i32 (*f)(T, U), T x, U y) { return f(x, y); }
+template<typename T, typename... Rest> i32 call(i32 (*f)(T, Rest...), T x, Rest... more) { return f(x, more...); }
+template<typename... Ts> i32 all(i32 (*f)(Ts...), Ts... values) { return f(values...); }
+
+constexpr i32 (*TWO)(i64, i8) = packed;
+constexpr i32 (*ONE)(i64) = packed;
+constexpr i32 (*NONE)() = packed;
+constexpr i32 (*THREE)(i64, i8, i16) = weighed;
+constexpr i32 (*FIRST)(i64, i8, i16) = &rest;
+constexpr i32 CONSTANTS[] = {TWO(1, 2), ONE(1), NONE(), THREE(1, 2, 3), FIRST(1, 2, 3)};
+constexpr i32 GIVEN[] = {pair(packed, i64(1), i8(1)), call(only, i64(1)), call(packed, i64(1), i8(1)),
+                         call(weighed, i64(4), i8(5), i16(6)), all(packed), all(weighed, i8(7), i64(8)),
+                         all(rest, i8(9), i64(1), i64(2))};
+
+static_assert(TWO(1, 2) == 209 && THREE(1, 2, 3) == 123 && FIRST(1, 2, 3) == 1023);
+
+i32 main()
+{
+  for (i32 n : CONSTANTS)
+    std::print(n, " ");
+  std::println(TWO(1, 2), " ", ONE(1), " ", NONE(), " ", THREE(1, 2, 3), " ", FIRST(1, 2, 3));
+  for (i32 n : GIVEN)
+    std::print(n, " ");
+  std::println(pair(packed, i64(1), i8(1)), " ", call(only, i64(1)), " ", call(packed, i64(1), i8(1)), " ",
+               call(weighed, i64(4), i8(5), i16(6)), " ", all(packed), " ", all(weighed, i8(7), i64(8)), " ",
+               all(rest, i8(9), i64(1), i64(2)));
+  return 0;
+}

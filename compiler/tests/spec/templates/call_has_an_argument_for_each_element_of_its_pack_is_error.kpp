@@ -1,0 +1,58 @@
+// spec: a call has an argument for each parameter of the function that its template's arguments make, a pack's elements among them ([over.match.viable] 2): `given<i32, i64, i32>(1)` of a `given(Ts...)`, `all(Row<i32, i64, i32>(), 1)` of an `all(Row<Ts...>, Ts...)`, and the same of a member, a constructor and a lambda are errors that say what is missing
+// factorio: none; until 2026-12-26 eight of these eleven calls were taken, silently, and a function so called read arguments that nobody passed: `given<i32, i64, i32>(1)` gave a sum of whatever was there
+// error: call_has_an_argument_for_each_element_of_its_pack_is_error.kpp:45: error: no given takes (int32): it takes 3 arguments, its parameter pack the elements (int32, int64, int32) (line 35)
+// error: call_has_an_argument_for_each_element_of_its_pack_is_error.kpp:46: error: no all takes (Row<int32, int64, int32>, int32): Ts deduced as (int32, int64, int32) from argument 1 and as (int32) from argument 2 ([temp.deduct.call])
+// error: call_has_an_argument_for_each_element_of_its_pack_is_error.kpp:47: error: no all takes (Row<int32, int64>, int32, int32): Ts deduced as (int32, int64) from argument 1 and as (int32, int32) from arguments 2 to 3 ([temp.deduct.call])
+// error: call_has_an_argument_for_each_element_of_its_pack_is_error.kpp:48: error: no Caller::all takes (Row<int32, int64, int32>, int32): Ts deduced as (int32, int64, int32) from argument 1 and as (int32) from argument 2 ([temp.deduct.call])
+// error: call_has_an_argument_for_each_element_of_its_pack_is_error.kpp:49: error: no Caller::operator() takes (Row<int32, int64, int32>, int32): Ts deduced as (int32, int64, int32) from argument 1 and as (int32) from argument 2 ([temp.deduct.call])
+// error: call_has_an_argument_for_each_element_of_its_pack_is_error.kpp:50: error: no lambda takes (Row<int32, int64, int32>, int32): Ts deduced as (int32, int64, int32) from argument 1 and as (int32) from argument 2 (line 38)
+// error: call_has_an_argument_for_each_element_of_its_pack_is_error.kpp:51: error: no lambda takes (Row<int32, int64>, int32, int32): Ts deduced as (int32, int64) from argument 1 and as (int32, int32) from arguments 2 to 3 (line 38)
+// error: call_has_an_argument_for_each_element_of_its_pack_is_error.kpp:52: error: the lambda does not take (Row<int32, int64, int32>, int32, int32): it takes 4 arguments, its parameter pack the elements (int32, int64, int32) (line 38)
+// error: call_has_an_argument_for_each_element_of_its_pack_is_error.kpp:53: error: no pair takes (int32, int64): T deduced as int32 from argument 1 and as int64 from argument 2 (line 39)
+// error: call_has_an_argument_for_each_element_of_its_pack_is_error.kpp:54: error: no constructor or deduction guide of Same deduces its arguments from (int32, int64)
+// error: call_has_an_argument_for_each_element_of_its_pack_is_error.kpp:55: error: no constructor or deduction guide of Many deduces its arguments from (Row<int32, int64, int32>, int32)
+template<typename... Ts>
+struct Row {};
+
+template<typename T>
+struct Same
+{
+  Same(T, T) {}
+};
+
+template<typename... Ts>
+struct Many
+{
+  Many(Row<Ts...>, Ts...) {}
+};
+
+struct Caller
+{
+  template<typename... Ts> i32 all(Row<Ts...>, Ts... values) { return i32(sizeof...(values)); }
+  template<typename... Ts> i32 operator()(Row<Ts...>, Ts... values) { return i32(sizeof...(values)); }
+};
+
+template<typename... Ts> i32 given(Ts... values) { return i32(sizeof...(values)); }
+template<typename... Ts> i32 all(Row<Ts...>, Ts... values) { return i32(sizeof...(values)); }
+
+auto lambda = []<typename... Ts>(Row<Ts...>, Ts... values) { return i32(sizeof...(values)); };
+auto pair = []<typename T>(T, T) { return i32(sizeof(T)); };
+
+i32 main()
+{
+  Caller caller;
+  i32 sum = 0;
+  sum += given<i32, i64, i32>(1);
+  sum += all(Row<i32, i64, i32>(), 1);
+  sum += all(Row<i32, i64>(), 1, 2);
+  sum += caller.all(Row<i32, i64, i32>(), 1);
+  sum += caller(Row<i32, i64, i32>(), 1);
+  sum += lambda(Row<i32, i64, i32>(), 1);
+  sum += lambda(Row<i32, i64>(), 1, 2);
+  sum += lambda.operator()<i32, i64>(Row<i32, i64, i32>(), 1, 2);
+  sum += pair(1, i64(2));
+  auto same = Same(1, i64(2));
+  auto many = Many(Row<i32, i64, i32>(), 1);
+  (void)same, (void)many, (void)caller;
+  return sum;
+}

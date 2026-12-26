@@ -137,18 +137,24 @@ Clang's model, one file at a time with every name declared before its use, canno
   - A lambda's constraints (`[]<typename T> requires Small<T> (T x)`, `[](Integral auto x)`, a clause after its
     parameters) are its call operator's: they are checked for each call's arguments, by the traits that ask whether it
     can be called, and where it converts to a pointer to a function.
-  - Of two functions alike but for their constraints (the same parameters, template parameters taken by position, and
-    the same const and ref-qualifier, a member function without one being as one with `&`, and a template without one
-    as the other template), the more constrained is chosen by C++'s subsumption ([temp.constr.order]): the constraints
-    normalized through the concepts they name, an atom being an expression with the arguments it is evaluated for, so
-    that the atoms a concept defines are the same wherever it is named, while `requires integral<T>` written in two
-    templates is two atoms. Constraints neither of which subsumes the other leave the call ambiguous, an error.
+  - Of two functions alike but for their constraints (the same parameters, and the same const and ref-qualifier, a
+    member function without one being as one with `&`, and a template without one as the other template), the more
+    constrained is chosen by C++'s subsumption ([temp.constr.order]): the constraints normalized through the concepts
+    they name, an atom being an expression with the arguments it is evaluated for, so that the atoms a concept defines
+    are the same wherever it is named, while `requires integral<T>` written in two templates is two atoms. Constraints
+    neither of which subsumes the other leave the call ambiguous, an error.
+  - Constraints decide between two templates only where their template parameters are equivalent, each with the one at
+    its place ([temp.over.link] 6): two types, two constants of one type or two templates of equivalent parameters, and
+    both packs or neither; their names and default arguments are no difference. So `f(1)` is ambiguous between
+    `template<typename T, i32 N = 2> i32 f(T)` and `template<typename T, typename U = T> requires Small<T> i32 f(T)`.
   - A class template's constrained parameter, and an alias template's, is checked where the template is named with its
     arguments ([temp.names] 8): an argument that does not satisfy it is an error ("Brief<double>: T = double does not
     satisfy Short"). An overload whose parameters or result name one so for the call's arguments is no candidate, and a
-    requirement that does is false. A partial specialization's constraints are checked for the arguments it deduces:
-    one whose constraints do not hold does not match, and of two with the same patterns, the one whose constraints
-    subsume the other's is taken.
+    requirement that does is false. A partial specialization's constraints are checked for the arguments it deduces: one
+    whose constraints do not hold does not match, and of two with the same patterns, the one whose constraints subsume
+    the other's is taken. As between functions, their template parameters must be equivalent, and each stand at its
+    place in both patterns: `template<typename A, typename B> struct C<Two<A, B>>` and `template<typename B, typename A>
+    requires Small<A> struct C<Two<A, B>>` are ambiguous.
   - A requires clause after a function's parameters constrains a template, or a function of a class template; on any
     other function it is an error ([dcl.decl] 4), since no call would ask it, and so it is on a virtual function
     ([class.virtual] 6), which each instance of its class has in its table.
@@ -241,6 +247,39 @@ Clang's model, one file at a time with every name declared before its use, canno
   another: `f(T*, typename Id<T*>::Type)` is more specialized than `f(T, typename Id<T>::Type)`, while `f(A, B)` and
   `f(A, typename Id<A>::Type)`, and `f(Two<A, Num<N>>)` and `f(Two<A, Num<i32(sizeof(A))>>)`, are ambiguous for a call
   that both take.
+- **Two function templates may have instances that are alike**, of the same arguments and the same types of parameters:
+  `f(T, std::Vector<i32>)` and `f(std::Vector<i32>, T)` for a std::Vector<i32>, `f(T, T)` and `f(T, typename
+  Id<T>::Type)`, two that differ in their results alone. They are two functions, and a call or a function pointer's type
+  (`i64 (*p)(i32) = made;`) has the one that it chose: `f(v, {1, 2})` the first, `f({1, 2}, v)` the second. In the
+  program's names such instances have a mark of their template, a hash of its declared type (debugging.md, "Names").
+- **A function template that a function pointer of a known type takes** is deduced from that type as a type is, not as
+  from a call's arguments ([temp.deduct.funcaddr], [temp.deduct.type]): each parameter from the one at its place and the
+  result from the result, a T being the very type that stands there. `i64 (*p)(const Item&) = g;` of `template<typename
+  T> i64 g(T)` is `g<const Item&>`, `i64 (*p)() = made;` of `template<typename R> R made()` is `made<i64>`, a pack at
+  the end has an element of each parameter left, its first ones those that explicit arguments give (`all<const Item&>`),
+  and `template<typename T> i32 f(T*, T)` has no instance for an `i32 (*)(const i32*, i32)`, whose parameters make two
+  types of T. A generic lambda's pointer and an explicit specialization (`template<> i64 g(const Item& item)`) are
+  deduced so too.
+- **What several places deduce for one parameter** of a template must be the same ([temp.deduct.type] 2,
+  [temp.deduct.call] 1): a `Two<T, const T>` is no `Two<const i32, const i32>`, `f(Row<Ts...>, Ts...)` takes no
+  `(Row<i32, i64>(), 1, 2)`, and `f(T, std::InitializerList<T>)` no `(2.5, {1, 2.5})`, whose list says two types by
+  itself. So it is for a function, a constructor, an operator, a generic lambda and a partial specialization. A
+  parameter that has its argument written is deduced by nothing, and the call's arguments convert to it; those written
+  for a pack are its first elements, the call gives the others (`count<i32>(Row<i32, i64>())`), and so for a lambda's
+  call operator (`closure.operator()<i32>(row)`). A call has an argument for each parameter of the instance, whoever
+  gave its pack's elements: `given<i32, i64, i32>(1)` of `given(Ts... values)` is an error.
+- **The name of a function template, or of several functions, given to a call** (`given(only, i64(1))`, `&only` alike)
+  has no type by itself: the parameter that takes it chooses the function ([over.over]), and the function called is
+  chosen with it. A candidate takes the name where its parameter is a pointer or a reference to a function, or a pointer
+  to a member, whose type one of them has, or a class that a marked constructor makes of such a pointer. To deduce from
+  ([temp.deduct.call] 6) the name says nothing where a template is among its functions, and of plain functions alone the
+  one type of theirs that fits the parameter; the other arguments, written ones and default arguments say the rest:
+  `given(only, i64(1))` of `template<typename T> i32 given(i32 (*f)(T), T x)` is given<i64>, wherever the name stands. A
+  `void*`, a bool, a number, `...` and a parameter deduced from the name itself (`template<typename F> i32 whole(F f)`)
+  choose none, which is an error. A name whose template arguments, written or default ones, make it one function is that
+  function (`whole(only<i64>)`). It is so in a constant, in a declaration whose class arguments are deduced (`Plain
+  p{only, i64(1)};`), in a function's signature, and in a requirement, which is not met where nothing chooses the
+  function.
 - **A variable template's partial specializations** are chosen among as a class template's, a member variable template's
   too: the primary's default arguments stand for those that a specialization leaves out, the most specialized one is
   taken, and two that match, neither more specialized than the other, are an error where the variable is named.
@@ -280,6 +319,13 @@ Clang's model, one file at a time with every name declared before its use, canno
   enumerator to an integer, no integer to an enumeration or a pointer. Another one is an error where it is written,
   "a template argument of type int64 Base::* does not convert to int32 Base::*, the type of Read's M"; a function
   template it is written for is no candidate while the call has another.
+- **A function as a template argument** is its name, with or without `&`, in parentheses or not; one that is called on
+  an object is `&Reader::read`. The parameter's type chooses the function as a function pointer's does ([over.over]):
+  with `template<i32 (*F)(i64)> struct Take`, `Take<&two>` is the plain `two(i64)`, and where there is none the
+  template's `two<i64>`. For an `auto` parameter the name must say one function by itself, `Any<&alone>` or
+  `Any<&two<i64>>`. Template arguments written for it mean the templates of the name alone, so that `Take<&two<i64>>` is
+  never the plain one. An instance is one argument however it is written: `Take<&loop<i64>>`, `Take<loop>` and a Take
+  given a constant pointer to it are one class. A name that gives no function of the type is an error.
 - **Explicit instantiations.** `template` with no parameters after it, at a file's top level or in a namespace, names an
   instance and declares and defines nothing ([temp.explicit]). `template class LuaStruct<MapSettings>;` builds every
   static member of the instance at startup, those of the classes nested in it too, and `template i32
@@ -300,7 +346,10 @@ Clang's model, one file at a time with every name declared before its use, canno
   error. The names in it are looked up where it is written, so its template's parameters are no names there, and those
   in the `<...>` of its own name outside the class or the namespace it names ([basic.lookup.unqual] 7). One without a
   body promises its definition elsewhere: a use of one that has none is an error, as a use of one that is `= delete` is,
-  never a run of the template's body. Not built yet: one that is `= default`, an error that says so.
+  never a run of the template's body. A specialization is its template's instance for those arguments, no function of
+  the name beside the template: `i32 (*p)(i64) = one;` has the plain function of that type where there is one, else the
+  template's instance, whose code is the specialization's, and its address is one, in a constant too. Not built yet: one
+  that is `= default`, an error that says so.
 - **Class-type template parameters** (C++20 [temp.param] 6): `template<Fixed F>` takes a constant of the class, a named
   constexpr object or a brace list (`scaled<Fixed{3, 14}>()`). The argument is the object's value, its parts (bases,
   then data members) each a number, bool, char or enumeration value or an object of such parts (TypeTable::objectValue,
@@ -772,6 +821,8 @@ values): "kpp has no macros". The C and C++ that a conversion or an import reads
      reference to (`make().first()`) is not judged. The variable a block's `extern` declaration names is the
      namespace's, no local.
    - **sizeof of a parameter declared as an array is an error** ("sizeof(values) is a pointer's size").
+   - **sizeof and alignof of a function are errors** ([expr.sizeof] 1), of its type, its name or a reference to it, in a
+     template's instance too: a pointer to it has a size.
    - **An integer division or remainder by a constant 0, and a constant index outside a built-in array, are errors
      where they run:** "division by zero: the divisor of this integer `/` is the constant 0", "the constant index 3 is
      outside the array's 3 elements (int32[3], 0 to 2)". A constant is what the evaluator computes from literals,
@@ -3401,13 +3452,16 @@ A member is named through the class, so that a new local or global never changes
   Side : public Row<Shape::sides>` in Shape), and the bare member error's fix says so. `This::kind` is named through the
   type `This`, so it reads as the class's name would. Nested, local and out-of-line code, member templates, operators, hidden friends and a static's initializer
   all name their class so.
-- **Statics** are `This::count` or `Train::count`. `this.count` of a static is an error (Rust's rule: it is no value
-  of the object). A static or a friend function has no object: a data member named in one, which C++ allows in an
+- **Statics** are `This::count` or `Train::count`. `this.count` of a static is an error (Rust's rule: it is no value of
+  the object). A static or a friend function has no object: a data member named in one, which C++ allows in an
   unevaluated operand (`sizeof id`), is named by its class too, `This::id`, the bare member error's fix saying so, and
   `this` there is an error, as in C++ ([expr.prim.this] 3). A name of static and non-static member functions named bare
   is `this.f` where it is called, which calls either, and `This::f` where it is a value, not called (an argument, an
   initializer, `&f`): C++ makes no value of a non-static member function's bare name, so the value is a static one's,
-  the one of the type wanted ([over.over]).
+  the one of the type wanted ([over.over]). Outside the class it is no value either ([expr.prim.id.general] 3):
+  `&Reader::plain` is a pointer to a member. Such a pointer's type chooses among the functions that are called on an
+  object, member function templates too (`i32 (Reader::*f)(i64) const = &Reader::read;`), a function pointer's among the
+  static ones. Nothing points to a function that is called on an enumeration's value.
 - **Nested types and enumerators** stay bare; `This::State` works too.
 - **A bare name is a local, a parameter or a global, never a member**, so that saying just `speed` is clear. `void
   setX(i32 x) { this.x = x; }` is the form, with no warning for the parameter beside the member. A bare name that would
@@ -4829,23 +4883,25 @@ What the sections above leave as C++ has it, and the rules kpp adds there:
   each, which the end of the loop destroys. They are all of one type, that of the first which is no list in braces, and
   a list initializes one (`{Pair{1, 2}, {3, 4}}`); a pointer that converts to that type without a cast does
   (`{&constant, &object}`), and any other element of another type is an error, `{1, 2.5}` too.
-- **Class template argument deduction, as in C++.** `Box b("hi")` deduces the class's arguments from a constructor,
-  from a deduction guide (`Box(const char*) -> Box<String>;`, `template<typename... Ts> Overload(Ts...) ->
-  Overload<Ts...>;`), or, for an aggregate, from its bases and data members in order (C++20; a pack of bases, `struct
-  Overload : Ts...`, takes the remaining elements). A guide competes with the constructors by its conversions and wins
-  a tie; an explicit guide is no candidate for copy-initialisation (`T x = ...`). A list in braces is first given whole
-  to the constructors and guides that take an InitializerList, `Box b{1, 2}` to `Box(std::InitializerList<T>)`, and only
-  where none of them takes it its elements to the others. Two that take the arguments equally well and give different
-  classes are an error that names both. A guide's constant template
-  parameter of a named type (`template<typename T, Count N> Fixed(T (&)[N]) -> Fixed<T, N>;`) is a constant, as a
-  function template's, and so is an out-of-line static data member definition's. A guide names a class template that
-  its file sees and gives an instance of it; any other is an error ("'Box' is not declared (a deduction guide names
-  its class template)", "is private to PATH", "is no class template", "a deduction guide of 'Box' gives an instance of
-  it: 'Box(...) -> Box<...>;'"), as is what is not declared among its own names. With nothing to deduce from (`NP p;`,
+- **Class template argument deduction, as in C++.** `Box b("hi")` deduces the class's arguments from a constructor, from
+  a deduction guide (`Box(const char*) -> Box<String>;`, `template<typename... Ts> Overload(Ts...) ->
+  Overload<Ts...>;`), or, for an aggregate that has no guide, from its bases and data members in order (C++20; a pack of
+  bases, `struct Overload : Ts...`, takes the remaining elements), its values in braces, in parentheses or a new's, and
+  with names (`Named{.b = 7}`) from the members named. The initializer of a variable is then checked as one of the class
+  deduced: `Plain p{1, 300};` narrows as `Plain<i32> p{1, 300};` does. A guide competes with the constructors by its
+  conversions and wins a tie; an explicit guide is no candidate for copy-initialisation (`T x = ...`). A list in braces
+  is first given whole to the constructors and guides that take an InitializerList, `Box b{1, 2}` to
+  `Box(std::InitializerList<T>)`, and only where none of them takes it its elements to the others. Two that take the
+  arguments equally well and give different classes are an error that names both. A guide's constant template parameter
+  of a named type (`template<typename T, Count N> Fixed(T (&)[N]) -> Fixed<T, N>;`) is a constant, as a function
+  template's, and so is an out-of-line static data member definition's. A guide names a class template that its file
+  sees and gives an instance of it; any other is an error ("'Box' is not declared (a deduction guide names its class
+  template)", "is private to PATH", "is no class template", "a deduction guide of 'Box' gives an instance of it:
+  'Box(...) -> Box<...>;'"), as is what is not declared among its own names. With nothing to deduce from (`NP p;`,
   `NP()`, `new NP`) a pack is empty and a parameter takes its default, a class of no constructor having the guide of
   `C()`; a template's own walk leaves `NP p;` to its instances, as the name inside the class is the injected one, in a
-  specialization that specialization. A variable whose arguments are deduced keeps its declaration's const and
-  volatile (`const Box b{1};` is a const Box<i32>).
+  specialization that specialization. A variable whose arguments are deduced keeps its declaration's const and volatile
+  (`const Box b{1};` is a const Box<i32>).
 - **Packs of bases.** A pack of base classes (`struct Overload : Ts...`) is a base per element of its pack, and so is
   the expansion of a pattern, `struct Many : Leaf<A>...` ([temp.variadic] 5), whose `Leaf<A>(a)...` (or `Ts(ts)...`)
   initializes each base from the pattern's element.

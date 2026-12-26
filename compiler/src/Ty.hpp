@@ -43,7 +43,8 @@ enum class TyKind : uint8_t
   Member,  // A data member as a compile-time value (reflection, design.md 8.3): decl = its VariableDecl,
            // inner = its type in the class's instantiation, args[0] = the class type.
   Vector,  // SIMD vector: inner = element type (Float or Int), count = lane count (e.g. 4 for <4 x float>)
-  Unknown, // Could not be determined; reason is tracked in the statistics, not in the type.
+  Unknown, // Could not be determined; reason is tracked in the statistics, not in the type. count > 0: an argument that names several
+           // functions, or a function template, while its call's function is chosen (TypeTable::functionSet)
 };
 
 struct Ty
@@ -53,6 +54,7 @@ struct Ty
   bool isScalar() const { return isArithmetic() || kind == TyKind::Enum || kind == TyKind::Pointer || kind == TyKind::MemberPointer || kind == TyKind::Nullptr; }
   bool isIntegral() const { return kind == TyKind::Bool || kind == TyKind::Char || kind == TyKind::Int || kind == TyKind::Enum; }
   bool isKnown() const { return kind != TyKind::Unknown; }
+  bool isFunctionSet() const { return kind == TyKind::Unknown && count > 0; } // TypeTable::functionSet
   bool isBraceList() const { return kind == TyKind::Class && count == 1; }
   bool isLong() const { return kind == TyKind::Int && count == 1; } // `long` or `unsigned long`
   bool isWchar() const { return kind == TyKind::Char && count == 1; } // wchar_t
@@ -60,8 +62,14 @@ struct Ty
   bool isNoexcept() const { return kind == TyKind::Function && (count & 2); }    // TypeTable::function's noexcept
   uint8_t memberQualifiers() const { return kind == TyKind::Function ? uint8_t(count >> 2) : uint8_t(0); } // TypeTable::function's
   bool isObjectValue() const { return kind == TyKind::Value && count == 1; }     // TypeTable::objectValue
-  // A function as an argument (TypeTable::functionValue): the class template's instance whose static member it is, or null.
-  const Ty* functionInstance() const { return kind == TyKind::Value && count == 2 && !args.empty() ? args[0] : nullptr; }
+  // A function as an argument (TypeTable::functionValue): the class template's instance whose static member it is, or null; and of
+  // a function template's instance the template's own arguments, one for each of its parameters, a pack's a Pack.
+  const Ty* functionInstance() const { return kind == TyKind::Value && (count & 2) && !args.empty() ? args[0] : nullptr; }
+  Span<const Ty*> functionArguments() const
+  {
+    const uint32_t before = count & 2 ? 1 : 0;
+    return kind == TyKind::Value && (count & 4) ? Span<const Ty*>{args.data + before, args.count - before} : Span<const Ty*>{};
+  }
   bool isZeroBound() const { return kind == TyKind::Array && value == 1; } // `T[0]` (TypeTable::array's zeroBound)
   // An array of no bound: `T[]` (not `T[0]`, nor one whose bound a template's parameters decide, `T[N]`, `T[i32(sizeof(T))]`).
   bool isUnboundedArray() const { return kind == TyKind::Array && count == 0 && value == 0 && !decl && args.empty(); }

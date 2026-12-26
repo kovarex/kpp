@@ -1,0 +1,54 @@
+// spec: a function, an array and a text give a pointer, and a pointer in braces for a bool is a narrowing ([dcl.init.list] 7): an error, as for a pointer itself
+// factorio: none; until 2026-12-26 all eleven were true, silently
+// error: function_an_array_or_text_in_braces_for_a_bool_is_error.kpp:34: error: a brace initialization narrows int32(int64)* to bool ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: function_an_array_or_text_in_braces_for_a_bool_is_error.kpp:39: error: a brace initialization narrows int32(int64)* to bool ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: function_an_array_or_text_in_braces_for_a_bool_is_error.kpp:40: error: a brace initialization narrows int32(int32)* to bool ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: function_an_array_or_text_in_braces_for_a_bool_is_error.kpp:41: error: a brace initialization narrows int32* to bool ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: function_an_array_or_text_in_braces_for_a_bool_is_error.kpp:42: error: a brace initialization narrows const char* to bool ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: function_an_array_or_text_in_braces_for_a_bool_is_error.kpp:43: error: a brace initialization narrows int32(int64)* to bool ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: function_an_array_or_text_in_braces_for_a_bool_is_error.kpp:44: error: a brace initialization narrows int32* to bool ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: function_an_array_or_text_in_braces_for_a_bool_is_error.kpp:45: error: a brace initialization narrows int32(int64)* to bool ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: function_an_array_or_text_in_braces_for_a_bool_is_error.kpp:46: error: a brace initialization narrows const char* to bool ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: function_an_array_or_text_in_braces_for_a_bool_is_error.kpp:47: error: a brace initialization narrows int32(int64)* to bool ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: function_an_array_or_text_in_braces_for_a_bool_is_error.kpp:48: error: a brace initialization narrows int32* to bool ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+i32 twice(i64 n) { return i32(n * 2); }
+
+struct Reader
+{
+  static i32 read(i32 n) { return n; }
+};
+
+struct Parts
+{
+  bool set = false;
+  i32 count = 0;
+};
+
+struct Made
+{
+  Made(bool set, i32) : set(set) {}
+
+  bool set = false;
+};
+
+bool given() { return {twice}; }
+
+i32 main()
+{
+  i32 numbers[2] = {1, 2};
+  bool a{twice};
+  bool b{Reader::read};
+  bool c{numbers};
+  bool d{"text"};
+  bool e = {twice};
+  bool f[2] = {true, numbers};
+  Parts g{twice, 1};
+  Parts h{"text", 1};
+  Made i{twice, 1};
+  Made j{numbers, 1};
+  bool k = twice; // without braces nothing narrows
+  bool l = bool{twice != nullptr};
+  Parts m(numbers, 1);
+  return i32(a) + i32(b) + i32(c) + i32(d) + i32(e) + i32(f[1]) + i32(g.set) + i32(h.set) + i32(i.set) + i32(j.set) + i32(k) +
+         i32(l) + i32(m.set) + i32(given());
+}

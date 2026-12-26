@@ -1,0 +1,52 @@
+// spec: of two templates that take the arguments alike, the one of the subsuming constraints is taken where their template parameters are equivalent, each with the one at its place ([temp.func.order] 6.2.2): other names, other default arguments and a parameter written `auto` are no difference, a constant's type in terms of the parameters before it is one type; of two partial specializations where each parameter stands at its place in both patterns
+// factorio: none; a guard: the constraints of templates with other heads decide nothing since 2026-12-26
+extern "C" int printf(const char* format, ...);
+template<typename T> concept Small = sizeof(T) < 5;
+template<typename A, typename B> struct Two {};
+template<typename... Ts> struct Row {};
+template<typename T> struct One {};
+
+template<typename T, i32 N = 2> i32 otherDefaults(T) { return 11 + N; }
+template<typename Of, i32 COUNT = 30> requires Small<Of> i32 otherDefaults(Of) { return 12 + COUNT; }
+
+template<typename T> i32 abbreviated(T, i8) { return 21; }
+i32 abbreviated(Small auto, i8) { return 22; }
+
+template<typename T, T N = T(2)> i32 constantOfAParameter(T) { return 31; }
+template<typename T, T N = T(2)> requires Small<T> i32 constantOfAParameter(T) { return 32; }
+
+template<template<typename...> typename TT, typename... As> i32 ofATemplate(TT<As...>) { return 41; }
+template<template<typename...> typename UU, typename... Bs> requires (Small<Bs> && ...) i32 ofATemplate(UU<Bs...>) { return 42; }
+
+struct Reader
+{
+  template<typename T, bool B = true> i32 read(T) const { return 51; }
+  template<typename T, bool B = false> requires Small<T> i32 read(T) const { return 52; }
+};
+
+template<typename T> struct InClass { static const i32 VALUE = 60; };
+template<typename A, typename... Bs> struct InClass<Two<A, Row<Bs...>>> { static const i32 VALUE = 61; };
+template<typename K, typename... Vs> requires Small<K> struct InClass<Two<K, Row<Vs...>>> { static const i32 VALUE = 62; };
+
+template<typename T> const i32 IN_VARIABLE = 70;
+template<typename B, typename A> const i32 IN_VARIABLE<Two<A, B>> = 71;
+template<typename V, typename K> requires Small<K> const i32 IN_VARIABLE<Two<K, V>> = 72;
+
+template<typename Of> struct Outer
+{
+  template<typename T> struct Inner { static const i32 VALUE = 80; };
+  template<typename T, i32 N> struct Inner<T[N]> { static const i32 VALUE = 81; };
+  template<typename T, i32 N> requires Small<T> struct Inner<T[N]> { static const i32 VALUE = 82; };
+};
+
+i32 main()
+{
+  printf("%d %d\n", otherDefaults(i64(1)), otherDefaults(1));
+  printf("%d %d\n", abbreviated(i64(1), i8(1)), abbreviated(1, i8(1)));
+  printf("%d %d\n", constantOfAParameter(i64(1)), constantOfAParameter(1));
+  printf("%d %d\n", ofATemplate(Row<i64, i32>()), ofATemplate(Row<i8, i32>()));
+  printf("%d %d\n", Reader().read(i64(1)), Reader().read(1));
+  printf("%d %d %d\n", InClass<i32>::VALUE, InClass<Two<i64, Row<i8, i8>>>::VALUE, InClass<Two<i32, Row<i8, i8>>>::VALUE);
+  printf("%d %d %d\n", IN_VARIABLE<i32>, IN_VARIABLE<Two<i64, i8>>, IN_VARIABLE<Two<i32, i8>>);
+  printf("%d %d %d\n", Outer<i8>::Inner<i32>::VALUE, Outer<i8>::Inner<i64[3]>::VALUE, Outer<i8>::Inner<i32[3]>::VALUE);
+}

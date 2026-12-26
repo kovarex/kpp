@@ -1,0 +1,93 @@
+// spec: a member function template gives the function that a pointer to a member asks for, const or not, and of a static function and one that is called on an object, both of one name, the pointer's kind chooses ([over.over] 3): `i32 (Reader::*f)(i64) const = &Reader::read;`, `i32 (*g)(i32*) = &Reader::kinds;` beside a more specialized `kinds(T*)` that is called on an object
+// factorio: none; until 2026-12-26 `i32 (Reader::*f)(i64) const = &Reader::read;` of a member function template was an error, and `i32 (*g)(i32*) = &Reader::kinds;` took the function that is called on an object, silently: a call of it crashed
+template<typename... Ts>
+struct Row {};
+
+struct Reader
+{
+  i32 plain(i64 item) { return i32(sizeof(item)) + this.more + 1; }
+  template<typename T> i32 write(T item) { return i32(sizeof(item)) + this.more; }
+  template<typename T> i32 read(T item) const { return i32(sizeof(item)) + this.more + 100; }
+  template<typename T> i32 both(T item) { return i32(sizeof(item)) + this.more; }
+  template<typename T> i32 both(T item) const { return i32(sizeof(item)) + this.more + 100; }
+  static i32 either(i32 item) { return i32(sizeof(item)); }
+  i32 either(i64 item) { return i32(sizeof(item)) + this.more; }
+  template<typename T> static i32 kinds(T item) { return i32(sizeof(item)) + 300; }
+  template<typename T> i32 kinds(T* item) { return i32(sizeof(item)) + this.more; }
+  template<typename... Ts> i32 count(Row<Ts...>, Ts... items) const { return i32(sizeof...(items)) + this.more; }
+
+  i32 more = 1000;
+};
+
+template<typename T>
+struct Box
+{
+  template<typename U> i32 write(T item, U other) { return i32(sizeof(item) * 10 + sizeof(other)) + this.more; }
+
+  // the class's own, named in it
+  i32 own(T item)
+  {
+    i32 (Box<T>::*f)(T, i16) = &Box<T>::write;
+    return (this.*f)(item, 1);
+  }
+
+  i32 more = 2000;
+};
+
+struct Holds
+{
+  i32 (Reader::*f)(i64) = &Reader::write;
+};
+
+i32 call(Reader& reader, i32 (Reader::*f)(i64), i64 item) { return (reader.*f)(item); }
+
+template<typename T>
+i64 through(T item)
+{
+  Reader reader;
+  i32 (Reader::*f)(T) const = &Reader::read;
+  i32 (*g)(T*) = &Reader::kinds;
+  i32 (Reader::*h)(T*) = &Reader::kinds;
+  return i64((reader.*f)(item)) * 100000000 + i64(g(&item)) * 10000 + (reader.*h)(&item);
+}
+
+constexpr i32 (Reader::*WRITE)(i64) = &Reader::write;
+constexpr i32 (*KINDS)(i32*) = &Reader::kinds;
+
+constexpr i32 inConstant()
+{
+  Reader reader;
+  i32 (Reader::*f)(i16) const = &Reader::read;
+  i32 (*g)(i8*) = &Reader::kinds;
+  return (reader.*f)(1) * 1000 + g(nullptr);
+}
+static_assert(inConstant() == 1102308);
+
+i32 main()
+{
+  Reader reader;
+  i32 (Reader::*write)(i64) = &Reader::write;
+  i32 (Reader::*read)(i64) const = &Reader::read;
+  std::println((reader.*write)(1), " ", (reader.*read)(1));
+  i32 (Reader::*one)(i32) = &Reader::both;
+  i32 (Reader::*other)(i32) const = &Reader::both;
+  std::println((reader.*one)(1), " ", (reader.*other)(1));
+  i32 (*free)(i32) = &Reader::either;
+  i32 (Reader::*member)(i64) = &Reader::either;
+  std::println(free(1), " ", (reader.*member)(1));
+  i32 (*kinds)(i32*) = &Reader::kinds;
+  i32 (Reader::*pointer)(i32*) = &Reader::kinds;
+  std::println(kinds(nullptr), " ", (reader.*pointer)(nullptr));
+  i32 (Reader::*count)(Row<i32, i64>, i32, i64) const = &Reader::count;
+  std::println((reader.*count)({}, 1, 2));
+  i32 (Box<i32>::*boxed)(i32, i64) = &Box<i32>::write;
+  Box<i32> box;
+  std::println((box.*boxed)(1, 2), " ", box.own(1));
+  std::println(call(reader, &Reader::write, 1), " ", call(reader, &Reader::plain, 1), " ", (reader.*Holds().f)(1));
+  i32 (Reader::*all[2])(i64) = {&Reader::plain, &Reader::write};
+  std::println((reader.*all[0])(1), " ", (reader.*all[1])(1));
+  auto cast = static_cast<i32 (Reader::*)(i16)>(&Reader::write);
+  std::println((reader.*cast)(1), " ", (reader.*WRITE)(1), " ", KINDS(nullptr));
+  std::println(through(i64(1)));
+  std::println(nameof(Reader::plain));
+}

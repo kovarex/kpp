@@ -1,0 +1,105 @@
+// spec: the members of a class template without constructors deduce its arguments from a list in braces or in parentheses, in order or by their names ([over.match.class.deduct] 1): `Plain(1, 2)`, `new Plain(3, 4)` and `Plain p(1, 2);` as `Plain{1, 2}`; the class's defaults and its deduction guides count, and members that deduce two types make none
+// factorio: none; until 2026-12-26 `Named{.b = 7, .c = i64(8)}` was a Named<i64>, T taken from the value in b's place among the members, silently, and the parentheses' `Plain(1, 2)`, `new Plain(3, 4)` were errors
+template<typename T>
+struct Plain
+{
+  T a;
+  T b;
+};
+
+template<typename T>
+struct Derived : Plain<T>
+{
+  i8 c;
+};
+
+template<typename T, typename U = T>
+struct Defaulted
+{
+  T a;
+  U b;
+};
+
+template<typename T, i32 N>
+struct Items
+{
+  T all[N];
+};
+
+template<typename T>
+struct Nested
+{
+  Plain<T> pair;
+  T last;
+};
+
+template<typename T>
+struct Refers
+{
+  const T& a;
+  T b;
+};
+
+template<typename T>
+struct Named
+{
+  i8 a;
+  T b;
+  i64 c;
+};
+
+template<typename T> requires (sizeof(T) > 1)
+struct Wide
+{
+  T a;
+  T b = 3;
+};
+
+template<typename T>
+struct Guided
+{
+  T a;
+  T b;
+};
+Guided(i64, i64) -> Guided<i64>;
+
+// The size of T and that of U, a digit each.
+template<typename T> i32 sizes(const Plain<T>&) { return i32(sizeof(T)); }
+template<typename T> i32 sizes(const Derived<T>&) { return 10 + i32(sizeof(T)); }
+template<typename T, typename U> i32 sizes(const Defaulted<T, U>&) { return i32(sizeof(T)) * 10 + i32(sizeof(U)); }
+template<typename T, i32 N> i32 sizes(const Items<T, N>&) { return N * 10 + i32(sizeof(T)); }
+template<typename T> i32 sizes(const Nested<T>&) { return i32(sizeof(T)); }
+template<typename T> i32 sizes(const Refers<T>&) { return i32(sizeof(T)); }
+template<typename T> i32 sizes(const Named<T>&) { return i32(sizeof(T)); }
+template<typename T> i32 sizes(const Wide<T>&) { return i32(sizeof(T)); }
+template<typename T> i32 sizes(const Guided<T>&) { return i32(sizeof(T)); }
+
+template<typename A, typename B> constexpr bool inParentheses = requires (A a, B b) { Plain(a, b); };
+template<typename A, typename B> constexpr bool inBraces = requires (A a, B b) { Plain{a, b}; };
+template<typename A, typename B> constexpr bool byNew = requires (A a, B b) { new Plain(a, b); };
+template<typename A> constexpr bool wide = requires (A a) { Wide(a); };
+
+i32 main()
+{
+  Plain direct(1, 2);
+  Plain list{1, i32(2)};
+  Plain copied = {i64(1), i64(2)};
+  Plain one(i8(1));
+  std::println(sizes(direct), sizes(list), sizes(copied), sizes(one), direct.a, direct.b, copied.b, one.b);
+  auto* made = new Plain(i16(3), i16(4));
+  auto* braced = new Plain{3.5, 4.5};
+  std::println(sizes(*made), sizes(*braced), sizes(Plain(1, 2)), sizes(Plain{i8(1), i8(2)}), made->a, made->b);
+  delete made;
+  delete braced;
+  std::println(sizes(Derived{Plain<i32>{1, 2}, 3}), " ", sizes(Derived(Plain<i64>{1, 2}, 3)));
+  std::println(sizes(Defaulted{1}), " ", sizes(Defaulted(1)), " ", sizes(Defaulted{1, i64(2)}), " ", sizes(Defaulted(i8(1), 2)));
+  std::println(sizes(Items{{1, 2, 3}}), " ", sizes(Items{{i64(1), i64(2)}}));
+  std::println(sizes(Nested{{1, 2}, 3}), sizes(Nested{Plain<i64>{1, 2}, i64(3)}));
+  std::println(sizes(Refers{direct.a, 2}), sizes(Refers(copied.a, i64(2))));
+  std::println(sizes(Named{.b = 7, .c = i64(8)}), sizes(Named{.a = 1, .b = i64(7)}), sizes(Named{.b = i64(7)}),
+               Named{.b = 7, .c = 8}.c);
+  std::println(sizes(Wide{1}), sizes(Wide(i64(1))), Wide(i16(1)).b, " ", wide<i32>, " ", wide<i8>);
+  std::println(sizes(Guided(1, 2)), sizes(Guided{1, 2}), sizes(Guided(i8(1), i8(2))));
+  std::println(inParentheses<i32, i32>, " ", inParentheses<i32, i64>, " ", inBraces<i32, i32>, " ", inBraces<i32, f64>, " ",
+               byNew<i32, i32>, " ", byNew<i32, f64>);
+}

@@ -1,0 +1,96 @@
+// spec: the name of a function template, alone or beside plain functions, given to a call deduces nothing: the other arguments, written ones and defaults give the parameter, and then its type chooses the function ([temp.deduct.call] 6, [over.over])
+// factorio: none; until 2026-12-26 `first(beside, i8(1))` was 2002, `first(only, i8(1))` 2108, `byDefault(beside)` 2 and `byDefault(&Reader::blend)` 8, silently; `given(only, i64(1))` and most others were refused
+template<typename T> i32 only(T) { return 100 + i32(sizeof(T)); }
+template<typename T> i32 beside(T) { return 1; }
+i32 beside(i64) { return 2; }
+template<typename T, typename U> i32 couple(T, U) { return 10 * i32(sizeof(T)) + i32(sizeof(U)); }
+template<typename... Ts> i32 packed(Ts...) { return 200 + i32((0 + ... + sizeof(Ts))); }
+
+class Reader
+{
+public:
+  template<typename T> i32 read(T) const { return this.more + i32(sizeof(T)); }
+  template<typename T> static i32 blend(T) { return 7; }
+  static i32 blend(i64) { return 8; }
+
+  i32 more = 40;
+};
+
+template<typename T> i32 given(i32 (*f)(T), T x) { return f(x); }
+template<typename T> i32 later(T x, i32 (*f)(T)) { return f(x); }
+template<typename T> i32 written(i32 (*f)(T)) { return f(1); }
+template<typename T = i16> i32 byDefault(i32 (*f)(T)) { return f(1); }
+template<typename T, typename... Rest> i32 rest(i32 (*f)(T, Rest...), T x, Rest... more) { return f(x, more...); }
+template<typename... Ts> i32 all(i32 (*f)(Ts...), Ts... values) { return f(values...); }
+template<typename T> i32 reference(i32 (&f)(T), T x) { return f(x); }
+template<typename T> i32 method(i32 (Reader::*f)(T) const, T x) { return (Reader().*f)(x); }
+
+// a template and a function of the parameters that a plain one of the name has
+template<typename T> i32 first(i32 (*f)(T), T x) { return 1000 + f(x); }
+i32 first(i32 (*f)(i64), i64 x) { return 2000 + f(x); }
+
+// told apart by the function that they take
+template<typename T> i32 byCount(i32 (*f)(T), T x) { return 1000 + f(x); }
+template<typename T> i32 byCount(i32 (*f)(T, T), T x) { return 2000 + f(x, x); }
+
+// by what the other argument says of T
+template<typename T> i32 bySize(i32 (*f)(T), T x) requires (sizeof(T) == 8) { return 1000 + f(x); }
+template<typename T> i32 bySize(i32 (*f)(T), T x) requires (sizeof(T) != 8) { return 2000 + f(x); }
+
+template<typename T>
+struct Kept
+{
+  Kept(i32 (*f)(T), T value) : f(f), value(value) {}
+  i32 run() const { return this.f(this.value); }
+
+  i32 (*f)(T);
+  T value;
+};
+
+template<typename T>
+struct Plain
+{
+  i32 (*f)(T);
+  T value;
+};
+
+struct Made
+{
+  template<typename T> Made(i32 (*f)(T), T x) : n(f(x)) {}
+
+  i32 n = 0;
+};
+
+struct Caller
+{
+  template<typename T> i32 operator()(i32 (*f)(T), T x) const { return 3000 + f(x); }
+};
+
+constexpr i32 CONSTANTS[] = {first(beside, i8(1)), byDefault(beside), given(only, i64(1)), given(&beside, i8(1)),
+                             later(i64(1), packed), method(&Reader::read, i64(1)), Made(only, i64(1)).n,
+                             Kept(only, i64(1)).run(), byDefault(Reader::blend)};
+
+i32 main()
+{
+  std::println(first(beside, i8(1)), " ", first(beside, i64(1)), " ", first(only, i64(1)), " ", first(only, i8(1)));
+  std::println(byDefault(beside), " ", byDefault(&Reader::blend), " ", byDefault(only), " ", byDefault<i64>(beside));
+  std::println(given(only, i64(1)), " ", given(&only, i8(1)), " ", given(&(only), i16(1)), " ", given(beside, i8(1)), " ",
+               given(beside, i64(1)), " ", given(packed, i64(1)));
+  std::println(later(i64(1), only), " ", later(i8(1), &beside), " ", later(i64(1), packed));
+  std::println(written<i64>(only), " ", written<i8>(beside), " ", written<i64>(&beside), " ", reference(only, i64(1)));
+  std::println(rest(only, i64(1)), " ", rest(couple, i64(1), i8(1)), " ", rest(packed, i64(1), i8(1), i16(1)), " ",
+               all(packed, i64(1), i8(1), i16(1)), " ", all(couple, i8(1), i64(1)));
+  std::println(byCount(only, i64(1)), " ", byCount(couple, i64(1)), " ", byCount(beside, i8(1)));
+  std::println(bySize(only, i64(1)), " ", bySize(beside, i8(1)), " ", bySize(beside, i64(1)));
+  std::println(method(&Reader::read, i64(1)), " ", given(Reader::blend, i8(1)), " ", given(&Reader::blend, i64(1)));
+  std::println(Made(only, i64(1)).n, " ", Made(beside, i8(1)).n, " ", Kept(only, i64(1)).run(), " ",
+               Kept(beside, i8(1)).run(), " ", Kept<i64>(beside, 1).run());
+  Plain plain{only, i64(1)};
+  std::println(plain.f(plain.value), " ", Caller()(only, i64(1)), " ", Caller()(beside, i8(1)));
+  std::println([]<typename T>(i32 (*f)(T), T x) { return f(x); }(only, i64(1)), " ",
+               []<typename T>(T x, i32 (*f)(T)) { return f(x); }(i8(1), beside));
+  for (i32 n : CONSTANTS)
+    std::print(n, " ");
+  std::println();
+  return 0;
+}

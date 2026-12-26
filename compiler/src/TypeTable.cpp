@@ -1,4 +1,5 @@
 #include "TypeTable.hpp"
+#include <algorithm>
 #include <atomic>
 #include <charconv>
 #include <cstring>
@@ -118,6 +119,13 @@ TypeTable::TypeTable() : impl(new Impl)
 }
 
 TypeTable::~TypeTable() { delete impl; }
+
+const Ty* TypeTable::functionSet(uint32_t k)
+{
+  Ty t{TyKind::Unknown};
+  t.count = k + 1;
+  return intern(t);
+}
 
 const Ty* TypeTable::intern(const Ty& t)
 {
@@ -570,17 +578,17 @@ double TypeTable::floatOfBits(int64_t raw, uint8_t bits)
   return d;
 }
 
-const Ty* TypeTable::functionValue(const Ty* of, Decl* function, const Ty* instance)
+const Ty* TypeTable::functionValue(const Ty* of, Decl* function, const Ty* instance, Span<const Ty*> own)
 {
   Ty t{TyKind::Value};
   t.inner = of;
   t.decl = function;
-  const Ty* args[1] = {instance};
+  std::vector<const Ty*> args;
   if (instance)
-  {
-    t.args = Span<const Ty*>{args, 1};
-    t.count = 2;
-  }
+    args.push_back(instance);
+  args.insert(args.end(), own.begin(), own.end());
+  t.args = Span<const Ty*>{args.data(), uint32_t(args.size())};
+  t.count = (instance ? 2u : 0u) | (own.empty() ? 0u : 4u);
   return intern(t);
 }
 
@@ -891,7 +899,8 @@ namespace
       case TyKind::Pointer: case TyKind::LRef: case TyKind::RRef:
         return dependent(t->inner, bound);
       case TyKind::Value:
-        return dependent(t->inner, bound) || (t->functionInstance() && dependent(t->functionInstance(), bound));
+        return dependent(t->inner, bound) ||
+               (t->decl && std::any_of(t->args.begin(), t->args.end(), [&](const Ty* a) { return dependent(a, bound); }));
       case TyKind::MemberPointer:
         return dependent(t->inner, bound) || (!t->args.empty() && dependent(t->args[0], bound));
       case TyKind::Lambda:
@@ -1137,6 +1146,8 @@ std::string TypeTable::toString(const Ty* t, const SymbolTable* symbols, bool qu
       name = &static_cast<VariableDecl*>(d)->name; // a data member as one (`readField<&Pos::x>`: never "?", which made it Pos::y's instance too)
     else if (d->kind == NodeKind::TemplateParamDecl)
     {
+      if (const size_t place = ParameterPlaces::of(d))
+        return "#" + std::to_string(place);
       uint32_t n = static_cast<TemplateParamDecl*>(d)->name;
       return n == UINT32_MAX ? "T" : std::string(symbols->name(n));
     }
@@ -1357,6 +1368,13 @@ std::string TypeTable::toString(const Ty* t, const SymbolTable* symbols, bool qu
             else if (p->kind == NodeKind::ClassDecl || p->kind == NodeKind::EnumDecl)
               path = ownName(p) + (qualified ? specialisationOf(p) : std::string()) + "::" + path;
         s += (t->inner && t->inner->isReference() ? "" : "&") + path; // (an object for a reference parameter: its name)
+        if (const Span<const Ty*> own = t->functionArguments(); !own.empty())
+        {
+          s += "<"; // (a function template's instance: `&one<int64>`)
+          for (size_t i = 0; i < own.size(); ++i)
+            s += (i ? ", " : "") + toString(own[i], symbols, qualified);
+          s += ">";
+        }
         // (a member of a class template's instance: the declaration is every instance's)
         if (t->inner && t->inner->kind == TyKind::MemberPointer && !t->inner->args.empty() && t->inner->args[0] && !t->inner->args[0]->args.empty())
           s += whole ? std::string() : " of " + toString(t->inner->args[0], symbols, qualified);

@@ -1,0 +1,29 @@
+// spec: a constructor template takes no list whose values deduce two types for its parameter ([temp.deduct.call] 1): `Holder(2.5, {1, 2.5})` of a `Holder(T, std::InitializerList<T>)` is an error
+// factorio: none; until 2026-12-26 the first and the third were a constructor of f64, silently
+// error: constructor_given_a_list_of_two_types_is_error.kpp:15: error: no constructor of Holder takes (double, {int32, double}) (in variable())
+// error: constructor_given_a_list_of_two_types_is_error.kpp:19: error: no constructor of Holder takes (int32, {int32, double}) (in object())
+// error: constructor_given_a_list_of_two_types_is_error.kpp:23: error: no constructor of Holder takes (double, {int32, int32}) (in made())
+struct Holder
+{
+  template<typename T> Holder(T, std::InitializerList<T> all) : count(i32(all.size())) {}
+
+  i32 count = 0;
+};
+
+i32 variable()
+{
+  Holder holder(2.5, {1, 2.5});
+  return holder.count;
+}
+
+i32 object() { return Holder(1, {1, 2.5}).count; }
+
+i32 made()
+{
+  auto* holder = new Holder(2.5, {1, 2});
+  const i32 count = holder->count;
+  delete holder;
+  return count;
+}
+
+i32 main() { return variable() + object() + made(); }

@@ -1,0 +1,108 @@
+// spec: what the places of a pattern deduce for one template parameter must be the same ([temp.deduct.type] 2): the partial specialization `By<Two<T, const T>>` and `f(Two<T, const T>)` take a Two<i32, const i32>, and no Two<const i32, const i32>, though that is what the first T alone makes of the pattern
+// factorio: none; until 2026-12-26 a place that deduces another type than one before it was compared after the type was put in, where a const of a const and a reference to a reference are gone: `By<Two<T, const T>>` took a Two<const i32, const i32>, silently
+template<typename A, typename B>
+struct Two {};
+
+template<typename... Ts>
+struct Row {};
+
+// which of its partial specializations takes T, 0 for none
+template<typename T>
+struct By
+{
+  static constexpr i32 PATTERN = 0;
+};
+
+template<typename T>
+struct By<Two<T, const T>>
+{
+  static constexpr i32 PATTERN = 1;
+};
+
+template<typename T>
+struct By<Two<T, T&>>
+{
+  static constexpr i32 PATTERN = 2;
+};
+
+template<typename T>
+struct By<Two<T, T&&>>
+{
+  static constexpr i32 PATTERN = 3;
+};
+
+template<typename T>
+struct By<Two<T, const T&>>
+{
+  static constexpr i32 PATTERN = 4;
+};
+
+template<typename T>
+struct By<Two<T, const T*>>
+{
+  static constexpr i32 PATTERN = 5;
+};
+
+template<typename T>
+struct By<i32 (T, T&)>
+{
+  static constexpr i32 PATTERN = 6;
+};
+
+template<typename... Ts>
+struct By<Two<Row<Ts...>, Row<const Ts...>>>
+{
+  static constexpr i32 PATTERN = 7;
+};
+
+template<typename... Ts>
+struct By<Two<Row<Ts...>, Row<Ts&...>>>
+{
+  static constexpr i32 PATTERN = 8;
+};
+
+template<typename T, i32 N>
+struct By<Two<T[N], const T(*)[N]>>
+{
+  static constexpr i32 PATTERN = 9;
+};
+
+template<typename T> constexpr i32 by = By<T>::PATTERN;
+
+template<typename T> constexpr i32 v = 0;
+template<typename T> constexpr i32 v<Two<T, const T>> = 1;
+template<typename... Ts> constexpr i32 v<Two<Row<Ts...>, Row<Ts&...>>> = 2;
+
+struct Outer
+{
+  template<typename T> static i32 f(Two<T, const T>) { return 1; }
+  template<typename T> static i32 f(Two<T, T&>) { return 2; }
+  template<typename... Ts> static i32 f(Two<Row<Ts...>, Row<const Ts...>>) { return 3; }
+  template<typename T> static i32 f(i32 (*)(T, const T&)) { return 4; }
+  template<typename T> static i32 f(Row<T, T>*, const T*) { return 5; }
+  static i32 f(...) { return 0; }
+};
+
+i32 ofReferences(const i32&, const i32&) { return 0; }
+i32 ofValueAndReference(i32, const i32&) { return 0; }
+
+i32 main()
+{
+  std::println(by<Two<i32, const i32>>, by<Two<const i32, const i32>>, by<Two<i32, i32>>);
+  std::println(by<Two<i32, i32&>>, by<Two<i32&, i32&>>, by<Two<const i32, const i32&>>);
+  std::println(by<Two<i32, i32&&>>, by<Two<i32&&, i32&&>>, by<Two<i32&, i32&&>>);
+  std::println(by<Two<i32, const i32&>>, by<Two<const i32&, const i32&>>, by<Two<i64, const i32&>>);
+  std::println(by<Two<i32, const i32*>>, by<Two<const i32, const i32*>>, by<Two<i32*, const i32*>>);
+  std::println(by<i32 (i32, i32&)>, by<i32 (i32&, i32&)>, by<i32 (const i32&, const i32&)>);
+  std::println(by<Two<Row<i32, i8>, Row<const i32, const i8>>>, by<Two<Row<const i32>, Row<const i32>>>,
+               by<Two<Row<i32, const i8>, Row<const i32, const i8>>>);
+  std::println(by<Two<Row<i32, i8>, Row<i32&, i8&>>>, by<Two<Row<i32&>, Row<i32&>>>, by<Two<Row<i32, i8&>, Row<i32&, i8&>>>);
+  std::println(by<Two<i32[2], const i32(*)[2]>>, by<Two<const i32[2], const i32(*)[2]>>, by<Two<i32[2], const i32(*)[3]>>);
+  std::println(v<Two<i32, const i32>>, v<Two<const i32, const i32>>, v<Two<Row<i32>, Row<i32&>>>, v<Two<Row<i32&>, Row<i32&>>>);
+  std::println(Outer::f(Two<i32, const i32>()), Outer::f(Two<const i32, const i32>()));
+  std::println(Outer::f(Two<i32, i32&>()), Outer::f(Two<i32&, i32&>()));
+  std::println(Outer::f(Two<Row<i32>, Row<const i32>>()), Outer::f(Two<Row<const i32>, Row<const i32>>()));
+  std::println(Outer::f(ofValueAndReference), Outer::f(ofReferences));
+  std::println(Outer::f((Row<i32, i32>*)nullptr, (const i32*)nullptr),
+               Outer::f((Row<const i32, const i32>*)nullptr, (const i32*)nullptr));
+}

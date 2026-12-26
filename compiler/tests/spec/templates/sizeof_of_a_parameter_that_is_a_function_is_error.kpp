@@ -1,0 +1,22 @@
+// spec: sizeof and alignof of a template's parameter that an instance makes a function's type are errors ([expr.sizeof] 1, [expr.alignof] 1): a function has no size, and the error names the instance
+// factorio: none; until 2026-12-26 each was 8, silently
+// error: sizeof_of_a_parameter_that_is_a_function_is_error.kpp:7: error: sizeof of a function, which has no size ([expr.sizeof] 1): a pointer to it has (in T = int32(int64))
+// error: sizeof_of_a_parameter_that_is_a_function_is_error.kpp:8: error: alignof of a function, which has no alignment ([expr.alignof] 1): a pointer to it has (in T = void())
+// error: sizeof_of_a_parameter_that_is_a_function_is_error.kpp:9: error: sizeof of a function, which has no size ([expr.sizeof] 1): a pointer to it has (in T = int32(int64))
+// error: sizeof_of_a_parameter_that_is_a_function_is_error.kpp:14: error: sizeof of a function, which has no size ([expr.sizeof] 1): a pointer to it has (in T = int32())
+template<typename T> i32 size() { return i32(sizeof(T)); }
+template<typename T> i32 alignment() { return i32(alignof(T)); }
+template<typename T> i32 sizeOf(T& x) { return i32(sizeof(x)); }
+
+template<typename T>
+struct Box
+{
+  static constexpr usize SIZE = sizeof(T);
+};
+
+i32 twice(i64 n) { return i32(2 * n); }
+
+i32 main()
+{
+  return size<i32(i64)>() + alignment<void()>() + sizeOf(twice) + i32(Box<i32()>::SIZE) + size<i32 (*)(i64)>();
+}

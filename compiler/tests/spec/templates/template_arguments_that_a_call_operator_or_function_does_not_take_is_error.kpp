@@ -1,0 +1,50 @@
+// spec: template arguments written for a lambda's call operator are its parameters', no more and each of its parameter's kind, as a function template's ([temp.arg.explicit]): `l.operator()<i64, f64, i32>(1, 2)` of two parameters, `<Two>` for a `template<typename> typename`, a type for a constant; and the error says which does not fit, of a function too
+// factorio: none; until 2026-12-26 `two.operator()<i64, f64, i32>(1, 2)` and `numbers.operator()<1, i32>()` were taken, silently, and a function's were `a call that did not resolve`
+// error: template_arguments_that_a_call_operator_or_function_does_not_take_is_error.kpp:36: error: no pair takes (int32, int32): it takes 2 template arguments, 3 given (line 19)
+// error: template_arguments_that_a_call_operator_or_function_does_not_take_is_error.kpp:37: error: no pair takes (int32, int32): a template argument for its U, a type parameter, is a value ([temp.arg.type] 1) (line 19)
+// error: template_arguments_that_a_call_operator_or_function_does_not_take_is_error.kpp:38: error: no constant takes (int32): a template argument for its N, a constant parameter, is a type, int32 ([temp.arg.nontype] 2) (line 20)
+// error: template_arguments_that_a_call_operator_or_function_does_not_take_is_error.kpp:39: error: no ofTemplate takes (int32): a template argument for its TT, a template template parameter, is Two, a template of other parameters than it asks for ([temp.arg.template] 3) (line 21)
+// error: template_arguments_that_a_call_operator_or_function_does_not_take_is_error.kpp:40: error: no ofTemplate takes (int32): a template argument for its TT, a template template parameter, is int32, no template ([temp.arg.template] 1) (line 21)
+// error: template_arguments_that_a_call_operator_or_function_does_not_take_is_error.kpp:41: error: no Maker::pair takes (int32, int32): it takes 2 template arguments, 3 given (line 25)
+// error: template_arguments_that_a_call_operator_or_function_does_not_take_is_error.kpp:42: error: the lambda does not take (int32, int32): it takes 2 template arguments, 3 given (line 28)
+// error: template_arguments_that_a_call_operator_or_function_does_not_take_is_error.kpp:43: error: the lambda does not take (int32, int32): a template argument for its U, a type parameter, is a value ([temp.arg.type] 1) (line 28)
+// error: template_arguments_that_a_call_operator_or_function_does_not_take_is_error.kpp:44: error: the lambda does not take (int32): a template argument for its N, a constant parameter, is a type, int32 ([temp.arg.nontype] 2) (line 29)
+// error: template_arguments_that_a_call_operator_or_function_does_not_take_is_error.kpp:45: error: the lambda does not take (int32): a template argument for its TT, a template template parameter, is Two, a template of other parameters than it asks for ([temp.arg.template] 3) (line 30)
+// error: template_arguments_that_a_call_operator_or_function_does_not_take_is_error.kpp:46: error: the lambda does not take (int32): a template argument for its TT, a template template parameter, is int32, no template ([temp.arg.template] 1) (line 30)
+// error: template_arguments_that_a_call_operator_or_function_does_not_take_is_error.kpp:47: error: the lambda does not take (int32): a template argument for its TT, a template template parameter, is Opt<int32>, no template ([temp.arg.template] 1) (line 30)
+// error: template_arguments_that_a_call_operator_or_function_does_not_take_is_error.kpp:48: error: the lambda does not take (): a template argument for its Ns, a constant parameter, is a type, int32 ([temp.arg.nontype] 2) (line 31)
+template<typename T> struct Opt {};
+template<typename T, typename U> struct Two {};
+
+template<typename T, typename U> i32 pair(T, U) { return 1; }
+template<typename T, i32 N> i32 constant(T) { return N; }
+template<template<typename> typename TT, typename T> i32 ofTemplate(T) { return i32(sizeof(TT<T>)); }
+
+struct Maker
+{
+  template<typename T, typename U> i32 pair(T, U) { return 1; }
+};
+
+auto two = []<typename T, typename U>(T, U) { return 1; };
+auto number = []<typename T, i32 N>(T) { return N; };
+auto templates = []<template<typename> typename TT, typename T>(T) { return i32(sizeof(TT<T>)); };
+auto numbers = []<i32... Ns>() { return i32(sizeof...(Ns)); };
+
+i32 main()
+{
+  i32 sum = 0;
+  sum += pair<i64, f64, i32>(1, 2);
+  sum += pair<i64, 3>(1, 2);
+  sum += constant<i64, i32>(1);
+  sum += ofTemplate<Two>(1);
+  sum += ofTemplate<i32>(1);
+  sum += Maker().pair<i64, f64, i32>(1, 2);
+  sum += two.operator()<i64, f64, i32>(1, 2);
+  sum += two.operator()<i64, 3>(1, 2);
+  sum += number.operator()<i64, i32>(1);
+  sum += templates.operator()<Two>(1);
+  sum += templates.operator()<i32>(1);
+  sum += templates.operator()<Opt<i32>>(1);
+  sum += numbers.operator()<1, i32>();
+  return sum;
+}

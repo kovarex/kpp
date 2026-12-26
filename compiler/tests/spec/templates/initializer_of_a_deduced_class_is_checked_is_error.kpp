@@ -1,0 +1,61 @@
+// spec: the initializer of a declaration whose class arguments are deduced is checked as that of the type deduced ([dcl.init.list] 3, 7): a narrowing in braces is an error
+// factorio: none; until 2026-12-26 `Plain s{1, 300};` stored 44 in the i8, silently, as did the four after it
+// error: initializer_of_a_deduced_class_is_checked_is_error.kpp:51: error: a brace initialization narrows 300 (int32) to int8, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: initializer_of_a_deduced_class_is_checked_is_error.kpp:52: error: a brace initialization narrows 300 (int32) to int8, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: initializer_of_a_deduced_class_is_checked_is_error.kpp:53: error: a brace initialization narrows 300 (int32) to int8, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: initializer_of_a_deduced_class_is_checked_is_error.kpp:54: error: a brace initialization narrows 300 (int32) to int8, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: initializer_of_a_deduced_class_is_checked_is_error.kpp:55: error: a brace initialization narrows 300 (int32) to int8, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: initializer_of_a_deduced_class_is_checked_is_error.kpp:56: error: no constructor or deduction guide of Holds deduces its arguments from (int32, int32)
+// error: initializer_of_a_deduced_class_is_checked_is_error.kpp:57: error: no constructor or deduction guide of Points deduces its arguments from (int32, const int32*)
+struct Strict
+{
+  Strict(i32 n) : n(n) {}
+
+  i32 n = 0;
+};
+
+template<typename T>
+struct Plain
+{
+  T a;
+  i8 b;
+};
+
+template<typename T>
+struct Holds
+{
+  T a;
+  Strict b;
+};
+
+template<typename T>
+struct Kept
+{
+  Kept(T a, i8 b) : a(a), b(b) {}
+
+  T a;
+  i8 b;
+};
+
+template<typename T>
+struct Points
+{
+  T a;
+  i32* p;
+};
+
+const i32 CONSTANT = 4;
+
+i32 main()
+{
+  Plain a{1, 300}; // as `Plain<i32> a{1, 300};`: an i8 does not hold 300
+  Plain b = {1, 300};
+  static Plain c{2.5, 300};
+  Kept d{1, 300};
+  Plain e{.a = 1, .b = 300};
+  Holds f{1, 2}; // no Strict is made of a 2 without its name
+  Points g{1, &CONSTANT}; // no const is lost
+  Plain h{1, 100};
+  Kept i(1, 100);
+  return a.a + b.a + i32(c.a) + d.a + e.a + f.a + g.a + h.a + i.a;
+}

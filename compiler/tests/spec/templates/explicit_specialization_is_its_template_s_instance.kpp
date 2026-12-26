@@ -1,0 +1,73 @@
+// spec: an explicit specialization of a function template is the instance of its arguments, no function of its own beside the template ([temp.expl.spec]): a function pointer, a constant one and a template argument take it as they take any instance, and a plain function of the type goes before it ([over.over])
+// factorio: none; until 2026-12-26 `FIRST == SECOND` was false, silently, and a call through a pointer to `one` or through POINTERS ended as "LLVM's back end rejected module"
+template<typename T> i32 one(T) { return 1; }
+template<> i32 one(i64) { return 2; }
+template<> i32 one<u8>(u8) { return 3; }
+
+// beside a plain function of the specialization's type, which is taken first
+template<typename T> i32 beside(T) { return 4; }
+template<> i32 beside(i64) { return 5; }
+i32 beside(i64) { return 6; }
+
+struct Reader
+{
+  template<typename T> i32 read(T) const { return this.more + 1; }
+  template<typename T> static i32 count(T) { return 7; }
+
+  i32 more = 10;
+};
+
+template<> i32 Reader::read(i64) const { return this.more + 2; }
+template<> i32 Reader::count(i64) { return 8; }
+
+struct Table
+{
+  i32 (*small)(u8);
+  i32 (*large)(i64);
+};
+
+i32 call(i32 (*f)(i64)) { return f(1); }
+i32 callReference(i32 (&f)(i64)) { return f(1); }
+i32 (*given())(i64) { return one; }
+
+template<i32 (*F)(i64)> i32 pointer() { return F(1); }
+template<auto F> i32 any() { return F(1); }
+template<i32 (Reader::*F)(i64) const> i32 member() { return (Reader().*F)(1); }
+
+constexpr i32 (*FIRST)(i64) = one;
+constexpr i32 (*SECOND)(i64) = &one<i64>;
+constexpr i32 (*THIRD)(i64) = static_cast<i32 (*)(i64)>(one);
+constexpr i32 (*PLAIN)(i64) = beside;
+constexpr i32 (*SPECIAL)(i64) = &beside<i64>;
+static_assert(FIRST == SECOND && SECOND == THIRD && FIRST == &one<i64>);
+static_assert(PLAIN != SPECIAL && SPECIAL == &beside<i64>);
+
+i32 (*const POINTERS[])(i64) = {one, &one<i64>, beside, beside<i64>};
+
+i32 main()
+{
+  i32 (*p)(i64) = one;
+  i32 (*q)(u8) = &one;
+  i32 (*r)(i32) = one;
+  std::println(p(1), " ", q(1), " ", r(1));
+  i32 (*plain)(i64) = nullptr;
+  i32 (*special)(i64) = nullptr;
+  plain = beside;
+  special = beside<i64>;
+  p = &one<i64>;
+  std::println(plain(1), " ", special(1), " ", p(1), " ", given()(1));
+  std::println(call(one), " ", call(&one<i64>), " ", call(beside), " ", call(beside<i64>), " ", callReference(one), " ",
+               callReference(beside<i64>));
+  std::println(static_cast<i32 (*)(i64)>(one)(1), " ", static_cast<i32 (*)(u8)>(one)(1), " ",
+               static_cast<i32 (*)(i64)>(&beside<i64>)(1));
+  const Table table{one, one};
+  std::println(table.small(1), " ", table.large(1), " ", POINTERS[0](1), POINTERS[1](1), POINTERS[2](1), POINTERS[3](1));
+  std::println(FIRST(1), " ", SECOND(1), " ", THIRD(1), " ", PLAIN(1), " ", SPECIAL(1), " ", FIRST == p, " ", PLAIN == SPECIAL);
+  i32 (Reader::*m)(i64) const = &Reader::read;
+  i32 (Reader::*n)(i8) const = &Reader::read;
+  std::println((Reader().*m)(1), " ", (Reader().*n)(1), " ", call(Reader::count), " ", call(&Reader::count<i64>));
+  std::println(pointer<one>(), " ", pointer<&one<i64>>(), " ", pointer<beside>(), " ", pointer<beside<i64>>(), " ",
+               pointer<Reader::count>(), " ", any<one<i64>>(), " ", any<&one<u8>>(), " ", any<one<i8>>(), " ",
+               member<&Reader::read>());
+  return 0;
+}

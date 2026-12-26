@@ -31,6 +31,12 @@ bool isParameterPack(const Decl* d);
 // Whether v is a local variable that its declaration makes const: its value may be a constant, which code outside its function reads.
 bool isConstantLocal(const VariableDecl* v);
 
+// The name that e is, alone or under `&` (address: that expression, null without one), through the parentheses around either; null for any
+// other expression.
+NameExpr* nameWithin(Expr* e, Expr*& address);
+// The same of a name that its walk found to be a function's.
+NameExpr* functionNamed(Expr* e, Expr*& address);
+
 // The names (NameExpr, NamedType) that a lambda, a requires-expression or any other expression or type has as the pattern it
 // is, or as a part of the one it is written in (`([&] { use<Ts>(args); }(), ...)`, `(requires(Ts x) { x.f(); } && ...)`,
 // `(typeid(Ts), ...)`): of a lambda those of its parameters, initializers and body, but for what the pattern declares itself

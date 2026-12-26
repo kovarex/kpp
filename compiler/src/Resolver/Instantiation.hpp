@@ -278,13 +278,17 @@
   bool pointerArgumentFits(const Ty* from, const Ty* to);
   // A written template argument: a type, or a constant expression for a non-type parameter
   // (a Value type of the parameter's declared type), or unknown.
-  // A function named as a constant template argument, for a parameter `float (*func)(float,
-  // float)`: the function value (TypeTable::functionValue) of the overload whose type the
-  // parameter points to; unknown when none fits or the parameter takes no function. earlier: the arguments of the
-  // template's parameters before it, which the parameter's type may name (`u16 (*GetCallback)(const Tspec*)`); names:
-  // those parameters by name, when not earlier's own.
-  const Ty* functionArgument(const Lookup& l, Decl* param, int depth, const Subst* earlier = nullptr, const LocalStack* names = nullptr,
-                             const Ty* instance = nullptr);
+  // A name of functions, l what it finds, given as a constant template argument, for a parameter `float (*func)(float, float)`: the
+  // function value (TypeTable::functionValue) of the function that the parameter's type chooses (constFunctionOf), a template's
+  // instance with its arguments; for an auto parameter the one that the name alone gives. Unknown when none fits or the parameter
+  // takes no function. address: the name is written with an `&`, as a function that is called on an object has to be. earlier: the
+  // arguments of the template's parameters before it, which the parameter's type may name (`u16 (*GetCallback)(const Tspec*)`);
+  // names: those parameters by name, when not earlier's own.
+  const Ty* functionArgument(const Lookup& l, const QualifiedName& written, bool address, Decl* param, const TypeContext& ctx, int depth, const Subst* earlier,
+                             const LocalStack* names);
+  // The argument that an address or a pointer to a member that a constant holds is, of type `of`: a whole variable's, a member's or a
+  // function's; unknown for any other, which no argument holds.
+  const Ty* addressArgument(const ConstTarget& t, const Ty* of);
   const Ty* staticMemberInstance(const Lookup& l, const QualifiedName& written, const TypeContext& ctx, int depth);
 
   const Ty* templateArgument(Node* arg, Decl* param, const TypeContext& ctx, int depth, const Subst* earlier = nullptr);
@@ -454,19 +458,27 @@
   // the arguments d gives; true where they cannot be told (dependent arguments).
   bool classConstraintsHold(ClassDecl* cls, const Subst& d);
 
+  // How the initializer is written that a class template's arguments are deduced from: `Box b(x)`, `Box b{x}`, `Box(x)`, `new Box(x)`;
+  // `Box b = {x}`; `Box b = x`.
+  enum class ClassInit : uint8_t
+  {
+    Direct,
+    CopyList,
+    Copy
+  };
   // The class's arguments deduced from a constructor or a deduction guide taking these argument types, the best of them
-  // (bestCandidate), or null. list: the type of the braces that the arguments are the elements of, which a constructor or guide
-  // that takes an InitializerList is given whole, before the others.
-  const Ty* deduceClassArgs(const Ty* primary, const std::vector<const Ty*>& argTypes, bool copyInit = false, const Ty* list = nullptr,
+  // (bestCandidate), or from an aggregate's members, or null. list: the type of the braces that the arguments are the elements of,
+  // which a constructor or guide that takes an InitializerList is given whole, before the others.
+  const Ty* deduceClassArgs(const Ty* primary, const std::vector<const Ty*>& argTypes, ClassInit init = ClassInit::Direct, const Ty* list = nullptr,
                             std::string* tied = nullptr);
 
-  // The arguments of a class template without constructors deduced from a brace list, as C++20
-  // does for an aggregate: its bases, then its data members take the elements in order, a base
-  // that is a pack (`struct Overload : Ts...`) all the remaining ones, one base each. A last member
-  // that is an array with a parameter bound (`T items[N]`) takes all the remaining elements, N
-  // their count, as std::array's deduction guide has it: `Array a = {x, y, z}`, `Pair{name,
-  // &Record::field}`, `Overload{f, g}`.
-  const Ty* deduceAggregateArgs(const Ty* primary, const std::vector<const Ty*>& argTypes);
+  // What the elements of a list deduce of the arguments of a class template without constructors, into d, as C++20 does for an
+  // aggregate: its bases, then its data members take the elements in order, or the members that the list names (`{.b = 1}`), a base
+  // that is a pack (`struct Overload : Ts...`) all the remaining ones, one base each. A last member that is an array with a
+  // parameter bound (`T items[N]`) takes all the remaining elements, N their count, as std::array's deduction guide has it:
+  // `Array a = {x, y, z}`, `Pair{name, &Record::field}`, `Overload{f, g}`. members: the type that each element initializes. False
+  // where they deduce nothing.
+  bool deduceAggregateArgs(ClassDecl* cls, const std::vector<const Ty*>& argTypes, const Ty* list, Subst& d, std::vector<const Ty*>& members);
 
   // The canonical type a resolved name denotes when used as a type. writtenIn: the context of the code that names it, where
   // ctx is not, which lastPart's written arguments are converted in (a qualified name's member, converted under the
@@ -782,7 +794,22 @@
   // lvalue (a string literal) makes T char[2], as C++ deduces.
   const Ty* arrayQualifiersOff(const Ty* a, bool isConst, bool isVolatile);
 
+  // out.failed where no deduction makes arg of pattern.
   void deduce(const Ty* pattern, const Ty* arg, Subst& out, int depth = 0);
+  // The two of a part of a pattern, whose parameters another part of it may have deduced.
+  void deducePart(const Ty* pattern, const Ty* arg, Subst& out, int depth);
+  void deduceArgumentPart(const Ty* pattern, const Ty* arg, Subst& out, int depth);
+  // One place of a pattern deduces type for param. What param had before the pattern (an explicit argument, another parameter of the
+  // call's deduction) stays; what another place of the pattern deduced must be the same ([temp.deduct.type] 2), else out.failed:
+  // `Two<T, const T>` takes no Two<const i32, const i32>, though it is what the first T, const i32, makes of the pattern.
+  void bind(Subst& out, Decl* param, const Ty* type);
+  // The same for a pack's elements. Of a pack that explicit arguments gave its first elements the pattern gives the others
+  // ([temp.arg.explicit] 9): `count<i32>(row)` of `count(Row<Ts...>)` given a Row<i32, i64>.
+  void bindPack(Subst& out, Decl* pack, const Ty* elements);
+  // Whether a and b, both deduced for param, are one argument, or may be (one that only an instance decides).
+  bool sameDeduction(const Decl* param, const Ty* a, const Ty* b);
+  // What the pattern of an expansion is given for its element at index: the first count pairs of out, of packs their element there.
+  Subst givenForElement(const Subst& out, size_t count, const std::vector<Decl*>& packs, size_t index);
 
   // The template parameter a parameter pack's type is, under references (`const Args&...` -> Args).
   static Decl* packParamOf(const Ty* t);
@@ -790,6 +817,10 @@
   // The template parameter packs of which a pattern names an element (`auto C::*...`: C and the invented one), not those that an
   // expansion among its arguments expands itself.
   static void packParamsIn(const Ty* t, std::vector<Decl*>& out, int depth = 0);
+  // The type of a function with parameters of the types patterns, which name own, a function's, a constructor's or a closure's
+  // template parameters, under the arguments s: a pack of parameters, whose pattern stands there (`Opt<Ts>... all`), is one for each
+  // of its elements.
+  const Ty* parametersUnder(Span<Decl*> own, Span<const Ty*> patterns, const Subst& s, bool variadic = false);
   // Whether a pack has a known number of elements: not one with an expansion among them, such as the class's own `Ts...` in the
   // class template's own code, which stands for all of its elements.
   static bool countedPack(const Ty* pack);
@@ -869,6 +900,47 @@
   // specialisation of a function template. It is no candidate of overload resolution (C++
   // chooses among the templates), only the body a call of its template runs with its arguments.
   static bool isFunctionSpecialization(const FunctionDecl* f);
+  // A function that is no template, nor an explicit specialization, which is its template's instance and no function of a name's set
+  // by itself ([temp.expl.spec]).
+  static bool isPlainFunction(const Decl* d);
+  // A function that is called on an object of its class, or on a value of its enumeration.
+  static bool calledOnObject(const Decl* d);
+  // The functions and the function templates that a name's lookup found, each declaration once, an explicit specialization none of them.
+  std::vector<FunctionDecl*> functionsNamed(const Lookup& l);
+  // The first of them where they all declare one function (sameFunction), else null.
+  FunctionDecl* onlyFunction(const std::vector<FunctionDecl*>& functions);
+  // The template arguments written for function template f, in ctx, bound to its parameters in s, which holds its class's: a pack takes
+  // the rest of them. False where f does not take them ([temp.arg.explicit] 3): more than it has parameters, one of another kind, or a
+  // constant that its parameter's type does not hold; and where one is not known.
+  bool bindWritten(FunctionDecl* f, const NamePart& written, const TypeContext& ctx, int depth, Subst& s);
+
+  // An argument of the call whose function is being chosen that names several functions, or a function template whose arguments are not
+  // all written, alone or under `&`: which function it is, is the chosen parameter's to say ([over.over] 1). Its type meanwhile is
+  // TypeTable::functionSet, its place among the call's (functionSets), and this what the choice asks of it: whether it converts to a
+  // parameter's type, and how well (conversionRank), and what a template's parameter deduces from it (deducePart).
+  struct FunctionSet
+  {
+    Expr* argument = nullptr; // as it is written: the name, the `&` before it and the parentheses around either
+    NameExpr* name = nullptr;
+    bool address = false;     // whether an `&` stands before the name
+    std::vector<FunctionDecl*> functions; // that the name finds (functionsNamed)
+    TypeContext ctx;          // what is around it
+    // Of a name whose written template arguments, with the defaults, give one specialization whole, which it then is where nothing
+    // chooses ([temp.arg.explicit] 4): its type as an argument, a pointer's under `&`.
+    const Ty* own = nullptr;
+  };
+  static thread_local const std::vector<FunctionSet>* functionSets; // of the call whose function this thread is choosing (Walker::WalkedArgs)
+  // The one that t, an argument's type, stands for; null of any other type.
+  static const FunctionSet* functionSetOf(const Ty* t);
+  // The function of set that has target's type, which is a pointer to a function, a function's or a pointer to a member's type, or a
+  // reference to one, as the argument gives it: a pointer to it under `&`, else the function's type. Null where none has it, or several do.
+  const Ty* functionFor(const FunctionSet& set, const Ty* target, int depth);
+  // How well set converts to param, a conversionRank.
+  int functionSetRank(const FunctionSet& set, const Ty* arg, const Ty* param, int depth, bool userDefined);
+  // What the parameter's type pattern deduces from set ([temp.deduct.call] 6, [temp.deduct.type] 5.6): the function that it can be, where
+  // only one type of the set's functions fits it; nothing else, which is no failure: another argument gives its parameters, or none.
+  void deduceFromSet(const FunctionSet& set, const Ty* pattern, Subst& out, int depth);
+
   // Whether two member functions are called on the same objects: `int Box::out() &` and `int Box::out() &&` are two functions,
   // as with const and volatile.
   static bool sameObjects(const FunctionDecl* a, const FunctionDecl* b)
@@ -938,6 +1010,19 @@
             ((f->flags & special) || functionSymbol(static_cast<FunctionDecl*>(m)->name) == symbol))
           each(m);
   }
+  // The other function templates of f's name declared beside f, a function template.
+  std::vector<FunctionDecl*> templatesBeside(FunctionDecl* f);
+  // Whether some arguments make a and b, types in terms of the same template parameters, one type. bound: what the parameters
+  // stand for in the types compared before. (Yes where it cannot tell: a part that only an instance decides, a qualifier or a
+  // reference that an argument may bring.)
+  bool mayCoincide(const Ty* a, const Ty* b, Subst& bound, int depth = 0);
+  bool mayCoincide(Span<const Ty*> a, Span<const Ty*> b, Subst& bound, int depth);
+  // Whether function templates f and g of one name, whose types differ, may have instances of the same arguments and the same
+  // types of parameters: `f(T, i32)` and `f(i32, T)`, `f(T, T)` and `f(T, typename Id<T>::Type)`, two that differ in their
+  // results alone. (Two of one type choose by their constraints, for the same arguments always the same one.)
+  bool signaturesMayCoincide(FunctionDecl* f, FunctionDecl* g);
+  // GlobalScope::signatureMark.
+  uint64_t signatureMark(FunctionDecl* f);
   // The function template an explicit specialisation (`template<> Hash hashName<Case::Ignore>(i32)`) of an unqualified
   // name specializes, among its scope's templates of the name; null when none does (`template<>` beside no template).
   FunctionDecl* specializedTemplateOf(FunctionDecl* spec);
@@ -951,11 +1036,41 @@
   // (`typename PlainDiagonal<M>::type`), and those that what it names writes: the one form of two that are compared.
   const Ty* settledType(const Ty* t);
 
+  // The template arguments that the arguments of a call deduce for f, of type fnTy: of a call whose function is chosen (deducesCall
+  // decides whether f takes them).
   void deduceCall(FunctionDecl* f, const Ty* fnTy, const std::vector<const Ty*>& argTypes, Subst& out);
+  // Why arguments deduce no template arguments, for a message.
+  struct DeductionFailure
+  {
+    std::string why;       // `T deduced as int32 from argument 1 and as float64 from argument 2`
+    bool conflict = false; // (it is of that kind)
+  };
+  // Whether these arguments deduce the template arguments of a function, a constructor or a generic lambda, its parameters params of
+  // types patterns, in terms of own, the template parameters to deduce: each argument has its parameter's form, two of them deduce the
+  // same for one template parameter, and a pack of parameters has an element for each argument that it takes. What it deduces goes to
+  // out, whose pairs are the arguments that need no deduction, to which an argument converts (the class's, explicit ones). True where
+  // it is not told yet, as arguments of a template's own walk.
+  bool deducesCall(Span<Decl*> own, Span<Decl*> params, Span<const Ty*> patterns, const std::vector<const Ty*>& argTypes, Subst& out,
+                   DeductionFailure* failure = nullptr);
+  bool deducesCall(FunctionDecl* f, const Ty* fnTy, const std::vector<const Ty*>& argTypes, Subst& out, DeductionFailure* failure = nullptr);
+  // The arguments of f's template parameters with which its type is t, beside what out has: explicit ones and its class's. They are
+  // deduced from the types as they are ([temp.deduct.funcaddr], [temp.deduct.decl]), where a call's argument deduces no reference:
+  // `i64 (*)(const Item&)` makes a `template<typename T> i64 of(T)` the of<const Item&>. false where none make them one type.
+  bool deduceFromType(FunctionDecl* f, const Ty* t, Subst& out, int depth);
+  // The same of the type `result(params)`, where a pack of parameters is its pattern's type. ofFunction: a function template's, whose
+  // `T&&` is the T of an lvalue reference ([temp.deduct.type] 10); a lambda's is not.
+  bool deduceSignature(const Ty* result, Span<const Ty*> params, const Ty* t, bool ofFunction, Subst& out, int depth);
 
-  // Deduction of a call's template arguments from its arguments: params are the parameter
-  // declarations (for packs), patterns their types (a function's, or a generic lambda's).
-  void deduceParams(Span<Decl*> params, Span<const Ty*> patterns, const std::vector<const Ty*>& argTypes, Subst& out);
+  // The deduction of deducesCall: each parameter deduces by itself ([temp.deduct.call] 1), from what was given before the call, and
+  // where two deduce another argument for one template parameter, deduction fails ([temp.deduct.type] 2): `f(1, 2.5)` of `f(T, T)`,
+  // `all(Row<i32, i64>(), 1, 2)` of `all(Row<Ts...>, Ts...)`.
+  bool deduceParams(Span<Decl*> own, Span<Decl*> params, Span<const Ty*> patterns, const std::vector<const Ty*>& argTypes, Subst& out,
+                    DeductionFailure* failure = nullptr);
+  // What one argument deduced by itself, one, whose first pairs are given's, into out, what all of them did. The pair of one, of a
+  // parameter among own, for which out has another argument; null where they agree.
+  const Subst::Pair* mergeDeduction(Span<Decl*> own, const Subst& given, const Subst& one, Subst& out);
+  // `argument 1 (Two<const int32, const int32>) deduces no Two<T, const T>`.
+  std::string noDeductionText(const Ty* pattern, const Ty* arg, size_t at);
   // Whether a function parameter pack's declared pattern names packs of the class templates around its function alone
   // (`AllocatorArgs&&... a` in a member template of `TSPtrG<T, AllowNull, A, AllocatorArgs...>`), which an instance's
   // function type has expanded with the class's elements, none for an empty pack; not one of the function's own.

@@ -1,0 +1,60 @@
+// spec: a generic lambda's pack of parameters may have any pattern, `[]<typename... Ts>(Opt<Ts>... all)`, and takes any number of arguments that match it, as a function template's; arguments written for its call operator give the first elements, and an std::isInvocable of it says what a call does
+// factorio: none; until 2026-12-26 a lambda's `Opt<Ts>... all` took no argument at all: `wrapped(Opt<i32>())` was "an Opt<int32> does not convert to Opt<int32>", and with two "the call of wrapped gives 2 arguments, and wrapped takes 1 argument"
+template<typename T> struct Opt {};
+template<typename A, typename B> struct Two {};
+template<typename... Ts> struct Row {};
+
+// 7, then a digit for each element, by its size
+template<typename... Ts>
+i32 kinds()
+{
+  i32 all = 7;
+  ((all = all * 10 + i32(sizeof(Ts))), ...);
+  return all;
+}
+
+template<typename F, typename... As> bool called(F, As...) { return std::isInvocable<F, As...>; }
+
+auto wrapped = []<typename... Ts>(Opt<Ts>... all) { return kinds<Ts...>() * 10 + i32(sizeof...(all)); };
+auto keyed = []<typename K, typename... Ts>(K, Two<K, Ts>...) { return kinds<K, Ts...>(); };
+auto matched = []<typename... Ts>(Row<Ts...>, Opt<Ts>...) { return kinds<Ts...>(); };
+auto pointers = []<typename... Ts>(const Ts*... all) { return kinds<Ts...>() * 10 + i32(sizeof...(all)); };
+auto first = []<typename... Ts>(const Opt<Ts>&..., i32) { return kinds<Ts...>(); };
+auto rest = [](Opt<i32>, auto*... all) { return i32(sizeof...(all)); };
+
+template<typename T>
+i32 inTemplate(T x)
+{
+  auto own = [x]<typename... Us>(Two<T, Us>...) { return kinds<T, Us...>() + i32(x); };
+  return own(Two<T, i8>(), Two<T, i64>()) * 10 + i32(called(own, Two<T, i8>(), Two<i8, T>()));
+}
+
+template<typename... Ts>
+i32 inPack(Ts...)
+{
+  auto own = []<typename... Us>(Two<Row<Ts...>, Us>...) { return kinds<Us...>(); };
+  return own(Two<Row<Ts...>, i8>(), Two<Row<Ts...>, i64>());
+}
+
+i32 main()
+{
+  i32 number = 1;
+  i64 large = 1;
+  std::println(wrapped(), " ", wrapped(Opt<i32>()), " ", wrapped(Opt<i32>(), Opt<i64>()), " ",
+               wrapped(Opt<i8>(), Opt<i64>(), Opt<i16>()));
+  std::println(keyed(1), " ", keyed(1, Two<i32, i64>()), " ", keyed(1, Two<i32, i64>(), Two<i32, i8>()));
+  std::println(matched(Row<>()), " ", matched(Row<i32, i64>(), Opt<i32>(), Opt<i64>()));
+  std::println(pointers(), " ", pointers(&number, &large), " ", rest(Opt<i32>()), " ", rest(Opt<i32>(), &number, &large));
+  std::println(first(3), " ", first.operator()<i32, i64>(Opt<i32>(), Opt<i64>(), 3));
+  std::println(wrapped.operator()<i32>(Opt<i32>(), Opt<i64>()), " ",
+               matched.operator()<i32>(Row<i32, i64>(), Opt<i32>(), Opt<i64>()));
+  std::println(inTemplate(1), " ", inTemplate(i64(2)), " ", inPack(1, 2.5));
+  std::println(called(wrapped), called(wrapped, Opt<i32>()), called(wrapped, Opt<i32>(), Opt<i64>()),
+               called(wrapped, Opt<i32>(), 3));
+  std::println(called(keyed, 1, Two<i32, i64>(), Two<i32, i8>()), called(keyed, 1, Two<i32, i64>(), Two<i64, i8>()),
+               called(keyed));
+  std::println(called(matched, Row<i32, i64>(), Opt<i32>(), Opt<i64>()), called(matched, Row<i32, i64>(), Opt<i32>()),
+               called(matched, Row<i32>(), Opt<i64>()));
+  std::println(called(pointers, &number, &large), called(pointers, &number, 1), called(rest, Opt<i32>()),
+               called(rest, Opt<i32>(), &number, large));
+}

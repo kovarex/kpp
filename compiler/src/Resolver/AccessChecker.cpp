@@ -2208,12 +2208,16 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
         // pointer its value field would read as; one of a class template's members, whose
         // instance the argument does not record, is no constant.
         const Ty* instance = t->functionInstance();
-        if (!instance && t->decl->parent && t->decl->parent->kind == NodeKind::ClassDecl && !effectiveParams(t->decl->parent).empty())
+        const Ty* pt = t->inner ? types.unqualified(t->inner) : nullptr;
+        if (!instance && !(pt && pt->kind == TyKind::MemberPointer) && t->decl->parent && t->decl->parent->kind == NodeKind::ClassDecl &&
+            !effectiveParams(t->decl->parent).empty())
           return std::nullopt;
         ConstTarget target;
         target.decl = t->decl;
         target.owner = instance;
-        const Ty* pt = t->inner ? types.unqualified(t->inner) : nullptr;
+        const Span<const Ty*> own = t->functionArguments(); // (a function template's instance)
+        for (size_t i = 0; i < own.size(); ++i)
+          target.args.push_back({t->decl->templateParams[i], own[i]});
         if (pt && pt->isReference() && t->decl->kind == NodeKind::VariableDecl)
         {
           // `template<const Filter &F>`: the object's own value, where it is a constant.
@@ -3010,6 +3014,24 @@ auto GlobalScope::Impl::constCastValue(Type* type, Expr* operand, const TypeCont
   return type ? constCastValue(convertType(type, ctx, depth + 1), operand, ctx, depth, form) : constValue(operand, ctx, depth + 1);
 }
 
+// Whether operand, a name or the address of one, is cast to a pointer or a reference to a function, or to a pointer to a member function: a
+// name of functions is the one of that type then ([over.over] 1).
+static bool castsFunctionName(const Ty* t, const Expr* operand)
+{
+  auto inner = [](const Expr* e)
+  {
+    while (e && e->kind == NodeKind::ParenExpr)
+      e = static_cast<const ParenExpr*>(e)->inner;
+    return e;
+  };
+  const Expr* e = inner(operand);
+  if (e && e->kind == NodeKind::UnaryExpr && !static_cast<const UnaryExpr*>(e)->isKeyword && !static_cast<const UnaryExpr*>(e)->postfix &&
+      P(static_cast<const UnaryExpr*>(e)->op) == P::Amp)
+    e = inner(static_cast<const UnaryExpr*>(e)->operand);
+  const Ty* to = t && (t->kind == TyKind::Pointer || t->kind == TyKind::MemberPointer || t->isReference()) ? t->inner : nullptr;
+  return e && e->kind == NodeKind::NameExpr && to && to->kind == TyKind::Function;
+}
+
 auto GlobalScope::Impl::constCastValue(const Ty* t, Expr* operand, const TypeContext& ctx, int depth, CastForm form) -> std::optional<ConstValue>
 {
   if (operand && operand->kind == NodeKind::UnaryExpr && !static_cast<UnaryExpr*>(operand)->isKeyword && !static_cast<UnaryExpr*>(operand)->postfix &&
@@ -3043,7 +3065,7 @@ auto GlobalScope::Impl::constCastValue(const Ty* t, Expr* operand, const TypeCon
   // `(u8)token`: its conversion function
   if (form != CastForm::Reinterpret && operand && t && !t->isReference() && types.unqualified(t)->isScalar() && constMayBeObject(operand))
     return constCastOf(operand, t, ctx, depth);
-  std::optional<ConstValue> v = constValue(operand, ctx, depth + 1);
+  std::optional<ConstValue> v = castsFunctionName(t, operand) ? constInitValue(operand, ctx, depth + 1, t) : constValue(operand, ctx, depth + 1);
   if (!v)
   {
     // `(void)arg;` of a parameter or local of the function being run: a discarded value, which reads nothing

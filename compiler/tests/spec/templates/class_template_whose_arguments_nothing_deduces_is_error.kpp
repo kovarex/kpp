@@ -1,0 +1,61 @@
+// spec: a class template's name for an object whose arguments no constructor, no deduction guide and no member deduces is an error that names the values' types ([over.match.class.deduct]): `Same(1, i64(2))` of a constructor `Same(T, T)`, `Plain{1, 2.5}` of two members T, `Plain p = 5;`, which is no list, and a `Guided{1, 2}` whose one guide takes one value
+// factorio: none; until 2026-12-26 `auto a = Same(1, i64(2));` was a Same<i64> and `Guided{1, 2}` a Guided<i32>, silently; others were code generation's `a local of unknown type`
+// error: class_template_whose_arguments_nothing_deduces_is_error.kpp:49: error: no constructor or deduction guide of Same deduces its arguments from (int32, int64)
+// error: class_template_whose_arguments_nothing_deduces_is_error.kpp:50: error: no constructor or deduction guide of Same deduces its arguments from (int32, double)
+// error: class_template_whose_arguments_nothing_deduces_is_error.kpp:51: error: no constructor or deduction guide of Same deduces its arguments from (int32, const char[4]&)
+// error: class_template_whose_arguments_nothing_deduces_is_error.kpp:52: error: no constructor or deduction guide of Plain deduces its arguments from (int32, double)
+// error: class_template_whose_arguments_nothing_deduces_is_error.kpp:53: error: no constructor or deduction guide of Plain deduces its arguments from (int32, double)
+// error: class_template_whose_arguments_nothing_deduces_is_error.kpp:54: error: no constructor or deduction guide of Plain deduces its arguments from (int32)
+// error: class_template_whose_arguments_nothing_deduces_is_error.kpp:55: error: no constructor or deduction guide of Plain deduces its arguments from (int32, int64)
+// error: class_template_whose_arguments_nothing_deduces_is_error.kpp:56: error: no constructor or deduction guide of Guided deduces its arguments from (int32, int32)
+// error: class_template_whose_arguments_nothing_deduces_is_error.kpp:57: error: no constructor or deduction guide of Guided deduces its arguments from (int32, int32)
+// error: class_template_whose_arguments_nothing_deduces_is_error.kpp:58: error: no constructor or deduction guide of Nothing deduces its arguments from (int32)
+// error: class_template_whose_arguments_nothing_deduces_is_error.kpp:59: error: no constructor or deduction guide of Nothing deduces its arguments from (int32)
+template<typename T>
+struct Same
+{
+  Same(T, T) {}
+};
+
+template<typename T>
+struct Plain
+{
+  T a;
+  T b;
+};
+
+template<typename T>
+struct Guided
+{
+  T a;
+  T b;
+};
+template<typename T> Guided(T) -> Guided<f64>;
+
+template<typename T>
+struct Nothing
+{
+  Nothing(i32) {}
+};
+
+template<typename T, typename... Ts>
+struct Row
+{
+  Row(T, Row<Ts...>*...) {}
+};
+
+i32 main()
+{
+  auto a = Same(1, i64(2));
+  auto b = Same{1, 2.5};
+  Same c(1, "two");
+  auto d = Plain{1, 2.5};
+  auto e = Plain(1, 2.5);
+  Plain f = 5;
+  auto g = new Plain(1, i64(2));
+  auto h = Guided{1, 2};
+  Guided i(1, 2);
+  auto k = Nothing(1);
+  Nothing l(1);
+  (void)a, (void)b, (void)c, (void)d, (void)e, (void)f, (void)g, (void)h, (void)i, (void)k, (void)l;
+}

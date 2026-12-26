@@ -724,8 +724,9 @@
   bool specializedFor(Decl* c, Decl* primary, const std::vector<const Ty*>& args, int depth);
 
   // Whether partial specialisation a is at least as specialised as b: b's patterns match a's,
-  // a's parameters standing for unique types (`<T, T, R...>` is, `<T, F, R...>` is not, either way).
-  bool atLeastAsSpecialized(Decl* a, Decl* b, Decl* primary, int depth);
+  // a's parameters standing for unique types (`<T, T, R...>` is, `<T, F, R...>` is not, either way). byPlace: set to whether
+  // each of b's parameters stands for the one of a's at its place.
+  bool atLeastAsSpecialized(Decl* a, Decl* b, Decl* primary, int depth, bool* byPlace = nullptr);
 
   // Of the partial specializations that match some arguments, in the order declared, the place of the one more specialized than
   // every other; where there is none (C++: ambiguous, [temp.spec.partial.match] 1), the first's, and in tied those that no other

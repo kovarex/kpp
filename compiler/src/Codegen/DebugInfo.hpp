@@ -96,11 +96,11 @@
     bool debuggerNamesNow = false;
     // A function's name in the debugger's spelling: its IR name made again so.
     std::string debuggerFunctionName(FunctionDecl* f, const TemplateArgs& args, const Ty* classTy);
-    // Whether a name kpp's spelling gives (an IR name) may be another in the debugger's: it has a specialisation's mark or
-    // an empty pack (`, >`; a function template's `<, ` or `, , `).
+    // Whether a name kpp's spelling gives (an IR name) may be another in the debugger's: it has a specialisation's mark, a function
+    // template's (signatureMark) or an empty pack (`, >`; a function template's `<, ` or `, , `).
     static bool debuggerSpellingDiffers(std::string_view name)
     {
-      for (std::string_view mark : {"/spec", ", >", "<, ", ", , "})
+      for (std::string_view mark : {"/spec", ">#", ", >", "<, ", ", , "})
         if (name.find(mark) != std::string_view::npos)
           return true;
       return false;

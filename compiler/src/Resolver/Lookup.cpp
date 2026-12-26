@@ -3505,7 +3505,7 @@ static size_t trailingExpansionAt(const Decl* c)
   return written > 0 && part.templateArgs[written - 1] && part.templateArgs[written - 1]->kind == NodeKind::PackType ? written : 0;
 }
 
-auto GlobalScope::Impl::atLeastAsSpecialized(Decl* a, Decl* b, Decl* primary, int depth) -> bool
+auto GlobalScope::Impl::atLeastAsSpecialized(Decl* a, Decl* b, Decl* primary, int depth, bool* byPlace) -> bool
 {
   std::vector<const Ty*> patterns;
   std::vector<size_t> valueDependent;
@@ -3552,7 +3552,18 @@ auto GlobalScope::Impl::atLeastAsSpecialized(Decl* a, Decl* b, Decl* primary, in
   if (expansionForOne(Span<const Ty*>{own.data(), uint32_t(own.size())}, Span<const Ty*>{patterns.data(), uint32_t(patterns.size())}))
     return false;
   std::vector<const Ty*> deduced;
-  return matchPatterns(b, primary, patterns, deduced, depth);
+  if (!matchPatterns(b, primary, patterns, deduced, depth))
+    return false;
+  if (byPlace)
+  {
+    *byPlace = deduced.size() == a->templateParams.size();
+    for (size_t i = 0; i < deduced.size() && *byPlace; ++i)
+    {
+      const Ty* t = deduced[i] && deduced[i]->kind == TyKind::Pack && deduced[i]->args.size() == 1 ? deduced[i]->args[0] : deduced[i];
+      *byPlace = t == types.param(a->templateParams[i]);
+    }
+  }
+  return true;
 }
 
 auto GlobalScope::Impl::undeducedParams(Decl* c, Decl* primary, int depth) -> std::vector<Decl*>
@@ -3643,10 +3654,14 @@ auto GlobalScope::Impl::mostSpecialized(const std::vector<Decl*>& matching, Decl
 {
   // At least as specialised: by the patterns, and where the patterns are the same both ways, by the
   // constraints, the one whose constraints subsume the other's ([temp.func.order] 6.2.2 as
-  // [temp.spec.partial.order] applies it: `template<Signed T>` over `template<Integral T>`).
+  // [temp.spec.partial.order] applies it: `template<Signed T>` over `template<Integral T>`). The constraints decide only
+  // where the parameters of the two are equivalent and stand at the same places in the patterns: until 2026-12-26 also
+  // between `template<typename A, typename B> struct S<Two<A, B>>` and `template<typename B, typename A> requires Small<A>
+  // struct S<Two<A, B>>`, silently, which are ambiguous.
   auto atLeastAs = [&](Decl* a, Decl* b) -> bool
   {
-    bool ab = atLeastAsSpecialized(a, b, primary, depth);
+    bool byPlace = false;
+    bool ab = atLeastAsSpecialized(a, b, primary, depth, &byPlace);
     if (!ab || !atLeastAsSpecialized(b, a, primary, depth))
       return ab;
     // Each at least as specialized as the other: the one without a trailing pack expansion, when
@@ -3655,7 +3670,7 @@ auto GlobalScope::Impl::mostSpecialized(const std::vector<Decl*>& matching, Decl
     bool aExpands = trailingExpansionAt(a) != 0;
     if (aExpands != (trailingExpansionAt(b) != 0))
       return !aExpands;
-    return constraintsSubsume(a, b);
+    return byPlace && equivalentHeads(a->templateParams, b->templateParams, nullptr, nullptr) && constraintsSubsume(a, b);
   };
   auto moreThan = [&](Decl* a, Decl* b) { return atLeastAs(a, b) && !atLeastAs(b, a); };
   // The most specialised: more so than every other match (`<T, T, R...>` over `<T, F, R...>` for <B, B, C>). Until 2026-12-26 one

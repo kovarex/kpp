@@ -1,0 +1,36 @@
+// spec: a function has no size and no alignment ([expr.sizeof] 1, [expr.alignof] 1): sizeof and alignof of a function's type, of its name and of a reference to it are errors, a pointer to it has both
+// factorio: none; until 2026-12-26 `sizeof(Fn)`, `sizeof((twice))`, `sizeof(reference)` and `alignof(Fn)` were 8, silently, the names alone were code generation's error
+// error: sizeof_of_a_function_is_error.kpp:26: error: sizeof of a function, which has no size ([expr.sizeof] 1): a pointer to it has
+// error: sizeof_of_a_function_is_error.kpp:27: error: sizeof of a function, which has no size ([expr.sizeof] 1): a pointer to it has
+// error: sizeof_of_a_function_is_error.kpp:28: error: sizeof of a function, which has no size ([expr.sizeof] 1): a pointer to it has
+// error: sizeof_of_a_function_is_error.kpp:29: error: sizeof of a function, which has no size ([expr.sizeof] 1): a pointer to it has
+// error: sizeof_of_a_function_is_error.kpp:30: error: sizeof of a function, which has no size ([expr.sizeof] 1): a pointer to it has
+// error: sizeof_of_a_function_is_error.kpp:31: error: sizeof of a function, which has no size ([expr.sizeof] 1): a pointer to it has
+// error: sizeof_of_a_function_is_error.kpp:32: error: sizeof of a function, which has no size ([expr.sizeof] 1): a pointer to it has
+// error: sizeof_of_a_function_is_error.kpp:33: error: sizeof of a function, which has no size ([expr.sizeof] 1): a pointer to it has
+// error: sizeof_of_a_function_is_error.kpp:34: error: alignof of a function, which has no alignment ([expr.alignof] 1): a pointer to it has
+i32 twice(i64 n) { return i32(2 * n); }
+template<typename T> i32 half(T n) { return i32(n / 2); }
+
+using Fn = i32(i64);
+
+struct Reader
+{
+  static i32 make(i64) { return 1; }
+};
+
+i32 main()
+{
+  Fn& reference = twice;
+  usize sum = sizeof(&twice) + sizeof(Fn*); // a pointer has a size
+  sum += sizeof(twice);
+  sum += sizeof((twice));
+  sum += sizeof twice;
+  sum += sizeof(Fn);
+  sum += sizeof(reference);
+  sum += sizeof(*&twice);
+  sum += sizeof(Reader::make);
+  sum += sizeof(half<i64>);
+  sum += alignof(Fn);
+  return i32(sum) + reference(1);
+}

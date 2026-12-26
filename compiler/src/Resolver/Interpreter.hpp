@@ -1459,18 +1459,32 @@
   // A function as a value (`&twice`, `thrice` where a pointer is wanted): its address; a member
   // function that is not static named through its class (`&Calc::mul`) is a pointer to member.
   // want: the function type a pointer to it is wanted of, when known: a function template named with some of its
-  // arguments (or none) takes the others deduced from want's parameters, as the walk's bindTemplateAddress does, and is
-  // that type's instance or none ([temp.deduct.funcaddr], [over.over]).
+  // arguments (or none) takes the others deduced from want, as the walk's bindTemplateAddress does, and is
+  // that type's instance or none ([temp.deduct.funcaddr], [over.over]). An instance is held by its template and all of its
+  // arguments, whatever explicit specialization gives it its body. No constant for a function that the name's written arguments do not
+  // fit (one that is no template has none).
   std::optional<ConstValue> constFunctionAddress(FunctionDecl* f, const QualifiedName& name, const TypeContext& ctx, int depth, const Ty* want = nullptr);
+  // The type of a function that the walk gave n: the one that a parameter or another target wants, which gives a template's arguments. Null
+  // where it is not known.
+  const Ty* recordedFunctionType(const NameExpr* n);
 
-  // n, a name of several functions written without template arguments, where a pointer to or a reference of function
-  // type want is initialized: the address of its plain function of that type, else of the one template's instance of it
-  // ([over.over] 4); nullopt (no constant) when several are, nothing when n names no set (the caller goes on).
-  std::optional<std::optional<ConstValue>> constOverloadOfType(NameExpr* n, const Ty* want, const TypeContext& ctx, int depth);
+  // Which function a name of functions gives where a function pointer, a reference to a function or a pointer to a member function is
+  // made of it, of a variable, a constant template argument ([over.over]): functions what the name finds (functionsNamed), address whether an `&` is written
+  // before it. want: the function type that is wanted, of a member function that is called on an object where toMember: of the functions
+  // and the templates' instances that have it the one that chooseForTarget takes. Without a want the only function of the name whose
+  // constraints hold: a function, or a template's instance that the written arguments and the defaults give whole. Nothing
+  // where there is none, or (several) more than one. resolved: the one of a function's declarations to give, where it is one of them.
+  std::optional<ConstValue> constFunctionOf(const std::vector<FunctionDecl*>& functions, const QualifiedName& name, const Decl* resolved, const TypeContext& ctx, int depth, const Ty* want,
+                                            bool toMember, bool address, bool& several);
+
+  // n, a name of functions, where a pointer or a reference to a function or a pointer to a member function is initialized, want
+  // its type (of a reference, the function's): the one of that type (constFunctionOf); nullopt (no constant) when several are,
+  // nothing when none is, or n names no function (the caller goes on).
+  std::optional<std::optional<ConstValue>> constOverloadOfType(NameExpr* n, const Ty* want, const TypeContext& ctx, int depth, bool address);
 
   // `&x`: the address of what x designates (a variable of static storage, a part of one), of a
   // function, or a pointer to a member (`&Point::y`); nullopt for the address of a local of the run.
-  // want: a function's, as constFunctionAddress's.
+  // want: the type of the pointer to a function or to a member function that it initializes, as constOverloadOfType's.
   std::optional<ConstValue> constAddressOf(Expr* operand, const TypeContext& ctx, int depth, const Ty* want = nullptr);
   // The type and the operand of a C cast, a static_cast or a const_cast, which designates its operand's object where the
   // type is a reference; nulls of any other expression.

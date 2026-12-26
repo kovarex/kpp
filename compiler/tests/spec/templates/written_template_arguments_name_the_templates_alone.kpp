@@ -1,0 +1,80 @@
+// spec: a function's name with template arguments written, `two<i64>` or `two<>`, means the templates of the name alone ([temp.names], [over.over]), as a template argument too
+// factorio: none; until 2026-12-26 a template argument was chosen by its type alone: `pointer<&two<i64>>()`, `reference<two<i64>>()` and `member<&Reader::read<i64>>()` ran the plain function (2 for 1), and `&two` and `&two<i64>` were one argument, silently
+template<typename T> i32 two(T) { return 1; }
+i32 two(i64) { return 2; }
+
+template<typename T, typename U> i32 three(U) { return 1 + 10 * i32(sizeof(T)); }
+template<typename T> i32 three(T) { return 2; }
+i32 three(i64) { return 3; }
+
+struct Reader
+{
+  template<typename T> i32 read(T) const { return this.one; }
+  i32 read(i64) const { return this.one + 1; }
+  template<typename T> static i32 count(T) { return 3; }
+  static i32 count(i64) { return 4; }
+
+  i32 one = 1;
+};
+
+template<typename U>
+struct Holder
+{
+  template<typename T> i32 read(T) const { return this.one * i32(sizeof(U)); }
+  i32 read(i64) const { return this.one + 1; }
+  template<typename T> static i32 count(T) { return 10 * i32(sizeof(U)); }
+  static i32 count(i64) { return 5; }
+
+  i32 one = 10;
+};
+
+template<i32 (*F)(i64)> i32 pointer() { return F(1); }
+template<i32 (&F)(i64)> i32 reference() { return F(1); }
+template<i32 (Reader::*F)(i64) const> i32 member() { return (Reader().*F)(1); }
+template<i32 (Holder<i32>::*F)(i64) const> i32 memberOf() { return (Holder<i32>().*F)(1); }
+template<i32 (*F)(i64), i32 (*G)(i64)> constexpr bool same() { return F == G; }
+
+template<i32 (*F)(i64)>
+struct Take
+{
+  static constexpr i32 KIND = 0;
+};
+
+template<>
+struct Take<&two<i64>>
+{
+  static constexpr i32 KIND = 1;
+};
+
+template<>
+struct Take<&two>
+{
+  static constexpr i32 KIND = 2;
+};
+
+i32 call(i32 (*f)(i64)) { return f(1); }
+
+constexpr i32 (*OF_TEMPLATE)(i64) = &two<i64>;
+constexpr i32 (*PLAIN)(i64) = &two;
+static_assert(OF_TEMPLATE != PLAIN);
+static_assert(!same<&two, &two<i64>>());
+
+i32 main()
+{
+  // without them a function of the type that is no template's is taken first, with them the template's instance
+  std::println(pointer<&two>(), " ", pointer<two>(), " ", pointer<&two<i64>>(), " ", pointer<two<i64>>(), " ",
+               pointer<&two<>>(), " ", pointer<two<>>());
+  std::println(reference<two>(), " ", reference<two<i64>>(), " ", reference<two<>>());
+  std::println(pointer<&three>(), " ", pointer<three<i8>>(), " ", pointer<&three<i64, i64>>());
+  std::println(member<&Reader::read>(), " ", member<&Reader::read<i64>>(), " ", member<&Reader::read<>>());
+  std::println(pointer<&Reader::count>(), " ", pointer<&Reader::count<i64>>(), " ", pointer<Reader::count<>>());
+  std::println(memberOf<&Holder<i32>::read>(), " ", memberOf<&Holder<i32>::read<i64>>());
+  std::println(pointer<&Holder<i8>::count>(), " ", pointer<&Holder<i8>::count<i64>>());
+  // and so for a pointer and an argument
+  std::println(call(two), " ", call(two<i64>), " ", call(&two<>), " ", call(three), " ", call(three<i8>), " ",
+               call(Reader::count<i64>));
+  std::println(OF_TEMPLATE(1), " ", PLAIN(1));
+  std::println(Take<&two>::KIND, " ", Take<two<i64>>::KIND, " ", Take<&two<>>::KIND, " ", Take<OF_TEMPLATE>::KIND, " ",
+               Take<PLAIN>::KIND);
+  return 0;
+}

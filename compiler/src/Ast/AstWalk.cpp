@@ -591,6 +591,28 @@ bool isConstantLocal(const VariableDecl* v)
          ((v->flags & DF_Constexpr) || (v->type && v->type->kind == NodeKind::ConstType));
 }
 
+NameExpr* nameWithin(Expr* e, Expr*& address)
+{
+  auto within = [](Expr* x)
+  {
+    while (x && x->kind == NodeKind::ParenExpr)
+      x = static_cast<ParenExpr*>(x)->inner;
+    return x;
+  };
+  e = within(e);
+  auto* u = e && e->kind == NodeKind::UnaryExpr ? static_cast<UnaryExpr*>(e) : nullptr;
+  address = u && !u->isKeyword && !u->postfix && P(u->op) == P::Amp ? u : nullptr;
+  if (address)
+    e = within(u->operand);
+  return e && e->kind == NodeKind::NameExpr && !static_cast<NameExpr*>(e)->name.empty() ? static_cast<NameExpr*>(e) : nullptr;
+}
+
+NameExpr* functionNamed(Expr* e, Expr*& address)
+{
+  NameExpr* n = nameWithin(e, address);
+  return n && n->resolved && n->resolved->kind == NodeKind::FunctionDecl ? n : nullptr;
+}
+
 bool isParameterPack(const Decl* d)
 {
   if (d && d->kind == NodeKind::VariableDecl)

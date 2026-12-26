@@ -1,0 +1,31 @@
+// spec: std::isInvocable of a generic lambda is true for each number of arguments that a call takes, parameters with a default left out: `[](auto x, i32 by = 10)` is called with one and with two; false where a template parameter is not deduced, `[]<typename T>(i32)`
+// factorio: none; until 2026-12-26 `std::isInvocable<decltype(by), i32>` was false, silently, and one of a template parameter that nothing deduces was no constant
+template<typename T> struct Box {};
+
+auto by = [](auto x, i32 by = 10) { return i32(x) + by; };
+auto other = [](auto x, auto = 3) { return i32(x); };
+auto nowhere = []<typename T>(i32 x) { return x; };
+auto defaulted = []<typename T = i64>(i32 x) { return x + i32(sizeof(T)); };
+auto two = []<typename T>(T, T, i32 = 3, i32 = 4) { return 1; };
+auto pointer = []<typename T, typename U = T>(T, Box<U>* = nullptr) { return i32(sizeof(U)); };
+auto after = [](auto, auto... all) { return i32(sizeof...(all)); };
+
+template<typename F, typename... As> constexpr i32 called = i32(std::isInvocable<F, As...>);
+template<typename F, typename... As> constexpr i32 formed = i32(requires (F f, As... given) { f(given...); });
+
+i32 main()
+{
+  std::println(called<decltype(by)>, called<decltype(by), i32>, called<decltype(by), i32, i32>,
+               called<decltype(by), i32, i32, i32>);
+  std::println(formed<decltype(by)>, formed<decltype(by), i32>, formed<decltype(by), i32, i32>,
+               formed<decltype(by), i32, i32, i32>);
+  std::println(called<decltype(other), i32>, called<decltype(other), i32, i64>, called<decltype(nowhere), i32>,
+               called<decltype(defaulted), i32>);
+  std::println(called<decltype(two), i32>, called<decltype(two), i32, i32>, called<decltype(two), i32, i64>,
+               called<decltype(two), i32, i32, i32>,
+               called<decltype(two), i32, i32, i32, i32>, called<decltype(two), i32, i32, i32, i32, i32>);
+  std::println(called<decltype(pointer), i32>, called<decltype(pointer), i32, Box<i64>*>, called<decltype(pointer), i32, i32>);
+  std::println(called<decltype(after)>, called<decltype(after), i32>, called<decltype(after), i32, i64>);
+  std::println(by(1), " ", by(1, 2), " ", defaulted(1), " ", two(1, 2), " ", pointer(1), " ", pointer(1, (Box<i64>*)nullptr),
+               " ", after(1, 2, 3));
+}

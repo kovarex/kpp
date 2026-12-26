@@ -212,6 +212,10 @@
     std::string deleterFor(const Ty* key, const std::string& irName, std::string& definitions, Node* at);
 
     Value unary(UnaryExpr* u);
+    // A pointer to member function f, or to the call operator of a lambda, of class or closure cls as one of type mp, what `&Calc::mul` is:
+    // the function itself, or the thunk that calls the object's override or moves `this` to the base that has it. ownArguments adds the
+    // arguments of f, a member function template, to those of its class.
+    Value memberFunctionPointer(FunctionDecl* f, const Ty* cls, const Ty* mp, const std::function<void(TemplateArgs&)>& ownArguments, Expr* at);
 
     // Whether `a && b` or `a || b` calls an operator function (a member of the left operand's class
     // or a free one), as the class-operand path of binary() finds it.

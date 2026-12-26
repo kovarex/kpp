@@ -1,0 +1,80 @@
+// spec: a name of several functions, or of a template, given to a call fits the parameter whose type one of its functions has ([over.ics.ref], [over.over]): the function called and the function given are chosen together, in a constant too
+// factorio: none; until 2026-12-26 `side(over)` ran the function of the rvalue reference (2003), silently; `pick(only)`, `mixed(over, 1)`, `held(over)` and three more were refused
+i32 over(i64) { return 3; }
+i32 over(i8) { return 4; }
+i64 over(i16) { return 5; }
+template<typename T> i32 only(T) { return 100 + i32(sizeof(T)); }
+template<typename T> i32 beside(T) { return 1; }
+i32 beside(i64) { return 2; }
+
+struct Reader
+{
+  i32 read(i64) const { return 21; }
+  i32 read(i8) const { return 22; }
+  static i32 read(i32) { return 23; }
+};
+
+// the pointer that the arguments give one of the functions, a conversion that none of them has never
+i32 pick(i32 (*f)(i64)) { return 1000 + f(1); }
+i32 pick(i32 (*f)(i8, i8)) { return 2000 + f(1, 1); }
+i32 result(i32 (*f)(i16)) { return 1000 + f(1); }
+i32 result(i64 (*f)(i16)) { return 2000 + i32(f(1)); }
+i32 mixed(i32 (*f)(i64), i32) { return 1000 + f(1); }
+i32 mixed(void*, i32) { return 2000; }
+i32 mixed(bool, i32) { return 3000; }
+i32 ranked(i32 (*f)(i64), i64) { return 1000 + f(1); }
+i32 ranked(i32 (*f)(i8), i32) { return 2000 + f(1); }
+i32 method(i32 (Reader::*f)(i64) const) { return 1000 + (Reader().*f)(1); }
+i32 method(i32 (*f)(i8)) { return 2000 + f(1); }
+i32 shared(i32 (Reader::*f)(i64)) { return 1000 + (Reader().*f)(1); }
+i32 shared(i32 (*f)(i32)) { return 2000 + f(1); }
+
+// a function is an lvalue: a reference to it goes before one to an rvalue
+i32 side(i32 (&f)(i64)) { return 1000 + f(1); }
+i32 side(i32 (&&f)(i64)) { return 2000 + f(1); }
+
+struct Holder
+{
+  implicit Holder(i32 (*f)(i64)) : n(1000 + f(1)) {}
+
+  i32 n = 0;
+};
+
+i32 held(const Holder& holder) { return holder.n; }
+i32 held(i32) { return 0; }
+
+struct Fixed
+{
+  Fixed(i32 (*f)(i64)) : n(1000 + f(1)) {}
+  Fixed(i32 (*f)(i8), i32 more) : n(2000 + f(1) * more) {}
+
+  i32 n = 0;
+};
+
+struct Parts
+{
+  i32 (*large)(i64) = nullptr;
+  i32 (*small)(i8) = nullptr;
+};
+
+i32 parts(const Parts& given) { return 10 * given.large(1) + given.small(1); }
+
+constexpr i32 CONSTANTS[] = {pick(over), result(over), mixed(over, 1), ranked(over, 1), method(&Reader::read), side(over),
+                             held(over), Fixed(over, 2).n};
+
+i32 main()
+{
+  std::println(pick(over), " ", pick(&over), " ", pick(only), " ", pick(beside), " ", result(over));
+  std::println(mixed(over, 1), " ", mixed(only, 1), " ", ranked(over, 1), " ", ranked(over, i64(1)), " ", ranked(beside, i64(1)));
+  std::println(method(&Reader::read), " ", shared(&Reader::read), " ", shared(Reader::read), " ", side(over), " ", side(only));
+  std::println(held(over), " ", held(&only), " ", held(beside), " ", held(1));
+  Holder holder = over;
+  Fixed fixed(only);
+  std::println(holder.n, " ", fixed.n, " ", Fixed(over).n, " ", Fixed(over, 2).n, " ", Fixed(only, 2).n);
+  std::println(parts(Parts{over, over}), " ", parts(Parts{only, beside}), " ", parts(Parts{.large = beside, .small = over}));
+  std::println([](i32 (*f)(i64)) { return f(1); }(over), " ", [](i32 (*f)(i8)) { return f(1); }(only));
+  for (i32 n : CONSTANTS)
+    std::print(n, " ");
+  std::println();
+  return 0;
+}

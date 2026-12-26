@@ -1,0 +1,62 @@
+// spec: two function templates of one name whose instances have the same arguments and the same types of parameters are two functions, and each call runs the one that it chose: a list or an object that converts in the place of the one parameter or the other, a parameter that deduces nothing, results alone, chosen by a function pointer's type, packs, operators, a specialization of one of the two; the same as a constant and in the program
+// factorio: none; until 2026-12-26 such instances were one function in the program, silently: the first one asked for ran for both, `lists(v, {1, 2})` and `lists({1, 2}, v)` gave 961 691 for 961 692
+template<typename T> struct Id { using Type = T; };
+template<typename T> struct Row { T t; };
+
+struct Number
+{
+  Number(i32 n) : n(n) {}
+
+  implicit operator i32() const { return this.n; }
+
+  i32 n = 0;
+};
+
+i32 loop(i32 n, i32 mark)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += n;
+  return sum * 10 + mark;
+}
+
+template<typename T> i32 lists(T a, std::Vector<i32> b) { return loop(i32(a.size()) * 10 + i32(b.size()), 1); }
+template<typename T> i32 lists(std::Vector<i32> a, T b) { return loop(i32(a.size()) * 10 + i32(b.size()), 2); }
+
+template<typename T> requires std::isIntegral<T> i32 converted(T a, i32 b) { return loop(i32(a) * 10 + b, 3); }
+template<typename T> requires std::isIntegral<T> i32 converted(i32 a, T b) { return loop(a * 10 + i32(b), 4); }
+
+template<typename T> i32 alike(T a, T b) { return loop(i32(a) * 10 + i32(b), 5); }
+template<typename T> i32 alike(T a, typename Id<T>::Type b) { return loop(i32(a) * 10 + i32(b), 6); }
+
+template<typename T> i32 made(T a) { return loop(i32(a), 7); }
+template<typename T> i64 made(T a) { return loop(i32(a), 8); }
+
+template<typename T> i32 operator+(Row<T> a, T b) { return loop(i32(a.t) * 10 + i32(b), 1); }
+template<typename T> i32 operator+(Row<T> a, typename Id<T>::Type b) { return loop(i32(a.t) * 10 + i32(b), 2); }
+
+template<typename T> i32 kind(T a, T b) { return loop(i32(a) * 10 + i32(b), 3); }
+template<typename T> i32 kind(T a, typename Id<T>::Type b) { return loop(i32(a) * 10 + i32(b), 4); }
+template<> i32 kind(i32 a, i32 b) { return loop(a * 10 + b, 5); }
+
+// (one signature, no two functions of it)
+template<typename T, typename... Us> i32 many(T a, Us...) { return loop(i32(a) * 10 + i32(sizeof...(Us)), 6); }
+template<typename... Ts> i32 many(Ts...) { return loop(i32(sizeof...(Ts)), 7); }
+
+constexpr i32 AS_CONSTANTS[] = {alike(1, 2), alike(1, 'c'), converted(3, Number(4)), converted(Number(4), 3)};
+
+i32 main()
+{
+  std::Vector<i32> v{1, 2, 3};
+  std::println(lists(v, {1, 2}), " ", lists({1, 2}, v));
+  std::println(converted(3, Number(4)), " ", converted(Number(4), 3));
+  std::println(alike(1, 2), " ", alike(1, 'c'));
+  i32 (*p)(i32) = made;
+  i64 (*q)(i32) = made;
+  std::println(p(1), " ", q(1));
+  std::println(Row<i32>{1} + 2, " ", Row<i32>{1} + 'c');
+  std::println(kind(1, 2), " ", kind(1, 'c'));
+  std::println(many(1), " ", many(1, 2), " ", many());
+  std::println(AS_CONSTANTS[0], " ", AS_CONSTANTS[1], " ", AS_CONSTANTS[2], " ", AS_CONSTANTS[3]);
+  return 0;
+}

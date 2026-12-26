@@ -1,0 +1,104 @@
+// spec: an instance of a function template, of a free, a static or a member one, is a template argument of a pointer, reference, pointer to member or `auto` parameter ([temp.arg.nontype]), its arguments written or chosen by the parameter's type ([over.over]); it is one argument however it is written: `Take<&loop<i64>>` and `Take<loop>` are one class
+// factorio: none; until 2026-12-26 each was an error ("the argument for F of Take is a constant the compiler could not evaluate", or code generation's "does not support emitting the function template pointer without its argument F")
+template<typename T> i32 only(T) { return 100 + i32(sizeof(T)); }
+template<typename... Ts> i32 packed(Ts...) { return 10 * i32(sizeof...(Ts)) + 1; }
+template<typename T, i32 N = 5> i32 defaulted(T) { return N * 10 + i32(sizeof(T)); }
+
+template<typename T>
+i32 loop(T count)
+{
+  i32 all = 0;
+  for (T i = 0; i < count; ++i)
+    all = all * 2 + i32(sizeof(T));
+  return all;
+}
+
+class Reader
+{
+public:
+  template<typename T> i32 read(T) const { return 200 + this.more + i32(sizeof(T)); }
+  template<typename T> static i32 count(T) { return 300 + i32(sizeof(T)); }
+
+  i32 more = 0;
+};
+
+template<typename U>
+class Holder
+{
+public:
+  template<typename T> i32 read(T) const { return 400 + 10 * i32(sizeof(U)) + i32(sizeof(T)) + this.more; }
+  template<typename T> static i32 count(T) { return 500 + 10 * i32(sizeof(U)) + i32(sizeof(T)); }
+  static i32 fixed(i64) { return 600 + i32(sizeof(U)); }
+
+  i32 more = 0;
+};
+
+template<i32 (*F)(i64)> i32 pointer() { return F(3); }
+template<i32 (&F)(i64)> i32 reference() { return F(3); }
+template<auto F> i32 any() { return F(3); }
+
+template<i32 (Reader::*F)(i64) const>
+i32 member()
+{
+  Reader reader;
+  reader.more = 50;
+  return (reader.*F)(1);
+}
+
+template<auto F, typename C>
+i32 anyMember(const C& object)
+{
+  return (object.*F)(1);
+}
+
+template<i32 (*F)(i64)>
+struct Take
+{
+  static i32 run() { return F(3); }
+  static constexpr bool IS_LOOP = F == &loop<i64>;
+};
+
+// a call through a pointer that a table of the instances holds
+template<i32 (*... Fs)(i64)>
+struct Table
+{
+  static i32 run(i32 i)
+  {
+    constexpr i32 (*ALL[])(i64) = {Fs...};
+    return ALL[i](3);
+  }
+};
+
+template<typename A, typename B> struct IsSame { static constexpr bool VALUE = false; };
+template<typename A> struct IsSame<A, A> { static constexpr bool VALUE = true; };
+
+constexpr i32 (*FREE)(i64) = &only<i64>;
+constexpr i32 (*DEDUCED)(i64) = loop;
+constexpr i32 (*OF_CLASS)(i64) = &Holder<i32>::count<i64>;
+constexpr i32 (*FIXED)(i64) = &Holder<i32>::fixed;
+constexpr i32 (Reader::*MEMBER)(i64) const = &Reader::read<i64>;
+
+i32 main()
+{
+  // of a function template: the arguments written, or deduced from the parameter's type
+  std::println(pointer<&loop<i64>>(), " ", pointer<loop<i64>>(), " ", pointer<&loop>(), " ", pointer<loop>());
+  std::println(reference<loop<i64>>(), " ", reference<loop>(), " ", any<&loop<i64>>(), " ", any<loop<i8>>());
+  std::println(pointer<&packed<i64>>(), " ", pointer<packed>(), " ", any<&packed<i64>>());
+  std::println(pointer<&defaulted<i64>>(), " ", pointer<&defaulted<i64, 7>>(), " ", any<&defaulted<i64>>());
+  // of a member function template
+  std::println(member<&Reader::read<i64>>(), " ", member<&Reader::read>());
+  std::println(anyMember<&Reader::read<i64>>(Reader()), " ", anyMember<&Holder<i8>::read<i64>>(Holder<i8>()));
+  std::println(pointer<&Reader::count<i64>>(), " ", pointer<Reader::count>(), " ", any<&Reader::count<i64>>());
+  std::println(pointer<&Holder<i32>::count<i64>>(), " ", pointer<&Holder<i64>::count>(), " ", any<&Holder<i8>::count<i8>>());
+  // a constant pointer to one
+  std::println(pointer<FREE>(), " ", pointer<DEDUCED>(), " ", pointer<OF_CLASS>(), " ", pointer<FIXED>(), " ", member<MEMBER>());
+  std::println(any<FREE>(), " ", any<OF_CLASS>(), " ", anyMember<MEMBER>(Reader()));
+  // which are one argument, and one class
+  std::println(IsSame<Take<&loop<i64>>, Take<loop>>::VALUE, " ", IsSame<Take<&only<i64>>, Take<FREE>>::VALUE, " ",
+               IsSame<Take<&only<i64>>, Take<&loop<i64>>>::VALUE, " ",
+               IsSame<Take<&Holder<i8>::count>, Take<&Holder<i32>::count>>::VALUE);
+  std::println(Take<loop>::run(), " ", Take<loop>::IS_LOOP, " ", Take<&only<i64>>::IS_LOOP);
+  using Three = Table<loop, &only<i64>, Holder<i8>::count>;
+  std::println(Three::run(0), " ", Three::run(1), " ", Three::run(2));
+  return 0;
+}

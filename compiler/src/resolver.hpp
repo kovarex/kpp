@@ -1266,6 +1266,12 @@ public:
   // finishIndex: an out-of-line definition `= default` (`Flow::Flow() = default;`) makes the declaration in its class defaulted
   // too (DF_Default, FunctionDecl::defaultedOutOfLine), before any walk reads it.
   void settleDefaulted(FunctionDecl* def);
+  // What tells the instances of function template f, in their names, from those of another template of its name declared beside it
+  // that may have the same arguments and the same types of parameters (`f(T, i32)` beside `f(i32, T)`): a hash of f's own type as it
+  // is declared, its parameters by their places. 0 where there is no such other.
+  uint64_t signatureMark(FunctionDecl* f);
+  // The other function templates of f's name declared beside f: those whose mark f, added, taken out or given another type, may change.
+  std::vector<FunctionDecl*> templatesBeside(FunctionDecl* f);
   // `ns::Class::name`, as the IR names it: what is private to a file or to other code has its audience's tag before it
   // (filePrivatePrefix, `belt.kpp@6c1f0e2a::limit`), so that two files' are two names.
   std::string qualifiedName(Decl* d);
@@ -1761,6 +1767,9 @@ public:
   // Adds to args what f's own template parameters deduce to from the argument types (for a
   // constructor template chosen by code generation; args holds the class's arguments).
   void deduceArgs(FunctionDecl* f, const std::vector<const Ty*>& argTypes, TemplateArgs& args);
+  // Those with which f's type is t (the instance that a function pointer of t takes), explicit ones and its class's in args already.
+  // false where none make them one type.
+  bool deduceArgsFromType(FunctionDecl* f, const Ty* t, TemplateArgs& args);
   // Whether f's requires clause holds for args (true when it has none): for a template the code
   // generator picks itself (a conversion operator template for the type converted to).
   bool constraintsHold(FunctionDecl* f, const TemplateArgs& args);

@@ -3555,6 +3555,7 @@ bool namesStand(CodegenSession& session, const std::vector<const Decl*>& functio
     // one, and its old code stayed (spec kpp/server_conversion_operator_is_named_by_the_type_an_edit_gave_it).
     for (const Decl* f : functions)
       em->qualifiedNames.erase(const_cast<Decl*>(f));
+    em->signatureMarks.clear(); // (an edit may have added a template beside one of them, GlobalScope::signatureMark, or taken it out)
     for (auto& [key, name] : em->functionNames)
       if (asked.count(key.f))
       {

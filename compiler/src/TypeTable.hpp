@@ -37,6 +37,29 @@ protected:
   ~DebuggerSpelling() = default;
 };
 
+// A template's parameters by their places (`#1`, `#2`), in force on a thread while a ParameterPlaces lasts: TypeTable::toString then
+// writes one so in place of its name, which another declaration of the template may give it (GlobalScope::signatureMark).
+struct ParameterPlaces
+{
+  explicit ParameterPlaces(Span<Decl*> params) : params(params), saved(current) { current = this; }
+  ~ParameterPlaces() { current = saved; }
+  ParameterPlaces(const ParameterPlaces&) = delete;
+  ParameterPlaces& operator=(const ParameterPlaces&) = delete;
+  // d's place, from 1; 0 for what is no parameter of the template, and where no places are in force.
+  static size_t of(const Decl* d)
+  {
+    for (size_t i = 0; current && i < current->params.size(); ++i)
+      if (current->params[i] == d)
+        return i + 1;
+    return 0;
+  }
+
+private:
+  Span<Decl*> params;
+  const ParameterPlaces* saved;
+  static inline thread_local const ParameterPlaces* current = nullptr;
+};
+
 class TypeTable
 {
 public:
@@ -47,6 +70,9 @@ public:
   const Ty* boolType() const { return bool_; }
   const Ty* nullptrType() const { return nullptr_; }
   const Ty* unknown() const { return unknown_; }
+  // The type of an argument that names several functions, or a function template, while the function that its call runs is chosen: the
+  // k-th of the call's (GlobalScope::Impl::FunctionSet). To all else its type is not known; it is no part of another type, nor recorded.
+  const Ty* functionSet(uint32_t k);
   const Ty* autoType() const { return auto_; }
   // `decltype(auto)`: a placeholder whose deduced type is the expression's decltype as it is
   // (references kept), where `auto` decays it. Kind Auto, count = 1.
@@ -149,8 +175,10 @@ public:
   static int64_t floatBits(double value, uint8_t bits);
   static double floatOfBits(int64_t raw, uint8_t bits);
   // A function as one (`template<float (*func)(float, float)>`): decl = the function; a static member function of a class
-  // template, with its class's instance (Ty::functionInstance), so that each instance's function is an argument of its own.
-  const Ty* functionValue(const Ty* of, Decl* function, const Ty* instance = nullptr);
+  // template, with its class's instance (Ty::functionInstance), so that each instance's function is an argument of its own; a
+  // function template's instance (`&size<i16>`), with the template's own arguments (Ty::functionArguments): decl the template,
+  // whatever explicit specialization gives the instance its body.
+  const Ty* functionValue(const Ty* of, Decl* function, const Ty* instance = nullptr, Span<const Ty*> own = {});
   // A class object as one (`scaled<Fixed{3, 14}>`, C++20's class-type parameter): inner the class,
   // args each part's value as ConstValue's Object has them (its bases, then its data members, each a
   // value, a part of a class type an object value too); count 1 (isObjectValue).

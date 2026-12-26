@@ -1,0 +1,114 @@
+// spec: a requirement whose call is given a name of several functions, or of a template, holds only where the parameter's type chooses one of them ([expr.prim.req.simple], [over.over]): an address, a bool, a number and `...` choose none; so do the clauses and concepts made of it
+// factorio: none; until 2026-12-26 such a requirement held for nearly every name, silently: others<i32>() was 21221 for 22222, and all four functions at the end were the constrained ones (1 1 1 1 for 1 2 2 2)
+extern "C" int printf(const char* format, ...);
+
+struct Reader
+{
+  template<typename T> i32 read(T) const { return 2; }
+};
+i32 over(i64) { return 1; }
+i32 over(i32*) { return 2; }
+template<typename T> i32 only(T) { return 3; }
+i32 beside(i32) { return 4; }
+template<typename T> i32 beside(T) { return 5; }
+template<typename T = i64> i32 filled(T) { return 6; }
+
+void right(i32 (*)(i64), i32) {}
+void other(i32 (*)(i32, i32), i32) {}
+void address(const void*, i32) {}
+void truth(bool, i32) {}
+void number(i32, i32) {}
+void member(i32 (Reader::*)(i64) const, i32) {}
+void rest(...) {}
+
+// Each digit 1 where the call with the name is an expression, 2 where it is none: over, &only, beside, filled<>, &Reader::read.
+
+template<typename T> i32 rights()
+{
+  i32 all = requires (T x) { right(over, x); } ? 1 : 2;
+  all = all * 10 + (requires (T x) { right(&only, x); } ? 1 : 2);
+  all = all * 10 + (requires (T x) { right(beside, x); } ? 1 : 2);
+  all = all * 10 + (requires (T x) { right(filled<>, x); } ? 1 : 2);
+  all = all * 10 + (requires (T x) { right(&Reader::read, x); } ? 1 : 2);
+  return all;
+}
+
+template<typename T> i32 others()
+{
+  i32 all = requires (T x) { other(over, x); } ? 1 : 2;
+  all = all * 10 + (requires (T x) { other(&only, x); } ? 1 : 2);
+  all = all * 10 + (requires (T x) { other(beside, x); } ? 1 : 2);
+  all = all * 10 + (requires (T x) { other(filled<>, x); } ? 1 : 2);
+  all = all * 10 + (requires (T x) { other(&Reader::read, x); } ? 1 : 2);
+  return all;
+}
+
+template<typename T> i32 addresses()
+{
+  i32 all = requires (T x) { address(over, x); } ? 1 : 2;
+  all = all * 10 + (requires (T x) { address(&only, x); } ? 1 : 2);
+  all = all * 10 + (requires (T x) { address(beside, x); } ? 1 : 2);
+  all = all * 10 + (requires (T x) { address(filled<>, x); } ? 1 : 2);
+  all = all * 10 + (requires (T x) { address(&Reader::read, x); } ? 1 : 2);
+  return all;
+}
+
+template<typename T> i32 truths()
+{
+  i32 all = requires (T x) { truth(over, x); } ? 1 : 2;
+  all = all * 10 + (requires (T x) { truth(&only, x); } ? 1 : 2);
+  all = all * 10 + (requires (T x) { truth(beside, x); } ? 1 : 2);
+  all = all * 10 + (requires (T x) { truth(filled<>, x); } ? 1 : 2);
+  all = all * 10 + (requires (T x) { truth(&Reader::read, x); } ? 1 : 2);
+  return all;
+}
+
+template<typename T> i32 numbers()
+{
+  i32 all = requires (T x) { number(over, x); } ? 1 : 2;
+  all = all * 10 + (requires (T x) { number(&only, x); } ? 1 : 2);
+  all = all * 10 + (requires (T x) { number(beside, x); } ? 1 : 2);
+  all = all * 10 + (requires (T x) { number(filled<>, x); } ? 1 : 2);
+  all = all * 10 + (requires (T x) { number(&Reader::read, x); } ? 1 : 2);
+  return all;
+}
+
+template<typename T> i32 members()
+{
+  i32 all = requires (T x) { member(over, x); } ? 1 : 2;
+  all = all * 10 + (requires (T x) { member(&only, x); } ? 1 : 2);
+  all = all * 10 + (requires (T x) { member(beside, x); } ? 1 : 2);
+  all = all * 10 + (requires (T x) { member(filled<>, x); } ? 1 : 2);
+  all = all * 10 + (requires (T x) { member(&Reader::read, x); } ? 1 : 2);
+  return all;
+}
+
+template<typename T> i32 rests()
+{
+  i32 all = requires (T x) { rest(over, x); } ? 1 : 2;
+  all = all * 10 + (requires (T x) { rest(&only, x); } ? 1 : 2);
+  all = all * 10 + (requires (T x) { rest(beside, x); } ? 1 : 2);
+  all = all * 10 + (requires (T x) { rest(filled<>, x); } ? 1 : 2);
+  all = all * 10 + (requires (T x) { rest(&Reader::read, x); } ? 1 : 2);
+  return all;
+}
+
+// The function that such a requirement lets be chosen, by a clause and by a concept.
+template<typename T> concept Addressed = requires (T x) { address(over, x); };
+template<typename T> concept Rested = requires (T x) { rest(&only, x); };
+template<typename T> requires requires (T x) { right(beside, x); } i32 clause(T) { return 1; }
+template<typename T> i32 clause(T) { return 2; }
+template<typename T> requires requires (T x) { number(beside, x); } i32 numbered(T) { return 1; }
+template<typename T> i32 numbered(T) { return 2; }
+template<Addressed T> i32 addressed(T) { return 1; }
+template<typename T> i32 addressed(T) { return 2; }
+template<Rested T> i32 rested(T) { return 1; }
+template<typename T> i32 rested(T) { return 2; }
+
+i32 main()
+{
+  printf("%d %d %d %d\n", rights<i32>(), others<i32>(), addresses<i32>(), truths<i32>());
+  printf("%d %d %d\n", numbers<i32>(), members<i32>(), rests<i32>());
+  printf("%d %d %d %d\n", clause(1), numbered(1), addressed(1), rested(1));
+  return 0;
+}

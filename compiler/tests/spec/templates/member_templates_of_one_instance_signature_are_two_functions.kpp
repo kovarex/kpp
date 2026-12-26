@@ -1,0 +1,74 @@
+// spec: two member templates of one name whose instances have the same arguments and the same types of parameters are two functions, and each call runs the one that it chose: member functions, static ones, constructors, those of a class template, those that a base and a class derived from it have, and friends defined in a class and in a class template
+// factorio: none; until 2026-12-26 such instances were one function in the program, silently: the first one asked for ran for both, `board.put(v, {1, 2})` and `board.put({1, 2}, v)` gave 961 691 for 961 692
+i32 loop(i32 n, i32 mark)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += n;
+  return sum * 10 + mark;
+}
+
+struct Board
+{
+  template<typename T> i32 put(T a, std::Vector<i32> b) { return loop(this.base + i32(a.size()) * 10 + i32(b.size()), 1); }
+  template<typename T> i32 put(std::Vector<i32> a, T b) { return loop(this.base + i32(a.size()) * 10 + i32(b.size()), 2); }
+  template<typename T> static i32 at(T a, std::Vector<i32> b) { return loop(i32(a.size()) * 10 + i32(b.size()), 3); }
+  template<typename T> static i32 at(std::Vector<i32> a, T b) { return loop(i32(a.size()) * 10 + i32(b.size()), 4); }
+
+  template<typename T>
+  friend i32 mix(Board b, T a, std::Vector<i32> c) { return loop(b.base + i32(a.size()) * 10 + i32(c.size()), 5); }
+  template<typename T>
+  friend i32 mix(Board b, std::Vector<i32> a, T c) { return loop(b.base + i32(a.size()) * 10 + i32(c.size()), 6); }
+
+  i32 base = 0;
+};
+
+struct Built
+{
+  template<typename T> Built(T a, std::Vector<i32> b) { this.n = loop(i32(a.size()) * 10 + i32(b.size()), 7); }
+  template<typename T> Built(std::Vector<i32> a, T b) { this.n = loop(i32(a.size()) * 10 + i32(b.size()), 8); }
+
+  i32 n = 0;
+};
+
+template<typename K>
+struct Keep
+{
+  template<typename T> i32 put(T a, std::Vector<K> b) const { return loop(i32(this.k) + i32(a.size()) * 10 + i32(b.size()), 1); }
+  template<typename T> i32 put(std::Vector<K> a, T b) const { return loop(i32(this.k) + i32(a.size()) * 10 + i32(b.size()), 2); }
+
+  template<typename T>
+  friend i32 fill(Keep b, T a, std::Vector<K> c) { return loop(i32(b.k) + i32(a.size()) * 10 + i32(c.size()), 3); }
+  template<typename T>
+  friend i32 fill(Keep b, std::Vector<K> a, T c) { return loop(i32(b.k) + i32(a.size()) * 10 + i32(c.size()), 4); }
+
+  K k;
+};
+
+struct Under
+{
+  template<typename T> i32 put(T a, std::Vector<i32> b) { return loop(i32(a.size()) * 10 + i32(b.size()), 5); }
+};
+
+struct Over : Under
+{
+  using Under::put;
+
+  template<typename T> i32 put(std::Vector<i32> a, T b) { return loop(i32(a.size()) * 10 + i32(b.size()), 6); }
+};
+
+i32 main()
+{
+  std::Vector<i32> v{1, 2, 3};
+  Board board;
+  std::println(board.put(v, {1, 2}), " ", board.put({1, 2}, v));
+  std::println(Board::at(v, {1, 2}), " ", Board::at({1, 2}, v));
+  std::println(mix(board, v, {1, 2}), " ", mix(board, {1, 2}, v));
+  std::println(Built(v, {1, 2}).n, " ", Built({1, 2}, v).n);
+  Keep<i32> keep{1};
+  std::println(keep.put(v, {1, 2}), " ", keep.put({1, 2}, v));
+  std::println(fill(keep, v, {1, 2}), " ", fill(keep, {1, 2}, v));
+  Over over;
+  std::println(over.put(v, {1, 2}), " ", over.put({1, 2}, v));
+  return 0;
+}

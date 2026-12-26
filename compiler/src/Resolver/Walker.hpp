@@ -506,18 +506,29 @@
     // say it does not support it): "no overload of String::find takes (const char[7], int32, int32)",
     // when the object's and the arguments' types are all known and none is dependent, and every
     // candidate is a plain function (a template's deduction pickOverload does not make, codegen may).
-    // A call no candidate takes because each is a function template whose deduction conflicts, one parameter deduced as
-    // two types by two arguments (`refConv(1, 2.0)` for `template<class T> int refConv(const T&, T)`): the checker's
-    // error, where it was codegen's "a call that did not resolve". Only where it is sure. objectTy: a member's object,
-    // whose class names the function in the error (null for a function's call).
     // The name of a function called in such a message: `take`, `operator()`.
     std::string calledText(const NamePart& name) const;
+    // The types of a call's arguments in it: `int32, String`.
+    std::string typesText(const std::vector<const Ty*>& argTypes) const;
+    // The type of a call's argument as a message says it: a name of several functions as it is written.
+    std::string argumentText(const Ty* a) const;
+    // The functions that a call of name may have meant, for its message: a template's explicit specialization is none of its own,
+    // and one with template arguments written means templates alone.
+    static std::vector<FunctionDecl*> candidatesNamed(Decl* primary, const std::vector<Entry>* overloads, const NamePart& name);
+    // The class's arguments and those written in the call of f, which deduction leaves as they are; none where f does not take them,
+    // why saying the reason (takesWritten).
+    std::optional<Subst> givenArguments(FunctionDecl* f, const NamePart& name, const Subst* classSubst, std::string* why = nullptr);
+    // "no make takes (int32): why"; objectTy: a member's object, whose class names the function (null for a function's call).
+    void reportNoneTakes(const NamePart& name, const Ty* objectTy, const std::vector<const Ty*>& argTypes, const std::string& why, uint32_t token);
     // Whether such a call, of candidates and of object's class where object is given, is for the copies of this code to judge (an
     // instance's walk of the body of a `for constexpr` or of a generic lambda as written): the object's type depends on what they
     // bind, or a candidate is a member of a class that the code declares, whose signature may name it.
     bool judgedInCopies(const std::vector<FunctionDecl*>& candidates, const Ty* object) const;
-    void reportDeductionConflict(Decl* primary, const std::vector<Entry>* overloads, const std::vector<const Ty*>& argTypes, const NamePart& name,
-                                 const Ty* objectTy, uint32_t token);
+    // A call no candidate takes because each is a function template whose deduction conflicts, one parameter deduced as
+    // two types by two arguments (`refConv(1, 2.0)` for `template<class T> int refConv(const T&, T)`): the checker's
+    // error, where it was codegen's "a call that did not resolve". Only where it is sure; false where nothing is said.
+    bool reportDeductionConflict(Decl* primary, const std::vector<Entry>* overloads, const std::vector<const Ty*>& argTypes, const NamePart& name,
+                                 const Subst* classSubst, const Ty* objectTy, uint32_t token);
     // A call no candidate takes, a function template among them, each for a reason Impl::candidateRejection knows: a
     // template that deduces its parameters from the arguments and is then left out for its constraints or for its
     // signature, which does not form with them, a plain function for an argument it does not take. "no make takes
@@ -822,10 +833,12 @@
     // walk sees it here.
     const Ty* bindingType(VariableDecl* v, uint32_t symbol, const Ty* object = nullptr);
 
-    // The class whose arguments an expression's initializer gives (`Box(x)`, `new Box{x, y}`; list: the braces' type), an error
-    // at token where two deductions of it are alike, and that error's text (tied: deduceClassArgs').
+    // The class whose arguments an expression's initializer gives (`Box(x)`, `new Box{x, y}`; list: the braces' type), or null with
+    // an error at token, where nothing deduces them or two candidates do alike.
     const Ty* deducedClass(const Ty* t, const std::vector<const Ty*>& argTypes, const Ty* list, uint32_t token);
-    std::string classDeductionTie(const Ty* t, const std::vector<const Ty*>& argTypes, const std::string& tied);
+    // The error of a deduction that gives no arguments of the class template t: tied, the candidates that it is ambiguous between.
+    void reportClassNotDeduced(const Ty* t, const std::vector<const Ty*>& argTypes, const std::string& tied, uint32_t token);
+    std::string classTemplateName(const Ty* t) const; // (Box, not Box<T>)
     // (enclosing: the arguments of the class instance a qualifier names, for its member variable template)
     const Ty* typeOfResolvedName(const Lookup& l, const NamePart& lastPart, Expr* e, const Subst* enclosing = nullptr);
     // The result type of a lambda of that body, whose walk gave its returned values no type: void where it returns none.
@@ -1046,11 +1059,6 @@
     // that do not depend on a template parameter, 2 only through one that does.
     int reachThroughBases(Scope* cls, Scope* target, int depth);
 
-    // `Accumulator::kind` (`&T::kind` in an instance) with kind a member of a base that an
-    // instantiation's arguments choose (`class BehaviorTemplate : public Parent`, Parent =
-    // Behavior): the class template's scope links no such base, so the name is looked up as a
-    // member of the qualifier's type, through its instantiated bases.
-    Lookup memberOfQualifierInstance(NameExpr* e);
     // `L::operator()` of a lambda's closure type L (`decltype(&T::operator())` with T a lambda's type, Unreal's
     // TCallableInfo): the call operator, the one member a closure has (impl.closureCall), of the type a member function's
     // name has, `R(A...) const` (not const for a mutable lambda); a generic lambda's, a template, names no one function.
@@ -1078,6 +1086,12 @@
 
     // The functions that memberOf found.
     static MemberFunctions functionsOf(const MemberResult& found);
+
+    // `Accumulator::kind` (`&T::kind` in an instance) with kind a member of a base that an
+    // instantiation's arguments choose (`class BehaviorTemplate : public Parent`, Parent =
+    // Behavior): the class template's scope links no such base, so the name is looked up as a
+    // member of the qualifier's type, through its instantiated bases: found, which holds what the Lookup's overloads point to.
+    Lookup memberOfQualifierInstance(NameExpr* e, MemberResult& found);
 
     // pickOverload among the functions that memberOf found (r), each under the class arguments of its instance: r.subst is
     // then the chosen one's.
@@ -1385,22 +1399,23 @@
     // The argument list of the call being typed and the types this walk gave its expressions, which
     // argTypesOf uses for it instead of the types on the AST nodes: the AST is shared, and another
     // thread checking another instantiation of the same body may have rewritten them meanwhile.
+    // An argument that names several functions, or a function template, has a function set's type there (Impl::FunctionSet),
+    // which all that chooses the call's function asks; the chosen one's parameter then says which function the name is
+    // (bindFunctionNames).
     struct WalkedArgs
     {
       Walker& w;
       Expr* const* savedArgs;
       std::vector<const Ty*> savedTypes;
-      WalkedArgs(Walker& w, const Span<Expr*>& args, std::vector<const Ty*>&& types)
-        : w(w), savedArgs(w.walkedArgs), savedTypes(std::move(w.walkedArgTypes))
-      {
-        w.walkedArgs = args.data;
-        w.walkedArgTypes = std::move(types);
-      }
-      ~WalkedArgs()
-      {
-        w.walkedArgs = savedArgs;
-        w.walkedArgTypes = std::move(savedTypes);
-      }
+      const std::vector<FunctionSet>* savedSets;
+      std::vector<FunctionSet> sets;
+
+      WalkedArgs(Walker& w, const Span<Expr*>& args, std::vector<const Ty*>&& given);
+      // (of a construction's arguments, whose types are the ones on the nodes)
+      WalkedArgs(Walker& w, const Span<Expr*>& args);
+      ~WalkedArgs();
+      WalkedArgs(const WalkedArgs&) = delete;
+      WalkedArgs& operator=(const WalkedArgs&) = delete;
     };
 
     // The explicit template arguments of a call (`count<int, int, int>()`): one per parameter;
@@ -1530,6 +1545,10 @@
 
     // Whether a type is known to its last part: no template parameter's, nothing unknown inside.
     bool told(const Ty* t);
+    // Whether the type a of a call's argument decides: one that is told, or the functions of a name.
+    bool toldArgument(const Ty* a);
+    // Whether this is a template's own walk, or one under arguments that are its parameters still.
+    bool undecided() const;
 
     // Whether this is a template's own walk (or one under arguments that are its parameters still), and several functions are
     // called: choiceVaries is asked there alone.
@@ -1552,7 +1571,7 @@
 
     // The names of several functions, or of a function template without its template arguments, that the walk met outside a
     // call (`&f`, `f`): such a name is one function where a target type chooses it ([over.over] 1: a variable's, a
-    // parameter's, a cast's, a return value's, a template parameter's), which binds it (bindOverloadSet, bindTemplateAddress);
+    // parameter's, a cast's, a return value's, a template parameter's), which binds it (bindTemplateAddress);
     // the walk types it as its first function meanwhile. One that nothing binds by the end of its statement or declaration
     // is an error (checkFunctionNamesBound): `auto p = &f;`, `decltype(&f)`, `&f == p`, a deduced return type,
     // `std::Function<R(A)> h = &f;` (a constructor template's parameter deduces nothing from it). A template argument is
@@ -1561,8 +1580,9 @@
     {
       NameExpr* name = nullptr;
       bool bound = false;
-      const Ty* wanted = nullptr; // a target's function type none of them has, or several (bindOverloadSet)
+      const Ty* wanted = nullptr; // a target's function type none of them has, or several
       bool several = false;
+      bool ofTemplate = false; // written in a template's code, as its own walk or an instance's walk of a template in it met it
     };
     std::vector<FunctionNameUse> functionNameUses;
     bool walkingTemplateArgument = false;
@@ -1571,73 +1591,56 @@
     // as too many or of another kind; whether it is one.
     bool checkTakenArguments(NameExpr* n);
     void bindFunctionNameUse(NameExpr* n);
+    // Whether a is such a name, alone or under `&`, that nothing has bound so far: what is wrong with it is told of the name, not of
+    // what its first function's type converts to.
+    bool unboundFunctionName(const Expr* a) const;
     void bindFunctionNameUsesFrom(size_t from); // (all met since: nameof's operand names them, and needs no function)
     void checkFunctionNamesBound(size_t from);
+    // The error of a name of functions that are called on an object of their class, or on a value of their enumeration, alone where a
+    // value is wanted (`p = Reader::read;`): none is one ([expr.prim.id.general] 3), and `&Reader::read` is a pointer to a member. Of a
+    // name that a static function has too the target chooses. Whether it is one.
+    bool refuseNameWithoutObject(NameExpr* e);
     void walkTemplateArgument(Node* arg);
     // A user operator's parameters are targets for its operands ([over.over] 1), as a call's are its arguments'.
     void bindOperatorOperands(FunctionDecl* callee, bool member, Expr* lhs, Expr* rhs);
 
-    // An argument naming several functions, alone or under `&` (`Expression::computeConstant` with
-    // an overload for one constant and one for a Vector of them): C++ takes the overload whose type
-    // the parameter names, once the callee is chosen, so meanwhile the argument decides nothing.
-    struct OverloadSetArgument
-    {
-      size_t index;
-      NameExpr* name;
-      Expr* address; // the `&name` around it, or null
-      Lookup set;
-      Expr* argument = nullptr; // the argument as it is written, the parentheses around the name included
-      // the name names function templates alone, written without its template's arguments or some of them, or with those that give
-      // one specialization (identifiedBy)
-      bool templates = false;
-      bool withTemplates = false; // its plain functions come with function templates (an instance only where none has the type)
-    };
+    // The functions that n names, as Impl::functionsNamed gives them.
+    std::vector<FunctionDecl*> functionsFound(NameExpr* n);
+
+    // Whether the argument a of a call is the name of several functions, alone or under `&` (`Expression::computeConstant` with an
+    // overload for one constant and one for a Vector of them), or of a function template whose arguments are not all written: out is then
+    // what the choice of the call's function asks of it. A name of one function, or of one template's instance, is an argument as any other.
+    bool functionSetArgument(Expr* a, FunctionSet& out);
+
     // Whether several function templates of l, the lookup of the name n written with template arguments, take the arguments: the
     // type of what is initialized chooses among their instances ([over.over]), as for a name without arguments. Without one the
     // name is the specialization that the arguments give in full (identifiedBy), or none.
-    bool namesSeveralTemplates(const NameExpr* n, const Lookup& l);
-    const std::vector<OverloadSetArgument>* callSets = nullptr; // the overload sets among the arguments of the call being typed
-
-    // The arguments that the type of function d of the set is taken in: its class's, as the name's qualifier makes them.
-    Subst argumentsOfEntry(const OverloadSetArgument& set, const Decl* d);
-
-    // The plain function of overload set `set` that the function type target chooses, and its type (Impl::chooseForTarget).
-    std::pair<FunctionDecl*, const Ty*> chosenOfSet(const OverloadSetArgument& set, const Ty* target, bool& several);
-
-    // Whether a function of overload set `set` has exactly the function type target (what a
-    // pointer to it as the argument needs: C++ [over.over]), or, with withTemplates, an instance of its templates has.
-    bool setHasFunctionOf(const OverloadSetArgument& set, const Ty* target);
+    bool namesSeveralTemplates(const NameExpr* n, const std::vector<FunctionDecl*>& functions);
 
     // Whether f takes the template arguments written for it, with the call's arguments args: no more of them than it has
     // parameters, each of its parameter's kind, and each constant one its parameter's type can hold (narrowed says which cannot).
     // s takes them.
     // more: set where a template template parameter of f asks for more parameters than the template written has (templateFits).
-    bool takesWritten(FunctionDecl* f, const NamePart& written, Span<Expr*> args, Subst& s, Narrowing& narrowed, bool* more = nullptr);
-    // The function templates of name l that take them, each function once.
-    std::vector<FunctionDecl*> templatesTaking(const Lookup& l, const NamePart& written);
+    // why: what is wrong with their number or with one's kind.
+    bool takesWritten(FunctionDecl* f, const NamePart& written, Span<Expr*> args, Subst& s, Narrowing& narrowed, bool* more = nullptr,
+                      std::string* why = nullptr);
+    // The same of the template parameters params, owner's or, where that is null, a lambda's.
+    bool takesWritten(Span<Decl*> params, Decl* owner, const NamePart& written, Span<Expr*> args, Subst& s, Narrowing& narrowed, bool* more = nullptr,
+                      std::string* why = nullptr);
+    // What a template argument given for the parameter p is, being of another kind than p takes: "a type parameter, is a value
+    // ([temp.arg.type] 1)".
+    std::string otherKindText(const Ty* given, const TemplateParamDecl* p) const;
+    // Those of functions that are templates and take them, each function once.
+    std::vector<FunctionDecl*> templatesTaking(const std::vector<FunctionDecl*>& functions, const NamePart& written);
     // The one of them whose template arguments are all given, those not written by their defaults: the function template
     // specialization that a template-id names where no target chooses ([temp.arg.explicit] 4), `apply(a, b, pmax<Packet>)`
     // beside a `template<i32 Rule, typename P> P pmax(const P&, const P&)`. Null for none, and for several.
-    FunctionDecl* identifiedBy(const Lookup& l, const NamePart& written);
+    FunctionDecl* identifiedBy(const std::vector<FunctionDecl*>& functions, const NamePart& written);
 
-    // The instance of function template f, written with the arguments of written, whose function type is want
-    // ([temp.deduct.funcaddr] 1: the other arguments deduced from want's parameters, or their defaults), its arguments in s, which
-    // holds those of its class; null where the deduced instance has another type, its arguments are not all deduced, or its
-    // constraints do not hold.
-    const Ty* instanceForTarget(FunctionDecl* f, const NamePart& written, const Ty* want, Subst& s);
-
-    // Whether candidate f (its class's and explicit arguments in s) can take each overload set
-    // among the call's arguments: a parameter that is a pointer to a function or a member function
-    // of a type no function of the set has makes it no candidate. One of a type still dependent
-    // (`template<class F> add(int, F)`) is decided when the set is bound.
-    bool takesCallSets(FunctionDecl* f, Subst& s);
-
-    bool overloadSetArgument(Expr* a, size_t index, OverloadSetArgument& out);
-
-    // `construct<Neg>`, a function template named with some of its arguments (or none), where a
-    // pointer to a function of a known type is wanted: its other arguments, a trailing pack's
-    // included, deduced from that type's parameters as from a call's, and the name typed as that
-    // instance's function (which the code generator takes the address of).
+    // a, the name of several functions or of a function template, alone or under `&`, where a target is initialized: a pointer or a
+    // reference to a function, or a pointer to a member function. The name is the function of that type (Impl::constFunctionOf), a
+    // template's instance whose arguments are the written ones and those that the type gives, and is typed as it (which the code
+    // generator takes the address of). An object of a class that a constructor makes of the function: that constructor's parameter.
     void bindTemplateAddress(Expr* a, const Ty* target);
 
     // The functions' names among what initializes an object of type target, bound to the function pointer types they
@@ -1651,27 +1654,28 @@
     // (listedParts), one of a member whose braces are left out too.
     void bindListedAddresses(const Ty* t, Span<Expr*> elements, int depth = 0);
 
-    // Binds overload set s to its overload of the type that pt, what it initializes, takes: a function pointer's or
-    // reference's function, or a member pointer's (C++ [over.over]). Several or none of that type leave it as it is.
-    void bindOverloadSet(const OverloadSetArgument& s, const Ty* pt);
-
     // Records the type of a function's name that was bound to a target, or of its address: that of e, which names it (`pick`,
     // `(pick)`, `(&pick)`), and of what the parentheses hold.
     void recordNamed(Expr* e, const Ty* type);
+    // The type of a, where it is an argument of the call or construction whose functions are being bound (WalkedArgs): the checks that
+    // follow read the function chosen for a name there.
+    void tellArgument(const Expr* a, const Ty* type);
+    // The same of an argument whose parameter chooses no function (a `const void*`): a name whose template arguments give one function in
+    // full is that one, and any other name stays without a type.
+    void tellOwnFunction(const Expr* a);
 
     // Whether `&n`, where n names d, is a pointer to a member of an object: d a member function or a data member that is not
     // static, and n a qualified name of it; and of which class: that of d, the instance n names where it is a class template's.
     static bool namesMemberOfObject(const NameExpr* n, const Decl* d);
     const Ty* memberPointerClass(NameExpr* n, Decl* d);
 
-    // Binds each overload-set argument to the overload of the type the chosen callee's parameter
-    // takes (fnTy: the callee's function type), as bindOverloadSet does.
-    void bindOverloadSets(const std::vector<OverloadSetArgument>& sets, const Ty* fnTy);
+    // The functions' names among args, those of a call whose function's parameters are params (a pack's its elements), bound to
+    // the types that they initialize (bindTemplateAddresses).
+    void bindFunctionNames(Span<const Ty*> params, const Span<Expr*>& args);
 
-    // bindOverloadSets for a call of f (fnTy: its type under classSubst): a template's parameters under the template
-    // arguments written (namePart's) and those the call's arguments (argTypes) deduce, as returnTypeOfCall deduces them.
-    void bindCallOverloadSets(const std::vector<OverloadSetArgument>& sets, FunctionDecl* f, const Subst* classSubst, const NamePart& namePart,
-                              const std::vector<const Ty*>& argTypes, const Ty* fnTy);
+    // The same for a call of f (fnTy: its type under classSubst): a template's parameters under the template arguments written
+    // (namePart's) and those that the call's arguments deduce, as returnTypeOfCall deduces them.
+    void bindFunctionNamesOfCall(FunctionDecl* f, const Subst* classSubst, const NamePart& namePart, const Span<Expr*>& args, const Ty* fnTy);
 
     // A class value where a scalar is wanted, an argument for a parameter that is no class or a copy-initialized
     // variable's initializer (`takeInt(item)`, `Item* raw = item;` with a UniquePtr<Item>): C++ converts it only through
@@ -1903,7 +1907,8 @@
     // A list given for a parameter of type to, its values converted and narrowed as those of a variable's list are.
     void checkListArgument(BraceInitExpr* list, const Ty* to);
     // What the call c of a function's value (a closure, a pointer to a function, an object's conversion to one) passes to it, its
-    // one candidate, callee its name in the messages: checked as a call of a named function is.
+    // one candidate, callee its name in the messages: the functions' names among the arguments bound to their parameters' types
+    // (bindFunctionNames: `add(true, &Renderer::draw)` with a lambda add), and checked as a call of a named function is.
     void checkValueArguments(const std::string& callee, Called to, CallExpr* c);
     // Explicit by default (design.md "Explicit by default"), its errors. A constructor's or conversion
     // operator's plain `explicit` ("remove `explicit`") and `explicit(cond)` ("write `implicit(...)`, not
@@ -1976,13 +1981,13 @@
     // the same), an instance's walk as that instance's.
     void reportExplicitError(uint32_t token, const std::string& message);
 
-    // `NamedFunction(move(parameters), create, Expression::computeConstant)`: the constructor of
-    // class type t the arguments choose, its parameters binding the overload sets among them.
-    void bindOverloadSetsToConstructor(const std::vector<OverloadSetArgument>& sets, const Ty* t, Span<Expr*> args);
+    // `NamedFunction(move(parameters), create, Expression::computeConstant)`: the functions' names among args, those of the
+    // WalkedArgs that is there, bound to the parameters of the constructor of type t that they choose (implicitOnly: that
+    // converts an argument), or to the parts of an aggregate.
+    void bindFunctionNamesToConstructor(const Ty* t, const Span<Expr*>& args, bool implicitOnly = false);
 
-    // `EditForceGui gui(0, &EditorAction::SetForceFriend, ...)`, `new EditForceGui(...)`: the
-    // overload sets among a construction's arguments, bound once the constructor is chosen.
-    void bindOverloadSetsOfConstruction(const Ty* t, Span<Expr*> args);
+    // The same of a construction that is no call, `EditForceGui gui(0, &EditorAction::SetForceFriend, ...)`, `new EditForceGui(...)`.
+    void bindFunctionNamesOfConstruction(const Ty* t, const Span<Expr*>& args);
 
     // `(ImU32)(255)`: a parenthesised name of a type before a parenthesised operand, which the
     // parser reads as a call (it cannot tell types from functions). C++ reads a cast. The name
@@ -2112,6 +2117,7 @@
     FunctionDecl* initializersOf = nullptr; // the constructor whose member initializers are walked
     FunctionDecl* initializedBy = nullptr;  // the same, through their checks: an instance's errors there are its own
     const Expr* memberPointed = nullptr;    // the name an `&` is given, `&Holder::count`: the class's member, no part of `this`
+    const Expr* nameofOperand = nullptr;    // what the nameof around it names, no value
     // The check of the initializer of a template instance's variable (Impl::checkInitializer), by its record: what it reports is
     // the instance's (Impl::instanceInitializerErrors), counting where code generation or a constant that counts uses it.
     const InstanceRecord* initializerOf = nullptr;
@@ -2194,11 +2200,16 @@
     // the call has the result type found there. The deduced arguments are recorded on the call
     // for the code generator, as for function templates. Written arguments (`f.operator()<T>(x)`)
     // come first, the parameters deduce the rest.
+    // Whether each of argTypes that is a function set's converts to its parameter.
+    bool functionNamesConvert(Span<const Ty*> params, const std::vector<const Ty*>& argTypes);
+
     const Ty* genericLambdaCall(const Ty* t, CallExpr* c, const NamePart* written, const std::string& callee);
     // Whether the constraints of a lambda's call operator hold for own, its template parameters' arguments: `f(i64(1))` of
     // `[](Small auto x) {...}` is no call ([over.match.viable] 3), an error of c that says why ("no f takes (int64): with T =
     // int64, its constraints are not satisfied (line 2)").
     bool closureConstraintsHold(const Ty* closure, const Subst& own, const std::vector<const Ty*>& argTypes, CallExpr* c);
+    // That error of the call c, for any reason; nothing without a call and in a substitution.
+    void reportNotTakenByLambda(const Ty* closure, const std::vector<const Ty*>& argTypes, const std::string& why, const CallExpr* c);
     // The value a call calls as a message names it: a variable's name (`pointer(d)`, `sink(d)`), empty for one without.
     std::string calledName(const CallExpr* c) const;
 

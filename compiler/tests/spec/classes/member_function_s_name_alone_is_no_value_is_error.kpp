@@ -1,0 +1,68 @@
+// spec: the name of a function that is called on an object is no value ([expr.prim.id.general] 3): `i32 (*f)(i64) = Reader::plain;` and `decltype(Reader::plain)` are errors, and `&Reader::write<i64>` of a member function template is no pointer to a function; to a function of an enumeration's values nothing points
+// factorio: none; until 2026-12-26 all of these but `&Reader::either` were taken, silently, and a pointer so made crashed when called
+// error: member_function_s_name_alone_is_no_value_is_error.kpp:32: error: `Reader::plain` is called on an object: its name alone is no value ([expr.prim.id.general] 3), and `&Reader::plain` is a pointer to it
+// error: member_function_s_name_alone_is_no_value_is_error.kpp:36: error: `Reader::plain` is called on an object: its name alone is no value ([expr.prim.id.general] 3), and `&Reader::plain` is a pointer to it
+// error: member_function_s_name_alone_is_no_value_is_error.kpp:37: error: `Reader::plain` is called on an object: its name alone is no value ([expr.prim.id.general] 3), and `&Reader::plain` is a pointer to it
+// error: member_function_s_name_alone_is_no_value_is_error.kpp:38: error: `Reader::plain` is called on an object: its name alone is no value ([expr.prim.id.general] 3), and `&Reader::plain` is a pointer to it
+// error: member_function_s_name_alone_is_no_value_is_error.kpp:42: error: a pointer to a member function (int32(int64) Reader::*) does not convert to int32(int64)*
+// error: member_function_s_name_alone_is_no_value_is_error.kpp:48: error: `Reader::either` names several functions (int32(int32) at line 15 and int32(int64) at line 16), and none of them is a int32(int64) ([over.over])
+// error: member_function_s_name_alone_is_no_value_is_error.kpp:54: error: `Kind::weight` is called on a value of its enumeration: its name alone is no value, and nothing points to it
+// error: member_function_s_name_alone_is_no_value_is_error.kpp:61: error: `Kind::weight` is called on a value of its enumeration: its name alone is no value, and nothing points to it
+struct Reader
+{
+  i32 plain(i64 item) { return i32(sizeof(item)) + this.more; }
+  template<typename T> i32 write(T item) { return i32(sizeof(item)) + this.more; }
+  static i32 either(i32 item) { return i32(sizeof(item)); }
+  i32 either(i64 item) { return i32(sizeof(item)) + this.more; }
+
+  i32 more = 1000;
+};
+
+enum class Kind : u8
+{
+  { Small, Large }
+
+  i32 weight(i64 by) { return i32(u8(this)) * 10 + i32(by); }
+};
+
+i32 call(i32 (*f)(i64)) { return f(1); }
+
+i32 initializer()
+{
+  i32 (*f)(i64) = Reader::plain;
+  return f(1);
+}
+
+i32 argument() { return call(Reader::plain); }
+i32 compared() { return i32(Reader::plain == nullptr); }
+i32 type() { return i32(sizeof(decltype(Reader::plain)*)); }
+
+i32 ofTemplateWithArguments()
+{
+  i32 (*f)(i64) = &Reader::write<i64>;
+  return f(1);
+}
+
+i32 ofTwo()
+{
+  i32 (*f)(i64) = &Reader::either;
+  return f(1);
+}
+
+i32 ofValue()
+{
+  auto f = &Kind::weight;
+  (void)f;
+  return 0;
+}
+
+i32 ofValueAlone()
+{
+  i32 (*f)(i64) = Kind::weight;
+  return f(1);
+}
+
+i32 main()
+{
+  std::println(initializer(), argument(), compared(), type(), ofTemplateWithArguments(), ofTwo(), ofValue(), ofValueAlone());
+}

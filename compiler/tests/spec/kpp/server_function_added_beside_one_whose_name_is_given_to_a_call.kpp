@@ -1,0 +1,636 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives: a function added beside one, and taken out again, whose name is given to a call, to a requirement, to a class's constructor and as a template argument
+// factorio: none; until 2026-12-26 the second step printed 2206 0 103 109 2212 2224, silently, in a build from scratch too: the template beside `two(i64)` took no part in the choice of `with(two, i8(1))`
+// steps: any
+//--- step: one function
+i32 main()
+{
+  std::println(with(two, i8(1)), " ", asked(i8(1)), " ", Kept(two, 1).n, " ", take<two>(), " ", withAddress(), " ", CONSTANT);
+  return 0;
+}
+// expect: 2206 0 103 109 2212 2224
+//--- file: with.kpp
+template<typename T>
+i32 with(i32 (*f)(T), T x)
+{
+  i32 sum = 1000;
+  for (i32 i = 0; i < 2; ++i)
+    sum += f(x);
+  return sum;
+}
+
+i32 with(i32 (*f)(i64), i64 x)
+{
+  i32 sum = 2000;
+  for (i32 i = 0; i < 2; ++i)
+    sum += f(x);
+  return sum;
+}
+
+template<typename T>
+i32 only(i32 (*f)(T), T x) { return f(x); }
+
+template<typename T>
+i32 asked(T x)
+{
+  if constexpr (requires { only(two, x); })
+    return 1;
+  return 0;
+}
+
+struct Kept
+{
+  Kept(i32 (*f)(i64), i64 x) : n(f(x)) {}
+
+  i32 n = 0;
+};
+
+template<i32 (*F)(i64)>
+i32 take() { return F(3); }
+
+i32 withAddress() { return with(&two, i8(2)); }
+
+constexpr i32 CONSTANT = with(two, i64(4));
+//--- file: two.kpp
+i32 two(i64 x)
+{
+  i32 sum = 100;
+  for (i32 i = 0; i < 3; ++i)
+    sum += i32(x);
+  return sum;
+}
+//--- step: a template beside it
+i32 main()
+{
+  std::println(with(two, i8(1)), " ", asked(i8(1)), " ", Kept(two, 1).n, " ", take<two>(), " ", withAddress(), " ", CONSTANT);
+  return 0;
+}
+// expect: 1406 1 103 109 1412 2224
+//--- file: with.kpp
+template<typename T>
+i32 with(i32 (*f)(T), T x)
+{
+  i32 sum = 1000;
+  for (i32 i = 0; i < 2; ++i)
+    sum += f(x);
+  return sum;
+}
+
+i32 with(i32 (*f)(i64), i64 x)
+{
+  i32 sum = 2000;
+  for (i32 i = 0; i < 2; ++i)
+    sum += f(x);
+  return sum;
+}
+
+template<typename T>
+i32 only(i32 (*f)(T), T x) { return f(x); }
+
+template<typename T>
+i32 asked(T x)
+{
+  if constexpr (requires { only(two, x); })
+    return 1;
+  return 0;
+}
+
+struct Kept
+{
+  Kept(i32 (*f)(i64), i64 x) : n(f(x)) {}
+
+  i32 n = 0;
+};
+
+template<i32 (*F)(i64)>
+i32 take() { return F(3); }
+
+i32 withAddress() { return with(&two, i8(2)); }
+
+constexpr i32 CONSTANT = with(two, i64(4));
+//--- file: two.kpp
+i32 two(i64 x)
+{
+  i32 sum = 100;
+  for (i32 i = 0; i < 3; ++i)
+    sum += i32(x);
+  return sum;
+}
+
+template<typename T>
+i32 two(T x)
+{
+  i32 sum = 200;
+  for (i32 i = 0; i < 3; ++i)
+    sum += i32(x);
+  return sum;
+}
+//--- step: the template edited
+i32 main()
+{
+  std::println(with(two, i8(1)), " ", asked(i8(1)), " ", Kept(two, 1).n, " ", take<two>(), " ", withAddress(), " ", CONSTANT);
+  return 0;
+}
+// expect: 1606 1 103 109 1612 2224
+//--- file: with.kpp
+template<typename T>
+i32 with(i32 (*f)(T), T x)
+{
+  i32 sum = 1000;
+  for (i32 i = 0; i < 2; ++i)
+    sum += f(x);
+  return sum;
+}
+
+i32 with(i32 (*f)(i64), i64 x)
+{
+  i32 sum = 2000;
+  for (i32 i = 0; i < 2; ++i)
+    sum += f(x);
+  return sum;
+}
+
+template<typename T>
+i32 only(i32 (*f)(T), T x) { return f(x); }
+
+template<typename T>
+i32 asked(T x)
+{
+  if constexpr (requires { only(two, x); })
+    return 1;
+  return 0;
+}
+
+struct Kept
+{
+  Kept(i32 (*f)(i64), i64 x) : n(f(x)) {}
+
+  i32 n = 0;
+};
+
+template<i32 (*F)(i64)>
+i32 take() { return F(3); }
+
+i32 withAddress() { return with(&two, i8(2)); }
+
+constexpr i32 CONSTANT = with(two, i64(4));
+//--- file: two.kpp
+i32 two(i64 x)
+{
+  i32 sum = 100;
+  for (i32 i = 0; i < 3; ++i)
+    sum += i32(x);
+  return sum;
+}
+
+template<typename T>
+i32 two(T x)
+{
+  i32 sum = 300;
+  for (i32 i = 0; i < 3; ++i)
+    sum += i32(x);
+  return sum;
+}
+//--- step: the template taken out
+i32 main()
+{
+  std::println(with(two, i8(1)), " ", asked(i8(1)), " ", Kept(two, 1).n, " ", take<two>(), " ", withAddress(), " ", CONSTANT);
+  return 0;
+}
+// expect: 2206 0 103 109 2212 2224
+//--- file: with.kpp
+template<typename T>
+i32 with(i32 (*f)(T), T x)
+{
+  i32 sum = 1000;
+  for (i32 i = 0; i < 2; ++i)
+    sum += f(x);
+  return sum;
+}
+
+i32 with(i32 (*f)(i64), i64 x)
+{
+  i32 sum = 2000;
+  for (i32 i = 0; i < 2; ++i)
+    sum += f(x);
+  return sum;
+}
+
+template<typename T>
+i32 only(i32 (*f)(T), T x) { return f(x); }
+
+template<typename T>
+i32 asked(T x)
+{
+  if constexpr (requires { only(two, x); })
+    return 1;
+  return 0;
+}
+
+struct Kept
+{
+  Kept(i32 (*f)(i64), i64 x) : n(f(x)) {}
+
+  i32 n = 0;
+};
+
+template<i32 (*F)(i64)>
+i32 take() { return F(3); }
+
+i32 withAddress() { return with(&two, i8(2)); }
+
+constexpr i32 CONSTANT = with(two, i64(4));
+//--- file: two.kpp
+i32 two(i64 x)
+{
+  i32 sum = 100;
+  for (i32 i = 0; i < 3; ++i)
+    sum += i32(x);
+  return sum;
+}
+//--- step: a second function
+i32 main()
+{
+  std::println(with(two, i8(1)), " ", asked(i8(1)), " ", Kept(two, 1).n, " ", take<two>(), " ", withAddress(), " ", CONSTANT);
+  return 0;
+}
+// expect: 1806 1 103 109 1812 2224
+//--- file: with.kpp
+template<typename T>
+i32 with(i32 (*f)(T), T x)
+{
+  i32 sum = 1000;
+  for (i32 i = 0; i < 2; ++i)
+    sum += f(x);
+  return sum;
+}
+
+i32 with(i32 (*f)(i64), i64 x)
+{
+  i32 sum = 2000;
+  for (i32 i = 0; i < 2; ++i)
+    sum += f(x);
+  return sum;
+}
+
+template<typename T>
+i32 only(i32 (*f)(T), T x) { return f(x); }
+
+template<typename T>
+i32 asked(T x)
+{
+  if constexpr (requires { only(two, x); })
+    return 1;
+  return 0;
+}
+
+struct Kept
+{
+  Kept(i32 (*f)(i64), i64 x) : n(f(x)) {}
+
+  i32 n = 0;
+};
+
+template<i32 (*F)(i64)>
+i32 take() { return F(3); }
+
+i32 withAddress() { return with(&two, i8(2)); }
+
+constexpr i32 CONSTANT = with(two, i64(4));
+//--- file: two.kpp
+i32 two(i64 x)
+{
+  i32 sum = 100;
+  for (i32 i = 0; i < 3; ++i)
+    sum += i32(x);
+  return sum;
+}
+
+i32 two(i8 x)
+{
+  i32 sum = 400;
+  for (i32 i = 0; i < 3; ++i)
+    sum += i32(x);
+  return sum;
+}
+//--- step: both and the template
+i32 main()
+{
+  std::println(with(two, i8(1)), " ", asked(i8(1)), " ", Kept(two, 1).n, " ", take<two>(), " ", withAddress(), " ", CONSTANT);
+  return 0;
+}
+// expect: 1806 1 103 109 1812 2224
+//--- file: with.kpp
+template<typename T>
+i32 with(i32 (*f)(T), T x)
+{
+  i32 sum = 1000;
+  for (i32 i = 0; i < 2; ++i)
+    sum += f(x);
+  return sum;
+}
+
+i32 with(i32 (*f)(i64), i64 x)
+{
+  i32 sum = 2000;
+  for (i32 i = 0; i < 2; ++i)
+    sum += f(x);
+  return sum;
+}
+
+template<typename T>
+i32 only(i32 (*f)(T), T x) { return f(x); }
+
+template<typename T>
+i32 asked(T x)
+{
+  if constexpr (requires { only(two, x); })
+    return 1;
+  return 0;
+}
+
+struct Kept
+{
+  Kept(i32 (*f)(i64), i64 x) : n(f(x)) {}
+
+  i32 n = 0;
+};
+
+template<i32 (*F)(i64)>
+i32 take() { return F(3); }
+
+i32 withAddress() { return with(&two, i8(2)); }
+
+constexpr i32 CONSTANT = with(two, i64(4));
+//--- file: two.kpp
+i32 two(i64 x)
+{
+  i32 sum = 100;
+  for (i32 i = 0; i < 3; ++i)
+    sum += i32(x);
+  return sum;
+}
+
+i32 two(i8 x)
+{
+  i32 sum = 400;
+  for (i32 i = 0; i < 3; ++i)
+    sum += i32(x);
+  return sum;
+}
+
+template<typename T>
+i32 two(T x)
+{
+  i32 sum = 300;
+  for (i32 i = 0; i < 3; ++i)
+    sum += i32(x);
+  return sum;
+}
+//--- step: the second function taken out
+i32 main()
+{
+  std::println(with(two, i8(1)), " ", asked(i8(1)), " ", Kept(two, 1).n, " ", take<two>(), " ", withAddress(), " ", CONSTANT);
+  return 0;
+}
+// expect: 1606 1 103 109 1612 2224
+//--- file: with.kpp
+template<typename T>
+i32 with(i32 (*f)(T), T x)
+{
+  i32 sum = 1000;
+  for (i32 i = 0; i < 2; ++i)
+    sum += f(x);
+  return sum;
+}
+
+i32 with(i32 (*f)(i64), i64 x)
+{
+  i32 sum = 2000;
+  for (i32 i = 0; i < 2; ++i)
+    sum += f(x);
+  return sum;
+}
+
+template<typename T>
+i32 only(i32 (*f)(T), T x) { return f(x); }
+
+template<typename T>
+i32 asked(T x)
+{
+  if constexpr (requires { only(two, x); })
+    return 1;
+  return 0;
+}
+
+struct Kept
+{
+  Kept(i32 (*f)(i64), i64 x) : n(f(x)) {}
+
+  i32 n = 0;
+};
+
+template<i32 (*F)(i64)>
+i32 take() { return F(3); }
+
+i32 withAddress() { return with(&two, i8(2)); }
+
+constexpr i32 CONSTANT = with(two, i64(4));
+//--- file: two.kpp
+i32 two(i64 x)
+{
+  i32 sum = 100;
+  for (i32 i = 0; i < 3; ++i)
+    sum += i32(x);
+  return sum;
+}
+
+template<typename T>
+i32 two(T x)
+{
+  i32 sum = 300;
+  for (i32 i = 0; i < 3; ++i)
+    sum += i32(x);
+  return sum;
+}
+//--- step: the template before the function
+i32 main()
+{
+  std::println(with(two, i8(1)), " ", asked(i8(1)), " ", Kept(two, 1).n, " ", take<two>(), " ", withAddress(), " ", CONSTANT);
+  return 0;
+}
+// expect: 1606 1 103 109 1612 2224
+//--- file: with.kpp
+template<typename T>
+i32 with(i32 (*f)(T), T x)
+{
+  i32 sum = 1000;
+  for (i32 i = 0; i < 2; ++i)
+    sum += f(x);
+  return sum;
+}
+
+i32 with(i32 (*f)(i64), i64 x)
+{
+  i32 sum = 2000;
+  for (i32 i = 0; i < 2; ++i)
+    sum += f(x);
+  return sum;
+}
+
+template<typename T>
+i32 only(i32 (*f)(T), T x) { return f(x); }
+
+template<typename T>
+i32 asked(T x)
+{
+  if constexpr (requires { only(two, x); })
+    return 1;
+  return 0;
+}
+
+struct Kept
+{
+  Kept(i32 (*f)(i64), i64 x) : n(f(x)) {}
+
+  i32 n = 0;
+};
+
+template<i32 (*F)(i64)>
+i32 take() { return F(3); }
+
+i32 withAddress() { return with(&two, i8(2)); }
+
+constexpr i32 CONSTANT = with(two, i64(4));
+//--- file: two.kpp
+template<typename T>
+i32 two(T x)
+{
+  i32 sum = 300;
+  for (i32 i = 0; i < 3; ++i)
+    sum += i32(x);
+  return sum;
+}
+
+i32 two(i64 x)
+{
+  i32 sum = 100;
+  for (i32 i = 0; i < 3; ++i)
+    sum += i32(x);
+  return sum;
+}
+//--- step: the template alone, constrained
+i32 main()
+{
+  std::println(with(two, i8(1)), " ", asked(i8(1)), " ", Kept(two, 1).n, " ", take<two>(), " ", withAddress(), " ", CONSTANT);
+  return 0;
+}
+// expect: 3006 0 503 509 3012 3024
+//--- file: with.kpp
+template<typename T>
+i32 with(i32 (*f)(T), T x)
+{
+  i32 sum = 1000;
+  for (i32 i = 0; i < 2; ++i)
+    sum += f(x);
+  return sum;
+}
+
+i32 with(i32 (*f)(i64), i64 x)
+{
+  i32 sum = 2000;
+  for (i32 i = 0; i < 2; ++i)
+    sum += f(x);
+  return sum;
+}
+
+template<typename T>
+i32 only(i32 (*f)(T), T x) { return f(x); }
+
+template<typename T>
+i32 asked(T x)
+{
+  if constexpr (requires { only(two, x); })
+    return 1;
+  return 0;
+}
+
+struct Kept
+{
+  Kept(i32 (*f)(i64), i64 x) : n(f(x)) {}
+
+  i32 n = 0;
+};
+
+template<i32 (*F)(i64)>
+i32 take() { return F(3); }
+
+i32 withAddress() { return with(&two, i8(2)); }
+
+constexpr i32 CONSTANT = with(two, i64(4));
+//--- file: two.kpp
+template<typename T>
+requires (sizeof(T) == 8)
+i32 two(T x)
+{
+  i32 sum = 500;
+  for (i32 i = 0; i < 3; ++i)
+    sum += i32(x);
+  return sum;
+}
+//--- step: one function again
+i32 main()
+{
+  std::println(with(two, i8(1)), " ", asked(i8(1)), " ", Kept(two, 1).n, " ", take<two>(), " ", withAddress(), " ", CONSTANT);
+  return 0;
+}
+// expect: 2206 0 103 109 2212 2224
+//--- file: with.kpp
+template<typename T>
+i32 with(i32 (*f)(T), T x)
+{
+  i32 sum = 1000;
+  for (i32 i = 0; i < 2; ++i)
+    sum += f(x);
+  return sum;
+}
+
+i32 with(i32 (*f)(i64), i64 x)
+{
+  i32 sum = 2000;
+  for (i32 i = 0; i < 2; ++i)
+    sum += f(x);
+  return sum;
+}
+
+template<typename T>
+i32 only(i32 (*f)(T), T x) { return f(x); }
+
+template<typename T>
+i32 asked(T x)
+{
+  if constexpr (requires { only(two, x); })
+    return 1;
+  return 0;
+}
+
+struct Kept
+{
+  Kept(i32 (*f)(i64), i64 x) : n(f(x)) {}
+
+  i32 n = 0;
+};
+
+template<i32 (*F)(i64)>
+i32 take() { return F(3); }
+
+i32 withAddress() { return with(&two, i8(2)); }
+
+constexpr i32 CONSTANT = with(two, i64(4));
+//--- file: two.kpp
+i32 two(i64 x)
+{
+  i32 sum = 100;
+  for (i32 i = 0; i < 3; ++i)
+    sum += i32(x);
+  return sum;
+}

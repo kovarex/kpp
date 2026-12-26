@@ -1,0 +1,113 @@
+// spec: a requirement that gives a name of several functions, or of a template, to the call operator, a member or a constructor of its own parameter's type is met where that chooses one of them, in a clause, in a decltype and in a function's code
+// factorio: none; until 2026-12-26 an error: "`over` names several functions, and nothing here gives the type that chooses one of them"
+extern "C" int printf(const char* format, ...);
+
+struct Reader
+{
+  template<typename T> static i32 make(T) { return 1; }
+  template<typename T> i32 read(T) const { return 2; }
+};
+i32 over(i64) { return 1; }
+i32 over(i32*) { return 2; }
+template<typename T> i32 only(T) { return 3; }
+i32 beside(i32) { return 4; }
+template<typename T> i32 beside(T) { return 5; }
+template<typename T = i64> i32 filled(T) { return 6; }
+
+// What takes a function: of one of the types that over has, of none of them, as an address, of any type, anything.
+struct Wanted
+{
+  i32 (*held)(i64) = nullptr;
+
+  void operator()(i32 (*)(i64)) const {}
+};
+struct Other
+{
+  i32 (*held)(i32, i32) = nullptr;
+
+  void operator()(i32 (*)(i32, i32)) const {}
+};
+struct Address
+{
+  const void* held = nullptr;
+
+  void operator()(const void*) const {}
+};
+struct Any
+{
+  bool held = false;
+
+  template<typename T> void operator()(T) const {}
+};
+struct Rest
+{
+  i32 held = 0;
+
+  void operator()(...) const {}
+};
+
+// In a clause, in a function's result, in its code: 1 where the expression is one.
+template<typename F> requires requires (F f) { f(over); } i32 clause(F) { return 1; }
+template<typename F> i32 clause(F) { return 2; }
+template<typename F> auto result(F f, i32) -> decltype(f(&over), 1) { return 1; }
+template<typename F> i32 result(F, i64) { return 2; }
+template<typename F> i32 code(F) { return requires (F f) { f(over); } ? 1 : 2; }
+
+template<typename F> i32 names()
+{
+  i32 all = requires (F f) { f(only); } ? 1 : 2;
+  all = all * 10 + (requires (F f) { f(&beside); } ? 1 : 2);
+  all = all * 10 + (requires (F f) { f(filled<>); } ? 1 : 2);
+  all = all * 10 + (requires (F f) { f(Reader::make); } ? 1 : 2);
+  all = all * 10 + (requires (F f) { f(&Reader::read); } ? 1 : 2);
+  return all;
+}
+
+// Assigned, given to a constructor in parentheses, in braces and with new.
+struct Made
+{
+  Made(i32 (*)(i64), i32) {}
+};
+struct Parts
+{
+  i32 (*a)(i64) = nullptr;
+  i32 b = 0;
+};
+
+template<typename F> i32 assigned()
+{
+  i32 all = requires (F f) { f.held = over; } ? 1 : 2;
+  all = all * 10 + (requires (F f) { f.held = &beside; } ? 1 : 2);
+  all = all * 10 + (requires (F f) { f.held = &Reader::read; } ? 1 : 2);
+  return all;
+}
+
+template<typename T> i32 made()
+{
+  i32 all = requires (T x) { Made(beside, x); } ? 1 : 2;
+  all = all * 10 + (requires (T x) { Made{beside, x}; } ? 1 : 2);
+  all = all * 10 + (requires (T x) { new Made(beside, x); } ? 1 : 2);
+  all = all * 10 + (requires (T x) { Parts{beside, x}; } ? 1 : 2);
+  all = all * 10 + (requires (T x) { new Parts{beside, x}; } ? 1 : 2);
+  return all;
+}
+
+template<typename T> i32 refused()
+{
+  i32 all = requires (T x) { Made(&Reader::read, x); } ? 1 : 2;
+  all = all * 10 + (requires (T x) { Made{&Reader::read, x}; } ? 1 : 2);
+  all = all * 10 + (requires (T x) { new Made(&Reader::read, x); } ? 1 : 2);
+  all = all * 10 + (requires (T x) { Parts{&Reader::read, x}; } ? 1 : 2);
+  return all;
+}
+
+i32 main()
+{
+  printf("%d %d %d %d %d\n", clause(Wanted()), clause(Other()), clause(Address()), clause(Any()), clause(Rest()));
+  printf("%d %d %d %d %d\n", result(Wanted(), 0), result(Other(), 0), result(Address(), 0), result(Any(), 0), result(Rest(), 0));
+  printf("%d %d %d %d %d\n", code(Wanted()), code(Other()), code(Address()), code(Any()), code(Rest()));
+  printf("%d %d %d %d %d\n", names<Wanted>(), names<Other>(), names<Address>(), names<Any>(), names<Rest>());
+  printf("%d %d %d %d %d\n", assigned<Wanted>(), assigned<Other>(), assigned<Address>(), assigned<Any>(), assigned<Rest>());
+  printf("%d %d\n", made<i32>(), refused<i32>());
+  return 0;
+}

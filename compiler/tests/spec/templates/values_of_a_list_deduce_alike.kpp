@@ -1,0 +1,56 @@
+// spec: the values of a list given to an InitializerList<T> or an array T[N] deduce one T, the same as the other arguments ([temp.deduct.call] 1): `f(2.5, {1, 2.5})` is no call of an `f(T, std::InitializerList<T>)`, whose values deduce an i32 and an f64
+// factorio: none; until 2026-12-26 a list's first value deduced alone where another argument says T: 12 of the 17 calls held for a list of an i32 and an i64 beside an i64, silently
+template<typename T> i32 after(T, std::InitializerList<T>) { return 1; }
+template<typename T> i32 before(std::InitializerList<T>, T) { return 1; }
+template<typename T, typename U = i64> i32 other(T, std::InitializerList<U>) { return 1; }
+template<typename T> i32 both(std::InitializerList<T>, std::InitializerList<T>) { return 1; }
+template<typename T, i32 N> i32 array(const T (&)[N], T) { return N; }
+template<typename T, i32 N> i32 moved(T (&&)[N]) { return N; }
+template<typename T> i32 three(const T (&)[3], T) { return 1; }
+template<typename T, i32 N> i32 arrays(const T (&)[N], const T (&)[N]) { return N; }
+template<typename T> i32 lists(std::InitializerList<std::InitializerList<T>>, T) { return 1; }
+template<typename T> i32 pointers(std::InitializerList<const T*>, T) { return 1; }
+
+struct Holder
+{
+  template<typename T> Holder(T, std::InitializerList<T>) {}
+  template<typename T> i32 member(T, std::InitializerList<T>) { return 1; }
+};
+
+auto lambda = []<typename T>(T, std::InitializerList<T>) { return 1; };
+
+// Whether each of them takes a list of an A and a B beside a C.
+template<typename A, typename B, typename C>
+void takes(A a, B b, C c)
+{
+  auto add = [](bool taken) { std::print(i32(taken)); };
+  add(requires { after(c, {a, b}); });
+  add(requires { before({a, b}, c); });
+  add(requires { other(c, {a, b}); });
+  add(requires { both({a, b}, {c, c}); });
+  add(requires { both({a, b}, {}); });
+  add(requires { array({a, b}, c); });
+  add(requires { moved({a, b}); });
+  add(requires { three({a, a, b}, c); });
+  add(requires { three({a, b}, c); });
+  add(requires { arrays({a, b}, {c, c}); });
+  add(requires { arrays({a, b}, {a, b, a}); });
+  add(requires { lists({{a, a}, {b}}, c); });
+  add(requires { lists({{a, b}, {}}, c); });
+  add(requires { pointers({&a, &b}, c); });
+  add(requires { Holder(c, {a, b}); });
+  add(requires (Holder holder) { holder.member(c, {a, b}); });
+  add(requires { lambda(c, {a, b}); });
+  std::println();
+  (void)a, (void)b, (void)c;
+}
+
+i32 main()
+{
+  takes(1, 2, 3);
+  takes(1, 2.5, 3);
+  takes(1, 2.5, 3.5);
+  takes(1, 2, 3.5);
+  takes(1, i64(2), i64(3));
+  takes(1.5, 2.5, 3.5);
+}

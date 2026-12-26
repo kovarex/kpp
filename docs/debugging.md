@@ -92,6 +92,9 @@ carries a mark that is there only to keep two IR names apart:
 - An empty pack is nothing: `Chain<int8>` and `makeShared<RegexProgram>()`, where the IR has `Chain<int8, >` and
   `makeShared<RegexProgram, >()`. (A class's pack before another of its arguments keeps its brackets, `Inner<[],
   int32>`, which tell two instances apart.)
+- An instance of a function template beside another one of its name, where both may have one of the same arguments and
+  the same types of parameters (design.md 3), is named without the hash of its template's declared type that tells the
+  two apart: `lists<int64>(int64, int32)`, where the IR has `lists<int64>#8c5e1f03a7d2649b(int64, int32)`.
 
 The IR's names do not change: a debugger's name is made beside them from the same types (DebuggerSpelling,
 compiler\src\TypeTable.hpp, while Emitter::debuggerClassName and debuggerFunctionName make one; a class template's

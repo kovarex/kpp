@@ -1,0 +1,37 @@
+// spec: `&Reader::write` of a member function template that is called on an object is a pointer to a member, which no pointer to a function is made of: `i32 (*f)(i64) = &Reader::write;` is an error
+// factorio: none; until 2026-12-26 each of them was taken, silently, and the program crashed at the call
+// error: member_function_template_is_no_function_pointer_s_function_is_error.kpp:18: error: a pointer to a member function (int32(int64) Reader::*) does not convert to int32(int64)*
+// error: member_function_template_is_no_function_pointer_s_function_is_error.kpp:24: error: `Reader::both` names several functions (int32(T) at line 11 and int32(int32) at line 10), and none of them is a int32(int64) ([over.over])
+// error: member_function_template_is_no_function_pointer_s_function_is_error.kpp:31: error: a pointer to a member function (int32(int64) Reader::*) does not convert to int32(int64)*
+// error: member_function_template_is_no_function_pointer_s_function_is_error.kpp:35: error: a pointer to a member function (int32(int64) Reader::*) does not convert to int32(int64)*
+struct Reader
+{
+  template<typename T> i32 write(T item) { return i32(sizeof(item)) + this.more; }
+  static i32 both(i32 item) { return i32(sizeof(item)); }
+  template<typename T> i32 both(T item) { return i32(sizeof(item)) + this.more; }
+
+  i32 more = 1000;
+};
+
+i32 initializer()
+{
+  i32 (*f)(i64) = &Reader::write;
+  return f(1);
+}
+
+i32 besideAStaticOne()
+{
+  i32 (*f)(i64) = &Reader::both;
+  return f(1);
+}
+
+i32 assigned()
+{
+  i32 (*f)(i64) = nullptr;
+  f = &Reader::write;
+  return f(1);
+}
+
+i32 (*returned())(i64) { return &Reader::write; }
+
+i32 main() { return initializer() + besideAStaticOne() + assigned() + returned()(1); }

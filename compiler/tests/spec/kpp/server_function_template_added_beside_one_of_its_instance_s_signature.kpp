@@ -1,0 +1,199 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives: a function template added beside another one of its name whose instance has the same arguments and the same types of parameters is a second function, in the program's names too, and so is the one that stays when the first is taken out, has another type or comes back; each keeps the static variables of its own
+// factorio: none; until 2026-12-26 both instances were one function in the program, silently, in the server's builds and in one from scratch: 961 691 for 961 692
+// steps: any
+//--- step: one template
+i32 main()
+{
+  std::Vector<i32> v{1, 2, 3};
+  std::println(lists(v, {1, 2}), " ", lists(v, {1, 2}));
+  return 0;
+}
+// expect: 9611 9612
+//--- file: lists.kpp
+i32 loop(i32 n, i32 mark)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += n;
+  return sum * 10 + mark;
+}
+
+template<typename T>
+i32 lists(T a, std::Vector<i32> b)
+{
+  static i32 calls = 0;
+  return loop(i32(a.size()) * 10 + i32(b.size()), 1) * 10 + ++calls;
+}
+//--- step: a second one beside it, called
+i32 main()
+{
+  std::Vector<i32> v{1, 2, 3};
+  std::println(lists(v, {1, 2}), " ", lists({1, 2}, v), " ", lists(v, {1, 2}));
+  return 0;
+}
+// expect: 9611 6921 9612
+//--- file: lists.kpp
+i32 loop(i32 n, i32 mark)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += n;
+  return sum * 10 + mark;
+}
+
+template<typename T>
+i32 lists(T a, std::Vector<i32> b)
+{
+  static i32 calls = 0;
+  return loop(i32(a.size()) * 10 + i32(b.size()), 1) * 10 + ++calls;
+}
+
+template<typename T>
+i32 lists(std::Vector<i32> a, T b)
+{
+  static i32 calls = 0;
+  return loop(i32(a.size()) * 10 + i32(b.size()), 2) * 10 + ++calls;
+}
+//--- step: its body edited
+i32 main()
+{
+  std::Vector<i32> v{1, 2, 3};
+  std::println(lists(v, {1, 2}), " ", lists({1, 2}, v), " ", lists(v, {1, 2}));
+  return 0;
+}
+// expect: 9611 6931 9612
+//--- file: lists.kpp
+i32 loop(i32 n, i32 mark)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += n;
+  return sum * 10 + mark;
+}
+
+template<typename T>
+i32 lists(T a, std::Vector<i32> b)
+{
+  static i32 calls = 0;
+  return loop(i32(a.size()) * 10 + i32(b.size()), 1) * 10 + ++calls;
+}
+
+template<typename T>
+i32 lists(std::Vector<i32> a, T b)
+{
+  static i32 calls = 0;
+  return loop(i32(a.size()) * 10 + i32(b.size()), 3) * 10 + ++calls;
+}
+//--- step: the first one takes another list: no instance of the two is of one type now
+i32 main()
+{
+  std::Vector<i32> v{1, 2, 3};
+  std::println(lists(v, {1, 2}), " ", lists({1, 2}, v), " ", lists(v, {1, 2}));
+  return 0;
+}
+// expect: 9611 6931 9612
+//--- file: lists.kpp
+i32 loop(i32 n, i32 mark)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += n;
+  return sum * 10 + mark;
+}
+
+template<typename T>
+i32 lists(T a, std::Vector<i64> b)
+{
+  static i32 calls = 0;
+  return loop(i32(a.size()) * 10 + i32(b.size()), 1) * 10 + ++calls;
+}
+
+template<typename T>
+i32 lists(std::Vector<i32> a, T b)
+{
+  static i32 calls = 0;
+  return loop(i32(a.size()) * 10 + i32(b.size()), 3) * 10 + ++calls;
+}
+//--- step: and the first list again
+i32 main()
+{
+  std::Vector<i32> v{1, 2, 3};
+  std::println(lists(v, {1, 2}), " ", lists({1, 2}, v), " ", lists(v, {1, 2}));
+  return 0;
+}
+// expect: 9611 6931 9612
+//--- file: lists.kpp
+i32 loop(i32 n, i32 mark)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += n;
+  return sum * 10 + mark;
+}
+
+template<typename T>
+i32 lists(T a, std::Vector<i32> b)
+{
+  static i32 calls = 0;
+  return loop(i32(a.size()) * 10 + i32(b.size()), 1) * 10 + ++calls;
+}
+
+template<typename T>
+i32 lists(std::Vector<i32> a, T b)
+{
+  static i32 calls = 0;
+  return loop(i32(a.size()) * 10 + i32(b.size()), 3) * 10 + ++calls;
+}
+//--- step: the first one taken out
+i32 main()
+{
+  std::Vector<i32> v{1, 2, 3};
+  std::println(lists({1, 2}, v), " ", lists({1, 2}, v));
+  return 0;
+}
+// expect: 6931 6932
+//--- file: lists.kpp
+i32 loop(i32 n, i32 mark)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += n;
+  return sum * 10 + mark;
+}
+
+template<typename T>
+i32 lists(std::Vector<i32> a, T b)
+{
+  static i32 calls = 0;
+  return loop(i32(a.size()) * 10 + i32(b.size()), 3) * 10 + ++calls;
+}
+//--- step: both back in the other order
+i32 main()
+{
+  std::Vector<i32> v{1, 2, 3};
+  std::println(lists(v, {1, 2}), " ", lists({1, 2}, v), " ", lists(v, {1, 2}));
+  return 0;
+}
+// expect: 9611 6921 9612
+//--- file: lists.kpp
+i32 loop(i32 n, i32 mark)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += n;
+  return sum * 10 + mark;
+}
+
+template<typename T>
+i32 lists(std::Vector<i32> a, T b)
+{
+  static i32 calls = 0;
+  return loop(i32(a.size()) * 10 + i32(b.size()), 2) * 10 + ++calls;
+}
+
+template<typename T>
+i32 lists(T a, std::Vector<i32> b)
+{
+  static i32 calls = 0;
+  return loop(i32(a.size()) * 10 + i32(b.size()), 1) * 10 + ++calls;
+}

@@ -1096,9 +1096,9 @@ auto GlobalScope::Impl::constInitValue(Expr* init, const TypeContext& ctx, int d
     auto* u = x && x->kind == NodeKind::UnaryExpr ? static_cast<UnaryExpr*>(x) : nullptr;
     std::optional<P> op = u ? constOperator(u->op, u->isKeyword) : std::nullopt;
     if (op && *op == P::Amp && !u->postfix && d->kind != TyKind::Function)
-      return constAddressOf(u->operand, ctx, depth + 1, function);
+      return constAddressOf(u->operand, ctx, depth + 1, d);
     auto* named = x && x->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(x) : nullptr;
-    if (std::optional<std::optional<ConstValue>> chosen = named ? constOverloadOfType(named, function, ctx, depth) : std::nullopt)
+    if (std::optional<std::optional<ConstValue>> chosen = named ? constOverloadOfType(named, d, ctx, depth, false) : std::nullopt)
       return *chosen; // of several functions, the one of the target's type
     if (x && x->kind == NodeKind::NameExpr)
       if (Decl* f = static_cast<NameExpr*>(x)->resolved; f && f->kind == NodeKind::FunctionDecl && !f->templateParams.empty() && !constLocal(x, ctx))
@@ -2538,11 +2538,12 @@ auto GlobalScope::Impl::constName(NameExpr* n, const TypeContext& ctx) -> std::o
   // the overload the walk chose when the name has several.
   if (Decl* f = n->resolved && n->resolved->kind == NodeKind::FunctionDecl ? n->resolved : l.decl; f && f->kind == NodeKind::FunctionDecl)
   {
-    int functions = 0;
-    if (l.overloads && !n->resolved)
-      for (const Entry& entry : *l.overloads)
-        functions += entry.decl && entry.decl->kind == NodeKind::FunctionDecl;
-    return functions > 1 ? std::nullopt : constFunctionAddress(static_cast<FunctionDecl*>(f), n->name, ctx, 1);
+    if (!n->resolved)
+    {
+      bool several = false;
+      return constFunctionOf(functionsNamed(l), n->name, nullptr, ctx, 1, nullptr, false, false, several);
+    }
+    return calledOnObject(f) ? std::nullopt : constFunctionAddress(static_cast<FunctionDecl*>(f), n->name, ctx, 1, recordedFunctionType(n));
   }
   return constantNamedAlone(l.decl ? l.decl : n->resolved, ctx, 0);
 }
@@ -3362,6 +3363,14 @@ auto GlobalScope::Impl::constBindTemplate(FunctionDecl* f, const std::vector<con
           return !(*ctx.env)[i].decl;
       return false;
     };
+    // A function's name, or its address: of the function that the value is, which the walk chose where the name has several.
+    auto functionGiven = [](Expr* a, const ConstValue& value) -> const Ty*
+    {
+      Expr* address = nullptr;
+      if (!a || !functionNamed(a, address) || !value.type || !value.target || !value.target->decl || value.target->decl->kind != NodeKind::FunctionDecl)
+        return nullptr;
+      return address ? value.type : value.type->inner;
+    };
     std::vector<const Ty*> argTypes;
     bool expansions = false;
     for (Expr* a : c->args)
@@ -3369,7 +3378,9 @@ auto GlobalScope::Impl::constBindTemplate(FunctionDecl* f, const std::vector<con
     for (size_t i = 0; i < values.size(); ++i)
     {
       Expr* a = !expansions && i < c->args.size() ? c->args[i] : nullptr;
-      const Ty* argTy = a && !boundWithoutDecl(a) ? typeOfSignatureExpression(a, actx) : nullptr;
+      const Ty* argTy = functionGiven(a, values[i]);
+      if (!argTy && a && !boundWithoutDecl(a))
+        argTy = typeOfSignatureExpression(a, actx);
       // (A brace list as the walk deduces from it, each element's type: `count({'a', 'b'})` of a `const C (&)[N]` is C char,
       // N 2, [temp.deduct.call] 1; until 2026-11-29 it deduced nothing here, so the call was no constant.)
       if (a && a->kind == NodeKind::BraceInitExpr)
@@ -3405,7 +3416,7 @@ auto GlobalScope::Impl::constBindTemplate(FunctionDecl* f, const std::vector<con
       for (const Ty* t : patterns)
         known = known && t && t->isKnown();
       if (known)
-        deduceParams(f->params, Span<const Ty*>{patterns.data(), uint32_t(patterns.size())}, argTypes, fromArgs);
+        deduceParams(f->templateParams, f->params, Span<const Ty*>{patterns.data(), uint32_t(patterns.size())}, argTypes, fromArgs);
     }
     else
       for (size_t i = 0; i < argTypes.size() && i < patterns.size(); ++i)
@@ -3646,7 +3657,9 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
       base = std::move(g->place);
       object = constRead(*base);
     }
-    if (unknown || !object || !f->templateParams.empty() || !constDefinition(f))
+    for (const auto& [param, arg] : member->target->args)
+      subst.pairs.push_back({param, arg}); // (a member function template's instance)
+    if (unknown || !object || !constDefinition(f))
       return std::nullopt;
     const ConstParameters parameters = constParametersOf(c, f, subst, depth);
     std::vector<ConstValue> args;
@@ -10334,156 +10347,119 @@ auto GlobalScope::Impl::constArrayPlace(const ConstValue& v, const Ty* array, in
 auto GlobalScope::Impl::constFunctionAddress(FunctionDecl* f, const QualifiedName& name, const TypeContext& ctx, int depth, const Ty* want)
   -> std::optional<ConstValue>
 {
+  const NamePart& written = name.last();
+  const bool member = calledOnObject(f);
+  // (An explicit specialization is the instance of its template, which names it; written template arguments name templates alone; and
+  // nothing points to an enumeration's function that is called on a value.)
+  if (isFunctionSpecialization(f) || (written.hasTemplateArgs && f->templateParams.empty()) ||
+      (member && (!name.qualified() || f->parent->kind == NodeKind::EnumDecl)))
+    return std::nullopt;
+  if (want && (want->kind != TyKind::Function || types.isDependent(want)))
+    want = nullptr;
+  if (!f->templateParams.empty() && !want && !written.hasTemplateArgs)
+    return std::nullopt; // (nothing gives its arguments)
   ConstTarget target;
   target.decl = f;
-  bool member = f->parent && f->parent->kind == NodeKind::ClassDecl && !(f->flags & DF_Static);
-  const NamePart& written = name.last();
-  bool deduced = written.templateArgs.size() != f->templateParams.size();
-  if (deduced && (!want || want->kind != TyKind::Function || types.isDependent(want)))
-    return std::nullopt; // a template's arguments are the target type's to deduce
-  EarlierArguments earlier; // (`&animate<Spec, u32, callback>` of `template<typename Tspec, typename Textra, u16 (*F)(const Tspec*, Textra)>`)
-  if (!deduced)
-    for (size_t i = 0; i < f->templateParams.size(); ++i)
-    {
-      const Ty* t = templateArgument(written.templateArgs[i], f->templateParams[i], ctx, depth + 1, earlier.get());
-      if (!t || !t->isKnown() || types.isDependent(t))
-        return std::nullopt;
-      earlier.add(written.templateArgs[i] && written.templateArgs[i]->kind == NodeKind::PackType ? nullptr : f->templateParams[i], t);
-      target.args.push_back({f->templateParams[i], t});
-    }
-  if (member)
+  target.owner = constInstanceOf(f, name, ctx, depth);
+  if (f->parent && f->parent->kind == NodeKind::ClassDecl && !effectiveParams(f->parent).empty() &&
+      (!target.owner || !target.owner->isKnown() || types.isDependent(target.owner) || mentionsUnknown(target.owner)))
+    return std::nullopt; // (a class template's member whose instance is not known here)
+  if (member && !target.owner)
+    target.owner = selfType(f->parent);
+  Subst s = target.owner ? substFor(target.owner) : Subst{};
+  bool deduced = false;
+  if (!f->templateParams.empty())
   {
-    if (!name.qualified())
+    // `&decode<3>` for an `i32 (*)(i32)`: the arguments that are not written, and a pack's further elements ([temp.arg.explicit] 9), are
+    // want's to deduce, else their defaults.
+    if (!bindWritten(f, written, ctx, depth, s))
       return std::nullopt;
-    target.owner = constInstanceOf(f, name, ctx, depth);
-    if (!target.owner && effectiveParams(f->parent).empty())
-      target.owner = selfType(f->parent);
-    if (!target.owner)
+    deduced = want && std::any_of(f->templateParams.begin(), f->templateParams.end(),
+                                  [&](Decl* p) { return !s.find(p) || static_cast<TemplateParamDecl*>(p)->isPack; });
+    if ((deduced && !deduceFromType(f, want, s, depth + 1)) || !fillDefaultTemplateArgs(f, s))
       return std::nullopt;
-  }
-  else
-    target.owner = constInstanceOf(f, name, ctx, depth);
-  if (deduced)
-  {
-    // `&decode<3>` for an `i32 (*)(i32)`: the written arguments bound as a call's explicit ones (a pack takes the rest,
-    // `VariantIndices...` its elements), the others deduced from want's parameters as from a call's arguments, as the
-    // walk's bindTemplateAddress does; one left undeduced is no constant.
-    Subst s = target.owner ? substFor(target.owner) : Subst{};
-    size_t n = f->templateParams.size(), firstPack = n;
-    for (size_t i = 0; i < n; ++i)
-      if (static_cast<TemplateParamDecl*>(f->templateParams[i])->isPack)
-      {
-        firstPack = i;
-        break;
-      }
-    std::vector<const Ty*> given;
-    for (Node* arg : written.templateArgs)
-    {
-      if (n == 0)
-        return std::nullopt;
-      size_t before = given.size();
-      auto* param = static_cast<TemplateParamDecl*>(f->templateParams[std::min(std::min(before, n - 1), firstPack)]);
-      bool expansion = arg && arg->kind == NodeKind::PackType;
-      const Ty* t = templateArgument(arg, param, ctx, depth + 1, earlier.get());
-      if (!t || !t->isKnown() || types.isDependent(t))
-        return std::nullopt;
-      earlier.add(before < n && param == f->templateParams[before] && !expansion ? param : nullptr, t);
-      if (expansion && t->kind == TyKind::Pack)
-        given.insert(given.end(), t->args.begin(), t->args.end());
-      else
-        given.push_back(t->kind == TyKind::Pack && t->args.size() == 1 && !param->isPack && !expansion ? t->args[0] : t);
-    }
-    for (size_t i = 0; i < given.size(); ++i)
-    {
-      if (i >= n)
-        return std::nullopt; // more arguments than parameters
-      auto* param = static_cast<TemplateParamDecl*>(f->templateParams[i]);
-      if (param->isPack)
-      {
-        std::vector<const Ty*> rest(given.begin() + i, given.end());
-        s.pairs.push_back({param, types.pack(Span<const Ty*>{rest.data(), uint32_t(rest.size())})});
-        break;
-      }
-      s.pairs.push_back({param, given[i]});
-    }
-    deduceCall(f, declaredTypeOf(f, &s, depth + 1), std::vector<const Ty*>(want->args.begin(), want->args.end()), s);
-    fillDefaultTemplateArgs(f, s);
+    for (Decl* p : f->templateParams)
+      if (!s.find(p) && static_cast<TemplateParamDecl*>(p)->isPack)
+        s.pairs.push_back({p, types.pack({})});
+    normalizeValueSubst(f->templateParams, s, depth + 1); // (`&typed<u8, 1>` of `template<class T, T V>`: V a u8, the instance a call `typed<u8, 1>()` runs)
     for (Decl* p : f->templateParams)
     {
       const Ty* a = s.find(p);
-      if (!a && static_cast<TemplateParamDecl*>(p)->isPack)
-        a = types.pack({});
       if (!a || !a->isKnown() || types.isDependent(a) || mentionsUnknown(a))
         return std::nullopt;
       target.args.push_back({p, a});
     }
   }
-  {
-    // (`&typed<u8, 1>` of `template<class T, T V>`: V a u8, the instance a call `typed<u8, 1>()` runs)
-    Subst values;
-    for (const auto& [param, arg] : target.args)
-      values.pairs.push_back({param, arg});
-    normalizeValueSubst(f->templateParams, values, depth + 1);
-    for (size_t i = 0; i < target.args.size(); ++i)
-      target.args[i].second = values.pairs[i].type;
-  }
   const Ty* ft = constTargetType(target, depth);
   if (!ft || ft->kind != TyKind::Function)
     return std::nullopt;
-  {
-    // (const, `&` and noexcept as this function has them)
-    Subst s = target.owner ? substFor(target.owner) : Subst{};
-    for (const auto& [param, arg] : target.args)
-      s.pairs.push_back({param, arg});
-    ft = namedFunctionType(f, ft, s.empty() ? nullptr : &s);
-  }
-  // The instance deduced is the one of want's type, or a noexcept one for a want that is none ([over.over] 1); a
-  // parameter call deduction reads otherwise than the type does (`void f(T)` for a `void (*)(int&)`: T = int) is none.
-  if (deduced && ft != want && types.withNoexcept(ft, false) != want)
+  ft = namedFunctionType(f, ft, s.empty() ? nullptr : &s); // (const, `&` and noexcept as this function has them)
+  // The instance deduced is the one of want's type, or a noexcept one for a want that is none ([over.over] 1).
+  if (deduced && ft != want && !losesNoexcept(ft, want))
     return std::nullopt;
   if (member)
     return ConstValue::address(types.memberPointer(ft, target.owner), std::move(target), ConstValue::Kind::MemberPointer);
   return ConstValue::address(types.pointer(ft), std::move(target));
 }
 
-auto GlobalScope::Impl::constOverloadOfType(NameExpr* n, const Ty* want, const TypeContext& ctx, int depth)
-  -> std::optional<std::optional<ConstValue>>
+auto GlobalScope::Impl::recordedFunctionType(const NameExpr* n) -> const Ty*
 {
-  // The walk of an initializer alone (constInitializerOf's copy) has no target to choose by, and took the set's first
-  // function: until 2026-12-01 `constexpr f64 (*f)(f64) = thrice;` beside an i32 thrice(i32) declared first was no
-  // constant, and a template declared first beside a plain function of the type was taken for its instance.
-  if (!n || n->name.empty() || n->name.last().hasTemplateArgs || !want || want->kind != TyKind::Function || types.isDependent(want) ||
-      constLocal(n, ctx))
-    return std::nullopt;
-  Lookup l = throughNamespaceUsing(lookupQualified(n->name, ctx, depth + 1), depth);
-  if (!l.overloads || l.overloads->size() < 2)
-    return std::nullopt;
-  // The plain functions of want's type are one function, however many declarations it has (`extern "C" int
-  // luaopen_base(lua_State*);` beside its definition: Lua's loadedlibs, constant data): the one the name resolved to
-  // when it is one of them, else its first.
+  const Ty* t = n->ty ? types.unqualified(types.stripRef(n->ty)) : nullptr;
+  return t && t->kind == TyKind::Function && !types.isDependent(t) && !mentionsUnknown(t) ? t : nullptr;
+}
+
+auto GlobalScope::Impl::constFunctionOf(const std::vector<FunctionDecl*>& functions, const QualifiedName& name, const Decl* resolved, const TypeContext& ctx, int depth, const Ty* want,
+                                        bool toMember, bool address, bool& several) -> std::optional<ConstValue>
+{
+  several = false;
+  if (!want && !name.last().hasTemplateArgs && !onlyFunction(functions))
+    return std::nullopt; // (several functions: a target's to choose)
   std::vector<FunctionOfTarget> matching;
   std::vector<ConstValue> addresses;
-  for (const Entry& e : *l.overloads)
+  for (FunctionDecl* f : functions)
   {
-    if (!e.decl || e.decl->kind != NodeKind::FunctionDecl)
+    // (a function that is called on an object is a pointer to a member's alone, which its address is, never its name: [over.over] 3)
+    const bool ofObjects = calledOnObject(f);
+    if ((ofObjects && !address) || (want && ofObjects != toMember))
       continue;
-    auto* f = static_cast<FunctionDecl*>(e.decl);
-    std::optional<ConstValue> a = constFunctionAddress(f, n->name, ctx, depth + 1, want);
-    const Ty* at = a && (a->isAddress() || a->isMemberPointer()) && a->type ? types.unqualified(a->type) : nullptr;
-    const Ty* ft = at && (at->kind == TyKind::Pointer || at->kind == TyKind::MemberPointer) && at->inner ? types.unqualified(at->inner) : nullptr;
-    if (!ft || (ft != want && types.withNoexcept(ft, false) != want))
+    std::optional<ConstValue> a = constFunctionAddress(f, name, ctx, depth + 1, want);
+    if (!a || (want && a->type->inner != want && !losesNoexcept(a->type->inner, want)))
       continue;
     Subst s = a->target->owner ? substFor(a->target->owner) : Subst{};
     for (const auto& [param, arg] : a->target->args)
       s.pairs.push_back({param, arg});
+    if (!want && constrained(f) && !constraintsHold(f, s))
+      continue;
     matching.push_back({f, std::move(s)});
-    addresses.push_back(*a);
+    addresses.push_back(std::move(*a));
   }
+  size_t best = 0;
+  if (want)
+    best = chooseForTarget(matching, want->args.size(), resolved, several);
+  else
+    several = std::any_of(matching.begin(), matching.end(), [&](const FunctionOfTarget& m) { return m.function != matching[0].function && !sameFunction(matching[0].function, m.function); });
+  return best < matching.size() && !several ? std::optional<ConstValue>(std::move(addresses[best])) : std::nullopt;
+}
+
+auto GlobalScope::Impl::constOverloadOfType(NameExpr* n, const Ty* want, const TypeContext& ctx, int depth, bool address)
+  -> std::optional<std::optional<ConstValue>>
+{
+  // The walk of an initializer alone (constInitializerOf's copy) has no target to choose by.
+  const bool toMember = want && want->kind == TyKind::MemberPointer;
+  want = want && want->kind != TyKind::Function ? want->inner : want;
+  if (!n || n->name.empty() || !want || want->kind != TyKind::Function || types.isDependent(want) || constLocal(n, ctx))
+    return std::nullopt;
+  const Lookup l = throughNamespaceUsing(lookupQualified(n->name, ctx, depth + 1), depth);
+  if (!l.decl || l.decl->kind != NodeKind::FunctionDecl)
+    return std::nullopt;
+  const std::vector<FunctionDecl*> functions = functionsNamed(l);
+  // (a function that this context does not see, a local class's: the one that the walk found where the name is written)
+  if (n->resolved && n->resolved->kind == NodeKind::FunctionDecl)
+    if (FunctionDecl* only = onlyFunction(functions); only && only != n->resolved && !sameFunction(only, static_cast<FunctionDecl*>(n->resolved)))
+      return std::nullopt;
   bool several = false;
-  const size_t best = chooseForTarget(matching, want->args.size(), n->resolved, several);
-  if (best < matching.size())
-    return std::optional<ConstValue>(addresses[best]);
-  return matching.empty() ? std::nullopt : std::optional<std::optional<ConstValue>>(std::optional<ConstValue>());
+  std::optional<ConstValue> chosen = constFunctionOf(functions, n->name, n->resolved, ctx, depth, want, toMember, address, several);
+  return chosen || several ? std::optional<std::optional<ConstValue>>(std::move(chosen)) : std::nullopt;
 }
 
 auto GlobalScope::Impl::constAddressOf(Expr* operand, const TypeContext& ctx, int depth, const Ty* want) -> std::optional<ConstValue>
@@ -10498,24 +10474,22 @@ auto GlobalScope::Impl::constAddressOf(Expr* operand, const TypeContext& ctx, in
     auto* n = static_cast<NameExpr*>(x);
     Decl* d = n->resolved;
     Lookup l;
-    if (!d || d->kind == NodeKind::TemplateParamDecl)
+    const bool lookedUp = !d || d->kind == NodeKind::TemplateParamDecl;
+    if (lookedUp)
     {
       l = throughNamespaceUsing(lookupQualified(n->name, ctx, depth + 1), depth);
       d = l.decl;
-      if (d && d->kind == NodeKind::FunctionDecl && l.overloads)
-      {
-        int functions = 0;
-        for (const Entry& entry : *l.overloads)
-          functions += entry.decl && entry.decl->kind == NodeKind::FunctionDecl;
-        if (functions != 1)
-          return want ? constOverloadOfType(n, want, ctx, depth).value_or(std::nullopt) : std::nullopt; // the target type's to choose
-      }
     }
-    if (d && d->kind == NodeKind::FunctionDecl && want) // `&thrice` of several functions: the one of want's type
-      if (std::optional<std::optional<ConstValue>> chosen = constOverloadOfType(n, want, ctx, depth))
+    if (d && d->kind == NodeKind::FunctionDecl && want) // `&thrice`: of the name's functions the one of want's type
+      if (std::optional<std::optional<ConstValue>> chosen = constOverloadOfType(n, want, ctx, depth, true))
         return *chosen;
     if (d && d->kind == NodeKind::FunctionDecl)
-      return constFunctionAddress(static_cast<FunctionDecl*>(d), n->name, ctx, depth, want);
+    {
+      bool several = false;
+      return lookedUp ? constFunctionOf(functionsNamed(l), n->name, nullptr, ctx, depth + 1, nullptr, false, true, several)
+                      : constFunctionAddress(static_cast<FunctionDecl*>(d), n->name, ctx, depth,
+                                             !want ? recordedFunctionType(n) : want->kind != TyKind::Function ? want->inner : want);
+    }
     // `&Traits::proc` of a reference to a function: the function's address, which is the reference's value (constAsDeclared).
     if (d && d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef) && constStaticStorage(d))
     {
@@ -11395,7 +11369,7 @@ auto GlobalScope::Impl::constCallThrough(const ConstValue& fn, CallExpr* c, cons
   if (!fn.isAddress() || !fn.target->decl || fn.target->decl->kind != NodeKind::FunctionDecl)
     return std::nullopt;
   auto* f = static_cast<FunctionDecl*>(fn.target->decl);
-  if (!constDefinition(f) || !constRunnableBody(constDefinition(f)->body) || c->args.size() > f->params.size())
+  if (!constDefinition(f) || !constRunnableBody(constDefinition(f)->body))
     return std::nullopt;
   Subst bound = fn.target->owner ? substFor(fn.target->owner) : Subst{};
   for (const auto& [param, arg] : fn.target->args)
@@ -11407,6 +11381,8 @@ auto GlobalScope::Impl::constCallThrough(const ConstValue& fn, CallExpr* c, cons
   std::vector<const Ty*> elementTypes;
   if (!constArguments(c->args, ctx, depth, values, &places, &categories, &elementTypes, &parameters))
     return std::nullopt;
+  if (values.size() > f->params.size() && std::none_of(f->params.begin(), f->params.end(), [](const Decl* p) { return static_cast<const ParamDecl*>(p)->isPack; }))
+    return std::nullopt; // (what a C variadic function's `...` takes)
   LocalStack params = namesAround(f);
   for (const Subst::Pair& p : bound.pairs)
     params.push(static_cast<TemplateParamDecl*>(p.param)->name, p.param);

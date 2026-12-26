@@ -1,0 +1,76 @@
+// spec: a declaration whose class arguments are deduced, `Plain made{only, i64(1)};`, takes the name of a function template or of several functions in its initializer as a call does: the other values give T, and T chooses the function ([over.match.class.deduct], [temp.deduct.call] 6)
+// factorio: none; until 2026-12-26 each such declaration was an error: "nothing here gives the type that chooses its arguments"
+template<typename T> i32 only(T) { return 100 + i32(sizeof(T)); }
+template<typename T> i32 beside(T) { return 1; }
+i32 beside(i64) { return 2; }
+i32 over(i64) { return 3; }
+i32 over(i8) { return 4; }
+
+template<typename T>
+struct Plain
+{
+  i32 run() const { return this.f(this.value); }
+
+  i32 (*f)(T);
+  T value;
+};
+
+template<typename T>
+struct Turned
+{
+  i32 run() const { return this.f(this.value); }
+
+  T value;
+  i32 (*f)(T);
+};
+
+template<typename T>
+struct Kept
+{
+  implicit Kept(i32 (*f)(T), T value) : f(f), value(value) {}
+  i32 run() const { return this.f(this.value); }
+
+  i32 (*f)(T);
+  T value;
+};
+
+template<typename T>
+struct Holder
+{
+  Plain<T> held;
+  i32 more = 0;
+};
+
+i32 braces() { Plain made{only, i64(1)}; return made.run(); }
+i32 parentheses() { Plain made(only, i64(1)); return made.run(); }
+i32 equals() { Plain made = {only, i64(1)}; return made.run(); }
+i32 constant() { const Plain made{&beside, i8(1)}; return made.run(); }
+i32 constantExpression() { constexpr Plain MADE{over, i8(1)}; return MADE.run(); }
+i32 inStatic() { static Plain made{beside, i64(1)}; return made.run(); }
+i32 named() { Plain made{.f = over, .value = i64(1)}; return made.run(); }
+i32 deduced() { auto made = Plain{only, i16(1)}; return made.run(); }
+i32 later() { Turned made{i64(1), over}; return made.run(); }
+i32 laterEquals() { Turned made = {i8(1), &only}; return made.run(); }
+i32 constructed() { Kept made{only, i64(1)}; return made.run(); }
+i32 constructedInParentheses() { Kept made(&beside, i8(1)); return made.run(); }
+i32 constructedEquals() { Kept made = {over, i8(1)}; return made.run(); }
+i32 allocated() { auto* made = new Kept(only, i64(1)); const i32 result = made->run(); delete made; return result; }
+i32 allocatedInBraces() { auto* made = new Plain{beside, i8(1)}; const i32 result = made->run(); delete made; return result; }
+i32 inAnother() { Holder made{Plain{only, i64(1)}, 5}; return made.held.run() + made.more; }
+
+template<typename T>
+i32 inTemplate(T x)
+{
+  Plain made{only, x};
+  Kept kept(beside, x);
+  return 10 * made.run() + kept.run();
+}
+
+i32 main()
+{
+  std::println(braces(), " ", parentheses(), " ", equals(), " ", constant(), " ", constantExpression(), " ", inStatic(), " ",
+               named(), " ", deduced());
+  std::println(later(), " ", laterEquals(), " ", constructed(), " ", constructedInParentheses(), " ", constructedEquals());
+  std::println(allocated(), " ", allocatedInBraces(), " ", inAnother(), " ", inTemplate(i64(1)), " ", inTemplate(i8(1)));
+  return 0;
+}
