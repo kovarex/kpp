@@ -1,0 +1,28 @@
+// spec: `Asks<Outer<i64>::Size>`, an alias template that is a member of a class template's instance, given to a template template parameter: `TT<i8>` is what that instance's alias is for an i8, and so is a member template that takes any number of arguments, `Outer<i64>::Rest`
+// factorio: none; until 2026-12-26 refused: `no constant the compiler could evaluate`
+template<i32 N> struct Num { static constexpr i32 VALUE = N; };
+
+template<template<typename> typename TT> struct Asks { static constexpr i32 VALUE = TT<i8>::VALUE; };
+
+template<typename T> struct Outer
+{
+  template<typename U> using Size = Num<10 * i32(sizeof(T)) + i32(sizeof(U))>;
+  template<typename U> using Pointer = T*;
+  template<typename... Us> struct Rest { static constexpr i32 VALUE = 10 * i32(sizeof(T)) + i32(sizeof...(Us)); };
+};
+struct Base : Outer<i64>
+{
+  static i32 named() { return Asks<Size>::VALUE; }
+};
+
+template<template<typename...> typename TT, typename... Ts> struct Make { static constexpr i32 VALUE = TT<Ts...>::VALUE; };
+template<template<typename> typename TT, typename X> constexpr bool GIVES = std::isSame<TT<i8>, X>;
+template<typename T> i32 through() { return Asks<Outer<T>::Size>::VALUE; }
+
+i32 main()
+{
+  std::println(Asks<Outer<i64>::Size>::VALUE, " ", Asks<Outer<i8>::Size>::VALUE, " ", Base::named(), " ", through<i16>());
+  std::println(Asks<Outer<i64>::Rest>::VALUE, " ", Make<Outer<i8>::Rest>::VALUE, " ", Make<Outer<i64>::Rest, i8, i8>::VALUE);
+  std::println(GIVES<Outer<i64>::Pointer, i64*>, " ", GIVES<Outer<i64>::Pointer, i8*>);
+  return 0;
+}

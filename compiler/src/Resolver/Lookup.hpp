@@ -679,6 +679,8 @@
   // (`IntegralConstant<bool, isSigned<T>>` folds to a bool true, the specialisation's written
   // `true` is typed by its parameter `T V`: the same argument).
   static bool sameArgument(const Ty* a, const Ty* b);
+  // Whether two types are one, or are for some types and constants in the places where a part of one is not known.
+  static bool mayBeSame(const Ty* a, const Ty* b, int depth = 0);
   // sameArgument of two arguments for a template's parameter param: an `auto` one's constants are the same only when their
   // types are too (`Name<Shape::Circle>` is no `Name<Color::Red>`, nor `Name<0>`).
   bool sameArgumentFor(const Decl* param, const Ty* a, const Ty* b);
@@ -690,12 +692,14 @@
   // The primary template's parameter that template argument i is for: its pack takes the rest.
   static Decl* parameterFor(Decl* primary, size_t i);
 
+  // Whether t is a pack whole, `Ts...` (TypeTable::param).
   static bool isPackParam(const Ty* t);
 
-  // A partial specialisation's patterns (`<T, T, R...>`) as types, its own parameters standing for
-  // themselves; a pack expansion is its pack parameter. False when one does not convert.
-  // valueDependent, when given, takes the positions of values the parameters decide (no type holds them yet).
-  bool specializationPatterns(ClassDecl* c, Decl* primary, std::vector<const Ty*>& out, int depth, std::vector<size_t>* valueDependent = nullptr);
+  // Of a specialization c, a class template's or a variable template's (as in all of these): a partial one's patterns
+  // (`<T, T, R...>`) as types, its own parameters standing for themselves. False when one does not convert.
+  // valueDependent, when given, takes the positions of those that are or hold a value the parameters decide, unknown in the pattern
+  // (`Kind<T, Num<i32(sizeof(T))>>`: no type holds it yet).
+  bool specializationPatterns(Decl* c, Decl* primary, std::vector<const Ty*>& out, int depth, std::vector<size_t>* valueDependent = nullptr);
 
   // A specialisation written with fewer arguments than its primary has parameters
   // (`is_optional<Optional<T>>` of `template<typename T, typename Enable = void>`): the rest are
@@ -709,21 +713,30 @@
   // Deduces partial specialisation c's parameters from the arguments: `<T, T, R...>` against
   // <B, B, C> makes T = B and R = {C}, against <C, A, B> it does not match. A pack expansion
   // among the patterns (the last one, as C++ requires) takes the rest of the arguments. An
-  // argument that is itself a pack parameter (the patterns of another specialisation, when
+  // argument that is itself a pack expansion (the patterns of another specialisation, when
   // ordering them) matches only a pack expansion. False when c does not match.
   // (enclosing: a member template's enclosing instance's arguments, bound to its parameters before c's own are deduced)
-  bool matchPatterns(ClassDecl* c, Decl* primary, const std::vector<const Ty*>& args, std::vector<const Ty*>& deduced, int depth,
+  bool matchPatterns(Decl* c, Decl* primary, const std::vector<const Ty*>& args, std::vector<const Ty*>& deduced, int depth,
                      const Subst* enclosing = nullptr);
+
+  // Whether explicit specialization c, `template<> struct S<i32>`, is the one for args, its own arguments completed by the
+  // primary's defaults.
+  bool specializedFor(Decl* c, Decl* primary, const std::vector<const Ty*>& args, int depth);
 
   // Whether partial specialisation a is at least as specialised as b: b's patterns match a's,
   // a's parameters standing for unique types (`<T, T, R...>` is, `<T, F, R...>` is not, either way).
-  bool atLeastAsSpecialized(ClassDecl* a, ClassDecl* b, Decl* primary, int depth);
+  bool atLeastAsSpecialized(Decl* a, Decl* b, Decl* primary, int depth);
+
+  // Of the partial specializations that match some arguments, in the order declared, the place of the one more specialized than
+  // every other; where there is none (C++: ambiguous, [temp.spec.partial.match] 1), the first's, and in tied those that no other
+  // is more specialized than, or all where these are not two.
+  size_t mostSpecialized(const std::vector<Decl*>& matching, Decl* primary, int depth, std::vector<Decl*>& tied);
 
   // The parameters of partial specialisation c that no argument it writes deduces: each one only in a non-deduced context
   // (a value it decides, `F<BoolConstant<isInt<T>>>`; a qualified name, `F<typename T::Type>`) or in none. Such a
   // specialization never matches ([temp.spec.partial.match] 3 makes it ill-formed): the checker's error. Empty when every
   // parameter is deduced, or when the patterns do not convert (their own errors).
-  std::vector<Decl*> undeducedParams(ClassDecl* c, Decl* primary, int depth);
+  std::vector<Decl*> undeducedParams(Decl* c, Decl* primary, int depth);
 
   bool argsDependent(const std::vector<const Ty*>& args);
   // Arguments of which one is no type or constant the checker could work out (an argument whose constant it could not
@@ -739,10 +752,10 @@
   // ambiguous, [temp.spec.partial.match] 1), those no other is more specialized than; the first
   // declared of them is still the result, for the checker to report at the name (checkSpecializationTie); asked without
   // tied, it reports the tie itself, at the first of them.
-  const Ty* matchSpecialization(const Lookup& l, const std::vector<const Ty*>& written, int depth, std::vector<ClassDecl*>* tied = nullptr,
+  const Ty* matchSpecialization(const Lookup& l, const std::vector<const Ty*>& written, int depth, std::vector<Decl*>* tied = nullptr,
                                 const Subst* enclosing = nullptr);
   // The partial specializations that tie, as an error names them: `S<T, int32> (a.kpp:3) and S<Box<T>, U> (a.kpp:4)`.
-  std::string tiedSpecializationsText(const std::vector<ClassDecl*>& tied, Decl* primary, int depth);
+  std::string tiedSpecializationsText(const std::vector<Decl*>& tied, Decl* primary, int depth);
 
   // A name as written, found from context: what lookupWritten finds, a using-declaration of an
   // enumerator taken for that enumerator (usingEnumerator). elementPacks, elementIndex: the name is in

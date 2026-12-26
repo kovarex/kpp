@@ -1,0 +1,43 @@
+// spec: a value that a specialization's parameters compute is equal to another specialization's where the two compute it in the same words from the same types ([temp.over.link] 5, [temp.spec.partial.order]): `Kind<U*, Num<i32(sizeof(U*))>>` is more specialized than `Kind<U, Num<i32(sizeof(U))>>`, a computed value is more specialized than `Num<N>`, and of two alike the constraint decides
+// factorio: none; until 2026-12-26 those of `Kind`, `Rows` and `Constrained` that compute a value were never taken, silently, and the two of `Direct<i32, 4>` were "ambiguous"
+template<i32 N> struct Num {};
+template<i32... NS> struct Nums {};
+template<typename... Ts> struct Row {};
+template<typename T> struct Opt {};
+template<typename T> concept Small = sizeof(T) <= 4;
+
+template<typename T, typename U> struct Kind { static constexpr i32 VALUE = 0; };
+template<typename U> struct Kind<U, Num<i32(sizeof(U))>> { static constexpr i32 VALUE = 1; };
+template<typename U> struct Kind<U*, Num<i32(sizeof(U*))>> { static constexpr i32 VALUE = 2; };
+template<typename U, i32 N> struct Kind<U, Num<N>> { static constexpr i32 VALUE = 3; };
+
+template<typename T, typename U> struct Rows { static constexpr i32 VALUE = 0; };
+template<typename... Ts> struct Rows<Row<Ts...>, Nums<i32(sizeof(Ts))...>> { static constexpr i32 VALUE = 1; };
+template<typename T, typename... Ts> struct Rows<Row<T, Ts...>, Nums<i32(sizeof(T)), i32(sizeof(Ts))...>>
+{
+  static constexpr i32 VALUE = 2;
+};
+template<typename T, typename... Ts> struct Rows<Row<Opt<T>, Ts...>, Nums<i32(sizeof(Opt<T>)), i32(sizeof(Ts))...>>
+{
+  static constexpr i32 VALUE = 3;
+};
+
+template<typename T, typename U> struct Constrained { static constexpr i32 VALUE = 0; };
+template<typename T> struct Constrained<T, Num<i32(sizeof(T))>> { static constexpr i32 VALUE = 1; };
+template<typename T> requires Small<T> struct Constrained<T, Num<i32(sizeof(T))>> { static constexpr i32 VALUE = 2; };
+
+template<typename T, i32 N> struct Direct { static constexpr i32 VALUE = 0; };
+template<typename T> struct Direct<T, i32(sizeof(T))> { static constexpr i32 VALUE = 1; };
+template<typename T> requires Small<T> struct Direct<T, i32(sizeof(T))> { static constexpr i32 VALUE = 2; };
+
+i32 main()
+{
+  std::println(Kind<i32, Num<4>>::VALUE, " ", Kind<i32*, Num<8>>::VALUE, " ", Kind<i32, Num<5>>::VALUE, " ",
+               Kind<i32*, Num<4>>::VALUE);
+  std::println(Rows<Row<>, Nums<>>::VALUE, " ", Rows<Row<i32, i8>, Nums<4, 1>>::VALUE, " ",
+               Rows<Row<Opt<i64>, i8>, Nums<1, 1>>::VALUE, " ",
+               Rows<Row<Opt<i64>, i8>, Nums<1, 2>>::VALUE);
+  std::println(Constrained<i32, Num<4>>::VALUE, " ", Constrained<i64, Num<8>>::VALUE, " ", Constrained<i64, Num<4>>::VALUE);
+  std::println(Direct<i32, 4>::VALUE, " ", Direct<i64, 8>::VALUE, " ", Direct<i64, 4>::VALUE);
+  return 0;
+}

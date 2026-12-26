@@ -1,0 +1,29 @@
+// spec: `isInstanceOf<T, Outer<i64>::Inner>` holds for an `Outer<i64>::Inner<i8>`, not for an `Outer<i8>::Inner<i8>`: the arguments of the class template around a member template are part of it, as of `Take<Outer<i64>::Inner>`; `Outer<T>::Inner` in a template's code is that of its instance
+// factorio: none; until 2026-12-26 it held for both, silently
+template<typename T> struct Outer
+{
+  template<typename U> struct Inner { U u = 0; };
+
+  template<typename X> static constexpr bool OWN = isInstanceOf<X, Inner>;
+};
+template<typename T> struct Opt { T value = 0; };
+
+template<typename X, typename T> constexpr bool OF = isInstanceOf<X, Outer<T>::Inner>;
+
+template<typename X> i32 kind(const X&)
+{
+  if constexpr (isInstanceOf<X, Outer<i64>::Inner>)
+    return 1;
+  if constexpr (isInstanceOf<X, Outer<i8>::Inner>)
+    return 2;
+  return isInstanceOf<X, Opt> ? 3 : 0;
+}
+
+i32 main()
+{
+  std::println(kind(Outer<i64>::Inner<i8>()), " ", kind(Outer<i8>::Inner<i8>()), " ", kind(Outer<i16>::Inner<i8>()), " ",
+               kind(Opt<i8>()));
+  std::println(OF<Outer<i64>::Inner<i8>, i64>, " ", OF<Outer<i64>::Inner<i8>, i8>, " ", OF<Opt<i8>, i8>);
+  std::println(Outer<i64>::OWN<Outer<i64>::Inner<i8>>, " ", Outer<i8>::OWN<Outer<i64>::Inner<i8>>);
+  return 0;
+}

@@ -1,0 +1,27 @@
+// spec: naming a variable template for arguments that two partial specializations match, neither more specialized than the other, is ambiguous, as a class template's ([temp.spec.partial.match] 1): the message names both
+// factorio: none; until 2026-12-26 code generation alone refused it, "the variable template KIND of arguments that are not types and constants it takes"
+// error: variable_template_specializations_that_are_ambiguous_is_error.kpp:18: error: the partial specializations of KIND<int32, int32> are ambiguous: KIND<A, int32> (
+// error: variable_template_specializations_that_are_ambiguous_is_error.kpp:21: error: the partial specializations of ROWS<Row<Opt<int32>>> are ambiguous: ROWS<Row<T, Ts...>> (
+template<typename... Ts> struct Row {};
+template<typename T> struct Opt {};
+
+template<typename A, typename B> constexpr i32 KIND = 0;
+template<typename A> constexpr i32 KIND<A, i32> = 1;
+template<typename B> constexpr i32 KIND<i32, B> = 2;
+
+template<typename T> constexpr i32 ROWS = 0;
+template<typename T, typename... Ts> constexpr i32 ROWS<Row<T, Ts...>> = 1;
+template<typename... Ts> constexpr i32 ROWS<Row<Opt<Ts>...>> = 2;
+
+i32 kind()
+{
+  return KIND<i32, i32>;
+}
+
+template<typename T> i32 rows() { return ROWS<Row<T>>; }
+
+i32 main()
+{
+  std::println(KIND<i64, i32>, " ", ROWS<Row<i64>>, " ", rows<i32>());
+  return kind() + rows<Opt<i32>>();
+}

@@ -666,7 +666,7 @@ PackNames packNamesIn(LambdaExpr* lambda, const Decl* d)
 }
 
 std::string writtenText(Node* root, const std::function<void(const QualifiedName&, std::string&, std::unordered_set<const Node*>&)>& named,
-                        const std::function<void(uint32_t)>& declared)
+                        const std::function<void(uint32_t)>& declared, const std::function<const Ty*(Type*)>& typed)
 {
   std::string out;
   std::unordered_set<const Node*> seenTo;
@@ -675,6 +675,13 @@ std::string writtenText(Node* root, const std::function<void(const QualifiedName
   {
     if (n->kind == NodeKind::ParenExpr || seenTo.count(n))
       return;
+    if (const Ty* t = typed && uint8_t(n->kind) <= uint8_t(NodeKind::PackType) ? typed(static_cast<Type*>(n)) : nullptr)
+    {
+      number(uint64_t(NodeKind::NamedType)); // (as named adds a name that stands for a type)
+      out += "=" + std::to_string(uintptr_t(t)) + " ";
+      seenTo.insert(n);
+      return;
+    }
     // (a name alone is a type to the parser in some places and an expression in others)
     number(uint64_t(n->kind == NodeKind::NameExpr ? NodeKind::NamedType : n->kind));
     switch (n->kind)

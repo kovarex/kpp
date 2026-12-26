@@ -1,0 +1,50 @@
+// spec: a value that a partial specialization's parameters compute, the `Num<i32(sizeof(T))>` of `Kind<T, Num<i32(sizeof(T))>>`, deduces nothing: the specialization matches where that is the argument's once the rest has given the parameters (CWG 1315), as an argument of a class or a function type, for each element of an expansion, for a default of the primary's, in a member template's specialization and in a variable template's
+// factorio: none; until 2026-12-26 it was never taken, silently: each of these was 0
+template<i32 N> struct Num {};
+template<typename... Ts> struct Row {};
+template<typename T> struct Opt {};
+struct Counted { static constexpr i32 COUNT = 3; };
+struct Plain {};
+
+template<typename T, typename U> struct Kind { static constexpr i32 VALUE = 0; };
+template<typename T> struct Kind<T, Num<i32(sizeof(T))>> { static constexpr i32 VALUE = 1; };
+template<typename T> struct Kind<T, Opt<Num<i32(sizeof(T)) * 2>>*> { static constexpr i32 VALUE = 2; };
+template<typename T> struct Kind<T, i32 (*)(Num<i32(sizeof(T))>, T)> { static constexpr i32 VALUE = 3; };
+
+template<typename T, typename U> struct Member { static constexpr i32 VALUE = 0; };
+template<typename T> struct Member<T, Num<T::COUNT>> { static constexpr i32 VALUE = 1; };
+
+template<typename T, typename U> struct Next { static constexpr i32 VALUE = 0; };
+template<i32 N> struct Next<Num<N>, Num<N + 1>> { static constexpr i32 VALUE = 1; };
+
+template<typename T, typename U> struct Packs { static constexpr i32 VALUE = 0; };
+template<typename... Ts> struct Packs<Row<Ts...>, Row<Num<i32(sizeof(Ts))>...>> { static constexpr i32 VALUE = 1; };
+template<typename... Ts> struct Packs<Row<Ts...>, Num<i32(sizeof...(Ts))>> { static constexpr i32 VALUE = 2; };
+
+template<typename T, typename U = Num<i32(sizeof(T))>> struct Defaulted { static constexpr i32 VALUE = 0; };
+template<typename T> struct Defaulted<T*> { static constexpr i32 VALUE = 1; };
+
+template<typename T> struct Outer
+{
+  template<typename U, typename V> struct Inner { static constexpr i32 VALUE = 0; };
+  template<typename U> struct Inner<U, Num<i32(sizeof(T))>> { static constexpr i32 VALUE = 1; };
+};
+
+template<typename T, typename U> constexpr i32 SIZED = 0;
+template<typename T> constexpr i32 SIZED<T, Num<i32(sizeof(T))>> = 1;
+
+i32 main()
+{
+  std::println(Kind<i32, Num<4>>::VALUE, " ", Kind<i32, Num<8>>::VALUE, " ", Kind<i64, Num<8>>::VALUE);
+  std::println(Kind<i32, Opt<Num<8>>*>::VALUE, " ", Kind<i32, Opt<Num<4>>*>::VALUE);
+  std::println(Kind<i32, i32 (*)(Num<4>, i32)>::VALUE, " ", Kind<i32, i32 (*)(Num<8>, i32)>::VALUE);
+  std::println(Member<Counted, Num<3>>::VALUE, " ", Member<Counted, Num<4>>::VALUE, " ", Member<Plain, Num<3>>::VALUE);
+  std::println(Next<Num<4>, Num<5>>::VALUE, " ", Next<Num<4>, Num<4>>::VALUE);
+  std::println(Packs<Row<i32, i8>, Row<Num<4>, Num<1>>>::VALUE, " ", Packs<Row<i32, i8>, Row<Num<4>, Num<4>>>::VALUE, " ",
+               Packs<Row<>, Row<>>::VALUE, " ", Packs<Row<i32, i8>, Num<2>>::VALUE, " ", Packs<Row<i32, i8>, Num<3>>::VALUE);
+  std::println(Defaulted<i32*>::VALUE, " ", Defaulted<i32*, Num<8>>::VALUE, " ", Defaulted<i32*, Num<4>>::VALUE, " ",
+               Defaulted<i32>::VALUE);
+  std::println(Outer<i32>::Inner<i8, Num<4>>::VALUE, " ", Outer<i64>::Inner<i8, Num<4>>::VALUE);
+  std::println(SIZED<i32, Num<4>>, " ", SIZED<i32, Num<8>>);
+  return 0;
+}

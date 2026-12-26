@@ -1,0 +1,40 @@
+// spec: `T[i32(sizeof(T))]` in a partial specialization or a parameter is an array of the bound that T gives: it takes an i32[4], and neither an i32[] nor an i32[5]; its bound deduces nothing, so that `T[N]` is the more general specialization beside it
+// factorio: none; until 2026-12-26 it was a `T[]`, silently: it took an i32[] and no i32[4], for which the `T[N]` beside it was taken
+template<i32 N> struct Num {};
+template<typename A, typename B> struct Two {};
+template<typename T> struct Opt {};
+
+template<typename T> struct Kind { static constexpr i32 VALUE = 0; };
+template<typename T> struct Kind<T[i32(sizeof(T))]> { static constexpr i32 VALUE = 1; };
+template<typename T> struct Kind<Two<T, u8[i32(sizeof(T))]>> { static constexpr i32 VALUE = 2; };
+template<i32 N> struct Kind<Two<Num<N>, u8 (*)[N + 1]>> { static constexpr i32 VALUE = 3; };
+
+template<typename T> struct Beside { static constexpr i32 VALUE = 0; };
+template<typename T> struct Beside<T[]> { static constexpr i32 VALUE = 1; };
+template<typename T> struct Beside<Two<T, u8[i32(sizeof(T))]>> { static constexpr i32 VALUE = 2; };
+template<typename T, i32 N> struct Beside<Two<T, u8[N]>> { static constexpr i32 VALUE = 3; };
+template<typename T> struct Beside<Two<T, u8[]>> { static constexpr i32 VALUE = 4; };
+
+template<typename T> constexpr i32 SQUARE = 0;
+template<typename T> constexpr i32 SQUARE<T[i32(sizeof(T))][i32(sizeof(T))]> = 1;
+
+template<typename T> i32 taken(Opt<T[i32(sizeof(T))]>) { return 1; }
+i32 taken(...) { return 0; }
+template<typename T> i32 pointed(T (*)[i32(sizeof(T))]) { return 1; }
+i32 pointed(...) { return 0; }
+
+i32 four[4];
+i32 five[5];
+
+i32 main()
+{
+  std::println(Kind<i32[4]>::VALUE, " ", Kind<i32[5]>::VALUE, " ", Kind<i32[]>::VALUE);
+  std::println(Kind<Two<i32, u8[4]>>::VALUE, " ", Kind<Two<i32, u8[5]>>::VALUE, " ", Kind<Two<i32, u8[]>>::VALUE);
+  std::println(Kind<Two<Num<3>, u8 (*)[4]>>::VALUE, " ", Kind<Two<Num<3>, u8 (*)[3]>>::VALUE);
+  std::println(Beside<i32[]>::VALUE, " ", Beside<Two<i32, u8[4]>>::VALUE, " ", Beside<Two<i32, u8[5]>>::VALUE, " ",
+               Beside<Two<i32, u8[]>>::VALUE);
+  std::println(SQUARE<i32[4][4]>, " ", SQUARE<i32[4][5]>, " ", SQUARE<i32[5][4]>);
+  std::println(taken(Opt<i32[4]>()), " ", taken(Opt<i32[5]>()), " ", taken(Opt<i32[]>()));
+  std::println(pointed(&four), " ", pointed(&five));
+  return 0;
+}

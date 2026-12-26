@@ -1,0 +1,53 @@
+// spec: `Outer<i64>::Inner` and `Outer<i8>::Inner`, given to a template template parameter, are two templates: `Take<Outer<i64>::Inner>` and `Take<Outer<i8>::Inner>` are two classes, each with its static members, a function template's instances are two with their static locals, and `TT<i8>` in each is that instance's own Inner
+// factorio: none; until 2026-12-26 they were one, silently: the first two lines were `true 1 2` and `1 2`; a value of theirs that names T was "no constant the compiler could evaluate"
+template<typename T> struct Outer
+{
+  template<typename U> struct Inner
+  {
+    static constexpr i32 VALUE = 10 * i32(sizeof(T)) + i32(sizeof(U));
+    U u = 0;
+    T t = 0;
+  };
+
+  template<template<typename> typename TT> struct Asks { static constexpr i32 VALUE = TT<i16>::VALUE; };
+
+  static i32 own() { return Asks<Inner>::VALUE; }
+};
+template<typename T> struct Outer<T*>
+{
+  template<typename U> struct Inner { static constexpr i32 VALUE = 1000 + 10 * i32(sizeof(T)) + i32(sizeof(U)); };
+};
+
+template<template<typename> typename TT> struct Take
+{
+  static i32 count() { return ++This::calls; }
+
+  static inline i32 calls = 0;
+};
+template<template<typename> typename TT> i32 number()
+{
+  static i32 n = 0;
+  return ++n;
+}
+template<template<typename> typename TT> struct Asks { static constexpr i32 VALUE = TT<i8>::VALUE; };
+template<template<typename> typename TT> struct Derives : TT<i16> {};
+template<typename T> i32 through() { return Asks<Outer<T>::Inner>::VALUE; }
+template<template<typename> typename TT, typename A> i32 deduced(const TT<A>&) { return Asks<TT>::VALUE; }
+template<template<typename> typename TT, typename A, typename B> bool alike(const TT<A>&, const TT<B>&) { return true; }
+bool alike(...) { return false; }
+
+i32 main()
+{
+  std::println(std::isSame<Take<Outer<i64>::Inner>, Take<Outer<i8>::Inner>>, " ", Take<Outer<i64>::Inner>::count(), " ",
+               Take<Outer<i8>::Inner>::count());
+  std::println(number<Outer<i64>::Inner>(), " ", number<Outer<i8>::Inner>());
+  std::println(Asks<Outer<i64>::Inner>::VALUE, " ", Asks<Outer<i8>::Inner>::VALUE, " ", Asks<Outer<i8*>::Inner>::VALUE);
+  std::println(Derives<Outer<i64>::Inner>::VALUE, " ", Derives<Outer<i8>::Inner>::VALUE, " ", Outer<i64>::own(), " ",
+               Outer<i8>::own());
+  std::println(through<i64>(), " ", through<i8>(), " ", through<i8*>());
+  std::println(deduced(Outer<i64>::Inner<i16>()), " ", deduced(Outer<i8>::Inner<i16>()));
+  std::println(alike(Outer<i64>::Inner<i16>(), Outer<i64>::Inner<i8>()), " ",
+               alike(Outer<i64>::Inner<i16>(), Outer<i8>::Inner<i8>()));
+  std::println(std::isSame<Take<Outer<i8>::Inner>, Take<Outer<i8>::Inner>>);
+  return 0;
+}

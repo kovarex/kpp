@@ -1,0 +1,20 @@
+// spec: a partial specialization may expand a pack only as its last argument ([temp.spec.partial.general] 9.4): nothing says where another one ends; inside an argument, `Row<Ts..., i32>`, it deduces nothing either, so such a specialization never matches
+// factorio: none; until 2026-12-26 it was accepted and matched by the arguments' places, silently
+// error: partial_specialization_with_a_pack_before_its_last_argument_is_error.kpp:8: error: this partial specialization of Last expands a pack before its last argument, and no argument says where the pack ends: only the last one may be an expansion
+// error: partial_specialization_with_a_pack_before_its_last_argument_is_error.kpp:11: error: this partial specialization of LAST expands a pack before its last argument, and no argument says where the pack ends: only the last one may be an expansion
+// error: partial_specialization_with_a_pack_before_its_last_argument_is_error.kpp:14: error: this partial specialization of Inside never matches: no argument it writes deduces its parameter Ts (a value computed from it, a name qualified by it or a decltype deduces nothing), so no instance takes it
+template<typename... Ts> struct Row {};
+template<typename... Ts> struct Last { static constexpr i32 VALUE = 0; };
+template<typename... Ts> struct Last<Ts..., i32> { static constexpr i32 VALUE = 1; };
+
+template<typename... Ts> constexpr i32 LAST = 0;
+template<typename T, typename... Ts> constexpr i32 LAST<Row<Ts>..., T> = 1;
+
+template<typename T> struct Inside { static constexpr i32 VALUE = 0; };
+template<typename... Ts> struct Inside<Row<Ts..., i32>> { static constexpr i32 VALUE = 1; };
+
+i32 main()
+{
+  std::println(Last<i64, i32>::VALUE, " ", Inside<Row<i64, i32>>::VALUE);
+  return LAST<Row<i32>, i32>;
+}

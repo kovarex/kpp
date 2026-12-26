@@ -1,0 +1,64 @@
+// spec: [temp.alias] 2, [temp.deduct.type] 9: an alias template that the pattern of an expansion names is the type that it writes, so that `Row<Opts<Ts>...>`, with `Opts<Ts...>` a `Row<Opt<Ts>...>`, is `Row<Row<Opt<Ts>>...>`: partial specializations of class and variable templates, calls and conversion functions take any number of such arguments
+// factorio: none; until 2026-12-26 such a pattern took one element alone, and a `Row<Row<i32, i8>>` where it writes `Row<Same<Ts>...>`: the primary template and `given(...)` were taken for two, silently (0 for 102, and 102 for 0), and the conversion function was refused
+template<typename... Ts> struct Row {};
+template<typename T> struct Opt {};
+template<typename A, typename B> struct Two {};
+template<typename... Ts> using Same = Row<Ts...>;
+template<typename... Ts> using Opts = Row<Opt<Ts>...>;
+template<typename K, typename... Ts> using Pairs = Row<Two<K, Ts>...>;
+template<typename... Ts> using Pointers = Row<Ts*...>;
+
+template<typename T> struct Rows { static const i32 COUNT = 0; };
+template<typename... Ts> struct Rows<Row<Same<Ts>...>> { static const i32 COUNT = 100 + i32(sizeof...(Ts)); };
+
+template<typename T> struct Marked { static const i32 COUNT = 0; };
+template<typename... Ts> struct Marked<Row<Same<Ts, i32>...>> { static const i32 COUNT = 100 + i32(sizeof...(Ts)); };
+
+template<typename T> struct Nested { static const i32 COUNT = 0; };
+template<typename... Ts> struct Nested<Row<Opts<Ts, Opt<Ts>>...>> { static const i32 COUNT = 100 + i32(sizeof...(Ts)); };
+
+template<typename T> struct Keyed { static const i32 COUNT = 0; };
+template<typename K, typename... Ts> struct Keyed<Row<Pairs<K, Ts>...>> { static const i32 COUNT = 100 + i32(sizeof...(Ts)); };
+
+template<typename T> struct Both { static const i32 COUNT = 0; };
+template<typename... Ts> struct Both<Row<Opts<Ts...>, Opts<Ts>...>> { static const i32 COUNT = 100 + i32(sizeof...(Ts)); };
+
+template<typename T> constexpr i32 COUNT = 0;
+template<typename... Ts> constexpr i32 COUNT<Row<Pointers<Ts>...>> = 100 + i32(sizeof...(Ts));
+
+i32 given(...) { return 0; }
+template<typename... Ts> i32 given(Row<Opts<Ts>...>) { return 100 + i32(sizeof...(Ts)); }
+
+// (each parameter of its own)
+i32 each(...) { return 0; }
+template<typename... Ts> i32 each(Opts<Ts>...) { return 100 + i32(sizeof...(Ts)); }
+
+struct Source
+{
+  template<typename... Ts> implicit operator Row<Opts<Ts>...>() const
+  {
+    std::print("of ", sizeof...(Ts), " ");
+    return Row<Opts<Ts>...>();
+  }
+};
+template<typename T> void take(T) {}
+
+i32 main()
+{
+  std::println(Rows<Row<Row<i32>, Row<i8>>>::COUNT, " ", Rows<Row<Row<i32>>>::COUNT, " ", Rows<Row<>>::COUNT);
+  std::println(Rows<Row<Row<i32, i8>>>::COUNT);
+  std::println(Marked<Row<Row<i64, i32>, Row<i8, i32>>>::COUNT, " ", Marked<Row<Row<i32, i8>>>::COUNT);
+  std::println(Nested<Row<Row<Opt<i32>, Opt<Opt<i32>>>, Row<Opt<i8>, Opt<Opt<i8>>>>>::COUNT);
+  std::println(Nested<Row<Row<Opt<i32>, Opt<Opt<i8>>>>>::COUNT);
+  std::println(Keyed<Row<Row<Two<i64, i32>>, Row<Two<i64, i8>>>>::COUNT);
+  std::println(Keyed<Row<Row<Two<i64, i32>>, Row<Two<i16, i8>>>>::COUNT);
+  std::println(Both<Row<Row<Opt<i32>, Opt<i8>>, Row<Opt<i32>>, Row<Opt<i8>>>>::COUNT);
+  std::println(Both<Row<Row<Opt<i32>, Opt<i8>>, Row<Opt<i32>>>>::COUNT);
+  std::println(COUNT<Row<Row<i32*>, Row<i8*>>>, " ", COUNT<Row<Row<i32*>, Row<i8>>>);
+  std::println(given(Row<Row<Opt<i32>>, Row<Opt<i8>>>()), " ", given(Row<>()), " ", given(Row<Row<Opt<i32>, Opt<i8>>>()));
+  std::println(each(Row<Opt<i32>>(), Row<Opt<i8>>()), " ", each(), " ", each(Row<Opt<i32>>(), Row<Opt<i8>, Opt<i8>>()));
+  take<Row<Row<Opt<i32>>, Row<Opt<i8>>>>(Source());
+  take<Row<>>(Source());
+  std::println("");
+  return 0;
+}

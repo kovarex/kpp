@@ -1,0 +1,33 @@
+// spec: a pack that an expansion names only where nothing is deduced, `Row<typename Id<Us>::Type...>`, `i32 (*)(std::RemoveReference<Us>...)`, is deduced by the other parameters, and the arguments must be what that gives; a pack written in the call stays as written while the rest of the expansion's pattern is deduced
+// factorio: none; until 2026-12-26 the overload beside each was called for most of them, silently
+template<typename... Ts> struct Row {};
+template<typename A, typename B> struct Two {};
+template<typename T> struct Id { using Type = T; };
+template<typename... Ts> constexpr i32 BYTES = (0 + ... + i32(sizeof(Ts)));
+
+template<typename... Ts, typename K> i32 given(Row<Two<K, Ts>...>) { return 100 * i32(sizeof(K)) + BYTES<Ts...>; }
+i32 given(...) { return 0; }
+template<typename... Ts> i32 called(i32 (*)(std::RemoveReference<Ts>...), Ts&&...) { return BYTES<std::RemoveReference<Ts>...>; }
+i32 called(...) { return 0; }
+template<typename... Ts> i32 members(Row<typename Id<Ts>::Type...>, Ts...) { return BYTES<Ts...>; }
+i32 members(...) { return 0; }
+template<typename... Ts, typename... Us> i32 mixed(Row<Two<Ts, typename Id<Us>::Type>...>, Us...)
+{
+  return 100 * BYTES<Ts...> + BYTES<Us...>;
+}
+i32 mixed(...) { return 0; }
+
+i32 takes(i32, i8) { return 1; }
+i32 number = 1;
+i8 small = 2;
+
+i32 main()
+{
+  std::println(given(Row<Two<i32, i64>, Two<i32, i8>>()), " ", given<i64, i8>(Row<Two<i32, i64>, Two<i32, i8>>()));
+  std::println(called(takes, number, small), " ", called(takes, small, number), " ", called(takes, 1, small));
+  std::println(members(Row<i32, i8>(), number, small), " ", members(Row<i32, i8>(), small, number), " ",
+               members(Row<i32>(), number, small));
+  std::println(mixed(Row<Two<i64, i32>, Two<i16, i8>>(), number, small), " ",
+               mixed(Row<Two<i64, i8>, Two<i16, i8>>(), number, small));
+  return 0;
+}

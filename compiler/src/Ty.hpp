@@ -21,7 +21,8 @@ enum class TyKind : uint8_t
   LRef,    // inner
   RRef,    // inner
   Array,   // inner, count (0 = unknown bound, unless value = 1: a bound of 0 written, `T[0]`, the GNU extension clang takes, a
-           // type of its own beside `T[]`: TypeTable::array's zeroBound)
+           // type of its own beside `T[]`: TypeTable::array's zeroBound); decl = the parameter N of a template's `T[N]`
+           // (TypeTable::dependentArray), args[0] = a bound that its parameters compute (TypeTable::computedArray)
   Function,// inner = result, args = parameters, variadic; count: bit 0 C's calling convention, bit 1 noexcept,
            // bits 2 to 5 a member function's qualifiers (TypeTable::function);
            // decl = the bool template parameter N of `noexcept(N)`, a pattern (TypeTable::function)
@@ -62,9 +63,12 @@ struct Ty
   // A function as an argument (TypeTable::functionValue): the class template's instance whose static member it is, or null.
   const Ty* functionInstance() const { return kind == TyKind::Value && count == 2 && !args.empty() ? args[0] : nullptr; }
   bool isZeroBound() const { return kind == TyKind::Array && value == 1; } // `T[0]` (TypeTable::array's zeroBound)
-  // An array whose bound is not known: `T[]` (not `T[0]`, nor `T[N]` with N a parameter).
-  bool isUnboundedArray() const { return kind == TyKind::Array && count == 0 && value == 0 && !decl; }
+  // An array of no bound: `T[]` (not `T[0]`, nor one whose bound a template's parameters decide, `T[N]`, `T[i32(sizeof(T))]`).
+  bool isUnboundedArray() const { return kind == TyKind::Array && count == 0 && value == 0 && !decl && args.empty(); }
+  const Ty* computedBound() const { return kind == TyKind::Array && !args.empty() ? args[0] : nullptr; } // TypeTable::computedArray's
   bool isDependentTrait() const { return kind == TyKind::DependentMember && count == 1; } // TypeTable::dependentTrait
+  // The template parameter that this type itself names, beside those of inner and args: a parameter's own type, `T[N]`, `void () noexcept(N)`.
+  Decl* namedParam() const { return kind == TyKind::Param || kind == TyKind::Array || kind == TyKind::Function ? decl : nullptr; }
 
   TyKind kind;
   uint8_t bits = 0;
@@ -82,6 +86,11 @@ struct Ty
   // A class template's instance: 1 once something has looked into it (TypeTable::lookInto). No part of the type's identity.
   // Written from several threads, through atomic_ref.
   mutable uint8_t lookedInto = 0;
+  // In a list of arguments (a class's, a template template parameter's, a function type's parameters): the expansion of a pattern
+  // whose packs are not bound, the `Opt<Ts>...` of `Row<Opt<Ts>...>`, which stands for an argument per element: the pattern with
+  // this mark (TypeTable::expansion). A pack's parameter has it, as `Ts...` (TypeTable::param); without it, it is an element of the
+  // pack, what the pack's name is in an expansion's pattern: `Row<Pair<Ts, Row<Ts...>>...>` holds both.
+  bool isExpansion = false;
   int64_t value = 0; // Value kinds; a brace list's designators (TypeTable::designatorsOf)
   const Ty* inner = nullptr;
   Span<const Ty*> args;

@@ -1,0 +1,20 @@
+// spec: `last(Row<Ts..., i32>)`: an expansion that is not the last of its arguments makes the whole list deduce nothing ([temp.deduct.type] 9), so that Ts is what the call writes, and none where it writes nothing
+// factorio: none; until 2026-12-26 it deduced from the arguments' places: `taken(Row<i64, i32>())` called the first one, silently, `taken(Row<i32>())` did not, and `last(Row<i64, i32>())` was refused by code generation
+template<typename... Ts> struct Row {};
+template<typename... Ts> i32 last(Row<Ts..., i32>) { return i32(sizeof...(Ts)); }
+i32 last(...) { return -1; }
+
+template<typename T, typename... Ts> i32 also(Row<Ts..., i32>, T) { return i32(sizeof(T)) * 10 + i32(sizeof...(Ts)); }
+i32 also(...) { return -1; }
+
+template<typename... Ts> i32 taken(Row<Ts..., i32>) { return 1; }
+i32 taken(...) { return 0; }
+
+i32 main()
+{
+  std::println(taken(Row<i32>()), " ", taken(Row<i64, i32>()), " ", taken<i64>(Row<i64, i32>()));
+  std::println(last(Row<i32>()), " ", last(Row<i64, i32>()), " ", last(Row<i32, i32>()));
+  std::println(last<i64>(Row<i64, i32>()), " ", last<i64, i8>(Row<i64, i8, i32>()));
+  std::println(also(Row<i32>(), i16(1)), " ", also(Row<i64, i32>(), i16(1)), " ", also<i16, i64>(Row<i64, i32>(), i16(1)));
+  return 0;
+}

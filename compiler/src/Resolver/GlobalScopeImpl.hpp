@@ -759,6 +759,10 @@ namespace resolver_detail
     // never made one; searching them only took time, each base of a Tuple's chain for each pattern of each lookup of
     // TupleElement (OpenTTD's dispatch table: 46 s of checking, 2026-12-01).
     bool ofSpecialization = false;
+    // Deducing the pattern of a pack expansion from one argument: the packs of which this binds an element, none of them whole.
+    const std::vector<Decl*>* elementPacks = nullptr;
+    // Substituting such a pattern for one element of its packs: the arguments with the packs whole, for the expansions in it.
+    const Subst* wholePacks = nullptr;
   };
   // The arguments of a query about one instantiation, as the resolver binds them.
   inline Subst toSubst(const TemplateArgs& args)

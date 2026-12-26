@@ -1,0 +1,21 @@
+// spec: a value that a specialization's parameters compute is no number yet where two are compared: beside `Pair<T, Num<4>>`, `Pair<T, Num<i32(sizeof(T))>>` is neither more nor less specialized, and `Pair<i32, Num<4>>`, which both match, is ambiguous ([temp.spec.partial.match] 1), in a class template and in a variable template
+// factorio: none; until 2026-12-26 the one with the computed value was never taken, so that the other one was, silently
+// error: specializations_with_computed_values_that_are_ambiguous_is_error.kpp:8: error: the partial specializations of Pair<int32, Num<4>> are ambiguous: Pair<T, Num<(a value its parameters decide)>> (
+// error: specializations_with_computed_values_that_are_ambiguous_is_error.kpp:17: error: the partial specializations of Pair<int32, Num<4>> are ambiguous: Pair<T, Num<(a value its parameters decide)>> (
+// error: specializations_with_computed_values_that_are_ambiguous_is_error.kpp:21: error: the partial specializations of PAIR<int32, Num<4>> are ambiguous: PAIR<T, Num<(a value its parameters decide)>> (
+template<i32 N> struct Num {};
+template<typename T, typename U> struct Pair { static constexpr i32 VALUE = 0; };
+template<typename T> struct Pair<T, Num<i32(sizeof(T))>> { static constexpr i32 VALUE = 1; };
+template<typename T> struct Pair<T, Num<4>> { static constexpr i32 VALUE = 2; };
+template<typename T, typename U> constexpr i32 PAIR = 0;
+template<typename T> constexpr i32 PAIR<T, Num<i32(sizeof(T))>> = 1;
+template<typename T> constexpr i32 PAIR<T, Num<4>> = 2;
+
+i32 main()
+{
+  std::println(Pair<i64, Num<8>>::VALUE, " ", Pair<i64, Num<4>>::VALUE, " ", PAIR<i64, Num<8>>, " ", PAIR<i64, Num<4>>);
+  std::println(Pair<i32, Num<4>>::VALUE);
+  return 0;
+}
+
+i32 variable() { return PAIR<i32, Num<4>>; }

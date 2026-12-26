@@ -9975,11 +9975,11 @@ auto GlobalScope::Impl::constVariableInstance(const ConstTarget& t, Subst& s) ->
   Subst bound;
   for (const auto& [param, arg] : t.args)
     bound.pairs.push_back({param, arg});
-  VariableDecl* source = variableInstanceSource(static_cast<VariableDecl*>(t.decl), bound, s);
+  const Subst outer = t.owner ? substFor(t.owner) : Subst{};
+  VariableDecl* source = variableInstanceSource(static_cast<VariableDecl*>(t.decl), bound, t.owner ? &outer : nullptr, s);
   // (a member variable template of a class template's instance: its classes' parameters too, as variableTemplateValue's)
   if (source && t.owner)
   {
-    Subst outer = substFor(t.owner);
     for (Decl* p = source->parent; p; p = p->parent)
       for (Decl* tp : p->templateParams)
         if (const Ty* a = outer.find(tp); a && !s.find(tp))
@@ -13453,8 +13453,9 @@ auto GlobalScope::Impl::constNew(NewExpr* n, const TypeContext& ctx, int depth) 
   else if (t->kind == TyKind::Array)
   {
     // `using Row = i32[3]; new Row`, `new T[]{a, b}`
-    array = t->count || t->isZeroBound() || !list ? t : arrayOfValues(t, list->args, ctx);
-    if (!list && !array->count && !array->isZeroBound())
+    const bool counted = list && t->isUnboundedArray();
+    array = counted ? arrayOfValues(t, list->args, ctx) : t;
+    if (!counted && !array->count && !array->isZeroBound())
       return std::nullopt;
     t = types.unqualified(t->inner);
   }

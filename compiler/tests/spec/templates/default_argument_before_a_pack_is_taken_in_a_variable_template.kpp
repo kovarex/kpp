@@ -1,0 +1,18 @@
+// spec: a variable template's default argument may stand before its pack, as a class template's may ([temp.param] 14): `COUNTED<i32>` is `COUNTED<i32, 4>` with an empty pack, and a specialization that names the default alone is taken for it
+// factorio: none; until 2026-12-26 `COUNTED<i32>` was refused by code generation
+template<typename T, i32 N = 4, typename... Ts> constexpr i32 COUNTED = N + i32(sizeof...(Ts));
+template<typename T> constexpr i32 COUNTED<T*> = 40;
+template<typename T, i32 N> constexpr i32 COUNTED<T*, N, T> = 50 + N;
+
+template<typename T, typename U = i8, typename... Ts> struct Counted
+{
+  static constexpr i32 VALUE = i32(sizeof(U)) + 10 * i32(sizeof...(Ts));
+};
+
+i32 main()
+{
+  std::println(COUNTED<i32>, " ", COUNTED<i32, 7>, " ", COUNTED<i32, 7, i8, i8>, " ", COUNTED<i32*>, " ", COUNTED<i32*, 5>, " ",
+               COUNTED<i32*, 5, i32>);
+  std::println(Counted<i32>::VALUE, " ", Counted<i32, i64>::VALUE, " ", Counted<i32, i64, i8>::VALUE);
+  return 0;
+}

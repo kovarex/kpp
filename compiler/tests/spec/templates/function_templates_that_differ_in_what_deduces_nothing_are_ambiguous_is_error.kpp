@@ -1,0 +1,23 @@
+// spec: what deduces nothing makes no function template more specialized than another ([temp.func.order] 3, [temp.deduct.partial] 4, 12): `pair(A, B)` is not less specialized than `pair(A, typename Id<A>::Type)`, whose B nothing deduces, nor is `rows(Two<Row<Ts...>, Nums<NS...>>)` than one that computes its numbers from Ts, so that a call which both take is ambiguous
+// factorio: none; until 2026-12-26 the second pair and the first rows were called, silently
+// error: function_templates_that_differ_in_what_deduces_nothing_are_ambiguous_is_error.kpp:19: error: the call of pair with (int32, int32) is ambiguous between int32(A, B) (
+// error: function_templates_that_differ_in_what_deduces_nothing_are_ambiguous_is_error.kpp:23: error: the call of rows with (Two<Row<int32, int8>, Nums<4, 1>>) is ambiguous between int32(Two<Row<Ts...>, Nums<<unknown>...>>) (
+template<i32... NS> struct Nums {};
+template<typename... Ts> struct Row {};
+template<typename A, typename B> struct Two {};
+template<typename T> struct Id { using Type = T; };
+
+template<typename A, typename B> i32 pair(A, B) { return 1; }
+template<typename A> i32 pair(A, typename Id<A>::Type) { return 2; }
+
+template<typename... Ts> i32 rows(Two<Row<Ts...>, Nums<i32(sizeof(Ts))...>>) { return 1; }
+template<typename... Ts, i32... NS> i32 rows(Two<Row<Ts...>, Nums<NS...>>) { return 2; }
+
+i32 main()
+{
+  std::println(rows(Two<Row<i32>, Nums<5>>()));
+  std::println(pair(1, 2));
+  return 0;
+}
+
+i32 other() { return rows(Two<Row<i32, i8>, Nums<4, 1>>()); }

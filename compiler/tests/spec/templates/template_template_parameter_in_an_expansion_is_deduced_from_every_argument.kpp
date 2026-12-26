@@ -1,0 +1,37 @@
+// spec: [temp.deduct.type] 8, 9: `Row<TT<Ts>...>`, TT a template template parameter, takes any number of arguments that are instances of one template, each giving an element of Ts
+// factorio: none; until 2026-12-26 such a pattern took one argument alone: the primary template, `given(...)` and `each(...)` were taken for two, silently (0 for 102)
+template<typename... Ts> struct Row {};
+template<typename T> struct Opt {};
+template<typename T, i32 N = 3> struct Fixed {};
+template<typename A, typename B> struct Two {};
+
+template<typename T> struct Of { static const i32 COUNT = 0; };
+template<template<typename> typename TT, typename... Ts> struct Of<Row<TT<Ts>...>>
+{
+  static const i32 COUNT = 100 + i32(sizeof...(Ts));
+};
+
+template<typename T> constexpr i32 COUNT = 0;
+template<template<typename...> typename TT, typename K, typename... Ts>
+constexpr i32 COUNT<Row<TT<K, Ts>...>> = 100 + i32(sizeof...(Ts));
+
+// (what leaves out a defaulted argument is the instance with it)
+template<typename T> struct Defaulted { static const i32 COUNT = 0; };
+template<typename... Ts> struct Defaulted<Row<Fixed<Ts>...>> { static const i32 COUNT = 100 + i32(sizeof...(Ts)); };
+
+i32 given(...) { return 0; }
+template<template<typename> typename TT, typename... Ts> i32 given(Row<TT<Ts>...>) { return 100 + i32(sizeof...(Ts)); }
+
+// (each parameter of its own)
+i32 each(...) { return 0; }
+template<template<typename> typename TT, typename... Ts> i32 each(TT<Ts>...) { return 100 + i32(sizeof...(Ts)); }
+
+i32 main()
+{
+  std::println(Of<Row<Opt<i32>, Opt<i8>>>::COUNT, " ", Of<Row<Opt<i32>>>::COUNT, " ", Of<Row<Opt<i32>, i8>>::COUNT);
+  std::println(COUNT<Row<Two<i32, i8>, Two<i32, i64>>>, " ", COUNT<Row<Two<i32, i8>, Two<i8, i64>>>);
+  std::println(Defaulted<Row<Fixed<i32>, Fixed<i8>>>::COUNT, " ", Defaulted<Row<Fixed<i32>, Fixed<i8, 4>>>::COUNT);
+  std::println(given(Row<Opt<i32>, Opt<i8>>()), " ", given(Row<Opt<i32>, i8>()));
+  std::println(each(Opt<i32>(), Opt<i8>()), " ", each(Opt<i32>(), i8(1)));
+  return 0;
+}

@@ -303,10 +303,15 @@
   // those of the class templates the alias is declared in) applied to written arguments: the alias's type with them. use: set
   // to the alias and what its parameters are bound to.
   const Ty* applyAliasTemplate(const Ty* bound, const std::vector<const Ty*>& written, int depth, AliasUse* use = nullptr);
-  // The class that class template cls, bound to a template template parameter, makes of the arguments the parameter is applied to,
+  // A template as a template template argument, of a name found as l: its class (or the alias) with the arguments of the class
+  // templates around it alone, those of the instance that the name names it in (`Take<Outer<i64>::Inner>`).
+  const Ty* templateNamed(const QualifiedName& name, const Lookup& l, const TypeContext& ctx, int depth);
+  // Whether t, a class, is such a template and no instance of one.
+  bool isTemplateItself(const Ty* t);
+  // The class that class template of, bound to a template template parameter, makes of the arguments the parameter is applied to,
   // a pack's elements each: its defaults for the parameters they leave ([temp.arg.template] 3), and no more of them than it has
   // parameters (`S<V, A>` with S a Store<T>, which C++ refuses, is Store<V>). Unknown where one is missing: no type forms.
-  const Ty* appliedTemplate(Decl* cls, std::vector<const Ty*> args, int depth);
+  const Ty* appliedTemplate(const Ty* of, std::vector<const Ty*> args, int depth);
   // The arguments that the template template parameter p is applied to, with the default arguments of its own list for those they
   // leave ([temp.param] 14: `C<i8>` of `template<typename T, typename U = i32> class C` is C<i8, i32>, whatever the template
   // bound to C has for its second parameter). around: what the parameters of p's template are bound to, null in itself.
@@ -697,13 +702,12 @@
                     Scope* scope = nullptr);
 
   // An expansion's pattern where ctx binds the packs it names: each, with the context of every element in turn (true); once,
-  // with ctx and its packs whole, where ctx binds none of them, and a bare pack's (false); nullopt for packs of different
-  // lengths, which expand to nothing.
+  // with ctx and its packs whole, where ctx binds none of them, and a bare pack's (false: TypeTable::expansion of what the pattern
+  // is there is the expansion); nullopt for packs of different lengths, which expand to nothing.
   std::optional<bool> forEachElement(Type* pattern, const TypeContext& ctx, const std::function<void(const TypeContext&)>& each);
 
-  // Whether t stands for any number of types or constants in a list of them: a pack's parameter, whole, or a reference or a
-  // pointer to it, whose expansion the type itself is.
-  static bool standsForAny(const Ty* t);
+  // Whether t stands for any number of types or constants in a list of them (Ty::isExpansion).
+  static bool standsForAny(const Ty* t) { return t && t->isExpansion; }
   // Whether count arguments are as many as a template with these parameters has, defaults included.
   static bool countFits(Span<Decl*> params, size_t count);
   // The arguments of the class template def once an expansion among them has its elements (`Fixed<T, extra...>` with an extra
@@ -727,13 +731,24 @@
   // Does `t` mention one of the given template parameters?
   static bool dependsOn(const Ty* t, Span<Decl*> params);
 
-  // A class's argument list against an instance's: element by element, a trailing parameter
-  // pack taking the rest as a pack (`TList<Ts...>` given TList<int, float>: Ts = int, float), as
-  // an applied template template parameter's does below; a trailing reference or pointer to a pack an
-  // element from each argument left (`TList<Ts&...>` given TList<int&, float&>: Ts = int, float).
-  void deduceClassArgs(Span<const Ty*> patterns, Span<const Ty*> args, Subst& out, int depth);
-  // The pack a reference or pointer type is to (`Ts&`, `const Ts&`, `Ts*`, `Ts**`), or null.
-  Decl* packUnderReferenceOrPointer(const Ty* t);
+  // A list of arguments (a class's, an applied template template parameter's, a function type's parameters) against an instance's:
+  // one by one, a pack at the end taking the rest as a pack (`TList<Ts...>` given TList<int, float>: Ts = int, float), another
+  // expansion there an element from each argument left (`TList<Ts&...>` given TList<int&, float&>: the same; deduceExpansion).
+  // One before the last argument leaves the whole list undeduced ([temp.deduct.type] 9), but for a list that holds an argument for
+  // each parameter of of, the class or enumeration whose arguments they are (argumentPerParameter).
+  void deduceClassArgs(Decl* of, Span<const Ty*> patterns, Span<const Ty*> args, Subst& out, int depth);
+  // The arguments of class type t as an instance of the template that pattern names, a class template (`Opt<T>`) or a template
+  // template parameter (`TT<T>`: the arguments of t's own template, where the parameter takes that one); none where it is none.
+  std::optional<std::vector<const Ty*>> argumentsFor(const Ty* pattern, const Ty* t, int depth);
+  // Such a pattern from class type a: from its own arguments, or, for a call's parameter that these do not make the type of, from
+  // the one base, direct or not, that the pattern makes ([temp.deduct.call] 4.3: of two of them, one deriving from the other, it is
+  // that one).
+  void deduceInstance(const Ty* pattern, const Ty* a, Subst& out, int depth);
+  // The bases of class type t that fits holds for, each once: in each branch the first, whose own bases are not asked.
+  void nearestBases(const Ty* t, int depth, const std::function<bool(const Ty*)>& fits, std::vector<const Ty*>& out);
+  // The elements of the packs that expansion's pattern names, one from each of args, and what these give its other parameters,
+  // alike; out.failed where one of args is not what the pattern makes.
+  void deduceExpansion(const Ty* expansion, Span<const Ty*> args, Subst& out, int depth);
 
   // Deduction from a template argument (a specialisation's pattern, an argument of a class
   // template's instance): a parameter takes the argument as it is, a reference type included
@@ -757,11 +772,12 @@
   // The template parameter a parameter pack's type is, under references (`const Args&...` -> Args).
   static Decl* packParamOf(const Ty* t);
 
-  // The template parameter packs a type names anywhere (`auto C::*...`: C and the invented one).
+  // The template parameter packs of which a pattern names an element (`auto C::*...`: C and the invented one), not those that an
+  // expansion among its arguments expands itself.
   static void packParamsIn(const Ty* t, std::vector<Decl*>& out, int depth = 0);
-  // Whether a pack has a known number of elements: not one with an element that names a pack parameter, such as the class's own
-  // `Ts...` in the class template's own code, which stands for all of its elements.
-  bool countedPack(const Ty* pack);
+  // Whether a pack has a known number of elements: not one with an expansion among them, such as the class's own `Ts...` in the
+  // class template's own code, which stands for all of its elements.
+  static bool countedPack(const Ty* pack);
 
   // Deduces f's template parameters from the argument types of a call, including a trailing
   // parameter pack, which binds to the remaining arguments.
@@ -772,7 +788,8 @@
   // note: a constant that such a type writes and that the compiler cannot evaluate (Formed::Undecided), which leaves open
   // whether it forms (true is returned), or why one does not form.
   bool fillDefaultTemplateArgs(FunctionDecl* f, Subst& s, FormingNote* note = nullptr);
-  // Whether one of f's parameters names its pack, a call's to deduce: a pack no parameter names is empty where none is written.
+  // Whether one of f's parameters deduces its pack, a call's to deduce: one that none does (`f(Row<Ts..., i32>)`, the return type
+  // alone) is empty where none is written ([temp.arg.explicit] 4).
   bool packDeducible(FunctionDecl* f, Decl* pack);
 
   // `template<> const char* Button<RecipeID>::tooltip() {...}`: an explicit specialisation of a
@@ -974,6 +991,9 @@
   bool spliceIfPack(const Ty* sub, std::vector<const Ty*>& out);
 
   const Ty* substitute(const Ty* t, const Subst& s, int depth = 0);
+  // Of an expansion among arguments (Ty::isExpansion): the pack of what its pattern makes of each element, an expansion still
+  // where its packs are not bound.
+  const Ty* substituteExpansion(const Ty* t, const Subst& s, int depth);
   // A function's parameter of type t, as the function's type has it: an array is a pointer to its element, a function a pointer
   // to it ([dcl.fct] 5), also where a template's argument makes it one (`walk<void(i32)>(3, nullptr)` of `Fn callback`); of a
   // pack, each element.

@@ -47,9 +47,10 @@ PackNames packNamesIn(LambdaExpr* lambda, const Decl* d);
 
 // What root is written as, as a text that two spellings of one thing share and two things do not: its nodes in their order,
 // but for parentheses, and its names, which named adds (with the arguments it sees to itself, whose walk it takes out by
-// returning them). A parameter that root declares is given to declared first.
+// returning them). A parameter that root declares is given to declared first. A written type that typed (where given) knows the
+// type of is that type, however it is written.
 std::string writtenText(Node* root, const std::function<void(const QualifiedName&, std::string&, std::unordered_set<const Node*>&)>& named,
-                        const std::function<void(uint32_t)>& declared);
+                        const std::function<void(uint32_t)>& declared, const std::function<const Ty*(Type*)>& typed = {});
 
 // Sets QualifiedName::requiresThis on the bare names of a file under --this-reference (its parser's last step).
 void markRequiredThis(Span<Decl*> decls);

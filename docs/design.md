@@ -206,13 +206,43 @@ Clang's model, one file at a time with every name declared before its use, canno
   Less<K>` beside a definition naming them Key and Compare).
 - **Partial specializations on arrays:** an array type is a template argument (`Kind<int[3]>`, `Kind<T[N]>`,
   `Kind<T[]>`, `Kind<T[N][M]>`; `Take<table[2]>` stays an index for a constant parameter, as `Frac<gcd(N, M)>` stays a
-  call), so a partial specialization on arrays matches them, the more specialized of `T[N]` and `T[N][M]` taken. Two
-  partial specializations that both match, neither more specialized than the other, are ambiguous: an error where the
-  type is named.
+  call), so a partial specialization on arrays matches them, the more specialized of `T[N]` and `T[N][M]` taken. `T[]`
+  matches an array of no length alone. Two partial specializations that both match, neither more specialized than the
+  other, are ambiguous: an error where the type is named.
 - **A pack inside an argument** orders templates as a pack at the end of the list does ([temp.deduct.type] 9), for
   partial specializations, calls and conversion functions: `Width<Row<T>>` and `Width<Row<T, Rest...>>` are more
   specialized than `Width<Row<Ts...>>`, and `f(Row<T, U>)` and `f(Row<i32, Rest...>)` are ambiguous for a
   `Row<i32, i64>`.
+- **An expansion of more than the pack's name** inside an argument (`Row<Opt<Ts>...>`, `Row<Two<K, Ts>...>`,
+  `R (*)(Opt<As>...)`, `Row<T[NS]...>`) matches any number of arguments, none too, in a partial specialization, a call,
+  a deduction guide, a conversion function's type and a generic lambda's pointer alike. Each argument has the form
+  written and gives an element of the packs it names; what else it names is one for all of them (`Row<Two<K, Ts>...>`
+  is no `Row<Two<i32, i64>, Two<i8, i64>>`). An alias template named in it is the type that it writes: with
+  `template<typename... Ts> using Opts = Row<Opt<Ts>...>;`, `Row<Opts<Ts>...>` is `Row<Row<Opt<Ts>>...>`. It is more
+  specialized than `Row<Ts...>`, while `Row<Two<K, Ts>...>` and `Row<Two<Ks, Ts>...>` deduce each other: ambiguous. An
+  expansion before the last argument, `Row<Ts..., i32>`, makes its list deduce nothing ([temp.deduct.type] 9): Ts is
+  what a call writes, none where it writes nothing, and a partial specialization with one is an error, since it would
+  never match.
+- **A value that a template's parameters compute** (`Num<i32(sizeof(T))>`, `Num<N + 1>`, `Num<T::COUNT>`, the length of
+  a `T[i32(sizeof(T))]`, `Nums<i32(sizeof(Ts))...>`) deduces nothing, as a member type (`typename Id<T>::Type`) does: a
+  partial specialization, a call and a conversion function with one match where it is the argument's once the rest has
+  given the parameters. Such a partial specialization is more specialized than one with a parameter there (`Num<N>`,
+  `T[N]`), and neither more nor less than one with a number (`Num<4>`): ambiguous where both match. Two such values are
+  the same where they are computed in the same words from the same types, so that `Kind<T*, Num<i32(sizeof(T*))>>` is
+  more specialized than `Kind<T, Num<i32(sizeof(T))>>`, and of two alike the constraints decide.
+- **What orders two function templates** is what their parameters deduce ([temp.deduct.partial]). A parameter, or the
+  part of one, that deduces nothing counts for neither, but a template parameter that it names must be deduced by
+  another: `f(T*, typename Id<T*>::Type)` is more specialized than `f(T, typename Id<T>::Type)`, while `f(A, B)` and
+  `f(A, typename Id<A>::Type)`, and `f(Two<A, Num<N>>)` and `f(Two<A, Num<i32(sizeof(A))>>)`, are ambiguous for a call
+  that both take.
+- **A variable template's partial specializations** are chosen among as a class template's, a member variable template's
+  too: the primary's default arguments stand for those that a specialization leaves out, the most specialized one is
+  taken, and two that match, neither more specialized than the other, are an error where the variable is named.
+- **A class derived from a template's instance** deduces a parameter from that instance ([temp.deduct.call] 4.3):
+  `f(const Opt<T>&)`, `f(Opt<T>*)` and `f(TT<T>)` take a `struct Plain : Opt<i32>`. The class itself goes first where
+  the parameter matches it, then its bases, direct or not: `f(Chain<T*>)` given a Chain<i32> deduces from its base
+  Chain<i32*>. Of two that match, one derived from the other, the derived one is taken; two others leave the function
+  no candidate.
 - A partial specialization of a class or variable template one of whose parameters no argument it writes deduces
   (the parameter only in a value computed from it, `F<BoolConstant<isInt<T>>>`, in a name qualified by it, in a
   decltype, or in no argument) never matches, and is an error where it is declared, as C++ makes it ill-formed
@@ -233,9 +263,12 @@ Clang's model, one file at a time with every name declared before its use, canno
   pattern (`const Box<T, N>&`) that asks for another does not match. A parameter that asks for more than its template
   has makes the template's class of the arguments that it takes: `S<V, A>` with S a `Store<T>` is `Store<V>` (code
   converted from C++ names the containers with their allocator, which the library's have not). A pattern does not
-  match so, and a function that asks for more is called only where no other takes the template. The default arguments
-  of the parameter's own list complete what it is applied to (`C<i8>` of `template<typename T, typename U = i32> class C`
-  is C<i8, i32>), before those of the template bound to it.
+  match so, nor `TT<T>` a `Two<i32, i64>`, and a function that asks for more is called only where no other takes the
+  template. The default arguments of the parameter's own list complete what it is applied to (`C<i8>` of
+  `template<typename T, typename U = i32> class C` is C<i8, i32>), before those of the template bound to it.
+- A member template of a class template's instance is another template in each instance: `Take<Outer<i64>::Inner>` and
+  `Take<Outer<i8>::Inner>` are two classes, each with its own static members, and `TT<i8>` in the first is
+  `Outer<i64>::Inner<i8>`. A member alias template is given so too (`Take<Outer<i64>::Size>`).
 - A constant argument converts to its parameter's type as a converted constant expression does ([expr.const]): a
   pointer to a function, to a member or to an object only by qualifications, a lost `noexcept` or nullptr, no scoped
   enumerator to an integer, no integer to an enumeration or a pointer. Another one is an error where it is written,
@@ -4269,9 +4302,10 @@ arguments, and a default template argument.
   template Template, written without arguments (`std::isInstanceOf<T, std::Vector>`) or a template template parameter
   bound to one. An instance of a partial or explicit specialization is the primary template's, as the deduction of a
   template template parameter takes it; a template of several parameters, a pack or a constant parameter counts the
-  same. False for another template's instance, a class that is no instance and a type that is no class; not a
-  constant (an error where a constant is needed) when the second argument is no class template. One `if constexpr`
-  chain in a serialiser instead of overloads matched by template. C++ has none.
+  same. False for another template's instance (an `Outer<i8>::Inner<i8>` is none of `Outer<i64>::Inner`), a class that
+  is no instance and a type that is no class; not a constant (an error where a constant is needed) when the second
+  argument is no class template. One `if constexpr` chain in a serialiser instead of overloads matched by template.
+  C++ has none.
 - `std::hasConstructor<T, Args...>` is true when a constructor class T declares, or inherits by `using`, takes Args
   (through const and a reference on T; a deleted one never), chosen among them as isConstructible chooses. Not T's
   implicit default, copy or move constructor, a struct's member-wise construction, an aggregate's, nor an argument

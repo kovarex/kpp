@@ -1,0 +1,25 @@
+// spec: of two partial specializations that match, each as specialized as the other, none is taken: `C<Row<Two<K, Ts>...>>` and `C<Row<Two<Ks, Ts>...>>` for a Row of one Two, the K that is one type for every element and the Ks that is one for each deduce each other, so using C there is ambiguous ([temp.spec.partial.match] 1), for a variable template too
+// factorio: none; until 2026-12-26 the class template's one declared first was taken, silently, and the variable template's was refused by code generation
+// error: partial_specializations_each_as_specialized_as_the_other_are_ambiguous_is_error.kpp:10: error: the partial specializations of C<Row<Two<int32, int64>>> are ambiguous: C<Row<Two<K, Ts>...>> (
+// error: partial_specializations_each_as_specialized_as_the_other_are_ambiguous_is_error.kpp:19: error: the partial specializations of V<Row<Two<int32, int64>>> are ambiguous: V<Row<Two<K, Ts>...>> (
+// error: partial_specializations_each_as_specialized_as_the_other_are_ambiguous_is_error.kpp:24: error: the partial specializations of C<Row<Two<int32, int64>>> are ambiguous: C<Row<Two<K, Ts>...>> (
+template<typename... Ts> struct Row {};
+template<typename A, typename B> struct Two {};
+
+template<typename T> struct C { static constexpr i32 VALUE = 0; };
+template<typename K, typename... Ts> struct C<Row<Two<K, Ts>...>> { static constexpr i32 VALUE = 1; };
+template<typename... Ks, typename... Ts> struct C<Row<Two<Ks, Ts>...>> { static constexpr i32 VALUE = 2; };
+
+template<typename T> constexpr i32 V = 0;
+template<typename K, typename... Ts> constexpr i32 V<Row<Two<K, Ts>...>> = 1;
+template<typename... Ks, typename... Ts> constexpr i32 V<Row<Two<Ks, Ts>...>> = 2;
+
+i32 value()
+{
+  return V<Row<Two<i32, i64>>>;
+}
+
+i32 main()
+{
+  return C<Row<Two<i32, i64>>>::VALUE + value();
+}

@@ -1,0 +1,40 @@
+// spec: `bytes(const Row<Opt<Ts>...>&)` is called with a Row of any number of Opts, none too, each giving an element of Ts ([temp.deduct.type] 9), and beside `bytes(const Row<Ts...>&)` it is the more specialized; `Row<Ts*...>` and a parameter `Two<K, Ts>...` give what each element names
+// factorio: none; until 2026-12-26 such an argument took one element alone, so that the other overload was called for any other number, silently; the calls `rows(&one)` and of `beside`, which has no other, were refused
+template<typename... Ts> struct Row {};
+template<typename T> struct Opt {};
+template<typename A, typename B> struct Two {};
+template<typename... Ts> constexpr i32 BYTES = (0 + ... + i32(sizeof(Ts)));
+
+template<typename... Ts> i32 bytes(const Row<Ts...>&) { return 1000 + i32(sizeof...(Ts)); }
+template<typename... Ts> i32 bytes(const Row<Opt<Ts>...>&) { return 2000 + BYTES<Ts...>; }
+
+template<typename K, typename... Ts> i32 keyed(Row<Two<K, Ts>...>) { return 100 * i32(sizeof(K)) + BYTES<Ts...>; }
+i32 keyed(...) { return 0; }
+
+template<typename... Ts> i32 rows(Opt<Row<Row<Ts>...>>*) { return 100 + BYTES<Ts...>; }
+i32 rows(...) { return 0; }
+
+template<typename R, typename... As> i32 called(R (*)(Opt<As>...)) { return 100 * i32(sizeof(R)) + BYTES<As...>; }
+template<typename R, typename... As> i32 called(R (*)(As...)) { return i32(sizeof...(As)); }
+
+template<typename... Ts> i32 beside(Row<Opt<Ts>...>, Ts... values) { return i32((0 + ... + values)); }
+
+Opt<Row<Row<i32>, Row<i8>>> two;
+Opt<Row<Row<i32, i8>>> one;
+
+i64 opts(Opt<i32>, Opt<i8>) { return 1; }
+i64 mixed(Opt<i32>, i8) { return 1; }
+
+template<typename T> i32 inside(T row) { return bytes(row); }
+
+i32 main()
+{
+  std::println(bytes(Row<Opt<i32>, Opt<i64>>()), " ", bytes(Row<Opt<i32>>()), " ", bytes(Row<>()), " ",
+               bytes(Row<Opt<i32>, i64>()));
+  std::println(keyed(Row<Two<i32, i64>, Two<i32, i8>>()), " ", keyed(Row<Two<i32, i64>, Two<i8, i64>>()), " ", keyed(1));
+  std::println(rows(&two), " ", rows(&one));
+  std::println(called(opts), " ", called(mixed), " ", called(&opts));
+  std::println(beside(Row<Opt<i32>, Opt<i64>>(), i32(3), i64(4)), " ", inside(Row<Opt<i8>, Opt<i8>, Opt<i8>>()));
+  static_assert(sizeof(Row<Opt<i32>, Opt<i64>>) == 1);
+  return 0;
+}

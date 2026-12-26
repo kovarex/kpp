@@ -1,0 +1,55 @@
+// spec: `Kind<Row<Opt<Ts>...>>` matches a Row of any number of Opts, none too, each giving an element of Ts ([temp.deduct.type] 9), and is more specialized than `Kind<Row<Ts...>>`; what an element names beside its pack, the K of `Row<Two<K, Ts>...>`, is one type for all of them
+// factorio: none; until 2026-12-26 such an argument matched one alone, so that the more general specialization was taken for any other number, silently: the first line was `1002 2002 1000 1002 1002`, and `Rows<Row<Row<i32, i64>>>` was taken for a Row of one element, 112
+template<typename... Ts> struct Row {};
+template<typename T> struct Opt {};
+template<typename A, typename B> struct Two {};
+template<i32 N> struct Num {};
+template<typename... Ts> struct Bytes { static constexpr i32 VALUE = (0 + ... + i32(sizeof(Ts))); };
+
+template<typename T> struct Kind { static constexpr i32 VALUE = 0; };
+template<typename... Ts> struct Kind<Row<Ts...>> { static constexpr i32 VALUE = 1000 + i32(sizeof...(Ts)); };
+template<typename... Ts> struct Kind<Row<Opt<Ts>...>> { static constexpr i32 VALUE = 2000 + Bytes<Ts...>::VALUE; };
+
+template<typename T> struct Rows { static constexpr i32 VALUE = 0; };
+template<typename... Ts> struct Rows<Row<Row<Ts>...>> { static constexpr i32 VALUE = 100 + Bytes<Ts...>::VALUE; };
+
+template<typename T> struct Keyed { static constexpr i32 VALUE = 0; };
+template<typename K, typename... Ts> struct Keyed<Row<Two<K, Ts>...>>
+{
+  static constexpr i32 VALUE = 100 * i32(sizeof(K)) + Bytes<Ts...>::VALUE;
+};
+
+template<typename T> struct After { static constexpr i32 VALUE = 0; };
+template<typename T, typename... Ts> struct After<Row<T, Opt<Ts>...>>
+{
+  static constexpr i32 VALUE = 100 * i32(sizeof(T)) + Bytes<Ts...>::VALUE;
+};
+
+template<typename T> struct Deep { static constexpr i32 VALUE = 0; };
+template<typename... Ts> struct Deep<Opt<Row<Opt<Ts>*...>>> { static constexpr i32 VALUE = 100 + Bytes<Ts...>::VALUE; };
+
+template<typename T> struct Sum { static constexpr i32 VALUE = -1; };
+template<i32... NS> struct Sum<Row<Num<NS>...>> { static constexpr i32 VALUE = (0 + ... + NS); };
+
+template<typename T> struct Takes { static constexpr i32 VALUE = 0; };
+template<typename R, typename... As> struct Takes<R (*)(Opt<As>...)>
+{
+  static constexpr i32 VALUE = 100 * i32(sizeof(R)) + Bytes<As...>::VALUE;
+};
+
+template<typename T> struct Whole { static constexpr i32 VALUE = 0; };
+template<typename... Ts> struct Whole<Row<Two<Ts, Row<Ts...>>...>> { static constexpr i32 VALUE = 100 + Bytes<Ts...>::VALUE; };
+
+i32 main()
+{
+  std::println(Kind<Row<i32, i64>>::VALUE, " ", Kind<Row<Opt<i16>>>::VALUE, " ", Kind<Row<>>::VALUE, " ",
+               Kind<Row<Opt<i32>, Opt<i64>>>::VALUE, " ", Kind<Row<Opt<i32>, i64>>::VALUE);
+  std::println(Rows<Row<Row<i32>, Row<i64>>>::VALUE, " ", Rows<Row<Row<i32, i64>>>::VALUE, " ", Rows<Row<Row<i32>>>::VALUE);
+  std::println(Keyed<Row<Two<i32, i64>, Two<i32, i8>>>::VALUE, " ", Keyed<Row<Two<i32, i64>, Two<i8, i64>>>::VALUE);
+  std::println(After<Row<i64>>::VALUE, " ", After<Row<i64, Opt<i32>, Opt<i8>>>::VALUE, " ", After<Row<i64, Opt<i32>, i8>>::VALUE);
+  std::println(Deep<Opt<Row<Opt<i32>*, Opt<i64>*>>>::VALUE, " ", Deep<Opt<Row<Opt<i32>*, i64*>>>::VALUE);
+  std::println(Sum<Row<Num<1>, Num<20>, Num<300>>>::VALUE, " ", Sum<Row<>>::VALUE, " ", Sum<Row<Num<1>, i32>>::VALUE);
+  std::println(Takes<i32 (*)(Opt<i64>, Opt<i8>)>::VALUE, " ", Takes<i8 (*)()>::VALUE, " ", Takes<i32 (*)(Opt<i64>, i8)>::VALUE);
+  std::println(Whole<Row<Two<i32, Row<i32, i8>>, Two<i8, Row<i32, i8>>>>::VALUE, " ", Whole<Row<Two<i32, Row<i8>>>>::VALUE);
+  return 0;
+}

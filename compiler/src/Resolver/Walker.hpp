@@ -788,6 +788,9 @@
     // whose instances took the primary's value, silently.
     void checkVariableSpecializationDeducible(VariableDecl* v);
     void reportUndeduced(Decl* d, uint32_t symbol, const std::vector<Decl*>& undeduced);
+    // Whether a partial specialization named so writes the expansion of a pack before its last argument (`struct Last<Ts..., T>`),
+    // which C++ does not allow ([temp.spec.partial.general] 9.4), and which is reported.
+    bool expandsBeforeLast(const NamePart& name);
     // Each part of a name's qualifier that names a class template's specialization (`S<const int,
     // int*>::v()`, `S<A, B>::Inner::f`): its arguments' count, kinds and values and its partial
     // specializations' tie, as a type name's are checked. A call's callee reached none: it was taken

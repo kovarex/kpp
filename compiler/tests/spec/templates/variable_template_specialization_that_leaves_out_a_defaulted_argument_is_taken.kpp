@@ -1,0 +1,22 @@
+// spec: a variable template's partial specialization takes the primary's default arguments where it leaves an argument out, as a class template's: with `template<typename T, typename U = i32> constexpr i32 PLACES = 1;` the specialization `PLACES<T*>` is `PLACES<T*, i32>`
+// factorio: none; until 2026-12-26 one that leaves an argument out was never taken, silently: `PLACES<i32*>`, `TWICE<i32*>` and `NAMED<i32>` were 1
+template<typename... Ts> struct Row {};
+template<typename T> struct Opt {};
+
+template<typename T, typename U = i32> constexpr i32 PLACES = 1;
+template<typename T> constexpr i32 PLACES<T*> = 2;
+
+template<typename T, typename U = T> constexpr i32 TWICE = 1;
+template<typename T> constexpr i32 TWICE<T*> = 2;
+template<typename T> constexpr i32 TWICE<Opt<T>, T> = 3;
+
+template<typename T, typename U = Row<T>> constexpr i32 NAMED = 1;
+template<> constexpr i32 NAMED<i32> = 2;
+
+i32 main()
+{
+  std::println(PLACES<i32*>, " ", PLACES<i32*, i32>, " ", PLACES<i32*, i64>, " ", PLACES<i32>);
+  std::println(TWICE<i32>, " ", TWICE<i32*>, " ", TWICE<i32*, i32*>, " ", TWICE<i32*, i32>, " ", TWICE<Opt<i8>, i8>);
+  std::println(NAMED<i32>, " ", NAMED<i32, Row<i32>>, " ", NAMED<i32, i32>);
+  return 0;
+}

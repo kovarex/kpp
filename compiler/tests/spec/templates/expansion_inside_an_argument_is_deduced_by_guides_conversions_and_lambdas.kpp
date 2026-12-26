@@ -1,0 +1,42 @@
+// spec: `Row<Opt<Ts>...>` and `Row<Two<K, Ts>...>` deduce their packs wherever a template is deduced: from a constructor's argument (`Many many(row)`), by a deduction guide, for a conversion function's type and for a generic lambda's pointer
+// factorio: none; until 2026-12-26 each was refused but for one element
+template<typename... Ts> struct Row { i32 n = 0; };
+template<typename T> struct Opt { i32 n = 0; };
+template<typename A, typename B> struct Two { i32 n = 0; };
+struct Opts : Row<Opt<i16>, Opt<i8>> {};
+
+template<typename... Ts> struct Many
+{
+  Many(const Row<Opt<Ts>...>&) {}
+  static constexpr i32 VALUE = i32(sizeof...(Ts)) * 100 + (0 + ... + i32(sizeof(Ts)));
+};
+
+template<typename K, typename V> struct Map
+{
+  template<typename T> Map(const T&) {}
+  static constexpr i32 VALUE = i32(sizeof(K)) * 100 + V::COUNT;
+};
+template<typename... Ts> struct Values { static constexpr i32 COUNT = i32(sizeof...(Ts)); };
+template<typename K, typename... Ts> Map(const Row<Two<K, Ts>...>&) -> Map<K, Values<Ts...>>;
+
+struct Gives
+{
+  template<typename... Ts> implicit operator Row<Opt<Ts>...>() const { return Row<Opt<Ts>...>{i32(sizeof...(Ts))}; }
+};
+i32 taken(const Row<Opt<i8>, Opt<i16>>& row) { return row.n; }
+i32 taken(const Row<Opt<i8>, i16>&) { return -1; }
+
+i32 main()
+{
+  Many many(Row<Opt<i32>, Opt<i8>>{});
+  Many derived(Opts{});
+  Many none(Row<>{});
+  std::println(decltype(many)::VALUE, " ", decltype(derived)::VALUE, " ", decltype(none)::VALUE);
+  Map map(Row<Two<i16, i32>, Two<i16, i64>, Two<i16, i8>>{});
+  std::println(decltype(map)::VALUE);
+  const Row<> empty = Gives();
+  std::println(taken(Gives()), " ", empty.n);
+  i32 (*count)(Row<Opt<i32>, Opt<i64>, Opt<i8>>) = []<typename... Ts>(Row<Opt<Ts>...>) { return i32(sizeof...(Ts)); };
+  std::println(count(Row<Opt<i32>, Opt<i64>, Opt<i8>>()));
+  return 0;
+}

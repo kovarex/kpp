@@ -7717,7 +7717,8 @@ namespace
     if (a == b)
       return true;
     if (!a || !b || a->kind != b->kind || a->bits != b->bits || a->isUnsigned != b->isUnsigned || a->isConst != b->isConst ||
-        a->isVolatile != b->isVolatile || a->variadic != b->variadic || a->count != b->count || a->value != b->value || a->args.size() != b->args.size())
+        a->isVolatile != b->isVolatile || a->variadic != b->variadic || a->isExpansion != b->isExpansion || a->count != b->count ||
+        a->value != b->value || a->args.size() != b->args.size())
       return false;
     if (a->decl != b->decl && !((a->kind == TyKind::Class || a->kind == TyKind::MemberPointer) && replaced(a->decl, b->decl)))
       return false;

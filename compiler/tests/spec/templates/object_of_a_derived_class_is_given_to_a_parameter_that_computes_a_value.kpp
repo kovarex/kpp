@@ -1,0 +1,34 @@
+// spec: `sized(Two<T, Num<i32(sizeof(T))>>)` given an object of a class that derives from a Two deduces T from that base ([temp.deduct.call] 4.3), and is called where the value that T computes is the base's
+// factorio: none; until 2026-12-26 it was not: `sized(...)` was called, silently, and a call of `alone`, which has no such overload, was refused by code generation
+template<i32 N> struct Num {};
+template<i32... NS> struct Nums {};
+template<typename... Ts> struct Row {};
+template<typename A, typename B> struct Two { i32 n = 7; };
+
+struct Four : Two<i32, Num<4>> {};
+struct Five : Two<i32, Num<5>> {};
+struct Both : Two<Row<i32, i8>, Nums<4, 1>> {};
+struct Bytes : Two<i32, u8[4]> {};
+struct Deep : Four {};
+
+template<typename T> i32 sized(Two<T, Num<i32(sizeof(T))>> two) { return two.n; }
+i32 sized(...) { return 0; }
+template<typename T> i32 bound(const Two<T, Num<i32(sizeof(T))>>& two) { return two.n; }
+i32 bound(...) { return 0; }
+template<typename T> i32 pointed(Two<T, Num<i32(sizeof(T))>>* two) { return two->n; }
+i32 pointed(...) { return 0; }
+template<typename... Ts> i32 rows(const Two<Row<Ts...>, Nums<i32(sizeof(Ts))...>>&) { return i32(sizeof...(Ts)); }
+i32 rows(...) { return 0; }
+template<typename T> i32 bytes(const Two<T, u8[i32(sizeof(T))]>&) { return i32(sizeof(T)); }
+i32 bytes(...) { return 0; }
+template<typename T> i32 alone(const Two<T, Num<i32(sizeof(T))>>& two) { return two.n + 1; }
+
+i32 main()
+{
+  Four four;
+  Five five;
+  std::println(sized(Four()), " ", sized(Five()), " ", sized(Deep()));
+  std::println(bound(four), " ", bound(five), " ", pointed(&four), " ", pointed(&five));
+  std::println(rows(Both()), " ", bytes(Bytes()), " ", alone(Deep()));
+  return 0;
+}

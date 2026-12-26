@@ -21,7 +21,7 @@ namespace
   {
     uint64_t h = uint64_t(t.kind);
     h = mix(h, t.bits);
-    h = mix(h, (t.isUnsigned << 0) | (t.isConst << 1) | (t.isVolatile << 2) | (t.variadic << 3));
+    h = mix(h, (t.isUnsigned << 0) | (t.isConst << 1) | (t.isVolatile << 2) | (t.variadic << 3) | (t.isExpansion << 4));
     h = mix(h, t.count);
     h = mix(h, uint64_t(t.value));
     h = mix(h, reinterpret_cast<uintptr_t>(t.inner));
@@ -35,8 +35,8 @@ namespace
   bool sameTy(const Ty& a, const Ty& b)
   {
     if (a.kind != b.kind || a.bits != b.bits || a.isUnsigned != b.isUnsigned || a.isConst != b.isConst ||
-        a.isVolatile != b.isVolatile || a.variadic != b.variadic || a.count != b.count || a.value != b.value || a.inner != b.inner ||
-        a.decl != b.decl || a.args.size() != b.args.size())
+        a.isVolatile != b.isVolatile || a.variadic != b.variadic || a.isExpansion != b.isExpansion || a.count != b.count ||
+        a.value != b.value || a.inner != b.inner || a.decl != b.decl || a.args.size() != b.args.size())
       return false;
     for (size_t i = 0; i < a.args.size(); ++i)
       if (a.args[i] != b.args[i])
@@ -341,6 +341,32 @@ const Ty* TypeTable::pack(Span<const Ty*> elements)
   return intern(t);
 }
 
+const Ty* TypeTable::expansion(const Ty* pattern)
+{
+  if (!pattern || pattern->kind == TyKind::Pack || pattern->isExpansion)
+    return pattern;
+  Ty copy = *pattern;
+  copy.isExpansion = true;
+  return intern(copy);
+}
+
+const Ty* TypeTable::patternOf(const Ty* t)
+{
+  if (!t || !t->isExpansion)
+    return t;
+  Ty copy = *t;
+  copy.isExpansion = false;
+  return intern(copy);
+}
+
+const Ty* TypeTable::withParts(const Ty* t, const Ty* inner, Span<const Ty*> args)
+{
+  Ty copy = *t;
+  copy.inner = inner;
+  copy.args = args;
+  return intern(copy);
+}
+
 // Type constructors distribute over packs: `const Args&...` with Args = (int, String) is the
 // pack (const int&, const String&).
 #define KPP_DISTRIBUTE(expr) \
@@ -408,6 +434,14 @@ const Ty* TypeTable::dependentArray(const Ty* element, Decl* boundParam)
   Ty t{TyKind::Array};
   t.inner = element;
   t.decl = boundParam;
+  return intern(t);
+}
+
+const Ty* TypeTable::computedArray(const Ty* element, const Ty* bound)
+{
+  Ty t{TyKind::Array};
+  t.inner = element;
+  t.args = Span<const Ty*>{&bound, 1};
   return intern(t);
 }
 
@@ -574,6 +608,7 @@ const Ty* TypeTable::param(Decl* decl)
 {
   Ty t{TyKind::Param};
   t.decl = decl;
+  t.isExpansion = decl && decl->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(decl)->isPack;
   return intern(t);
 }
 
@@ -650,7 +685,7 @@ const Ty* TypeTable::qualified(const Ty* t, bool isConst, bool isVolatile)
     return pack(Span<const Ty*>{mapped.data(), uint32_t(mapped.size())});
   }
   if (t->kind == TyKind::Array) // (the elements' qualifiers; an array whose bound is a parameter keeps it: `const T` of T = U[N])
-    return t->decl ? dependentArray(qualified(t->inner, isConst, isVolatile), t->decl) : arrayLike(t, qualified(t->inner, isConst, isVolatile));
+    return arrayLike(t, qualified(t->inner, isConst, isVolatile));
   if ((t->isConst || !isConst) && (t->isVolatile || !isVolatile))
     return t; // (as qualified as asked already)
   const bool constAlone = isConst && !isVolatile; // (the one kept on t)
@@ -701,7 +736,8 @@ bool TypeTable::qualificationConverts(const Ty* from, const Ty* to)
       a = ua->inner;
       b = ub->inner;
     }
-    else if (ua->kind == TyKind::Array && ub->kind == TyKind::Array && ((ua->count == ub->count && ua->isZeroBound() == ub->isZeroBound()) || ub->isUnboundedArray()) && !ua->decl && !ub->decl)
+    else if (ua->kind == TyKind::Array && ub->kind == TyKind::Array && !ua->decl && !ub->decl &&
+             ((ua->count == ub->count && ua->isZeroBound() == ub->isZeroBound()) || ub->isUnboundedArray() || ua->computedBound() || ub->computedBound()))
     {
       a = a->inner;
       b = b->inner;
@@ -851,7 +887,7 @@ namespace
       case TyKind::Array:
         if (t->decl && !(bound && bound->contains(t->decl)))
           return true; // `T[N]` with N a parameter
-        return dependent(t->inner, bound);
+        return dependent(t->inner, bound) || (t->computedBound() && dependent(t->computedBound(), bound));
       case TyKind::Pointer: case TyKind::LRef: case TyKind::RRef:
         return dependent(t->inner, bound);
       case TyKind::Value:
@@ -1207,7 +1243,10 @@ std::string TypeTable::toString(const Ty* t, const SymbolTable* symbols, bool qu
       std::string bounds;
       const Ty* a = t;
       for (; a && a->kind == TyKind::Array; a = a->inner)
-        bounds += "[" + (a->decl ? declName(a->decl) : a->count || a->isZeroBound() ? std::to_string(a->count) : std::string()) + "]";
+        bounds += "[" + (a->decl                         ? declName(a->decl)
+                         : a->computedBound()            ? toString(a->computedBound(), symbols, qualified)
+                         : a->count || a->isZeroBound() ? std::to_string(a->count)
+                                                        : std::string()) + "]";
       s += toString(a, symbols, qualified) + bounds;
       break;
     }
@@ -1393,5 +1432,7 @@ std::string TypeTable::toString(const Ty* t, const SymbolTable* symbols, bool qu
     s += " const";
   if (t->isVolatile && qualifiersAfter)
     s += " volatile";
+  if (t->isExpansion)
+    s += "...";
   return s;
 }

@@ -1,0 +1,26 @@
+// spec: `Kind<Row<Ts...>, Row<typename Id<Ts>::Type...>>` matches two empty Rows: an expansion of no elements names no member type that would have to exist ([temp.variadic] 5)
+// factorio: none; until 2026-12-26 it matched none, and `Members` matched nothing at all, so that the primary template was taken, silently
+template<typename... Ts> struct Row {};
+template<typename T> struct Id { using Type = T; };
+template<typename T> struct None {};
+
+template<typename T, typename U> struct Kind { static constexpr i32 VALUE = -1; };
+template<typename... Ts> struct Kind<Row<Ts...>, Row<typename Id<Ts>::Type...>>
+{
+  static constexpr i32 VALUE = i32(sizeof...(Ts));
+};
+
+template<typename T, typename U> struct Members { static constexpr i32 VALUE = -1; };
+template<typename... Ts> struct Members<Row<Ts...>, Row<typename Ts::Type...>>
+{
+  static constexpr i32 VALUE = i32(sizeof...(Ts));
+};
+
+i32 main()
+{
+  std::println(Kind<Row<>, Row<>>::VALUE, " ", Kind<Row<i32, i8>, Row<i32, i8>>::VALUE, " ", Kind<Row<i32>, Row<>>::VALUE, " ",
+               Kind<Row<>, Row<i32>>::VALUE);
+  std::println(Members<Row<>, Row<>>::VALUE, " ", Members<Row<Id<i8>>, Row<i8>>::VALUE, " ",
+               Members<Row<None<i8>>, Row<i8>>::VALUE);
+  return 0;
+}

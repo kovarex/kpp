@@ -1,0 +1,40 @@
+// spec: a pack that gives the bounds of arrays, the NS of `Row<i8[NS]...>`, of `Ts[NS]...` and of `const Ts (&... arrays)[NS]`, has an element from each of them ([temp.deduct.type] 9), in a partial specialization of a class and of a variable template and in a call
+// factorio: none; until 2026-12-26 one array alone gave one, so that for any other number the primary template or the other overload was taken, silently
+template<typename... Ts> struct Row {};
+template<typename T> struct Opt {};
+template<i32... NS> constexpr i32 SUM = (0 + ... + NS);
+
+template<typename T> struct Kind { static constexpr i32 VALUE = 0; };
+template<i32... NS> struct Kind<Row<i8[NS]...>> { static constexpr i32 VALUE = 100 + SUM<NS...>; };
+template<typename... Ts, i32... NS> struct Kind<Opt<Row<Ts (*)[NS]...>>> { static constexpr i32 VALUE = 200 + SUM<NS...>; };
+
+template<typename T> constexpr i32 LENGTHS = 0;
+template<i32... NS> constexpr i32 LENGTHS<Row<Opt<i8[NS]>...>> = 100 + SUM<NS...>;
+
+template<typename... Ts, i32... NS> i32 total(const Ts (&... arrays)[NS])
+{
+  return 100 * i32(sizeof...(Ts)) + SUM<NS...> + (0 + ... + i32(arrays[NS - 1]));
+}
+i32 total(...) { return 0; }
+
+template<i32... NS> i32 rows(Row<i8[NS]...>) { return i32(sizeof...(NS)); }
+i32 rows(...) { return -1; }
+
+template<typename T, i32... NS> i32 alike(const T (&... arrays)[NS]) { return SUM<NS...> + (0 + ... + i32(arrays[0])); }
+i32 alike(...) { return 0; }
+
+i32 main()
+{
+  std::println(Kind<Row<i8[3], i8[4]>>::VALUE, " ", Kind<Row<i8[3]>>::VALUE, " ", Kind<Row<>>::VALUE, " ",
+               Kind<Row<i8[3], i32[4]>>::VALUE, " ",
+               Kind<Row<i8[3], i8[]>>::VALUE);
+  std::println(Kind<Opt<Row<i8 (*)[3], i32 (*)[4]>>>::VALUE, " ", LENGTHS<Row<Opt<i8[3]>, Opt<i8[4]>>>, " ",
+               LENGTHS<Row<Opt<i8[3]>, i8[4]>>);
+  i8 small[3] = {1, 2, 3};
+  i32 numbers[2] = {10, 20};
+  i32 more[4] = {5, 6, 7, 8};
+  std::println(total(small, numbers), " ", total(small), " ", total(), " ", total(small, 1));
+  std::println(rows(Row<i8[3], i8[4]>()), " ", rows(Row<>()), " ", rows(Row<i8[3], i32>()));
+  std::println(alike(numbers, more), " ", alike(small, numbers));
+  return 0;
+}

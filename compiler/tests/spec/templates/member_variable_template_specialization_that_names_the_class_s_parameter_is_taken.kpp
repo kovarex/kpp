@@ -1,0 +1,31 @@
+// spec: a partial specialization of a member variable template names the class template's parameters: `KIND<Two<T, U>>` of an `Of<i32>` is taken for a `Two<i32, U>` alone, as that of a member class template
+// factorio: none; until 2026-12-26 the class's parameter there stood for any type: `Of<i32>::KIND<Two<i64, i64>>` was 2 for 1, silently; and `BESIDE<i32*>`, whose default the specialization leaves out, was 1 for 2
+template<typename... Ts> struct Row {};
+template<typename A, typename B> struct Two {};
+
+template<typename T> struct Of
+{
+  template<typename U> static constexpr i32 KIND = 1;
+  template<typename U> static constexpr i32 KIND<Two<T, U>> = 2;
+  template<typename... Us> static constexpr i32 KIND<Row<Two<T, Us>...>> = 3;
+  template<typename... Us> static constexpr i32 KIND<Row<T, Us...>> = 4;
+  template<typename U, typename V = T> static constexpr i32 BESIDE = 1;
+  template<typename U> static constexpr i32 BESIDE<U*> = 2;
+
+  template<typename U> struct Kind { static constexpr i32 VALUE = 1; };
+  template<typename U> struct Kind<Two<T, U>> { static constexpr i32 VALUE = 2; };
+  template<typename... Us> struct Kind<Row<Two<T, Us>...>> { static constexpr i32 VALUE = 3; };
+  template<typename... Us> struct Kind<Row<T, Us...>> { static constexpr i32 VALUE = 4; };
+};
+
+i32 main()
+{
+  std::println(Of<i32>::KIND<i32>, " ", Of<i32>::KIND<Two<i32, i64>>, " ", Of<i32>::KIND<Two<i64, i64>>, " ",
+               Of<i32>::KIND<Row<>>, " ", Of<i32>::KIND<Row<Two<i32, i8>, Two<i32, i64>>>, " ",
+               Of<i32>::KIND<Row<Two<i32, i8>, Two<i8, i64>>>, " ", Of<i32>::KIND<Row<i32, i64>>, " ", Of<i32>::KIND<Row<i64>>);
+  std::println(Of<i32>::Kind<i32>::VALUE, " ", Of<i32>::Kind<Two<i32, i64>>::VALUE, " ", Of<i32>::Kind<Two<i64, i64>>::VALUE, " ",
+               Of<i32>::Kind<Row<>>::VALUE, " ", Of<i32>::Kind<Row<Two<i32, i8>, Two<i32, i64>>>::VALUE, " ",
+               Of<i32>::Kind<Row<Two<i32, i8>, Two<i8, i64>>>::VALUE, " ", Of<i32>::Kind<Row<i32, i64>>::VALUE);
+  std::println(Of<i8>::BESIDE<i32*>, " ", Of<i8>::BESIDE<i32*, i8>, " ", Of<i8>::BESIDE<i32*, i32>);
+  return 0;
+}

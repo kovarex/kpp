@@ -486,8 +486,8 @@
                                        std::string* unsatisfied = nullptr, Subst* primaryArgs = nullptr, const Subst* enclosing = nullptr);
   // The same for v's parameters bound already (variableTemplateSource's primaryArgs, an Address of the
   // instance's: constDesignated): the specialisation they pick, or v, and its arguments in out.
-  // Null while one is unknown or dependent.
-  VariableDecl* variableInstanceSource(VariableDecl* v, const Subst& bound, Subst& out);
+  // Null while one is unknown or dependent. (enclosing: as variableTemplateSource's)
+  VariableDecl* variableInstanceSource(VariableDecl* v, const Subst& bound, const Subst* enclosing, Subst& out);
 
   // The value of variable template v for the arguments part writes, read under ctx: the
   // initializer of the specialisation they pick, evaluated with them bound. nullopt while an
@@ -715,17 +715,28 @@
   // a pack before its last parameter (not ordered here).
   const Ty* orderingParam(FunctionDecl* f, const Ty* ft, size_t i, bool& fromPack);
 
-  // Whether an argument of a, or of a type in it, that is the expansion of a pack (`Row<Ts...>`, `Row<Ts*...>`) stands where p
+  // Whether an argument of a, or of a type in it, that is the expansion of a pack (`Row<Ts...>`, `Row<Opt<Ts>...>`) stands where p
   // has an argument that is none: partial ordering deduces nothing there ([temp.deduct.type] 9), so that `Row<T, Ts...>` is
-  // more specialized than `Row<Ts...>`.
+  // more specialized than `Row<Ts...>`. The same of two lists of arguments.
   bool expansionForOne(const Ty* p, const Ty* a, int depth = 0);
+  bool expansionForOne(Span<const Ty*> ps, Span<const Ty*> as, int depth = 0);
 
   // One step of partial ordering: whether parameter type p of one template deduces from the
   // other's type a at the same argument, within s, the deduction for the whole call so far.
   // References and top-level qualifiers are removed and a's template parameters stand in as
-  // unique types. A pack's pattern deduces each argument afresh (its packs bind per element);
-  // a type from a pack deduces only a pack's pattern.
+  // unique types (typeForOrdering). A pack's pattern deduces each argument afresh (its packs bind per
+  // element); a type from a pack deduces only a pack's pattern. What p has in a non-deduced context,
+  // a value that its parameters compute or a member named through them, does not take part
+  // (sameWhereDeduced), but each parameter that it names must be deduced elsewhere (namesOnlyDeduced).
   bool orderingDeduces(const Ty* p, bool pFromPack, const Ty* a, bool aFromPack, Subst& s);
+  // Whether made, what p is with its parameters deduced from a, is a in every part of p that deduces ([temp.deduct.type] 5).
+  bool sameWhereDeduced(const Ty* p, const Ty* made, const Ty* a, int depth = 0);
+  // Whether s has every template parameter of f that n, a type in f's declaration, names ([temp.deduct.partial] 12), but for a
+  // pack, which may be empty.
+  bool namesOnlyDeduced(const FunctionDecl* f, Node* n, const Subst& s);
+  // t, which n writes in template f's declaration, with f's class's arguments as `of` has them, as partial ordering deduces from
+  // it: each value that f's parameters compute a type of its own (withComputedNamed).
+  const Ty* typeForOrdering(FunctionDecl* f, const Ty* t, Node* n, const Subst* of);
 
   // Whether type x is more cv-qualified than y.
   static bool moreQualified(const Ty* x, const Ty* y);
@@ -752,9 +763,6 @@
   // template, or a class derived from it, nothing converted to it ([temp.deduct.call] 4). written: the declared
   // parameter type, substituted: with the deduced arguments, arg: the argument's type.
   bool deducedClassFits(const Ty* written, const Ty* substituted, const Ty* arg, FunctionDecl* f, const Subst& s, size_t given);
-  // Whether t, the type of parameter p, is an array (or a reference to one) of a length that p writes as an expression,
-  // `T (&)[Traits<T>::size]`, and that t does not know: one that the template's arguments compute.
-  bool computesLength(const Decl* p, const Ty* t);
 
   // Picks the best candidate by C++'s rule (better in one argument, not worse in any); on a tie
   // the non-template, then the first one. Null when no candidate is viable. bindExplicit, when
@@ -802,6 +810,10 @@
   // The constraint of a template's header alone: those of its parameters from first on (params has the ones around them before
   // them) and its requires clause.
   std::string writtenConstraint(Span<Decl*> params, size_t first, const Expr* clause, bool qualified);
+  // t, the type that n writes in template d's declaration with d's parameters as s has them, with a type of its own in the place of
+  // each value that they compute, `Num<i32(sizeof(T))>`'s, which t does not know: partial ordering's unique one ([temp.func.order]
+  // 3), a member of parameter `of`. Two values computed in the same words, of the same types, are one ([temp.over.link] 5).
+  const Ty* withComputedNamed(const Ty* t, Node* n, Decl* d, const Subst& s, Decl* of);
   // Whether the constraints of two member functions say the same, as they are written, each with its class's arguments: a
   // class's own function hides the one that a using-declaration brings in only where they do ([namespace.udecl] 14).
   bool sameConstraints(FunctionDecl* a, const Subst* ofA, FunctionDecl* b, const Subst* ofB);

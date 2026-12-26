@@ -1,0 +1,38 @@
+// spec: of two function templates that take a call the more specialized one is chosen by what their parameters deduce ([temp.deduct.partial] 4, [temp.func.order] 3): a `typename Id<T>::Type` or a `Num<i32(sizeof(T))>` deduces nothing and says nothing against a template, so that `only(T*, typename Id<T*>::Type)` is more specialized than `only(T, typename Id<T>::Type)`, and `fixed(T, i32)` than `fixed(T, typename Id<T>::Type)`
+// factorio: none; until 2026-12-26 such a parameter was compared as a type of its own, so that five of these calls were "ambiguous"
+template<i32 N> struct Num {};
+template<typename T> struct Opt {};
+template<typename... Ts> struct Row {};
+template<typename A, typename B> struct Two {};
+template<typename T> struct Id { using Type = T; };
+
+template<typename T> i32 only(T, typename Id<T>::Type) { return 1; }
+template<typename T> i32 only(T*, typename Id<T*>::Type) { return 2; }
+
+template<typename T> i32 fixed(T, typename Id<T>::Type) { return 1; }
+template<typename T> i32 fixed(T, i32) { return 2; }
+
+template<typename T> i32 alike(T, typename Id<T>::Type) { return 1; }
+template<typename T> i32 alike(T, T) { return 2; }
+
+template<typename T> i32 sized(Num<i32(sizeof(T))>, T) { return 1; }
+template<typename T> i32 sized(Num<4>, T) { return 2; }
+
+template<typename A, typename B> i32 inside(Two<A, B>, typename Id<B>::Type) { return 1; }
+template<typename A, typename B> i32 inside(Two<A, Opt<B>>, typename Id<Opt<B>>::Type) { return 2; }
+
+template<typename... Ts> i32 packs(Row<Ts...>, typename Id<Ts>::Type...) { return 1; }
+template<typename T> i32 packs(Row<T>, typename Id<T>::Type) { return 2; }
+
+i32 number = 0;
+
+i32 main()
+{
+  std::println(only(&number, &number), " ", only(1, 2));
+  std::println(fixed(1, 2), " ", fixed('a', 'b'));
+  std::println(alike(1, 2), " ", alike(1, 'c'));
+  std::println(sized(Num<4>(), 1), " ", sized(Num<8>(), i64(1)));
+  std::println(inside(Two<i32, Opt<i32>>(), Opt<i32>()), " ", inside(Two<i32, i32>(), 1));
+  std::println(packs(Row<i32>(), 1), " ", packs(Row<i32, i8>(), 1, i8(2)), " ", packs(Row<>()));
+  return 0;
+}

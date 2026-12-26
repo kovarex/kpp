@@ -247,15 +247,13 @@ auto codegen::Emitter::collectPacks(const Ty* t, std::vector<Decl*>& packs, int 
 {
   if (!t || depth > 16)
     return;
-  if (t->kind == TyKind::Param && t->decl && t->decl->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(t->decl)->isPack)
-  {
-    if (std::find(packs.begin(), packs.end(), t->decl) == packs.end())
-      packs.push_back(t->decl);
-    return;
-  }
+  if (Decl* param = t->namedParam(); param && param->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(param)->isPack &&
+                                     std::find(packs.begin(), packs.end(), param) == packs.end())
+    packs.push_back(param);
   collectPacks(t->inner, packs, depth + 1);
   for (const Ty* a : t->args)
-    collectPacks(a, packs, depth + 1);
+    if (!a || !a->isExpansion) // (which expands its own packs)
+      collectPacks(a, packs, depth + 1);
 }
 
 auto codegen::Emitter::boundPacks(const std::vector<Decl*>& packs, size_t count, Node* at) -> std::vector<const Ty*>

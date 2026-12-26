@@ -1,0 +1,17 @@
+// spec: `take(TT<T, Us...>)` and `take(Outer<i32>::Rest<Ts...>)` given an `Outer<i32>::Rest<i8>` are ambiguous, as beside a `Row<Ts...>` that is no class's member: the expansion Ts stands for no T ([temp.deduct.type] 9), and no template template parameter is deduced by another's
+// factorio: none; until 2026-12-26 the one that names the member template was called, silently
+// error: template_parameter_s_template_beside_a_member_template_with_a_pack_is_ambiguous_is_error.kpp:15: error: the call of take with (Rest<int32, int8>) is ambiguous between int32(Rest<int32, Ts...>) (
+template<typename T> struct Outer
+{
+  template<typename... Ts> struct Rest {};
+};
+
+template<template<typename...> class TT, typename T, typename... Us> i32 take(TT<T, Us...>) { return 1; }
+template<typename... Ts> i32 take(Outer<i32>::Rest<Ts...>) { return 2; }
+
+i32 main()
+{
+  std::println(take(Outer<i32>::Rest<>()));
+  std::println(take(Outer<i32>::Rest<i8>()));
+  return 0;
+}

@@ -1,0 +1,34 @@
+// spec: `kind(TT<A>)` takes an object of a class derived from an instance of a class template of one argument, directly or not, as `kind(Opt<A>)` takes one derived from an `Opt<i32>` ([temp.deduct.call] 4.3); the class's own template goes first, and of two bases, one of which derives from the other, the derived one is taken
+// factorio: none; until 2026-12-26 it was no candidate for an object of a derived class, so that `kind(...)` was called, silently, and `stars(Chain<A*>)` looked at the nearest Chain alone
+template<typename... Ts> struct Row {};
+template<typename T> struct Opt {};
+template<typename A, typename B> struct Two {};
+struct Plain : Opt<i16> {};
+struct Further : Plain {};
+template<typename T> struct Boxed : Opt<Opt<T>> {};
+struct Both : Two<i32, i64>, Opt<i8> {};
+template<typename T> struct Chain : Chain<T*> {};
+template<typename T> struct Chain<T***> { static constexpr i32 END = 1; };
+
+template<template<typename> typename TT, typename A> i32 kind(TT<A>) { return i32(sizeof(A)); }
+i32 kind(...) { return 0; }
+
+template<template<typename> typename TT, typename A> i32 pointed(const TT<A>*) { return i32(sizeof(A)); }
+i32 pointed(...) { return 0; }
+
+template<typename A> i32 opt(const Opt<A>&) { return i32(sizeof(A)); }
+i32 opt(...) { return 0; }
+
+template<typename A> i32 stars(Chain<A*>) { return std::isSame<A, i32> ? 1 : std::isSame<A, i32*> ? 2 : 3; }
+i32 stars(...) { return 0; }
+
+i32 main()
+{
+  std::println(kind(Opt<i32>()), " ", kind(Plain()), " ", kind(Further()), " ", kind(Boxed<i64>()), " ", kind(Both()));
+  Further further;
+  const Both both;
+  std::println(pointed(&further), " ", pointed(&both), " ", pointed(&main));
+  std::println(opt(Further()), " ", opt(both), " ", opt(Two<i32, i64>()));
+  std::println(stars(Chain<i32>()), " ", stars(Chain<i32*>()), " ", stars(Chain<i32***>()));
+  return 0;
+}

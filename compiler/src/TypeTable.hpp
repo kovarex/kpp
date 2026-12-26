@@ -88,11 +88,14 @@ public:
   const Ty* rref(const Ty* t);
   // zeroBound: `T[0]`, a bound of 0 written (count 0), another type than `T[]` (Ty::isZeroBound).
   const Ty* array(const Ty* element, uint32_t count, bool zeroBound = false);
-  // An array of element with like's bound (its count, or its written 0): `const T[0]` from `T[0]`.
-  const Ty* arrayLike(const Ty* like, const Ty* element) { return array(element, like->count, like->isZeroBound()); }
+  // An array of element with like's bound, whatever that is: `const T[0]` from `T[0]`, `const T[N]` from `T[N]`.
+  const Ty* arrayLike(const Ty* like, const Ty* element) { return withParts(like, element, like->args); }
   // `T (&array)[N]` in a template: an array whose bound is the constant parameter N (decl), until
   // N is known; dependent.
   const Ty* dependentArray(const Ty* element, Decl* boundParam);
+  // `T[i32(sizeof(T))]` in a template's own terms, whose bound is known once T is. bound: the unknown type, or what stands for it
+  // where patterns are compared (Impl::withComputedNamed).
+  const Ty* computedArray(const Ty* element, const Ty* bound);
   // cConvention: the function passes a class by value as its target's C does, not as kpp does (a
   // pointer to a copy): a C function's type that takes or returns one, and such a function type a C
   // header spells (GlobalScope::Impl::withCConvention). Another type than kpp's of the same signature
@@ -160,6 +163,12 @@ public:
   const Ty* lambda(const Ty* result, Span<const Ty*> params, Decl* closure = nullptr, int64_t instance = 0, uint32_t element = 0);
   const Ty* memberPointer(const Ty* member, const Ty* cls); // args[0] = the class (may be a parameter), decl = its declaration
   const Ty* pack(Span<const Ty*> elements);
+  // The expansion, among arguments, of a pattern whose packs are not bound (Ty::isExpansion), which may be a value that is not
+  // known (`Nums<i32(sizeof(Ts))...>`), a pack of elements itself; and the pattern of an expansion, any other type itself.
+  const Ty* expansion(const Ty* pattern);
+  const Ty* patternOf(const Ty* t);
+  // t with another inner type and other arguments, all else (its kind, declaration, qualifiers) as it has it.
+  const Ty* withParts(const Ty* t, const Ty* inner, Span<const Ty*> args);
   const Ty* vectorType(const Ty* element, uint32_t count); // SIMD vector: <count x element>
   // Same type with qualifiers added (references and functions ignore them).
   const Ty* qualified(const Ty* t, bool isConst, bool isVolatile);

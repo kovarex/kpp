@@ -84,6 +84,9 @@
     // One element of a type's pack expansion (convertType's PackType, `Element<Types, sizeof...(Types)>...`):
     // subst binds the packs to the element, this binds them whole, for `sizeof...` to count.
     const Subst* wholePacks = nullptr;
+    // The element is itself the expansion of another pack (`Row<Opt<Us>...>` given `Ts...` for its Us): what the pattern makes of
+    // it is one too.
+    bool openElement = false;
     // Set to the alias template that the name converted names, where it names one (typeOfTypeDecl): what aliasForms asks.
     AliasUse* aliasUse = nullptr;
   };
@@ -119,6 +122,9 @@
   // What a mention of template parameter d names, subst binding it to bound: under ctx's pack
   // element (an expansion's pattern), the element of a pack it expands; bound otherwise.
   static const Ty* elementOf(const Decl* d, const Ty* bound, const TypeContext& ctx);
+  // What template parameter d is where ctx's code names it: what ctx.subst binds it to, or its own type, a pack's an element of it:
+  // an expansion around the name has the mark (Ty::isExpansion).
+  const Ty* parameterNamed(Decl* d, const TypeContext& ctx);
 
   // Lookup.hpp's lookups of a name and of a type's name, written in ctx's code.
   Lookup lookupQualified(const QualifiedName& name, const TypeContext& ctx, int depth)
@@ -141,6 +147,9 @@
   // A member its class does not have, or one of a type that is no class (`T::type` with T = double), names nothing: C++'s
   // substitution failure ([temp.deduct] 8).
   bool qualifiedNameForms(NamedType* n, const TypeContext& ctx, int depth);
+  // Whether what n, an argument that partial specialization c writes, names forms in ctx, which has the arguments deduced: each
+  // decltype, and each type or constant that one of c's parameters qualifies, for each element of an expansion.
+  bool namesForm(Node* n, Decl* c, const TypeContext& ctx, int depth);
   // Whether qualified name n's qualifier names one of params by its spelling (`T::type`, `Outer<T>::Inner`, `Table<N>::type`):
   // a name whose meaning the arguments decide.
   static bool qualifierNamesParam(const NamedType* n, Span<Decl*> params);
@@ -228,8 +237,10 @@
   // The specialisation of a variable template a use with these arguments (one per parameter of
   // the primary) takes its value from, as C++ chooses it: the matching partial and full
   // specialisations, the most specialised of them (its parameters bound in out); the primary
-  // when none matches. Null when the matches are ambiguous.
-  VariableDecl* variableSpecialization(VariableDecl* primary, const std::vector<const Ty*>& args, Subst& out);
+  // when none matches. Null when the matches are ambiguous, those that tie in tied (mostSpecialized).
+  // (enclosing: a member template's enclosing class's arguments)
+  VariableDecl* variableSpecialization(VariableDecl* primary, const std::vector<const Ty*>& args, const Subst* enclosing, Subst& out,
+                                       std::vector<Decl*>& tied);
   // Whether variable template v's constrained template parameters' constraints and its requires clause hold
   // under s: nullopt when they cannot be evaluated yet.
   std::optional<bool> variableConstraintsHold(VariableDecl* v, const Subst& s);

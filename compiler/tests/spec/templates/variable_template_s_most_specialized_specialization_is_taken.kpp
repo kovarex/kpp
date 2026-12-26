@@ -1,0 +1,38 @@
+// spec: of a variable template's partial specializations that match, the most specialized one is taken, as of a class template's ([temp.spec.partial.match]): beside `KIND<T, Ts...>` the one for two arguments, that of a pointer and that of a const pointer, wherever each is declared; its explicit specialization for no arguments is `KIND<>`
+// factorio: none; until 2026-12-26 a variable template matched by a rule of its own: `HEADS<i32, i64, i8>` took the less specialized one (2 for 3) and `COUNT<>` the template itself (1 for 2), silently; `HEADS<i32, i64>` and `ROWS<Row<i32>>` were refused by code generation
+template<typename... Ts> struct Row {};
+template<typename T> struct Opt {};
+template<typename A, typename B> struct Two {};
+
+template<typename... Ts> constexpr i32 HEADS = 1;
+template<typename T, typename... Ts> constexpr i32 HEADS<T, Ts...> = 2;
+template<typename T, typename U, typename... Ts> constexpr i32 HEADS<T, U, Ts...> = 3;
+template<typename T, typename... Ts> constexpr i32 HEADS<T*, Ts...> = 4;
+template<typename T, typename U, typename... Ts> constexpr i32 HEADS<T*, U, Ts...> = 5;
+
+template<typename... Ts> constexpr i32 COUNT = 1;
+template<> constexpr i32 COUNT<> = 2;
+template<> constexpr i32 COUNT<i32, i64> = 3;
+template<typename... Ts> constexpr i32 COUNT<Opt<Ts>...> = 10 + i32(sizeof...(Ts));
+template<> constexpr i32 COUNT<Opt<i32>> = 5;
+
+template<typename T, typename... Ts> constexpr i32 KEYED = 1;
+template<typename K, typename... Ts> constexpr i32 KEYED<K, Two<K, Ts>...> = 10 + i32(sizeof...(Ts));
+
+template<typename T> constexpr i32 ROWS = 1;
+template<typename... Ts> constexpr i32 ROWS<Row<Ts...>> = 2;
+template<typename T, typename... Ts> constexpr i32 ROWS<Row<T, Ts...>> = 3;
+template<typename T> constexpr i32 ROWS<Row<T>> = 4;
+template<typename T> constexpr i32 ROWS<Row<Opt<T>>> = 5;
+
+i32 main()
+{
+  std::println(HEADS<>, " ", HEADS<i32>, " ", HEADS<i32, i64>, " ", HEADS<i32, i64, i8>, " ", HEADS<i32*>, " ",
+               HEADS<i32*, i64, i8>);
+  std::println(COUNT<>, " ", COUNT<i32>, " ", COUNT<i32, i64>, " ", COUNT<Opt<i32>>, " ", COUNT<Opt<i64>>, " ",
+               COUNT<Opt<i32>, Opt<i64>>, " ", COUNT<Opt<i32>, i64>);
+  std::println(KEYED<i32>, " ", KEYED<i32, Two<i32, i64>, Two<i32, i8>>, " ", KEYED<i32, Two<i32, i64>, Two<i64, i8>>);
+  std::println(ROWS<i32>, " ", ROWS<Row<>>, " ", ROWS<Row<i32>>, " ", ROWS<Row<i32, i64>>, " ", ROWS<Row<Opt<i32>>>, " ",
+               ROWS<Row<Opt<i32>, i64>>);
+  return 0;
+}

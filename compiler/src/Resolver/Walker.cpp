@@ -4219,8 +4219,24 @@ auto GlobalScope::Impl::Walker::checkSpecializationTie(NamedType* t, const Looku
       return;
     }
   }
-  std::vector<ClassDecl*> tied;
-  impl.matchSpecialization(l, args, 0, &tied);
+  // A member template's specializations may name the enclosing class's arguments (`Inner<Pair<T, U>>` in Outer<T>), those of the
+  // instance that the name says: as if T were their own, two of them matched where one does.
+  Subst around;
+  if (const size_t enclosing = Impl::enclosingParamCount(primary))
+  {
+    const Ty* named = types.unqualified(typeOf(t));
+    if (!named || named->kind != TyKind::Class || types.isDependent(named) || Impl::mentionsUnknown(named))
+      return;
+    const std::vector<const Ty*> full = named->decl == primary ? std::vector<const Ty*>(named->args.begin(), named->args.end())
+                                                               : impl.primaryArgumentsOf(named, primary, 0).value_or(std::vector<const Ty*>());
+    const Span<Decl*> params = impl.effectiveParams(primary);
+    if (full.size() < enclosing || params.size() < enclosing)
+      return;
+    for (size_t i = 0; i < enclosing; ++i)
+      around.pairs.push_back({params[i], full[i]});
+  }
+  std::vector<Decl*> tied;
+  impl.matchSpecialization(l, args, 0, &tied, around.empty() ? nullptr : &around);
   if (tied.size() < 2)
     return;
   const Ty* named = types.classType(primary, Span<const Ty*>{args.data(), uint32_t(args.size())});
@@ -4236,10 +4252,24 @@ auto GlobalScope::Impl::Walker::checkSpecializationDeducible(ClassDecl* c) -> vo
   Decl* primary = impl.lookupAtDeclaration(c, c->name.last().symbol, l, 0, false) && l.overloads ? Impl::primaryOf(*l.overloads) : nullptr;
   if (!primary || primary == c || primary->kind != NodeKind::ClassDecl || (primary->flags & DF_Specialization))
     return;
+  if (expandsBeforeLast(c->name.last()))
+    return;
   std::vector<Decl*> undeduced = impl.undeducedParams(c, primary, 0);
   if (undeduced.empty())
     return;
   reportUndeduced(c, c->name.last().symbol, undeduced);
+}
+
+auto GlobalScope::Impl::Walker::expandsBeforeLast(const NamePart& name) -> bool
+{
+  for (size_t i = 0; i + 1 < name.templateArgs.size(); ++i)
+    if (Node* a = name.templateArgs[i]; a && a->kind == NodeKind::PackType)
+    {
+      impl.reportCheckerError(file, a->token, "this partial specialization of " + impl.debugName(name.symbol) +
+                                                  " expands a pack before its last argument, and no argument says where the pack ends: only the last one may be an expansion");
+      return true;
+    }
+  return false;
 }
 
 auto GlobalScope::Impl::Walker::reportUndeduced(Decl* d, uint32_t symbol, const std::vector<Decl*>& undeduced) -> void
@@ -4270,42 +4300,9 @@ auto GlobalScope::Impl::Walker::checkVariableSpecializationDeducible(VariableDec
   });
   if (!primary)
     return;
-  LocalStack own(v);
-  for (Decl* p : v->templateParams)
-    own.push(static_cast<TemplateParamDecl*>(p)->name, p);
-  TypeContext sctx = impl.contextOf(v, own, nullptr);
-  Span<Node*> written = v->name.last().templateArgs;
-  std::vector<const Ty*> patterns;
-  std::vector<Decl*> deduced;
-  for (size_t i = 0; i < written.size(); ++i)
-  {
-    Node* a = written[i];
-    if (a && a->kind == NodeKind::PackType)
-    {
-      // (`count<T, Ts...>`: the pack its expansion names, or those its pattern does)
-      if (const Ty* t = impl.convertType(static_cast<PackType*>(a)->pattern, sctx, 1); t && t->isKnown())
-        Impl::isPackParam(t) ? deduced.push_back(t->decl) : Impl::packParamsIn(t, deduced);
-      else
-        return;
-      patterns.push_back(nullptr);
-      continue;
-    }
-    Decl* param = primary->templateParams[std::min(i, primary->templateParams.size() - 1)];
-    EarlierArguments earlier = EarlierArguments::of(primary->templateParams, Span<const Ty* const>{patterns.data(), uint32_t(patterns.size())});
-    const Ty* pattern = impl.templateArgument(a, param, sctx, 0, earlier.get());
-    patterns.push_back(pattern);
-    if (!pattern || !pattern->isKnown())
-      continue; // (a value its parameters decide, `v<BoolConstant<isInt<T>>>`: a non-deduced context)
-    Subst one;
-    one.ofSpecialization = true;
-    impl.deduceArgument(pattern, pattern, one, 1);
-    for (const Subst::Pair& q : one.pairs)
-      deduced.push_back(q.param);
-  }
-  std::vector<Decl*> undeduced;
-  for (Decl* p : v->templateParams)
-    if (std::find(deduced.begin(), deduced.end(), p) == deduced.end())
-      undeduced.push_back(p);
+  if (expandsBeforeLast(v->name.last()))
+    return;
+  std::vector<Decl*> undeduced = impl.undeducedParams(v, primary, 0);
   if (!undeduced.empty())
     reportUndeduced(v, v->name.last().symbol, undeduced);
 }
@@ -4588,7 +4585,9 @@ auto GlobalScope::Impl::Walker::checkArgumentKinds(NamedType* t, const Lookup& f
       if (const Ty* given = impl.templateArgument(written, p, ctx(), 0); given && !impl.argumentKindFits(given, p))
       {
         reported = true;
-        const bool isTemplate = (given->kind == TyKind::Class || given->kind == TyKind::Enum) && given->args.empty() && given->decl && !given->decl->templateParams.empty();
+        const bool isTemplate = given->kind == TyKind::Class
+                                    ? impl.isTemplateItself(given)
+                                    : given->kind == TyKind::Enum && given->args.empty() && given->decl && !given->decl->templateParams.empty();
         reportCheck(written->token, "a template argument for " + impl.debugName(last.symbol) + "'s " +
                                         (p->name != UINT32_MAX ? std::string(symbols.name(p->name)) : std::string("parameter")) + ", a template template parameter, is " +
                                         types.toString(given, &symbols) +
@@ -10345,7 +10344,8 @@ auto GlobalScope::Impl::Walker::choiceVaries(const Ty* result, Decl* d, const st
   {
     if (!t || depth > 16)
       return false;
-    if (t->kind == TyKind::Unknown || (t->kind == TyKind::Param && std::find(f->templateParams.begin(), f->templateParams.end(), t->decl) == f->templateParams.end()))
+    Decl* param = t->namedParam();
+    if (t->kind == TyKind::Unknown || (param && std::find(f->templateParams.begin(), f->templateParams.end(), param) == f->templateParams.end()))
       return true;
     return self(self, t->inner, f, depth + 1) || std::any_of(t->args.begin(), t->args.end(), [&](const Ty* a) { return self(self, a, f, depth + 1); });
   };
@@ -25926,7 +25926,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       const Ty* t = typeOf(n->type);
       bool array = t->kind == TyKind::Array;
       const bool withBound = array && n->type->kind == NodeKind::ArrayType && static_cast<ArrayType*>(n->type)->size; // `new T[n]`
-      if (array && !withBound && !t->count && !t->isZeroBound())
+      if (array && !withBound && t->isUnboundedArray())
       {
         if (n->args.empty())
           reportCheck(n->token, "new of " + types.toString(t, &symbols) + ", an array without a length: write the length, or its values ([expr.new] 17)");

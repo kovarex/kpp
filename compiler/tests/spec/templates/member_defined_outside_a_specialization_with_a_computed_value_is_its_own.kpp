@@ -1,0 +1,29 @@
+// spec: a member function defined outside a partial specialization belongs to the one that its qualifier writes, also where specializations differ in the value that their parameters compute alone: `Sized<T, Num<i32(sizeof(T) * 2)>>::run`
+// factorio: none; until 2026-12-26 such a specialization was never taken, and the second one's definitions were "defined twice"
+template<i32 N> struct Num {};
+
+template<typename T, typename U> struct Sized
+{
+  i32 run() const { return 0; }
+};
+template<typename T> struct Sized<T, Num<i32(sizeof(T))>>
+{
+  i32 run() const;
+  static i32 made();
+};
+template<typename T> struct Sized<T, Num<i32(sizeof(T) * 2)>>
+{
+  i32 run() const;
+  static i32 made();
+};
+template<typename T> i32 Sized<T, Num<i32(sizeof(T))>>::run() const { return 1; }
+template<typename T> i32 Sized<T, Num<i32(sizeof(T) * 2)>>::run() const { return 2; }
+template<typename T> i32 Sized<T, Num<i32(sizeof(T) * 2)>>::made() { return 20; }
+template<typename T> i32 Sized<T, Num<i32(sizeof(T))>>::made() { return 10; }
+
+i32 main()
+{
+  std::println(Sized<i32, Num<4>>().run(), " ", Sized<i32, Num<8>>().run(), " ", Sized<i32, Num<12>>().run());
+  std::println(Sized<i64, Num<8>>::made(), " ", Sized<i64, Num<16>>::made());
+  return 0;
+}

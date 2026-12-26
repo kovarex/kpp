@@ -1,0 +1,25 @@
+// spec: `operator Two<T*, Num<i32(sizeof(T))>>()` converts to a `Two<i32*, Num<4>>` and is more specialized than `operator Two<A, B>()`, as a partial specialization of these forms is ([temp.deduct.conv], [temp.func.order]); it converts to no `Two<i32*, Num<5>>`
+// factorio: none; until 2026-12-26 the more general one was called, silently, and `taken(Alone())` was "no overload of taken takes (Alone)"
+template<i32 N> struct Num {};
+template<typename A, typename B> struct Two { i32 n = 0; };
+
+struct Source
+{
+  template<typename A, typename B> implicit operator Two<A, B>() const { return Two<A, B>{1}; }
+  template<typename T> implicit operator Two<T*, Num<i32(sizeof(T))>>() const { return Two<T*, Num<i32(sizeof(T))>>{2}; }
+};
+
+struct Alone
+{
+  template<typename T> implicit operator Two<T, Num<i32(sizeof(T))>>() const { return Two<T, Num<i32(sizeof(T))>>{3}; }
+};
+i32 taken(const Two<i32, Num<4>>& two) { return two.n; }
+i32 taken(const Two<i32, Num<5>>&) { return -1; }
+
+i32 main()
+{
+  const Two<i32*, Num<4>> computed = Source();
+  const Two<i32*, Num<5>> other = Source();
+  std::println(computed.n, " ", other.n, " ", taken(Alone()));
+  return 0;
+}
