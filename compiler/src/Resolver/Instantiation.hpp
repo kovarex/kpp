@@ -86,7 +86,8 @@
   // The member type named symbol of class type t, with t's arguments (or those of the base it is
   // declared in); null when t has none. A base that is a template parameter (`template<class T>
   // struct Const : T` over a Map) is searched as the class it is for t: its scope has no such base.
-  const Ty* memberTypeOf(const Ty* t, uint32_t symbol, int depth);
+  // The name alone of a member template is no type (types.refused()), the template itself with orTemplate.
+  const Ty* memberTypeOf(const Ty* t, uint32_t symbol, int depth, bool orTemplate = false);
 
   // Whether l, a lookup of a name without arguments, found the injected class name of a class template or of a specialization
   // of one ([class.pre] 2), which names an instance: the one the class it was looked up in is or derives from.
@@ -548,9 +549,17 @@
   const Ty* memberStep(const Ty* of, const NamePart& part, const TypeContext& ctx, int depth);
   // The first count parts of the name n as a type of ctx's code: the qualifier of what follows them.
   const Ty* namePrefixType(const NamedType* n, size_t count, const TypeContext& ctx, int depth);
+  // open, an openArgument, under s: a type, a constant, or the template itself where the class that s makes of a member's qualifier has a
+  // template of the name.
+  const Ty* typeOrTemplateUnder(const Ty* open, const Subst& s, int depth);
 
   // AST type -> canonical type.
   const Ty* convertType(Type* t, const TypeContext& ctx, int depth);
+  // The same of a part of a written type (a pointee, an element, a parameter), of a type argument, of a function's result or parameter
+  // (TypeContext::ofPart): `Box` for a class template Box is none there, types.refused(), and so is the name of a constant or a function.
+  const Ty* partType(Type* t, const TypeContext& ctx, int depth);
+  // Whether d is a variable, a constant, a function or an enumerator: what a name of it stands for is no type.
+  static bool namesValue(const Decl* d);
   // What a sizeof operand's name is (NamedType::sizeofOperand: `sizeof(t)`, the name under `sizeof(t[0])`'s subscripts),
   // a variable or a parameter where it names one: what the walk of the code naming it found, or where that walk has not
   // run yet, what the same lookup finds in ctx, the parameters of ctx's function among the locals (its signature names
@@ -1201,7 +1210,8 @@
   const Ty* substitute(const Ty* t, const Subst& s, int depth = 0);
   // Of an expansion among arguments (Ty::isExpansion): the pack of what its pattern makes of each element, an expansion still
   // where its packs are not bound.
-  const Ty* substituteExpansion(const Ty* t, const Subst& s, int depth);
+  // orTemplate: each as typeOrTemplateUnder has it.
+  const Ty* substituteExpansion(const Ty* t, const Subst& s, int depth, bool orTemplate = false);
   // A function's parameter of type t, as the function's type has it: an array is a pointer to its element, a function a pointer
   // to it ([dcl.fct] 5), also where a template's argument makes it one (`walk<void(i32)>(3, nullptr)` of `Fn callback`); of a
   // pack, each element.

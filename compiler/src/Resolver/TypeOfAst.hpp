@@ -97,6 +97,9 @@
     // The arguments behind the name converted, made already: those of `T::template With<U>`, once T is known (memberApplied). The
     // name's last part holds none then.
     const std::vector<const Ty*>* given = nullptr;
+    // What is converted is a part of a type, a type argument, a function's result or parameter (partType): a template's name without
+    // its arguments is no type there. Elsewhere it may stand for one whose arguments an initializer gives, or for the template.
+    bool ofPart = false;
   };
 
   // The context of d's own code (its signature, its initializer, its body) under subst: where d is (lexicalScopeOf), d itself

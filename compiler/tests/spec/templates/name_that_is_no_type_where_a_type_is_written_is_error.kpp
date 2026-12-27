@@ -1,0 +1,96 @@
+// spec: a namespace, a namespace's alias, a concept, a constant, a function, an enumerator, a constant parameter or a template's name alone is no type where one is written: a pointer's, a template's argument, a parameter's, a handler's, a data member's, a base's, an alias's, sizeof's; named through a namespace, a using-declaration or a base class too
+// factorio: none; until 2026-12-28 nineteen of these 31 compiled, silently, `lib* p`, `Take<lib>`, `Take<Sized>` and `struct OfNamespace : lib {}` among them; code generation refused some of the others (`codegen does not support this sizeof yet`)
+// error: name_that_is_no_type_where_a_type_is_written_is_error.kpp:52: error: 'lib' is a namespace, not a type
+// error: name_that_is_no_type_where_a_type_is_written_is_error.kpp:53: error: 'other' is a namespace, not a type
+// error: name_that_is_no_type_where_a_type_is_written_is_error.kpp:54: error: 'Sized' is a concept, not a type
+// error: name_that_is_no_type_where_a_type_is_written_is_error.kpp:55: error: 'Box' is a class template, not a type: write its arguments, `Box<...>`, which only `Box x(...)`, `new Box(...)` and `Box(...)` deduce
+// error: name_that_is_no_type_where_a_type_is_written_is_error.kpp:56: error: 'LIMIT' is a variable, not a type: `a * b;` and `a b;` declare b, `T f(a)` at namespace scope a function (design.md 22)
+// error: name_that_is_no_type_where_a_type_is_written_is_error.kpp:57: error: 'made' is a function, not a type: a statement `A::f(*p) = x;`, `A::f(*p)[i] = x;` or `f<T>(*p) = x;` declares p, as `f(*p)(x);` does; write `(A::f(*p)) = x;` for the call (design.md 22)
+// error: name_that_is_no_type_where_a_type_is_written_is_error.kpp:58: error: 'Red' is an enumerator, not a type
+// error: name_that_is_no_type_where_a_type_is_written_is_error.kpp:59: error: 'Box' is a class template, not a type: write its arguments, `Box<...>`, which only `Box x(...)`, `new Box(...)` and `Box(...)` deduce
+// error: name_that_is_no_type_where_a_type_is_written_is_error.kpp:60: error: 'made' is a function, not a type: a statement `A::f(*p) = x;`, `A::f(*p)[i] = x;` or `f<T>(*p) = x;` declares p, as `f(*p)(x);` does; write `(A::f(*p)) = x;` for the call (design.md 22)
+// error: name_that_is_no_type_where_a_type_is_written_is_error.kpp:61: error: a template argument for Take's T, a type parameter, is 'lib', a namespace ([temp.arg.type] 1): C++ refuses it
+// error: name_that_is_no_type_where_a_type_is_written_is_error.kpp:62: error: a template argument for Take's T, a type parameter, is 'other', a namespace ([temp.arg.type] 1): C++ refuses it
+// error: name_that_is_no_type_where_a_type_is_written_is_error.kpp:63: error: a template argument for Take's T, a type parameter, is 'Sized', a concept without its arguments ([temp.arg.type] 1): C++ refuses it
+// error: name_that_is_no_type_where_a_type_is_written_is_error.kpp:64: error: a template argument for Take's T, a type parameter, is 'LIMIT', a variable ([temp.arg.type] 1): C++ refuses it
+// error: name_that_is_no_type_where_a_type_is_written_is_error.kpp:65: error: 'Sized' is a concept, not a type
+// error: name_that_is_no_type_where_a_type_is_written_is_error.kpp:66: error: 'lib' is a namespace, not a type
+// error: name_that_is_no_type_where_a_type_is_written_is_error.kpp:67: error: 'Sized' is a concept, not a type
+// error: name_that_is_no_type_where_a_type_is_written_is_error.kpp:68: error: 'LIMIT' is a variable, not a type: `a * b;` and `a b;` declare b, `T f(a)` at namespace scope a function (design.md 22)
+// error: name_that_is_no_type_where_a_type_is_written_is_error.kpp:69: error: 'Box' is a class template, not a type: write its arguments, `Box<...>`, which only `Box x(...)`, `new Box(...)` and `Box(...)` deduce
+// error: name_that_is_no_type_where_a_type_is_written_is_error.kpp:71: error: 'N' is a constant parameter, not a type
+// error: name_that_is_no_type_where_a_type_is_written_is_error.kpp:72: error: a template argument for Take's T, a type parameter, is 'N', a constant parameter ([temp.arg.type] 1): C++ refuses it
+// error: name_that_is_no_type_where_a_type_is_written_is_error.kpp:73: error: 'TT' is a template, not a type: only `TT x(...)`, `new TT(...)` and `TT(...)` deduce its arguments
+// error: name_that_is_no_type_where_a_type_is_written_is_error.kpp:74: error: a template argument for Take's T, a type parameter, is 'TT', a template ([temp.arg.type] 1): C++ refuses it
+// error: name_that_is_no_type_where_a_type_is_written_is_error.kpp:75: error: 'Own' is a variable, not a type (design.md 22)
+// error: name_that_is_no_type_where_a_type_is_written_is_error.kpp:76: error: 'make' is a function, not a type (design.md 22)
+// error: name_that_is_no_type_where_a_type_is_written_is_error.kpp:77: error: 'With' is a class template, not a type: write its arguments, `With<...>`, which only `With x(...)`, `new With(...)` and `With(...)` deduce
+// error: name_that_is_no_type_where_a_type_is_written_is_error.kpp:79: error: 'lib' is a namespace, not a type
+// error: name_that_is_no_type_where_a_type_is_written_is_error.kpp:80: error: 'lib' is a namespace, not a type: a class's base is a class
+// error: name_that_is_no_type_where_a_type_is_written_is_error.kpp:81: error: 'Box' is a class template, not a type: write its arguments, `Box<...>`, which only `Box x(...)`, `new Box(...)` and `Box(...)` deduce
+// error: name_that_is_no_type_where_a_type_is_written_is_error.kpp:82: error: 'Sized' is a concept, not a type: a class's base is a class
+// error: name_that_is_no_type_where_a_type_is_written_is_error.kpp:83: error: 'LIMIT' is a variable, not a type: an alias names a type (design.md 22)
+// error: name_that_is_no_type_where_a_type_is_written_is_error.kpp:84: error: 'Sized' is a concept, not a type: an alias names a type
+namespace lib
+{
+  template<typename T> struct Box { T value; };
+  constexpr i32 LIMIT = 3;
+  i32 made() { return 1; }
+  enum class Color : u8 { Red };
+}
+namespace other = lib;
+template<typename T> concept Sized = sizeof(T) > 0;
+template<typename T> struct Take { static constexpr i32 COUNT = 1; };
+template<typename T>
+struct Base
+{
+  static constexpr i32 Own = 3;
+  static i32 make() { return 1; }
+  template<typename U> struct With { U value; };
+};
+
+bool ofNamespace() { lib* p = nullptr; return p == nullptr; }
+bool ofAlias() { other* p = nullptr; return p == nullptr; }
+bool ofConcept() { Sized* p = nullptr; return p == nullptr; }
+bool ofTemplate() { lib::Box* p = nullptr; return p == nullptr; }
+bool ofConstant() { lib::LIMIT* p = nullptr; return p == nullptr; }
+bool ofFunction() { lib::made* p = nullptr; return p == nullptr; }
+bool ofEnumerator() { lib::Color::Red* p = nullptr; return p == nullptr; }
+bool usedTemplate() { using lib::Box; Box* p = nullptr; return p == nullptr; }
+bool usedFunction() { using lib::made; made* p = nullptr; return p == nullptr; }
+i32 takenNamespace() { return Take<lib>::COUNT; }
+i32 takenAlias() { return Take<other>::COUNT; }
+i32 takenConcept() { return Take<Sized>::COUNT; }
+i32 takenConstant() { using lib::LIMIT; return Take<LIMIT>::COUNT; }
+i32 sizeOfConcept() { return i32(sizeof(Sized)); }
+i32 sizeOfNamespace() { return i32(sizeof(lib)); }
+bool lambda() { auto ask = [](Sized* p) { return p == nullptr; }; return ask(nullptr); }
+bool handler() { try { throw 1; } catch (lib::LIMIT* p) { return p == nullptr; } return false; }
+bool templateHandler() { try { throw 1; } catch (lib::Box& box) { return &box == nullptr; } return false; }
+
+template<i32 N> bool ofParameter() { N* p = nullptr; return p == nullptr; }
+template<i32 N> i32 takenParameter() { return Take<N>::COUNT; }
+template<template<typename> typename TT> bool ofTemplateParameter() { TT* p = nullptr; return p == nullptr; }
+template<template<typename> typename TT> i32 takenTemplateParameter() { return Take<TT>::COUNT; }
+template<typename T> struct Value : Base<T> { using Base<T>::Own; bool run() { typename Value::Own* p = nullptr; return !p; } };
+template<typename T> struct Call : Base<T> { using Base<T>::make; bool run() { typename Call::make* p = nullptr; return !p; } };
+template<typename T> struct Inner : Base<T> { using Base<T>::With; bool run() { typename Inner::With* p = nullptr; return !p; } };
+
+struct Member { lib* p = nullptr; };
+struct OfNamespace : lib {};
+struct OfTemplate : lib::Box {};
+struct OfConcept : Sized {};
+using AliasOfConstant = lib::LIMIT;
+using AliasOfConcept = Sized;
+
+i32 main()
+{
+  ofParameter<1>();
+  takenParameter<1>();
+  ofTemplateParameter<Take>();
+  takenTemplateParameter<Take>();
+  Value<i32>().run();
+  Call<i32>().run();
+  Inner<i32>().run();
+  return 0;
+}

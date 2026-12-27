@@ -1,0 +1,83 @@
+// spec: an argument of a trait that is no type, a constant, a function, an enumerator, a namespace or a template's name alone, is an error ([temp.arg.type] 1), in the instance whose arguments make it one too: of a trait that tells a condition (`std::isSame<typename T::Own, i32>`) and of one that makes a type (`std::RemovePointer<typename T::Own>*`)
+// factorio: none; until 2026-12-28 thirteen of these 32 compiled, silently: `std::RemovePointer<typename T::Own>*` of a constant, a function or a class template's name was a pointer, `std::RemovePointer<lib>*` of a namespace too, and an alias template's name was the type that it makes of its own parameter; code generation refused the others (`the trait isSame is no constant the compiler could evaluate`)
+// error: trait_given_what_is_no_type_is_error.kpp:47: error: a template argument for isSame, a type parameter, is 'Own', a variable ([temp.arg.type] 1): C++ refuses it (in T = Constant)
+// error: trait_given_what_is_no_type_is_error.kpp:47: error: a template argument for isSame, a type parameter, is 'Own', an alias template without its arguments ([temp.arg.type] 1): C++ refuses it (in T = AliasTemplate)
+// error: trait_given_what_is_no_type_is_error.kpp:48: error: 'Own' is a function, not a type (design.md 22) (in T = Function)
+// error: trait_given_what_is_no_type_is_error.kpp:48: error: 'Own' is an alias template, not a type: write its arguments, `Own<...>` (in T = AliasTemplate)
+// error: trait_given_what_is_no_type_is_error.kpp:49: error: a template argument for isIntegral, a type parameter, is 'Own', an alias template without its arguments ([temp.arg.type] 1): C++ refuses it (in T = AliasTemplate)
+// error: trait_given_what_is_no_type_is_error.kpp:49: error: a template argument for isIntegral, a type parameter, is 'Own', an enumerator ([temp.arg.type] 1): C++ refuses it (in T = Enumerator)
+// error: trait_given_what_is_no_type_is_error.kpp:50: error: a template argument for isConvertible, a type parameter, is 'Own', a class template without its arguments ([temp.arg.type] 1): C++ refuses it (in T = ClassTemplate)
+// error: trait_given_what_is_no_type_is_error.kpp:50: error: a template argument for isConvertible, a type parameter, is 'Own', a variable ([temp.arg.type] 1): C++ refuses it (in T = Constant)
+// error: trait_given_what_is_no_type_is_error.kpp:51: error: a template argument for Take's T, a type parameter, is 'Own', a function ([temp.arg.type] 1): C++ refuses it (in T = Function)
+// error: trait_given_what_is_no_type_is_error.kpp:51: error: a template argument for Take's T, a type parameter, is 'Own', an alias template without its arguments ([temp.arg.type] 1): C++ refuses it (in T = AliasTemplate)
+// error: trait_given_what_is_no_type_is_error.kpp:52: error: a template argument for RemovePointer, a type parameter, is 'Own', a class template without its arguments ([temp.arg.type] 1): C++ refuses it (in T = ClassTemplate)
+// error: trait_given_what_is_no_type_is_error.kpp:52: error: a template argument for RemovePointer, a type parameter, is 'Own', a function ([temp.arg.type] 1): C++ refuses it (in T = Function)
+// error: trait_given_what_is_no_type_is_error.kpp:52: error: a template argument for RemovePointer, a type parameter, is 'Own', a variable ([temp.arg.type] 1): C++ refuses it (in T = Constant)
+// error: trait_given_what_is_no_type_is_error.kpp:53: error: a template argument for Conditional's T, a type parameter, is 'Own', a class template without its arguments ([temp.arg.type] 1): C++ refuses it (in T = ClassTemplate)
+// error: trait_given_what_is_no_type_is_error.kpp:53: error: a template argument for Conditional's T, a type parameter, is 'Own', an enumerator ([temp.arg.type] 1): C++ refuses it (in T = Enumerator)
+// error: trait_given_what_is_no_type_is_error.kpp:54: error: a template argument for RemoveReference, a type parameter, is 'Own', a variable ([temp.arg.type] 1): C++ refuses it (in T = Constant)
+// error: trait_given_what_is_no_type_is_error.kpp:54: error: a template argument for RemoveReference, a type parameter, is 'Own', an alias template without its arguments ([temp.arg.type] 1): C++ refuses it (in T = AliasTemplate)
+// error: trait_given_what_is_no_type_is_error.kpp:55: error: a template argument for RemovePointer, a type parameter, is 'Own', a variable ([temp.arg.type] 1): C++ refuses it (in T = Constant)
+// error: trait_given_what_is_no_type_is_error.kpp:55: error: a template argument for RemovePointer, a type parameter, is 'Own', an alias template without its arguments ([temp.arg.type] 1): C++ refuses it (in T = AliasTemplate)
+// error: trait_given_what_is_no_type_is_error.kpp:56: error: a template argument for RemoveConst, a type parameter, is 'Own', a class template without its arguments ([temp.arg.type] 1): C++ refuses it (in T = ClassTemplate)
+// error: trait_given_what_is_no_type_is_error.kpp:56: error: a template argument for RemoveConst, a type parameter, is 'Own', a function ([temp.arg.type] 1): C++ refuses it (in T = Function)
+// error: trait_given_what_is_no_type_is_error.kpp:57: error: a template argument for RemovePointer, a type parameter, is 'Own', an alias template without its arguments ([temp.arg.type] 1): C++ refuses it (in T = AliasTemplate)
+// error: trait_given_what_is_no_type_is_error.kpp:57: error: a template argument for RemovePointer, a type parameter, is 'Own', an enumerator ([temp.arg.type] 1): C++ refuses it (in T = Enumerator)
+// error: trait_given_what_is_no_type_is_error.kpp:75: error: a template argument for isSame, a type parameter, is 'Box', a class template without its arguments ([temp.arg.type] 1): C++ refuses it
+// error: trait_given_what_is_no_type_is_error.kpp:76: error: a template argument for isSame, a type parameter, is 'lib', a namespace ([temp.arg.type] 1): C++ refuses it
+// error: trait_given_what_is_no_type_is_error.kpp:77: error: a template argument for isIntegral, a type parameter, is 'LIMIT', a variable ([temp.arg.type] 1): C++ refuses it
+// error: trait_given_what_is_no_type_is_error.kpp:78: error: a template argument for isSame, a type parameter, is 'made', a function ([temp.arg.type] 1): C++ refuses it
+// error: trait_given_what_is_no_type_is_error.kpp:79: error: a template argument for RemovePointer, a type parameter, is 'Box', a class template without its arguments ([temp.arg.type] 1): C++ refuses it
+// error: trait_given_what_is_no_type_is_error.kpp:80: error: a template argument for RemovePointer, a type parameter, is 'lib', a namespace ([temp.arg.type] 1): C++ refuses it
+// error: trait_given_what_is_no_type_is_error.kpp:81: error: a template argument for RemovePointer, a type parameter, is 'Box', a class template without its arguments ([temp.arg.type] 1): C++ refuses it
+// error: trait_given_what_is_no_type_is_error.kpp:82: error: a template argument for RemovePointer, a type parameter, is 'Box', a class template without its arguments ([temp.arg.type] 1): C++ refuses it
+// error: trait_given_what_is_no_type_is_error.kpp:83: error: a template argument for Conditional's T, a type parameter, is 'Box', a class template without its arguments ([temp.arg.type] 1): C++ refuses it
+template<typename T> struct Box { T value; };
+template<typename T> struct Take { i32 value = 0; };
+namespace lib { i32 inside = 1; }
+constexpr i32 LIMIT = 3;
+i32 made() { return 1; }
+struct Constant { static constexpr i32 Own = 3; };
+struct Function { static i32 Own() { return 3; } };
+struct Enumerator { enum { Own = 3 }; };
+struct ClassTemplate { template<typename U> struct Own { U value; }; };
+struct AliasTemplate { template<typename U> using Own = i32; };
+struct Type { using Own = i32; };
+
+template<typename T> bool same() { return std::isSame<typename T::Own, i32>; }
+template<typename T> bool sameSecond() { return std::isSame<i32*, typename T::Own*>; }
+template<typename T> bool integral() { return std::isIntegral<typename T::Own>; }
+template<typename T> bool convertible() { return std::isConvertible<typename T::Own, i32>; }
+template<typename T> bool constructible() { return std::isConstructible<Take<typename T::Own>, i32>; }
+template<typename T> bool removed() { std::RemovePointer<typename T::Own>* p = nullptr; return p == nullptr; }
+template<typename T> bool chosen() { std::Conditional<false, typename T::Own, i8>* p = nullptr; return p == nullptr; }
+template<typename T> i32 measured() { return i32(sizeof(std::RemoveReference<typename T::Own>)); }
+template<typename T> i32 called() { return std::RemovePointer<typename T::Own>(5); }
+template<typename T> i32 braced() { return i32(std::RemoveConst<typename T::Own>{5}); }
+template<typename T> i32 cast() { return static_cast<std::RemovePointer<typename T::Own>>(5); }
+
+i32 main()
+{
+  std::println(same<Type>(), " ", same<Constant>(), " ", same<AliasTemplate>());
+  std::println(sameSecond<Type>(), " ", sameSecond<Function>(), " ", sameSecond<AliasTemplate>());
+  std::println(integral<Type>(), " ", integral<Enumerator>(), " ", integral<AliasTemplate>());
+  std::println(convertible<Type>(), " ", convertible<Constant>(), " ", convertible<ClassTemplate>());
+  std::println(constructible<Type>(), " ", constructible<Function>(), " ", constructible<AliasTemplate>());
+  std::println(removed<Type>(), " ", removed<Constant>(), " ", removed<Function>(), " ", removed<ClassTemplate>());
+  std::println(chosen<Type>(), " ", chosen<Enumerator>(), " ", chosen<ClassTemplate>());
+  std::println(measured<Type>(), " ", measured<Constant>(), " ", measured<AliasTemplate>());
+  std::println(called<Type>(), " ", called<Constant>(), " ", called<AliasTemplate>());
+  std::println(braced<Type>(), " ", braced<Function>(), " ", braced<ClassTemplate>());
+  std::println(cast<Type>(), " ", cast<Enumerator>(), " ", cast<AliasTemplate>());
+  return 0;
+}
+
+bool plainSame() { return std::isSame<Box, i32>; }
+bool plainNamespace() { return std::isSame<lib, i32>; }
+bool plainConstant() { return std::isIntegral<LIMIT>; }
+bool plainFunction() { return std::isSame<made, i32>; }
+bool plainRemoved() { std::RemovePointer<Box>* p = nullptr; return p == nullptr; }
+bool plainRemovedNamespace() { std::RemovePointer<lib>* p = nullptr; return p == nullptr; }
+i32 plainCalled() { return i32(std::RemovePointer<Box>(5)); }
+i32 plainSize() { return i32(sizeof(std::RemovePointer<Box>)); }
+i32 plainChosen() { return i32(sizeof(std::Conditional<true, Box, i32>)); }

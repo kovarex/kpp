@@ -1,0 +1,49 @@
+// spec: a class template's name alone, `typename T::Own` with a T that has such a template too, is a type where an initializer deduces its arguments ([dcl.type.class.deduct]): a variable's, a const, a static and an if's one, a static data member's, a new-expression's and a functional cast's; and it is the template where a template parameter asks for one
+// factorio: none; right before too: beside template_s_name_alone_is_no_type_is_error
+template<typename T>
+struct Box
+{
+  Box(T value) : value(value) {}
+  T value;
+};
+template<template<typename> typename TT> struct Given { TT<i8> made = TT<i8>(7); };
+struct Host
+{
+  template<typename U>
+  struct Own
+  {
+    Own(U value) : value(value) {}
+    U value;
+  };
+};
+struct Shares
+{
+  static inline Box shared{i16(1)};
+};
+
+template<typename T>
+void inTemplate()
+{
+  typename T::Own own(1);
+  const typename T::Own fixed{i64(1)};
+  static typename T::Own kept{i16(1)};
+  auto* made = new typename T::Own(1.5);
+  std::println("in a template ", sizeof(own), sizeof(fixed), sizeof(kept), sizeof(*made), " ", sizeof(typename T::Own(i8(1))),
+               " ", made->value);
+  delete made;
+}
+
+i32 main()
+{
+  Box box(1);
+  const Box fixed{i64(1)};
+  static Box kept{i16(1)};
+  auto* made = new Box(1.5);
+  std::println("plain ", sizeof(box), sizeof(fixed), sizeof(kept), sizeof(*made), " ", sizeof(Box(i8(1))), " ", made->value);
+  delete made;
+  if (Box asked = Box<i32>(5); asked.value == 5)
+    std::println("asked ", sizeof(asked));
+  inTemplate<Host>();
+  std::println("shared ", sizeof(Shares::shared), " given ", i32(Given<Box>().made.value), i32(Given<Host::Own>().made.value));
+  return 0;
+}

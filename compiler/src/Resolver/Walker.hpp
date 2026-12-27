@@ -761,7 +761,13 @@
     const Ty* classAroundCode();
     const Ty* ofThisInstance(const Ty* self);
 
-    void resolveTypeName(NamedType* t);
+    void resolveTypeName(NamedType* t, const TypePlace& place);
+    // An error where the name t of a type, which l found, names none in place: a variable (`a * b;`, `a b;`, a parameter
+    // `Box box(four)` at namespace scope, design.md 22), a function, an enumerator, a concept, a namespace, or a template without
+    // its arguments (`Box* p`), written so or made so by an instance's arguments (`typename T::Own* p` of a T whose Own is a
+    // constant). In a probe the name does not form. Until 2026-12-27 a type's own name alone was judged, and not in a template's
+    // argument, a lambda's parameter or a requirement: `typename T::Own` of such a T was taken, silently.
+    void checkNamesType(NamedType* t, const Lookup& l, const TypePlace& place);
 
     // `UniquePtr<Thing, CountingDeleter>` with a one-parameter UniquePtr: more template arguments
     // than the class (or alias) template has parameters, and no pack to take the rest, is a
@@ -782,14 +788,24 @@
     // error where it is written, as C++'s (until 2026-12-14 the class was made of it: `Box<5>::size` was Box's 4).
     bool checkArgumentKinds(NamedType* t, const Lookup& found); // (whether it reported one)
     // What a written template argument is, as C++ reads it ([temp.arg] 2: one that reads as a type and as an expression is
-    // the type where the type forms): a type, a value, or not known here (a name that depends on a parameter or that
-    // nothing declares, a template named alone, an expansion). named: the value's name, or the name in a function type or
-    // an array type that is no type, which leaves it a call, a cast or an index.
-    enum class ArgumentKind : uint8_t { Unsure, Type, Value };
+    // the type where the type forms): a type, a value, neither (a template without its arguments, a namespace), or not known here
+    // (a name that depends on a parameter or that nothing declares, an expansion). named: the name that is no type, also the one in a
+    // function type or an array type, which leaves it a call, a cast or an index.
+    enum class ArgumentKind : uint8_t { Unsure, Type, Value, Neither };
     struct ValueName { Decl* decl = nullptr; uint32_t symbol = UINT32_MAX; };
     ArgumentKind writtenArgumentKind(Node* arg, ValueName& named);
     ArgumentKind typeReadingKind(Type* t, ValueName& named);
     ArgumentKind nameKind(const NamedType* t, ValueName& named);
+    // The same of a name that l found.
+    ArgumentKind foundKind(const Lookup& l, const QualifiedName& name, ValueName& named);
+    // What a declaration whose name is no type is, in a message: `a variable`. neither: it is no value either.
+    static const char* valueWhat(Decl* d, bool neither = false);
+    // What is wrong with the kind of a written template argument, for a type parameter or a constant one: `, a type parameter, is
+    // 'flag', a variable ([temp.arg.type] 1): C++ refuses it`; empty where nothing is, or where it is not known yet.
+    std::string wrongKindText(Node* written, bool isType);
+    // The same of the arguments of a builtin trait (`std::isSame<limit, i32>`), which are types but for a condition, an index and
+    // isInstanceOf's template.
+    void checkTraitArgumentKinds(const NamePart& trait);
 
     // `InfiniteRectangle<double>` with `template<ConvertibleToBool T> class InfiniteRectangle`: a class template's or an alias
     // template's constraints checked for the arguments written, as C++ checks them where the specialization is named
@@ -1345,7 +1361,7 @@
     // The mark of the innermost lambda being walked, 0 in none: one of the same mark in it is in no expansion's pattern of its own.
     int64_t elementMark = 0;
     // Walks the pattern of an expansion in a type (`Tuple<View<Ts>...>`), in an instance for each element of its packs.
-    void walkExpansionPattern(Node* pattern);
+    void walkExpansionPattern(Node* pattern, const TypePlace& place = TypePlace{TypePlace::Any});
     // Whether a pattern names a pack to expand, a function's (`args`) or a template's (`sizeof(Ts)`), in this instance.
     bool namesExpandedPack(Expr* pattern);
     // The parameter pack a lambda's capture names without `...` (`[&args]`, `[args]`): one element of it, the lambda a part
@@ -2709,15 +2725,9 @@
 
     // --- generic walking ---
 
-    void walkNode(Node* n);
-
-    void walkType(Type* t);
-
-    // A declaration's type that names a variable (`a * b;`, `a b;`, a parameter `Box box(four)` at
-    // namespace scope): an error (design.md 22), never the variable's type, which is the reading only
-    // sizeof's operand has (`sizeof(prefixes)`). why: what the message says of the place, a base's, an
-    // alias's or a function's result (null: a declaration's, how `a * b;` reads).
-    void checkTypeNamesNoVariable(Node* base, uint32_t token, const char* why = nullptr);
+    // place: what a type written there may name (checkNamesType).
+    void walkNode(Node* n, const TypePlace& place = TypePlace{TypePlace::Any});
+    void walkType(Type* t, const TypePlace& place = TypePlace());
 
     void walkParam(ParamDecl* p, bool instanceDefault = false);
     void checkNameInParentheses(const ParamDecl* p);
@@ -2947,7 +2957,7 @@
       if (!(static_cast<ParamDecl*>(p)->isPack && spliceIfPack(pt, params)))
         params.push_back(pt);
     }
-    sub.walkType(l->returnType);
+    sub.walkType(l->returnType, TypePlace{TypePlace::Type, "a function's result is a type"});
     const Ty* result = nullptr;
     if (l->returnType)
       result = sub.typeOf(l->returnType);
@@ -3023,7 +3033,7 @@
     sub.pushTemplateParams(l->templateParams);
     for (Decl* p : l->params)
       sub.walkParam(static_cast<ParamDecl*>(p));
-    sub.walkType(l->returnType);
+    sub.walkType(l->returnType, TypePlace{TypePlace::Type, "a function's result is a type"});
     sub.returnFrames.push_back(nullptr);
     sub.walkStmt(l->body);
     sub.returnFrames.pop_back();

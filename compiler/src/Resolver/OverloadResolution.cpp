@@ -4344,9 +4344,12 @@ auto GlobalScope::Impl::conceptGiven(VariableDecl* concept_, const QualifiedName
       argumentTaken(&named, name.parts.size() - 1, i, code, nullptr, ctx, depth, nullptr, forms);
     const bool refused = known && (forms == Formed::No || namesRefused(written[i], *ctx.subst) || refusedUnder(written[i], ctx));
     const bool expansion = written[i] && written[i]->kind == NodeKind::PackType;
-    const Ty* a = refused && !expansion ? types.refused() : templateArgument(written[i], concept_->templateParams[std::min(given.size(), n - 1)], ctx, depth);
+    Decl* const asked = concept_->templateParams[std::min(given.size(), n - 1)];
+    const Ty* a = refused && !expansion ? types.refused() : templateArgument(written[i], asked, ctx, depth);
     if (!expansion)
     {
+      if (known && !argumentKindFits(a, static_cast<TemplateParamDecl*>(asked)))
+        a = types.refused(); // (`IsNumber<typename T::Own>` for a T whose Own is a constant)
       if (undecidedArgument(a))
         return false;
       given.push_back(a);

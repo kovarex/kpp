@@ -385,8 +385,10 @@
     bool judged;  // writes a name whose template may refuse the arguments that an instance gives it (WRITES_Judged)
     bool pack;    // the pattern of a pack of parameters or bases (`Held<Ts>... held`), each element's
     bool walked = false; // names a member of a class or of an object that they decide, which may have none of the name
+    TypePlace place = TypePlace{TypePlace::Any}; // what a type written there may name
   };
   std::vector<WrittenPart> writtenThroughArguments(Decl* c);
+  static TypePlace typePlaceOf(const VariableDecl* v); // the place of v's written type
   // The names in those parts of c under the arguments of its instance cls: C++ makes a class's declarations with it ([temp.inst] 3).
   void checkInstanceNames(const Ty* cls, Decl* c, const std::vector<WrittenPart>& parts);
   // An instance as messages name it: a class template's own enumeration through its class (`Meter<uint8>::Kind`).

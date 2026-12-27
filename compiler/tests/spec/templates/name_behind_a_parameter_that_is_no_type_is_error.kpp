@@ -1,0 +1,123 @@
+// spec: a name behind a template's parameter that is no type for its argument (`typename T::Own` of a T whose Own is a constant, a function, a data member, an enumerator, a variable or a function template, or a class or alias template without its arguments) is an error of the instance wherever a type is written: a pointer's, an argument's of a template and of a trait, sizeof's, an alias's, a cast's, a lambda's parameter, and what a class template's declarations write, used or not
+// factorio: none; until 2026-12-28 twelve of these 22 uses compiled, silently: `pointer<ClassTemplate>()` was true, `size<Field>()` 4, and a class of `Holder<Constant>`, `Named<Function>` and `Taker<Enumerator>` was made; code generation refused five of the others
+// error: name_behind_a_parameter_that_is_no_type_is_error.kpp:40: error: 'Own' is a class template, not a type: write its arguments, `Own<...>`, which only `Own x(...)`, `new Own(...)` and `Own(...)` deduce (in T = ClassTemplate)
+// error: name_behind_a_parameter_that_is_no_type_is_error.kpp:40: error: 'Own' is a variable, not a type (design.md 22) (in T = Constant)
+// error: name_behind_a_parameter_that_is_no_type_is_error.kpp:47: error: a template argument for Take's T, a type parameter, is 'Own', a function ([temp.arg.type] 1): C++ refuses it (in T = Function)
+// error: name_behind_a_parameter_that_is_no_type_is_error.kpp:47: error: a template argument for Take's T, a type parameter, is 'Own', an alias template without its arguments ([temp.arg.type] 1): C++ refuses it (in T = AliasTemplate)
+// error: name_behind_a_parameter_that_is_no_type_is_error.kpp:53: error: 'Own' is a variable template, not a type (in T = VariableTemplate)
+// error: name_behind_a_parameter_that_is_no_type_is_error.kpp:53: error: 'Own' is a variable, not a type (design.md 22) (in T = Field)
+// error: name_behind_a_parameter_that_is_no_type_is_error.kpp:59: error: 'Own' is a function, not a type: an alias names a type (design.md 22) (in T = FunctionTemplate)
+// error: name_behind_a_parameter_that_is_no_type_is_error.kpp:59: error: 'Own' is an enumerator, not a type: an alias names a type (in T = Enumerator)
+// error: name_behind_a_parameter_that_is_no_type_is_error.kpp:67: error: 'Own' is a variable, not a type: a cast's target is a type (design.md 22) (in T = Constant)
+// error: name_behind_a_parameter_that_is_no_type_is_error.kpp:67: error: 'Own' is an alias template, not a type: write its arguments, `Own<...>`: a cast's target is a type (in T = AliasTemplate)
+// error: name_behind_a_parameter_that_is_no_type_is_error.kpp:73: error: 'Own' is a class template, not a type: write its arguments, `Own<...>`, which only `Own x(...)`, `new Own(...)` and `Own(...)` deduce (in T = ClassTemplate)
+// error: name_behind_a_parameter_that_is_no_type_is_error.kpp:73: error: 'Own' is an enumerator, not a type (in T = Enumerator)
+// error: name_behind_a_parameter_that_is_no_type_is_error.kpp:80: error: a template argument for isSame, a type parameter, is 'Own', a class template without its arguments ([temp.arg.type] 1): C++ refuses it (in T = ClassTemplate)
+// error: name_behind_a_parameter_that_is_no_type_is_error.kpp:80: error: a template argument for isSame, a type parameter, is 'Own', a variable ([temp.arg.type] 1): C++ refuses it (in T = Constant)
+// error: name_behind_a_parameter_that_is_no_type_is_error.kpp:86: error: 'Own' is a class template, not a type: write its arguments, `Own<...>`, which only `Own x(...)`, `new Own(...)` and `Own(...)` deduce (in T = ClassTemplate)
+// error: name_behind_a_parameter_that_is_no_type_is_error.kpp:86: error: 'Own' is a variable, not a type (design.md 22) (in T = Constant)
+// error: name_behind_a_parameter_that_is_no_type_is_error.kpp:92: error: 'Own' is a function, not a type: an alias names a type (design.md 22) (in T = Function)
+// error: name_behind_a_parameter_that_is_no_type_is_error.kpp:92: error: 'Own' is an alias template, not a type: write its arguments, `Own<...>`: an alias names a type (in T = AliasTemplate)
+// error: name_behind_a_parameter_that_is_no_type_is_error.kpp:99: error: 'Own' is a variable template, not a type (in T = VariableTemplate)
+// error: name_behind_a_parameter_that_is_no_type_is_error.kpp:99: error: 'Own' is an enumerator, not a type (in T = Enumerator)
+// error: name_behind_a_parameter_that_is_no_type_is_error.kpp:104: error: a template argument for Take's T, a type parameter, is 'Own', a class template without its arguments ([temp.arg.type] 1): C++ refuses it (in T = ClassTemplate)
+// error: name_behind_a_parameter_that_is_no_type_is_error.kpp:104: error: a template argument for Take's T, a type parameter, is 'Own', a variable ([temp.arg.type] 1): C++ refuses it (in T = Field)
+struct Constant { static constexpr i32 Own = 3; };
+struct Function { static i32 Own() { return 3; } };
+struct Field { i32 Own = 3; };
+struct Enumerator { enum { Own = 3 }; };
+struct VariableTemplate { template<typename U> static constexpr i32 Own = 3; };
+struct ClassTemplate { template<typename U> struct Own { U value; }; };
+struct AliasTemplate { template<typename U> using Own = U; };
+struct FunctionTemplate { template<typename U> static i32 Own() { return 3; } };
+struct Type { using Own = i32; };
+
+template<typename T> struct Take { static constexpr i32 COUNT = 1; };
+
+template<typename T>
+bool pointer()
+{
+  typename T::Own* own = nullptr;
+  return own == nullptr;
+}
+
+template<typename T>
+i32 taken()
+{
+  return Take<typename T::Own>::COUNT;
+}
+
+template<typename T>
+i32 size()
+{
+  return i32(sizeof(typename T::Own));
+}
+
+template<typename T>
+bool aliased()
+{
+  using Local = typename T::Own;
+  Local* own = nullptr;
+  return own == nullptr;
+}
+
+template<typename T>
+bool cast(void* data)
+{
+  return static_cast<typename T::Own*>(data) == nullptr;
+}
+
+template<typename T>
+i32 lambda()
+{
+  auto ask = [](typename T::Own*) { return 1; };
+  return ask(nullptr);
+}
+
+template<typename T>
+bool same()
+{
+  return std::isSame<typename T::Own, i32>;
+}
+
+template<typename T>
+struct Holder
+{
+  typename T::Own* own = nullptr;
+};
+
+template<typename T>
+struct Named
+{
+  using Mine = typename T::Own;
+  i32 count = 1;
+};
+
+template<typename T>
+struct Taker
+{
+  i32 take(typename T::Own*) { return 1; }
+  i32 count = 1;
+};
+
+template<typename T>
+struct Derived : Take<typename T::Own>
+{
+  i32 count = 1;
+};
+
+i32 main()
+{
+  std::println(pointer<Type>(), " ", pointer<Constant>(), " ", pointer<ClassTemplate>());
+  std::println(taken<Type>(), " ", taken<Function>(), " ", taken<AliasTemplate>());
+  std::println(size<Type>(), " ", size<Field>(), " ", size<VariableTemplate>());
+  std::println(aliased<Type>(), " ", aliased<Enumerator>(), " ", aliased<FunctionTemplate>());
+  std::println(cast<Type>(nullptr), " ", cast<Constant>(nullptr), " ", cast<AliasTemplate>(nullptr));
+  std::println(lambda<Type>(), " ", lambda<Enumerator>(), " ", lambda<ClassTemplate>());
+  std::println(same<Type>(), " ", same<Constant>(), " ", same<ClassTemplate>());
+  std::println(sizeof(Holder<Type>), " ", sizeof(Holder<Constant>), " ", sizeof(Holder<ClassTemplate>));
+  std::println(Named<Type>().count, " ", Named<Function>().count, " ", Named<AliasTemplate>().count);
+  std::println(Taker<Type>().count, " ", Taker<Enumerator>().count, " ", Taker<VariableTemplate>().count);
+  std::println(Derived<Type>().count, " ", Derived<Field>().count, " ", Derived<ClassTemplate>().count);
+  return 0;
+}

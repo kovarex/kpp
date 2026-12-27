@@ -1,0 +1,49 @@
+// spec: the name of a class, alias, enumeration or variable template without its arguments is no type (design.md 3, 22): where a pointer, a parameter, a result, a cast, a data member or an alias is declared with it, and as the argument for a type parameter, a trait's too; a member of an enumeration template is named through an instance
+// factorio: none; until 2026-12-28 fourteen of these eighteen compiled, silently: a `Box*` pointed to the class of Box's own parameter, and Take<Box> was an instance
+// error: template_s_name_alone_is_no_type_is_error.kpp:29: error: 'Box' is a class template, not a type: write its arguments, `Box<...>`, which only `Box x(...)`, `new Box(...)` and `Box(...)` deduce
+// error: template_s_name_alone_is_no_type_is_error.kpp:30: error: 'Own' is a class template, not a type: write its arguments, `Own<...>`, which only `Own x(...)`, `new Own(...)` and `Own(...)` deduce
+// error: template_s_name_alone_is_no_type_is_error.kpp:31: error: 'Same' is an alias template, not a type: write its arguments, `Same<...>`
+// error: template_s_name_alone_is_no_type_is_error.kpp:32: error: 'Kind' is an enumeration template, not a type: write its arguments, `Kind<...>`
+// error: template_s_name_alone_is_no_type_is_error.kpp:33: error: 'LIMIT' is a variable template, not a type
+// error: template_s_name_alone_is_no_type_is_error.kpp:34: error: a template argument for Take's T, a type parameter, is 'Box', a class template without its arguments ([temp.arg.type] 1): C++ refuses it
+// error: template_s_name_alone_is_no_type_is_error.kpp:35: error: 'Box' is a class template, not a type: write its arguments, `Box<...>`, which only `Box x(...)`, `new Box(...)` and `Box(...)` deduce
+// error: template_s_name_alone_is_no_type_is_error.kpp:36: error: a template argument for Take's T, a type parameter, is 'Same', an alias template without its arguments ([temp.arg.type] 1): C++ refuses it
+// error: template_s_name_alone_is_no_type_is_error.kpp:37: error: a template argument for Take's T, a type parameter, is 'Kind', an enumeration template without its arguments ([temp.arg.type] 1): C++ refuses it
+// error: template_s_name_alone_is_no_type_is_error.kpp:38: error: a template argument for Take's T, a type parameter, is 'made', a function template ([temp.arg.type] 1): C++ refuses it
+// error: template_s_name_alone_is_no_type_is_error.kpp:39: error: 'Box' is a class template, not a type: write its arguments, `Box<...>`, which only `Box x(...)`, `new Box(...)` and `Box(...)` deduce
+// error: template_s_name_alone_is_no_type_is_error.kpp:40: error: 'Box' is a class template, not a type: write its arguments, `Box<...>`, which only `Box x(...)`, `new Box(...)` and `Box(...)` deduce
+// error: template_s_name_alone_is_no_type_is_error.kpp:41: error: 'Box' is a class template, not a type: write its arguments, `Box<...>`, which only `Box x(...)`, `new Box(...)` and `Box(...)` deduce
+// error: template_s_name_alone_is_no_type_is_error.kpp:42: error: 'Box' is a class template, not a type: write its arguments, `Box<...>`, which only `Box x(...)`, `new Box(...)` and `Box(...)` deduce
+// error: template_s_name_alone_is_no_type_is_error.kpp:43: error: a template argument for isSame, a type parameter, is 'Box', a class template without its arguments ([temp.arg.type] 1): C++ refuses it
+// error: template_s_name_alone_is_no_type_is_error.kpp:44: error: Kind is an enumeration template: its member is named through an instance, Kind<...>::count (its name alone is the enumeration only in its own code)
+// error: template_s_name_alone_is_no_type_is_error.kpp:46: error: 'Box' is a class template, not a type: write its arguments, `Box<...>`, which only `Box x(...)`, `new Box(...)` and `Box(...)` deduce
+// error: template_s_name_alone_is_no_type_is_error.kpp:47: error: 'Box' is a class template, not a type: write its arguments, `Box<...>`, which only `Box x(...)`, `new Box(...)` and `Box(...)` deduce
+template<typename T> struct Box { T value; };
+template<typename T> using Same = Box<T>;
+template<typename T> enum class Kind : u8 { Red, Green };
+template<typename T> constexpr i32 LIMIT = 3;
+template<typename T> i32 made() { return 3; }
+template<typename T> struct Take { static constexpr i32 COUNT = 1; };
+struct Host { template<typename U> struct Own { i32 value = 0; }; };
+
+bool pointer() { Box* box = nullptr; return box == nullptr; }
+bool nested() { Host::Own* own = nullptr; return own == nullptr; }
+bool alias() { Same* same = nullptr; return same == nullptr; }
+bool enumeration() { Kind* kind = nullptr; return kind == nullptr; }
+bool constant() { LIMIT* limit = nullptr; return limit == nullptr; }
+i32 taken() { return Take<Box>::COUNT; }
+i32 takenPointer() { return Take<Box*>::COUNT; }
+i32 takenAlias() { return Take<Same>::COUNT; }
+i32 takenEnumeration() { return Take<Kind>::COUNT; }
+i32 takenFunction() { return Take<made>::COUNT; }
+bool parameter(Box* box) { return box == nullptr; }
+Box* result() { return nullptr; }
+bool lambda() { auto ask = [](Box* box) { return box == nullptr; }; return ask(nullptr); }
+bool cast(void* data) { return static_cast<Box*>(data) == nullptr; }
+bool library() { return std::isSame<Box, i32>; }
+i32 count() { return i32(Kind::count); }
+
+struct Holder { Box* box = nullptr; };
+using Named = Box;
+
+i32 main() { return 0; }

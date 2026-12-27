@@ -787,4 +787,9 @@
                        const std::vector<Decl*>* elementPacks = nullptr, uint32_t elementIndex = 0);
   // Whether context is the code of the class whose scope cls is: its members', its nested classes', their lambdas'.
   static bool inCodeOf(Scope* context, const Scope* cls);
+  // Whether part, the last of a name that l found in context's code, names the template d without its arguments: no type, but where
+  // an initializer gives a class template's (TypePlace::Deduced). A class template's injected class name, found in its class or in a
+  // class derived from one of its instances, is the instance there, as `This` is; in its own code the name written with its namespace is too
+  // (`::Wrapper::Variant::First`, which the converter writes for a std::visit's alternatives, where C++ wants the arguments).
+  static bool namesTemplateAlone(const Decl* d, const Lookup& l, const NamePart& part, Scope* context);
 

@@ -1,0 +1,54 @@
+// spec: a requirement that writes a type behind a parameter (`typename T::Own`) that is a constant, a function, an enumerator, a variable template or the name of a class or alias template alone is not met: itself, as a template's argument, in an expression, as the type of a requires-expression's parameter, in a result constraint and in a trait; a concept's own argument leaves only what names its parameter unsatisfied
+// factorio: none; until 2026-12-28 five of these eleven held for a T whose Own is a constant, silently (`static_cast<typename T::Own*>(nullptr)`, `sizeof(typename T::Own)`, a parameter's type, and an if constexpr's), and most were errors of code generation for a class template's name (`a variable template whose value is not a constant (Named)`)
+struct Constant { static constexpr i32 Own = 3; };
+struct Function { static i32 Own() { return 3; } };
+struct Enumerator { enum { Own = 3 }; };
+struct VariableTemplate { template<typename U> static constexpr i32 Own = 3; };
+struct ClassTemplate { template<typename U> struct Own { U value; }; };
+struct AliasTemplate { template<typename U> using Own = U; };
+struct Type { using Own = i32; };
+
+template<typename T> struct Take { static constexpr i32 COUNT = 1; };
+template<typename A, typename B> concept Same = std::isSame<A, B>;
+template<typename T> concept Always = true;
+
+template<typename T> concept Named = requires { typename T::Own; };
+template<typename T> concept Given = requires { typename Take<typename T::Own>; };
+template<typename T> concept Pointed = requires { static_cast<typename T::Own*>(nullptr); };
+template<typename T> concept Counted = requires { Take<typename T::Own>::COUNT; };
+template<typename T> concept Measured = requires { sizeof(typename T::Own); };
+template<typename T> concept Parameter = requires (typename T::Own* own) { own; };
+template<typename T> concept Result = requires { { 3 } -> Same<typename T::Own>; };
+template<typename T> concept Library = requires { typename std::RemovePointer<typename T::Own>; };
+template<typename T> concept Asked = requires { requires !std::isSame<typename T::Own, i8>; };
+// (an argument of a concept: what names no parameter of it is unsatisfied by nothing)
+template<typename T> concept Kept = Always<typename T::Own>;
+
+template<typename T>
+i32 branch()
+{
+  if constexpr (requires { typename Take<typename T::Own>; })
+    return 1;
+  else
+    return 2;
+}
+
+template<typename T>
+void show(const char* name)
+{
+  std::println(name, " ", i32(Named<T>), i32(Given<T>), i32(Pointed<T>), i32(Counted<T>), i32(Measured<T>), " ",
+               i32(Parameter<T>), i32(Result<T>),
+               i32(Library<T>), i32(Asked<T>), " ", i32(Kept<T>), " ", branch<T>());
+}
+
+i32 main()
+{
+  show<Type>("type");
+  show<Constant>("constant");
+  show<Function>("function");
+  show<Enumerator>("enumerator");
+  show<VariableTemplate>("variable template");
+  show<ClassTemplate>("class template");
+  show<AliasTemplate>("alias template");
+  return 0;
+}

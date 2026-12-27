@@ -4037,6 +4037,16 @@ auto GlobalScope::Impl::reportSpecializationsOfNothing() -> void
     ns->shardFor(symbol).map.erase(symbol);
 }
 
+auto GlobalScope::Impl::namesTemplateAlone(const Decl* d, const Lookup& l, const NamePart& part, Scope* context) -> bool
+{
+  if (part.hasTemplateArgs || !d || d->templateParams.empty())
+    return false;
+  if (d->kind == NodeKind::UsingAliasDecl)
+    return true;
+  return (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl) && !(d->flags & DF_Specialization) && !(l.foundIn && l.foundIn->owner == d) &&
+         !l.injectedOf && !inCodeOf(context, l.scope ? l.scope : d->ownScope);
+}
+
 auto GlobalScope::Impl::inCodeOf(Scope* context, const Scope* cls) -> bool
 {
   if (!cls)
@@ -4308,17 +4318,11 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
       step.found = Found::Member;
       step.foundIn = step.injectedOf;
     }
-    // A class template's or an alias template's name without its arguments, outside the class template's own code: no
-    // class, so nothing past it is found ([temp.names] 1; Walker::reportUndeclared says so). The class template's injected
-    // class name, found in its class or in a class derived from one of its instances, is the instance there, as `This` is;
-    // in its own code the name written with its namespace is too (`::Wrapper::Variant::First`, which the converter writes
-    // for a std::visit's alternatives, where C++ wants the arguments). Until 2026-12-12 the rest was looked up in the
-    // primary's scope: `Traits::range` was the primary's member where a specialization's was meant, silently (Blender's
-    // conversion wrote one for a template parameter of the name), and so in a class derived from a specialization.
-    if (!part.hasTemplateArgs && step.decl && !step.decl->templateParams.empty() &&
-        ((step.decl->kind == NodeKind::ClassDecl && !(step.decl->flags & DF_Specialization) &&
-          !(step.foundIn && step.foundIn->owner == step.decl) && !inCodeOf(context, step.scope)) ||
-         step.decl->kind == NodeKind::UsingAliasDecl))
+    // A template's name without its arguments, outside its own code: no class, so nothing past it is found ([temp.names] 1;
+    // Walker::reportUndeclared says so). Until 2026-12-12 the rest was looked up in the primary's scope: `Traits::range` was the
+    // primary's member where a specialization's was meant, silently (Blender's conversion wrote one for a template parameter of the
+    // name), and so in a class derived from a specialization.
+    if (namesTemplateAlone(step.decl, step, part, context))
       return {};
     const Ty* stepTy = nullptr; // the class step names, when its arguments are known
     // An alias that a template's code declares, `using Policy = typename Select<T>::Type;`, and an alias template's instance: the scope

@@ -362,7 +362,7 @@ auto GlobalScope::Impl::injectedClassIn(const Ty* of, const Lookup& l, int depth
   return cls ? instantiationOfBase(types.unqualified(types.stripRef(of)), cls, l.injectedOf ? l.injectedOf : l.foundIn, depth + 1) : nullptr;
 }
 
-auto GlobalScope::Impl::memberTypeOf(const Ty* t, uint32_t symbol, int depth) -> const Ty*
+auto GlobalScope::Impl::memberTypeOf(const Ty* t, uint32_t symbol, int depth, bool orTemplate) -> const Ty*
 {
   Scope* inside = classScopeOf(t);
   if (!inside || depth > maxNestedLevels)
@@ -375,7 +375,7 @@ auto GlobalScope::Impl::memberTypeOf(const Ty* t, uint32_t symbol, int depth) ->
     if (const Ty* base = injectedClassIn(t, inner, depth + 1))
       return base;
     if ((inner.decl->kind == NodeKind::ClassDecl || inner.decl->kind == NodeKind::UsingAliasDecl) && !inner.decl->templateParams.empty())
-      return memberTemplateIn(t, symbol, depth); // (a template's bare name, an argument of a member template that was not known yet)
+      return orTemplate ? memberTemplateIn(t, symbol, depth) : types.refused();
     Subst s2 = memberSubst(t, inner.foundIn, depth + 1); // a member of a base: that base's arguments
     TypeContext c2{inside, nullptr, &s2};
     NamePart part{};
@@ -400,7 +400,7 @@ auto GlobalScope::Impl::memberTypeOf(const Ty* t, uint32_t symbol, int depth) ->
       continue; // a written class's members were found by the lookup above
     for (const Ty* bt : baseInstances(b, ctx, depth + 1))
       if (bt && bt->kind == TyKind::Class && bt != t)
-        if (const Ty* r = memberTypeOf(bt, symbol, depth + 1))
+        if (const Ty* r = memberTypeOf(bt, symbol, depth + 1, orTemplate))
           return r;
   }
   return nullptr;
@@ -418,7 +418,7 @@ auto GlobalScope::Impl::typeNamedInClass(const Ty* t, const NamePart& part, cons
   lookupMember(inside, part.symbol, l, depth + 1);
   lookupThroughBaseInstances(t, part.symbol, l, depth + 1);
   if (l.found == Found::No || !l.decl)
-    return part.hasTemplateArgs ? nullptr : memberTypeOf(t, part.symbol, depth + 1);
+    return part.hasTemplateArgs ? nullptr : memberTypeOf(t, part.symbol, depth + 1, !writtenIn.ofPart);
   const bool type = l.decl->kind == NodeKind::ClassDecl || l.decl->kind == NodeKind::EnumDecl || l.decl->kind == NodeKind::UsingAliasDecl ||
                     (l.decl->kind == NodeKind::VariableDecl && (l.decl->flags & DF_Typedef)) ||
                     (l.decl->kind == NodeKind::UsingNameDecl && part.hasTemplateArgs); // (`using Base<T>::With;`)
@@ -431,6 +431,8 @@ auto GlobalScope::Impl::typeNamedInClass(const Ty* t, const NamePart& part, cons
   named.symbol = part.symbol;
   named.templateArgs = part.templateArgs;
   named.hasTemplateArgs = part.hasTemplateArgs;
+  if (writtenIn.ofPart && namesTemplateAlone(l.decl, l, part, writtenIn.scope))
+    return types.refused();
   TypeContext within{inside, nullptr, &under};
   TemplateUse* const use = writtenIn.useOf(part);
   if (!use)
@@ -491,8 +493,10 @@ auto GlobalScope::Impl::onlyCallReading(FunctionType* f, const TypeContext& ctx)
   return false;
 }
 
-auto GlobalScope::Impl::openArgument(Node* a, const TypeContext& ctx, int depth) -> const Ty*
+auto GlobalScope::Impl::openArgument(Node* a, const TypeContext& around, int depth) -> const Ty*
 {
+  TypeContext ctx = around;
+  ctx.ofPart = false; // (the parameter that it meets, a template's perhaps, is not known)
   // (`table[2]` and `count(1)`, types to the parser: the constants that they are, where a name of the type is no type)
   if (auto* indexed = a && a->kind == NodeKind::ArrayType ? static_cast<ArrayType*>(a) : nullptr; indexed && indexed->asIndex && namesNoType(indexed, ctx))
     a = indexed->asIndex;
@@ -519,6 +523,18 @@ auto GlobalScope::Impl::openMember(const Ty* of, const NamePart& part, const Typ
     if (const Ty* made = openArgument(a, ctx, depth); !spliceIfPack(made, args))
       args.push_back(made);
   return types.dependentMember(of, part.symbol, Span<const Ty*>{args.data(), uint32_t(args.size())});
+}
+
+auto GlobalScope::Impl::typeOrTemplateUnder(const Ty* open, const Subst& s, int depth) -> const Ty*
+{
+  if (open && open->isExpansion)
+    return substituteExpansion(open, s, depth, true);
+  const Ty* made = substitute(open, s, depth);
+  if (!open || open->kind != TyKind::DependentMember || open->isDependentTrait() || open->isAppliedMember() || open->isMemberTemplate() || (made && made->isKnown()))
+    return made;
+  const Ty* of = substitute(open->inner, s, depth);
+  const Ty* named = of && of->kind == TyKind::Class && !types.isDependent(of) ? memberTemplateOf(of, uint32_t(open->value), depth + 1) : nullptr;
+  return named ? named : made;
 }
 
 auto GlobalScope::Impl::memberApplied(const Ty* in, uint32_t symbol, const std::vector<const Ty*>& args, int depth) -> const Ty*
@@ -1793,6 +1809,12 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
 {
   if (!arg)
     return types.unknown();
+  if (ctx.ofPart) // (what an argument is asked for its parameter says)
+  {
+    TypeContext own = ctx;
+    own.ofPart = false;
+    return templateArgument(arg, param, own, depth, earlier);
+  }
   // A parameter's default (`u16 (*F)(const Tspec*) = callback`) is converted where the parameter is declared, its
   // context binding the parameters before it and naming them: what a constant parameter's type names (functionArgument).
   const LocalStack* earlierNames = nullptr;
@@ -1809,6 +1831,9 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
   if (arg->kind == NodeKind::ArrayType && static_cast<ArrayType*>(arg)->asIndex && param && param->kind == NodeKind::TemplateParamDecl &&
       !static_cast<TemplateParamDecl*>(param)->isType)
     arg = static_cast<ArrayType*>(arg)->asIndex; // `Take<table[2]>`: an index, for a constant parameter
+  const bool typeAsked = param && param->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(param)->isType &&
+                         static_cast<TemplateParamDecl*>(param)->innerParams.empty();
+  auto asType = [&](Type* t) { return typeAsked ? partType(t, ctx, depth) : convertType(t, ctx, depth); };
   std::optional<ConstValue> v;
   Expr* address = nullptr;
   NameExpr* given = uint8_t(arg->kind) > uint8_t(NodeKind::PackType) ? nameWithin(static_cast<Expr*>(arg), address) : nullptr;
@@ -1881,6 +1906,8 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
     // specialization matched: the primary's answer, silently.
     if (const Ty* brought = asksTemplate ? templateGiven(an, l, ctx, depth) : nullptr)
       return brought;
+    if (typeAsked && !l.openPart && namesValue(l.decl))
+      return types.refused(); // (`Take<typename T::Own>` for a T whose Own is a constant or a function)
     std::vector<Entry> throughUsings;
     if (Lookup f = l.decl ? namedThroughUsings(an, l, ctx, depth + 1, throughUsings) : l; f.decl && f.decl->kind == NodeKind::FunctionDecl)
       return functionArgument(f, an, false, param, ctx, depth, earlier, earlierNames); // `BinaryOperation<Add, Functions::add>`
@@ -1959,7 +1986,7 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
       }
     }
     else
-      return convertType(static_cast<Type*>(arg), ctx, depth); // (a written type's parts keep the depth: convertType)
+      return asType(static_cast<Type*>(arg)); // (a written type's parts keep the depth: convertType)
   }
   else if (arg->kind == NodeKind::PackType && param && param->kind == NodeKind::TemplateParamDecl &&
            (!static_cast<TemplateParamDecl*>(param)->isType || !static_cast<TemplateParamDecl*>(param)->innerParams.empty()) &&
@@ -1979,7 +2006,7 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
     return *expanded ? types.pack(Span<const Ty*>{elements.data(), uint32_t(elements.size())}) : types.expansion(elements[0]);
   }
   else if (uint8_t(arg->kind) <= uint8_t(NodeKind::PackType))
-    return convertType(static_cast<Type*>(arg), ctx, depth);
+    return asType(static_cast<Type*>(arg));
   else if (given && !constLocal(given, ctx) && !(given->resolved && namesFunctionsOwn(given->name, given->resolved)))
   {
     // `BinaryOperation<Mul, &Functions::mul>`: the address of a function; `(&Functions::mul)`, `(mul)` too ([over.over] 1).
@@ -3549,6 +3576,8 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
         normalizeValueArgs(params, args, depth);
         return types.enumType(def, Span<const Ty*>{args.data(), uint32_t(args.size())});
       }
+      if (namesTemplateAlone(def, l, lastPart, ctx.scope))
+        return types.refused(); // (nothing deduces an enumeration's arguments)
       // (`Kind` of a class template in the pattern of an expansion over its pack: the instance's. Until 2026-12-23 an enumeration
       // of each element's class, whose enumerators had the values of a pack of one, or no constant)
       Subst around;
@@ -3607,6 +3636,8 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
           }
           own.push(p->name, p);
         }
+        if (!given && !lastPart.hasTemplateArgs && args.size() < params.size())
+          return types.refused(); // (`Same` for `Same<i32>`: until 2026-12-28 the alias's type with its own parameter in it)
         TypeContext actx = contextOf(u, own, &s);
         // An argument that does not form, the arguments otherwise known, leaves the alias none, though its type may not
         // name it (`VoidT<decltype(f(declv<Ts>()...))>`, CWG 1558): a substitution failure where one is asked for.
@@ -3840,6 +3871,12 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
 {
   if (!t || depth > 40)
     return types.unknown();
+  if (ctx.ofPart && (t->kind == NodeKind::ArrayType || t->kind == NodeKind::FunctionType || t->kind == NodeKind::DecltypeType))
+  {
+    TypeContext own = ctx; // (an array's bound and a decltype's operand are code of their own)
+    own.ofPart = false;
+    return convertType(t, own, depth);
+  }
   switch (t->kind)
   {
     case NodeKind::BuiltinType:
@@ -3883,7 +3920,7 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
         {
           const Ty* m = q;
           for (const NamePart& part : n->name.parts)
-            m = m && m->kind == TyKind::Class ? memberTypeOf(m, part.symbol, depth + 1) : nullptr;
+            m = m && m->kind == TyKind::Class ? memberTypeOf(m, part.symbol, depth + 1, !ctx.ofPart && &part == &n->name.last()) : nullptr;
           if (m)
             return m;
         }
@@ -4027,7 +4064,8 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
         // the class's own scope does not see.
         const Ty* q = namePrefixType(n, n->name.parts.size() - 1, ctx, depth);
         if (q && q->kind == TyKind::Class && q->decl && !types.isDependent(q))
-          if (const Ty* r = n->name.last().hasTemplateArgs ? typeNamedInClass(q, n->name.last(), ctx, depth + 1) : memberTypeOf(q, n->name.last().symbol, depth + 1))
+          if (const Ty* r = n->name.last().hasTemplateArgs ? typeNamedInClass(q, n->name.last(), ctx, depth + 1)
+                                                           : memberTypeOf(q, n->name.last().symbol, depth + 1, !ctx.ofPart))
             return r;
         // `typename Box<T*, K>::Result::Deep`, which only the partial specialization has: a member of the member of the class
         // that the arguments pick. (Until 2026-12-22 one of a class invented under Box's name, which no instance had: a
@@ -4120,7 +4158,7 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
           }
           if (const Ty* bound = ctx.subst ? ctx.subst->find(l.decl) : nullptr)
           {
-            const Ty* sub = substitute(t, *ctx.subst, depth + 1);
+            const Ty* sub = ctx.ofPart ? substitute(t, *ctx.subst, depth + 1) : typeOrTemplateUnder(t, *ctx.subst, depth + 1);
             // A step left unresolved with T known names no member (`T::force_memcpy_save` with
             // T = int*): no type, which is what makes a detection idiom's argument ill-formed.
             if (!sub || (sub->kind == TyKind::DependentMember && !types.isDependent(bound)))
@@ -4133,6 +4171,10 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
       }
       if (!l.decl)
         return types.unknown();
+      if (ctx.ofPart && !n->elaborated && !n->name.last().hasTemplateArgs)
+        if (Decl* named = l.decl->kind == NodeKind::UsingNameDecl ? throughUsing(l.decl, depth) : l.decl;
+            namesTemplateAlone(named, l, n->name.last(), ctx.scope) || (!l.openPart && namesValue(named)))
+          return types.refused(); // (`Box*`, `Take<Box>` with a class template Box: until 2026-12-28 a class of Box's own parameters)
       if (l.openPart)
       {
         // `typename Traits<T>::Type::Own`, `typename Policy::Own` with `using Policy = typename Select<T>::Type;`: the Own of whichever class the
@@ -4211,9 +4253,9 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
       }
       return n->name.parts.size() == 1 ? typeOfUnqualified(l, n->name.last()) : typeOfTypeDecl(l.decl, l, n->name.last(), ctx, depth);
     }
-    case NodeKind::PointerType: return types.pointer(convertType(static_cast<PointerType*>(t)->pointee, ctx, depth));
-    case NodeKind::LRefType: return types.lref(convertType(static_cast<LRefType*>(t)->referenced, ctx, depth));
-    case NodeKind::RRefType: return types.rref(convertType(static_cast<RRefType*>(t)->referenced, ctx, depth));
+    case NodeKind::PointerType: return types.pointer(partType(static_cast<PointerType*>(t)->pointee, ctx, depth));
+    case NodeKind::LRefType: return types.lref(partType(static_cast<LRefType*>(t)->referenced, ctx, depth));
+    case NodeKind::RRefType: return types.rref(partType(static_cast<RRefType*>(t)->referenced, ctx, depth));
     case NodeKind::ConstType:
     {
       auto* c = static_cast<ConstType*>(t);
@@ -4264,7 +4306,7 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
         }
       }
       auto n = constEval(a->size, ctx);
-      const Ty* element = convertType(a->element, ctx, depth);
+      const Ty* element = partType(a->element, ctx, depth);
       if (!n && a->size && a->size->kind == NodeKind::NameExpr)
       {
         // `const T (&array)[N]` with N a constant parameter not yet bound: the bound is N. One bound to another parameter, or to what
@@ -4309,7 +4351,7 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
         const Ty* elements = pd->isPack && ctx.subst ? expandedPattern(pd, ctx, depth) : nullptr;
         Subst storage;
         if (!elements)
-          elements = convertType(pd->type, pd->isPack ? expansionContext(ctx, storage) : ctx, depth);
+          elements = partType(pd->type, pd->isPack ? expansionContext(ctx, storage) : ctx, depth);
         std::vector<const Ty*> expanded;
         if (!pd->isPack)
           addParameter(elements);
@@ -4339,7 +4381,7 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
       uint8_t memberQualifiers = (f->isConst ? TypeTable::MemberConst : 0) | (f->isVolatile ? TypeTable::MemberVolatile : 0) |
                                  (f->refQualifier == uint8_t(FunctionDecl::RefQualifier::LValue) ? TypeTable::MemberLValue : 0) |
                                  (f->refQualifier == uint8_t(FunctionDecl::RefQualifier::RValue) ? TypeTable::MemberRValue : 0);
-      return types.function(convertType(f->result, ctx, depth), Span<const Ty*>{params.data(), uint32_t(params.size())}, f->isVariadic, false, isNoexcept, noexceptParam, memberQualifiers);
+      return types.function(partType(f->result, ctx, depth), Span<const Ty*>{params.data(), uint32_t(params.size())}, f->isVariadic, false, isNoexcept, noexceptParam, memberQualifiers);
     }
     case NodeKind::AutoType: return static_cast<AutoType*>(t)->isDecltypeAuto ? types.decltypeAutoType() : types.autoType();
     case NodeKind::DecltypeType:
@@ -4475,8 +4517,8 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
     case NodeKind::MemberPointerType:
     {
       auto* m = static_cast<MemberPointerType*>(t);
-      const Ty* cls = convertType(m->classType, ctx, depth + 1);
-      return types.memberPointer(convertType(m->pointee, ctx, depth + 1), cls);
+      const Ty* cls = partType(m->classType, ctx, depth + 1);
+      return types.memberPointer(partType(m->pointee, ctx, depth + 1), cls);
     }
     case NodeKind::PackType:
     {
@@ -4497,6 +4539,21 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
     }
     default: return types.unknown();
   }
+}
+
+auto GlobalScope::Impl::namesValue(const Decl* d) -> bool
+{
+  return d && (d->kind == NodeKind::FunctionDecl || d->kind == NodeKind::EnumeratorDecl || d->kind == NodeKind::ParamDecl ||
+               (d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef)));
+}
+
+auto GlobalScope::Impl::partType(Type* t, const TypeContext& ctx, int depth) -> const Ty*
+{
+  if (ctx.ofPart)
+    return convertType(t, ctx, depth);
+  TypeContext part = ctx;
+  part.ofPart = true;
+  return convertType(t, part, depth);
 }
 
 auto GlobalScope::Impl::forEachElement(Node* pattern, const TypeContext& ctx, const std::function<void(const TypeContext&)>& each) -> std::optional<bool>
@@ -4587,7 +4644,7 @@ auto GlobalScope::Impl::expandedPattern(ParamDecl* pd, const TypeContext& ctx, i
   if (!core || isBarePack(core))
     return nullptr;
   PackType expansion = expansionOf(pd->type, pd->token);
-  const Ty* elements = convertType(&expansion, ctx, depth + 1);
+  const Ty* elements = partType(&expansion, ctx, depth + 1);
   if (!elements || elements->kind != TyKind::Pack ||
       !std::all_of(elements->args.begin(), elements->args.end(), [&](const Ty* e) { return e && e->isKnown() && !types.isDependent(e); }))
     return nullptr;
@@ -5382,7 +5439,7 @@ auto GlobalScope::Impl::computeDeclaredType(Decl* d, const Subst* subst, int dep
           return elements;
         ctx = expansionContext(ctx, storage);
       }
-      const Ty* t = convertType(pd->type, ctx, depth + 1);
+      const Ty* t = partType(pd->type, ctx, depth + 1);
       // `double m[3][3]` is a pointer parameter, and so is `PreChangeCheck check` of a function type, a pointer to it ([dcl.fct] 5;
       // until 2026-12-01 the function type: a call through it called the parameter's own slot)
       return parameterType(t);
@@ -5396,7 +5453,7 @@ auto GlobalScope::Impl::computeDeclaredType(Decl* d, const Subst* subst, int dep
       if (f->flags & (DF_Constructor | DF_Destructor))
         result = types.voidType();
       else if (f->flags & DF_Conversion)
-        result = convertType(f->name.last().convType, ctx, depth + 1);
+        result = partType(f->name.last().convType, ctx, depth + 1);
       else
       {
         TypeContext rctx = ctx;
@@ -5412,7 +5469,7 @@ auto GlobalScope::Impl::computeDeclaredType(Decl* d, const Subst* subst, int dep
                                                      dc.scope->kind == ScopeKind::Class);
         if (!f->trailingReturn && outOfLine)
           rctx.scope = lexicalScopeOf(f);
-        result = convertType(f->trailingReturn ? f->trailingReturn : f->returnType, rctx, depth + 1);
+        result = partType(f->trailingReturn ? f->trailingReturn : f->returnType, rctx, depth + 1);
         // A class's defaulted `auto operator<=>` (a member or friend defaulted in it, or a member defaulted after it) returns
         // the common comparison category of its bases' and members' `<=>` ([class.spaceship] 2), and has no body to deduce it
         // from: kpp's three orderings are one type, std::strong_ordering (orderingType). Until 2026-12-15 it stayed `auto`, so
@@ -5444,7 +5501,7 @@ auto GlobalScope::Impl::computeDeclaredType(Decl* d, const Subst* subst, int dep
         }
         // (`f(double m[3][3])` takes a pointer, as in C, and `f(void callback(i32))` a pointer to the function)
         Subst storage;
-        const Ty* pt = parameterType(convertType(pd->type, pd->isPack ? expansionContext(pctx, storage) : pctx, depth + 1));
+        const Ty* pt = parameterType(partType(pd->type, pd->isPack ? expansionContext(pctx, storage) : pctx, depth + 1));
         if (pt && !pt->isReference() && pt->kind != TyKind::Pack)
           pt = types.unqualified(pt); // `f(const int x)` is f(int): the const is the definition's business
         if (pd->isPack && spliceIfPack(pt, params))
@@ -7164,8 +7221,9 @@ auto GlobalScope::Impl::fillDefaultTemplateArgs(FunctionDecl* f, Subst& s, Formi
       TypeContext ctx = contextOf(f, own, &s);
       const Ty* t = templateArgument(p->defaultArg, d, ctx, 0);
       // (`class = EnableIfT<SameT<U, int>::value>` for a char names EnableIf<false>'s missing type: a substitution failure,
-      // until 2026-11-10 a candidate, so two such member templates were "ambiguous" and one alone was called)
-      if (!t || !t->isKnown() || namesMissingMember(t))
+      // until 2026-11-10 a candidate, so two such member templates were "ambiguous" and one alone was called. So is one of another
+      // kind, `typename U = typename T::Own` for a T whose Own is a constant: until 2026-12-28 a candidate, SILENTLY)
+      if (!t || !t->isKnown() || namesMissingMember(t) || !argumentKindFits(t, p))
         return false;
       // (and one with a part that names nothing, `typename = void (*)(typename T::Own)`, or whose value does not tell,
       // `i32 N = sizeof(Take<typename T::Own>*)`: a walk of it does)
@@ -7762,7 +7820,7 @@ auto GlobalScope::Impl::deletedFor(FunctionDecl* f, const Subst& args) -> bool
 auto GlobalScope::Impl::argumentKindFits(const Ty* t, const TemplateParamDecl* p, bool* more) -> bool
 {
   if (!t || !t->isKnown())
-    return true;
+    return !t || !t->isRefused();
   if (t->kind == TyKind::Pack)
   {
     for (const Ty* e : t->args)
@@ -8776,7 +8834,7 @@ auto GlobalScope::Impl::parameterType(const Ty* t) -> const Ty*
   return types.pack(Span<const Ty*>{elements.data(), uint32_t(elements.size())});
 }
 
-auto GlobalScope::Impl::substituteExpansion(const Ty* t, const Subst& s, int depth) -> const Ty*
+auto GlobalScope::Impl::substituteExpansion(const Ty* t, const Subst& s, int depth, bool orTemplate) -> const Ty*
 {
   // (in the pattern of another, for one of its elements: the packs whole, which this one expands itself, [temp.variadic] 5)
   if (isPackParam(t))
@@ -8821,7 +8879,7 @@ auto GlobalScope::Impl::substituteExpansion(const Ty* t, const Subst& s, int dep
     }
     for (const Subst::Pair& q : others.pairs)
       element.pairs.push_back(q);
-    const Ty* made = substitute(pattern, element, depth);
+    const Ty* made = orTemplate ? typeOrTemplateUnder(pattern, element, depth) : substitute(pattern, element, depth);
     elements.push_back(openElement ? types.expansion(made) : made);
   }
   return types.pack(Span<const Ty*>{elements.data(), uint32_t(elements.size())});
@@ -8968,7 +9026,7 @@ auto GlobalScope::Impl::substitute(const Ty* t, const Subst& s, int depth) -> co
         sub = resolveSpecialization(sub, depth + 1);
       std::vector<const Ty*> args;
       for (const Ty* a : t->args)
-        if (const Ty* made = substitute(a, s, depth); !spliceIfPack(made, args))
+        if (const Ty* made = typeOrTemplateUnder(a, s, depth); !spliceIfPack(made, args))
           args.push_back(made);
       if (const Ty* r = settledMember(t, sub, args, depth))
         return types.qualified(r, t->isConst || r->isConst, t->isVolatile);

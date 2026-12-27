@@ -18,7 +18,7 @@ int main()
   std::println(getCache() == nullptr, " ", third());
   return 0;
 }
-// error: the call of getCache with () is ambiguous
+// error: 'Cache' is a function, not a type: a function's result is a type
 // log: an added or removed function of a namespace has an elaborated type specifier's name
 //--- file: cache.kpp
 class Cache* getCache();

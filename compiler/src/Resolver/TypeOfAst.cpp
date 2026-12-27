@@ -1344,7 +1344,7 @@ auto GlobalScope::Impl::traitArgs(const NamePart& part, const TypeContext& ctx, 
         continue;
       }
     }
-    const Ty* t = convertType(static_cast<Type*>(a), ctx, depth);
+    const Ty* t = partType(static_cast<Type*>(a), ctx, depth);
     if (t && t->kind == TyKind::Pack)
     {
       for (const Ty* element : t->args)
@@ -1443,13 +1443,13 @@ auto GlobalScope::Impl::typeTrait(const NamePart& part, const TypeContext& ctx, 
     {
       if (part.templateArgs.size() != 3 || !isTypeNode(part.templateArgs[1]) || !isTypeNode(part.templateArgs[2]))
         return types.unknown();
-      return convertType(static_cast<Type*>(part.templateArgs[c->value ? 1 : 2]), ctx, depth + 1);
+      return partType(static_cast<Type*>(part.templateArgs[c->value ? 1 : 2]), ctx, depth + 1);
     }
     if (!c->value)
       return types.unknown();
     if (part.templateArgs.size() == 1)
       return types.voidType();
-    return isTypeNode(part.templateArgs[1]) ? convertType(static_cast<Type*>(part.templateArgs[1]), ctx, depth + 1) : types.unknown();
+    return isTypeNode(part.templateArgs[1]) ? partType(static_cast<Type*>(part.templateArgs[1]), ctx, depth + 1) : types.unknown();
   }
   if (name == "VariantAlternative")
   {
@@ -1458,7 +1458,7 @@ auto GlobalScope::Impl::typeTrait(const NamePart& part, const TypeContext& ctx, 
     if (part.templateArgs.size() != 2 || !isTypeNode(part.templateArgs[1]))
       return types.unknown();
     const Ty* index = templateArgument(constantReading(part.templateArgs[0]), nullptr, ctx, depth);
-    const Ty* u = convertType(static_cast<Type*>(part.templateArgs[1]), ctx, depth + 1);
+    const Ty* u = partType(static_cast<Type*>(part.templateArgs[1]), ctx, depth + 1);
     if (!index || index->kind != TyKind::Value || !u || !u->isKnown() || types.isDependent(u))
       return types.unknown(); // dependent still: settled under the instantiation
     u = types.unqualified(types.stripRef(u));
@@ -1478,7 +1478,7 @@ auto GlobalScope::Impl::typeTrait(const NamePart& part, const TypeContext& ctx, 
   }
   if (part.templateArgs.size() != 1 || !isTypeNode(part.templateArgs[0]))
     return types.unknown();
-  const Ty* t = convertType(static_cast<Type*>(part.templateArgs[0]), ctx, depth + 1);
+  const Ty* t = partType(static_cast<Type*>(part.templateArgs[0]), ctx, depth + 1);
   if (!t || !t->isKnown())
     return t;
   // Of a dependent type, the trait applied once the type is known: substitute applies it (a pack's elements each), and a
@@ -6034,7 +6034,7 @@ bool CheckerError::missesName() const
   const std::string_view said = std::string_view(this->message).substr(0, this->message.find(" (in "));
   auto holds = [&](std::string_view text) { return said.find(text) != std::string_view::npos; };
   return !this->follows && (said.ends_with("' is not declared") || holds("' is private to ") || holds(" has no member '") ||
-                            holds("' names no class, enumeration or namespace"));
+                            holds("' names no class, enumeration or namespace") || holds(", not a type") || holds("([temp.arg.type] 1)"));
 }
 
 auto GlobalScope::Impl::reportCheckerError(const ParsedFile* file, uint32_t token, const std::string& message, bool unused, bool follows) -> void

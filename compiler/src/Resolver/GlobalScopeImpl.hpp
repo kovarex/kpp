@@ -105,7 +105,7 @@ struct CheckerError
   bool operator==(const CheckerError&) const = default;
   std::string text() const; // (TypeOfAst.cpp)
   // Whether it says that a name is none for the code that writes it: not declared, private to other code, a member that a type does not
-  // have, or an alias that forms no type there. What cannot be told for want of it follows from it.
+  // have, or no type where one is written. What cannot be told for want of it follows from it.
   bool missesName() const;
   struct Hash
   {
@@ -684,6 +684,7 @@ inline Span<Decl*> enumeratorsRead(EnumDecl* e)
 namespace resolver_detail
 {
 #include "LocalStack.hpp"
+#include "TypePlace.hpp"
 
   enum class Found : uint8_t { No, Local, Member, Global, Dependent };
 

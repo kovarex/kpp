@@ -1,0 +1,51 @@
+// spec: a function template whose signature, default template argument or requires clause writes a type behind a parameter (`typename T::Own`) that is a constant, a function, an enumerator or a template's name alone is no candidate for a call in a constant expression either ([temp.deduct.general] 8)
+// factorio: none; until 2026-12-28 `parameter` and `whole` were 1 for the name of a class or an alias template, silently, and `defaulted`, `pointed`, `taken` and `trait` no constants for most of these: `the constexpr variable a is no constant: the compiler cannot evaluate `defaulted<T>(0)``
+struct Type { using Own = i32; };
+struct Constant { static constexpr i32 Own = 3; };
+struct Function { static i32 Own() { return 3; } };
+struct Enumerator { enum { Own = 3 }; };
+struct VariableTemplate { template<typename U> static constexpr i32 Own = 3; };
+struct ClassTemplate { template<typename U> struct Own { U value; }; };
+struct AliasTemplate { template<typename U> using Own = U; };
+
+template<typename U> struct Take {};
+
+template<typename T, typename U = typename T::Own> constexpr i32 defaulted(i32) { return 1; }
+template<typename T> constexpr i32 defaulted(...) { return 2; }
+template<typename T, typename U = typename T::Own*> constexpr i32 pointed(i32) { return 1; }
+template<typename T> constexpr i32 pointed(...) { return 2; }
+template<typename T, typename U = Take<typename T::Own>> constexpr i32 taken(i32) { return 1; }
+template<typename T> constexpr i32 taken(...) { return 2; }
+template<typename T> constexpr i32 parameter(typename T::Own*) { return 1; }
+template<typename T> constexpr i32 parameter(...) { return 2; }
+template<typename T> constexpr i32 whole(Take<typename T::Own>*) { return 1; }
+template<typename T> constexpr i32 whole(...) { return 2; }
+template<typename T, typename U = std::RemovePointer<typename T::Own>> constexpr i32 trait(i32) { return 1; }
+template<typename T> constexpr i32 trait(...) { return 2; }
+template<typename T> requires (!std::isSame<typename T::Own, i8>) constexpr i32 clause(i32) { return 1; }
+template<typename T> constexpr i32 clause(...) { return 2; }
+
+template<typename T>
+void show(const char* name)
+{
+  constexpr i32 a = defaulted<T>(0);
+  constexpr i32 b = pointed<T>(0);
+  constexpr i32 c = taken<T>(0);
+  constexpr i32 d = parameter<T>(nullptr);
+  constexpr i32 e = whole<T>(nullptr);
+  constexpr i32 f = trait<T>(0);
+  constexpr i32 g = clause<T>(0);
+  std::println(name, " ", a, b, c, d, e, f, g);
+}
+
+i32 main()
+{
+  show<Type>("type");
+  show<Constant>("constant");
+  show<Function>("function");
+  show<Enumerator>("enumerator");
+  show<VariableTemplate>("variable template");
+  show<ClassTemplate>("class template");
+  show<AliasTemplate>("alias template");
+  return 0;
+}

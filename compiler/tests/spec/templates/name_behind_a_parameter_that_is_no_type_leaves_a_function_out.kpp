@@ -1,0 +1,70 @@
+// spec: a function template whose signature, default template argument or requires clause writes a type behind a parameter (`typename T::Own`) that is a constant, a function, an enumerator, a variable template or the name of a class or alias template alone is no candidate ([temp.deduct.general] 8): another overload is called
+// factorio: none; until 2026-12-28 each of these functions but the last was taken for some of the arguments, silently where the call was alone: `defaulted`, `constant`, `constrained` and `clause` for a constant, an enumerator and a variable template, the first four and `dropped` for a template's name alone; `the requires clause of clause cannot be evaluated` for the rest
+struct Constant { static constexpr i32 Own = 3; };
+struct Function { static i32 Own() { return 3; } };
+struct Enumerator { enum { Own = 3 }; };
+struct VariableTemplate { template<typename U> static constexpr i32 Own = 3; };
+struct ClassTemplate { template<typename U> struct Own { U value; }; };
+struct AliasTemplate { template<typename U> using Own = U; };
+struct Type { using Own = i32; };
+
+template<typename T> struct Take { static constexpr i32 COUNT = 1; };
+template<typename T> struct Traits { using Kind = T; };
+template<typename T> using Dropped = i32;
+template<typename T> concept Sized = sizeof(T) > 0;
+
+template<typename T> i32 parameter(typename T::Own*) { return 1; }
+template<typename T> i32 parameter(...) { return 2; }
+
+template<typename T> i32 given(const Take<typename T::Own>*) { return 1; }
+template<typename T> i32 given(...) { return 2; }
+
+template<typename T> typename T::Own* result(i32) { return nullptr; }
+template<typename T> i8 result(...) { return 2; }
+
+template<typename T> auto trailing(i32) -> i32 (*)(typename T::Own) { return nullptr; }
+template<typename T> i8 trailing(...) { return 2; }
+
+template<typename T, typename U = typename T::Own> i32 defaulted(i32) { return 1; }
+template<typename T> i32 defaulted(...) { return 2; }
+
+template<typename T, typename U = Dropped<typename T::Own>> i32 dropped(i32) { return 1; }
+template<typename T> i32 dropped(...) { return 2; }
+
+template<typename T, typename U = typename Traits<typename T::Own>::Kind> i32 traits(i32) { return 1; }
+template<typename T> i32 traits(...) { return 2; }
+
+template<typename T, typename U = std::RemovePointer<typename T::Own>> i32 library(i32) { return 1; }
+template<typename T> i32 library(...) { return 2; }
+
+template<typename T, i32 N = i32(sizeof(Take<typename T::Own>))> i32 constant(i32) { return 1; }
+template<typename T> i32 constant(...) { return 2; }
+
+template<typename T, Sized U = typename T::Own> i32 constrained(i32) { return 1; }
+template<typename T> i32 constrained(...) { return 2; }
+
+template<typename T> requires (sizeof(Take<typename T::Own>) > 0) i32 clause(i32) { return 1; }
+template<typename T> i32 clause(...) { return 2; }
+
+template<typename T> requires (!std::isSame<typename T::Own, i8>) i32 trait(i32) { return 1; }
+template<typename T> i32 trait(...) { return 2; }
+
+template<typename T>
+void show(const char* name)
+{
+  std::println(name, " ", parameter<T>(nullptr), given<T>(nullptr), " ", sizeof(result<T>(1)), sizeof(trailing<T>(1)), " ",
+               defaulted<T>(1),
+               dropped<T>(1), traits<T>(1), library<T>(1), constant<T>(1), constrained<T>(1), " ", clause<T>(1), trait<T>(1));
+}
+
+i32 main()
+{
+  show<Type>("type");
+  show<Constant>("constant");
+  show<Function>("function");
+  show<Enumerator>("enumerator");
+  show<VariableTemplate>("variable template");
+  show<ClassTemplate>("class template");
+  show<AliasTemplate>("alias template");
+  return 0;
+}

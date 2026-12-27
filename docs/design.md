@@ -383,6 +383,14 @@ Clang's model, one file at a time with every name declared before its use, canno
   the choice, one that an alias template drops too (`std::VoidT<void (*)(typename T::Inner)>`), and in an expansion one
   of any element. A requirement that writes one, anywhere in it, is not met: `requires { take(T::count); }`,
   `requires { typename Take<typename T::Own>; }`.
+- A name that is there but is no type is an error where a type is written, in the instance whose arguments make it one
+  too: a constant, a variable, a function, an enumerator, a variable template ("'Own' is a variable, not a type"), and
+  as the argument for a type parameter, a trait's too ([temp.arg.type] 1). The name of a class, alias or enumeration
+  template without its arguments is no type either: `Box* box`, `Take<Box>`, `std::isSame<Box, i32>`. A class template's
+  stands for its instance in its own code, for the class whose arguments an initializer gives (`Box box(1);`,
+  `new Box(1)`, `Box(1)`, a constant parameter's type), and for the template where one is asked for. In a signature such
+  a name leaves the function out of the choice, and a requirement or an atomic constraint that writes one is not met, as
+  with a name that is not there.
 - The template arguments that a call writes, and those of its class, are put into the parameters' types before the call
   deduces the others ([temp.arg.explicit] 3): `take<Host>(with)` of a `take(typename T::template With<U>*)` takes a
   `Host::With<i32>*` and makes U an i32.
@@ -3328,10 +3336,11 @@ core language", "Grammar parseable without name lookup").
 - **`a * b;` is a declaration.** A statement of a name, `*` (or `&`, `&&`, `^`) and a name, then `;`, `=`, `{`, `(`,
   `,` or `[`, declares the second name, a pointer to (reference to, owner of) the first. With `a` a variable it is an
   error ("'a' is a variable, not a type"), never a product whose value is dropped; `a b;` the same.
-- **A variable's name is no type anywhere.** Where a type is written, a name that finds a variable, a parameter or a
-  function is an error naming the place: a class's base ("a class's base is a class"), an alias or a typedef, a
-  function's result, a cast's target, a new-expression's type, as a declaration's above. Only sizeof's and alignof's
-  operand reads it as the variable (`sizeof(prefixes)`, `sizeof(nums[1])`): the parser marks that operand, and nothing
+- **A variable's name is no type anywhere.** Where a type is written, a name that finds a variable, a parameter, a
+  function, an enumerator, a concept, a namespace or a template without its arguments is an error naming the place: a
+  class's base ("a class's base is a class"), an alias or a typedef, a function's result, a cast's target, a
+  new-expression's type, a template's argument, as a declaration's above. Only sizeof's and alignof's operand reads it
+  as the variable (`sizeof(prefixes)`, `sizeof(nums[1])`): the parser marks that operand, and nothing
   else turns a variable into its type. A subscript there is an element of the variable, an array's or a pointer's, or
   what a class object's operator[] returns for that index (`sizeof(channels[0])`); where that has no type (an operator[]
   that is a template, deduces its result or is not const for a const object) it is an error that names the expression to
