@@ -1,0 +1,5 @@
+object: 1 2 1 2
+moved: 1 2
+row: 2
+pointer: 1
+requirements: false false false true false true false

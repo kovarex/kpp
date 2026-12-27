@@ -1,0 +1,36 @@
+// spec: [dcl.init.ref] 4: no reference binds a volatile object, or an array of volatile elements, unless it refers to a volatile one: one to const no more than another, and one to a base of the object's class as one to its class
+// factorio: none; until 2026-12-27 a volatile object of a derived class was given to a `Shelf&`, a `const Shelf&` and a `Shelf&&`, and a volatile array to a `const i32 (&)[2]`, silently
+// error: volatile_object_given_to_a_reference_that_is_not_volatile_is_error.kpp:24: error: the argument for #1 (Shelf&) of only is a volatile object (volatile Crate): a reference to a non-volatile object binds no volatile one, only a reference to volatile does ([dcl.init.ref] 5)
+// error: volatile_object_given_to_a_reference_that_is_not_volatile_is_error.kpp:25: error: the argument for #1 (const Shelf&) of onlyFixed is a volatile object (volatile Crate): a reference to a non-volatile object binds no volatile one, only a reference to volatile does ([dcl.init.ref] 5)
+// error: volatile_object_given_to_a_reference_that_is_not_volatile_is_error.kpp:26: error: the argument for #1 (Shelf&&) of onlyMoved is a volatile object (volatile Crate): a reference to a non-volatile object binds no volatile one, only a reference to volatile does ([dcl.init.ref] 5)
+// error: volatile_object_given_to_a_reference_that_is_not_volatile_is_error.kpp:27: error: the argument for #1 (Shelf&) of only is a volatile object (volatile Shelf): a reference to a non-volatile object binds no volatile one, only a reference to volatile does ([dcl.init.ref] 5)
+// error: volatile_object_given_to_a_reference_that_is_not_volatile_is_error.kpp:28: error: the argument for row (int32[2]&) of rows is a volatile object (volatile int32[2]): a reference to a non-volatile object binds no volatile one, only a reference to volatile does ([dcl.init.ref] 5)
+// error: volatile_object_given_to_a_reference_that_is_not_volatile_is_error.kpp:29: error: the argument for row (const int32[2]&) of rowsFixed is a volatile object (volatile int32[2]): a reference to a non-volatile object binds no volatile one, only a reference to volatile does ([dcl.init.ref] 5)
+struct Shelf
+{
+  i32 count = 3;
+};
+
+struct Crate : Shelf
+{
+};
+
+i32 only(Shelf&) { return 1; }
+i32 onlyFixed(const Shelf&) { return 2; }
+i32 onlyMoved(Shelf&&) { return 3; }
+i32 rows(i32 (&row)[2]) { return row[0]; }
+i32 rowsFixed(const i32 (&row)[2]) { return row[0]; }
+
+i32 given(volatile Crate& object) { return only(object); }
+i32 givenFixed(volatile Crate& object) { return onlyFixed(object); }
+i32 givenMoved(volatile Crate& object) { return onlyMoved(static_cast<volatile Crate&&>(object)); }
+i32 givenSame(volatile Shelf& object) { return only(object); }
+i32 givenRows(volatile i32 (&row)[2]) { return rows(row); }
+i32 givenRowsFixed(volatile i32 (&row)[2]) { return rowsFixed(row); }
+
+i32 main()
+{
+  Crate crate;
+  std::println(given(crate), givenFixed(crate), givenMoved(crate), givenSame(crate));
+  return 0;
+}

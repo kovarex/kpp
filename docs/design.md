@@ -6366,10 +6366,19 @@ enumeration, a pointer, an array, a function or a lambda, is converted into a te
 binds, in a cast (`static_cast<const f64&>(count)`) and in a reference member that a list initializes (`struct Hold {
 const i64& r; }; Hold h{count};`) as in a variable.
 
-A reference drops no const and no volatile, at any level; a `T&` binds no value, and a `T&&` no lvalue of its own type
+A reference drops no const and no volatile, at any level, whether it refers to the object's class or to a base of it (an
+array's are its elements'); a `T&` binds no value, a `const volatile T&` neither, and a `T&&` no lvalue of its own type
 ([dcl.init.ref] 5). That is an error wherever a reference is initialized: a variable, a member, an argument, a default
-argument, a result, a cast, a range-for's variable, whose elements are const where it runs over a list (`for (i32& n :
-{1, 2})`). One decision, GlobalScope::bindingFault, which the checker and code generation ask.
+argument, a result, a cast, a range-for's variable, whose elements are const where it runs over a list
+(`for (i32& n : {1, 2})`). One decision, GlobalScope::bindingFault, which the checker and code generation ask.
+
+**Of two parameters that take an argument the better one** ([over.ics.rank] 3, 4) is, asked in this order, the one with
+the lesser conversion, where a reference to the argument's own type, const and volatile aside, is none, one to a nearer
+base is less than one to a farther base, and one to a pointer counts as the pointer does (`char* const&` before
+`const char*` for an array of char); then, for what an expression makes or moves, the rvalue reference; then the one
+that adds less const and volatile. One function answers it for a call's functions and for deduction guides
+(Impl::conversionOrder). A template's parameter that is a reference to a pointer, `T* const&`, deduces nothing from an
+array or a function, which become pointers for a parameter `T*` alone ([temp.deduct.call] 2).
 
 A cast in parentheses to a reference type, or by the type's name (`Ref(x)`), names what a static_cast or a const_cast
 to it names, or one after the other; where they make none, x's own bytes, as a reinterpret_cast does ([expr.cast] 4):

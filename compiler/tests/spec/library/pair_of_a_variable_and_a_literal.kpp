@@ -1,0 +1,66 @@
+// spec: a Pair is made of a variable and a literal, or a function's name, for a member that is a pointer (`Pair<String, const char*>(name, "literal")`), with the variable's type the member's or another one, on either side; what is an rvalue is moved into its member and what is a variable is copied, whatever the other member is
+// factorio: none; a guard: master takes this too
+struct Counted
+{
+  Counted() {}
+  Counted(const Counted& other) : copies(other.copies + 1), moves(other.moves) {}
+  Counted(Counted&& other) : copies(other.copies), moves(other.moves + 1) {}
+
+  i32 copies = 0;
+  i32 moves = 0;
+};
+
+i32 seven() { return 7; }
+
+template<typename A, typename B>
+void show(const char* what, const std::Pair<A, B>& pair)
+{
+  std::print(what, ": ");
+  if constexpr (std::isSame<std::RemoveConst<A>, Counted>)
+    std::print("copies ", pair.first.copies, " moves ", pair.first.moves);
+  else
+    std::print(pair.first);
+  if constexpr (std::isSame<B, const char*>)
+    std::println(", ", std::StringView(pair.second));
+  else if constexpr (std::isSame<B, i32 (*)()>)
+    std::println(", ", pair.second());
+  else if constexpr (std::isSame<B, Counted>)
+    std::println(", copies ", pair.second.copies, " moves ", pair.second.moves);
+  else
+    std::println(", ", pair.second);
+}
+
+i32 main()
+{
+  Counted counted;
+  const Counted fixed;
+  i32 number = 3;
+  i64 large = 4;
+  std::String name = "name";
+  const char* text = "text";
+  show("variable, literal", std::Pair<Counted, const char*>(counted, "literal"));
+  show("const, literal", std::Pair<Counted, const char*>(fixed, "literal"));
+  show("made, literal", std::Pair<Counted, const char*>(Counted(), "literal"));
+  show("moved, literal", std::Pair<Counted, const char*>(std::move(counted), "literal"));
+  show("variable, pointer", std::Pair<Counted, const char*>(counted, text));
+  show("made, pointer", std::Pair<Counted, const char*>(Counted(), text));
+  show("variable, function", std::Pair<Counted, i32 (*)()>(counted, seven));
+  show("made, function", std::Pair<Counted, i32 (*)()>(Counted(), seven));
+  show("const first", std::Pair<const Counted, const char*>(counted, "literal"));
+  show("another number, literal", std::Pair<i64, const char*>(number, "literal"));
+  show("number, literal", std::Pair<i64, const char*>(large, "literal"));
+  show("made number, literal", std::Pair<i64, const char*>(5, "literal"));
+  show("string, literal", std::Pair<std::String, const char*>(name, "literal"));
+  show("two literals", std::Pair<std::String, const char*>("first", "second"));
+  show("made pair", std::makePair(name, "literal"));
+  std::Pair<const char*, Counted> turned("literal", counted);
+  std::println("turned: ", std::StringView(turned.first), ", copies ", turned.second.copies, " moves ", turned.second.moves);
+  std::Pair<const char*, Counted> turnedMade("literal", Counted());
+  std::println("turned, made: ", std::StringView(turnedMade.first), ", copies ", turnedMade.second.copies, " moves ", turnedMade.second.moves);
+  std::Pair<const char*, const char*> both("one", "two");
+  std::println("both: ", std::StringView(both.first), ", ", std::StringView(both.second));
+  std::Map<std::String, const char*> map;
+  map.emplace(name, "value");
+  std::println("map: ", std::StringView(map.find(name)->second));
+  return 0;
+}

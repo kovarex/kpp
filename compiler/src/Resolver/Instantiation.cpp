@@ -2792,23 +2792,22 @@ auto GlobalScope::Impl::takesArgumentCount(const FunctionDecl* f, size_t count) 
 
 auto GlobalScope::Impl::betterCandidate(const DeductionCandidate& a, const DeductionCandidate& b, const std::vector<const Ty*>& argTypes) -> bool
 {
-  // Their conversions of the arguments first ([over.match.best] 2.1), as a call's candidates' (chooseAmong): the ranks,
-  // and of two of one rank to related types C++'s tie-breakers (relatedTargetsOrder). An object of a class derived from
-  // Array binds `Span(Array<T, N>&)` and `Span(const Array<T, N>&)` alike as a conversion to its base, and the first
-  // takes it, adding no const ([over.ics.rank] 3.2.6), where until 2026-12-02 the second, the more specialized, did:
-  // OpenTTD's `std::span span{collection}` of a TypedIndexContainer was a span of const elements, silently.
-  bool aBetter = false, bBetter = false;
+  // Their conversions of the arguments first ([over.match.best] 2.1), as a call's candidates' (conversionOrder): one that takes any
+  // argument worse is not the better. An object of a class derived from Array binds `Span(Array<T, N>&)` and
+  // `Span(const Array<T, N>&)` alike as a conversion to its base, and the first takes it, adding no const ([over.ics.rank] 3.2.6),
+  // where until 2026-12-02 the second, the more specialized, did: OpenTTD's `std::span span{collection}` of a TypedIndexContainer
+  // was a span of const elements, silently.
+  bool aBetter = false;
   for (size_t i = 0; i < a.ranks.size() && i < b.ranks.size(); ++i)
   {
-    int order = a.ranks[i] < b.ranks[i] ? -1 : a.ranks[i] > b.ranks[i] ? 1 : 0;
-    const Ty* argument = argTypes[i] ? types.unqualified(types.stripRef(argTypes[i])) : nullptr;
-    if (order == 0 && a.ranks[i] >= 1 && a.ranks[i] <= 3 && argument && argument->kind != TyKind::Nullptr && i < a.type->args.size() && i < b.type->args.size())
-      order = relatedTargetsOrder(argument, a.type->args[i], b.type->args[i]);
+    auto param = [&](const DeductionCandidate& c) { return i < c.type->args.size() ? c.type->args[i] : nullptr; };
+    const int order = conversionOrder(argTypes[i], param(a), a.ranks[i], param(b), b.ranks[i]);
+    if (order > 0)
+      return false;
     aBetter = aBetter || order < 0;
-    bBetter = bBetter || order > 0;
   }
-  if (aBetter != bBetter)
-    return aBetter;
+  if (aBetter)
+    return true;
   // Of two that match alike, the more specialized ([over.match.best] 2.5): `ScopedLock(AdoptLock, M&...)` over
   // `ScopedLock(M&...)` given adoptLock and two mutexes (the first declared won, which the second took only while `M&...`
   // decayed the const AdoptLock and could not bind it). Of two alike either way, the one whose constraints subsume the
@@ -6888,12 +6887,16 @@ auto GlobalScope::Impl::deducePart(const Ty* pattern, const Ty* arg, Subst& out,
   switch (pattern->kind)
   {
     case TyKind::Pointer:
-      if (a->kind == TyKind::Pointer)
+      // (an array or a function is the pointer that the parameter itself is, `T*`: neither one that a reference is to, `T* const&`, nor a
+      // part of its type, [temp.deduct.call] 2)
+      if (depth > 0 && (a->kind == TyKind::Array || a->kind == TyKind::Function))
+        out.failed = out.failed || types.isDependent(pattern);
+      else if (a->kind == TyKind::Pointer)
         deducePart(pattern->inner, a->inner, out, depth + 1);
       else if (a->kind == TyKind::Array)
         deducePart(pattern->inner, a->inner, out, depth + 1);
       else if (a->kind == TyKind::Function && pattern->inner &&
-               (pattern->inner->kind == TyKind::Function || (depth == 0 && !pattern->inner->isConst && !pattern->inner->isVolatile)))
+               (pattern->inner->kind == TyKind::Function || (!pattern->inner->isConst && !pattern->inner->isVolatile)))
         deducePart(pattern->inner, a, out, depth + 1); // `StringType (*toString)(T)` or `T*` given a function: its pointer ([temp.deduct.call] 2; `const T*` deduces nothing, as clang and g++ have it)
       break;
     case TyKind::Array:
@@ -7646,7 +7649,7 @@ auto GlobalScope::Impl::functionSetRank(const FunctionSet& set, const Ty* arg, c
   if (set.own)
     return conversionRank(set.own, param, depth, userDefined);
   // An object that one of its class's constructors makes of the function, or a typed union of an alternative that is a pointer to it.
-  if (!userDefined || depth > 4 || p->kind != TyKind::Class || (param->kind == TyKind::LRef && !isConstObject(param->inner)))
+  if (!userDefined || depth > 4 || p->kind != TyKind::Class || (param->isReference() && !bindsTemporary(param)))
     return NotViable;
   bool converts = convertsByConstructor(arg, p, depth);
   if (auto* u = p->decl && p->decl->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(p->decl) : nullptr; u && u->isTypedUnion && !converts)

@@ -1,0 +1,48 @@
+// spec: [temp.deduct.call] 2: an array or a function becomes a pointer for a parameter `T*`, not for a reference: a template's `T* const&`, `T*&&` or `R (* const&)(A)` deduces nothing from one and leaves the call to the others; with its arguments written it takes one
+// factorio: none; until 2026-12-27 it deduced from the pointer, so `other(T* const&)` was called for an array before `other(const void*)`, and a requirement that gives one to a lambda's `auto* const&` held, silently
+i32 numbers[2] = {1, 2};
+i32 twice(i32 n) { return n * 2; }
+
+template<typename T> i32 kind(T* const&) { return 1; }
+template<typename T> i32 kind(const T&) { return 2; }
+
+template<typename T> i32 other(T* const&) { return 1; }
+i32 other(const void*) { return 2; }
+
+template<typename T> i32 whole(T*&&) { return 1; }
+i32 whole(...) { return 2; }
+
+template<typename R, typename A> i32 call(R (* const&)(A)) { return 1; }
+template<typename F> i32 call(const F&) { return 2; }
+
+template<typename... Ts> i32 all(Ts* const&...) { return 1; }
+i32 all(...) { return 2; }
+
+template<typename T> i32 value(T*) { return 1; }
+
+template<typename T>
+concept Pointed = requires (T& x) { [](auto* const& p) {}(x); };
+
+template<typename T>
+concept Decays = requires (T& x) { [](auto* p) {}(x); };
+
+template<typename T>
+struct Kept
+{
+  static constexpr i32 SIZE = i32(sizeof(T));
+  Kept(T* const&) {}
+  Kept(const T&) {}
+};
+
+i32 main()
+{
+  i32* first = numbers;
+  std::println("arrays: ", kind(numbers), " ", other(numbers), " ", whole(numbers), " ", all(numbers, numbers), " ",
+               value(numbers));
+  std::println("pointers: ", kind(first), " ", other(first), " ", whole(&numbers[0]), " ", all(first, first), " ", value(first));
+  std::println("functions: ", call(twice), " ", call(&twice), " ", value(twice));
+  std::println("written: ", other<i32>(numbers), " ", whole<i32>(numbers), " ", call<i32, i32>(twice));
+  std::println("requirements: ", Pointed<i32[2]>, " ", Pointed<i32*>, " ", Decays<i32[2]>);
+  std::println("classes: ", Kept(numbers).SIZE, " ", Kept(first).SIZE);
+  return 0;
+}

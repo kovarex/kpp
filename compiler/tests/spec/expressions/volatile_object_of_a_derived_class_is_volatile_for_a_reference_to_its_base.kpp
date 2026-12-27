@@ -1,0 +1,70 @@
+// spec: [dcl.init.ref] 4, [over.ics.rank] 3.2.6: a volatile object of a derived class is bound by a reference to a volatile base alone, as a const one is by a reference to a const base: `kind(object)` calls `kind(volatile Shelf&)`, never `kind(Shelf&)`
+// factorio: none; until 2026-12-27 `kind(Shelf&)` was called, silently, and `requires { only(object); }` held of an `only(const Shelf&)`
+struct Shelf
+{
+  i32 count = 3;
+};
+
+struct Crate : Shelf
+{
+  i32 inBody() volatile { return kind(this); }
+  i32 inFixedBody() const volatile { return kind(this); }
+};
+
+i32 kind(Shelf&) { return 1; }
+i32 kind(const Shelf&) { return 2; }
+i32 kind(volatile Shelf&) { return 3; }
+i32 kind(const volatile Shelf&) { return 4; }
+
+i32 pointed(Shelf*) { return 1; }
+i32 pointed(const Shelf*) { return 2; }
+i32 pointed(volatile Shelf*) { return 3; }
+i32 pointed(const volatile Shelf*) { return 4; }
+
+void only(Shelf&) {}
+void onlyFixed(const Shelf&) {}
+void onlyMoved(Shelf&&) {}
+void onlyVolatile(volatile Shelf&) {}
+void rows(i32 (&)[2]) {}
+void rowsFixed(const i32 (&)[2]) {}
+void rowsVolatile(volatile i32 (&)[2]) {}
+
+template<typename T> concept Given = requires (T& object) { only(object); };
+template<typename T> concept GivenFixed = requires (T& object) { onlyFixed(object); };
+template<typename T> concept GivenMoved = requires (T& object) { onlyMoved(static_cast<T&&>(object)); };
+template<typename T> concept GivenVolatile = requires (T& object) { onlyVolatile(object); };
+template<typename T> concept GivenRows = requires (T& row) { rows(row); };
+template<typename T> concept GivenRowsFixed = requires (T& row) { rowsFixed(row); };
+template<typename T> concept GivenRowsVolatile = requires (T& row) { rowsVolatile(row); };
+
+template<typename T>
+void show(const char* name)
+{
+  std::println(name, ": ", Given<T>, " ", GivenFixed<T>, " ", GivenMoved<T>, " ", GivenVolatile<T>);
+}
+
+template<typename T>
+void showRows(const char* name)
+{
+  std::println(name, ": ", GivenRows<T>, " ", GivenRowsFixed<T>, " ", GivenRowsVolatile<T>);
+}
+
+i32 main()
+{
+  Crate crate;
+  volatile Crate& object = crate;
+  const volatile Crate& fixed = crate;
+  const Crate& constant = crate;
+  std::println("object ", kind(crate), " ", kind(constant), " ", kind(object), " ", kind(fixed));
+  std::println("pointer ", pointed(&crate), " ", pointed(&constant), " ", pointed(&object), " ", pointed(&fixed));
+  std::println("this ", crate.inBody(), " ", crate.inFixedBody());
+  show<Crate>("Crate");
+  show<const Crate>("const Crate");
+  show<volatile Crate>("volatile Crate");
+  show<const volatile Crate>("const volatile Crate");
+  show<volatile Shelf>("volatile Shelf");
+  showRows<i32[2]>("i32[2]");
+  showRows<const i32[2]>("const i32[2]");
+  showRows<volatile i32[2]>("volatile i32[2]");
+  return 0;
+}

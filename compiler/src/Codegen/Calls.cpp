@@ -2294,7 +2294,7 @@ auto codegen::Emitter::argumentText(const Ty* pt, Expr* arg, Node* at) -> std::s
     // A `T&` given another type's object (an int for a `double&`), or a bit-field: no object of T to
     // bind (C++ rejects it). Until 2026-11-05 its address was passed: a double written into an int.
     if (!takesTemporary && argTy && argTy->isKnown() && types.unqualified(referenced)->isKnown() && !types.isDependent(referenced) &&
-        arg->kind != NodeKind::BraceInitExpr && (argTy != types.unqualified(referenced) || bindsBitField(arg)))
+        arg->kind != NodeKind::BraceInitExpr && ((argTy != types.unqualified(referenced) && !refersToOperand(referenced, arg)) || bindsBitField(arg)))
       fail(at, "a " + types.toString(pt, &symbols) + " parameter given " + (bindsBitField(arg) ? std::string("a bit-field") : "an argument of type " + types.toString(argTy, &symbols)) +
                    ": a non-const lvalue reference binds only an object of its type");
     return "ptr " + lvalue(arg);

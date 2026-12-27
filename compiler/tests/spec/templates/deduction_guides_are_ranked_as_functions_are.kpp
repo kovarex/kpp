@@ -1,0 +1,51 @@
+// spec: [over.match.class.deduct] 1: the deduction guide whose parameters take the arguments best gives the class's arguments, by the rules by which a call chooses among functions: an rvalue reference for a value, `char* const&` for an array of char before `const char*`
+// factorio: none; until 2026-12-27 the kind of a reference to const was not asked, `Chosen(const i32&)` before `Chosen(const i32&&)` for 5, nor was a reference to a pointer, silently
+struct Shelf
+{
+  i32 count = 3;
+};
+
+struct Crate : Shelf
+{
+  i32 size = 4;
+};
+
+template<i32 N>
+struct Chosen
+{
+  static constexpr i32 VALUE = N;
+  Chosen(...) {}
+};
+Chosen(const i32&) -> Chosen<1>;
+Chosen(const i32&&) -> Chosen<2>;
+Chosen(volatile i32&) -> Chosen<3>;
+Chosen(char* const&) -> Chosen<4>;
+Chosen(const char*) -> Chosen<5>;
+Chosen(const Shelf&&) -> Chosen<6>;
+Chosen(const Crate&) -> Chosen<7>;
+Chosen(i32 (&)(i32)) -> Chosen<8>;
+Chosen(i32 (&&)(i32)) -> Chosen<9>;
+
+template<typename T>
+struct Holder
+{
+  Holder(const T&) {}
+  Holder(const T&&, i32 = 0) {}
+};
+
+i32 twice(i32 n) { return n * 2; }
+
+i32 main()
+{
+  i32 count = 5;
+  const i32 limit = 6;
+  volatile i32 counter = 7;
+  char name[4] = "abc";
+  std::println("numbers: ", decltype(Chosen(5))::VALUE, " ", decltype(Chosen(limit))::VALUE, " ",
+               decltype(Chosen(counter))::VALUE);
+  std::println("moved: ", decltype(Chosen(std::move(count)))::VALUE);
+  std::println("text: ", decltype(Chosen(name))::VALUE, " ", decltype(Chosen("abc"))::VALUE);
+  std::println("classes: ", decltype(Chosen(Crate()))::VALUE, " ", decltype(Chosen(Shelf()))::VALUE);
+  std::println("functions: ", decltype(Chosen(twice))::VALUE);
+  return 0;
+}

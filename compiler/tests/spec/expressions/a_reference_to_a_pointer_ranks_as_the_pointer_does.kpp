@@ -1,0 +1,55 @@
+// spec: [over.ics.ref] 1.4, [over.ics.rank] 3.2: a reference to a pointer ranks as the pointer itself: `text(char* const&)` is better for an array of char than `text(const char*)`, which adds a const; `fixed(const char* const&)` and `fixed(const char*)` take a pointer alike, an ambiguous call
+// factorio: none; until 2026-12-27 `text(const char*)` was called for a `char[4]`, a `const Shelf* const volatile&` before a `const void*` for a pointer that a function gives, and the ambiguous call was taken, silently
+struct Shelf
+{
+  i32 count = 3;
+};
+
+i32 text(char* const&) { return 1; }
+i32 text(const char*) { return 2; }
+i32 movedText(char*&&) { return 1; }
+i32 movedText(const char*) { return 2; }
+
+i32 shelf(const Shelf* const&) { return 1; }
+i32 shelf(Shelf*) { return 2; }
+i32 movedShelf(const Shelf* const&&) { return 1; }
+i32 movedShelf(Shelf* const&) { return 2; }
+
+i32 any(const Shelf* const volatile&) { return 1; }
+i32 any(const void*) { return 2; }
+
+i32 quiet(i32 (* const&)(i32)) { return 1; }
+i32 quiet(i32 (*)(i32) noexcept) { return 2; }
+
+template<typename T> i32 generic(T* const&) { return 1; }
+template<typename T> i32 generic(const T*) { return 2; }
+
+i32 twice(i32 n) noexcept { return n * 2; }
+
+template<typename T>
+concept Two = requires (T x) { text(x); };
+
+i32 fixed(const char* const&) { return 1; }
+i32 fixed(const char*) { return 2; }
+
+template<typename T>
+concept Fixed = requires (T x) { fixed(x); };
+
+Shelf made;
+Shelf* give() { return &made; }
+
+i32 main()
+{
+  char name[4] = "abc";
+  char* start = name;
+  std::println("an array: ", text(name), " ", movedText(name), " ", generic(name));
+  std::println("a pointer: ", text(start), " ", text("abc"), " ", generic(start));
+  Shelf shelves[2];
+  Shelf* one = shelves;
+  std::println("a similar pointer: ", shelf(one), " ", shelf(shelves), " ", shelf(give()), " ", movedShelf(give()));
+  std::println("to const volatile: ", any(one), " ", any(give()));
+  i32 (*pointer)(i32) noexcept = twice;
+  std::println("noexcept: ", quiet(pointer), " ", quiet(twice));
+  std::println("two alike: ", Two<char*>, " ", Fixed<char*>, " ", Fixed<const char*>);
+  return 0;
+}

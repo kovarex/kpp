@@ -1,0 +1,6 @@
+kind: 2 2 2
+qualifiers: 1 1 2 1 1
+a pointer: 1 1
+nearer: 2 2 2 2
+variables: 1 1 2 2 2
+requirements: false false true true

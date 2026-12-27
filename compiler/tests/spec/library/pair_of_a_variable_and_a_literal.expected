@@ -1,0 +1,19 @@
+variable, literal: copies 1 moves 0, literal
+const, literal: copies 1 moves 0, literal
+made, literal: copies 0 moves 1, literal
+moved, literal: copies 0 moves 1, literal
+variable, pointer: copies 1 moves 0, text
+made, pointer: copies 0 moves 1, text
+variable, function: copies 1 moves 0, 7
+made, function: copies 0 moves 1, 7
+const first: copies 1 moves 0, literal
+another number, literal: 3, literal
+number, literal: 4, literal
+made number, literal: 5, literal
+string, literal: name, literal
+two literals: first, second
+made pair: name, literal
+turned: literal, copies 1 moves 0
+turned, made: literal, copies 0 moves 1
+both: one, two
+map: value

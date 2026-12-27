@@ -11869,7 +11869,7 @@ auto GlobalScope::Impl::Walker::castConstructs(const Ty* t, Expr* operand, const
     if (!from || c->kind != TyKind::Class || c->isBraceList() || Impl::lambdaOf(c) || typedUnionOf(c) || (c->decl && (c->decl->attributes & ATTR_Draft)) ||
         !(from->isScalar() || from->kind == TyKind::Array) || (cStyle && given->kind == TyKind::LRef))
       return true;
-    if (t->kind == TyKind::LRef && !Impl::isConstObject(t->inner))
+    if (!impl.bindsTemporary(t))
       return true; // (it binds none that a constructor makes: castFormed's error)
     if (probing || substituting)
       return impl.conversionRank(given, c, 0) < NotViable;
@@ -12449,13 +12449,14 @@ auto GlobalScope::Impl::Walker::castByNameFormed(const Expr* cast, const Ty* t, 
         reportHere(token, impl.bindingFaultText(fault, "a reference", t, given));
       return !asked;
     }
-    if (t->kind == TyKind::RRef || Impl::isConstObject(t->inner))
+    if (impl.bindsTemporary(t))
       return true;
     for (Expr* element : list->args)
       if (!element || (element->kind != NodeKind::BraceInitExpr && (!element->ty || !element->ty->isKnown() || types.isDependent(element->ty))))
         return true;
     if (!asked)
-      reportHere(token, "a " + name + " bound to the temporary that a list makes: a non-const reference binds an object, never a temporary ([dcl.init.ref] 5)");
+      reportHere(token, "a " + name + " bound to the temporary that a list makes: a " + (Impl::isConstObject(t->inner) ? "volatile" : "non-const") +
+                            " reference binds an object, never a temporary ([dcl.init.ref] 5)");
     return !asked;
   }
   for (Expr* a : args)
@@ -14155,7 +14156,8 @@ auto GlobalScope::Impl::Walker::checkReferenceBindings(const std::string& callee
       continue;
     const Ty* a = types.unqualified(types.stripRef(given));
     const Ty* pt = types.unqualified(param->inner);
-    bool related = a == pt || (a->kind == TyKind::Class && pt->kind == TyKind::Class && impl.isBaseClass(pt, a));
+    // (an array's own const and volatile are its elements')
+    bool related = impl.unqualifiedDeep(a) == impl.unqualifiedDeep(pt) || (a->kind == TyKind::Class && pt->kind == TyKind::Class && impl.isBaseClass(pt, a));
     auto* p = i < params.size() ? static_cast<ParamDecl*>(params[i]) : nullptr;
     std::string name = p && p->name != UINT32_MAX ? std::string(symbols.name(p->name)) : "#" + std::to_string(i + 1);
     std::string argument = "the argument for " + name + " (" + types.toString(param, &symbols) + ") of " + callee;
@@ -14167,7 +14169,7 @@ auto GlobalScope::Impl::Walker::checkReferenceBindings(const std::string& callee
                                      "): a reference to a non-volatile object binds no volatile one, only a reference to volatile does ([dcl.init.ref] 5)");
       continue;
     }
-    if (param->kind == TyKind::LRef && Impl::isConstObject(param->inner))
+    if (param->kind == TyKind::LRef && impl.bindsTemporary(param))
       continue;
     if (impl.conversionRank(given, param) < Impl::NotViable)
       continue;
@@ -14189,7 +14191,8 @@ auto GlobalScope::Impl::Walker::checkReferenceBindings(const std::string& callee
     else
       reportHere(from[i]->token, argument + " is no lvalue of its type (it is " +
                                      (given->isBraceList() ? std::string("a brace list") : types.toString(types.stripRef(given), &symbols)) +
-                                     "): a non-const reference binds an lvalue of its type, or of a class derived from it, never a temporary "
+                                     "): a " + (Impl::isConstObject(param->inner) ? "volatile" : "non-const") +
+                                     " reference binds an lvalue of its type, or of a class derived from it, never a temporary "
                                      "([dcl.init.ref] 5)");
   }
 }
