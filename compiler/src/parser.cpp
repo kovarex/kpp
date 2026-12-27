@@ -36,7 +36,8 @@ namespace
     Span<Expr*> structuredBindings;
     Span<Expr*> objectArgs; // FunctionDecl::objectArgs
     bool ofType = false; // the parameters of a function type, no function: `= 0` after them is an initializer
-    bool isPack = false; // `T (*...name)(int)`, `int (&...arrays)[N]`
+    bool ofParameter = false; // a function's or a template's: no other declarator declares a pack
+    bool isPack = false; // `T (*...name)(int)`, `int (&...arrays)[N]`, `T (*...)(int)`
     bool nameInParentheses = false; // a parameter's `T(x)` (ParamDecl::nameInParentheses)
     // GCC's aligned and packed attributes written in the declarator, after its name or bounds: its own, not the other
     // declarators' (`int a __attribute__((aligned(16))), b;` aligns a): parseDeclarator.
@@ -1879,7 +1880,7 @@ namespace
 
     // Parses a type (specifier + abstract pointer/reference suffixes, but not declarator names
     // or function/array suffixes). Returns null and restores position if no type starts here.
-    Type* parseType(bool allowMacroSkip = true)
+    Type* parseType(bool allowMacroSkip = true, bool* pack = nullptr)
     {
       DepthGuard guard(*this);
       if (depth > 400)
@@ -2111,7 +2112,7 @@ namespace
         c->isConst = isConst;
         type = c;
       }
-      return bareTypeDepth == depth ? type : parseTypeSuffixes(type);
+      return bareTypeDepth == depth ? type : parseTypeSuffixes(type, pack);
     }
 
     // Whether the `^` at pos ends a type (`T^`, design.md "T^") rather than being exclusive or: what
@@ -2129,8 +2130,9 @@ namespace
                next.is(Kw::true_) || next.is(Kw::false_) || next.is(Kw::nullptr_) || next.is(Kw::this_));
     }
 
-    // Pointer, reference, member-pointer and pack suffixes with their cv-qualifiers.
-    Type* parseTypeSuffixes(Type* type)
+    // Pointer, reference and member-pointer suffixes with their cv-qualifiers. pack, a parameter's: set where a declarator with no
+    // name says that it is one (`void (*...)(Ts)`).
+    Type* parseTypeSuffixes(Type* type, bool* pack = nullptr)
     {
       for (;;)
       {
@@ -2204,8 +2206,11 @@ namespace
           // declarator of a type with no name, as a named one's (parseParenthesizedDeclarator).
           Declarator d;
           d.type = type;
+          d.ofParameter = pack != nullptr;
           parseParenthesizedDeclarator(d, Scope::Local);
           type = d.type;
+          if (pack && d.isPack)
+            *pack = true;
         }
         else if (atIdent() && memberPointerAhead())
         {
@@ -4662,6 +4667,8 @@ namespace
       Type* base = d.type;
       advance();
       Type* inner = parseTypeSuffixes(base);
+      if (at(P::Ellipsis) && !d.ofParameter)
+        errorAt(pos, "only a parameter is a pack: `...` inside a declarator's parentheses, `void (*... callbacks)(Ts)`, declares one");
       if (accept(P::Ellipsis))
         d.isPack = true;
       if (at(P::LParen))
@@ -4759,7 +4766,7 @@ namespace
 
     void parseDeclaratorParts(Declarator& d, Scope scope)
     {
-      d.type = parseTypeSuffixes(d.type);
+      d.type = parseTypeSuffixes(d.type, d.ofParameter ? &d.isPack : nullptr);
       skipAttributes();
       // C headers parenthesise function names to suppress macro expansion:
       //   int (lua_gettop) (lua_State *L);
@@ -5407,7 +5414,7 @@ namespace
       uint32_t flags = 0;
       parseDeclSpecifiers(flags);
       ParamDecl* p = decl<ParamDecl>(start);
-      p->type = parseType();
+      p->type = parseType(true, &p->isPack);
       if (!p->type)
       {
         // `constexpr Pair<int, int> t(100, 200);` at namespace or class scope: a function there
@@ -5424,6 +5431,7 @@ namespace
         p->isPack = true;
       Declarator d;
       d.type = p->type;
+      d.ofParameter = true;
       {
         Restore<const Declarator*> restoreParameter(parameterDeclarator);
         parameterDeclarator = &d;
@@ -6507,7 +6515,7 @@ namespace
       }
       // Non-type parameter (possibly a concept-constrained type parameter `Concept T`).
       p->isType = false;
-      p->valueType = parseType();
+      p->valueType = parseType(true, &p->isPack);
       if (!p->valueType)
       {
         error("expected template parameter");
@@ -6520,6 +6528,7 @@ namespace
         // `float (*func)(float, float)`: a declarator, a constant parameter of the type it builds (`float (*...funcs)(float)`: a pack).
         Declarator d;
         d.type = p->valueType;
+        d.ofParameter = true;
         parseDeclarator(d, Scope::Local);
         p->valueType = d.type;
         p->isPack = p->isPack || d.isPack;
@@ -11609,8 +11618,8 @@ namespace
       return n;
     }
 
-    // `auto` (also under const, references, pointers, a member pointer's member type, a pack) in
-    // a parameter type.
+    // `auto` (also under const, references, pointers, a member pointer's member type, a pack, an array's elements, a function's
+    // result) in a parameter type.
     static bool mentionsAuto(const Type* t)
     {
       for (;;)
@@ -11626,6 +11635,8 @@ namespace
           case NodeKind::RRefType: t = static_cast<const RRefType*>(t)->referenced; break;
           case NodeKind::PackType: t = static_cast<const PackType*>(t)->pattern; break;
           case NodeKind::MemberPointerType: t = static_cast<const MemberPointerType*>(t)->pointee; break;
+          case NodeKind::ArrayType: t = static_cast<const ArrayType*>(t)->element; break;
+          case NodeKind::FunctionType: t = static_cast<const FunctionType*>(t)->result; break;
           default: return false;
         }
       }
@@ -11647,6 +11658,8 @@ namespace
           case NodeKind::RRefType: t = static_cast<RRefType*>(t)->referenced; break;
           case NodeKind::PackType: t = static_cast<PackType*>(t)->pattern; break;
           case NodeKind::MemberPointerType: t = static_cast<MemberPointerType*>(t)->pointee; break;
+          case NodeKind::ArrayType: t = static_cast<ArrayType*>(t)->element; break;
+          case NodeKind::FunctionType: t = static_cast<FunctionType*>(t)->result; break;
           default: return nullptr;
         }
       }
@@ -11666,6 +11679,8 @@ namespace
         case NodeKind::RRefType: { auto* r = static_cast<RRefType*>(t); r->referenced = replaceAuto(r->referenced, with); return t; }
         case NodeKind::PackType: { auto* p = static_cast<PackType*>(t); p->pattern = replaceAuto(p->pattern, with); return t; }
         case NodeKind::MemberPointerType: { auto* m = static_cast<MemberPointerType*>(t); m->pointee = replaceAuto(m->pointee, with); return t; }
+        case NodeKind::ArrayType: { auto* a = static_cast<ArrayType*>(t); a->element = replaceAuto(a->element, with); return t; }
+        case NodeKind::FunctionType: { auto* f = static_cast<FunctionType*>(t); f->result = replaceAuto(f->result, with); return t; }
         default: return t;
       }
     }

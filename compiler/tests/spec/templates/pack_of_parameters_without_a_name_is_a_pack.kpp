@@ -1,0 +1,70 @@
+// spec: a pack of parameters without a name whose declarator has parentheses is a pack as one with a name is, as in clang (C++'s grammar has it with a name alone, docs/differences-from-cpp.md): `void (*...)(Ts)`, `const Ts (&...)[2]`, `i32 (Held<Ts>::*...)()`, in a function type, a function's, a constructor's and a lambda's parameters, and a template's constant parameters (`template<i32 (*...)(i32)>`)
+// factorio: none; until 2026-12-27 each was one parameter: `TakesFunctions<i32, i8>` was a function of one, no `Called` matched and `choose(&takesInt, &takesByte)` ran the other overload (102 for 202), without a word, and the calls were refused ("no sizes takes (const int32[2], const int8[2]): it takes 1 argument")
+template<i32 N> struct Num {};
+template<typename T> struct Held { T value; };
+template<typename F> struct Params;
+template<typename R, typename... Ps> struct Params<R(Ps...)> { static constexpr i32 COUNT = i32(sizeof...(Ps)); };
+
+template<typename... Ts> using TakesFunctions = void(void (*...)(Ts));
+template<typename... Ts> using TakesRows = void(const Ts (&...)[2]);
+template<typename... Ts> using TakesSized = void(i32 (*...)[sizeof(Ts)]);
+template<typename... Ts> using TakesMembers = void(Ts (Held<Ts>::*...)(i32) const);
+
+template<typename F> struct Called { static constexpr i32 COUNT = -1; };
+template<typename... Ts> struct Called<void(void (*...)(Ts))> { static constexpr i32 COUNT = i32(sizeof...(Ts)); };
+
+template<typename... Ts> i32 choose(const Ts&...) { return 100 + i32(sizeof...(Ts)); }
+template<typename... Ts> i32 choose(void (*...)(Ts)) { return 200 + i32(sizeof...(Ts)); }
+
+template<typename... Ts> i32 sizes(const Ts (&...)[2]) { return i32((0 + ... + sizeof(Ts))); }
+template<typename C, typename... Rs> i32 results(Rs (C::*...)() const) { return i32((0 + ... + sizeof(Rs))); }
+
+template<i32 (*)(i32)> i32 counted() { return 1; }
+template<i32 (*...)(i32)> i32 counted() { return 2; }
+
+template<typename... Ts>
+class Made
+{
+public:
+  Made(void (*...)(Ts)) {}
+
+  i32 count() const { return i32(sizeof...(Ts)); }
+  i32 read(void (*...)(Num<i32(sizeof(Ts))>*)) const { return 10 + i32(sizeof...(Ts)); }
+  i32 read(void (*)(i32)) const { return 1; }
+};
+
+struct Belt
+{
+  i32 speed() const { return 1; }
+  i8 kind() const { return 2; }
+};
+
+void takesInt(i32) {}
+void takesByte(i8) {}
+void takesFour(Num<4>*) {}
+void takesOne(Num<1>*) {}
+i32 twice(i32 x) { return 2 * x; }
+i32 thrice(i32 x) { return 3 * x; }
+
+i32 main()
+{
+  std::println("functions ", Params<TakesFunctions<i32, i8>>::COUNT, " ",
+               std::isSame<TakesFunctions<i32, i8>, void(void (*)(i32), void (*)(i8))>);
+  std::println("rows ", Params<TakesRows<i32, i8>>::COUNT, " ",
+               std::isSame<TakesRows<i32, i8>, void(const i32 (&)[2], const i8 (&)[2])>);
+  std::println("sized ", Params<TakesSized<i32, i8>>::COUNT, " ", std::isSame<TakesSized<i32, i8>, void(i32 (*)[4], i32 (*)[1])>);
+  std::println("members ", Params<TakesMembers<i32, i8>>::COUNT, " ",
+               std::isSame<TakesMembers<i32, i8>, void(i32 (Held<i32>::*)(i32) const, i8 (Held<i8>::*)(i32) const)>);
+  std::println("called ", Called<void(void (*)(i32), void (*)(i8))>::COUNT, " ", Called<void()>::COUNT, " ",
+               Called<void(i32)>::COUNT);
+  std::println("choose ", choose(&takesInt, &takesByte), " ", choose(&takesInt), " ", choose(1, 2));
+  const i32 ints[2] = {1, 2};
+  const i8 bytes[2] = {1, 2};
+  std::println("sizes ", sizes(ints, bytes), " ", sizes(bytes));
+  std::println("results ", results(&Belt::speed, &Belt::kind), " ", results<Belt>());
+  std::println("counted ", counted<&twice, &thrice>(), " ", counted<>());
+  Made made(&takesInt, &takesByte);
+  std::println("made ", made.count(), " ", made.read(&takesFour, &takesOne), " ", made.read(&takesInt));
+  std::println("lambda ", []<typename... Ts>(Ts (*...)(i32)) { return i32(sizeof...(Ts)); }(&twice, &thrice));
+  return 0;
+}

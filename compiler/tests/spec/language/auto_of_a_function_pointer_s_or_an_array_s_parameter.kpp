@@ -1,0 +1,39 @@
+// spec: the `auto` of a parameter whose declarator has parentheses or bounds, `auto (*f)(i32)`, `const auto (&row)[3]`, `auto (Belt::*m)() const`, `auto (*... fs)(i32)`, stands for a type of its own that a call decides, as that of `const auto& x` does ([dcl.fct] 22): the result of the function, the elements of the array
+// factorio: none; until 2026-12-27 refused by code generation: "codegen does not support this sizeof yet (in resultSize(auto(int32)*))"
+i32 twice(i32 x) { return 2 * x; }
+i64 wide(i32 x) { return 3 * x; }
+
+struct Belt
+{
+  i64 length() const { return 1; }
+};
+
+i32 resultSize(auto (*f)(i32)) { return i32(sizeof(f(1))); }
+i32 resultSizeOf(auto f(i32)) { return i32(sizeof(f(1))); }
+i32 count(auto (*... fs)(i32)) { return i32(sizeof...(fs)); }
+i32 countUnnamed(auto (*...)(i32)) { return 1; }
+i32 countUnnamed(auto (*)(i32)) { return 2; }
+i32 elementSize(const auto (&row)[3]) { return i32(sizeof(row[0])); }
+i32 elementSizes(const auto (&... rows)[2]) { return i32((0 + ... + sizeof(rows[0]))); }
+i32 pointedSize(const auto (*rows)[2]) { return i32(sizeof(rows[0][0])); }
+i32 memberSize(auto (Belt::*m)() const) { return i32(sizeof((Belt().*m)())); }
+i32 ofInts(std::SameAs<i32> auto (*f)(i32)) { return f(1); }
+i32 ofInts(...) { return -1; }
+
+i32 main()
+{
+  const i32 ints[3] = {1, 2, 3};
+  const i64 wides[3] = {1, 2, 3};
+  const i32 two[2] = {1, 2};
+  const i8 bytes[2] = {1, 2};
+  const i32 grid[2][2] = {{1, 2}, {3, 4}};
+  std::println("result ", resultSize(&twice), " ", resultSize(&wide), " ", resultSizeOf(twice), " ", resultSizeOf(wide));
+  std::println("count ", count(&twice, &wide), " ", count(&twice), " ", count());
+  std::println("unnamed ", countUnnamed(&twice, &wide), " ", countUnnamed(&twice));
+  std::println("element ", elementSize(ints), " ", elementSize(wides), " ", elementSizes(two, bytes), " ", pointedSize(grid));
+  std::println("member ", memberSize(&Belt::length));
+  std::println("constrained ", ofInts(&twice), " ", ofInts(&wide));
+  std::println("lambda ", [](auto (*f)(i32)) { return i32(sizeof(f(1))); }(&wide), " ",
+               [](auto (&... rows)[2]) { return i32(sizeof...(rows)); }(two, bytes));
+  return 0;
+}

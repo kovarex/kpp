@@ -1303,6 +1303,16 @@ static_assert(twice(4) == 8);
 - **Why:** code converted from C++ names the standard containers with their allocator, which the library's have not.
 - **See:** spec `templates/template_template_parameter_of_more_parameters_than_its_template`.
 
+### A pack of parameters in parentheses needs no name (built)
+
+- **C++:** `void call(void (*... callbacks)(Ts));` declares a pack of pointers to functions, but the grammar has no such
+  declarator without its name ([dcl.name] 1). clang takes `void (*...)(Ts)`, g++ does not.
+- **kpp:** `void (*...)(Ts)`, `const Ts (&...)[2]` and `i32 (Held<Ts>::*...)()` are packs as with a name, among the
+  parameters of a function, of a function type and of a template.
+- **Why:** a parameter that nothing uses is left without a name, and a function type's parameters have none.
+- **See:** specs `templates/pack_of_parameters_without_a_name_is_a_pack`,
+  `language/pack_declared_by_what_is_no_parameter_is_error`.
+
 ### `std::isInstanceOf<T, Template>` asks whether T is an instance of a class template (built)
 
 - **C++:** no trait (std::is_specialization_of is a proposal); code asks by overloads or partial

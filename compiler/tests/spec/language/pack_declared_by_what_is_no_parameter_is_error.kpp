@@ -1,0 +1,34 @@
+// spec: only a parameter of a function or a template is a pack ([dcl.fct] 22, [temp.param] 17): `...` inside the parentheses of a variable's, a data member's or a function's declarator, or of a type written in an alias, a template argument, sizeof or a cast, is an error
+// factorio: none; release 0.2.3531 took all nine of them without a word, as if the `...` were not there
+// error: pack_declared_by_what_is_no_parameter_is_error.kpp:14: error: only a parameter is a pack: `...` inside a declarator's parentheses, `void (*... callbacks)(Ts)`, declares one (at '...')
+// error: pack_declared_by_what_is_no_parameter_is_error.kpp:18: error: only a parameter is a pack: `...` inside a declarator's parentheses, `void (*... callbacks)(Ts)`, declares one (at '...')
+// error: pack_declared_by_what_is_no_parameter_is_error.kpp:21: error: only a parameter is a pack: `...` inside a declarator's parentheses, `void (*... callbacks)(Ts)`, declares one (at '...')
+// error: pack_declared_by_what_is_no_parameter_is_error.kpp:22: error: only a parameter is a pack: `...` inside a declarator's parentheses, `void (*... callbacks)(Ts)`, declares one (at '...')
+// error: pack_declared_by_what_is_no_parameter_is_error.kpp:23: error: only a parameter is a pack: `...` inside a declarator's parentheses, `void (*... callbacks)(Ts)`, declares one (at '...')
+// error: pack_declared_by_what_is_no_parameter_is_error.kpp:25: error: only a parameter is a pack: `...` inside a declarator's parentheses, `void (*... callbacks)(Ts)`, declares one (at '...')
+// error: pack_declared_by_what_is_no_parameter_is_error.kpp:27: error: only a parameter is a pack: `...` inside a declarator's parentheses, `void (*... callbacks)(Ts)`, declares one (at '...')
+// error: pack_declared_by_what_is_no_parameter_is_error.kpp:28: error: only a parameter is a pack: `...` inside a declarator's parentheses, `void (*... callbacks)(Ts)`, declares one (at '...')
+// error: pack_declared_by_what_is_no_parameter_is_error.kpp:32: error: only a parameter is a pack: `...` inside a declarator's parentheses, `void (*... callbacks)(Ts)`, declares one (at '...')
+template<typename... Ts> struct Row {};
+
+void (*... globals)(i32) = nullptr;
+
+struct Members
+{
+  void (*... members)(i32) = nullptr;
+};
+
+using Alias = void (*...)(i32);
+template<typename... Ts> using Rows = Row<void (*...)(Ts)>;
+template<typename T = void (*...)(i32)> struct Defaulted {};
+
+void (*... chosen(bool))(i32);
+
+i32 size() { return i32(sizeof(void (*...)(i32))); }
+bool cast() { return static_cast<void (*...)(i32)>(nullptr) == nullptr; }
+
+i32 main()
+{
+  void (*... locals)(i32) = nullptr;
+  return locals == nullptr ? 0 : 1;
+}
