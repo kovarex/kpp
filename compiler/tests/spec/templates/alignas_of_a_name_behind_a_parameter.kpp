@@ -1,0 +1,62 @@
+// spec: a name behind a template's parameter in an alignas is what the instance's argument has there ([dcl.align] 3): a constant, the alignment, or a type, whose alignment it is; on a class template, its data members, static ones too, a nested class, a union, a variable template, a local
+// factorio: none; until 2026-12-27 `alignas(T::Own)` on a class template or a data member of one was ignored, silently: `alignof(Itself<Constant>)` was 1, for 32, and the size 3; where a constant asked for the layout too, an error said that the compiler's two layouts differ
+struct Constant { static constexpr i32 Own = 32; };
+struct Enumerator { enum { Own = 64 }; };
+struct Wide { alignas(16) i64 x = 1; };
+struct Alias { using Own = Wide; };
+struct Nested { struct alignas(64) Own { i8 x = 0; }; };
+struct Scalar { using Own = i64; };
+struct Templates
+{
+  template<i32 N> struct With { static constexpr i32 VALUE = N * 8; using Type = i32; };
+  template<i32 N> static constexpr i32 SIZE = N * 16;
+};
+
+template<typename T> struct alignas(T::Own) Itself { i8 data[3] = {}; };
+template<typename T> struct Member { i8 first = 0; alignas(T::Own) i8 data[3] = {}; };
+template<typename T> union Either { alignas(T::Own) i8 data[3]; i8 other; };
+template<typename T> struct Outer { struct alignas(T::Own) Inner { i8 data[3] = {}; }; };
+template<typename T> struct Static { alignas(T::Own) static i8 data[3] = {}; };
+template<typename T> alignas(T::Own) i8 variable[3] = {};
+
+template<typename T> usize local()
+{
+  struct Local { i8 first = 0; alignas(T::Own) i8 data[3] = {}; };
+  return sizeof(Local);
+}
+
+template<typename T> struct Value { i8 first = 0; alignas(T::template With<4>::VALUE) i8 data[3] = {}; };
+template<typename T> struct Type { i8 first = 0; alignas(T::template With<4>::Type) i8 data[3] = {}; };
+template<typename T> struct Size { i8 first = 0; alignas(T::template SIZE<4>) i8 data[3] = {}; };
+
+bool aligned(const void* place, usize alignment) { return reinterpret_cast<u64>(place) % alignment == 0; }
+
+template<typename T> bool objects(usize alignment)
+{
+  alignas(T::Own) i8 first[3] = {};
+  i8 between = 0;
+  alignas(T::Own) i8 second[3] = {};
+  (void)between;
+  Member<T> members[2];
+  return aligned(&first[0], alignment) && aligned(&second[0], alignment) && aligned(&members[1].data[0], alignment) &&
+         aligned(&Static<T>::data[0], alignment) && aligned(&variable<T>[0], alignment);
+}
+
+template<typename T> void show(const char* name, usize alignment)
+{
+  std::println(name, " ", alignof(Itself<T>), " ", alignof(Member<T>), " ", alignof(Either<T>), " ",
+               alignof(typename Outer<T>::Inner), ", ",
+               sizeof(Itself<T>), " ", sizeof(Member<T>), " ", sizeof(Either<T>), " ", local<T>(), ", ", objects<T>(alignment));
+}
+
+i32 main()
+{
+  show<Constant>("constant", 32);
+  show<Enumerator>("enumerator", 64);
+  show<Alias>("alias", 16);
+  show<Nested>("nested", 64);
+  show<Scalar>("scalar", 8);
+  std::println(alignof(Value<Templates>), " ", alignof(Type<Templates>), " ", alignof(Size<Templates>), ", ",
+               sizeof(Value<Templates>), " ", sizeof(Type<Templates>), " ", sizeof(Size<Templates>));
+  return 0;
+}

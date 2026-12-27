@@ -3,5 +3,7 @@ tests\diagnostics\diagnostics.kpp:13: error: a pointer (const char*) does not co
 tests\diagnostics\diagnostics.kpp:18: error: 'undefinedCall' is not declared
 tests\diagnostics\diagnostics.kpp:19: error: 'missingValue' is not declared
 tests\diagnostics\diagnostics.kpp:21: error: codegen does not support MSVC's __asm statement yet (in gapOfCodegen())
+tests\diagnostics\diagnostics.kpp:24: error: 'Missing' is not declared
+tests\diagnostics\diagnostics.kpp:27: error: '__is_union' is not declared
 tests\diagnostics\diagnostics.kpp:3: error: static assertion failed: "one is not two"
 tests\diagnostics\diagnostics.kpp:6: error: 'undefinedThing' is not declared

@@ -19,3 +19,9 @@ int called() { undefinedCall(1); return 0; }
 int given() { std::println("x ", missingValue); return 0; }
 // What only the code generator refuses.
 void gapOfCodegen() { __asm { nop } }
+// An undeclared type of a template's parameter, which nothing tells is a type or a constant, and an undeclared function given a
+// type (a trait that another compiler has built in): each one error, nothing of the parameter's uses or of the type.
+template<Missing N> struct Sized { static constexpr int SIZE = N; };
+int size() { return Sized<3>::SIZE; }
+struct Plain { int x = 0; };
+bool builtIn() { return __is_union(Plain); }

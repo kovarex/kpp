@@ -58,7 +58,8 @@ Also: kpp's number types are `i8` `i16` `i32` `i64`, `u8` `u16` `u32` `u64`, `us
 (`--c-type-warnings` warns at the integer ones). A local without an initializer is zero (`i32 n;`), but
 reading it before anything is assigned is an error, so write `= 0` where the zero is meant. A class with
 virtual functions has a virtual destructor without writing one. A case is a scope of its own: its locals need
-no braces. `typename` and `template` before dependent names are not needed. Any function may be called in a
+no braces. `typename` and `template` before dependent names are not needed, but in a requirement for a type
+(`requires { typename T::Own; }`; without it the requirement is for a value). Any function may be called in a
 constant expression. A name the library has under another spelling: the error says `did you mean`.
 
 ## 3. What a class no longer needs

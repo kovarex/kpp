@@ -1,0 +1,5 @@
+i32 main()
+{
+  Returned<i32> r;
+  return r.count + r.coeff().value == ROWS_OF_ALL ? 0 : 1;
+}

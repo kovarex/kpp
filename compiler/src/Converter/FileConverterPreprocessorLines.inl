@@ -360,10 +360,11 @@
         return "// macro naming itself: " + line;
       }
       // (the text without its comments, as a header's macros are read: Blender's undo_system.cc, `#define undo_stack
-      // _wm_undo_stack_disallow /* pass in as a variable always. */`, another name for a variable, until 2026-12-22 a constant)
+      // _wm_undo_stack_disallow /* pass in as a variable always. */`, another name for a variable, until 2026-12-22 a constant;
+      // and on one line: Eigen's `#define Unusable \` with the long name of the class on the next line, until 2026-12-27 a constant)
       auto withoutComments = [](const std::string& text)
       {
-        std::string code = directiveWithoutComments(text);
+        std::string code = directiveWithoutComments(continuationsAsSpaces(text));
         size_t a = code.find_first_not_of(" \t\r\n"), b = code.find_last_not_of(" \t\r\n");
         return a == std::string::npos ? std::string() : code.substr(a, b - a + 1);
       };
@@ -590,7 +591,7 @@
           // A type's other name (Squirrel's `#define CHAINABLE_OBJ SQCollectable`, the base of its collectable
           // objects): an alias, where a constant named a variable as a class's base (until 2026-11-29, `const auto
           // CHAINABLE_OBJ = SQCollectable;`). A name the program declares or names as a type and never as a value.
-          bool alias = quotes == 0 && isTypeName(body);
+          bool alias = quotes == 0 && isTypeName(withoutComments(body));
           // (in C++ this file's aliases that another file declares too renamed in it, as in its code: fileRenamesIn)
           if (!in.c)
             body = fileRenamesIn(body, offset);

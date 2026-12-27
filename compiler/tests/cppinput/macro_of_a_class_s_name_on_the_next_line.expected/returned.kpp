@@ -1,0 +1,29 @@
+struct Shelf
+{
+  i32 count = 3;
+};
+
+// A macro whose text stands on the next line is read as one on one line: another name of a class, an alias, where a constant
+// would have a type for its value.
+using SHARED_SHELF = 
+  Shelf /* the one that all use */;
+
+template<typename T>
+struct Returned : SHARED_SHELF
+{
+  // Eigen's ReturnByValue.h: the class of the long name, which a compiler's errors show.
+// macro written out at its uses: Unusable
+
+  class YOU_ARE_TRYING_TO_ACCESS_A_SINGLE_COEFFICIENT
+  {
+  public:
+    YOU_ARE_TRYING_TO_ACCESS_A_SINGLE_COEFFICIENT() = delete;
+    implicit YOU_ARE_TRYING_TO_ACCESS_A_SINGLE_COEFFICIENT(i32 value) : value(value) {}
+    i32 value;
+  };
+  YOU_ARE_TRYING_TO_ACCESS_A_SINGLE_COEFFICIENT coeff() const { return YOU_ARE_TRYING_TO_ACCESS_A_SINGLE_COEFFICIENT(4); }
+};
+
+// (a value's stays a constant)
+const auto ROWS_OF_ALL = 
+  7;

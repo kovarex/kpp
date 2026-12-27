@@ -1,0 +1,93 @@
+// spec: [namespace.udecl], [temp.res]: a constant, a data member, a static function or an enumerator that a using-declaration brings from a base that a template's parameter names is a value wherever one is written, that of an alias of the parameter and of a template template parameter's class too
+// factorio: none; a guard: master takes this too
+template<typename U> struct Some
+{
+  static constexpr i32 LIMIT = 4;
+  static constexpr i32 ROW[3] = {7, 8, 9};
+  enum Kind { First, Second };
+  i32 value = 5;
+  static i32 made(i32 by = 1) { return i32(sizeof(U)) * by; }
+  i32 run(i32 by) const { return this.value * by; }
+};
+template<i32 N> struct Num { static constexpr i32 VALUE = N; };
+
+template<typename T> struct Direct : T
+{
+  using T::LIMIT;
+  using T::ROW;
+  using T::Second;
+  using T::value;
+  using T::made;
+  using T::run;
+  i32 row[i32(This::LIMIT) + 1] = {};
+  i32 constants() const { return This::LIMIT + 1 + Num<i32(This::LIMIT)>::VALUE * 10 + Num<This::ROW[2]>::VALUE * 100; }
+  i32 enumerated() const { return i32(Second) + Num<i32(Second) + 2>::VALUE * 10; }
+  i32 members() const { return this.value + 1 + This::made(2) * 10 + this.run(3) * 100 + this.made() * 10000; }
+  i32 sizes() const { return i32(sizeof(this.row)) + i32(sizeof(This::LIMIT)) * 100 + i32(sizeof(this.value)) * 1000; }
+  bool asks() const { return requires { This::LIMIT + 1; this.value + 1; This::made(1) + 1; i32(Second) + 1; }; }
+};
+
+template<typename T> struct ThroughAlias : T
+{
+  using Base = T;
+  using Base::LIMIT;
+  using Base::ROW;
+  using Base::Second;
+  using Base::value;
+  using Base::made;
+  using Base::run;
+  i32 row[i32(This::LIMIT) + 1] = {};
+  i32 constants() const { return This::LIMIT + 1 + Num<i32(This::LIMIT)>::VALUE * 10 + Num<This::ROW[2]>::VALUE * 100; }
+  i32 enumerated() const { return i32(Second) + Num<i32(Second) + 2>::VALUE * 10; }
+  i32 members() const { return this.value + 1 + This::made(2) * 10 + this.run(3) * 100 + this.made() * 10000; }
+  i32 sizes() const { return i32(sizeof(this.row)) + i32(sizeof(This::LIMIT)) * 100 + i32(sizeof(this.value)) * 1000; }
+  bool asks() const { return requires { This::LIMIT + 1; this.value + 1; This::made(1) + 1; i32(Second) + 1; }; }
+};
+
+template<typename U, template<typename> class W> struct FromTemplate : W<U>
+{
+  using W<U>::LIMIT;
+  using W<U>::ROW;
+  using W<U>::Second;
+  using W<U>::value;
+  using W<U>::made;
+  using W<U>::run;
+  i32 row[i32(This::LIMIT) + 1] = {};
+  i32 constants() const { return This::LIMIT + 1 + Num<i32(This::LIMIT)>::VALUE * 10 + Num<This::ROW[2]>::VALUE * 100; }
+  i32 enumerated() const { return i32(Second) + Num<i32(Second) + 2>::VALUE * 10; }
+  i32 members() const { return this.value + 1 + This::made(2) * 10 + this.run(3) * 100 + this.made() * 10000; }
+  i32 sizes() const { return i32(sizeof(this.row)) + i32(sizeof(This::LIMIT)) * 100 + i32(sizeof(this.value)) * 1000; }
+  bool asks() const { return requires { This::LIMIT + 1; this.value + 1; This::made(1) + 1; i32(Second) + 1; }; }
+};
+
+template<typename U> struct FromClassTemplate : Some<U>
+{
+  using Some<U>::LIMIT;
+  using Some<U>::ROW;
+  using Some<U>::Second;
+  using Some<U>::value;
+  using Some<U>::made;
+  using Some<U>::run;
+  i32 row[i32(This::LIMIT) + 1] = {};
+  i32 constants() const { return This::LIMIT + 1 + Num<i32(This::LIMIT)>::VALUE * 10 + Num<This::ROW[2]>::VALUE * 100; }
+  i32 enumerated() const { return i32(Second) + Num<i32(Second) + 2>::VALUE * 10; }
+  i32 members() const { return this.value + 1 + This::made(2) * 10 + this.run(3) * 100 + this.made() * 10000; }
+  i32 sizes() const { return i32(sizeof(this.row)) + i32(sizeof(This::LIMIT)) * 100 + i32(sizeof(this.value)) * 1000; }
+  bool asks() const { return requires { This::LIMIT + 1; this.value + 1; This::made(1) + 1; i32(Second) + 1; }; }
+};
+
+template<typename C> void show(const char* name)
+{
+  C c;
+  std::println(name, " constants ", c.constants(), ", enumerated ", c.enumerated(), ", members ", c.members());
+  std::println(name, " sizes ", c.sizes(), ", asks ", c.asks());
+}
+
+i32 main()
+{
+  show<Direct<Some<i16>>>("direct");
+  show<ThroughAlias<Some<i16>>>("through an alias");
+  show<FromTemplate<i16, Some>>("from a template");
+  show<FromClassTemplate<i16>>("from a class template");
+  return 0;
+}

@@ -8,7 +8,7 @@ struct TypePlace
   {
     Type,    // a type
     Deduced, // a class template without its arguments too, which an initializer gives it (`Box b(1)`, `new Box(1)`)
-    Operand, // a value too, that sizeof's operand names and the parser read as a type (`sizeof(limit)`)
+    Operand, // a value too: sizeof's operand, which the parser read as a type (`sizeof(limit)`), or alignas's, read as a value (`alignas(T)`)
     Any,     // any name: a template's argument, which the parameter it is for tells (Walker::checkArgumentKinds)
   };
 

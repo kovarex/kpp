@@ -263,7 +263,7 @@ auto GlobalScope::Impl::Walker::reflectionElements(Node* list, std::vector<const
 auto GlobalScope::Impl::Walker::typeOfReflectionSize(MemberExpr* m) -> const Ty*
 {
   // `members(T).size`: how many members(T)[i] there are, a constant (the interpreter's constReflectionSize).
-  walkExpr(reflectionSubject(m->base));
+  walkNamingType(reflectionSubject(m->base));
   std::vector<const Ty*> elements;
   bool dependent = false;
   if (!reflectionElements(m->base, elements, dependent) && !dependent && !inGenericTemplate())
@@ -272,6 +272,12 @@ auto GlobalScope::Impl::Walker::typeOfReflectionSize(MemberExpr* m) -> const Ty*
   m->resolved = nullptr;
   ++stats.membersBound;
   return types.sizeType();
+}
+
+auto GlobalScope::Impl::Walker::walkNamingType(Expr* operand) -> const Ty*
+{
+  const Restore outer(typeTaken, std::exchange(typeTaken, operand));
+  return walkExpr(operand);
 }
 
 auto GlobalScope::Impl::Walker::reflectedType(Expr* subject) -> const Ty*
@@ -295,7 +301,7 @@ auto GlobalScope::Impl::Walker::typeOfReflectionIndex(IndexExpr* i) -> const Ty*
   // `members(T)[i]`: T's i-th member's descriptor, the for constexpr's m for that member, anywhere (kovarex, 2026-11-22,
   // design.md 8.3: "can't I just check for the first member?"); `alternatives(U)[i]` the i-th alternative's.
   Expr* subject = reflectionSubject(i->base);
-  walkExpr(subject); // (the type reflected on, as the for constexpr walks it)
+  walkNamingType(subject); // (as the for constexpr walks it)
   walkExpr(i->args[0]);
   std::vector<const Ty*> elements;
   bool dependent = false;
@@ -3002,15 +3008,21 @@ auto GlobalScope::Impl::Walker::checkArrayBounds(VariableDecl* v) -> void
     {
       Impl::constWhy().clear();
       std::optional<int64_t> n = impl.constEval(a->size, c);
-      std::string name = v->name.empty() ? std::string("?") : impl.namePartText(v->name.last());
+      const std::string bound = "the bound of the array " + (v->name.empty() ? std::string("?") : impl.namePartText(v->name.last()));
+      auto report = [&](const std::string& message)
+      {
+        if (activeSubst)
+          reportInInstance(a->size->token, message, a->size);
+        else
+          impl.reportCheckerError(CheckerError{file, a->size->token, message, false, false, false, a->size});
+      };
       if (!n)
       {
         std::string why = Impl::constWhy();
-        impl.reportCheckerError(CheckerError{file, a->size->token, "the bound of the array " + name + " is no constant" + (why.empty() ? std::string() : ": " + why),
-                                             false, false, false, a->size});
+        report(bound + " is no constant" + (why.empty() ? std::string() : ": " + why));
       }
       else if (*n < 0)
-        impl.reportCheckerError(file, a->size->token, "the bound of the array " + name + " is negative (" + std::to_string(*n) + ")");
+        report(bound + " is negative (" + std::to_string(*n) + ")");
       else
         checkConstantConverts(a->size, types.sizeType());
     }
@@ -4930,7 +4942,7 @@ auto GlobalScope::Impl::Walker::checkArgumentKinds(NamedType* t, const Lookup& f
                                  ": C++ refuses it");
       continue;
     }
-    if (const std::string wrong = wrongKindText(written, p->isType); !wrong.empty())
+    if (const std::string wrong = impl.kindTold(p) ? wrongKindText(written, p->isType) : std::string(); !wrong.empty())
       report(written->token, "a template argument for " + impl.debugName(last.symbol) + "'s " +
                                (p->name != UINT32_MAX ? std::string(symbols.name(p->name)) : std::string("parameter")) + wrong);
   }
@@ -5120,6 +5132,8 @@ auto GlobalScope::Impl::Walker::foundKind(const Lookup& l, const QualifiedName& 
         return ArgumentKind::Unsure;
       if (!p->innerParams.empty())
         return written ? ArgumentKind::Type : is(ArgumentKind::Neither);
+      if (!impl.kindTold(p))
+        return ArgumentKind::Unsure;
       return p->isType ? ArgumentKind::Type : is(ArgumentKind::Value);
     }
     default: return ArgumentKind::Unsure;
@@ -6346,6 +6360,8 @@ auto GlobalScope::Impl::Walker::resolveName(NameExpr* e) -> const Ty*
     l = outside; // (required `this.`: a bare name that is a member and a global, the global)
     e->resolved = l.decl;
   }
+  if (refuseNameOfNoValue(e, l))
+    return unknown(Why::Name);
   switch (l.found)
   {
     case Found::No:
@@ -6427,6 +6443,51 @@ auto GlobalScope::Impl::Walker::resolveName(NameExpr* e) -> const Ty*
     if (Subst s = impl.memberSubst(usingNames, l.foundIn, 0); !s.pairs.empty())
       return memberThroughThis(l, impl.declaredTypeOf(l.decl, &s, 0), e);
   return memberThroughThis(l, typeOfResolvedName(l, e->name.last(), e), e);
+}
+
+auto GlobalScope::Impl::Walker::refuseNameOfNoValue(const NameExpr* e, const Lookup& l) -> bool
+{
+  if (e == nameofOperand || e == undeclaredLater)
+    return false;
+  ValueName named;
+  const bool alone = e->name.parts.size() == 1 && !e->name.typeQualifier;
+  const auto* p = alone && l.decl && l.decl->kind == NodeKind::TemplateParamDecl ? static_cast<const TemplateParamDecl*>(l.decl) : nullptr;
+  const bool type = (alone && l.found == Found::No && impl.builtinByName(e->name.parts[0].symbol)) || // (`i32 + 1`)
+                    (p && p->isType && p->isPack && p->innerParams.empty());                          // (an element of `Ts`)
+  const ArgumentKind kind = type ? ArgumentKind::Type : foundKind(l, e->name, named);
+  if (kind == ArgumentKind::Type && (e == typeTaken || givenToUndeclared(e)))
+    return e != typeTaken;
+  return refuseNoValue(kind, named.decl, e->name.last().symbol, e->token);
+}
+
+auto GlobalScope::Impl::Walker::givenToUndeclared(const NameExpr* e) -> bool
+{
+  const Expr* callee = !probing && !substituting && argumentsOf ? argumentsOf->callee : nullptr;
+  if (!callee || callee->kind != NodeKind::NameExpr || std::find(argumentsOf->args.begin(), argumentsOf->args.end(), e) == argumentsOf->args.end())
+    return false;
+  const QualifiedName& name = static_cast<const NameExpr*>(callee)->name;
+  return impl.lookupQualified(name, scope, &locals, 0, activeSubst).found == Found::No && !impl.builtinByName(name.last().symbol);
+}
+
+auto GlobalScope::Impl::Walker::refuseMemberOfNoValue(const MemberExpr* m) -> bool
+{
+  Lookup l;
+  l.found = Found::Member;
+  l.decl = m->resolved;
+  ValueName named;
+  const ArgumentKind kind = foundKind(l, m->member, named);
+  return refuseNoValue(kind, named.decl, m->member.last().symbol, m->token);
+}
+
+auto GlobalScope::Impl::Walker::refuseNoValue(ArgumentKind kind, Decl* named, uint32_t symbol, uint32_t token) -> bool
+{
+  if (kind != ArgumentKind::Type && kind != ArgumentKind::Neither)
+    return false;
+  const std::string name = impl.debugName(symbol);
+  const bool templ = kind == ArgumentKind::Neither && !named->templateParams.empty();
+  reportName(token, "'" + name + "' is " + (kind == ArgumentKind::Type ? "a type" : valueWhat(named, true)) + ", not a value" +
+                      (templ ? ": write its arguments, `" + name + "<...>`" : ""));
+  return true;
 }
 
 auto GlobalScope::Impl::Walker::reachThroughBases(Scope* cls, Scope* target, int depth) -> int
@@ -8686,6 +8747,11 @@ auto GlobalScope::Impl::Walker::memberOf(const Ty* objectTy, uint32_t symbol, co
     Lookup target;
     if (const Ty* q = usingClassIn(static_cast<UsingNameDecl*>(l.decl), owner, l.foundIn ? l.foundIn : cls, target))
       return memberOf(q, symbol, nullptr, token, countMissing);
+    if (target.found == Found::Dependent)
+    {
+      r.type = types.param(nullptr); // (`using Base::f;` with `using Base = T;` in the template's own code: known once T is)
+      return r;
+    }
     if (target.found != Found::No && target.decl)
     {
       l.decl = target.decl;
@@ -8700,6 +8766,11 @@ auto GlobalScope::Impl::Walker::memberOf(const Ty* objectTy, uint32_t symbol, co
   if (l.found == Found::No || !l.decl)
   {
     r.why = Why::Member;
+    return r;
+  }
+  if (l.found == Found::Dependent) // (`this.Container::at(i)` in the code of `template<typename Container> class Indexed : public Container`)
+  {
+    r.type = types.param(nullptr); // known once Container is: what the lookup found is the parameter, or the alias that names it, not the member
     return r;
   }
   Impl::preferValue(l); // (`p.Reading(3)` beside a nested class Reading: the member function)
@@ -8717,11 +8788,6 @@ auto GlobalScope::Impl::Walker::memberOf(const Ty* objectTy, uint32_t symbol, co
   for (const Subst::Pair& p : usingArgs.pairs)
     if (!r.subst.find(p.param))
       r.subst.pairs.push_back(p);
-  if (l.found == Found::Dependent)
-  {
-    r.type = types.param(l.decl);
-    return r;
-  }
   // A `when` data member of a class template is the instance's where its condition holds under its arguments, as its layout has it (design.md
   // 19, codegen's whenMemberHolds), and of several of the name (an #ifdef/#else pair: `when (isTriviallyCopyable<T>) T copy; when
   // (!isTriviallyCopyable<T>) short copy;`) the one whose condition does. None, or two, is an error.
@@ -8903,6 +8969,8 @@ auto GlobalScope::Impl::Walker::typeOfMember(MemberExpr* m) -> const Ty*
     ++stats.membersUnknownBase;
   if (r.why != Why::None)
     return unknown(r.why);
+  if (r.decl && refuseMemberOfNoValue(m))
+    return unknown(Why::Member);
   if (r.type && r.type->kind == TyKind::Function && last.special == 0)
   {
     // `obj.method` used as a value is only meaningful in a call, which handles overloads.
@@ -15900,8 +15968,11 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
   }
   std::vector<const Ty*> walked;
   walked.reserve(c->args.size());
-  for (Expr* a : c->args)
-    walked.push_back(walkExpr(a));
+  {
+    Restore outer(argumentsOf, std::exchange(argumentsOf, c));
+    for (Expr* a : c->args)
+      walked.push_back(walkExpr(a));
+  }
   WalkedArgs walkedArgsScope(*this, c->args, std::move(walked));
   Expr* callee = parenthesisedName ? parenthesisedName : c->callee;
   bool ambiguous = false;
@@ -16700,6 +16771,11 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
         ++stats.membersBound;
       bindFunctionNamesOfCall(f, &r.subst, last, c->args, fnTy);
       return deducedResult ? deducedResult : returnTypeOfCall(f, &r.subst, c->args, &last, c);
+    }
+    if (refuseMemberOfNoValue(m)) // (`object.Own(1)`: a type is made an object by its own name alone, `Host::Own(1)`)
+    {
+      record(m, types.unknown());
+      return unknown(Why::Member);
     }
     if (r.type && types.isDependent(r.type))
       ++stats.membersDependent;
@@ -21977,7 +22053,7 @@ auto GlobalScope::Impl::Walker::walkNode(Node* n, const TypePlace& place) -> voi
   if (uint8_t(n->kind) <= uint8_t(NodeKind::PackType))
     walkType(static_cast<Type*>(n), place);
   else if (uint8_t(n->kind) >= uint8_t(NodeKind::NameExpr))
-    walkExpr(static_cast<Expr*>(n));
+    place.takes == TypePlace::Operand ? walkNamingType(static_cast<Expr*>(n)) : walkExpr(static_cast<Expr*>(n));
   else if (uint8_t(n->kind) >= uint8_t(NodeKind::BlockStmt))
     walkStmt(static_cast<Stmt*>(n));
   else
@@ -22809,7 +22885,7 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
       inBaseClause = savedInBaseClause;
       // `class alignas(uint32) FIoHash`: its name resolved, a type's or a constant's, for codegen's alignmentValue
       // (as a data member's; a typedef's name was no constant there).
-      walkExpr(c->alignment);
+      walkNamingType(c->alignment);
       checkAlignment(c->alignment);
       walkExpr(c->requiresClause);
       // A specialization's arguments (`template<typename T> struct Describe<Vector<T>>`), named from where its bases are: a
@@ -23424,7 +23500,7 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
       checkArrayBounds(v);
       walkExpr(v->bitfield);
       checkConstantConverts(v->bitfield, types.intType(32));
-      walkExpr(v->alignment); // (`alignas(T)`: its name resolved, a type's or a constant's, for codegen's alignmentValue)
+      walkNamingType(v->alignment); // (`alignas(T)`: its name resolved, a type's or a constant's, for codegen's alignmentValue)
       checkAlignment(v->alignment);
       if (declaredBeforeInit == v)
       {
@@ -23980,7 +24056,7 @@ auto GlobalScope::Impl::writtenThroughArguments(Decl* c) -> std::vector<WrittenP
     if (dependent || decided)
       parts.push_back({code, n, scope, member && dependent, held && dependent, judged, pack, walked && dependent, place});
   };
-  const TypePlace any{TypePlace::Any}, result{TypePlace::Type, "a function's result is a type"};
+  const TypePlace any{TypePlace::Any}, operand{TypePlace::Operand}, result{TypePlace::Type, "a function's result is a type"};
   auto addEnumeration = [&](EnumDecl* e, Scope* around)
   {
     add(e, e->underlying, around, TypePlace{TypePlace::Type, "an enumeration's underlying type is a number's"});
@@ -23994,7 +24070,7 @@ auto GlobalScope::Impl::writtenThroughArguments(Decl* c) -> std::vector<WrittenP
   {
     for (const ClassDecl::Base& b : cls->bases)
       add(c, b.type, lexicalScopeOf(c), TypePlace{TypePlace::Type, "a class's base is a class"}, false, b.isPack);
-    add(c, cls->alignment, lexicalScopeOf(c), any);
+    add(c, cls->alignment, lexicalScopeOf(c), operand);
   }
   else if (!c->templateParams.empty()) // (a class template's own enumeration is a declaration of the class's instance, below)
     addEnumeration(enumeration, lexicalScopeOf(c));
@@ -24067,7 +24143,7 @@ auto GlobalScope::Impl::writtenThroughArguments(Decl* c) -> std::vector<WrittenP
       };
       add(v, v->type, c->ownScope, typePlaceOf(v), !(v->flags & (DF_Static | DF_Typedef)) && isObject(v->type));
       add(v, v->bitfield, c->ownScope, any);
-      add(v, v->alignment, c->ownScope, any);
+      add(v, v->alignment, c->ownScope, operand);
     }
     else if (m->kind == NodeKind::UsingAliasDecl)
       add(m, static_cast<UsingAliasDecl*>(m)->type, c->ownScope, TypePlace{TypePlace::Type, "an alias names a type"});
@@ -25165,7 +25241,7 @@ auto GlobalScope::Impl::Walker::walkStmtUnchecked(Stmt* s) -> void
         for (Node* arg : static_cast<NamedType*>(f->list)->name.parts[0].templateArgs)
           walkTemplateArgument(arg); // `types<A, B>`: the elements; the list itself is the compiler's
       else if (Expr* subject = reflectionSubject(f->list))
-        walkExpr(subject); // `members(T)`: the type reflected on
+        walkNamingType(subject);
       else
       {
         PatternScope pattern(*this, true); // (`for constexpr (auto x : args)`: the body is its pattern, once per element)
@@ -25197,7 +25273,7 @@ auto GlobalScope::Impl::Walker::walkStmtUnchecked(Stmt* s) -> void
       bool listed = !generic && (open || checked || (f->elementBodies.empty() && !retypingElements)) && forConstexprElements(f, elements);
       if (!listed && checked && symbols.name(v->name).starts_with("__kpp_alternative") && file && !file->isImported)
         if (Expr* subject = reflectionSubject(f->list))
-          if (const Ty* t = walkExpr(subject); t && t->isKnown() && !types.isDependent(t) && !typedUnionOf(types.unqualified(types.stripRef(t))))
+          if (const Ty* t = walkNamingType(subject); t && t->isKnown() && !types.isDependent(t) && !typedUnionOf(types.unqualified(types.stripRef(t))))
           {
             // `x[]` of a value that is no typed union (design.md 8.5)
             std::string message = "u[] repeats its statement once per alternative of a typed union, and this value is of type " +
@@ -25591,7 +25667,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         else if (file && !probing)
         {
           n->value = -1; // (what a walk before an edit decided: the code generator went on by it, to an error that a build from scratch does not get to)
-          impl.reportCheckerError(file, e->token, "the noexcept operator does not decide " + unsupported + " yet");
+          impl.reportCheckerError(CheckerError{file, e->token, "the noexcept operator does not decide " + unsupported + " yet", false, false, false, n->operand});
         }
       }
       return record(e, formedOnly(types.boolType(), n->operand));
@@ -25661,6 +25737,8 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
           w.undeclaredLater = saved;
           if (tag && judged && !tag->resolved)
             w.reportUndeclared(tag->name, tag->token);
+          else if (tag && judged) // (`values[Number]`)
+            w.refuseNameOfNoValue(tag, w.lookupHere(tag->name));
         }
       } later{*this,
               i->args.size() == 1 && i->args[0]->kind == NodeKind::NameExpr && static_cast<NameExpr*>(i->args[0])->name.parts.size() == 1
@@ -25690,6 +25768,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         }
         later.tag->resolved = tagFirst;
         firstIndex = record(later.tag, impl.tagTypeOf(typedUnionOf(types.stripRef(base)), types.stripRef(base)));
+        later.tag = nullptr;
       }
       undeclaredLater = later.tag;
       for (Expr* a : i->args)

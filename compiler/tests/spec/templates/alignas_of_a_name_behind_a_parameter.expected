@@ -1,0 +1,6 @@
+constant 32 32 32 32, 32 64 32 64, true
+enumerator 64 64 64 64, 64 128 64 128, true
+alias 16 16 16 16, 16 32 16 32, true
+nested 64 64 64 64, 64 128 64 128, true
+scalar 8 8 8 8, 8 16 8 16, true
+32 4 64, 64 8 128

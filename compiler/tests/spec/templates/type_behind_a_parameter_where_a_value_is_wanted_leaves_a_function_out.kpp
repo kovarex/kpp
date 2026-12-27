@@ -1,0 +1,55 @@
+// spec: a function template or a partial specialization whose signature writes a type's name, or a template's without its arguments, where a value is wanted is left out of the choice: in a result's decltype, an array's bound, the argument for a constant parameter, a default template argument, a member of an object
+// factorio: none; until 2026-12-27 21 of the 48 uses that leave it out took it, silently: each one of VariableTemplate, whose value was read without arguments, `result<Alias>(1)`, `argument<ClassTemplate>(nullptr)`; code generation refused eight others
+struct Type { struct Own { i32 x = 1; }; };
+struct Enumeration { enum class Own { A, B }; };
+struct Alias { using Own = i32; };
+struct ClassTemplate { template<typename U> struct Own { U value; }; };
+struct AliasTemplate { template<typename U> using Own = U; };
+struct VariableTemplate { template<typename U> static constexpr i32 Own = 3; };
+struct Constant { static constexpr i32 Own = 3; };
+
+template<i32 N> struct Count { static constexpr i32 VALUE = N; };
+
+template<typename T> auto result(i32) -> decltype(T::Own + 1) { return 1; }
+template<typename T> i32 result(...) { return 2; }
+
+template<typename T> i32 bound(i32 (*)[T::Own]) { return 1; }
+template<typename T> i32 bound(...) { return 2; }
+
+template<typename T> i32 argument(Count<T::Own>*) { return 1; }
+template<typename T> i32 argument(...) { return 2; }
+
+template<typename T> i32 sum(Count<T::Own + 1>*) { return 1; }
+template<typename T> i32 sum(...) { return 2; }
+
+template<typename T, i32 N = T::Own> i32 defaulted(i32) { return 1; }
+template<typename T> i32 defaulted(...) { return 2; }
+
+template<typename T, typename U = decltype(T::Own + 1)> i32 typed(i32) { return 1; }
+template<typename T> i32 typed(...) { return 2; }
+
+template<typename T> i32 member(const T& t, decltype(t.Own + 1)*) { return 1; }
+template<typename T> i32 member(...) { return 2; }
+
+template<typename T, typename = void> struct Has { static constexpr i32 VALUE = 2; };
+template<typename T> struct Has<T, std::VoidT<Count<T::Own>>> { static constexpr i32 VALUE = 1; };
+
+template<typename T>
+void show(const char* name)
+{
+  std::println(name, " ", result<T>(1), bound<T>(nullptr), argument<T>(nullptr), sum<T>(nullptr), defaulted<T>(1), typed<T>(1),
+               member<T>(T(), nullptr),
+               Has<T>::VALUE);
+}
+
+i32 main()
+{
+  show<Constant>("constant");
+  show<Type>("type");
+  show<Enumeration>("enumeration");
+  show<Alias>("alias");
+  show<ClassTemplate>("class template");
+  show<AliasTemplate>("alias template");
+  show<VariableTemplate>("variable template");
+  return 0;
+}

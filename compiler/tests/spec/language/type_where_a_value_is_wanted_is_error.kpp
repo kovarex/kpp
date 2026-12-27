@@ -1,0 +1,70 @@
+// spec: a type's name where a value is wanted is an error, and so is a namespace's, a concept's or that of a class, alias or variable template without its arguments: as a result, an operand, an argument, a condition, an index, an element of a list, in decltype, noexcept and sizeof, an element of a fold over a pack of types
+// factorio: none; until 2026-12-27 four of these 23 uses compiled, silently: `LIMIT + 1` was 6, `decltype(Number + 0)` an i32, `noexcept(Number + 1)` true, `sizeof(Number + 1)` 4; code generation refused the others, most as `taking the address of Number`
+// error: type_where_a_value_is_wanted_is_error.kpp:38: error: 'Number' is a type, not a value
+// error: type_where_a_value_is_wanted_is_error.kpp:39: error: 'Number' is a type, not a value
+// error: type_where_a_value_is_wanted_is_error.kpp:40: error: 'Number' is a type, not a value
+// error: type_where_a_value_is_wanted_is_error.kpp:41: error: 'Belt' is a type, not a value
+// error: type_where_a_value_is_wanted_is_error.kpp:42: error: 'Box' is a class template, not a value: write its arguments, `Box<...>`
+// error: type_where_a_value_is_wanted_is_error.kpp:43: error: 'Same' is an alias template, not a value: write its arguments, `Same<...>`
+// error: type_where_a_value_is_wanted_is_error.kpp:44: error: 'SIZE' is a variable template, not a value: write its arguments, `SIZE<...>`
+// error: type_where_a_value_is_wanted_is_error.kpp:45: error: 'LIMIT' is a variable template, not a value: write its arguments, `LIMIT<...>`
+// error: type_where_a_value_is_wanted_is_error.kpp:46: error: 'Small' is a concept, not a value: write its arguments, `Small<...>`
+// error: type_where_a_value_is_wanted_is_error.kpp:47: error: 'lib' is a namespace, not a value
+// error: type_where_a_value_is_wanted_is_error.kpp:48: error: 'Kind' is a type, not a value
+// error: type_where_a_value_is_wanted_is_error.kpp:49: error: 'Number' is a type, not a value
+// error: type_where_a_value_is_wanted_is_error.kpp:50: error: 'Belt' is a type, not a value
+// error: type_where_a_value_is_wanted_is_error.kpp:51: error: 'Number' is a type, not a value
+// error: type_where_a_value_is_wanted_is_error.kpp:52: error: 'Belt' is a type, not a value
+// error: type_where_a_value_is_wanted_is_error.kpp:53: error: 'Number' is a type, not a value
+// error: type_where_a_value_is_wanted_is_error.kpp:54: error: 'Number' is a type, not a value
+// error: type_where_a_value_is_wanted_is_error.kpp:55: error: 'i32' is a type, not a value
+// error: type_where_a_value_is_wanted_is_error.kpp:56: error: 'Number' is a type, not a value
+// error: type_where_a_value_is_wanted_is_error.kpp:57: error: 'Number' is a type, not a value
+// error: type_where_a_value_is_wanted_is_error.kpp:58: error: 'T' is a type, not a value
+// error: type_where_a_value_is_wanted_is_error.kpp:59: error: 'Ts' is a type, not a value
+// error: type_where_a_value_is_wanted_is_error.kpp:60: error: 'With' is a template, not a value
+template<typename T> struct Box { T value; };
+template<typename T> using Same = T;
+template<typename T> constexpr i32 SIZE = i32(sizeof(T));
+template<typename T> constexpr i32 LIMIT = 5;
+template<typename T> concept Small = sizeof(T) < 3;
+struct Belt { i32 x = 0; };
+enum class Kind { A, B };
+using Number = i32;
+namespace lib { i32 count = 1; }
+i32 take(i32 x) { return x; }
+i32 any(auto) { return 1; }
+
+i32 returned() { return Number; }
+i32 added() { return Number + 1; }
+i32 given() { return take(Number); }
+i32 givenAny() { return any(Belt); }
+i32 classTemplate() { return Box; }
+i32 aliasTemplate() { return Same; }
+i32 variableTemplate() { return SIZE + 1; }
+i32 limitTemplate() { return LIMIT + 1; }
+bool conceptAlone() { return Small; }
+i32 namespaceAlone() { return lib; }
+i32 enumeration() { return take(Kind); }
+i32 declared() { decltype(Number + 0) x = 1; return x; }
+i32 initialized() { i32 x = Belt; return x; }
+i32 assigned() { i32 x = 0; x = Number; return x; }
+bool negated() { return !Belt; }
+i32 indexed() { i32 values[2] = {}; return values[Number]; }
+i32 listed() { i32 values[] = {Number, 1}; return values[1]; }
+i32 builtin() { return i32 + 1; }
+bool unevaluated() { return noexcept(Number + 1); }
+i32 measured() { return i32(sizeof(Number + 1)); }
+template<typename T> i32 parameter() { return T; }
+template<typename... Ts> i32 pack() { return (0 + ... + Ts); }
+template<template<typename> class With> i32 templateParameter() { return With; }
+
+i32 main()
+{
+  std::println(returned(), added(), given(), givenAny(), classTemplate(), aliasTemplate(), variableTemplate(), limitTemplate(),
+               conceptAlone(), namespaceAlone());
+  std::println(enumeration(), declared(), initialized(), assigned(), negated(), indexed(), listed(), builtin(), unevaluated(),
+               measured());
+  std::println(parameter<i32>(), pack<i32>(), templateParameter<Box>());
+  return 0;
+}

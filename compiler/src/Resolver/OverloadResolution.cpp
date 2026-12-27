@@ -4861,17 +4861,27 @@ auto GlobalScope::Impl::undeclaredNameIn(Expr* e, Decl* f, const LocalStack& own
 
 auto GlobalScope::Impl::typeConstraintOf(const TemplateParamDecl* p, Decl* owner) -> VariableDecl*
 {
+  return conceptOf(throughUsing(constraintNamed(p, owner), 0)); // (`using lib::Small;` of a namespace: the concept it names)
+}
+
+auto GlobalScope::Impl::constraintNamed(const TemplateParamDecl* p, Decl* owner) -> Decl*
+{
   NamedType* named = p ? constraintWritten(p) : nullptr;
   if (!named || !owner)
     return nullptr;
-  Decl* d = named->resolved;
-  if (!d)
-  {
-    LocalStack own(owner);
-    pushEnclosingTemplateParams(owner, own);
-    d = lookupQualified(named->name, lexicalScopeOf(owner), &own, 0).decl;
-  }
-  return conceptOf(throughUsing(d, 0)); // (`using lib::Small;` of a namespace: the concept it names)
+  if (named->resolved)
+    return named->resolved;
+  LocalStack own(owner);
+  pushEnclosingTemplateParams(owner, own);
+  return lookupQualified(named->name, lexicalScopeOf(owner), &own, 0).decl;
+}
+
+auto GlobalScope::Impl::kindTold(const TemplateParamDecl* p) -> bool
+{
+  if (!p->isType || !p->of || !constraintWritten(p))
+    return true;
+  const Decl* d = constraintNamed(p, p->of);
+  return d && !(d->attributes & ATTR_Draft);
 }
 
 auto GlobalScope::Impl::constraintWritten(const TemplateParamDecl* p) -> NamedType*

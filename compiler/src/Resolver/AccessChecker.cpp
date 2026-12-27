@@ -3220,6 +3220,8 @@ auto GlobalScope::Impl::cachedNestingFits(Nesting needed) -> bool
 
 auto GlobalScope::Impl::constantNamedAlone(Decl* d, const TypeContext& ctx, int depth) -> std::optional<ConstValue>
 {
+  if (d && d->kind == NodeKind::VariableDecl && !d->templateParams.empty())
+    return std::nullopt; // (`Count<T::Own>` for a T whose Own is a variable template: its value until 2026-12-28, whatever its arguments)
   // (Until 2026-12-22 each asker computed it again: a builder whose functions' default template arguments ask its enumerators
   // of each other's calls, Unreal's TNetSerializerBuilder, typed one of them 470,000 times for 5 instances.)
   Decl* of = d && d->templateParams.empty() && (d->kind == NodeKind::EnumeratorDecl || d->kind == NodeKind::VariableDecl) ? d->parent : nullptr;

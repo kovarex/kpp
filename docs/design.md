@@ -392,6 +392,11 @@ Clang's model, one file at a time with every name declared before its use, canno
   `new Box(1)`, `Box(1)`, a constant parameter's type), and for the template where one is asked for. In a signature such
   a name leaves the function out of the choice, and a requirement or an atomic constraint that writes one is not met, as
   with a name that is not there.
+- A type's name where a value is wanted is an error of that instance too, `T::Own + 1`, `take(T::Own)`, `object.Own` or
+  `Count<T::Own>` of a T whose Own is a type ("'Own' is a type, not a value"), and so is the name of a class, alias,
+  enumeration or variable template without its arguments. It leaves a function out of the choice in a signature, and a
+  requirement that writes one is not met: `requires { T::Own + 1; }`, and `requires { T::Own; }`, which asks for a
+  value: `requires { typename T::Own; }` asks for a type.
 - The template arguments that a call writes, and those of its class, are put into the parameters' types before the call
   deduces the others ([temp.arg.explicit] 3): `take<Host>(with)` of a `take(typename T::template With<U>*)` takes a
   `Host::With<i32>*` and makes U an i32.
@@ -3337,6 +3342,10 @@ core language", "Grammar parseable without name lookup").
 - **`a * b;` is a declaration.** A statement of a name, `*` (or `&`, `&&`, `^`) and a name, then `;`, `=`, `{`, `(`,
   `,` or `[`, declares the second name, a pointer to (reference to, owner of) the first. With `a` a variable it is an
   error ("'a' is a variable, not a type"), never a product whose value is dropped; `a b;` the same.
+- **A type's name is no value anywhere.** Where a value is written, a name that finds a type, a namespace, a concept or
+  a template without its arguments is an error: "'Number' is a type, not a value". The parentheses or braces after it
+  make an object of the type (`Number(5)`, `Point{1, 2}`), and what takes a type or a value takes its name: sizeof,
+  alignof, alignas, typeid, nameof, and a reflection's list (`members(Point)`).
 - **A variable's name is no type anywhere.** Where a type is written, a name that finds a variable, a parameter, a
   function, an enumerator, a concept, a namespace or a template without its arguments is an error naming the place: a
   class's base ("a class's base is a class"), an alias or a typedef, a function's result, a cast's target, a
@@ -4756,21 +4765,23 @@ with its own. The code generator checks every layout a constant took against its
 compiler bug at the class (Emitter::checkFrontLayouts), so the two copies of these rules never differ silently: a
 change to one is made in the other.
 
-*alignas* on a class, a data member, a global, a static or a local, as C++. LLVM aligns a struct field only to its
-type's ABI alignment, so where alignas asks for more (on the class, on a member, or a member's class has it) the padding
-C++ puts before such a member, and at the end of the class, is written out as `[n x i8]` fields, and the class keeps the
-size and the alignment sizeof and alignof give; an object of such a class, and a variable with its own alignas, gets an
-explicit `align` (its alloca, its global). So does an array variable of 16 bytes or more on x86-64, whose ABI aligns it
-to 16 whatever its elements ask for: code that reads `f32 r[4]` through an `__m128*` counts on it (the type keeps its
-own alignment). A union's storage is integers of its alignment up to i128, so a member aligned to more makes the union
-over-aligned the same way. The heap is malloc's 16 bytes; `new` of a type aligned to more (C++17's aligned allocation)
-takes a block of its alignment, _aligned_malloc on Windows and aligned_alloc elsewhere, and delete, a delete through a
-virtual destructor (the class's deleter) and the unwinding of a throwing constructor give it back by _aligned_free or
-free; new[] of one too, with a cookie of the element's alignment before elements that have a destructor, as clang's. In
-a program with allocation functions of its own they are the global ones taking a std::align_val_t after the size, the
-library's (allocateBytes and freeBytes) or the program's (see "Allocation functions"). The library's containers take the
-blocks and nodes of such elements the same way: allocateBytes(bytes, alignment) and allocateArray<T> (its work, for any
-element's size and alignment, is allocateElements), given back by freeBytes and freeArray (stdlib/core/Sizes.kpp).
+*alignas* on a class, a data member, a global, a static or a local, as C++. A name in it is a constant, the alignment,
+or a type, whose alignment it is ([dcl.align] 3), one behind a template's parameter, `alignas(T::Own)`, as the
+instance's argument has it. LLVM aligns a struct field only to its type's ABI alignment, so where alignas asks for more
+(on the class, on a member, or a member's class has it) the padding C++ puts before such a member, and at the end of the
+class, is written out as `[n x i8]` fields, and the class keeps the size and the alignment sizeof and alignof give; an
+object of such a class, and a variable with its own alignas, gets an explicit `align` (its alloca, its global). So does
+an array variable of 16 bytes or more on x86-64, whose ABI aligns it to 16 whatever its elements ask for: code that
+reads `f32 r[4]` through an `__m128*` counts on it (the type keeps its own alignment). A union's storage is integers of
+its alignment up to i128, so a member aligned to more makes the union over-aligned the same way. The heap is malloc's 16
+bytes; `new` of a type aligned to more (C++17's aligned allocation) takes a block of its alignment, _aligned_malloc on
+Windows and aligned_alloc elsewhere, and delete, a delete through a virtual destructor (the class's deleter) and the
+unwinding of a throwing constructor give it back by _aligned_free or free; new[] of one too, with a cookie of the
+element's alignment before elements that have a destructor, as clang's. In a program with allocation functions of its
+own they are the global ones taking a std::align_val_t after the size, the library's (allocateBytes and freeBytes) or
+the program's (see "Allocation functions"). The library's containers take the blocks and nodes of such elements the same
+way: allocateBytes(bytes, alignment) and allocateArray<T> (its work, for any element's size and alignment, is
+allocateElements), given back by freeBytes and freeArray (stdlib/core/Sizes.kpp).
 
 *Constant data.* The interpreter computes a global's or static member's value as the type it initializes
 (GlobalScope::evaluateInitializer, the declared type given, so that `Flags f = {A, B};` is a Flags); the code

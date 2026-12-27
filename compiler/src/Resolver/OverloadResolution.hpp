@@ -555,6 +555,11 @@
   VariableDecl* typeConstraintOf(const TemplateParamDecl* p, Decl* owner);
   // The concept's name as written there (the placeholder's for a constant parameter), or null.
   static NamedType* constraintWritten(const TemplateParamDecl* p);
+  // What that name names, or null.
+  Decl* constraintNamed(const TemplateParamDecl* p, Decl* owner);
+  // Whether it is told what p is, a type or a constant: not where what stands before its name is not declared, an error of its own
+  // (`template<Nowhere N>`, a type parameter for want of better).
+  bool kindTold(const TemplateParamDecl* p);
 
   // Whether p's type-constraint holds for its argument under s ([temp.param] 4: `C<T, X...>` for
   // `template<C<X...> T>`; for a constrained pack, each element's): true for an unconstrained p,

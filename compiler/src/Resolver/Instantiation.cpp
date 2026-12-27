@@ -1836,6 +1836,7 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
     arg = static_cast<ArrayType*>(arg)->asIndex; // `Take<table[2]>`: an index, for a constant parameter
   const bool typeAsked = param && param->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(param)->isType &&
                          static_cast<TemplateParamDecl*>(param)->innerParams.empty();
+  const bool constantAsked = param && param->kind == NodeKind::TemplateParamDecl && !static_cast<TemplateParamDecl*>(param)->isType;
   auto asType = [&](Type* t) { return typeAsked ? partType(t, ctx, depth) : convertType(t, ctx, depth); };
   std::optional<ConstValue> v;
   Expr* address = nullptr;
@@ -1911,6 +1912,10 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
       return brought;
     if (typeAsked && !l.openPart && namesValue(l.decl))
       return types.refused(); // (`Take<typename T::Own>` for a T whose Own is a constant or a function)
+    if (constantAsked && !l.openPart)
+      if (Decl* named = l.decl && l.decl->kind == NodeKind::UsingNameDecl ? throughUsing(l.decl, depth) : l.decl;
+          namesTemplateAlone(named, l, an.last(), ctx.scope))
+        return types.refused(); // (`Count<T::Own>` for a T whose Own is a class template)
     std::vector<Entry> throughUsings;
     if (Lookup f = l.decl ? namedThroughUsings(an, l, ctx, depth + 1, throughUsings) : l; f.decl && f.decl->kind == NodeKind::FunctionDecl)
       return functionArgument(f, an, false, param, ctx, depth, earlier, earlierNames); // `BinaryOperation<Add, Functions::add>`
@@ -7845,7 +7850,7 @@ auto GlobalScope::Impl::argumentKindFits(const Ty* t, const TemplateParamDecl* p
   }
   bool constantParam = t->kind == TyKind::Param && t->decl && !static_cast<TemplateParamDecl*>(t->decl)->isType;
   if (p->isType)
-    return t->kind != TyKind::Value && !constantParam && !t->isMemberTemplate();
+    return (t->kind != TyKind::Value && !constantParam && !t->isMemberTemplate()) || !kindTold(p);
   return t->kind == TyKind::Value || constantParam || (t->kind == TyKind::DependentMember && !t->isMemberTemplate()); // `T::value` may be either
 }
 

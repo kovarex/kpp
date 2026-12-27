@@ -141,7 +141,11 @@ auto codegen::Emitter::alignmentValue(Expr* alignment, Decl* owner, const Templa
   const bool withArguments = n && n->name.last().hasTemplateArgs;
   const bool ofType = d && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl || d->kind == NodeKind::UsingAliasDecl ||
                             (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef)));
-  if (d && !withArguments && d->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(d)->isType) // (`alignas(N)` of a value parameter: its value, below)
+  const bool ofParameter = d && d->kind == NodeKind::TemplateParamDecl;
+  // (`alignas(T::LIMIT)`: the walk of the template's own code found T alone; whether the name behind it is a type or a constant, and
+  // which, is told by the T of the instance)
+  const bool behindParameter = ofParameter && n->name.qualified();
+  if (ofParameter && !behindParameter && !withArguments && static_cast<TemplateParamDecl*>(d)->isType) // (`alignas(N)` of a value parameter: its value, below)
   {
     const Ty* type = args.argumentOf(d);
     if (!type && currentArgs)
@@ -160,7 +164,7 @@ auto codegen::Emitter::alignmentValue(Expr* alignment, Decl* owner, const Templa
   // or of a base, one with template arguments, `alignas(ValueType<A>)` (abseil's InlinedVector). A function's own type is the
   // one of the declaration that the walk found: its name finds another here, or none. A variable template's name,
   // `alignas(kAlign<T>)`, is a constant's, below, as any other, and what the walk could not resolve may be either.
-  else if (n && (ofType || !d || (withArguments && d->kind != NodeKind::VariableDecl)))
+  else if (n && (ofType || !d || behindParameter || (withArguments && d->kind != NodeKind::VariableDecl)))
   {
     NamedType written{};
     written.kind = NodeKind::NamedType;

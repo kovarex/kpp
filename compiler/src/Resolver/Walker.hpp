@@ -291,6 +291,8 @@
     // `members(T)` (design.md 8.3), `alternatives(U)` (8.5): the type reflected on, or null when
     // the node is no such list.
     Expr* reflectionSubject(Node* list) const;
+    // Walks an operand that may name a type: `members(T)`'s, `alignas(T)`'s.
+    const Ty* walkNamingType(Expr* operand);
     // A `u[]`'s switch (design.md 8.5): the member u[] is read by in its body, and the one error naming the alternatives
     // its statement is not valid for (failures: each element's errors).
     std::string memberOfEveryAlternative(Stmt* body);
@@ -800,6 +802,15 @@
     ArgumentKind foundKind(const Lookup& l, const QualifiedName& name, ValueName& named);
     // What a declaration whose name is no type is, in a message: `a variable`. neither: it is no value either.
     static const char* valueWhat(Decl* d, bool neither = false);
+    // The name e, which l found, written where a value is wanted: whether it was refused, as it names a type, a template without its
+    // arguments or a namespace (`T::Own + 1` of a T whose Own is a type).
+    bool refuseNameOfNoValue(const NameExpr* e, const Lookup& l);
+    // Whether e is an argument of a call of a name that nothing declares, `__is_union(T)` of another compiler's trait: the error is
+    // that name's alone.
+    bool givenToUndeclared(const NameExpr* e);
+    // The same of the member that m names, `object.Own`.
+    bool refuseMemberOfNoValue(const MemberExpr* m);
+    bool refuseNoValue(ArgumentKind kind, Decl* named, uint32_t symbol, uint32_t token);
     // What is wrong with the kind of a written template argument, for a type parameter or a constant one: `, a type parameter, is
     // 'flag', a variable ([temp.arg.type] 1): C++ refuses it`; empty where nothing is, or where it is not known yet.
     std::string wrongKindText(Node* written, bool isType);
@@ -2156,6 +2167,8 @@
     FunctionDecl* initializedBy = nullptr;  // the same, through their checks: an instance's errors there are its own
     const Expr* memberPointed = nullptr;    // the name an `&` is given, `&Holder::count`: the class's member, no part of `this`
     const Expr* nameofOperand = nullptr;    // what the nameof around it names, no value
+    const CallExpr* argumentsOf = nullptr;  // the call whose arguments it walks
+    const Expr* typeTaken = nullptr;        // an operand that may name a type (walkNamingType)
     // The check of the initializer of a template instance's variable (Impl::checkInitializer), by its record: what it reports is
     // the instance's (Impl::instanceInitializerErrors), counting where code generation or a constant that counts uses it.
     const InstanceRecord* initializerOf = nullptr;

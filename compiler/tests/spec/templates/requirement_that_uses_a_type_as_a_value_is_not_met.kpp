@@ -1,0 +1,65 @@
+// spec: a requirement that writes a type's name, or a template's without its arguments, where a value is wanted is not met: `requires { T::Own + 1; }` of a T whose Own is a type, `requires { take(T::Own); }`, `requires (const T& t) { t.Own; }`, `requires { sizeof(T::Own + 1); }`
+// factorio: none; until 2026-12-27 56 of the 90 of these requirements that are not met held, silently, among them every one of Alias and of VariableTemplate but a call on an object; code generation refused twelve others
+struct Type { struct Own { i32 x = 1; }; };
+struct Enumeration { enum class Own { A, B }; };
+struct Alias { using Own = i32; };
+struct ClassTemplate { template<typename U> struct Own { U value; }; };
+struct AliasTemplate { template<typename U> using Own = U; };
+struct VariableTemplate { template<typename U> static constexpr i32 Own = 3; };
+struct Constant { static constexpr i32 Own = 3; };
+struct Function { static i32 Own(i32 x) { return x; } };
+
+i32 take(i32 x) { return x; }
+template<typename T> i32 takeAny(const T&) { return 1; }
+
+template<typename T> concept Alone = requires { T::Own; };
+template<typename T> concept Added = requires { T::Own + 1; };
+template<typename T> concept Given = requires { take(T::Own); };
+template<typename T> concept GivenAny = requires { takeAny(T::Own); };
+template<typename T> concept Converted = requires { i32(T::Own); };
+template<typename T> concept Cast = requires { static_cast<i32>(T::Own); };
+template<typename T> concept Member = requires (T t) { t.Own; };
+template<typename T> concept Address = requires { &T::Own; };
+template<typename T> concept Typed = requires { typename std::RemoveReference<decltype(T::Own)>; };
+template<typename T> concept Size = requires { sizeof(T::Own + 1); };
+template<typename T> concept Compound = requires { { T::Own }; };
+template<typename T> concept Condition = requires { T::Own ? 1 : 2; };
+template<typename T> concept Negated = requires { !T::Own; };
+
+template<typename T>
+i32 branch()
+{
+  if constexpr (requires { T::Own + 1; })
+    return 1;
+  else
+    return 2;
+}
+
+template<typename T>
+i32 calledOnObject()
+{
+  return requires (T t) { t.Own(1); };
+}
+
+template<typename T>
+void show(const char* name)
+{
+  std::println(name, " ", i32(Alone<T>), i32(Added<T>), i32(Given<T>), i32(GivenAny<T>), i32(Converted<T>), i32(Cast<T>), " ",
+               i32(Member<T>), i32(Address<T>), i32(Typed<T>), i32(Size<T>), i32(Compound<T>), i32(Condition<T>), i32(Negated<T>),
+               " ", branch<T>());
+}
+
+i32 main()
+{
+  show<Constant>("constant");
+  show<Type>("type");
+  show<Enumeration>("enumeration");
+  show<Alias>("alias");
+  show<ClassTemplate>("class template");
+  show<AliasTemplate>("alias template");
+  show<VariableTemplate>("variable template");
+  std::println("called on an object ", calledOnObject<Function>(), " ", calledOnObject<Type>(), calledOnObject<Enumeration>(),
+               calledOnObject<Alias>(), calledOnObject<ClassTemplate>(), calledOnObject<AliasTemplate>(),
+               calledOnObject<VariableTemplate>());
+  return 0;
+}

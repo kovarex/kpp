@@ -1,0 +1,167 @@
+// spec: a type's name behind a template's parameter, or a template's without its arguments, where a value is wanted is an error of the instance: in an initializer, a result, an operand, an argument, a condition, an array's bound, a template argument, a member of an object, a lambda, a class template's member
+// factorio: none; until 2026-12-27 five of these 28 uses compiled, silently: `added<VariableTemplate>()` was 4, `declared<Alias>()` 1; code generation refused most of the others, as `taking the address of Own`
+// error: type_behind_a_parameter_where_a_value_is_wanted_is_error.kpp:50: error: 'Own' is a type, not a value (in T = Type)
+// error: type_behind_a_parameter_where_a_value_is_wanted_is_error.kpp:50: error: 'Own' is an alias template, not a value: write its arguments, `Own<...>` (in T = AliasTemplate)
+// error: type_behind_a_parameter_where_a_value_is_wanted_is_error.kpp:57: error: 'Own' is a class template, not a value: write its arguments, `Own<...>` (in T = ClassTemplate)
+// error: type_behind_a_parameter_where_a_value_is_wanted_is_error.kpp:57: error: 'Own' is a type, not a value (in T = Enumeration)
+// error: type_behind_a_parameter_where_a_value_is_wanted_is_error.kpp:63: error: 'Own' is a type, not a value (in T = Alias)
+// error: type_behind_a_parameter_where_a_value_is_wanted_is_error.kpp:63: error: 'Own' is a variable template, not a value: write its arguments, `Own<...>` (in T = VariableTemplate)
+// error: type_behind_a_parameter_where_a_value_is_wanted_is_error.kpp:69: error: 'Own' is a type, not a value (in T = Type)
+// error: type_behind_a_parameter_where_a_value_is_wanted_is_error.kpp:69: error: 'Own' is an alias template, not a value: write its arguments, `Own<...>` (in T = AliasTemplate)
+// error: type_behind_a_parameter_where_a_value_is_wanted_is_error.kpp:75: error: 'Own' is a class template, not a value: write its arguments, `Own<...>` (in T = ClassTemplate)
+// error: type_behind_a_parameter_where_a_value_is_wanted_is_error.kpp:75: error: 'Own' is a type, not a value (in T = Enumeration)
+// error: type_behind_a_parameter_where_a_value_is_wanted_is_error.kpp:81: error: a template argument for Count's N, a constant parameter, is 'Own', a variable template without its arguments ([temp.arg.nontype] 2): C++ refuses it (in T = VariableTemplate)
+// error: type_behind_a_parameter_where_a_value_is_wanted_is_error.kpp:81: error: a template argument for Count's N, a constant parameter, is a type, int32 ([temp.arg.nontype] 2): C++ refuses it (in T = Alias)
+// error: type_behind_a_parameter_where_a_value_is_wanted_is_error.kpp:87: error: 'Own' is a type, not a value (in T = Type)
+// error: type_behind_a_parameter_where_a_value_is_wanted_is_error.kpp:87: error: 'Own' is an alias template, not a value: write its arguments, `Own<...>` (in T = AliasTemplate)
+// error: type_behind_a_parameter_where_a_value_is_wanted_is_error.kpp:95: error: 'Own' is a class template, not a value: write its arguments, `Own<...>` (in T = ClassTemplate)
+// error: type_behind_a_parameter_where_a_value_is_wanted_is_error.kpp:95: error: 'Own' is a type, not a value (in T = Enumeration)
+// error: type_behind_a_parameter_where_a_value_is_wanted_is_error.kpp:102: error: 'Own' is a type, not a value (in T = Alias)
+// error: type_behind_a_parameter_where_a_value_is_wanted_is_error.kpp:102: error: 'Own' is a variable template, not a value: write its arguments, `Own<...>` (in T = VariableTemplate)
+// error: type_behind_a_parameter_where_a_value_is_wanted_is_error.kpp:109: error: 'Own' is a type, not a value (in T = Type)
+// error: type_behind_a_parameter_where_a_value_is_wanted_is_error.kpp:109: error: 'Own' is an alias template, not a value: write its arguments, `Own<...>` (in T = AliasTemplate)
+// error: type_behind_a_parameter_where_a_value_is_wanted_is_error.kpp:116: error: 'Own' is a class template, not a value: write its arguments, `Own<...>` (in T = ClassTemplate)
+// error: type_behind_a_parameter_where_a_value_is_wanted_is_error.kpp:116: error: 'Own' is a type, not a value (in T = Enumeration)
+// error: type_behind_a_parameter_where_a_value_is_wanted_is_error.kpp:122: error: 'Own' is a type, not a value (in T = Alias)
+// error: type_behind_a_parameter_where_a_value_is_wanted_is_error.kpp:122: error: 'Own' is a variable template, not a value: write its arguments, `Own<...>` (in T = VariableTemplate)
+// error: type_behind_a_parameter_where_a_value_is_wanted_is_error.kpp:129: error: 'Own' is a type, not a value (in T = Type)
+// error: type_behind_a_parameter_where_a_value_is_wanted_is_error.kpp:129: error: 'Own' is an alias template, not a value: write its arguments, `Own<...>` (in T = AliasTemplate)
+// error: type_behind_a_parameter_where_a_value_is_wanted_is_error.kpp:135: error: 'Own' is a class template, not a value: write its arguments, `Own<...>` (in T = ClassTemplate)
+// error: type_behind_a_parameter_where_a_value_is_wanted_is_error.kpp:135: error: 'Own' is a type, not a value (in T = Enumeration)
+struct Type { struct Own { i32 x = 1; }; };
+struct Enumeration { enum class Own { A, B }; };
+struct Alias { using Own = i32; };
+struct ClassTemplate { template<typename U> struct Own { U value; }; };
+struct AliasTemplate { template<typename U> using Own = U; };
+struct VariableTemplate { template<typename U> static constexpr i32 Own = 3; };
+struct Constant { static constexpr i32 Own = 3; };
+
+i32 take(i32 x) { return x; }
+
+template<i32 N>
+struct Count
+{
+  static constexpr i32 VALUE = N;
+};
+
+template<typename T>
+i32 initialized()
+{
+  i32 x = T::Own;
+  return x;
+}
+
+template<typename T>
+i32 returned()
+{
+  return T::Own;
+}
+
+template<typename T>
+i32 added()
+{
+  return T::Own + 1;
+}
+
+template<typename T>
+bool compared()
+{
+  return T::Own == 3;
+}
+
+template<typename T>
+i32 given()
+{
+  return take(T::Own);
+}
+
+template<typename T>
+i32 counted()
+{
+  return Count<T::Own>::VALUE;
+}
+
+template<typename T>
+i32 branched()
+{
+  if (T::Own)
+    return 1;
+  return 2;
+}
+
+template<typename T>
+i32 bounded()
+{
+  i32 values[T::Own] = {};
+  return i32(sizeof(values));
+}
+
+template<typename T>
+i32 declared()
+{
+  decltype(T::Own + 0) x = 1;
+  return x;
+}
+
+template<typename T>
+i32 constant()
+{
+  constexpr i32 x = T::Own;
+  return x;
+}
+
+template<typename T>
+i32 ofObject(const T& object)
+{
+  return object.Own;
+}
+
+template<typename T>
+i32 lambda()
+{
+  auto ask = [] { return T::Own; };
+  return ask();
+}
+
+template<typename T>
+struct Holder
+{
+  i32 count = T::Own;
+};
+
+template<typename T>
+struct Fixed
+{
+  static constexpr i32 COUNT = T::Own;
+};
+
+template<typename T>
+i32 held()
+{
+  return Holder<T>().count;
+}
+
+template<typename T>
+i32 fixed()
+{
+  return Fixed<T>::COUNT;
+}
+
+i32 main()
+{
+  std::println(initialized<Constant>(), " ", initialized<Type>(), " ", initialized<AliasTemplate>());
+  std::println(returned<Constant>(), " ", returned<Enumeration>(), " ", returned<ClassTemplate>());
+  std::println(added<Constant>(), " ", added<Alias>(), " ", added<VariableTemplate>());
+  std::println(compared<Constant>(), " ", compared<Type>(), " ", compared<AliasTemplate>());
+  std::println(given<Constant>(), " ", given<Enumeration>(), " ", given<ClassTemplate>());
+  std::println(counted<Constant>(), " ", counted<Alias>(), " ", counted<VariableTemplate>());
+  std::println(branched<Constant>(), " ", branched<Type>(), " ", branched<AliasTemplate>());
+  std::println(bounded<Constant>(), " ", bounded<Enumeration>(), " ", bounded<ClassTemplate>());
+  std::println(declared<Constant>(), " ", declared<Alias>(), " ", declared<VariableTemplate>());
+  std::println(constant<Constant>(), " ", constant<Type>(), " ", constant<AliasTemplate>());
+  std::println(ofObject(Constant()), " ", ofObject(Enumeration()), " ", ofObject(ClassTemplate()));
+  std::println(lambda<Constant>(), " ", lambda<Alias>(), " ", lambda<VariableTemplate>());
+  std::println(held<Constant>(), " ", held<Type>(), " ", held<AliasTemplate>());
+  std::println(fixed<Constant>(), " ", fixed<Enumeration>(), " ", fixed<ClassTemplate>());
+  return 0;
+}
