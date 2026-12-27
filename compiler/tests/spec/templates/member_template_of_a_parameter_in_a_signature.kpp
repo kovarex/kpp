@@ -1,0 +1,50 @@
+// spec: C++ [temp.names] 5, [temp.deduct.type] 5.1, [temp.deduct] 8: `typename T::template With<U>` in a function template's signature is the member template of the class that T is, given its arguments: a result, a trailing result, a parameter, inside other types and in a default argument, and it deduces nothing. A class without such a member leaves the function out of the choice
+// factorio: none; until 2026-12-27 it was T itself: `sizeof(made<Host, i8>())` was 12, the size of Host, `made<Host, i8>()` was given to a `(...)`, and `take<Bare, i8>(nullptr)` took the function that Bare has no member for
+struct Host
+{
+  i32 a = 1;
+  i32 b = 2;
+  i32 c = 3;
+
+  template<typename X> struct With { X x[2]; };
+  template<typename X> using Pointer = X*;
+  template<typename X, typename Y = X> struct Both { X x; Y y; };
+};
+
+struct Bare
+{
+  i64 a = 1;
+};
+
+template<typename T> struct Box { T* p = nullptr; };
+
+template<typename T, typename U> typename T::template With<U> made() { return {}; }
+template<typename T, typename U> auto trailing() -> typename T::template With<U> { return {}; }
+template<typename T, typename U> typename T::template Pointer<U> pointer() { return nullptr; }
+template<typename T, typename U> typename T::template Both<U> both() { return {}; }
+template<typename T, typename U> typename T::template Both<U, i64> bothGiven() { return {}; }
+template<typename T, typename U> Box<typename T::template With<U>> box() { return {}; }
+template<typename T, typename U> void (*function())(typename T::template With<U>&) { return nullptr; }
+
+template<typename T, typename U> i32 take(typename T::template With<U>*) { return 1; }
+template<typename T, typename U> i32 take(...) { return 2; }
+
+template<typename T, typename U> i32 given(const typename T::template With<U>&) { return 1; }
+template<typename T, typename U> i32 given(const T&) { return 2; }
+
+template<typename T, typename U> i32 deduced(T, typename T::template With<U>*, U) { return i32(sizeof(U)); }
+template<typename T, typename U, typename V = typename T::template With<U>> i32 usual(V* = nullptr) { return i32(sizeof(V)); }
+
+i32 main()
+{
+  std::println("result ", sizeof(made<Host, i8>()), " ", std::isSame<decltype(made<Host, i8>()), Host::With<i8>>);
+  std::println("trailing ", sizeof(trailing<Host, i16>()), " ", std::isSame<decltype(trailing<Host, i16>()), Host::With<i16>>);
+  std::println("alias ", std::isSame<decltype(pointer<Host, i8>()), i8*>);
+  std::println("default argument ", sizeof(both<Host, i8>()), " ", sizeof(bothGiven<Host, i8>()));
+  std::println("inside ", std::isSame<decltype(box<Host, i8>()), Box<Host::With<i8>>>, " ",
+               std::isSame<decltype(function<Host, i8>()), void (*)(Host::With<i8>&)>);
+  std::println("no such member ", take<Host, i8>(nullptr), " ", take<Bare, i8>(nullptr));
+  std::println("argument ", given<Host, i8>(made<Host, i8>()), " ", given<Host, i8>(Host()));
+  std::println("beside deduced ones ", deduced(Host(), nullptr, i16(1)), " ", usual<Host, i32>());
+  return 0;
+}

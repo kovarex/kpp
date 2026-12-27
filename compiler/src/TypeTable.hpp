@@ -164,6 +164,8 @@ public:
   const Ty* param(Decl* decl);
   const Ty* param(Decl* decl, Span<const Ty*> args); // `Container<T>`: a template template parameter applied to arguments
   const Ty* dependentMember(const Ty* of, uint32_t symbol); // `T::Unit`
+  const Ty* dependentMember(const Ty* of, uint32_t symbol, Span<const Ty*> args); // `T::template With<U>`
+  const Ty* memberTemplate(const Ty* of, uint32_t symbol); // the template With itself, of `Take<T::template With>`
   // A built-in type trait of a dependent type, `std::RemoveReference<T>` (symbol the trait's name): the trait applied when
   // the type is substituted, as `typename std::remove_reference<T>::type` is in C++, never the type itself.
   const Ty* dependentTrait(const Ty* of, uint32_t symbol);

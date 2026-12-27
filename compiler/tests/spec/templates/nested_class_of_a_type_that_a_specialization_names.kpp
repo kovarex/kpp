@@ -1,0 +1,45 @@
+// spec: C++ [temp.res] 5, [temp.dep.type]: `typename Traits<T>::Type::Own` in a function template's signature, Own a class, an enumeration or an alias of the class that Traits's Type is: the Own of the Type that T's Traits has, through aliases, derived classes and alias templates too. A class without an Own leaves the function out of the choice
+// factorio: none; until 2026-12-27 it was the Own of the class that the unspecialized Traits names: `sizeof(typeOwn<Item>())` was 1 for 2, and `takeOnly<Item>(nullptr)` missed the function that only Item's class has a type for
+struct Item {};
+struct Fluid {};
+
+struct Slow { struct Own { i8 x[1]; }; template<typename U> struct With { U x[1]; }; };
+struct Fast { struct Own { i8 x[2]; }; template<typename U> struct With { U x[2]; }; struct Only { i8 x[9]; }; };
+
+template<typename T> struct Traits { using Type = Slow; struct Inner { struct Own { i8 x[3]; }; }; };
+template<> struct Traits<Item> { using Type = Fast; struct Inner { struct Own { i8 x[4]; }; }; };
+
+template<typename T> struct Uses { using Of = Traits<T>; using Policy = typename Traits<T>::Type; };
+template<typename T> using PolicyOf = typename Traits<T>::Type;
+template<typename T> using OwnOf = typename T::Own;
+template<typename T> struct Derived : Traits<T> {};
+
+template<typename T> typename Traits<T>::Type::Own typeOwn() { return {}; }
+template<typename T> typename Traits<T>::Inner::Own innerOwn() { return {}; }
+template<typename T> typename Uses<T>::Policy::Own policyOwn() { return {}; }
+template<typename T> typename Uses<T>::Of::Inner::Own ofInnerOwn() { return {}; }
+template<typename T> typename PolicyOf<T>::Own aliasOwn() { return {}; }
+template<typename T> OwnOf<typename Traits<T>::Type> aliasOfOwn() { return {}; }
+template<typename T> typename Derived<T>::Type::Own derivedOwn() { return {}; }
+template<typename T> typename Uses<T>::Policy::template With<i8> policyWith() { return {}; }
+template<typename T> typename PolicyOf<T>::template With<i8> aliasWith() { return {}; }
+template<template<typename> class TT, typename T> typename TT<T>::Type::Own appliedOwn() { return {}; }
+
+template<typename T> i32 takeOnly(typename Traits<T>::Type::Only*) { return 1; }
+template<typename T> i32 takeOnly(...) { return 2; }
+
+i32 main()
+{
+  std::println("the type's ", sizeof(typeOwn<Item>()), " ", sizeof(typeOwn<Fluid>()));
+  std::println("a nested class's ", sizeof(innerOwn<Item>()), " ", sizeof(innerOwn<Fluid>()));
+  std::println("through an alias ", sizeof(policyOwn<Item>()), " ", sizeof(policyOwn<Fluid>()), " ", sizeof(ofInnerOwn<Item>()),
+               " ", sizeof(ofInnerOwn<Fluid>()));
+  std::println("through an alias template ", sizeof(aliasOwn<Item>()), " ", sizeof(aliasOwn<Fluid>()), " ",
+               sizeof(aliasOfOwn<Item>()), " ", sizeof(aliasOfOwn<Fluid>()));
+  std::println("through a derived class ", sizeof(derivedOwn<Item>()), " ", sizeof(derivedOwn<Fluid>()));
+  std::println("a member template ", sizeof(policyWith<Item>()), " ", sizeof(policyWith<Fluid>()), " ", sizeof(aliasWith<Item>()),
+               " ", sizeof(aliasWith<Fluid>()));
+  std::println("of a template parameter ", sizeof(appliedOwn<Traits, Item>()), " ", sizeof(appliedOwn<Traits, Fluid>()));
+  std::println("one that only a specialization's has ", takeOnly<Item>(nullptr), " ", takeOnly<Fluid>(nullptr));
+  return 0;
+}

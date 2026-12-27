@@ -1,0 +1,175 @@
+// spec: C++ [temp.res] 5, [temp.dep.type]: `typename Derived<T>::template With<U>` in a function template's signature, with `struct Derived : Traits<T>`, through another such class too, or with `using Traits<T>::With;` in it, is the member of the Traits that the arguments pick, a specialization's too, and so is what the name goes on to, `::In`
+// factorio: none; until 2026-12-27 it was the unspecialized Traits's whatever the arguments were: `sizeof(derived<Host, i8>())` was 2 for 3, `choose<Host, i8>(p)` took the other overload; through a using-declaration "codegen does not support this sizeof yet"
+struct Host
+{
+  i32 a = 1;
+};
+
+template<typename T>
+struct Traits
+{
+  template<typename X>
+  struct With
+  {
+    X x[2];
+
+    struct In
+    {
+      X i[4];
+    };
+  };
+
+  template<typename X>
+  using Pointer = X*;
+};
+
+template<>
+struct Traits<Host>
+{
+  template<typename X>
+  struct With
+  {
+    X x[3];
+
+    struct In
+    {
+      X i[5];
+    };
+  };
+
+  template<typename X>
+  using Pointer = X**;
+};
+
+template<typename T>
+struct Derived : Traits<T>
+{
+  template<typename U>
+  typename Derived<T>::template With<U> inside() { return {}; }
+
+  template<typename U>
+  typename Derived<T>::template With<U> outside();
+
+  typename Derived<T>::template Pointer<i8> plain();
+};
+
+template<typename T>
+template<typename U>
+typename Derived<T>::template With<U> Derived<T>::outside()
+{
+  return {};
+}
+
+template<typename T>
+typename Derived<T>::template Pointer<i8> Derived<T>::plain()
+{
+  return nullptr;
+}
+
+template<typename T>
+struct Further : Derived<T>
+{
+};
+
+template<typename T>
+struct Opened : Traits<T>
+{
+  using Traits<T>::With;
+  using Traits<T>::Pointer;
+};
+
+template<typename T>
+struct Named
+{
+  using Of = Derived<T>;
+};
+
+template<typename T, typename U>
+typename Derived<T>::template With<U> derived()
+{
+  return {};
+}
+
+template<typename T, typename U>
+typename Derived<T>::template Pointer<U> pointer()
+{
+  return nullptr;
+}
+
+template<typename T, typename U>
+typename Further<T>::template With<U> further()
+{
+  return {};
+}
+
+template<typename T, typename U>
+typename Opened<T>::template With<U> opened()
+{
+  return {};
+}
+
+template<typename T, typename U>
+typename Opened<T>::template With<U>::In openedIn()
+{
+  return {};
+}
+
+template<typename T>
+struct Holder
+{
+  template<typename U>
+  static typename Opened<T>::template With<U>::In in() { return {}; }
+
+  template<typename U>
+  static typename Opened<T>::template With<U> with() { return {}; }
+};
+
+template<typename T, typename U>
+typename Named<T>::Of::template With<U> named()
+{
+  return {};
+}
+
+template<typename T, typename U>
+typename Derived<T>::template With<typename Derived<T>::template With<U>> nested()
+{
+  return {};
+}
+
+template<typename U, typename T>
+typename Derived<T>::template With<U> deduced(T, U)
+{
+  return {};
+}
+
+template<typename T, typename U>
+i32 choose(typename Derived<T>::template Pointer<U>)
+{
+  return 1;
+}
+
+template<typename T, typename U>
+i32 choose(...)
+{
+  return 2;
+}
+
+i32 main()
+{
+  std::println("derived ", sizeof(derived<Host, i8>()), " ", sizeof(derived<i64, i8>()));
+  std::println("pointer ", std::isSame<decltype(pointer<Host, i8>()), i8**>, " ", std::isSame<decltype(pointer<i64, i8>()), i8*>);
+  std::println("further ", sizeof(further<Host, i8>()), " ", sizeof(further<i64, i8>()));
+  std::println("opened ", sizeof(opened<Host, i8>()), " ", sizeof(opened<i64, i8>()));
+  std::println("openedIn ", sizeof(openedIn<Host, i8>()), " ", sizeof(openedIn<i64, i8>()));
+  std::println("holder ", sizeof(Holder<Host>::with<i8>()), " ", sizeof(Holder<i64>::with<i8>()));
+  std::println("holderIn ", sizeof(Holder<Host>::in<i8>()), " ", sizeof(Holder<i64>::in<i8>()));
+  std::println("named ", sizeof(named<Host, i8>()), " ", sizeof(named<i64, i8>()));
+  std::println("nested ", sizeof(nested<Host, i8>()), " ", sizeof(nested<i64, i8>()));
+  std::println("deduced ", sizeof(deduced(Host(), i8())), " ", sizeof(deduced(i64(), i8())));
+  std::println("choose ", choose<Host, i8>(static_cast<i8**>(nullptr)), " ", choose<i64, i8>(static_cast<i8**>(nullptr)));
+  std::println("inside ", sizeof(Derived<Host>().inside<i8>()), " ", sizeof(Derived<i64>().inside<i8>()));
+  std::println("outside ", sizeof(Derived<Host>().outside<i8>()), " ", sizeof(Derived<i64>().outside<i8>()));
+  std::println("plain ", std::isSame<decltype(Derived<Host>().plain()), i8**>, " ",
+               std::isSame<decltype(Derived<i64>().plain()), i8*>);
+  return 0;
+}

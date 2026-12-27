@@ -1,0 +1,361 @@
+// spec: a compile server reads a member of what a template's parameter decides again (`typename T::template With<U>`, `typename Traits<T>::template With<U>`, `typename Traits<T>::Type::Unit` in a function's signature, a base class) as an edit changes the class that the arguments make: its member template, a specialization added, given another member and taken out, an alias template in the member's place
+// steps: any
+// factorio: none; until 2026-12-27 `made<Host, i8>()` had the size of Host in each step, `choose<Host>(&with)` took the overload `(...)`, and `traits<Host, i8>()` stayed the unspecialized Traits's With, silently
+//--- step: the primary alone
+i32 main()
+{
+  Host::With<i8> with;
+  std::println(sizeof(made<Host, i8>()), " ", sizeof(traits<Host, i8>()), " ", sizeof(unit<Host>()), " ", choose<Host>(&with));
+  std::println(sizeof(Heir<Host>), " ", sizeof(traits<Bare, i8>()), " ", chooseOf<Host, i8>(nullptr), " ",
+               chooseOf<Bare, i8>(nullptr));
+  return 0;
+}
+// expect: 1 2 2 1
+// expect: 1 2 2 2
+//--- file: use.kpp
+template<typename T, typename U> typename T::template With<U> made() { return {}; }
+template<typename T, typename U> typename Traits<T>::template With<U> traits() { return {}; }
+template<typename T> typename Traits<T>::Type::Unit unit() { return {}; }
+
+template<typename T, typename U> i32 choose(typename T::template With<U>*) { return i32(sizeof(U)); }
+template<typename T> i32 choose(...) { return 9; }
+
+template<typename T, typename U> i32 chooseOf(typename Traits<T>::template Only<U>*) { return 1; }
+template<typename T, typename U> i32 chooseOf(...) { return 2; }
+
+template<typename T>
+struct Heir : T::template With<i8>
+{
+};
+//--- file: traits.kpp
+template<typename T>
+struct Traits
+{
+  template<typename U>
+  struct With
+  {
+    U x[2];
+  };
+
+  using Type = Host;
+};
+//--- file: classes.kpp
+struct Host
+{
+  template<typename U>
+  struct With
+  {
+    U x[1];
+  };
+
+  using Unit = i16;
+};
+
+struct Bare
+{
+};
+//--- step: the member template changed
+i32 main()
+{
+  Host::With<i8> with;
+  std::println(sizeof(made<Host, i8>()), " ", sizeof(traits<Host, i8>()), " ", sizeof(unit<Host>()), " ", choose<Host>(&with));
+  std::println(sizeof(Heir<Host>), " ", sizeof(traits<Bare, i8>()), " ", chooseOf<Host, i8>(nullptr), " ",
+               chooseOf<Bare, i8>(nullptr));
+  return 0;
+}
+// expect: 5 2 4 1
+// expect: 5 2 2 2
+//--- file: use.kpp
+template<typename T, typename U> typename T::template With<U> made() { return {}; }
+template<typename T, typename U> typename Traits<T>::template With<U> traits() { return {}; }
+template<typename T> typename Traits<T>::Type::Unit unit() { return {}; }
+
+template<typename T, typename U> i32 choose(typename T::template With<U>*) { return i32(sizeof(U)); }
+template<typename T> i32 choose(...) { return 9; }
+
+template<typename T, typename U> i32 chooseOf(typename Traits<T>::template Only<U>*) { return 1; }
+template<typename T, typename U> i32 chooseOf(...) { return 2; }
+
+template<typename T>
+struct Heir : T::template With<i8>
+{
+};
+//--- file: traits.kpp
+template<typename T>
+struct Traits
+{
+  template<typename U>
+  struct With
+  {
+    U x[2];
+  };
+
+  using Type = Host;
+};
+//--- file: classes.kpp
+struct Host
+{
+  template<typename U>
+  struct With
+  {
+    U x[5];
+  };
+
+  using Unit = i32;
+};
+
+struct Bare
+{
+};
+//--- step: a specialization added
+i32 main()
+{
+  Host::With<i8> with;
+  std::println(sizeof(made<Host, i8>()), " ", sizeof(traits<Host, i8>()), " ", sizeof(unit<Host>()), " ", choose<Host>(&with));
+  std::println(sizeof(Heir<Host>), " ", sizeof(traits<Bare, i8>()), " ", chooseOf<Host, i8>(nullptr), " ",
+               chooseOf<Bare, i8>(nullptr));
+  return 0;
+}
+// expect: 5 3 8 1
+// expect: 5 2 2 2
+//--- file: use.kpp
+template<typename T, typename U> typename T::template With<U> made() { return {}; }
+template<typename T, typename U> typename Traits<T>::template With<U> traits() { return {}; }
+template<typename T> typename Traits<T>::Type::Unit unit() { return {}; }
+
+template<typename T, typename U> i32 choose(typename T::template With<U>*) { return i32(sizeof(U)); }
+template<typename T> i32 choose(...) { return 9; }
+
+template<typename T, typename U> i32 chooseOf(typename Traits<T>::template Only<U>*) { return 1; }
+template<typename T, typename U> i32 chooseOf(...) { return 2; }
+
+template<typename T>
+struct Heir : T::template With<i8>
+{
+};
+//--- file: traits.kpp
+template<typename T>
+struct Traits
+{
+  template<typename U>
+  struct With
+  {
+    U x[2];
+  };
+
+  using Type = Host;
+};
+
+template<>
+struct Traits<Host>
+{
+  template<typename U>
+  struct With
+  {
+    U x[3];
+  };
+
+  using Type = Other;
+};
+
+struct Other
+{
+  using Unit = i64;
+};
+//--- file: classes.kpp
+struct Host
+{
+  template<typename U>
+  struct With
+  {
+    U x[5];
+  };
+
+  using Unit = i32;
+};
+
+struct Bare
+{
+};
+//--- step: the specialization has another member template
+i32 main()
+{
+  Host::With<i8> with;
+  std::println(sizeof(made<Host, i8>()), " ", sizeof(traits<Host, i8>()), " ", sizeof(unit<Host>()), " ", choose<Host>(&with));
+  std::println(sizeof(Heir<Host>), " ", sizeof(traits<Bare, i8>()), " ", chooseOf<Host, i8>(nullptr), " ",
+               chooseOf<Bare, i8>(nullptr));
+  return 0;
+}
+// expect: 5 4 8 1
+// expect: 5 2 1 2
+//--- file: use.kpp
+template<typename T, typename U> typename T::template With<U> made() { return {}; }
+template<typename T, typename U> typename Traits<T>::template With<U> traits() { return {}; }
+template<typename T> typename Traits<T>::Type::Unit unit() { return {}; }
+
+template<typename T, typename U> i32 choose(typename T::template With<U>*) { return i32(sizeof(U)); }
+template<typename T> i32 choose(...) { return 9; }
+
+template<typename T, typename U> i32 chooseOf(typename Traits<T>::template Only<U>*) { return 1; }
+template<typename T, typename U> i32 chooseOf(...) { return 2; }
+
+template<typename T>
+struct Heir : T::template With<i8>
+{
+};
+//--- file: traits.kpp
+template<typename T>
+struct Traits
+{
+  template<typename U>
+  struct With
+  {
+    U x[2];
+  };
+
+  using Type = Host;
+};
+
+template<>
+struct Traits<Host>
+{
+  template<typename U>
+  struct With
+  {
+    U x[4];
+  };
+
+  template<typename U>
+  struct Only
+  {
+  };
+
+  using Type = Other;
+};
+
+struct Other
+{
+  using Unit = i64;
+};
+//--- file: classes.kpp
+struct Host
+{
+  template<typename U>
+  struct With
+  {
+    U x[5];
+  };
+
+  using Unit = i32;
+};
+
+struct Bare
+{
+};
+//--- step: the specialization taken out
+i32 main()
+{
+  Host::With<i8> with;
+  std::println(sizeof(made<Host, i8>()), " ", sizeof(traits<Host, i8>()), " ", sizeof(unit<Host>()), " ", choose<Host>(&with));
+  std::println(sizeof(Heir<Host>), " ", sizeof(traits<Bare, i8>()), " ", chooseOf<Host, i8>(nullptr), " ",
+               chooseOf<Bare, i8>(nullptr));
+  return 0;
+}
+// expect: 5 2 4 1
+// expect: 5 2 2 2
+//--- file: use.kpp
+template<typename T, typename U> typename T::template With<U> made() { return {}; }
+template<typename T, typename U> typename Traits<T>::template With<U> traits() { return {}; }
+template<typename T> typename Traits<T>::Type::Unit unit() { return {}; }
+
+template<typename T, typename U> i32 choose(typename T::template With<U>*) { return i32(sizeof(U)); }
+template<typename T> i32 choose(...) { return 9; }
+
+template<typename T, typename U> i32 chooseOf(typename Traits<T>::template Only<U>*) { return 1; }
+template<typename T, typename U> i32 chooseOf(...) { return 2; }
+
+template<typename T>
+struct Heir : T::template With<i8>
+{
+};
+//--- file: traits.kpp
+template<typename T>
+struct Traits
+{
+  template<typename U>
+  struct With
+  {
+    U x[2];
+  };
+
+  using Type = Host;
+};
+//--- file: classes.kpp
+struct Host
+{
+  template<typename U>
+  struct With
+  {
+    U x[5];
+  };
+
+  using Unit = i32;
+};
+
+struct Bare
+{
+};
+//--- step: the member template is an alias
+i32 main()
+{
+  Host::With<i8> with;
+  std::println(sizeof(made<Host, i8>()), " ", sizeof(traits<Host, i8>()), " ", sizeof(unit<Host>()), " ", choose<Host>(&with));
+  std::println(sizeof(Heir<Host>), " ", sizeof(traits<Bare, i8>()), " ", chooseOf<Host, i8>(nullptr), " ",
+               chooseOf<Bare, i8>(nullptr));
+  return 0;
+}
+// expect: 7 2 1 1
+// expect: 7 2 2 2
+//--- file: use.kpp
+template<typename T, typename U> typename T::template With<U> made() { return {}; }
+template<typename T, typename U> typename Traits<T>::template With<U> traits() { return {}; }
+template<typename T> typename Traits<T>::Type::Unit unit() { return {}; }
+
+template<typename T, typename U> i32 choose(typename T::template With<U>*) { return i32(sizeof(U)); }
+template<typename T> i32 choose(...) { return 9; }
+
+template<typename T, typename U> i32 chooseOf(typename Traits<T>::template Only<U>*) { return 1; }
+template<typename T, typename U> i32 chooseOf(...) { return 2; }
+
+template<typename T>
+struct Heir : T::template With<i8>
+{
+};
+//--- file: traits.kpp
+template<typename T>
+struct Traits
+{
+  template<typename U>
+  struct With
+  {
+    U x[2];
+  };
+
+  using Type = Host;
+};
+//--- file: classes.kpp
+template<typename U>
+struct Far
+{
+  U x[7];
+};
+
+struct Host
+{
+  template<typename U> using With = Far<U>;
+  using Unit = i8;
+};
+
+struct Bare
+{
+};

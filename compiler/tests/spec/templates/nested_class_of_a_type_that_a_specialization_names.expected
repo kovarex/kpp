@@ -1,0 +1,8 @@
+the type's 2 1
+a nested class's 4 3
+through an alias 2 1 4 3
+through an alias template 2 1 2 1
+through a derived class 2 1
+a member template 2 1 2 1
+of a template parameter 2 1
+one that only a specialization's has 1 2

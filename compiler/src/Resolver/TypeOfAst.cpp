@@ -1076,10 +1076,9 @@ auto GlobalScope::Impl::traitArgs(const NamePart& part, const TypeContext& ctx, 
       // without arguments, as a template template parameter binds it (deduce). A template template parameter is
       // converted as any name, to what it is bound to.
       const QualifiedName& name = static_cast<NamedType*>(a)->name;
-      Lookup l = lookupQualified(name, ctx, depth + 1);
-      if (l.decl && l.decl->kind == NodeKind::ClassDecl && !l.decl->templateParams.empty())
+      if (const Ty* named = templateGiven(name, lookupQualified(name, ctx, depth + 1), ctx, depth); named && named->decl && named->decl->kind == NodeKind::ClassDecl)
       {
-        args.push_back(templateNamed(name, l, ctx, depth + 1));
+        args.push_back(named);
         continue;
       }
     }

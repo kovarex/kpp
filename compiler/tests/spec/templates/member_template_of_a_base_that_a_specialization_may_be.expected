@@ -1,0 +1,14 @@
+derived 3 2
+pointer true true
+further 3 2
+opened 3 2
+openedIn 5 4
+holder 3 2
+holderIn 5 4
+named 3 2
+nested 9 4
+deduced 3 2
+choose 1 2
+inside 3 2
+outside 3 2
+plain true true

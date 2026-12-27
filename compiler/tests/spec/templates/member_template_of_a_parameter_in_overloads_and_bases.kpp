@@ -1,0 +1,124 @@
+// spec: a member template of what a template's parameters decide (`typename T::template With<U>`) tells overloads apart, is a default template argument, a lambda's parameter, the type of a local and a base class: the member of the class that the arguments make
+// factorio: none; until 2026-12-27 `order(Host(), bytes(), i8(1))` took the other overload (2 for 1), `sizeof(plain(Host()))` was 1 for 3 and `sizeof(plainThen(Host()))` 1 for 6, silently, and no overload of named took its pointer
+struct Item {};
+
+struct First
+{
+  template<typename U>
+  struct With
+  {
+    U x[1];
+  };
+};
+
+struct Second
+{
+  template<typename U>
+  struct With
+  {
+    U x[2];
+  };
+};
+
+template<typename T>
+struct Traits
+{
+  using Type = First;
+};
+
+template<>
+struct Traits<Item>
+{
+  using Type = Second;
+};
+
+struct Host
+{
+  template<typename U>
+  struct With
+  {
+    U x[3];
+  };
+
+  template<typename U> using Plain = U;
+  template<typename U> static i32 count() { return i32(sizeof(U)); }
+};
+
+struct Child : Host
+{
+};
+
+template<typename T> i32 named(typename T::template With<i8>*) { return 1; }
+template<typename T> i32 named(typename T::template With<i16>*) { return 2; }
+
+template<typename T, typename U> i32 order(T, typename T::template With<U>*, U) { return 1; }
+template<typename T, typename U> i32 order(T, U*, i32) { return 2; }
+
+template<typename T, typename W = typename T::template With<i8>>
+i32 usual(T)
+{
+  return i32(sizeof(W));
+}
+
+template<typename T>
+typename T::template Plain<typename T::template With<i8>> plain(T)
+{
+  return {};
+}
+
+template<typename T>
+typename T::template Plain<T>::template With<i16> plainThen(T)
+{
+  return {};
+}
+
+template<typename T>
+i32 called(T)
+{
+  return T::template count<typename T::template With<i64>>();
+}
+
+template<typename T>
+auto body(T)
+{
+  typename T::template With<i8> with;
+  return with;
+}
+
+template<typename T>
+i32 lambdas(T)
+{
+  auto f = [](const typename T::template With<i8>& with) { return i32(sizeof(with)); };
+  return f(typename T::template With<i8>());
+}
+
+template<typename T>
+struct Base : T::template With<i8>
+{
+  i8 more = 0;
+};
+
+template<typename T>
+struct BaseOf : Traits<T>::Type::template With<i8>
+{
+  i8 more = 0;
+};
+
+Host::With<i8>* bytes() { return nullptr; }
+Host::With<i16>* shorts() { return nullptr; }
+
+i32 main()
+{
+  std::println("named ", named<Host>(bytes()), " ", named<Host>(shorts()), " ", named<Child>(bytes()), " ",
+               named<Child>(shorts()));
+  std::println("order ", order(Host(), bytes(), i8(1)));
+  std::println("usual ", usual(Host()));
+  std::println("plain ", sizeof(plain(Host())));
+  std::println("plainThen ", sizeof(plainThen(Host())));
+  std::println("called ", called(Host()));
+  std::println("body ", sizeof(body(Host())));
+  std::println("lambdas ", lambdas(Host()));
+  std::println("base ", sizeof(Base<Host>), " ", sizeof(Base<Host>().x));
+  std::println("baseOf ", sizeof(BaseOf<Item>), " ", sizeof(BaseOf<i8>));
+  return 0;
+}

@@ -1,0 +1,47 @@
+// spec: C++ [temp.res] 5, [temp.dep.type], [temp.spec.partial.match]: `typename Traits<T>::template With<U>` in a function template's signature is the member of the class that Traits's arguments pick, a specialization's too: named by the template, by an alias of its instance, by a class that derives from it and by a class that a member of it names
+// factorio: none; until 2026-12-27 it was the unspecialized Traits's member whatever the arguments were: `sizeof(made<Host, i8>())` was 2 for 3
+struct Host
+{
+  i32 a = 1;
+};
+
+template<typename T> struct Traits
+{
+  template<typename X> struct With { X x[2]; };
+  template<typename X> using Pointer = X*;
+};
+
+template<> struct Traits<Host>
+{
+  template<typename X> struct With { X x[3]; };
+  template<typename X> using Pointer = X**;
+};
+
+template<typename T> struct Traits<T*>
+{
+  template<typename X> struct With { X x[4]; T* t; };
+  template<typename X> using Pointer = T*;
+};
+
+template<typename T> struct Named { using Of = Traits<T>; };
+template<typename T> struct Derived : Traits<T> { };
+
+template<typename T, typename U> typename Traits<T>::template With<U> made() { return {}; }
+template<typename T, typename U> typename Traits<T>::template Pointer<U> pointer() { return nullptr; }
+template<typename T, typename U> typename Named<T>::Of::template With<U> named() { return {}; }
+template<typename T, typename U> typename Derived<T>::template With<U> derived() { return {}; }
+template<typename T, typename U> i32 take(typename Traits<T>::template Pointer<U>) { return 1; }
+template<typename T, typename U> i32 take(...) { return 2; }
+
+i32 main()
+{
+  std::println("made ", sizeof(made<Host, i8>()), " ", sizeof(made<i64, i8>()), " ", sizeof(made<i16*, i8>()));
+  std::println("pointer ", std::isSame<decltype(pointer<Host, i8>()), i8**>, " ", std::isSame<decltype(pointer<i64, i8>()), i8*>,
+               " ",
+               std::isSame<decltype(pointer<i16*, i8>()), i16*>);
+  std::println("named ", sizeof(named<Host, i8>()), " ", sizeof(named<i64, i8>()), " ", sizeof(named<i16*, i8>()));
+  std::println("derived ", sizeof(derived<Host, i8>()), " ", sizeof(derived<i64, i8>()), " ", sizeof(derived<i16*, i8>()));
+  i8 x = 0;
+  std::println("take ", take<Host, i8>(&x), " ", take<i64, i8>(&x));
+  return 0;
+}

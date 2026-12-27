@@ -704,6 +704,13 @@ namespace resolver_detail
     // foundIn's), and whether a name before the last may be a member that the code may not name (Walker::noteNamesBefore).
     Scope* namedIn = nullptr;
     bool closedPart = false;
+    // Of a qualified name in a template's code whose arguments are not known: a name before the last is a class that they decide, so
+    // that decl is what the primary templates give (convertType asks the qualifier's type).
+    bool openPart = false;
+    // Of one that a template's parameter decides (Found::Dependent, decl the parameter): which of its names is the parameter, and whether
+    // that is an alias of it, `Uses<T>::Mine::Unit` with `using Mine = T;`.
+    bool parameterAlias = false;
+    uint32_t parameterPart = 0;
   };
 
   // Template parameter -> type, for members seen through an instantiation like Vector<int>.

@@ -1,0 +1,65 @@
+// spec: C++ [temp.expl.spec] 12, [temp.deduct.decl]: an explicit specialization of a function template whose result or parameter is a member template of what its parameters decide (`typename T::template With<U>`, `typename Traits<T>::template With<U>`) is written with the types that the arguments make of them
+// factorio: none; until 2026-12-27 both specializations were errors ("no function template made of its scope has its type"), and so were the calls of the templates themselves
+struct Host
+{
+  template<typename U>
+  struct With
+  {
+    U x[3] = {};
+  };
+};
+
+template<typename T>
+struct Traits
+{
+  template<typename U>
+  struct With
+  {
+    U x[1] = {};
+  };
+};
+
+template<>
+struct Traits<Host>
+{
+  template<typename U>
+  struct With
+  {
+    U x[2] = {};
+  };
+};
+
+template<typename T, typename U>
+typename T::template With<U> made()
+{
+  return {};
+}
+
+template<>
+Host::With<i64> made<Host, i64>()
+{
+  Host::With<i64> with;
+  with.x[0] = 7;
+  return with;
+}
+
+template<typename T>
+i32 taken(typename Traits<T>::template With<i8>& with)
+{
+  return i32(sizeof(with));
+}
+
+template<>
+i32 taken<Host>(Traits<Host>::With<i8>& with)
+{
+  return 100 + i32(sizeof(with));
+}
+
+i32 main()
+{
+  std::println("made ", made<Host, i64>().x[0], " ", made<Host, i32>().x[0]);
+  Traits<Host>::With<i8> ofHost;
+  Traits<i8>::With<i8> ofByte;
+  std::println("taken ", taken<Host>(ofHost), " ", taken<i8>(ofByte));
+  return 0;
+}

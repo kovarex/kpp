@@ -1,0 +1,115 @@
+// spec: a member template of what a template's parameters decide (`typename T::template With<i8>`, `typename Traits<T>::Type::template With<i32>`) in the signature of a class template's member function that is defined outside the class, a member template's too: the definition is of that declaration, and the type is the member of the class that the arguments make
+// factorio: none; the declaration in the class and the definition outside it write the same type, whatever class the arguments make
+struct Item {};
+
+struct First
+{
+  struct Own
+  {
+    i8 x[1];
+  };
+
+  template<typename U>
+  struct With
+  {
+    U x[1];
+  };
+};
+
+struct Second
+{
+  struct Own
+  {
+    i8 x[2];
+  };
+
+  template<typename U>
+  struct With
+  {
+    U x[2];
+  };
+};
+
+template<typename T>
+struct Traits
+{
+  using Type = First;
+};
+
+template<>
+struct Traits<Item>
+{
+  using Type = Second;
+};
+
+struct Host
+{
+  template<typename U>
+  struct With
+  {
+    U x[3];
+  };
+};
+
+template<typename T>
+struct Outer
+{
+  typename T::template With<i8> make();
+
+  template<typename U>
+  typename T::template With<U> of(U);
+
+  void set(const typename T::template With<i16>& with);
+
+  i32 got = 0;
+};
+
+template<typename T>
+typename T::template With<i8> Outer<T>::make()
+{
+  return {};
+}
+
+template<typename T>
+template<typename U>
+typename T::template With<U> Outer<T>::of(U)
+{
+  return {};
+}
+
+template<typename T>
+void Outer<T>::set(const typename T::template With<i16>& with)
+{
+  this.got = i32(sizeof(with));
+}
+
+template<typename T>
+struct Named
+{
+  static typename Traits<T>::Type::Own own();
+  typename Traits<T>::Type::template With<i32> with();
+};
+
+template<typename T>
+typename Traits<T>::Type::Own Named<T>::own()
+{
+  return {};
+}
+
+template<typename T>
+typename Traits<T>::Type::template With<i32> Named<T>::with()
+{
+  return {};
+}
+
+i32 main()
+{
+  Outer<Host> outer;
+  std::println("make ", sizeof(outer.make()));
+  std::println("of ", sizeof(outer.of(i16(1))));
+  outer.set(Host::With<i16>());
+  std::println("set ", outer.got);
+  std::println("own ", sizeof(Named<Item>::own()), " ", sizeof(Named<i8>::own()));
+  std::println("with ", sizeof(Named<Item>().with()), " ", sizeof(Named<i8>().with()));
+  return 0;
+}

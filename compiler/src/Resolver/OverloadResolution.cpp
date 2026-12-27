@@ -2348,7 +2348,8 @@ auto GlobalScope::Impl::closureForPointer(const Ty* closure, const Ty* fn, Subst
   // (`auto&&` is no forwarding reference here: only the address of a function template and a call make one of it, so that a pointer
   // to a function of an `i32&` takes no `[](auto&& a) {...}`, as clang and g++ have it)
   Subst deduced;
-  std::optional<Subst> args = deduceSignature(closure->inner, closure->args, fn, false, deduced, 0) ? closureTemplateArgs(closure, deduced) : std::nullopt;
+  std::optional<Subst> args = deduceSignature(lambdaOf(closure)->templateParams, closure->inner, closure->args, fn, false, deduced, 0)
+                                ? closureTemplateArgs(closure, deduced) : std::nullopt;
   if (!args)
     return nullptr;
   own = std::move(*args);

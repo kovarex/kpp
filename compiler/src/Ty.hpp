@@ -75,6 +75,8 @@ struct Ty
   bool isUnboundedArray() const { return kind == TyKind::Array && count == 0 && value == 0 && !decl && args.empty(); }
   const Ty* computedBound() const { return kind == TyKind::Array && !args.empty() ? args[0] : nullptr; } // TypeTable::computedArray's
   bool isDependentTrait() const { return kind == TyKind::DependentMember && count == 1; } // TypeTable::dependentTrait
+  bool isAppliedMember() const { return kind == TyKind::DependentMember && count == 2; } // `T::template With<U>`: args are its arguments
+  bool isMemberTemplate() const { return kind == TyKind::DependentMember && count == 3; } // `Take<T::template With>`: TypeTable::memberTemplate
   // The template parameter that this type itself names, beside those of inner and args: a parameter's own type, `T[N]`, `void () noexcept(N)`.
   Decl* namedParam() const { return kind == TyKind::Param || kind == TyKind::Array || kind == TyKind::Function ? decl : nullptr; }
 

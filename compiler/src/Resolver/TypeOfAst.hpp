@@ -86,6 +86,9 @@
     bool openElement = false;
     // Set to the alias template that the name converted names, where it names one (typeOfTypeDecl): what aliasForms asks.
     AliasUse* aliasUse = nullptr;
+    // The arguments behind the name converted, made already: those of `T::template With<U>`, once T is known (memberApplied). The
+    // name's last part holds none then.
+    const std::vector<const Ty*>* given = nullptr;
   };
 
   // The context of d's own code (its signature, its initializer, its body) under subst: where d is (lexicalScopeOf), d itself

@@ -4060,6 +4060,7 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
   Scope* qualifierTwiceIn = nullptr; // (a qualifier's injected class name that two bases reach: Lookup::twiceQualifier)
   Scope* qualifierTwiceOf = nullptr;
   bool closedPart = false;       // (Lookup::closedPart)
+  bool openPart = false;         // (Lookup::openPart)
   if (name.typeQualifier)
   {
     // `decltype(this->inventories)::mapped_type`: the name inside the class the type names. (A reference has no members: with
@@ -4200,6 +4201,7 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
           {
             current = inside; // `Policy::getCoordinate` with Policy = VerticalPolicy: the rest inside that class
             currentTy = sub;
+            openPart = openPart || types.isDependent(sub);
             continue;
           }
         if (sub && sub->kind == TyKind::Enum && sub->decl && sub->decl->ownScope)
@@ -4217,6 +4219,7 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
       }
       out = step;
       out.found = Found::Dependent;
+      out.parameterPart = uint32_t(i);
       return out; // `T::type`: dependent on a template parameter.
     }
     if (!last && step.decl && step.foundIn && step.foundIn->kind == ScopeKind::Class)
@@ -4248,6 +4251,7 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
       }
       step.namedIn = current;
       step.closedPart = closedPart;
+      step.openPart = openPart;
       if (qualifierTwiceIn && !step.twiceIn)
       {
         step.twiceIn = qualifierTwiceIn;
@@ -4556,6 +4560,7 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
       {
         current = inside;
         currentTy = nullptr;
+        openPart = openPart || aliasInTemplate;
         out = step;
         continue;
       }
@@ -4570,7 +4575,11 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
       // Until 2026-12-23 nothing past the first, and `using typename Base::Kind;` there was a type unknown to every instance.)
       if (!subst || (aliasedUnderSubst && types.isDependent(aliasedUnderSubst)))
         if (Lookup target = parameterOfAlias(alias, depth + 1); target.found == Found::Dependent)
+        {
+          target.parameterPart = uint32_t(i);
+          target.parameterAlias = true;
           return target;
+        }
     }
     // An alias template with its arguments, Unreal's `TTupleIndex<Type, Tuple>`, an alias of `TCVTupleIndex<Type, const volatile
     // Tuple>`: the rest of the name inside the specialization the instance's arguments pick, as the instance written out finds it.
@@ -4620,6 +4629,16 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
       at = at ? types.unqualified(at) : nullptr;
       if (enter(at))
         continue;
+      // (a member template of the class that the using-declaration names here, its own arguments not known yet: `typename
+      // Used<Host>::template With<U>::In`)
+      if (Scope* inside = at && at->kind == TyKind::Class && at->decl && types.isDependent(at) ? classScopeOf(at) : nullptr)
+      {
+        current = inside;
+        currentTy = at;
+        openPart = true;
+        out = step;
+        continue;
+      }
       broughtNothing = known && hasNoMembers(at, nullptr, nullptr, false);
     }
     // `using Super::AllocatorType;` in a class, then `AllocatorType::RequireRangeCheck`: the alias the using-declaration names
@@ -4650,11 +4669,17 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
     {
       // `using typename T::Kind;`, then `Kind::two` where T is not known: dependent on it, as `T::Kind::two` is.
       if (step.decl && step.decl->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(step.decl)->isEnum)
-        if (const Lookup target = usingTarget(static_cast<UsingNameDecl*>(step.decl), depth + 1); target.found == Found::Dependent)
+        if (Lookup target = usingTarget(static_cast<UsingNameDecl*>(step.decl), depth + 1); target.found == Found::Dependent)
+        {
+          target.parameterPart = uint32_t(i);
+          target.parameterAlias = true;
           return target;
+        }
       // A variable/function used as a qualifier, or an alias we could not follow.
       return {};
     }
+    openPart = openPart || (!stepTy && step.scope->kind != ScopeKind::Namespace &&
+                            (part.hasTemplateArgs || aliasInTemplate || (step.decl && step.decl->kind == NodeKind::UsingNameDecl)));
     current = step.scope;
     currentTy = stepTy;
     out = step;

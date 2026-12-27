@@ -3406,9 +3406,13 @@ auto GlobalScope::Impl::constBindTemplate(FunctionDecl* f, const std::vector<con
         argTy = types.lref(argTy);
       argTypes.push_back(argTy && argTy->isKnown() ? (a ? argumentType(a, argTy, types) : argTy) : nullptr);
     }
-    std::vector<const Ty*> patterns;
+    std::vector<const Ty*> declared, made;
     for (Decl* p : f->params)
-      patterns.push_back(convertType(static_cast<ParamDecl*>(p)->type, pctx, depth + 1));
+      declared.push_back(convertType(static_cast<ParamDecl*>(p)->type, pctx, depth + 1));
+    Subst written; // (what they name of a class that the arguments written decide, as deducesCall has it)
+    for (size_t i = 0; i < given.size() && i < packAt; ++i)
+      written.pairs.push_back({f->templateParams[i], given[i]});
+    const Span<const Ty*> patterns = patternsUnder(written, f->templateParams, Span<const Ty*>{declared.data(), uint32_t(declared.size())}, made);
     if (variadic)
     {
       // `sum(Ts... values)`: the pack takes the arguments from its position on; one before other parameters, as many as
@@ -3419,7 +3423,7 @@ auto GlobalScope::Impl::constBindTemplate(FunctionDecl* f, const std::vector<con
       for (const Ty* t : patterns)
         known = known && t && t->isKnown();
       if (known)
-        deduceParams(f->templateParams, f->params, Span<const Ty*>{patterns.data(), uint32_t(patterns.size())}, argTypes, fromArgs);
+        deduceParams(f->templateParams, f->params, patterns, argTypes, fromArgs);
     }
     else
       for (size_t i = 0; i < argTypes.size() && i < patterns.size(); ++i)

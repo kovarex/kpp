@@ -2059,10 +2059,6 @@
     // reading of them as an expression (ArrayType::asIndex), to take in place of the array type, or none.
     Expr* subscriptsThroughOperator(Type* t);
 
-    // A template argument the parser read as a function type and as a call (FunctionType::asCall) whose type reading names
-    // what is no type (`Holder<std::size(values)>`): the call is all it can be, and the walk takes it.
-    bool onlyCallReading(FunctionType* f);
-
     // A lambda whose body names a Text (or a closure capturing one) of the function around it: its
     // closure holds the Text, so it is valid during the call only (holdsText).
     void markTextCapture(LambdaExpr* l, size_t mark);

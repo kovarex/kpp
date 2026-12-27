@@ -1,0 +1,35 @@
+// spec: C++ [temp.res] 5, [dcl.typedef] 1: `typename Uses<T>::Mine::Unit` in a function template's signature, with `using Mine = T;` or `using Its = typename T::Option;` in Uses: the member of what the alias is for the arguments of Uses that are written there, a type, a class or a member template
+// factorio: none; until 2026-12-27 the alias's own name was lost and the member asked of Uses's parameter, which the function does not have: "codegen does not support this sizeof yet"
+struct Host
+{
+  using Unit = i64;
+  struct Option { using Unit = i8; struct Own { i8 x[5]; }; template<typename X> struct With { X x[7]; }; };
+  template<typename X> struct With { X x[3]; };
+};
+
+template<typename T> struct Uses : T
+{
+  using Mine = T;
+  using Its = typename T::Option;
+  using typename T::Option;
+};
+
+template<typename T> typename Uses<T>::Mine::Unit mineUnit(T) { return 5; }
+template<typename T> typename Uses<T>::Mine::Option::Own mineOptionOwn(T) { return {}; }
+template<typename T> typename Uses<T>::Mine::template With<i8> mineWith(T) { return {}; }
+template<typename T> typename Uses<T>::Its::Unit itsUnit(T) { return 5; }
+template<typename T> typename Uses<T>::Its::Own itsOwn(T) { return {}; }
+template<typename T> typename Uses<T>::Its::template With<i8> itsWith(T) { return {}; }
+template<typename T> typename Uses<T>::Option::Unit optionUnit(T) { return 5; }
+template<typename T> typename Uses<T>::Option::Own optionOwn(T) { return {}; }
+template<typename T> typename Uses<T>::Option::template With<i8> optionWith(T) { return {}; }
+
+i32 main()
+{
+  std::println("an alias of the parameter ", sizeof(mineUnit(Host())), " ", sizeof(mineOptionOwn(Host())), " ",
+               sizeof(mineWith(Host())));
+  std::println("an alias of its member ", sizeof(itsUnit(Host())), " ", sizeof(itsOwn(Host())), " ", sizeof(itsWith(Host())));
+  std::println("a using-declaration ", sizeof(optionUnit(Host())), " ", sizeof(optionOwn(Host())), " ",
+               sizeof(optionWith(Host())));
+  return 0;
+}

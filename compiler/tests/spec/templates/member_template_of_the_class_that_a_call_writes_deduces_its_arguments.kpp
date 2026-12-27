@@ -1,0 +1,140 @@
+// spec: C++ [temp.arg.explicit] 3, [temp.deduct.general] 2: the template arguments that a call writes are put into the parameters' types before it deduces the others: `take<Host>(with)` of a `take(typename T::template With<U>*)` takes a `Host::With<i32>*` and makes U an i32; with constants, packs, alias templates, a class that a specialization stands for, in a class template's member function, whose T its class gives, and for the address of such a function
+// factorio: none; until 2026-12-27 `choose<Host>(with)` took the overload `choose(...)` without a word (2 for 1); where there is no other one the call was refused, but for the unspecialized `Traits<i8>`'s member and a class template's function
+struct Host
+{
+  template<typename U>
+  struct With
+  {
+    U u[4];
+  };
+
+  template<typename U, typename V = i8>
+  struct Two
+  {
+    U u;
+    V v;
+  };
+
+  template<typename... Us>
+  struct Many
+  {
+    i8 x[sizeof...(Us) + 1];
+  };
+
+  template<i32 N>
+  struct Sized
+  {
+    i8 x[N];
+  };
+
+  template<typename U>
+  using Same = U;
+
+  template<typename U>
+  using Pointer = U*;
+};
+
+template<typename T>
+struct Traits
+{
+  template<typename U>
+  struct With
+  {
+    U u[2];
+  };
+};
+
+template<>
+struct Traits<Host>
+{
+  template<typename U>
+  struct With
+  {
+    U u[6];
+  };
+};
+
+template<typename T, typename U>
+i32 with(typename T::template With<U>*) { return i32(sizeof(U)); }
+
+template<typename T, typename U>
+i32 withRef(const typename T::template With<U>&) { return i32(sizeof(U)); }
+
+template<typename T, typename U, typename V>
+i32 two(typename T::template Two<U, V>*) { return i32(sizeof(U) * 10 + sizeof(V)); }
+
+template<typename T, typename U>
+i32 twoDefault(typename T::template Two<U>*) { return i32(sizeof(U)); }
+
+template<typename T, typename... Us>
+i32 many(typename T::template Many<Us...>*) { return i32(sizeof...(Us)); }
+
+template<typename T, i32 N>
+i32 sized(typename T::template Sized<N>*) { return N; }
+
+template<typename T, typename U>
+i32 same(typename T::template Same<U>*) { return i32(sizeof(U)); }
+
+template<typename T, typename U>
+i32 pointer(typename T::template Pointer<U>) { return i32(sizeof(U)); }
+
+template<typename T, typename U>
+i32 traits(typename Traits<T>::template With<U>*) { return i32(sizeof(U)); }
+
+template<typename T, typename... Us>
+i32 each(typename T::template With<Us>*...) { return i32((sizeof(Us) + ...)); }
+
+template<typename T, typename U>
+i32 choose(typename T::template With<U>*) { return 1; }
+
+template<typename T, typename U = i8>
+i32 choose(...) { return 2; }
+
+template<typename T, typename U>
+i32 both(typename T::template With<U>*, U) { return i32(sizeof(U)); }
+
+template<typename T, typename U>
+typename T::template With<U>* made() { return nullptr; }
+
+template<typename C>
+struct Class
+{
+  template<typename U>
+  static i32 of(typename C::template With<U>*) { return i32(sizeof(U)); }
+
+  template<typename U>
+  static i32 ofTraits(typename Traits<C>::template With<U>*) { return i32(sizeof(U)); }
+};
+
+i32 address()
+{
+  i32 (*taking)(Host::With<i32>*) = &with<Host>;
+  return taking(nullptr);
+}
+
+bool result()
+{
+  Host::With<i64>* (*making)() = &made<Host>;
+  return making() == nullptr;
+}
+
+i32 main()
+{
+  std::println("with ", with<Host>(static_cast<Host::With<i32>*>(nullptr)), " ", withRef<Host>(Host::With<i64>()));
+  std::println("two ", two<Host>(static_cast<Host::Two<i32, i16>*>(nullptr)));
+  std::println("twoDefault ", twoDefault<Host>(static_cast<Host::Two<i32>*>(nullptr)));
+  std::println("many ", many<Host>(static_cast<Host::Many<i32, i16, i8>*>(nullptr)));
+  std::println("manyGiven ", many<Host, i32>(static_cast<Host::Many<i32, i16, i8>*>(nullptr)));
+  std::println("sized ", sized<Host>(static_cast<Host::Sized<5>*>(nullptr)));
+  std::println("alias ", same<Host>(static_cast<i32*>(nullptr)), " ", pointer<Host>(static_cast<i64*>(nullptr)));
+  std::println("traits ", traits<Host>(static_cast<Traits<Host>::With<i32>*>(nullptr)));
+  std::println("primary ", traits<i8>(static_cast<Traits<i8>::With<i32>*>(nullptr)));
+  std::println("each ", each<Host>(static_cast<Host::With<i32>*>(nullptr), static_cast<Host::With<i64>*>(nullptr)));
+  std::println("choose ", choose<Host>(static_cast<Host::With<i32>*>(nullptr)), " ", choose<Host>(static_cast<i8*>(nullptr)));
+  std::println("both ", both<Host>(static_cast<Host::With<i32>*>(nullptr), 1));
+  std::println("class ", Class<Host>::of(static_cast<Host::With<i16>*>(nullptr)));
+  std::println("classTraits ", Class<Host>::ofTraits(static_cast<Traits<Host>::With<i16>*>(nullptr)));
+  std::println("address ", address());
+  std::println("result ", result());
+  return 0;
+}

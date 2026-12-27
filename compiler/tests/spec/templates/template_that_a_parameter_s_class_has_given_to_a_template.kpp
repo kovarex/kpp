@@ -1,0 +1,83 @@
+// spec: C++ [temp.arg.template], [temp.dep.type]: `Take<T::template With>` and `Take<Traits<T>::template With>` in a function template's signature are given the template of whichever class the arguments make, an alias template's too, also through an alias of the instance, for each element of a pack, and applied by an alias template that takes it
+// factorio: none; until 2026-12-27 `Take<Traits<T>::template With>` had the unspecialized Traits's template whatever T was (`sizeof(traits(Heavy()))` was 16 for 40), and `Take<T::template With>` as a function's result was "codegen does not support this sizeof yet"
+template<typename T> struct Box { T v; };
+template<typename T> struct Pair { T a; T b; };
+
+template<template<typename> typename TT> struct Take
+{
+  TT<i8> small;
+  TT<i64> big;
+};
+
+template<template<typename> typename... TTs> struct Takes
+{
+  static constexpr i32 COUNT = sizeof...(TTs);
+  static constexpr i32 SIZES = (0 + ... + i32(sizeof(TTs<i64>)));
+};
+
+template<template<typename> typename TT> using Apply = TT<i8>;
+
+struct Light
+{
+  template<typename U> struct With { U u; };
+  template<typename U> using Al = Pair<U>;
+  struct Inner { template<typename U> struct With { U u[5]; }; };
+};
+
+struct Heavy
+{
+  template<typename U> struct With { U u[3]; };
+  template<typename U> using Al = Box<U>;
+  struct Inner { template<typename U> struct With { U u[7]; }; };
+};
+
+struct Derived : Heavy { };
+struct Using : Heavy { using Heavy::With; };
+
+template<typename T> struct Traits
+{
+  template<typename U> struct With { U u; };
+  using Mine = Light;
+};
+
+template<> struct Traits<Heavy>
+{
+  template<typename U> struct With { U u[4]; };
+  using Mine = Heavy;
+};
+
+template<typename T> struct Outer { template<typename U> struct With { T t; U u; }; };
+template<typename T> using TakeOf = Take<T::template With>;
+
+template<typename T> Take<T::template With> taken(T) { return {}; }
+template<typename T> Take<T::template Al> alias(T) { return {}; }
+template<typename T> Take<T::Inner::template With> inner(T) { return {}; }
+template<typename T> TakeOf<T> throughAlias(T) { return {}; }
+template<typename T> Take<Traits<T>::template With> traits(T) { return {}; }
+template<typename T> Take<Traits<T>::Mine::template With> mine(T) { return {}; }
+template<typename T> Take<Outer<T>::template With> outer(T) { return {}; }
+template<typename T> Apply<T::template With> applied(T) { return {}; }
+template<typename T> Apply<Traits<T>::template With> appliedTraits(T) { return {}; }
+template<template<typename> typename UU> Apply<UU> passedOn(UU<i32>) { return {}; }
+template<typename... Ts> Takes<Ts::template With...> packed(Ts...) { return {}; }
+template<typename T> Takes<T::template With, T::template Al, Box> several(T) { return {}; }
+
+i32 main()
+{
+  std::println("taken ", sizeof(taken(Light())), " ", sizeof(taken(Heavy())));
+  std::println("bases ", sizeof(taken(Derived())), " ", sizeof(taken(Using())));
+  std::println("alias ", sizeof(alias(Light())), " ", sizeof(alias(Heavy())));
+  std::println("inner ", sizeof(inner(Light())), " ", sizeof(inner(Heavy())));
+  std::println("through an alias ", sizeof(throughAlias(Light())), " ", sizeof(throughAlias(Heavy())));
+  std::println("traits ", sizeof(traits(Light())), " ", sizeof(traits(Heavy())));
+  std::println("mine ", sizeof(mine(Light())), " ", sizeof(mine(Heavy())));
+  std::println("outer ", sizeof(outer(i8())), " ", sizeof(outer(i32())));
+  std::println("applied ", sizeof(applied(Light())), " ", sizeof(applied(Heavy())));
+  std::println("applied, traits ", sizeof(appliedTraits(Light())), " ", sizeof(appliedTraits(Heavy())));
+  std::println("passed on ", sizeof(passedOn(Box<i32>())), " ", sizeof(passedOn(Pair<i32>())));
+  std::println("packed ", decltype(packed(Light(), Heavy()))::COUNT, " ", decltype(packed(Light(), Heavy()))::SIZES);
+  std::println("several ", decltype(several(Light()))::COUNT, " ", decltype(several(Light()))::SIZES);
+  std::println("same ", std::isSame<decltype(traits(Heavy())), Take<Traits<Heavy>::With>>, " ",
+               std::isSame<decltype(taken(Light())), Take<Light::With>>);
+  return 0;
+}

@@ -14163,56 +14163,6 @@ auto GlobalScope::Impl::Walker::subscriptsThroughOperator(Type* t) -> Expr*
   return nullptr;
 }
 
-// The parser read a template argument `f(a, b)` as a function type and as a call (FunctionType::asCall), not knowing what
-// its names are, and templateArgument takes the call for a constant parameter. A name of the type reading that is no type (a
-// function, a variable, an enumerator, a constant parameter: `Holder<std::size(values)>`, `At<Point(x)>`) leaves the call
-// the one reading C++ has ([temp.arg] 2 prefers the type only where both are valid), so the walk takes it as the expression
-// it is: its names resolved and typed, as the interpreter needs them to bind a reference parameter to a local array no
-// constant expression reads. Until 2026-12-02 no walk took it: `std::Array<Height, std::size(curve_maps)>` of a function's
-// local array was "a constant the compiler could not evaluate" (OpenTTD's tgp.cpp). A name this walk cannot say yet (one
-// that depends on a parameter, one not declared) keeps the type's walk, as before.
-auto GlobalScope::Impl::Walker::onlyCallReading(FunctionType* f) -> bool
-{
-  auto namesNoType = [&](Type* t)
-  {
-    for (;;)
-      if (t && t->kind == NodeKind::PointerType)
-        t = static_cast<PointerType*>(t)->pointee;
-      else if (t && t->kind == NodeKind::LRefType)
-        t = static_cast<LRefType*>(t)->referenced;
-      else if (t && t->kind == NodeKind::RRefType)
-        t = static_cast<RRefType*>(t)->referenced;
-      else if (t && t->kind == NodeKind::ConstType)
-        t = static_cast<ConstType*>(t)->inner;
-      else if (t && t->kind == NodeKind::ArrayType)
-        t = static_cast<ArrayType*>(t)->element;
-      else
-        break;
-    auto* named = t && t->kind == NodeKind::NamedType ? static_cast<NamedType*>(t) : nullptr;
-    if (!named || named->name.empty())
-      return false;
-    Lookup l = impl.lookupTypeName(named, scope, &locals, 0, activeSubst, elementPacks, elementIndex);
-    Decl* d = l.ambiguousWith ? nullptr : l.decl;
-    if (!d)
-      return false;
-    switch (d->kind)
-    {
-      case NodeKind::FunctionDecl:
-      case NodeKind::ParamDecl:
-      case NodeKind::EnumeratorDecl: return true;
-      case NodeKind::VariableDecl: return !(d->flags & DF_Typedef);
-      case NodeKind::TemplateParamDecl: return !static_cast<TemplateParamDecl*>(d)->isType;
-      default: return false;
-    }
-  };
-  if (namesNoType(f->result))
-    return true;
-  for (Decl* p : f->params)
-    if (p && p->kind == NodeKind::ParamDecl && namesNoType(static_cast<ParamDecl*>(p)->type))
-      return true;
-  return false;
-}
-
 auto GlobalScope::Impl::Walker::markTextCapture(LambdaExpr* l, size_t mark) -> void
 {
   if (!impl.textDecl() || !l->closure)
@@ -21915,7 +21865,7 @@ auto GlobalScope::Impl::Walker::walkType(Type* t) -> void
     case NodeKind::FunctionType:
     {
       auto* f = static_cast<FunctionType*>(t);
-      if (f->asCall && onlyCallReading(f))
+      if (f->asCall && impl.onlyCallReading(f, ctx()))
       {
         walkExpr(f->asCall);
         break;

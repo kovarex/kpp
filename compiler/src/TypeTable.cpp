@@ -644,6 +644,25 @@ const Ty* TypeTable::dependentMember(const Ty* of, uint32_t symbol)
   return intern(t);
 }
 
+const Ty* TypeTable::dependentMember(const Ty* of, uint32_t symbol, Span<const Ty*> args)
+{
+  Ty t{TyKind::DependentMember};
+  t.inner = of;
+  t.value = symbol;
+  t.args = args;
+  t.count = 2;
+  return intern(t);
+}
+
+const Ty* TypeTable::memberTemplate(const Ty* of, uint32_t symbol)
+{
+  Ty t{TyKind::DependentMember};
+  t.inner = of;
+  t.value = symbol;
+  t.count = 3;
+  return intern(t);
+}
+
 const Ty* TypeTable::dependentTrait(const Ty* of, uint32_t symbol)
 {
   Ty t{TyKind::DependentMember};
@@ -899,7 +918,9 @@ namespace
       case TyKind::Auto: return true;
       // (`[]<typename U>(List<U> list, typename List<U>::Item item) { ... }` is of a type that depends on nothing around the lambda:
       // until 2026-12-24 a variable that held it was code generation's "a local of unknown type")
-      case TyKind::DependentMember: return !bound || !dependent(t->inner, nullptr) || dependent(t->inner, bound);
+      case TyKind::DependentMember:
+        return !bound || !dependent(t->inner, nullptr) || dependent(t->inner, bound) ||
+               std::any_of(t->args.begin(), t->args.end(), [&](const Ty* a) { return dependent(a, bound); });
       case TyKind::Array:
         if (t->decl && !(bound && bound->contains(t->decl)))
           return true; // `T[N]` with N a parameter
@@ -1339,6 +1360,13 @@ std::string TypeTable::toString(const Ty* t, const SymbolTable* symbols, bool qu
         s += "std::" + (symbols ? std::string(symbols->name(uint32_t(t->value))) : std::string("?")) + "<" + toString(t->inner, symbols, qualified) + ">";
       else
         s += toString(t->inner, symbols, qualified) + "::" + (symbols ? std::string(symbols->name(uint32_t(t->value))) : std::string("?"));
+      if (t->isAppliedMember())
+      {
+        s += "<";
+        for (size_t i = 0; i < t->args.size(); ++i)
+          s += (i ? ", " : "") + toString(t->args[i], symbols, qualified);
+        s += ">";
+      }
       break;
     case TyKind::Value:
       if (t->isObjectValue())

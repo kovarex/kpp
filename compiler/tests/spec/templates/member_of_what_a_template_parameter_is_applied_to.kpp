@@ -1,0 +1,39 @@
+// spec: C++ [temp.arg.template], [temp.res] 5: `typename TT<T>::Type` and `typename TT<T>::template With<U>` in a function template's signature, TT a template template parameter: the members of the instance that TT makes of its arguments, a specialization's where they pick one
+// factorio: none; until 2026-12-27 those of the template TT itself: a result `typename TT<T>::Type*` had no size, and `typename TT<T>::template With<U>` was TT
+struct Host
+{
+  i32 a = 1;
+};
+
+template<typename T> struct Traits
+{
+  using Type = i16;
+  template<typename X> struct With { X x[2]; };
+};
+
+template<> struct Traits<Host>
+{
+  using Type = i64;
+  template<typename X> struct With { X x[3]; };
+};
+
+template<typename T> struct Plain
+{
+  using Type = T[2];
+  template<typename X> struct With { X x; T t; };
+};
+
+template<template<typename> class TT, typename T> typename TT<T>::Type* type() { return nullptr; }
+template<template<typename> class TT, typename T, typename U> typename TT<T>::template With<U> with() { return {}; }
+template<template<typename> class TT, typename T> i32 take(typename TT<T>::Type*) { return 1; }
+template<template<typename> class TT, typename T> i32 take(...) { return 2; }
+
+i32 main()
+{
+  std::println("type ", sizeof(*type<Traits, Host>()), " ", sizeof(*type<Traits, i8>()), " ", sizeof(*type<Plain, Host>()));
+  std::println("with ", sizeof(with<Traits, Host, i8>()), " ", sizeof(with<Traits, i8, i8>()), " ",
+               sizeof(with<Plain, Host, i8>()));
+  i64 x = 0;
+  std::println("take ", take<Traits, Host>(&x), " ", take<Traits, i8>(&x));
+  return 0;
+}

@@ -1,0 +1,158 @@
+// spec: a class template or an alias template that a using-declaration brings in is that template where a template is asked for, as in C++: `using shapes::Box; Take<Box>`, `isInstanceOf<T, Box>`, a function's and a variable's template argument; through a namespace that brings it in again, a block's using-declaration, a class's (`using Host::With;`, named `Take<With>` in its own code and `Take<Opened::With>` elsewhere) and a class template's of the class that its arguments decide (`using Traits<T>::With;`)
+// factorio: none; until 2026-12-27 each of these uses was refused: "a template argument for Take's TT, a template template parameter, is Box<U>, no template"
+template<template<typename> typename TT>
+struct Take
+{
+  TT<i8> small;
+};
+
+template<template<typename> typename TT>
+i32 taken()
+{
+  return i32(sizeof(TT<i16>));
+}
+
+template<template<typename> typename TT>
+constexpr i32 SIZE = i32(sizeof(TT<i64>));
+
+template<template<typename> typename TT>
+using Apply = TT<i32>;
+
+template<typename T, template<typename> typename TT>
+struct IsOf
+{
+  static constexpr bool value = false;
+};
+
+template<template<typename> typename TT, typename T>
+struct IsOf<TT<T>, TT>
+{
+  static constexpr bool value = true;
+};
+
+namespace shapes
+{
+  template<typename U>
+  struct Box
+  {
+    U u[3];
+  };
+
+  template<typename U>
+  using Two = Box<Box<U>>;
+
+  template<typename U>
+  struct Bag
+  {
+    U u[5];
+  };
+}
+
+namespace shelf
+{
+  using shapes::Box;
+}
+
+using shapes::Box;
+using shapes::Two;
+
+struct Host
+{
+  template<typename U>
+  struct With
+  {
+    U u[7];
+  };
+
+  template<typename U>
+  using Pair = shapes::Box<U>;
+};
+
+template<typename T>
+struct Traits
+{
+  template<typename U>
+  struct With
+  {
+    U u[2];
+  };
+};
+
+template<>
+struct Traits<i32>
+{
+  template<typename U>
+  struct With
+  {
+    U u[9];
+  };
+};
+
+struct Opened : Host
+{
+  using Host::With;
+  using Host::Pair;
+
+  i32 classes() const { return i32(sizeof(Take<With>)) + taken<With>(); }
+  i32 aliases() const { return i32(sizeof(Take<Pair>)) + taken<Pair>(); }
+  bool own() const { return isInstanceOf<Host::With<i8>, With>; }
+
+  Take<With> member;
+};
+
+struct Further : Opened
+{
+  using Opened::With;
+};
+
+template<typename T>
+struct Open : Traits<T>
+{
+  using Traits<T>::With;
+
+  i32 taking() const { return i32(sizeof(Take<With>)) + taken<With>(); }
+
+  Take<With> member;
+};
+
+template<typename T>
+i32 through()
+{
+  return i32(sizeof(Take<T::template With>));
+}
+
+template<typename T>
+Take<Open<T>::template With> made(T)
+{
+  return {};
+}
+
+template<typename T>
+bool isBox()
+{
+  return isInstanceOf<T, Box>;
+}
+
+i32 ofBlock()
+{
+  using shapes::Bag;
+  return i32(sizeof(Take<Bag>)) + taken<Bag>();
+}
+
+i32 main()
+{
+  std::println("namespace ", sizeof(Take<Box>), " ", taken<Box>(), " ", SIZE<Box>, " ", sizeof(Apply<Box>));
+  std::println("alias ", sizeof(Take<Two>), " ", taken<Two>(), " ", SIZE<Two>, " ", sizeof(Apply<Two>));
+  std::println("again ", sizeof(Take<shelf::Box>), " ", IsOf<shapes::Box<i8>, Box>::value, " ",
+               IsOf<shapes::Box<i8>, shelf::Box>::value);
+  std::println("block ", ofBlock());
+  std::println("class ", Opened().classes(), " ", Opened().aliases(), " ", sizeof(Opened().member));
+  std::println("named ", sizeof(Take<Opened::With>), " ", taken<Opened::Pair>(), " ", sizeof(Take<Further::With>));
+  std::println("template ", Open<i8>().taking(), " ", Open<i32>().taking(), " ", sizeof(Open<i8>().member), " ",
+               sizeof(Open<i32>().member));
+  std::println("through ", through<Opened>(), " ", through<Open<i8>>(), " ", through<Open<i32>>());
+  std::println("made ", sizeof(made(i8())), " ", sizeof(made(i32())));
+  std::println("instance ", isBox<shapes::Box<i32>>(), " ", isBox<i32>(), " ", Opened().own(), " ",
+               isInstanceOf<i8, Opened::With>);
+  return 0;
+}

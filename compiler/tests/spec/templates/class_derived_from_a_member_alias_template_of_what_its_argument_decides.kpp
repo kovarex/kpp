@@ -1,0 +1,94 @@
+// spec: a class template derived from a member alias template, or a member class template, of a class that its arguments decide (`struct Direct : SelectOf<T>::template Type<i8>`) has the members of the class that the specialization the arguments pick makes of it, through a member alias template of another class template too
+// factorio: none; until 2026-12-27 `Direct<Item>` and `Through<Item>` had the members of the unspecialized SelectOf's Type, silently (1 1 for 2 2)
+struct Item
+{
+};
+
+struct Slow
+{
+  static constexpr i32 COUNT = 1;
+  static i32 make() { return 1; }
+};
+
+struct Fast
+{
+  static constexpr i32 COUNT = 2;
+  static i32 make() { return 2; }
+};
+
+template<typename T>
+struct SelectOf
+{
+  template<typename U> using Type = Slow;
+};
+
+template<>
+struct SelectOf<Item>
+{
+  template<typename U> using Type = Fast;
+};
+
+template<typename T>
+struct SelectIn
+{
+  template<typename U>
+  struct Type : Slow
+  {
+  };
+};
+
+template<>
+struct SelectIn<Item>
+{
+  template<typename U>
+  struct Type : Fast
+  {
+  };
+};
+
+template<typename T>
+struct Container
+{
+  template<typename U> using PolicyOf = typename SelectOf<T>::template Type<U>;
+  template<typename U> using PolicyIn = typename SelectIn<T>::template Type<U>;
+};
+
+template<typename T>
+struct Direct : SelectOf<T>::template Type<i8>
+{
+};
+
+template<typename T>
+struct DirectIn : SelectIn<T>::template Type<i8>
+{
+};
+
+template<typename T>
+struct Through : Container<T>::template PolicyOf<i8>
+{
+};
+
+template<typename T>
+struct ThroughIn : Container<T>::template PolicyIn<i8>
+{
+};
+
+struct Plain : Container<Item>::PolicyOf<i8>
+{
+};
+
+struct PlainIn : Container<Item>::PolicyIn<i8>
+{
+};
+
+i32 main()
+{
+  std::println("direct ", Direct<Item>::COUNT, " ", Direct<Item>::make());
+  std::println("directIn ", DirectIn<Item>::COUNT, " ", DirectIn<Item>::make());
+  std::println("through ", Through<Item>::COUNT, " ", Through<Item>::make());
+  std::println("throughIn ", ThroughIn<Item>::COUNT, " ", ThroughIn<Item>::make());
+  std::println("plain ", Plain::COUNT, " ", Plain::make());
+  std::println("plainIn ", PlainIn::COUNT, " ", PlainIn::make());
+  std::println("other ", Direct<i32>::COUNT, " ", DirectIn<i32>::COUNT, " ", Through<i32>::COUNT, " ", ThroughIn<i32>::COUNT);
+  return 0;
+}

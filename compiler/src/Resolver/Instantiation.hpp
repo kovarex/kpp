@@ -44,6 +44,8 @@
   // The template parameters of the class that declares d, its member (effectiveParams): none of a namespace's declaration or a
   // lambda's call operator, whose code is the pattern's.
   static Span<Decl*> classParamsOf(const Decl* d);
+  // The parameters of the class templates around the class or alias template d.
+  static Span<Decl*> parametersAround(Decl* d);
   // ctx's arguments as a class around the code and its members have them: inside a pattern typed or run for one element of an
   // expansion, ctx.subst binds each pack that the expansion expands to that element (Subst::Pair::pack). The class
   // and its members are declared outside of the pattern, so they have them whole, as their own expansions expand them
@@ -260,6 +262,9 @@
   // that name's qualifier names, or that the code is in for a bare one, a specialization's where they pick one. named: that
   // class's type, null where the arguments here name none; the lookup is empty where it declares no such member.
   Lookup usingDeclaredMember(const QualifiedName& name, const Lookup& l, const TypeContext& ctx, int depth, const Ty*& named);
+  // The class whose member a name written alone in ctx's code is, found in the scope in: in's class, or its instance among the bases of
+  // the innermost class around the code that derives from it, under ctx's arguments with their packs whole. Null where none does.
+  const Ty* memberClassAround(Scope* in, const TypeContext& ctx, int depth);
   // l, name's lookup, with the using-declarations it found replaced by what they name: a class's or a namespace's functions
   // (kept in functions), a class's one variable. As it is where it found none, or where they name something else.
   Lookup namedThroughUsings(const QualifiedName& name, const Lookup& l, const TypeContext& ctx, int depth, std::vector<Entry>& functions);
@@ -314,6 +319,15 @@
   // A template as a template template argument, of a name found as l: its class (or the alias) with the arguments of the class
   // templates around it alone, those of the instance that the name names it in (`Take<Outer<i64>::Inner>`).
   const Ty* templateNamed(const QualifiedName& name, const Lookup& l, const TypeContext& ctx, int depth);
+  // The template that a name written without arguments, found as l, is where a template is asked for: that of a class or alias
+  // template (templateNamed), also one that a using-declaration brings in (`using lib::Box;`, and `using Host<T>::Box;` of a class,
+  // whose member the class that names it has under its arguments). Null where it names none. Until 2026-12-27 the class of a
+  // using-declaration's template, with the template's own parameters: `Take<Box>` was refused as "Box<U>, no template".
+  const Ty* templateGiven(const QualifiedName& name, const Lookup& l, const TypeContext& ctx, int depth);
+  // The class that l found, its definition where it has one, or the alias.
+  static Decl* definitionFound(const Lookup& l);
+  // The class or alias template d itself, own the arguments of the class templates around it.
+  const Ty* templateUnder(Decl* d, const Subst* own);
   // Whether t, a class, is such a template and no instance of one.
   bool isTemplateItself(const Ty* t);
   // The class that class template of, bound to a template template parameter, makes of the arguments the parameter is applied to,
@@ -327,6 +341,9 @@
   // `Container<T>` with Container a template template parameter, param: the class that the template ctx binds it to makes of the
   // arguments written in part, the parameter applied to them where ctx binds none.
   const Ty* appliedParameter(Decl* param, const NamePart& part, const TypeContext& ctx, int depth);
+  // `TT<args>` with TT bound to a template that parameters around decide still, another template template parameter or a member of one's
+  // class (`T::template With`): that one with the arguments. Null for a binding of another kind.
+  const Ty* appliedOpen(const Ty* bound, const std::vector<const Ty*>& args);
   // A class object's value as a template argument (TypeTable::objectValue) and back: its parts
   // integers (bool, char, integer, enumeration) and objects of such parts; null (nullopt) for any
   // other part (a floating value, a pointer, a reference), which no argument holds yet.
@@ -488,6 +505,48 @@
   // qualifier's arguments: `Box<i32>::With<T>` in Box<i8>'s member is With<i8> of Box<i32>).
   const Ty* typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart& lastPart, const TypeContext& ctx, int depth,
                            const TypeContext* writtenIn = nullptr);
+
+  // `of::part` of a type that a template's parameters decide: the member of whichever class it becomes (substitute), of a member template
+  // the one with the arguments written in part, the naming code's (ctx). Until 2026-12-27 `typename T::template With<U>` was T itself,
+  // and `typename Traits<T>::template With<U>` the member of the primary, whatever specialization the arguments picked, silently.
+  const Ty* openMember(const Ty* of, const NamePart& part, const TypeContext& ctx, int depth);
+  // The argument a of a template that is not known yet, so that its parameter does not say what a is: a type, a constant of its own
+  // type, a class template's or an alias template's bare name the template. Unknown where that depends on the parameter (a function's
+  // name, a class template's own name in its code): the type that has it is made anew once the arguments around are known.
+  const Ty* openArgument(Node* a, const TypeContext& ctx, int depth);
+
+  // Whether the name that the type t is made of (`table` of `table[2]`) is no type's: a constant's, a variable's, a function's.
+  bool namesNoType(Type* t, const TypeContext& ctx);
+
+  // A template argument the parser read as a function type and as a call (FunctionType::asCall) whose type reading names
+  // what is no type (`Holder<std::size(values)>`): the call is all it can be.
+  bool onlyCallReading(FunctionType* f, const TypeContext& ctx);
+
+  // The member template of the class in, or of a base's, applied to args; null where it has none.
+  const Ty* memberApplied(const Ty* in, uint32_t symbol, const std::vector<const Ty*>& args, int depth);
+  // The member template of the class in, or of a base's, itself (`Take<T::template With>`); null where it has none.
+  const Ty* memberTemplateIn(const Ty* in, uint32_t symbol, int depth);
+  // That of whichever class of becomes, while a template's parameters decide it, else of the one its arguments pick.
+  const Ty* memberTemplateOf(const Ty* of, uint32_t symbol, int depth);
+  // The member that open names in the class in, open an openMember whose arguments are args now; null where the class has none.
+  const Ty* memberNamedBy(const Ty* open, const Ty* in, const std::vector<const Ty*>& args, int depth);
+  // open's member in the type of (openMember), with args.
+  const Ty* openMemberIn(const Ty* open, const Ty* of, const std::vector<const Ty*>& args);
+  // The type that open is, its class of and its arguments args now: the member of the class, and where that names another class's member,
+  // that one; null while a template's parameters decide the class, or where it has no such member.
+  const Ty* settledMember(const Ty* open, const Ty* of, const std::vector<const Ty*>& args, int depth);
+  // Whether a specialization may be what the class t, whose arguments a template's parameters decide still, becomes: any member that is
+  // named through it is one of whichever class the arguments pick. Not the template's own, in its own code.
+  bool specializationMayStandFor(const Ty* t, int depth);
+  // Whether the member symbol of the type of, whose arguments a template's parameters decide still, is one or another as they turn out: a
+  // specialization may stand for its class, or for a class that it derives from or that its using-declaration names the member in (`typename
+  // Derived<T>::template With<U>` with `struct Derived : Traits<T>`), or one of those is what a parameter is.
+  bool memberVaries(const Ty* of, uint32_t symbol, int depth);
+  // The type `of::part`, written in ctx's code, of a type converted already: the member of the class it is, an openMember while a template's
+  // parameters decide that, unknown for a type without such a member.
+  const Ty* memberStep(const Ty* of, const NamePart& part, const TypeContext& ctx, int depth);
+  // The first count parts of the name n as a type of ctx's code: the qualifier of what follows them.
+  const Ty* namePrefixType(const NamedType* n, size_t count, const TypeContext& ctx, int depth);
 
   // AST type -> canonical type.
   const Ty* convertType(Type* t, const TypeContext& ctx, int depth);
@@ -1044,6 +1103,13 @@
   // (`typename PlainDiagonal<M>::type`), and those that what it names writes: the one form of two that are compared.
   const Ty* settledType(const Ty* t);
 
+  // The types patterns, of the parameters of a function template or a generic lambda whose template parameters are own, as the arguments
+  // of a call deduce those that given does not have: with given put in where one names a member template of a class that given decides
+  // ([temp.arg.explicit] 3, [temp.deduct.general] 2): `typename T::template With<U>*` of `take<Host>(with)` is Host's With<U>*, which
+  // gives U. made holds the types where one of them is another.
+  Span<const Ty*> patternsUnder(const Subst& given, Span<Decl*> own, Span<const Ty*> patterns, std::vector<const Ty*>& made);
+  // Whether t names, where a deduction looks at it, a member template of a class that given decides.
+  bool namesMemberOfGiven(const Ty* t, const Subst& given, int depth = 0);
   // The template arguments that the arguments of a call deduce for f, of type fnTy: of a call whose function is chosen (deducesCall
   // decides whether f takes them).
   void deduceCall(FunctionDecl* f, const Ty* fnTy, const std::vector<const Ty*>& argTypes, Subst& out);
@@ -1065,9 +1131,9 @@
   // deduced from the types as they are ([temp.deduct.funcaddr], [temp.deduct.decl]), where a call's argument deduces no reference:
   // `i64 (*)(const Item&)` makes a `template<typename T> i64 of(T)` the of<const Item&>. false where none make them one type.
   bool deduceFromType(FunctionDecl* f, const Ty* t, Subst& out, int depth);
-  // The same of the type `result(params)`, where a pack of parameters is its pattern's type. ofFunction: a function template's, whose
-  // `T&&` is the T of an lvalue reference ([temp.deduct.type] 10); a lambda's is not.
-  bool deduceSignature(const Ty* result, Span<const Ty*> params, const Ty* t, bool ofFunction, Subst& out, int depth);
+  // The same of the type `result(params)` in terms of the template parameters own, where a pack of parameters is its pattern's type.
+  // ofFunction: a function template's, whose `T&&` is the T of an lvalue reference ([temp.deduct.type] 10); a lambda's is not.
+  bool deduceSignature(Span<Decl*> own, const Ty* result, Span<const Ty*> params, const Ty* t, bool ofFunction, Subst& out, int depth);
 
   // The deduction of deducesCall: each parameter deduces by itself ([temp.deduct.call] 1), from what was given before the call, and
   // where two deduce another argument for one template parameter, deduction fails ([temp.deduct.type] 2): `f(1, 2.5)` of `f(T, T)`,

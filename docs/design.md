@@ -348,6 +348,18 @@ Clang's model, one file at a time with every name declared before its use, canno
   `using Policy = typename Select<T>::Type;` forms none there". A pointer or a reference has no members, as in C++:
   `using Pointer = Belt*;` names none of Belt's, nor does `T::LIMIT` with T = Belt&, which a forwarding `T&&` deduces
   from an lvalue, nor does `decltype(belt)::LIMIT` with `Belt& belt`; `std::RemoveReference<T>::LIMIT` does.
+- A type in a template's signature that is a member of what the parameters decide is the member of whichever class the
+  arguments make: `typename T::Unit`, `typename T::template With<U>` with the arguments that are written there,
+  `typename Traits<T>::template With<U>` and `typename Traits<T>::Type::Own` of the specialization that T picks, and
+  `typename TT<T>::Type` of the class that a template template parameter makes. It is so in a result, a parameter, a
+  default argument and a base clause, through aliases, derived classes and using-declarations. `Take<T::template With>`
+  is given that member template itself. It deduces nothing, and arguments whose class has no such member, or one that
+  does not take what is written, leave the function out of the choice.
+- The template arguments that a call writes, and those of its class, are put into the parameters' types before the call
+  deduces the others ([temp.arg.explicit] 3): `take<Host>(with)` of a `take(typename T::template With<U>*)` takes a
+  `Host::With<i32>*` and makes U an i32.
+- A class template or an alias template that a using-declaration brings in (`using lib::Box;`, in a namespace, a block
+  or a class) is that template where a template is asked for: `Take<Box>`, `isInstanceOf<T, Box>`.
 - A member template of a class template's instance is another template in each instance: `Take<Outer<i64>::Inner>` and
   `Take<Outer<i8>::Inner>` are two classes, each with its own static members, and `TT<i8>` in the first is
   `Outer<i64>::Inner<i8>`. A member alias template is given so too (`Take<Outer<i64>::Size>`).

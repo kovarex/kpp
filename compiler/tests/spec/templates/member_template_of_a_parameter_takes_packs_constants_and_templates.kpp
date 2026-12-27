@@ -1,0 +1,48 @@
+// spec: C++ [temp.names] 5, [temp.arg]: the arguments of `typename T::template Many<Ts...>` in a function template's signature are those written there: a pack's elements, an expansion's, constants, a class template, and the default arguments of the member template complete them. A constant that the member template's parameter cannot hold leaves the function out of the choice
+// factorio: none; until 2026-12-27 each was T itself: `sizeof(many<Host, i8, i16, i32>())` was 1 for 4, and `fits<Host, 300>(nullptr)` took the function whose `Small<300>` has no meaning for a u8
+template<typename... Xs> struct Count { static constexpr i32 VALUE = 0; };
+template<typename X, typename... Xs> struct Count<X, Xs...> { static constexpr i32 VALUE = 1 + Count<Xs...>::VALUE; };
+template<typename X> struct Id { X x; };
+
+struct Host
+{
+  template<typename... Xs> struct Many { i8 x[Count<Xs...>::VALUE + 1]; };
+  template<typename X> struct With { X x[2]; };
+  template<u8 N> struct Small { i8 x[N]; };
+  template<i32 A, i32 B = A> struct Area { i8 x[A * B]; };
+  template<template<typename> class TT> struct Takes { TT<i16> x; };
+  template<typename X, typename Y = i32> struct Two { X x; Y y; };
+};
+
+template<typename T, typename... Ts> typename T::template Many<Ts...> many() { return {}; }
+template<typename T, typename... Ts> typename T::template Many<typename T::template With<Ts>...> nested() { return {}; }
+template<typename T, typename... Ts> i32 each(typename T::template With<Ts>... values) { return (i32(sizeof(values)) + ...); }
+template<typename T, i32 N> typename T::template Area<N> area() { return {}; }
+template<typename T, i32 N> typename T::template Area<N, N + 1> areaBoth() { return {}; }
+template<typename T, template<typename> class TT> typename T::template Takes<TT> takes() { return {}; }
+template<typename T> typename T::template Takes<Id> takesId() { return {}; }
+template<typename T, typename U> typename T::template Two<U> two() { return {}; }
+
+template<typename T, typename U> const typename T::template Two<U>& reference()
+{
+  static typename T::template Two<U> held;
+  return held;
+}
+
+template<typename T, i32 N> i32 fits(typename T::template Small<N>*) { return 1; }
+template<typename T, i32 N> i32 fits(...) { return 2; }
+
+i32 main()
+{
+  std::println("a pack ", sizeof(many<Host>()), " ", sizeof(many<Host, i8>()), " ", sizeof(many<Host, i8, i16, i32>()));
+  std::println("an expansion ", std::isSame<decltype(nested<Host, i8, i16>()), Host::Many<Host::With<i8>, Host::With<i16>>>, " ",
+               std::isSame<decltype(nested<Host>()), Host::Many<>>);
+  std::println("parameters ", each<Host, i8, i16>(Host::With<i8>(), Host::With<i16>()));
+  std::println("constants ", sizeof(area<Host, 3>()), " ", sizeof(areaBoth<Host, 3>()));
+  std::println("a template ", std::isSame<decltype(takes<Host, Id>()), Host::Takes<Id>>, " ",
+               std::isSame<decltype(takesId<Host>()), Host::Takes<Id>>);
+  std::println("a default ", std::isSame<decltype(two<Host, i8>()), Host::Two<i8, i32>>, " ",
+               std::isSame<decltype(reference<Host, i8>()), const Host::Two<i8>&>);
+  std::println("one that does not fit ", fits<Host, 5>(nullptr), " ", fits<Host, 300>(nullptr));
+  return 0;
+}

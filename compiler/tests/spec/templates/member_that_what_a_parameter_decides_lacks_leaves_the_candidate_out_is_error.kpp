@@ -1,0 +1,71 @@
+// spec: C++ [temp.deduct] 8, [temp.res] 5: a function template whose signature names a member that the class its arguments decide does not have (`typename T::template With<i8>`, `typename Traits<T>::Type::Unit`, `typename TT<T>::template With<i8>`), or a member template that the arguments do not fit, leaves the choice: a call that no other function takes is an error
+// factorio: none; until 2026-12-27 only `unit<Bare>()` was one: `made<Bare>()` was a Bare, `made<i32>()` an i32, `small<Host, 300>()` a Host, `applied<Traits, Bare>()` a `Traits<Bare>` and `traits<Bare>()` the unspecialized Traits's With<i8>, silently
+// error: member_that_what_a_parameter_decides_lacks_leaves_the_candidate_out_is_error.kpp:55: error: no made takes (): with T = Bare, its result type does not form (line 49)
+// error: member_that_what_a_parameter_decides_lacks_leaves_the_candidate_out_is_error.kpp:56: error: no traits takes (): with T = Bare, its result type does not form (line 50)
+// error: member_that_what_a_parameter_decides_lacks_leaves_the_candidate_out_is_error.kpp:57: error: no unit takes (): with T = Bare, its result type does not form (line 51)
+// error: member_that_what_a_parameter_decides_lacks_leaves_the_candidate_out_is_error.kpp:58: error: no small takes (): with T = Host, N = 300, a constant or an alias template in its type does not form (line 52)
+// error: member_that_what_a_parameter_decides_lacks_leaves_the_candidate_out_is_error.kpp:59: error: no applied takes (): with TT = Traits, T = Bare, its result type does not form (line 53)
+// error: member_that_what_a_parameter_decides_lacks_leaves_the_candidate_out_is_error.kpp:63: error: no made takes (): with T = int32, its result type does not form (line 49)
+
+struct Host
+{
+  template<typename U>
+  struct With
+  {
+    U x[2];
+  };
+
+  template<u8 N>
+  struct Small
+  {
+    i8 x[N];
+  };
+
+  using Unit = i64;
+};
+
+struct Bare
+{
+};
+
+template<typename T>
+struct Traits
+{
+  template<typename U>
+  struct With
+  {
+    U x[2];
+  };
+
+  using Type = Host;
+};
+
+template<>
+struct Traits<Bare>
+{
+  using Type = Bare;
+};
+
+template<typename T> typename T::template With<i8> made() { return {}; }
+template<typename T> typename Traits<T>::template With<i8> traits() { return {}; }
+template<typename T> typename Traits<T>::Type::Unit unit() { return {}; }
+template<typename T, i32 N> typename T::template Small<N> small() { return {}; }
+template<template<typename> class TT, typename T> typename TT<T>::template With<i8> applied() { return {}; }
+
+i32 madeOfBare() { return i32(sizeof(made<Bare>())); }
+i32 traitsOfBare() { return i32(sizeof(traits<Bare>())); }
+i32 unitOfBare() { return i32(sizeof(unit<Bare>())); }
+i32 smallOfNone() { return i32(sizeof(small<Host, 300>())); }
+i32 appliedToBare() { return i32(sizeof(applied<Traits, Bare>())); }
+
+i32 madeOfNumber()
+{
+  made<i32>();
+  return 0;
+}
+
+i32 main()
+{
+  std::println(madeOfBare(), traitsOfBare(), unitOfBare(), smallOfNone(), appliedToBare(), madeOfNumber());
+  return 0;
+}
