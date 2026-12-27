@@ -265,7 +265,7 @@ namespace projects
       "--this-reference-warnings", "--this-reference", "--plain-enum-warnings", "--char-sign-warnings", "--explicit-by-default", "--no-implicit-fallthrough",
       "--struct-rule", "--c-type-warnings", "--quiet", "--msvc-diagnostics", "--diagnostic-columns", "--check", "--incremental-link",
       "--subsystem", "--defer-link", "--toolchain", "--debug-info", "--optimize", "--no-optimize", "--target", "--keep-going",
-      "--stub-missing", "--no-inline", "--no-fold", "--sanitize", "--lto", "--lto-partitions", "--opt-level", "--profile-use", "--codegen-threads", "--keep-symbol",
+      "--stub-missing", "--no-inline", "--no-fold", "--sanitize", "--sanitize-callbacks", "--lto", "--lto-partitions", "--opt-level", "--profile-use", "--codegen-threads", "--keep-symbol",
       "--config", "--release", "--tests", "--coverage", "--verify-incremental"};
     return std::find_if(std::begin(allowed), std::end(allowed), [&](const char* a) { return option == a; }) != std::end(allowed);
   }
@@ -466,6 +466,16 @@ namespace projects
           continue;
         }
         i += size_t(std::max(values, 0)); // (--coverage, which no compile option table lists, has none)
+      }
+      // (the prefix goes into clang's command line: a name's characters alone, as kpp's own option takes it)
+      if (const std::string& prefix = c->sanitizeCallbacks;
+          !prefix.empty() && (isdigit((unsigned char)prefix[0]) ||
+                              !std::all_of(prefix.begin(), prefix.end(), [](unsigned char ch) { return isalnum(ch) || ch == '_'; })))
+      {
+        fprintf(stderr, "%s: error: %s: sanitizeCallbacks(\"%s\"): the prefix of the functions' names is an identifier (letters, digits "
+                        "and _, no digit first)\n",
+                file.c_str(), c->name.c_str(), prefix.c_str());
+        out.errors.push_back(prefix);
       }
       for (const std::vector<std::string>* list : {&c->clangFlags, &c->cFlags})
         for (const std::string& entry : *list)

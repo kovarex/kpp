@@ -1,0 +1,48 @@
+// spec: `--sanitize address --sanitize-callbacks PREFIX` is a program that brings its own checker: every load and store of kpp's code calls the program's `PREFIXload4(address)` or `PREFIXstore4(address)` (1, 2, 4, 8, 16; `PREFIXloadN(address, size)` for the rest) in place of AddressSanitizer's check, and a copy its `PREFIXmemcpy`. Each access is one call (the load and the store of `++*value` both), and an atomic read-modify-write is none. The functions are those of the C file beside it, which counts the calls that name the watched block
+// kpp: --sanitize address --sanitize-callbacks __probe_
+extern "C" void probeWatch(const void* address, u64 size);
+extern "C" u64 probeLoads();
+extern "C" u64 probeStores();
+
+struct Block
+{
+  i32 values[64];
+};
+
+[[noinline]] void increment(i32* value) { ++*value; }
+[[noinline]] i32 read(const i32* value) { return *value; }
+[[noinline]] void add(std::Atomic<i32>* counter) { counter->fetchAdd(1); }
+[[noinline]] void copy(Block* to, const Block* from) { *to = *from; }
+
+i32 main()
+{
+  i32* value = new i32(5);
+  probeWatch(value, 4);
+  increment(value);
+  std::println("increment: loads ", probeLoads(), ", stores ", probeStores());
+  probeWatch(value, 4);
+  i32 now = read(value);
+  std::println("read ", now, ": loads ", probeLoads(), ", stores ", probeStores());
+
+  std::Atomic<i32>* counter = new std::Atomic<i32>(0);
+  probeWatch(counter, 4);
+  add(counter);
+  std::println("atomic add: loads ", probeLoads(), ", stores ", probeStores());
+
+  Block* from = new Block();
+  Block* to = new Block();
+  from->values[63] = 7;
+  probeWatch(from, 256);
+  copy(to, from);
+  std::println("copy from: loads ", probeLoads(), ", stores ", probeStores());
+  probeWatch(to, 256);
+  copy(to, from);
+  std::println("copy to: loads ", probeLoads(), ", stores ", probeStores());
+  probeWatch(nullptr, 0);
+  std::println("copied ", to->values[63]);
+  delete value;
+  delete counter;
+  delete from;
+  delete to;
+  return 0;
+}

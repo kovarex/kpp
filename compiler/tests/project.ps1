@@ -744,6 +744,69 @@ if (Run 'sanitize')
     finally { foreach ($file in $held) { $file.Dispose() } }
   }
   finally { Pop-Location }
+  # A program that brings its own checker (docs/build.md, "Sanitizers"): build.kpp's sanitizeCallbacks("__probe_") reaches
+  # kpp as --sanitize-callbacks __probe_, and the program's loads and stores call its C library's functions in place of
+  # AddressSanitizer's checks. A configuration based on that one which says sanitizeCallbacks("") has AddressSanitizer's
+  # own checks again and calls none of them. Without sanitize("address"), and with a prefix that is no identifier, the
+  # build is an error, never one whose checker is called by nothing.
+  $callbacks = Join-Path $work 'sanitize-callbacks'
+  New-Item -ItemType Directory -Force "$callbacks\src" | Out-Null
+  Push-Location $callbacks
+  try
+  {
+    Set-Content 'hooks.c' @'
+#include <stddef.h>
+#include <string.h>
+static unsigned long long loads, stores;
+unsigned long long probe_loads(void) { return loads; }
+unsigned long long probe_stores(void) { return stores; }
+void __probe_load1(void* p) { (void)p; ++loads; }
+void __probe_load2(void* p) { (void)p; ++loads; }
+void __probe_load4(void* p) { (void)p; ++loads; }
+void __probe_load8(void* p) { (void)p; ++loads; }
+void __probe_load16(void* p) { (void)p; ++loads; }
+void __probe_store1(void* p) { (void)p; ++stores; }
+void __probe_store2(void* p) { (void)p; ++stores; }
+void __probe_store4(void* p) { (void)p; ++stores; }
+void __probe_store8(void* p) { (void)p; ++stores; }
+void __probe_store16(void* p) { (void)p; ++stores; }
+void __probe_loadN(void* p, size_t n) { (void)p; (void)n; ++loads; }
+void __probe_storeN(void* p, size_t n) { (void)p; (void)n; ++stores; }
+void* __probe_memcpy(void* to, const void* from, size_t n) { ++loads; ++stores; return memcpy(to, from, n); }
+void* __probe_memmove(void* to, const void* from, size_t n) { ++loads; ++stores; return memmove(to, from, n); }
+void* __probe_memset(void* to, int value, size_t n) { ++stores; return memset(to, value, n); }
+'@
+    Set-Content 'src\main.kpp' @'
+extern "C" u64 probe_loads();
+extern "C" u64 probe_stores();
+
+i32 main()
+{
+  std::Vector<i32> values;
+  for (i32 i = 0; i < 100; ++i)
+    values.push_back(i);
+  i32 sum = 0;
+  for (i32 value : values)
+    sum += value;
+  std::println("sum ", sum, ", loads ", probe_loads() > 0, ", stores ", probe_stores() > 0);
+  return 0;
+}
+'@
+    $describe = { param([string]$lines) "void build(Project& project)`n{`n  CLibrary& hooks = project.cLibrary(`"hooks`");`n  hooks.source(`"hooks.c`");`n  Executable& probe = project.executable(`"probe`", {`"src`"});`n  probe.link(`"hooks`");`n$lines}" }
+    Set-Content 'build.kpp' (& $describe "  Configuration& callbacks = project.configuration(`"callbacks`", `"debug`");`n  callbacks.sanitize(`"address`");`n  callbacks.sanitizeCallbacks(`"__probe_`");`n  project.configuration(`"callbacks-release`", `"callbacks`").optimize = true;`n  project.configuration(`"checked`", `"callbacks`").sanitizeCallbacks(`"`");`n")
+    foreach ($case in @(@('callbacks', 'sum 4950, loads true, stores true'), @('callbacks-release', 'sum 4950, loads true, stores true'), @('checked', 'sum 4950, loads false, stores false')))
+    {
+      $output = Kpp @($case[0], '--no-server', '--run')
+      if ($code -ne 0 -or $output[-1] -ne $case[1]) { Fail "sanitizeCallbacks: kpp $($case[0]) --run printed '$($output[-1])', not '$($case[1])'`n$($output -join "`n")" }
+    }
+    Set-Content 'build.kpp' (& $describe "  project.configuration(`"callbacks`", `"debug`").sanitizeCallbacks(`"__probe_`");`n")
+    $output = (Kpp @('callbacks', '--no-server')) -join "`n"
+    if ($code -eq 0 -or $output -notmatch '--sanitize-callbacks __probe_: .* without --sanitize address') { Fail "sanitizeCallbacks without sanitize(`"address`"): exit $code`n$output" }
+    Set-Content 'build.kpp' (& $describe "  Configuration& callbacks = project.configuration(`"callbacks`", `"debug`");`n  callbacks.sanitize(`"address`");`n  callbacks.sanitizeCallbacks(`"-fplugin=x`");`n")
+    $output = (Kpp @('callbacks', '--no-server')) -join "`n"
+    if ($code -eq 0 -or $output -notmatch 'callbacks: sanitizeCallbacks\("-fplugin=x"\): the prefix of the functions'' names is an identifier') { Fail "sanitizeCallbacks(`"-fplugin=x`"): exit $code`n$output" }
+  }
+  finally { Pop-Location }
 }
 
 # How long a compile server stays (docs/build.md, "How long a compile server stays"): a project's build leaves its

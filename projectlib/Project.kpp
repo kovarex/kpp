@@ -27,7 +27,8 @@ struct Configuration
   std::Vector<std::String> configs;    // config:: constants, NAME=VALUE (kppConfig)
   std::Vector<std::String> clangFlags; // kpp's --clang-flags, joined by blanks
   std::Vector<std::String> sanitizers; // kpp's --sanitize: address, thread (docs/build.md, "Sanitizers")
-  std::Vector<std::String> cFlags;     // the C libraries' compiles, after kpp's own flags (clang-cl's, or clang's for windows-gnu)
+  std::Optional<std::String> sanitizeCallbackPrefix; // kpp's --sanitize-callbacks; "": none, whatever its base has
+  std::Vector<std::String> cFlags;    // the C libraries' compiles, after kpp's own flags (clang-cl's, or clang's for windows-gnu)
   std::Vector<std::String> arguments;  // more kpp options, one per entry
 
   void config(std::StringView name, bool value) { kppConfig(this.configs, name, value ? "true" : "false"); }
@@ -36,6 +37,7 @@ struct Configuration
   void config(std::StringView name, std::StringView value) { kppConfig(this.configs, name, value); }
   void clangFlag(std::StringView flag) { this.clangFlags.push_back(flag); }
   void sanitize(std::StringView sanitizer) { this.sanitizers.push_back(sanitizer); }
+  void sanitizeCallbacks(std::StringView prefix) { this.sanitizeCallbackPrefix = std::String(prefix); }
   void cFlag(std::StringView flag) { this.cFlags.push_back(flag); }
   void argument(std::StringView option) { this.arguments.push_back(option); }
 };
@@ -949,6 +951,8 @@ void kppResolve(const Project& project, const Configuration& configuration, Conf
     kppAppend(resolved.configs, c.configs);
     kppAppend(resolved.clangFlags, c.clangFlags);
     kppAppend(resolved.sanitizers, c.sanitizers);
+    if (c.sanitizeCallbackPrefix.has_value())
+      resolved.sanitizeCallbackPrefix = c.sanitizeCallbackPrefix;
     kppAppend(resolved.cFlags, c.cFlags);
     kppAppend(resolved.arguments, c.arguments);
   }
@@ -963,6 +967,8 @@ void kppConfigurationLines(std::String& out, const Project& project, const Confi
   kppConfigs(out, "configuration", c.configs);
   kppLines(out, "clang-flag", c.clangFlags);
   kppLines(out, "sanitize", c.sanitizers);
+  if (c.sanitizeCallbackPrefix.has_value())
+    kppLine(out, "sanitize-callbacks", *c.sanitizeCallbackPrefix);
   kppLines(out, "c-flag", c.cFlags);
 }
 

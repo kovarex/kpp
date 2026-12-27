@@ -5998,6 +5998,12 @@ rule:
   `config::sanitizeThread` (build.md, "Sanitizers"). A sanitizer kpp cannot give for a target is an error, never a
   build without it. kpp brings the runtimes the toolchains it links with lack, LLVM 19.1.7's, beside itself: Linux
   x86-64's ThreadSanitizer and AddressSanitizer runtimes and macOS arm64's AddressSanitizer runtime (stage 8).
+- `--sanitize-callbacks PREFIX`, a configuration's `sanitizeCallbacks(PREFIX)`: a program that brings its own checker
+  of memory accesses (a race detector) builds with AddressSanitizer, and each load and store calls the program's
+  `PREFIXload4`, `PREFIXstore4`, ... in place of AddressSanitizer's check (build.md, "Sanitizers"). It is one typed
+  call, which stands for the options of LLVM's pass that such a checker needs together, so that a configuration's
+  build.kpp says all of its build: build.kpp gives clang no `-mllvm`. The prefix is an identifier, and without
+  `--sanitize address` it is an error, never a build whose checker nothing calls.
 - `--sanitize undefined`, kpp's own checks of division by zero and float to integer conversions, through the assert
   hook (no runtime library), and `--sanitize overflow` for signed overflow, which kpp wraps (so not undefined there,
   and a sanitizer of its own); `config::sanitizeUndefined` and `config::sanitizeOverflow` say they are on. A program

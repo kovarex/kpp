@@ -78,6 +78,7 @@ namespace projects
        }},
       {"clang-flag", InConfiguration | InProgram, [](Reading& r, const std::string& v) { configurationOf(r).clangFlags.push_back(v); }},
       {"sanitize", InConfiguration | InProgram, [](Reading& r, const std::string& v) { configurationOf(r).sanitizers.push_back(v); }},
+      {"sanitize-callbacks", InConfiguration | InProgram, [](Reading& r, const std::string& v) { configurationOf(r).sanitizeCallbacks = v; }},
       {"c-flag", InConfiguration | InProgram, [](Reading& r, const std::string& v) { configurationOf(r).cFlags.push_back(v); }},
       {"argument", InConfiguration | InProgram, [](Reading& r, const std::string& v) { configurationOf(r).arguments.push_back(v); }},
       // A cell's and a kpp library's uses.
