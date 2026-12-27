@@ -2461,7 +2461,7 @@ auto GlobalScope::Impl::constName(NameExpr* n, const TypeContext& ctx) -> std::o
   // requires-expression was last typed to.
   if (n->name.parts.size() == 1 && n->name.parts[0].hasTemplateArgs)
     if (VariableDecl* concept_ = conceptOf(l.decl))
-      return boolean(conceptValue(concept_, n->name.parts[0], ctx, 1));
+      return boolean(conceptValue(concept_, n->name, n->token, nullptr, ctx, 1));
   // `hasBegin<Vector<int>>`, `bytes<T>` under an instantiation: a variable template for these
   // arguments, not its initializer as written.
   if (n->name.last().hasTemplateArgs)

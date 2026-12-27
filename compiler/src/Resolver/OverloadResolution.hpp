@@ -477,6 +477,19 @@
   std::optional<bool> constraintValue(Expr* e, Decl* f, const Subst& s, int depth = 0, Span<Decl*> local = {}, bool* failed = nullptr);
   // Whether s gives each template parameter of d and of the templates around it an argument that is known.
   bool argumentsKnown(const Decl* d, const Subst& s);
+  // Whether argument a is not known yet; one that does not form is told (TypeTable::refused).
+  bool undecidedArgument(const Ty* a);
+  // Whether n names a parameter that s gives an argument which does not form: what n is part of does not form either.
+  bool namesRefused(Node* n, const Subst& s);
+  // Whether n writes a name that the arguments of the code around it may leave without a meaning: a member of what they decide (`T::Own`,
+  // `Traits<T>::size`, `decltype(v)::Own`), or an alias template's instance, whose type may be one.
+  bool writesMember(Node* n, const TypeContext& ctx);
+  // Whether what is written, an expression, a type or a template argument, is wrong for the arguments that ctx binds, all of them known, as
+  // it names what a type does not have: `sizeof(Take<typename T::Own>)` of a T without an Own. Walked as typeOfSignatureExpression does.
+  bool refusedUnder(Node* written, const TypeContext& ctx);
+  // Whether an atomic constraint, or the default argument of a concept, written in code's code forms for those arguments: its types and
+  // constants (writtenForms), its names, which must be ones that code may use and that the arguments have.
+  bool formsUnder(Node* written, Decl* code, const TypeContext& ctx, int depth);
 
   // The primary of the variable template a lookup found (its declaration without written
   // arguments), or null when the name is no variable template.
@@ -517,10 +530,14 @@
   // type), or null.
   static VariableDecl* conceptOf(Decl* d);
 
-  // Whether the concept holds for the arguments part writes (`has_str<T>` under ctx): its
+  // Whether the concept holds for the arguments that its name writes (`has_str<T>` under ctx, in the code of `code`): its
   // definition evaluated for them; nullopt when that cannot be told (an argument still
   // dependent, a pack).
-  std::optional<bool> conceptValue(VariableDecl* concept_, const NamePart& part, const TypeContext& ctx, int depth);
+  std::optional<bool> conceptValue(VariableDecl* concept_, const QualifiedName& name, uint32_t token, Decl* code, const TypeContext& ctx, int depth);
+  // The arguments that a concept's name writes, for its parameters after those that given has already, an expansion's elements one by one;
+  // one that does not form for known arguments is types.refused(). False where one is not known yet.
+  bool conceptGiven(VariableDecl* concept_, const QualifiedName& name, uint32_t token, Decl* code, const TypeContext& ctx, int depth,
+                    std::vector<const Ty*>& given);
   // The value of a concept as of a variable template's instance, its parameters bound in s (variableInstanceValue): whether
   // it holds for them, false too where an atomic constraint does not form ([temp.constr.atomic] 3). Until 2026-12-22 its
   // expression was evaluated as an initializer's, so that `lib::HasValue<i16>` of `concept HasValue = T::value;` was no
@@ -599,6 +616,10 @@
   // (Walker::asksAccess, namesOnlyAccessible). ofDecltype: e is a decltype's operand.
   const Ty* typeOfSignatureExpression(Expr* e, const TypeContext& ctx, Expr** typed = nullptr, const Ty* objectType = nullptr, bool substituting = false,
                                       NamingClasses* through = nullptr, bool ofDecltype = false);
+  // The walk of the two above: written, an expression or a type, copied and walked under ctx; copy is the copy (null where nested too
+  // deep), refused whether it does not form. words: set to what is wrong in it, where the first error says it.
+  const Ty* walkInSignature(Node* written, const TypeContext& ctx, Node*& copy, const Ty* objectType, bool substituting, NamingClasses* through,
+                            bool ofDecltype, bool& refused, std::string* words = nullptr);
   // How many typeOfSignatureExpression calls this thread is inside of (more than 8: no type), and the level (cachedLevels)
   // the outermost of them was entered at: that bound reached, a cached computation inside the outermost keeps nothing it
   // computed (cycleCutAt). A variable template's value and which specialization a class's arguments pick count their own from

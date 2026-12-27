@@ -51,13 +51,20 @@
     // of its name the scope declares.
     Decl* decl = nullptr;
   };
-  // An alias template where a written name names it, its parameters bound to what the name gives them. known: none of that is
-  // dependent.
-  struct AliasUse
+  // A class, alias or variable template where a written name names it with arguments: its parameters bound to what the name gives them
+  // and to their defaults, those of the templates around it too.
+  struct TemplateUse
   {
-    UsingAliasDecl* alias = nullptr;
+    // One of them is decided by a template's parameter still; one forms nothing, the others known; each is known.
+    enum class Arguments : uint8_t { Open, Failed, Known };
+    const NamePart* part = nullptr; // the part of the name asked about, which has the arguments: no other name that is converted with it
+    Decl* of = nullptr;             // the template, of a class its definition; null: none, or its arguments cannot be told
     Subst subst;
-    bool known = false;
+    Arguments arguments = Arguments::Open;
+    size_t written = 0;             // how many of its parameters the name gives the arguments, those around it counted; the others' are defaults
+    const Ty* type = nullptr;       // what the name is, a class or an alias's type
+    VariableDecl* source = nullptr; // of a variable template the declaration that they pick, its own parameters bound in chosen
+    Subst chosen;
   };
   struct TypeContext
   {
@@ -84,8 +91,9 @@
     // The element is itself the expansion of another pack (`Row<Opt<Us>...>` given `Ts...` for its Us): what the pattern makes of
     // it is one too.
     bool openElement = false;
-    // Set to the alias template that the name converted names, where it names one (typeOfTypeDecl): what aliasForms asks.
-    AliasUse* aliasUse = nullptr;
+    // Set to the template that the name converted names at the part asked about (typeOfTypeDecl): Impl::templateUse's.
+    TemplateUse* templateUse = nullptr;
+    TemplateUse* useOf(const NamePart& part) const { return templateUse && templateUse->part == &part ? templateUse : nullptr; }
     // The arguments behind the name converted, made already: those of `T::template With<U>`, once T is known (memberApplied). The
     // name's last part holds none then.
     const std::vector<const Ty*>* given = nullptr;
@@ -136,11 +144,6 @@
     return lookupTypeName(t, ctx.scope, ctx.locals, depth, ctx.subst, ctx.elementPacks, ctx.elementIndex);
   }
 
-  // A written template argument that names only types that exist under ctx's substitution,
-  // the arguments of an alias template included: `VoidT<T::force_memcpy_save>` is void for any T
-  // but well-formed only for a T with that member (the detection idiom's substitution failure).
-  // A qualified name without `typename` may name a constant too (`EnableIf<T::big>`, qualifiedNameForms).
-  bool wellFormedArgument(Node* n, const TypeContext& ctx, int depth = 0);
   // Whether a qualified name written as a type (`typename T::type`, or without `typename`, which kpp needs nowhere: `T::type`,
   // `T::big`) names something under ctx's substitution: with `typename` a type that forms; without, a type that forms or a
   // member that is no type (a constant, `EnableIf<T::big>`); one the substitution leaves dependent too (nothing tells yet).
@@ -153,10 +156,12 @@
   // Whether qualified name n's qualifier names one of params by its spelling (`T::type`, `Outer<T>::Inner`, `Table<N>::type`):
   // a name whose meaning the arguments decide.
   static bool qualifierNamesParam(const NamedType* n, Span<Decl*> params);
-  // The qualified names type n writes in a template argument list (inArguments: n is in one), with or without `typename`:
-  // `VoidT<T::type>*` holds T::type, `typename AlwaysVoid<T::type>::type` and `EnableIf<T::big>::type` too, `T::type*` none
-  // (the type itself names it, and namesMissingMember sees it).
-  static void qualifiedNamesInArguments(Node* n, std::vector<NamedType*>& out, bool inArguments = false, int depth = 0);
+  // The first qualified name that type n (or a parameter's) writes in a template argument list (inArguments: n is in one), with or
+  // without `typename`, that one of params qualifies and that names nothing under ctx's arguments (qualifiedNameForms), though the
+  // type may drop it: `VoidT<T::type>*` holds T::type, `typename AlwaysVoid<T::type>::type` and `EnableIf<T::big>::type` too,
+  // `T::type*` none (the type itself names it, and namesMissingMember sees it). In an expansion's pattern it is each element's,
+  // `VoidT<typename Ts::type...>*`. Null: each names something.
+  NamedType* nameNotFormed(Node* n, Span<Decl*> params, const TypeContext& ctx, bool inArguments = false, int depth = 0);
   // Whether what type n writes forms under ctx, which binds every parameter, C++'s substitution failure if it does not
   // ([temp.deduct] 8), anywhere in it, also where the type drops it (`VoidT<Size<T::count>>`):
   // - a constant given to a template (`Helper<Data (*)(), &T::info>`, `Size<sizeof(T::field)>`, `Size<T::count>`) or an array's
@@ -165,7 +170,8 @@
   //   Undecided: it has a type that converts and no value the compiler found, which tells nothing, so an error where the
   //   answer decides.
   // - an alias template's type under the arguments written for it (`InfoOf<T>*` with `using InfoOf = Helper<Data (*)(),
-  //   &T::info>`): one that does not form, or that writes such a constant or name, does not (aliasForms).
+  //   &T::info>`), a variable template's, and the arguments that a name leaves to a template's defaults (`S<T>` with `typename U =
+  //   typename T::Own`): one that does not form, or that writes such a constant or name, does not (usedForms).
   // - a member named through a class that a parameter decides (`typename T::Id`), or in such a constant or a decltype: one
   //   that code may not access does not. code: the declaration that writes n, a function template, a partial specialization
   //   or an alias template; null: the access of n's own names is checked otherwise.
@@ -188,10 +194,96 @@
   // `InfoOf<T>::value`), for each element where it expands a pack; a lambda and a requires-expression in it are none of its
   // parts ([temp.deduct] 9, [expr.prim.req] 5).
   Formed expressionTypesForm(Node* e, Decl* code, const Subst* naming, const TypeContext& ctx, int depth, FormingNote* note);
+  // The same of argument index of part `part` of named's name, beside what is told of the arguments before it (all).
+  void argumentTaken(NamedType* named, size_t part, size_t index, Decl* code, const Subst* naming, const TypeContext& ctx, int depth, FormingNote* note,
+                     Formed& all);
   // The same of one constant: value, the argument index of part `part` of the name of; an array's length where of is null.
+  void constantTaken(Node* value, NamedType* of, size_t part, size_t index, Decl* code, const Subst* naming, const TypeContext& ctx, int depth,
+                     FormingNote* note, Formed& all);
   Formed constantForms(Node* value, Decl* code, NamedType* of, size_t part, size_t index, const TypeContext& ctx, int depth, FormingNote* note);
-  // The same of alias template u's type, which the parts of named up to `part` name.
-  Formed aliasForms(NamedType* named, size_t part, UsingAliasDecl* u, const TypeContext& ctx, int depth, FormingNote* note);
+  // The same of the template that the parts of named up to `part` name, for the arguments that they give it (usedForms).
+  void templateTaken(NamedType* named, size_t part, const TypeContext& ctx, int depth, FormingNote* note, Formed& all);
+  // What a template writes that does not form for the arguments of a use, its default argument, the type of its constant parameter, or its
+  // type: written in code, whose parameters are bound in arguments, those before parameter (null: all of them).
+  struct UnformedPart
+  {
+    Decl* code = nullptr;
+    Node* written = nullptr;
+    TemplateParamDecl* parameter = nullptr;
+    Subst arguments;
+  };
+  // Whether what the template of a use writes in terms of its parameters forms for their arguments: the defaults that the name leaves to
+  // it, the types of its constant parameters, and an alias's or a variable's type. (An argument that the name writes is told there.)
+  Formed usedForms(const TemplateUse& use, FormingNote* note, UnformedPart* part = nullptr);
+  Formed computeUsedForms(const TemplateUse& use, FormingNote& note, UnformedPart& part);
+  // What is wrong in them, in words: the first name there whose template refuses its arguments (refusedInUse: "a template argument
+  // narrows 300 to uint8, Small's N"), why one of them forms nothing (whyUnformed), or the constant in a default that the compiler could
+  // not evaluate (whyUndecided): which type `Cell<i32>` is with it, nobody knows, and `Of<Cell<i32>>` would be the primary's.
+  struct UseFault
+  {
+    std::string words;   // empty: nothing
+    bool noType = false; // an alias template's own type forms none (Walker::formsNoneText has the words)
+  };
+  UseFault useFault(const TemplateUse& use);
+  UseFault computeUseFault(const TemplateUse& use);
+  std::string refusedInUse(const TemplateUse& use);
+  std::string whyUnformed(const FormingNote& note, const UnformedPart& part);
+  std::string whyUndecided(const UnformedPart& part);
+  std::string noDefaultConstantText(const TemplateParamDecl* p, const std::string& why);
+  std::string parameterText(const TemplateParamDecl* p);
+  // The answers to both, kept for the use's arguments as a declared type is (declaredShards): a template whose defaults name another one
+  // twice (`typename A = typename Step1<T>::Type, typename B = typename Step1<T>::Type`) would be asked twice as often for each step.
+  struct UseTold
+  {
+    Formed formed = Formed::Yes;
+    FormingNote note; // (undecided: none, the name that the asker has is)
+    UnformedPart part;
+    UseFault fault;
+  };
+  enum class UseAsked : uint8_t { Forms, FormsThroughBases, Fault };
+  struct UseAnswer
+  {
+    bool same(const TemplateUse& use, UseAsked what, bool inAssert) const
+    {
+      return of == use.of && written == use.written && asked == what && exact == inAssert && sameArguments(&subst, &use.subst);
+    }
+
+    Decl* of;
+    Subst subst;
+    size_t written;
+    UseAsked asked;
+    bool exact; // a static_assert's (exactLayoutOnly)
+    size_t hash;
+    UseTold told;
+    std::vector<CollectedUse> uses;
+    Nesting needed;
+  };
+  KeptShard<UseAnswer> useShards[16];
+  // What compute tells of the use, or what is kept of it. A question asked again in its own computation (a default that names its own
+  // template with the same arguments), or nested too deep, is cut: undecided, without words.
+  UseTold toldOfUse(const TemplateUse& use, UseAsked asked, const std::function<void(UseTold&)>& compute);
+  struct UseInProgress
+  {
+    const TemplateUse* use;
+    UseAsked asked;
+    int level;
+  };
+  static thread_local std::vector<UseInProgress> usesInProgress;
+  // The parameters of the template of a use, a class's with those of the classes around it.
+  static Span<Decl*> parametersOfUse(const TemplateUse& use) { return use.of->kind == NodeKind::ClassDecl ? effectiveParams(use.of) : use.of->templateParams; }
+  // How the name t uses template def, which argumentsTemplate or templateAt found it to name with the arguments of its last part.
+  TemplateUse templateUse(NamedType* t, Decl* def, const TypeContext& ctx, int depth);
+  // Sets use, where one is asked for, to the template of with these arguments, its parameters bound to them; the first written ones are
+  // the name's.
+  void noteUse(TemplateUse* use, Decl* of, const Subst& bound, size_t written, const std::vector<const Ty*>& args);
+  TemplateUse::Arguments argumentsFormed(const std::vector<const Ty*>& args);
+  // params bound to args, one each, a pack at the end to those that are left; as far as there are any.
+  Subst boundTo(Span<Decl*> params, const std::vector<const Ty*>& args);
+  // Whether t is a type or a constant that forms, one that a parameter decides too.
+  bool typeForms(const Ty* t);
+  // The names of the parameters that are in scope where template d writes the default or the type of its parameter `before`: those of the
+  // templates around it, and its own before that one; null: all of them.
+  LocalStack parametersOf(Decl* d, const TemplateParamDecl* before);
   // The template whose parameters the arguments of t's last part meet, found being what t names (an alias's own name in its
   // type is what is around the alias; a class template's parameters are its primary's, an enclosing class template's first,
   // first of them, which the name does not write; a variable template's its primary's; a template template parameter's are those
@@ -208,9 +300,10 @@
   // Whether the arguments of named's part satisfy the constraints of the class template or alias template that it names
   // (unmetConstraint): `Four<T>*` of a T that Four's requires clause refuses does not form.
   Formed constraintsForm(NamedType* named, size_t part, const TypeContext& ctx, int depth, FormingNote* note);
-  // The alias template that the parts of name up to `part`, which has template arguments, name under ctx, also as the argument
-  // of a template template parameter; null for none.
-  UsingAliasDecl* aliasTemplateAt(const QualifiedName& name, uint32_t token, size_t part, const TypeContext& ctx, int depth);
+  // The class, alias or variable template that the parts of name up to `part`, which has template arguments, name under ctx, also as the
+  // argument of a template template parameter (of a class or a variable the primary template); null for none. declarations: those of the
+  // name, where the lookup has them.
+  Decl* templateAt(const QualifiedName& name, uint32_t token, size_t part, const TypeContext& ctx, int depth, const std::vector<Entry>*& declarations);
   // The same of a constant written for a template's parameter param (null: not known here): made is what templateArgument
   // makes of it, earlier the arguments before it. mismatch: "int32()* does not convert to Data()*", where that is why not.
   Formed argumentForms(Node* value, const Ty* made, Decl* param, const Subst* earlier, const TypeContext& ctx, int depth, std::string* mismatch = nullptr);
@@ -220,7 +313,8 @@
   // though each parameter has its argument (writtenForms); a type trait's name; an alias template of one, itself or through
   // another (`Pres<A, U>*` with `using Pres = std::EnableIf<...>`), typed again under the deduced arguments as EnableIf
   // written in the signature is; a name whose template may refuse its arguments, which only an instance knows (`Four<T>`,
-  // `Small<N>`, `Pick<T, U>` of several partial specializations: Walker::checkNamesIn). Of a variable template, this of its type.
+  // `Small<N>`, `Pick<T, U>` of several partial specializations: Walker::checkNamesIn), or that writes itself what may not form (`S<T>` with
+  // `typename U = typename T::Own`). Of a variable template, this of its type.
   static constexpr uint8_t WRITES_Forming = 1, WRITES_Trait = 2, WRITES_AliasOfTrait = 4, WRITES_Judged = 8;
   struct WrittenAnswer
   {
@@ -233,6 +327,9 @@
   uint8_t writes(Decl* d, Decl* of = nullptr, int depth = 0);
   // Of type n, where names are looked up from scope and own, params the parameters around it.
   uint8_t typeWrites(Node* n, Span<Decl*> params, Scope* scope, const LocalStack* own, int depth);
+  // Of class, alias or variable template d where a name gives it `given` arguments: an alias's and a variable's type (declarations: of
+  // whichever specialization), the defaults of the parameters left, and the types of the constant ones.
+  uint8_t templateWrites(Decl* d, const std::vector<Entry>* declarations, size_t given, int depth = 0);
   // What written argument a names, by its name alone or expanded, where parameter asked of the template it is given to may not take
   // it in every instance of the code around it: a constant template parameter of another type (`Small<N>` of a `template<u8 N>` and
   // an i32 N), a constant or an enumerator that a template declares (`static constexpr i32 K = N * 100;`, `Small<K>`); else null.
@@ -882,8 +979,12 @@
   }
   // The same for a caller that holds checkerErrorsMutex, and whether one is in the text of n, of file, or of what tells its value: a
   // constant that it names (`width + 1`), a constexpr function, the types of a class's members (`sizeof(Data)`), at any depth.
+  // instances: errors of instances to look at too. causedByIt: one whose cause is n itself (CheckerError::because) counts.
   bool errorBetween(const ParsedFile* file, uint32_t from, uint32_t to);
-  bool errorOn(const ParsedFile* file, Node* n);
+  bool errorOn(const ParsedFile* file, Node* n, const ErrorLists& instances = {}, bool causedByIt = true);
+  // The errors of the checks of the copy f of a function's body for an instance, and of the copy of a generic lambda for a call
+  // (either null: none; under checkerErrorsMutex).
+  ErrorLists errorsOfInstance(const FunctionDecl* f, const LambdaExpr* lambda = nullptr) const;
   // The record of the check of an instance's initializer (checkInitializer) whose walk this thread is in, whose errors and
   // warnings are the instance's, however they are reported; null in any other, and in a cached answer's computation, which reports
   // to each of its askers.

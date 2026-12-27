@@ -315,7 +315,7 @@
   // An alias template bound to a template template parameter (a class type whose declaration is the alias, its arguments
   // those of the class templates the alias is declared in) applied to written arguments: the alias's type with them. use: set
   // to the alias and what its parameters are bound to.
-  const Ty* applyAliasTemplate(const Ty* bound, const std::vector<const Ty*>& written, int depth, AliasUse* use = nullptr);
+  const Ty* applyAliasTemplate(const Ty* bound, const std::vector<const Ty*>& written, int depth, TemplateUse* use = nullptr);
   // A template as a template template argument, of a name found as l: its class (or the alias) with the arguments of the class
   // templates around it alone, those of the instance that the name names it in (`Take<Outer<i64>::Inner>`).
   const Ty* templateNamed(const QualifiedName& name, const Lookup& l, const TypeContext& ctx, int depth);
@@ -332,8 +332,9 @@
   bool isTemplateItself(const Ty* t);
   // The class that class template of, bound to a template template parameter, makes of the arguments the parameter is applied to,
   // a pack's elements each: its defaults for the parameters they leave ([temp.arg.template] 3), and no more of them than it has
-  // parameters (`S<V, A>` with S a Store<T>, which C++ refuses, is Store<V>). Unknown where one is missing: no type forms.
-  const Ty* appliedTemplate(const Ty* of, std::vector<const Ty*> args, int depth);
+  // parameters (`S<V, A>` with S a Store<T>, which C++ refuses, is Store<V>). Unknown where one is missing: no type forms. use: set to
+  // the template and what its parameters are bound to.
+  const Ty* appliedTemplate(const Ty* of, std::vector<const Ty*> args, int depth, TemplateUse* use = nullptr);
   // The arguments that the template template parameter p is applied to, with the default arguments of its own list for those they
   // leave ([temp.param] 14: `C<i8>` of `template<typename T, typename U = i32> class C` is C<i8, i32>, whatever the template
   // bound to C has for its second parameter). around: what the parameters of p's template are bound to, null in itself.

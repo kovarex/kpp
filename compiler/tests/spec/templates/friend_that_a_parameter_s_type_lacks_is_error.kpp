@@ -1,0 +1,86 @@
+// spec: a friend, a class or a function, whose name names what the template's argument lacks is an error of the instance, made with the class ([temp.inst] 3): `friend struct Kept<typename T::Own>`, `friend struct T::Own`, `friend T::Own`, one for the elements of a pack, `friend i32 Kept<typename T::Own>::run()`, `friend i32 T::Own::run()`
+// factorio: none; until 2026-12-27 each was taken without a word: the instance had no such friend
+// error: friend_that_a_parameter_s_type_lacks_is_error.kpp:15: error: Nothing has no member 'Own' (in T = Nothing)
+// error: friend_that_a_parameter_s_type_lacks_is_error.kpp:26: error: Nothing has no member 'Own' (in T = Nothing)
+// error: friend_that_a_parameter_s_type_lacks_is_error.kpp:37: error: Nothing has no member 'Own' (in T = Nothing)
+// error: friend_that_a_parameter_s_type_lacks_is_error.kpp:48: error: Nothing has no member 'Own' (in Ts = Nothing)
+// error: friend_that_a_parameter_s_type_lacks_is_error.kpp:59: error: Nothing has no member 'Own' (in T = Nothing)
+// error: friend_that_a_parameter_s_type_lacks_is_error.kpp:70: error: Nothing has no member 'Own' (in T = Nothing)
+struct Nothing { i32 v = 0; };
+struct Host { struct Own { static i32 run() { return 5; } i32 v = 0; }; };
+template<typename T> struct Kept { static i32 run() { return 6; } i32 v = 0; };
+
+template<typename T> class ByArgument
+{
+  friend struct Kept<typename T::Own>;
+
+private:
+  i32 v = 1;
+
+public:
+  i32 get() const { return this.v; }
+};
+
+template<typename T> class ByName
+{
+  friend struct T::Own;
+
+private:
+  i32 v = 2;
+
+public:
+  i32 get() const { return this.v; }
+};
+
+template<typename T> class ByNameAlone
+{
+  friend T::Own;
+
+private:
+  i32 v = 3;
+
+public:
+  i32 get() const { return this.v; }
+};
+
+template<typename... Ts> class ByElements
+{
+  friend struct Kept<Kept<typename Ts::Own>...>;
+
+private:
+  i32 v = 4;
+
+public:
+  i32 get() const { return this.v; }
+};
+
+template<typename T> class ByFunction
+{
+  friend i32 Kept<typename T::Own>::run();
+
+private:
+  i32 v = 5;
+
+public:
+  i32 get() const { return this.v; }
+};
+
+template<typename T> class ByFunctionOfName
+{
+  friend i32 T::Own::run();
+
+private:
+  i32 v = 6;
+
+public:
+  i32 get() const { return this.v; }
+};
+
+i32 main()
+{
+  std::println(ByArgument<Host>().get(), ByName<Host>().get(), ByNameAlone<Host>().get(), ByElements<Host>().get());
+  std::println(ByFunction<Host>().get(), ByFunctionOfName<Host>().get());
+  std::println(ByArgument<Nothing>().get(), ByName<Nothing>().get(), ByNameAlone<Nothing>().get(), ByElements<Nothing>().get());
+  std::println(ByFunction<Nothing>().get(), ByFunctionOfName<Nothing>().get());
+  return 0;
+}

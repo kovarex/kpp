@@ -1,0 +1,94 @@
+// spec: what stands before `::` names a class, an enumeration or a namespace ([basic.lookup.qual] 1): a constant, a data member, a function, a global variable or an enumerator there is an error, in plain code and in the instance of a template whose argument makes it one, and a requirement that writes such a name is not met
+// factorio: none; until 2026-12-27 each of the six pointers in plain code was taken, silently, an int*
+// error: qualifier_that_names_no_class_is_error.kpp:41: error: 'T::LIMIT' names no class, enumeration or namespace (in T = Belt)
+// error: qualifier_that_names_no_class_is_error.kpp:50: error: 'Belt::LIMIT' names no class, enumeration or namespace
+// error: qualifier_that_names_no_class_is_error.kpp:56: error: 'Belt::run' names no class, enumeration or namespace
+// error: qualifier_that_names_no_class_is_error.kpp:62: error: 'Belt::speed' names no class, enumeration or namespace
+// error: qualifier_that_names_no_class_is_error.kpp:68: error: 'total' names no class, enumeration or namespace
+// error: qualifier_that_names_no_class_is_error.kpp:74: error: 'count' names no class, enumeration or namespace
+// error: qualifier_that_names_no_class_is_error.kpp:80: error: 'Color::Red' names no class, enumeration or namespace
+// error: qualifier_that_names_no_class_is_error.kpp:84: error: 'Belt::LIMIT' names no class, enumeration or namespace
+// error: qualifier_that_names_no_class_is_error.kpp:85: error: 'Belt::run' names no class, enumeration or namespace
+enum class Color : u8
+{
+  Red,
+  Green
+};
+
+struct Belt
+{
+  static constexpr i32 LIMIT = 3;
+  static i32 run() { return 1; }
+  i32 speed = 0;
+};
+
+struct Holder
+{
+  struct LIMIT
+  {
+    using Own = i64;
+    static constexpr i32 COUNT = 4;
+  };
+};
+
+i32 total = 3;
+
+i32 count() { return 1; }
+
+template<typename T>
+i32 inTemplate()
+{
+  typename T::LIMIT::Own* own = nullptr;
+  return i32(sizeof(*own));
+}
+
+template<typename T> concept HasOwn = requires { typename T::LIMIT::Own; };
+template<typename T> concept HasCount = requires { T::LIMIT::COUNT; };
+
+i32 ofConstant()
+{
+  Belt::LIMIT::Own* own = nullptr;
+  return own ? 1 : 2;
+}
+
+i32 ofFunction()
+{
+  Belt::run::Own* own = nullptr;
+  return own ? 1 : 2;
+}
+
+i32 ofMember()
+{
+  Belt::speed::Own* own = nullptr;
+  return own ? 1 : 2;
+}
+
+i32 ofVariable()
+{
+  total::Own* own = nullptr;
+  return own ? 1 : 2;
+}
+
+i32 ofFreeFunction()
+{
+  count::Own* own = nullptr;
+  return own ? 1 : 2;
+}
+
+i32 ofEnumerator()
+{
+  Color::Red::Own* own = nullptr;
+  return own ? 1 : 2;
+}
+
+i32 asValue() { return Belt::LIMIT::COUNT; }
+i32 asCall() { return Belt::run::go(); }
+
+i32 main()
+{
+  static_assert(HasOwn<Holder> && !HasOwn<Belt> && HasCount<Holder> && !HasCount<Belt>);
+  std::println(inTemplate<Holder>());
+  std::println(inTemplate<Belt>());
+  std::println(ofConstant(), ofFunction(), ofMember(), ofVariable(), ofFreeFunction(), ofEnumerator(), asValue(), asCall());
+  return 0;
+}

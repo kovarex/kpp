@@ -2221,6 +2221,8 @@ auto GlobalScope::Impl::forgetDeclaredAnswers() -> void
 {
   // A compile server's first edit after a build from scratch forgets the whole program's, which are freed on a thread of their own:
   // 0.05 s of the edit in a program of 4,600 files.
+  for (KeptShard<UseAnswer>& shard : useShards)
+    shard.forget();
   std::vector<KeptShard<DeclaredAnswer>::Held> held;
   size_t count = 0;
   for (KeptShard<DeclaredAnswer>& shard : declaredShards)
@@ -3199,6 +3201,13 @@ auto GlobalScope::Impl::primaryOf(const std::vector<Entry>& entries) -> Decl*
       if (!primary || (static_cast<ClassDecl*>(e.decl)->isDefinition && !static_cast<ClassDecl*>(primary)->isDefinition))
         primary = e.decl;
   return primary;
+}
+
+auto GlobalScope::Impl::primaryFound(const Lookup& l) -> Decl*
+{
+  if (l.decl && l.decl->kind == NodeKind::ClassDecl)
+    return l.overloads ? primaryOf(*l.overloads) : nullptr;
+  return l.decl && l.decl->kind == NodeKind::VariableDecl && !(l.decl->flags & DF_Typedef) ? primaryVariableTemplate(l) : nullptr;
 }
 
 auto GlobalScope::Impl::parameterFor(Decl* primary, size_t i) -> Decl*
@@ -4591,14 +4600,15 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
     if (part.hasTemplateArgs && step.decl && step.decl->kind == NodeKind::UsingAliasDecl)
     {
       const Subst ms = memberArguments(); // (`Container<Item>::PolicyOf<i8>::COUNT`)
-      AliasUse use;
+      TemplateUse use;
+      use.part = &part;
       TypeContext naming = ms.empty() ? own : TypeContext{step.foundIn, nullptr, &ms};
-      naming.aliasUse = &use;
+      naming.templateUse = &use;
       const Ty* at = typeOfTypeDecl(step.decl, step, part, naming, depth + 1, ms.empty() ? nullptr : &own);
       if (enter(at))
         continue;
-      // (no use: an argument written does not form)
-      if (use.alias ? use.known && hasNoMembers(at, use.alias->parent, &use.subst, false) : !at || !at->isKnown())
+      const bool formed = use.of && use.arguments != TemplateUse::Arguments::Failed; // (its arguments)
+      if (formed ? use.arguments == TemplateUse::Arguments::Known && hasNoMembers(at, use.of->parent, &use.subst, false) : !at || !at->isKnown())
         return {};
     }
     // `using typename Base<T>::Inner;` in a class template, then `This::Inner::tag`, `Holder<i32[4]>::Kind::count` or a bare

@@ -1,0 +1,81 @@
+// spec: a requirement that writes a type or a constant which the argument lacks is not met, wherever in it that stands: a template argument (`typename Take<typename T::Own>`, one deeper, a pointer, a function's parameter, an array's element), an object made or given, a sizeof's operand, a cast's type, a qualifier, a trait's argument, a call's argument `T::COUNT`; in a concept, a requires clause, an if constexpr and a function's body
+// factorio: none; until 2026-12-27 a requirement asked for the type of the whole alone, and all of these 23 held for every T, an i32 too, silently
+struct Host
+{
+  using Own = i64;
+  static constexpr i32 COUNT = 3;
+  template<typename U> struct With { using In = U; };
+};
+
+struct Bare
+{
+};
+
+template<typename T>
+struct Take
+{
+  static constexpr i32 VALUE = 1;
+  static i32 fn() { return 1; }
+};
+
+template<typename T> i32 called(T) { return 1; }
+
+template<typename T> concept OfType = requires { typename Take<typename T::Own>; };
+template<typename T> concept OfPointer = requires { typename Take<typename T::Own*>; };
+template<typename T> concept Deeper = requires { typename Take<Take<typename T::Own>>; };
+template<typename T> concept OfFunction = requires { typename Take<i32(typename T::Own*)>; };
+template<typename T> concept OfArray = requires { typename Take<typename T::Own[3]>; };
+template<typename T> concept OfWith = requires { typename Take<typename T::template With<i8>>; };
+template<typename T> concept OfIn = requires { typename Take<typename T::template With<i8>::In>; };
+template<typename T> concept Made = requires { Take<typename T::Own>(); };
+template<typename T> concept Braced = requires { Take<typename T::Own>{}; };
+template<typename T> concept Given = requires { called(Take<typename T::Own>()); };
+template<typename T> concept Measured = requires { sizeof(Take<typename T::Own>); };
+template<typename T> concept Cast = requires { static_cast<typename T::Own*>(nullptr); };
+template<typename T> concept CastDeeper = requires { static_cast<Take<typename T::Own>*>(nullptr); };
+template<typename T> concept Function = requires { Take<typename T::Own>::fn(); };
+template<typename T> concept Trait = requires { std::isSame<typename T::Own, i32>; };
+template<typename T> concept ValueGiven = requires { called(T::COUNT); };
+
+template<typename T>
+void inConcepts()
+{
+  std::println("concepts ", OfType<T>, OfPointer<T>, Deeper<T>, OfFunction<T>, OfArray<T>, OfWith<T>, OfIn<T>);
+  std::println("made ", Made<T>, Braced<T>, Given<T>, Measured<T>, Cast<T>, CastDeeper<T>, Function<T>, Trait<T>, ValueGiven<T>);
+}
+
+template<typename T>
+void inBodies()
+{
+  std::println("bodies ", requires { typename Take<typename T::Own>; }, requires { typename Take<Take<typename T::Own>>; },
+               requires { typename Take<typename T::template With<i8>>; }, requires { Take<typename T::Own>(); },
+               requires { sizeof(Take<typename T::Own>); }, requires { static_cast<typename T::Own*>(nullptr); },
+               requires { std::isSame<typename T::Own, i32>; });
+}
+
+template<typename T> requires OfType<T> i32 choose(T) { return 1; }
+template<typename T> i32 choose(T) { return 2; }
+
+template<typename T> requires requires { static_cast<typename T::Own*>(nullptr); } i32 chooseCast(T) { return 1; }
+template<typename T> i32 chooseCast(T) { return 2; }
+
+template<typename T>
+i32 branch()
+{
+  if constexpr (requires { typename Take<typename T::Own>; })
+    return 1;
+  return 2;
+}
+
+i32 main()
+{
+  inConcepts<Host>();
+  inConcepts<Bare>();
+  inConcepts<i32>();
+  inBodies<Host>();
+  inBodies<Bare>();
+  inBodies<i32>();
+  std::println("choose ", choose(Host()), choose(Bare()), choose(1), " ", chooseCast(Host()), chooseCast(Bare()), chooseCast(1));
+  std::println("branch ", branch<Host>(), branch<Bare>(), branch<i32>());
+  return 0;
+}

@@ -690,6 +690,8 @@
   // Among a class template's entries, its primary template: the declaration that is no
   // specialisation, its definition when it has one. Null when the program declares none.
   static Decl* primaryOf(const std::vector<Entry>& entries);
+  // The class or variable template among the declarations that l found, no specialization of it; null: none.
+  static Decl* primaryFound(const Lookup& l);
 
   // The primary template's parameter that template argument i is for: its pack takes the rest.
   static Decl* parameterFor(Decl* primary, size_t i);

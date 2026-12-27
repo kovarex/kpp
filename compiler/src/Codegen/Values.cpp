@@ -114,6 +114,8 @@ auto codegen::Emitter::zeroIsNoPointer(Node* at) -> bool
 {
   if (!currentFile || currentFile->isImported)
     return false;
+  if (returnUnknown && at && at->kind == NodeKind::ReturnStmt)
+    return false; // (the pointer stands for a result that the checker does not know)
   Node* e = at && at->kind == NodeKind::ReturnStmt ? static_cast<ReturnStmt*>(at)->value : at;
   while (e && e->kind == NodeKind::ParenExpr)
     e = static_cast<ParenExpr*>(e)->inner;

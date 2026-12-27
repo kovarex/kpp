@@ -73,6 +73,10 @@ public:
   // The type of an argument that names several functions, or a function template, while the function that its call runs is chosen: the
   // k-th of the call's (GlobalScope::Impl::FunctionSet). To all else its type is not known; it is no part of another type, nor recorded.
   const Ty* functionSet(uint32_t k);
+  // An argument of a concept that does not form for the arguments known around it, `Sized<typename T::Own>` of a T without an Own: an
+  // atomic constraint of the concept that names its parameter is not satisfied, one that does not is judged ([temp.constr.atomic] 3). To
+  // all else its type is not known.
+  const Ty* refused() const { return refused_; }
   const Ty* autoType() const { return auto_; }
   // `decltype(auto)`: a placeholder whose deduced type is the expression's decltype as it is
   // (references kept), where `auto` decays it. Kind Auto, count = 1.
@@ -290,6 +294,7 @@ private:
   const Ty* bool_;
   const Ty* nullptr_;
   const Ty* unknown_;
+  const Ty* refused_;
   const Ty* auto_;
   const Ty* decltypeAuto_;
   const Ty* ints_[2][4]; // (intType's: signed and unsigned, of 8, 16, 32 and 64 bits)

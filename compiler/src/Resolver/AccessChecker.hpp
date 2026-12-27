@@ -280,11 +280,14 @@
   // Calls named(n, at) for each declaration that a node n of the walked tree top names (usedAt, NamingClasses::others), which
   // says whether to go on with n, and unnamed(n, u) for each use that n's conversions make of one without naming it
   // (NamingClasses::unnamed). through: that walk's. alone: of the code top is of. Not looked into: what is in apart, a local class,
-  // whose members are checked as its own, and the branch of an if constexpr that the walk did not take, as in C++ ([stmt.if] 2:
-  // an instance's discarded statement is not instantiated).
+  // whose members are checked as its own, the types of a requires-expression's parameters, of which its value tells (one that the code
+  // may not name leaves it unmet), and the branch of an if constexpr that the walk did not take, as in C++ ([stmt.if] 2:
+  // an instance's discarded statement is not instantiated). ofInstance: top is an instance's code, whose requires clauses and type
+  // constraints are not looked into either: what one names is put in where a call asks whether it holds, and leaves it unsatisfied
+  // ([temp.inst] 17).
   template<class Named, class UsedUnnamed>
   void forEachUse(Node* top, const NamingClasses& through, const Ty* self, ObjectOfName alone, std::unordered_set<const Node*> apart, const Named& named,
-                  const UsedUnnamed& unnamed);
+                  const UsedUnnamed& unnamed, bool ofInstance = false);
   // Whether the code of fn in the classes of context may use everything that a typed requirement or a decltype's operand (n: a
   // private copy, typed by a probe that asked for it, Walker::asksAccess) names, and what it uses without naming it, a base that
   // it converts to, a constructor, a conversion function, a destructor: what the same expression in that code's body is checked
@@ -381,13 +384,15 @@
     bool held;    // a data member's type
     bool judged;  // writes a name whose template may refuse the arguments that an instance gives it (WRITES_Judged)
     bool pack;    // the pattern of a pack of parameters or bases (`Held<Ts>... held`), each element's
+    bool walked = false; // names a member of a class or of an object that they decide, which may have none of the name
   };
   std::vector<WrittenPart> writtenThroughArguments(Decl* c);
   // The names in those parts of c under the arguments of its instance cls: C++ makes a class's declarations with it ([temp.inst] 3).
   void checkInstanceNames(const Ty* cls, Decl* c, const std::vector<WrittenPart>& parts);
   // An instance as messages name it: a class template's own enumeration through its class (`Meter<uint8>::Kind`).
   std::string instanceText(const Ty* t);
-  // What is wrong with the first name in written, a part of code's under ctx, whose template refuses its arguments; empty: none.
+  // What is wrong with the first name in written, a part of code's under ctx, whose template refuses its arguments, or that a class
+  // does not have; empty: none.
   std::string refusedName(Decl* code, Node* written, const TypeContext& ctx);
   // What those parts of c name in its instance cls, against its access: C++ makes the declarations with the instance, a function's
   // body, a default argument and an initializer where they are used (Walker::checkInstanceAccess, checkInitializer). The classes

@@ -1115,7 +1115,8 @@ auto codegen::Emitter::emitLambda(LambdaExpr* l, const Ty* t, const Ty* callTy, 
     debugFile = currentFile;
   }
   currentReturn = callTy->inner ? callTy->inner : types.voidType();
-  if (!currentReturn->isKnown())
+  returnUnknown = !currentReturn->isKnown();
+  if (returnUnknown)
     currentReturn = types.pointer(types.voidType());
   sretAddr.clear();
   currentClassTy = writer.enclosingClass;

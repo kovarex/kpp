@@ -1,0 +1,106 @@
+// spec: a name that a template parameter's argument does not have is an error in the instance's code, wherever it is written: a variable's type `typename T::Inner x` or `typename T::Inner* x`, `decltype(T::value)`, `decltype(T::make())`, a local alias, a lambda's parameter, a local class's member, a member template with its arguments `typename T::template With<i8>*`, a cast's type; of a class and of a number
+// factorio: none; until 2026-12-27 each was taken, silently: `typename T::Inner x = 5;` of a T without an Inner made x an int
+// error: name_that_a_parameter_s_type_lacks_is_error.kpp:28: error: Bare has no member 'Inner' (in T = Bare)
+// error: name_that_a_parameter_s_type_lacks_is_error.kpp:28: error: int32 has no member 'Inner' (in T = int32)
+// error: name_that_a_parameter_s_type_lacks_is_error.kpp:35: error: Bare has no member 'Inner' (in T = Bare)
+// error: name_that_a_parameter_s_type_lacks_is_error.kpp:42: error: Bare has no member 'value' (in T = Bare)
+// error: name_that_a_parameter_s_type_lacks_is_error.kpp:49: error: Bare has no member 'make' (in T = Bare)
+// error: name_that_a_parameter_s_type_lacks_is_error.kpp:56: error: Bare has no member 'Inner' (in T = Bare)
+// error: name_that_a_parameter_s_type_lacks_is_error.kpp:64: error: Bare has no member 'Inner' (in T = Bare)
+// error: name_that_a_parameter_s_type_lacks_is_error.kpp:73: error: Bare has no member 'Inner' (in T = Bare)
+// error: name_that_a_parameter_s_type_lacks_is_error.kpp:81: error: Bare has no member 'With' (in T = Bare)
+// error: name_that_a_parameter_s_type_lacks_is_error.kpp:88: error: Bare has no member 'Inner' (in T = Bare)
+struct Host
+{
+  using Inner = i64;
+  static constexpr i32 value = 1;
+  static i32 make() { return 1; }
+  template<typename U> struct With { U x; };
+};
+
+struct Bare
+{
+};
+
+template<typename T>
+i32 pointed()
+{
+  typename T::Inner* x = nullptr;
+  return x ? 1 : 2;
+}
+
+template<typename T>
+i32 valued()
+{
+  typename T::Inner x = 5;
+  return i32(x);
+}
+
+template<typename T>
+i32 ofValue()
+{
+  decltype(T::value) x = 5;
+  return x;
+}
+
+template<typename T>
+i32 ofCall()
+{
+  decltype(T::make()) x = 5;
+  return x;
+}
+
+template<typename T>
+i32 aliased()
+{
+  using Mine = typename T::Inner;
+  Mine x = 5;
+  return i32(x);
+}
+
+template<typename T>
+i32 inLambda()
+{
+  auto f = [](typename T::Inner* p) { return p ? 1 : 2; };
+  return f(nullptr);
+}
+
+template<typename T>
+i32 inLocalClass()
+{
+  struct Local
+  {
+    typename T::Inner* p = nullptr;
+  };
+  return Local().p ? 1 : 2;
+}
+
+template<typename T>
+i32 ofMemberTemplate()
+{
+  typename T::template With<i8>* x = nullptr;
+  return x ? 1 : 2;
+}
+
+template<typename T>
+i32 cast()
+{
+  return static_cast<typename T::Inner*>(nullptr) ? 1 : 2;
+}
+
+i32 main()
+{
+  std::println(pointed<Host>(), valued<Host>(), ofValue<Host>(), ofCall<Host>(), aliased<Host>(), inLambda<Host>(),
+               inLocalClass<Host>(), ofMemberTemplate<Host>(), cast<Host>());
+  std::println(pointed<Bare>());
+  std::println(valued<Bare>());
+  std::println(ofValue<Bare>());
+  std::println(ofCall<Bare>());
+  std::println(aliased<Bare>());
+  std::println(inLambda<Bare>());
+  std::println(inLocalClass<Bare>());
+  std::println(ofMemberTemplate<Bare>());
+  std::println(cast<Bare>());
+  std::println(pointed<i32>());
+  return 0;
+}

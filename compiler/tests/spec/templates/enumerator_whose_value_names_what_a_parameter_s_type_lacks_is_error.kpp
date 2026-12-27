@@ -1,0 +1,36 @@
+// spec: a scoped enumerator's value that names what the argument of the template around it lacks (`First = Kept<typename T::Own>::SIZE`, `First = T::Own::SIZE`, `First = T::COUNT`) is an error where the enumerator or one after it is used: of a class template's enumeration, of an enumeration template and of one that a function template declares
+// factorio: none; until 2026-12-27 `Kept<typename T::Own>::SIZE` was the SIZE of a Kept of no type, silently
+// error: enumerator_whose_value_names_what_a_parameter_s_type_lacks_is_error.kpp:20: error: Nothing has no member 'Own' (in T = Nothing)
+// error: enumerator_whose_value_names_what_a_parameter_s_type_lacks_is_error.kpp:29: error: the constexpr variable CONSTANT is no constant: Nothing has no member 'Own'
+// error: enumerator_whose_value_names_what_a_parameter_s_type_lacks_is_error.kpp:13: error: the enumerator First of Kind<Nothing> is no constant the compiler could evaluate: Nothing has no member 'Own' (in byArgument())
+// error: enumerator_whose_value_names_what_a_parameter_s_type_lacks_is_error.kpp:13: error: the enumerator Second of Kind<Nothing> is no constant the compiler could evaluate: Nothing has no member 'Own' (in afterIt())
+// error: enumerator_whose_value_names_what_a_parameter_s_type_lacks_is_error.kpp:14: error: the enumerator First of Kind<Nothing> is no constant the compiler could evaluate: Nothing has no member 'Own' (in byName())
+// error: enumerator_whose_value_names_what_a_parameter_s_type_lacks_is_error.kpp:15: error: the enumerator First of Kind<Nothing> is no constant the compiler could evaluate: Nothing has no member 'COUNT' (in byConstant())
+// error: enumerator_whose_value_names_what_a_parameter_s_type_lacks_is_error.kpp:16: error: the enumerator First of Kind<Nothing> is no constant the compiler could evaluate: Nothing has no member 'Own' (in ofTemplate())
+struct Nothing { i32 v = 0; };
+struct Host { struct Own { static constexpr i32 SIZE = 4; }; static constexpr i32 COUNT = 5; };
+template<typename T> struct Kept { static constexpr i32 SIZE = 3; };
+template<typename T> struct ByArgument { enum class Kind { First = Kept<typename T::Own>::SIZE, Second }; };
+template<typename T> struct ByName { enum class Kind { First = T::Own::SIZE, Second }; };
+template<typename T> struct ByConstant { enum class Kind { First = T::COUNT, Second }; };
+template<typename T> enum class Kind { First = Kept<typename T::Own>::SIZE, Second };
+
+template<typename T> constexpr i32 inFunction()
+{
+  enum class Local { First = Kept<typename T::Own>::SIZE, Second };
+  return i32(Local::Second);
+}
+
+i32 byArgument() { return i32(ByArgument<Nothing>::Kind::First); }
+i32 byName() { return i32(ByName<Nothing>::Kind::First); }
+i32 byConstant() { return i32(ByConstant<Nothing>::Kind::First); }
+i32 afterIt() { return i32(ByArgument<Nothing>::Kind::Second); }
+i32 ofTemplate() { return i32(Kind<Nothing>::First); }
+constexpr i32 CONSTANT = i32(ByName<Nothing>::Kind::Second);
+
+i32 main()
+{
+  std::println(i32(ByArgument<Host>::Kind::First), i32(ByName<Host>::Kind::First), i32(ByConstant<Host>::Kind::Second), i32(Kind<Host>::Second));
+  std::println(inFunction<Host>(), inFunction<Nothing>());
+  return 0;
+}

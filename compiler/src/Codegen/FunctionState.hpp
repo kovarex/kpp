@@ -12,6 +12,7 @@
   {
     FunctionDecl* currentFunction = nullptr;
     const Ty* currentReturn = nullptr;
+    bool returnUnknown = false; // the checker does not know it: currentReturn is void* for the body's sake
     std::string sretAddr; // Hidden return slot when returning a class.
     const Ty* currentClassTy = nullptr; // Instantiated class of the method being emitted.
     // design.md 24: the body's nodes were typed by a walk for this function alone (a plain function's,

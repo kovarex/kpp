@@ -361,6 +361,9 @@
     // The type that name's qualifier names, asked for name's last part, which name's lookup did not find: "Fast has no member
     // 'LIMIT'", or what else keeps the name from it. False, nothing said, where that type is not known here.
     bool reportMissingInQualifier(const QualifiedName& name, uint32_t token);
+    // The same of a name that the lookup did not find, wherever in it the part that is missing stands: in a probe counted (probeErrors).
+    // False where nothing here tells, or where it is a namespace that lacks it.
+    bool reportMissingMember(const QualifiedName& name, uint32_t token);
     // The declaration of name, `name` or `::name`, whose `when` is false here (design.md 19), null for none.
     Decl* absentNamed(const QualifiedName& name);
     // A name's parts, without their template arguments ("outer::Cell").
@@ -797,11 +800,13 @@
     void reportName(uint32_t token, const std::string& message, Node* because = nullptr);
     // One that names alone decide, which a template's own walk and an instance's say alike.
     void reportNameItself(uint32_t token, const std::string& message);
-    // All of these of the name t of a class, alias or variable template, which l found.
-    void checkTemplateArguments(NamedType* t, const Lookup& l);
-    // The names that the template named by t writes, under t's arguments: an alias's type ([temp.alias] 2), a variable's, the
-    // default arguments that t leaves to it. What is wrong in them is told where t is written.
-    void checkTemplateUsed(NamedType* t, const Lookup& l);
+    // All of these of the name t of a class, alias or variable template, which l found. Whether one told that what the template makes
+    // of the arguments does not form.
+    bool checkTemplateArguments(NamedType* t, const Lookup& l);
+    // What the template named by t writes, under t's arguments: an alias's type ([temp.alias] 2), a variable's, the types of its
+    // constant parameters, the default arguments that t leaves to it. What is wrong in them, or that one of them forms nothing (`S<T>`
+    // with `typename U = typename T::Own` of a T without an Own), is told where t is written.
+    bool checkTemplateUsed(NamedType* t, const Lookup& l);
     // The names in root, a type or a constant that a declaration writes, that template arguments decide: of a class template's
     // declarations for an instance (Impl::checkInstanceNames), and of a template that a name uses.
     void checkNamesIn(Node* root);
@@ -813,7 +818,7 @@
     // `S<Box<int>, int>` with `S<T, int>` and `S<Box<T>, U>` both matching and neither more
     // specialized: ambiguous, a compile error as C++ has it ([temp.spec.partial.match] 1); the first
     // declared was taken.
-    void checkSpecializationTie(NamedType* t, const Lookup& l);
+    bool checkSpecializationTie(NamedType* t, const Lookup& l); // (whether it told one, or arguments that pick none)
     // `template<class T> struct F<BoolConstant<isInt<T>>>`: a partial specialization one of whose parameters no argument
     // it writes deduces never matches ([temp.spec.partial.match] 3: ill-formed), a compile error where it is declared. Until
     // 2026-12-21 it was accepted, and F<BoolConstant<true>> took the primary, silently.
@@ -838,6 +843,7 @@
     // Says that alias, which name names, forms no type for the arguments known: `using Big = decltype(This::big);` of an instance that does
     // not have the `when` member big, `using Type = typename Select<T>::Type;` where Item's Select has no Type.
     void reportFormsNone(const QualifiedName& name, uint32_t token, const Decl* alias);
+    std::string formsNoneText(const QualifiedName& name, uint32_t token, const Decl* alias);
 
     // Converts a type written in the current context.
     const Ty* typeOf(Type* t) { return impl.convertType(t, ctx(), 0); }
@@ -2140,10 +2146,9 @@
     // A class template instance's own declarations (Impl::checkInstanceUsingDeclarations, once per instance, outside any
     // walk): their errors are the instance's, reported as found (reportInInstance).
     bool instanceDeclarations = false;
-    // The names that a template writes, checked for a name that uses it (checkTemplateUsed): what is wrong in the first of them,
-    // which that name's own walk tells, and how many such templates it was reached through.
+    // The names that a template writes, checked for a name that uses it (Impl::useFault): what is wrong in the first of them,
+    // which that name's own walk tells.
     std::string* usedError = nullptr;
-    uint32_t usedDepth = 0;
     // A walk of a copy that keeps the closures, the classes and the enumerations of the nodes copied (InstanceCopier::keepClosures),
     // as code generation's walk of its own copy for one element does: what a class declares in turn is walked where it is written;
     // and, in the check of an initializer (initializerOf), in a copy of each (checkKeptType), whose errors are the check's. The
@@ -2718,6 +2723,9 @@
     void checkNameInParentheses(const ParamDecl* p);
 
     void pushTemplateParams(Span<Decl*> params);
+    // The type for the arguments at hand of what a requires-expression writes as a type requirement or a parameter's type, which this
+    // walker, its probe, has walked since it had errorsBefore; null where it does not form.
+    const Ty* requiredType(Type* walked, uint32_t errorsBefore);
     // A type-constraint (`template <C T>`, `C auto`, `{ e } -> C<X>`) names a concept ([temp.param] 2, [dcl.spec.auto.general]
     // 2, [expr.prim.req.compound] 1.3): t, which the walk resolved, naming something else (a variable template, a function;
     // a class in a compound requirement) is an error, as clang's "expected concept name". Until 2026-12-01 such a parameter
@@ -3276,6 +3284,8 @@
   // Sets up w, a walk of the declarations in class template c's class (or in an enumeration of an instance), for the arguments
   // subst of an instance of it.
   void setUpDeclarationsWalk(Walker& w, Decl* c, const Subst& subst);
+  // That walker at one part of c's declarations: its scope and the parameters around it. The mark of its locals before.
+  size_t enterWrittenPart(Walker& w, Decl* c, const WrittenPart& part);
   // w set up for v's initializer in that instance: in v's scope, its template parameters and the loop variables of subst named,
   // `this` the instance's.
   void setUpInitializerWalk(Walker& w, VariableDecl* v, const ArgumentsOfCode& of);

@@ -1,0 +1,116 @@
+// spec: an atomic constraint that writes a type or a constant which the argument lacks, or that is private to it, is not satisfied, wherever in it that stands, and neither is a `!` over it ([temp.constr.atomic] 3): in a trait's arguments, a function type, a member template's, a constant's and an alias template's, in a sizeof, a qualifier, a variable template's and a call's arguments, a cast and a decltype; `||` takes its other side; the constraint of a function, a partial specialization, a method and a lambda
+// factorio: none; until 2026-12-27 `requires (!std::isSame<Take<typename T::Own>, i32>)` held for a T without an Own, silently, and with a private Own in such a clause each instance was an error
+struct Host
+{
+  using Own = i64;
+  static constexpr i32 COUNT = 30;
+  static constexpr bool NO = false;
+  static constexpr i32 make() { return 3; }
+  template<typename U> struct With { U x; };
+};
+
+struct Bare
+{
+};
+
+class Shut
+{
+  using Own = i64;
+};
+
+template<typename T>
+struct Take
+{
+  static constexpr i32 VALUE = 1;
+  static constexpr bool NO = false;
+};
+
+template<i32 N>
+struct Num
+{
+  static constexpr i32 VALUE = N;
+};
+
+template<typename T> using Alias = Take<typename T::Own>;
+template<typename T> constexpr bool FLAG = false;
+template<typename T> constexpr i32 size() { return 5; }
+constexpr i32 five(i32) { return 5; }
+
+template<typename T> requires (!std::isSame<Take<typename T::Own>, i32>) i32 trait(i32) { return 1; }
+template<typename T> i32 trait(...) { return 2; }
+template<typename T> requires (!std::isSame<i32 (*)(typename T::Own), i32>) i32 function(i32) { return 1; }
+template<typename T> i32 function(...) { return 2; }
+template<typename T> requires (!std::isSame<Take<typename T::template With<i8>>, i32>) i32 memberTemplate(i32) { return 1; }
+template<typename T> i32 memberTemplate(...) { return 2; }
+template<typename T> requires (!std::isSame<Num<T::COUNT>, i32>) i32 constant(i32) { return 1; }
+template<typename T> i32 constant(...) { return 2; }
+template<typename T> requires (!std::isSame<Alias<T>, i32>) i32 alias(i32) { return 1; }
+template<typename T> i32 alias(...) { return 2; }
+template<typename T> requires (sizeof(Take<typename T::Own>*) == 8) i32 sizeOf(i32) { return 1; }
+template<typename T> i32 sizeOf(...) { return 2; }
+template<typename T> requires (Take<typename T::Own>::VALUE == 1) i32 member(i32) { return 1; }
+template<typename T> i32 member(...) { return 2; }
+template<typename T> requires (!Take<Take<typename T::Own>>::NO) i32 memberDeeper(i32) { return 1; }
+template<typename T> i32 memberDeeper(...) { return 2; }
+template<typename T> requires (!FLAG<Take<typename T::Own>>) i32 variable(i32) { return 1; }
+template<typename T> i32 variable(...) { return 2; }
+template<typename T> requires (size<Take<typename T::Own>>() == 5) i32 call(i32) { return 1; }
+template<typename T> i32 call(...) { return 2; }
+template<typename T> requires (five(T::COUNT) == 5) i32 argument(i32) { return 1; }
+template<typename T> i32 argument(...) { return 2; }
+template<typename T> requires (static_cast<Take<typename T::Own>*>(nullptr) == nullptr) i32 cast(i32) { return 1; }
+template<typename T> i32 cast(...) { return 2; }
+template<typename T> requires (!std::isSame<decltype(T::make()), i8>) i32 decltypeOf(i32) { return 1; }
+template<typename T> i32 decltypeOf(...) { return 2; }
+template<typename T> requires (std::isSame<Take<typename T::Own>, i32> || true) i32 either(i32) { return 1; }
+template<typename T> i32 either(...) { return 2; }
+template<typename T> requires (!(std::isSame<Take<typename T::Own>, i32> && false)) i32 notBoth(i32) { return 1; }
+template<typename T> i32 notBoth(...) { return 2; }
+template<typename... Ts> requires (!std::isSame<Take<typename Ts::Own>, i32> && ...) i32 fold(i32) { return 1; }
+template<typename... Ts> i32 fold(...) { return 2; }
+
+template<typename T>
+struct Kind
+{
+  static constexpr i32 VALUE = 2;
+};
+
+template<typename T> requires (!std::isSame<Take<typename T::Own>, i32>)
+struct Kind<T*>
+{
+  static constexpr i32 VALUE = 1;
+};
+
+template<typename T>
+struct Row
+{
+  i32 of(i32) requires (!std::isSame<Take<typename T::Own>, i32>) { return 1; }
+  i32 of(...) { return 2; }
+};
+
+i32 main()
+{
+  auto lambda = []<typename T>(T*) requires (!std::isSame<Take<typename T::Own>, i32>) { return 1; };
+
+  std::println("trait ", trait<Host>(0), trait<Bare>(0), trait<Shut>(0), trait<i32>(0));
+  std::println("function ", function<Host>(0), function<Bare>(0), function<Shut>(0), function<i32>(0));
+  std::println("memberTemplate ", memberTemplate<Host>(0), memberTemplate<Bare>(0), memberTemplate<i32>(0));
+  std::println("constant ", constant<Host>(0), constant<Bare>(0), constant<i32>(0));
+  std::println("alias ", alias<Host>(0), alias<Bare>(0), alias<Shut>(0), alias<i32>(0));
+  std::println("sizeOf ", sizeOf<Host>(0), sizeOf<Bare>(0), sizeOf<Shut>(0), sizeOf<i32>(0));
+  std::println("member ", member<Host>(0), member<Bare>(0), member<Shut>(0), member<i32>(0));
+  std::println("memberDeeper ", memberDeeper<Host>(0), memberDeeper<Bare>(0), memberDeeper<Shut>(0), memberDeeper<i32>(0));
+  std::println("variable ", variable<Host>(0), variable<Bare>(0), variable<Shut>(0), variable<i32>(0));
+  std::println("call ", call<Host>(0), call<Bare>(0), call<Shut>(0), call<i32>(0));
+  std::println("argument ", argument<Host>(0), argument<Bare>(0), argument<i32>(0));
+  std::println("cast ", cast<Host>(0), cast<Bare>(0), cast<Shut>(0), cast<i32>(0));
+  std::println("decltypeOf ", decltypeOf<Host>(0), decltypeOf<Bare>(0), decltypeOf<i32>(0));
+  std::println("either ", either<Host>(0), either<Bare>(0), either<Shut>(0), either<i32>(0));
+  std::println("notBoth ", notBoth<Host>(0), notBoth<Bare>(0), notBoth<Shut>(0), notBoth<i32>(0));
+  std::println("fold ", fold<Host, Host>(0), fold<Host, Bare>(0), fold<Bare, Host>(0), fold<i32>(0));
+  std::println("specialization ", Kind<Host*>::VALUE, Kind<Bare*>::VALUE, Kind<Shut*>::VALUE, Kind<i32*>::VALUE);
+  std::println("method ", Row<Host>().of(0), Row<Bare>().of(0), Row<Shut>().of(0), Row<i32>().of(0));
+  std::println("lambda ", std::isInvocable<decltype(lambda), Host*>, " ", std::isInvocable<decltype(lambda), Bare*>, " ",
+               std::isInvocable<decltype(lambda), i32*>);
+  return 0;
+}

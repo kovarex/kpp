@@ -1,0 +1,76 @@
+// spec: an alias template's type, or a variable template's, that does not form for the arguments written is an error where the template is named ([temp.alias] 2, [temp.names]): a type that the argument lacks, one inside another template's argument, one that the type made of it does not hold (`using Dropped = Number<typename T::Own>`), a decltype, an alias of another alias, a partial specialization's own type and a member template's; in plain code at each use, in a template in the instance whose argument it is
+// factorio: none; until 2026-12-27 only `return MADE<Nothing>;` was refused, by code generation, and every other use was taken, silently: `Dropped<Nothing> number = 5` was an int
+// error: alias_or_variable_template_whose_type_does_not_form_is_error.kpp:47: error: Own<Nothing> is no type: `using Own = typename T::Own;` forms none there
+// error: alias_or_variable_template_whose_type_does_not_form_is_error.kpp:48: error: TakeOwn<Nothing> is no type: `using TakeOwn = Take<typename T::Own>;` forms none there
+// error: alias_or_variable_template_whose_type_does_not_form_is_error.kpp:49: error: Dropped<Nothing> is no type: `using Dropped = Number<typename T::Own>;` forms none there
+// error: alias_or_variable_template_whose_type_does_not_form_is_error.kpp:50: error: Dropped<Nothing> is no type: `using Dropped = Number<typename T::Own>;` forms none there
+// error: alias_or_variable_template_whose_type_does_not_form_is_error.kpp:51: error: Own<Nothing> is no type: `using Own = typename T::Own;` forms none there
+// error: alias_or_variable_template_whose_type_does_not_form_is_error.kpp:52: error: Own<int32> is no type: `using Own = typename T::Own;` forms none there
+// error: alias_or_variable_template_whose_type_does_not_form_is_error.kpp:53: error: Dropped<Nothing> is no type: `using Dropped = Number<typename T::Own>;` forms none there
+// error: alias_or_variable_template_whose_type_does_not_form_is_error.kpp:54: error: DroppedInFunction<Nothing> is no type: `using DroppedInFunction = None<void (*)(typename T::Own)>;` forms none there
+// error: alias_or_variable_template_whose_type_does_not_form_is_error.kpp:55: error: Typed<Nothing> is no type: `using Typed = decltype(T::COUNT);` forms none there
+// error: alias_or_variable_template_whose_type_does_not_form_is_error.kpp:56: error: Again<Nothing>: TakeOwn<Nothing> is no type: `using TakeOwn = Take<typename T::Own>;` forms none there
+// error: alias_or_variable_template_whose_type_does_not_form_is_error.kpp:57: error: MADE<Nothing>: Nothing has no member 'Own'
+// error: alias_or_variable_template_whose_type_does_not_form_is_error.kpp:58: error: MADE<Nothing>: Nothing has no member 'Own'
+// error: alias_or_variable_template_whose_type_does_not_form_is_error.kpp:59: error: POINTER<Nothing>: Nothing has no member 'Own'
+// error: alias_or_variable_template_whose_type_does_not_form_is_error.kpp:60: error: FUNCTION<Nothing>: Nothing has no member 'Own'
+// error: alias_or_variable_template_whose_type_does_not_form_is_error.kpp:61: error: PICKED<Nothing, int32>: Nothing has no member 'Own'
+// error: alias_or_variable_template_whose_type_does_not_form_is_error.kpp:62: error: Outer<int32>::Of<Nothing> is no type: `using Of = Take<typename U::Own>;` forms none there
+// error: alias_or_variable_template_whose_type_does_not_form_is_error.kpp:63: error: MEMBER<Nothing>: Nothing has no member 'Own'
+// error: alias_or_variable_template_whose_type_does_not_form_is_error.kpp:66: error: Own<Nothing> is no type: `using Own = typename T::Own;` forms none there (in T = Nothing)
+// error: alias_or_variable_template_whose_type_does_not_form_is_error.kpp:67: error: Dropped<Nothing> is no type: `using Dropped = Number<typename T::Own>;` forms none there (in T = Nothing)
+// error: alias_or_variable_template_whose_type_does_not_form_is_error.kpp:68: error: MADE<Nothing>: Nothing has no member 'Own' (in T = Nothing)
+// error: alias_or_variable_template_whose_type_does_not_form_is_error.kpp:69: error: TakeOwn<Nothing> is no type: `using TakeOwn = Take<typename T::Own>;` forms none there (in T = Nothing)
+struct Nothing { i32 v = 0; };
+struct Host { using Own = i32; static constexpr i32 COUNT = 2; };
+template<typename T> struct Take { i32 v = 0; };
+template<typename T> using Number = i32;
+template<typename... Ts> using None = void;
+template<typename T> using Own = typename T::Own;
+template<typename T> using TakeOwn = Take<typename T::Own>;
+template<typename T> using Dropped = Number<typename T::Own>;
+template<typename T> using DroppedInFunction = None<void (*)(typename T::Own)>;
+template<typename T> using Typed = decltype(T::COUNT);
+template<typename T> using Again = TakeOwn<T>;
+template<typename T> constexpr typename T::Own MADE{};
+template<typename T> constexpr Take<typename T::Own>* POINTER = nullptr;
+template<typename T> constexpr i32 (*FUNCTION)(typename T::Own) = nullptr;
+template<typename T, typename U> constexpr i32 PICKED = 1;
+template<typename T> constexpr typename T::Own PICKED<T, i32>{};
+template<typename T> struct Outer
+{
+  template<typename U> using Of = Take<typename U::Own>;
+  template<typename U> static constexpr typename U::Own MEMBER{};
+};
+
+// In plain code.
+Own<Nothing>* global = nullptr;
+struct Member { TakeOwn<Nothing>* member = nullptr; };
+i32 parameter(Dropped<Nothing>) { return 0; }
+Dropped<Nothing> result() { return 0; }
+i32 pointer() { Own<Nothing>* p = nullptr; return p == nullptr; }
+i32 ofNumber() { Own<i32>* p = nullptr; return p == nullptr; }
+i32 dropped() { Dropped<Nothing> number = 5; return number; }
+i32 droppedInFunction() { DroppedInFunction<Nothing>* p = nullptr; return p == nullptr; }
+i32 typed() { Typed<Nothing>* p = nullptr; return p == nullptr; }
+i32 again() { Again<Nothing>* p = nullptr; return p == nullptr; }
+i32 made() { return MADE<Nothing>; }
+i32 madeSize() { return i32(sizeof(MADE<Nothing>)); }
+i32 variablePointer() { return POINTER<Nothing> == nullptr; }
+i32 function() { return FUNCTION<Nothing> == nullptr; }
+i32 picked() { return PICKED<Nothing, i32> + PICKED<Nothing, i8>; }
+i32 memberAlias() { Outer<i32>::Of<Nothing>* p = nullptr; return p == nullptr; }
+i32 memberVariable() { return Outer<i32>::MEMBER<Nothing>; }
+
+// In the instance whose argument it is.
+template<typename T> i32 ownOf() { Own<T>* p = nullptr; return p == nullptr; }
+template<typename T> i32 droppedOf() { Dropped<T> number = 5; return number; }
+template<typename T> i32 madeOf() { return MADE<T>; }
+template<typename T> struct Holder { TakeOwn<T>* take = nullptr; };
+
+i32 main()
+{
+  std::println(ownOf<Host>(), droppedOf<Host>(), madeOf<Host>(), Holder<Host>().take == nullptr, PICKED<Host, i32>);
+  std::println(ownOf<Nothing>(), droppedOf<Nothing>(), madeOf<Nothing>(), Holder<Nothing>().take == nullptr, PICKED<Nothing, i8>);
+  return 0;
+}

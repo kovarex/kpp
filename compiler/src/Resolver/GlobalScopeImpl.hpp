@@ -104,6 +104,9 @@ struct CheckerError
 {
   bool operator==(const CheckerError&) const = default;
   std::string text() const; // (TypeOfAst.cpp)
+  // Whether it says that a name is none for the code that writes it: not declared, private to other code, a member that a type does not
+  // have, or an alias that forms no type there. What cannot be told for want of it follows from it.
+  bool missesName() const;
   struct Hash
   {
     size_t operator()(const CheckerError& e) const
@@ -124,13 +127,15 @@ struct CheckerError
   bool codegenSays = false;
   // What it says cannot be told because of a type that is not known, or holds one that is not (Impl::holdsUnknown), or because
   // of an error in the text of this node of file (a static_assert's condition), if there is one once every walk is done: not
-  // shown while a name is reported as not declared (GlobalScope::checkerErrors).
+  // shown while a name is reported as missing (missesName, GlobalScope::checkerErrors).
   bool follows = false;
   Node* because = nullptr;
   // The types of the instance it is in: it follows if one of them holds a type that is not known, which is asked when the errors
   // are shown, as most are of instances that no code uses and are none.
   std::vector<const Ty*> madeFor;
 };
+
+using ErrorLists = std::vector<const std::vector<CheckerError>*>;
 
 struct Entry
 {

@@ -577,11 +577,15 @@ public:
   std::string listedArguments(Span<Expr*> args, const std::vector<const Ty*>& argTypes);
   // Whether the checker reported "'name' is not declared" or "'name' is private to ..." somewhere (a type the code
   // generator then meets in a layout or a parameter: its own error would only follow from that one).
-  bool undeclaredReported(const std::string& name = std::string()); // (without a name: whether any was)
+  bool undeclaredReported(const std::string& name);
+  // Whether the checker reported any name as missing (CheckerError::missesName), or in the code of the instance in, or of the copy of a
+  // generic lambda for a call, alone: what a failure there on something of no known type follows from.
+  bool missingNameReported(const FunctionDecl* in = nullptr, const LambdaExpr* lambda = nullptr);
   // Whether t is made of a type the checker does not know, or an object of it holds one (Impl::holdsUnknown).
   bool holdsUnknown(const Ty* t);
-  // Whether the checker reported an error in the text of n, of file, or in the value of a constant that it names.
-  bool checkerErrorOn(const ParsedFile* file, Node* n);
+  // Whether the checker reported an error in the text of n, of file, or in the value of a constant that it names; owner, lambda: the
+  // instance's code that n is in, as for checkerErrorWithin.
+  bool checkerErrorOn(const ParsedFile* file, Node* n, const FunctionDecl* owner = nullptr, const LambdaExpr* lambda = nullptr);
   // The first part of checkerErrors: the static_asserts of the class template instances that something has looked into so
   // far (TypeTable::lookInto), and of those that these look into. The code generator runs it once its functions are emitted
   // (they use instances of their own), before it checks the asserts on layouts. From the from-th of them on (those before it

@@ -1606,7 +1606,7 @@ auto GlobalScope::Impl::closedPartOperator(FunctionDecl* f, const Ty* part, cons
 
 template<class Named, class UsedUnnamed>
 auto GlobalScope::Impl::forEachUse(Node* top, const NamingClasses& through, const Ty* self, ObjectOfName alone, std::unordered_set<const Node*> apart,
-                                   const Named& named, const UsedUnnamed& unnamed) -> void
+                                   const Named& named, const UsedUnnamed& unnamed, bool ofInstance) -> void
 {
   auto skipped = [&](Node* n)
   {
@@ -1633,6 +1633,17 @@ auto GlobalScope::Impl::forEachUse(Node* top, const NamingClasses& through, cons
         if (!(taken & 2) && i->else_)
           apart.insert(i->else_);
       }
+    // (until 2026-12-27 `requires (sizeof(T) > 0 || T::LIMIT == 1)` of a T whose LIMIT is private was an error of each instance)
+    if (const Expr* clause = !ofInstance                         ? nullptr
+                             : n->kind == NodeKind::FunctionDecl ? static_cast<const FunctionDecl*>(n)->requiresClause
+                             : n->kind == NodeKind::LambdaExpr   ? static_cast<const LambdaExpr*>(n)->requiresClause : nullptr)
+      apart.insert(clause);
+    if (ofInstance && n->kind == NodeKind::TemplateParamDecl)
+      if (const NamedType* constraint = constraintWritten(static_cast<TemplateParamDecl*>(n)))
+        apart.insert(constraint);
+    if (n->kind == NodeKind::RequiresExpr)
+      for (const Decl* p : static_cast<const RequiresExpr*>(n)->params)
+        apart.insert(static_cast<const ParamDecl*>(p)->type);
     if (n->kind == NodeKind::NameExpr || n->kind == NodeKind::NamedType || n->kind == NodeKind::MemberExpr || n->kind == NodeKind::UsingNameDecl)
       if (auto it = through.others.find(n); it != through.others.end())
         for (const NamingClasses::Part& part : it->second)
@@ -1727,7 +1738,7 @@ auto GlobalScope::Impl::checkAccessIn(Decl* d, const NamingClasses& through, con
     else if (!baseAccessibleAt(u.object, u.base, fn, context, self))
       say(n, types.toString(u.base, &symbols) + " is a base of " + types.toString(u.object, &symbols) + " that is not accessible, converted to in " + codeName(d));
   };
-  forEachUse(top, through, self, ObjectOfName{thisClassIn(d, self)}, std::move(discarded), checkNamed, checkUnnamed);
+  forEachUse(top, through, self, ObjectOfName{thisClassIn(d, self)}, std::move(discarded), checkNamed, checkUnnamed, bool(report));
 }
 
 auto GlobalScope::Impl::declaresVirtual(ClassDecl* c, bool record) -> bool
@@ -2455,7 +2466,7 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
       if (!plain)
         readEnumerator(cur);
       // (`enum class Size { Of = Small<N>::size };` of a `template<u8 N>` for an N of 300; an unscoped one's: checkInstanceNames)
-      if (!plain && e->isClass && (writes(cur) & WRITES_Judged))
+      if (!plain && e->isClass && ((writes(cur) & WRITES_Judged) || writesMember(cur->value, ectx)))
         if (const std::string refused = refusedName(cur, cur->value, ectx); !refused.empty())
         {
           constWhy() = refused;

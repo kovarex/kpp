@@ -431,7 +431,13 @@ auto GlobalScope::Impl::typeNamedInClass(const Ty* t, const NamePart& part, cons
   named.symbol = part.symbol;
   named.templateArgs = part.templateArgs;
   named.hasTemplateArgs = part.hasTemplateArgs;
-  return typeOfTypeDecl(l.decl, l, named, TypeContext{inside, nullptr, &under}, depth + 1, &writtenIn);
+  TypeContext within{inside, nullptr, &under};
+  TemplateUse* const use = writtenIn.useOf(part);
+  if (!use)
+    return typeOfTypeDecl(l.decl, l, named, within, depth + 1, &writtenIn);
+  const Restore asked(use->part, std::exchange(use->part, &named));
+  within.templateUse = use;
+  return typeOfTypeDecl(l.decl, l, named, within, depth + 1, &writtenIn);
 }
 
 auto GlobalScope::Impl::namesNoType(Type* t, const TypeContext& ctx) -> bool
@@ -1715,7 +1721,7 @@ auto GlobalScope::Impl::templateUnder(Decl* d, const Subst* own) -> const Ty*
   return types.classType(d, Span<const Ty*>{outer.data(), uint32_t(outer.size())});
 }
 
-auto GlobalScope::Impl::applyAliasTemplate(const Ty* bound, const std::vector<const Ty*>& written, int depth, AliasUse* use) -> const Ty*
+auto GlobalScope::Impl::applyAliasTemplate(const Ty* bound, const std::vector<const Ty*>& written, int depth, TemplateUse* use) -> const Ty*
 {
   // An alias template bound to a template template parameter (templateArgument): its type with these arguments, the
   // classes it is declared in under the arguments the binding carries.
@@ -1747,8 +1753,7 @@ auto GlobalScope::Impl::applyAliasTemplate(const Ty* bound, const std::vector<co
       return types.unknown(); // (an alias template's default arguments: not taken here)
     s.pairs.push_back({params[i], args[i]});
   }
-  if (use)
-    *use = AliasUse{alias, s, std::none_of(args.begin(), args.end(), [&](const Ty* a) { return a && types.isDependent(a); })};
+  noteUse(use, alias, s, params.size(), args);
   TypeContext actx = contextOf(alias, own, &s);
   return convertType(alias->type, actx, depth + 1);
 }
@@ -3204,7 +3209,7 @@ auto GlobalScope::Impl::outsideTemplates(const Decl* d) -> bool
   return true;
 }
 
-auto GlobalScope::Impl::appliedTemplate(const Ty* of, std::vector<const Ty*> args, int depth) -> const Ty*
+auto GlobalScope::Impl::appliedTemplate(const Ty* of, std::vector<const Ty*> args, int depth, TemplateUse* use) -> const Ty*
 {
   Decl* cls = of->decl;
   if (!isTemplateItself(of) || (cls->flags & DF_Specialization))
@@ -3213,8 +3218,18 @@ auto GlobalScope::Impl::appliedTemplate(const Ty* of, std::vector<const Ty*> arg
   args.insert(args.begin(), of->args.begin(), of->args.end()); // (a member's: the enclosing instance's arguments first)
   if (args.size() > params.size() && !static_cast<TemplateParamDecl*>(params[params.size() - 1])->isPack)
     args.resize(params.size());
-  if (!types.isDependent(types.classType(cls, Span<const Ty*>{args.data(), uint32_t(args.size())})) && !completeArguments(cls, of->args.size(), args, depth))
-    return types.unknown();
+  if (!types.isDependent(types.classType(cls, Span<const Ty*>{args.data(), uint32_t(args.size())})))
+  {
+    const size_t written = args.size();
+    const bool complete = completeArguments(cls, of->args.size(), args, depth);
+    noteUse(use, cls, boundTo(params, args), written, args);
+    if (!complete)
+    {
+      if (use)
+        use->arguments = TemplateUse::Arguments::Failed;
+      return types.unknown();
+    }
+  }
   return resolveSpecialization(types.classType(cls, Span<const Ty*>{args.data(), uint32_t(args.size())}), depth + 1, true);
 }
 
@@ -3242,7 +3257,7 @@ auto GlobalScope::Impl::appliedParameter(Decl* param, const NamePart& part, cons
   if (!sub || sub->kind != TyKind::Class || !sub->decl)
     return types.param(param, Span<const Ty*>{args.data(), uint32_t(args.size())});
   if (sub->decl->kind == NodeKind::UsingAliasDecl)
-    return applyAliasTemplate(sub, args, depth, ctx.aliasUse); // `Predicate<T>` with Predicate bound to an alias template
+    return applyAliasTemplate(sub, args, depth, ctx.useOf(part)); // `Predicate<T>` with Predicate bound to an alias template
   // (`TT<Ts...>`: the pack's elements, as substitute gives them: Two<int, int>, not
   // Two<{int, int}>, which codegen could not bind a Two<int, int> to.)
   std::vector<const Ty*> spliced;
@@ -3250,7 +3265,7 @@ auto GlobalScope::Impl::appliedParameter(Decl* param, const NamePart& part, cons
     if (!spliceIfPack(a, spliced))
       spliced.push_back(a);
   appendOwnDefaults(static_cast<TemplateParamDecl*>(param), spliced, ctx.subst, depth);
-  return appliedTemplate(sub, std::move(spliced), depth);
+  return appliedTemplate(sub, std::move(spliced), depth, ctx.useOf(part));
 }
 
 auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart& lastPart, const TypeContext& ctx, int depth,
@@ -3261,6 +3276,7 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
   const TypeContext& argsCtx = writtenIn ? *writtenIn : ctx;
   const std::vector<const Ty*>* given = argsCtx.given; // (made already: memberApplied)
   const size_t argCount = given ? given->size() : lastPart.templateArgs.size();
+  TemplateUse* const use = ctx.useOf(lastPart);
   auto argumentAt = [&](size_t i, Decl* param, const Subst* earlier) -> const Ty*
   {
     if (!given)
@@ -3371,6 +3387,7 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
         }
         earlier.add(param, a);
       }
+      const size_t written = args.size();
       if (!open && (args.size() > enclosing || (lastPart.hasTemplateArgs && params.size() > enclosing)))
       {
         // Parameters not written take their defaults, which may use the earlier arguments
@@ -3446,6 +3463,8 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
         }
       }
       normalizeValueArgs(params, args, depth);
+      if (use && !open && !noPrimary && lastPart.hasTemplateArgs)
+        noteUse(use, def, boundTo(params, args), written, args);
       // `Nest<I - 1, T*>` in a member of Nest's primary: the injected class name, written with
       // arguments, names the template, whose specialisations they may pick (where it is declared).
       Lookup entries = l;
@@ -3566,6 +3585,7 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
           args.push_back(argumentAt(i, params[i], &s));
           s.pairs.push_back({params[i], args.back()});
         }
+        const size_t written = args.size();
         // A member alias template's defaults and type: the class's arguments, its packs whole, its own arguments written in
         // the pattern. (Until 2026-12-02 the defaults had none, `template <typename U, typename V = T> using With =
         // Pair<U, V>;` was Pair<U, T> with T unbound, codegen's "a class not instantiated yet": spec
@@ -3575,9 +3595,9 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
         Subst whole;
         s.addAround(classPacksWhole(whole), params);
         LocalStack own(u); // the alias's parameters, found by name while its type is converted, by a default those before it
-        for (Decl* written : params)
+        for (Decl* param : params)
         {
-          auto* p = static_cast<TemplateParamDecl*>(written);
+          auto* p = static_cast<TemplateParamDecl*>(param);
           if (args.size() < params.size() && params[args.size()] == p && (p->defaultArg || p->isPack))
           {
             // `= Less<K>`: K is an earlier parameter, bound in s. (A pack behind a default that was taken has no elements.)
@@ -3591,25 +3611,9 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
         // An argument that does not form, the arguments otherwise known, leaves the alias none, though its type may not
         // name it (`VoidT<decltype(f(declv<Ts>()...))>`, CWG 1558): a substitution failure where one is asked for.
         // Until 2026-11-10 the alias's type, so the detection idiom in a defaulted template argument always held.
-        bool argsKnown = true, argFails = false;
-        auto judge = [&](const Ty* a) {
-          if (!a || !a->isKnown() || mentionsUnknown(a) || namesMissingMember(a))
-            argFails = true;
-          else if (types.isDependent(a))
-            argsKnown = false;
-        };
-        for (const Ty* a : args)
-        {
-          if (a && a->kind == TyKind::Pack)
-            for (const Ty* e : a->args)
-              judge(e);
-          else
-            judge(a);
-        }
-        if (argFails && argsKnown && args.size() >= argCount)
+        noteUse(use, u, s, written, args);
+        if (argumentsFormed(args) == TemplateUse::Arguments::Failed && args.size() >= argCount)
           return types.unknown();
-        if (ctx.aliasUse)
-          *ctx.aliasUse = AliasUse{u, s, argsKnown};
         // As a declared type is (declaredTypeOf): as if asked from the top, a level of its own.
         CachedEvaluation level;
         if (!level.ok)
@@ -3709,8 +3713,9 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
               if (member.decl && (takesArguments(member.decl) || member.decl->kind == NodeKind::UsingNameDecl)) // (`using Base<i64>::Box;` there)
               {
                 Subst ms = memberSubst(picked, member.foundIn, depth + 1);
-                return typeOfTypeDecl(member.decl, member, lastPart, TypeContext{inside, nullptr, ms.empty() ? nullptr : &ms}, depth + 1,
-                                      writtenIn ? writtenIn : &ctx);
+                TypeContext of{inside, nullptr, ms.empty() ? nullptr : &ms};
+                of.templateUse = ctx.templateUse;
+                return typeOfTypeDecl(member.decl, member, lastPart, of, depth + 1, writtenIn ? writtenIn : &ctx);
               }
             }
         if (ofInstance)
@@ -3986,7 +3991,7 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
         // pack of bases names element k's base (until 2026-11-07 the whole pack's, Leaf<int, char>).
         c2.elementPacks = ctx.elementPacks;
         c2.elementIndex = ctx.elementIndex;
-        c2.aliasUse = ctx.aliasUse;
+        c2.templateUse = ctx.templateUse;
         return typeOfTypeDecl(found.decl, found, part, c2, depth);
       };
       if (n->name.parts.size() >= 2 && n->name.parts[n->name.parts.size() - 2].hasTemplateArgs)
@@ -4190,7 +4195,7 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
           TypeContext c2{ctx.scope, ctx.locals, &qs, ctx.tokens, ctx.text};
           c2.elementPacks = ctx.elementPacks; // (its written arguments are a pattern's own nodes still)
           c2.elementIndex = ctx.elementIndex;
-          c2.aliasUse = ctx.aliasUse;
+          c2.templateUse = ctx.templateUse;
           // The member's arguments written here are converted in ctx, not under the qualifier's arguments that qs binds
           // first: named in the class's own template, `Box<i32>::With<T>` in Box<i8>'s member is With<i8> of Box<i32>, and
           // `Lookup::With<Ts>` in a pattern typed for one element With<bool> of Lookup<bool, i64, i16>. Until 2026-12-02 T was
@@ -7113,8 +7118,6 @@ auto GlobalScope::Impl::fillDefaultTemplateArgs(FunctionDecl* f, Subst& s, Formi
 {
   LocalStack own = namesOutside(f); // (each parameter once its default is made: below)
   std::vector<Decl*> defaulted; // (the parameters this call gives their defaults)
-  std::vector<NamedType*> inDefaults; // (the qualified names those defaults write in template argument lists)
-  std::vector<TemplateParamDecl*> writing; // (those whose default may not form though it has a type: writtenForms)
   // C++: a pack nothing deduces is empty ([temp.arg.explicit] 4: `assignIf<Index + 1, Tail...>(widget)` with Tail empty names
   // `assignIf<Index + 1>`, whose `template<size_t Index, class Head, class... Tail>` has an empty Tail), one before other
   // parameters too (`template<typename... Ts, typename F = Call<Ts...>>`), whose defaults may name it: before those. One a
@@ -7122,59 +7125,23 @@ auto GlobalScope::Impl::fillDefaultTemplateArgs(FunctionDecl* f, Subst& s, Formi
   for (Decl* d : f->templateParams)
     if (static_cast<TemplateParamDecl*>(d)->isPack && !s.find(d) && !packDeducible(f, d))
       s.pairs.push_back({d, types.pack({})});
-  for (Decl* d : f->templateParams)
+  const auto known = [&](const Subst::Pair& q)
   {
-    auto* p = static_cast<TemplateParamDecl*>(d);
-    if (!s.find(d) && p->defaultArg && !p->isPack)
-    {
-      TypeContext ctx = contextOf(f, own, &s);
-      const Ty* t = templateArgument(p->defaultArg, d, ctx, 0);
-      // (`class = EnableIfT<SameT<U, int>::value>` for a char names EnableIf<false>'s missing type: a substitution failure,
-      // until 2026-11-10 a candidate, so two such member templates were "ambiguous" and one alone was called)
-      if (!t || !t->isKnown() || namesMissingMember(t))
-        return false;
-      s.pairs.push_back({d, t});
-      defaulted.push_back(d);
-      qualifiedNamesInArguments(p->defaultArg, inDefaults);
-      if (writes(p, f) & WRITES_Forming)
-        writing.push_back(p);
-    }
-    // In scope from here on, its default before it ([basic.scope.pdecl] 10). Until 2026-12-23 every default saw all of the
-    // parameters, its own and the later ones without an argument yet, so that a walk of it took itself for the template's own:
-    // `bool B = requires(T t) { t.f(); }` was false for every T, silently, and `bool B = noexcept(T())` did not form.
-    own.push(p->name, d);
-  }
-  // A constant parameter's type under the arguments, a defaulted one's too, must form ([temp.deduct] 7, 8):
-  // `EnableIfT<(sizeof(T) > 2), int> = 0` (or `typename EnableIf<...>::type = 0`) names no type for a char, so
-  // the template is no candidate. Until 2026-11-10 that type was never typed under the arguments, so two
-  // enable_if overloads were both candidates ("ambiguous"). Only for type arguments all known (a constant's value
-  // has its parameter's type, unknown exactly when it does not form).
-  bool concrete = true, givenConcrete = true; // (givenConcrete: the type arguments not made from a default here)
-  for (const Subst::Pair& q : s.pairs)
-    if (q.param && q.param->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(q.param)->isType)
-    {
-      bool known = q.type && q.type->isKnown() && !types.isDependent(q.type) && !mentionsUnknown(q.type);
-      concrete = concrete && known;
-      givenConcrete = givenConcrete && (known || std::find(defaulted.begin(), defaulted.end(), q.param) != defaulted.end());
-    }
+    return !q.param || q.param->kind != NodeKind::TemplateParamDecl || !static_cast<TemplateParamDecl*>(q.param)->isType ||
+           (q.type && q.type->isKnown() && !types.isDependent(q.type) && !mentionsUnknown(q.type));
+  };
+  const auto allKnown = [&] { return std::all_of(s.pairs.begin(), s.pairs.end(), known); };
   // (A parameter that the call leaves open, an argument's type being not known yet: `-> decltype(This::key(std::forward<Key>(k),
   // 0))` of a member template of a class template, asked under the class's arguments before a call gives Key. Until 2026-12-24
   // the constant's type was asked without it, "this constant in the type of key cannot be evaluated for ? = 0"; Abseil's hash
   // tables, spec templates/member_template_s_return_type_calls_constrained_overloads.)
-  for (Decl* d : f->templateParams)
-    if (!static_cast<TemplateParamDecl*>(d)->isPack && !s.find(d))
-      concrete = givenConcrete = false;
+  const bool open = std::any_of(f->templateParams.begin(), f->templateParams.end(), [&](Decl* d)
+  { return !static_cast<TemplateParamDecl*>(d)->isPack && !static_cast<TemplateParamDecl*>(d)->defaultArg && !s.find(d); });
+  const bool givenConcrete = !open && allKnown(); // (the arguments that are not made from a default here)
   // A qualified name a default writes in a template argument list must name something, though the type drops it
   // (`class = AlwaysVoid<T::Special>::type`, or `class = EnableIf<T::big>::type` for a double, whose value is then no
   // type the arguments give; [temp.deduct] 8, CWG 1558), with or without `typename`: until 2026-12-13 such a default was
   // void whatever T was, so the template was a candidate, and called where C++ calls another overload.
-  if (givenConcrete && !inDefaults.empty())
-  {
-    TypeContext ctx = contextOf(f, own, &s);
-    for (NamedType* n : inDefaults)
-      if (qualifierNamesParam(n, f->templateParams) && !qualifiedNameForms(n, ctx, 1))
-        return false;
-  }
   // So must a constant that a default, or a constant parameter's type below, gives a template or an array (`typename =
   // Helper<Data (*)(), &T::info>`, `typename = VoidT<char[sizeof(T::field)]>`), and the type of an alias template there, and
   // what they name must be accessible to f (writtenForms): until 2026-12-22 such a template was a candidate whatever T was,
@@ -7189,14 +7156,38 @@ auto GlobalScope::Impl::fillDefaultTemplateArgs(FunctionDecl* f, Subst& s, Formi
       *note = why;
     return formed;
   };
-  if (givenConcrete && !writing.empty())
+  for (Decl* d : f->templateParams)
   {
-    TypeContext ctx = contextOf(f, own, &s);
-    for (TemplateParamDecl* p : writing)
-      if (form(p->defaultArg, ctx) == Formed::No || (!p->isType && !constantAccessible(p->defaultArg, s.find(p), f, ctx, 1, note)))
+    auto* p = static_cast<TemplateParamDecl*>(d);
+    if (!s.find(d) && p->defaultArg && !p->isPack)
+    {
+      TypeContext ctx = contextOf(f, own, &s);
+      const Ty* t = templateArgument(p->defaultArg, d, ctx, 0);
+      // (`class = EnableIfT<SameT<U, int>::value>` for a char names EnableIf<false>'s missing type: a substitution failure,
+      // until 2026-11-10 a candidate, so two such member templates were "ambiguous" and one alone was called)
+      if (!t || !t->isKnown() || namesMissingMember(t))
         return false;
+      // (and one with a part that names nothing, `typename = void (*)(typename T::Own)`, or whose value does not tell,
+      // `i32 N = sizeof(Take<typename T::Own>*)`: a walk of it does)
+      if (givenConcrete && (writes(p, f) & WRITES_Forming) &&
+          (nameNotFormed(p->defaultArg, f->templateParams, ctx) || form(p->defaultArg, ctx) == Formed::No ||
+           (!p->isType && !constantAccessible(p->defaultArg, t, f, ctx, 1, note)) ||
+           ((!p->isType || mentionsUnknown(t)) && refusedUnder(p->defaultArg, ctx))))
+        return false;
+      s.pairs.push_back({d, t});
+      defaulted.push_back(d);
+    }
+    // In scope from here on, its default before it ([basic.scope.pdecl] 10). Until 2026-12-23 every default saw all of the
+    // parameters, its own and the later ones without an argument yet, so that a walk of it took itself for the template's own:
+    // `bool B = requires(T t) { t.f(); }` was false for every T, silently, and `bool B = noexcept(T())` did not form.
+    own.push(p->name, d);
   }
-  if (concrete)
+  // A constant parameter's type under the arguments, a defaulted one's too, must form ([temp.deduct] 7, 8):
+  // `EnableIfT<(sizeof(T) > 2), int> = 0` (or `typename EnableIf<...>::type = 0`) names no type for a char, so
+  // the template is no candidate. Until 2026-11-10 that type was never typed under the arguments, so two
+  // enable_if overloads were both candidates ("ambiguous"). Only for type arguments all known (a constant's value
+  // has its parameter's type, unknown exactly when it does not form).
+  if (!open && allKnown())
   {
     for (size_t i = 0; i < f->templateParams.size(); ++i)
     {
@@ -7217,17 +7208,15 @@ auto GlobalScope::Impl::fillDefaultTemplateArgs(FunctionDecl* f, Subst& s, Formi
           before.pairs.push_back(q);
       TypeContext ctx = contextOf(f, own, &before);
       const Ty* t = convertType(p->valueType, ctx, 0);
-      Formed formed = writes(p, f) & WRITES_Forming ? form(p->valueType, ctx) : Formed::Yes;
+      const bool forming = writes(p, f) & WRITES_Forming;
+      Formed formed = forming ? form(p->valueType, ctx) : Formed::Yes;
       if (formed == Formed::Undecided && note)
         return true; // (`EnableIf<(limit<T>() > 2), int>::type = 0`: nothing tells whether it is a candidate)
       if (formed == Formed::No || !t || !t->isKnown() || mentionsUnknown(t) || namesMissingMember(t))
         return false;
-      // (and so must one the type writes in a template argument list, `VoidT<T::Special>* = nullptr`, as a default's above)
-      std::vector<NamedType*> inType;
-      qualifiedNamesInArguments(p->valueType, inType);
-      for (NamedType* n : inType)
-        if (qualifierNamesParam(n, f->templateParams) && !qualifiedNameForms(n, ctx, 1))
-          return false;
+      // (and so must a name that the type writes in a template argument list, `VoidT<T::Special>* = nullptr`, as a default's above)
+      if (forming && nameNotFormed(p->valueType, f->templateParams, ctx))
+        return false;
       // (a default made before its parameter's type was known, `std::EnableIf<...>* = nullptr`: its value of the type the
       // arguments give, which names the instance; until 2026-11-22 of the parameter's generic type, unknown, and the
       // call's instance was "the function template f without its argument". A default made here always takes it: the

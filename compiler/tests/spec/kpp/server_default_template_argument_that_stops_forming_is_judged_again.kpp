@@ -1,0 +1,319 @@
+// spec: a compile server judges what a template writes of its argument itself, a default template argument (`typename U = typename T::Own`) and an alias template's type, again as an edit takes the name out of the argument's class and puts it back: in plain code, in an instance, in a requirement and in a function's signature
+// steps: any
+// factorio: none; until 2026-12-27 the fourth step printed `true true 2`, silently, and the third said nothing of plain.kpp:9 (line numbers of the step's file)
+//--- step: the class has the name
+i32 main()
+{
+  std::println(HasSlot<Host>, " ", HasSize<Host>, " ", taken(nullptr, Host()), " ", plain(), " ", instance<Host>(), " ", Holder().rest());
+  return 0;
+}
+// expect: true true 1 4 4 3
+//--- file: use.kpp
+template<typename T, typename U = typename T::Own>
+struct Slot
+{
+  U value = U();
+};
+
+template<typename T, typename U = typename T::Own>
+constexpr i32 SIZE = i32(sizeof(U));
+
+template<typename T>
+struct Take
+{
+};
+
+template<typename T>
+using TakeOwn = Take<typename T::Own>;
+
+template<typename T> concept HasSlot = requires { typename Slot<T>; };
+template<typename T> concept HasSize = requires { SIZE<T>; };
+
+template<typename T>
+i32 taken(TakeOwn<T>*, T)
+{
+  return 1;
+}
+
+i32 taken(...)
+{
+  return 2;
+}
+
+template<typename T>
+i32 instance()
+{
+  TakeOwn<T>* own = nullptr;
+  return own ? 0 : SIZE<T>;
+}
+//--- file: plain.kpp
+i32 plain()
+{
+  Slot<Host> slot;
+  return i32(sizeof(slot));
+}
+
+struct Holder
+{
+  Slot<Host>* get() { return nullptr; }
+  i32 rest() { return 3; }
+};
+//--- file: host.kpp
+struct Host
+{
+  using Own = i32;
+  static constexpr i32 COUNT = 1;
+};
+//--- step: another type of the name
+i32 main()
+{
+  std::println(HasSlot<Host>, " ", HasSize<Host>, " ", taken(nullptr, Host()), " ", plain(), " ", instance<Host>(), " ", Holder().rest());
+  return 0;
+}
+// expect: true true 1 8 8 3
+//--- file: use.kpp
+template<typename T, typename U = typename T::Own>
+struct Slot
+{
+  U value = U();
+};
+
+template<typename T, typename U = typename T::Own>
+constexpr i32 SIZE = i32(sizeof(U));
+
+template<typename T>
+struct Take
+{
+};
+
+template<typename T>
+using TakeOwn = Take<typename T::Own>;
+
+template<typename T> concept HasSlot = requires { typename Slot<T>; };
+template<typename T> concept HasSize = requires { SIZE<T>; };
+
+template<typename T>
+i32 taken(TakeOwn<T>*, T)
+{
+  return 1;
+}
+
+i32 taken(...)
+{
+  return 2;
+}
+
+template<typename T>
+i32 instance()
+{
+  TakeOwn<T>* own = nullptr;
+  return own ? 0 : SIZE<T>;
+}
+//--- file: plain.kpp
+i32 plain()
+{
+  Slot<Host> slot;
+  return i32(sizeof(slot));
+}
+
+struct Holder
+{
+  Slot<Host>* get() { return nullptr; }
+  i32 rest() { return 3; }
+};
+//--- file: host.kpp
+struct Host
+{
+  using Own = i64;
+  static constexpr i32 COUNT = 1;
+};
+//--- step: the class has it no more
+i32 main()
+{
+  std::println(HasSlot<Host>, " ", HasSize<Host>, " ", taken(nullptr, Host()), " ", plain(), " ", instance<Host>(), " ", Holder().rest());
+  return 0;
+}
+// error: use.kpp:35: error: TakeOwn<Host> is no type: `using TakeOwn = Take<typename T::Own>;` forms none there
+// error: use.kpp:36: error: SIZE<Host>: Host has no member 'Own'
+// error: plain.kpp:3: error: Slot<Host>: Host has no member 'Own'
+// error: plain.kpp:9: error: Slot<Host>: Host has no member 'Own'
+//--- file: use.kpp
+template<typename T, typename U = typename T::Own>
+struct Slot
+{
+  U value = U();
+};
+
+template<typename T, typename U = typename T::Own>
+constexpr i32 SIZE = i32(sizeof(U));
+
+template<typename T>
+struct Take
+{
+};
+
+template<typename T>
+using TakeOwn = Take<typename T::Own>;
+
+template<typename T> concept HasSlot = requires { typename Slot<T>; };
+template<typename T> concept HasSize = requires { SIZE<T>; };
+
+template<typename T>
+i32 taken(TakeOwn<T>*, T)
+{
+  return 1;
+}
+
+i32 taken(...)
+{
+  return 2;
+}
+
+template<typename T>
+i32 instance()
+{
+  TakeOwn<T>* own = nullptr;
+  return own ? 0 : SIZE<T>;
+}
+//--- file: plain.kpp
+i32 plain()
+{
+  Slot<Host> slot;
+  return i32(sizeof(slot));
+}
+
+struct Holder
+{
+  Slot<Host>* get() { return nullptr; }
+  i32 rest() { return 3; }
+};
+//--- file: host.kpp
+struct Host
+{
+  static constexpr i32 COUNT = 1;
+};
+//--- step: only the requirements are asked
+i32 main()
+{
+  std::println(HasSlot<Host>, " ", HasSize<Host>, " ", taken(nullptr, Host()));
+  return 0;
+}
+// expect: false false 2
+//--- file: use.kpp
+template<typename T, typename U = typename T::Own>
+struct Slot
+{
+  U value = U();
+};
+
+template<typename T, typename U = typename T::Own>
+constexpr i32 SIZE = i32(sizeof(U));
+
+template<typename T>
+struct Take
+{
+};
+
+template<typename T>
+using TakeOwn = Take<typename T::Own>;
+
+template<typename T> concept HasSlot = requires { typename Slot<T>; };
+template<typename T> concept HasSize = requires { SIZE<T>; };
+
+template<typename T>
+i32 taken(TakeOwn<T>*, T)
+{
+  return 1;
+}
+
+i32 taken(...)
+{
+  return 2;
+}
+
+template<typename T>
+i32 instance()
+{
+  TakeOwn<T>* own = nullptr;
+  return own ? 0 : SIZE<T>;
+}
+//--- file: plain.kpp
+i32 plain()
+{
+  Take<Host> slot;
+  return i32(sizeof(slot));
+}
+
+struct Holder
+{
+  Take<Host>* get() { return nullptr; }
+  i32 rest() { return 3; }
+};
+//--- file: host.kpp
+struct Host
+{
+  static constexpr i32 COUNT = 1;
+};
+//--- step: the class has it again
+i32 main()
+{
+  std::println(HasSlot<Host>, " ", HasSize<Host>, " ", taken(nullptr, Host()), " ", plain(), " ", instance<Host>(), " ", Holder().rest());
+  return 0;
+}
+// expect: true true 1 1 1 3
+//--- file: use.kpp
+template<typename T, typename U = typename T::Own>
+struct Slot
+{
+  U value = U();
+};
+
+template<typename T, typename U = typename T::Own>
+constexpr i32 SIZE = i32(sizeof(U));
+
+template<typename T>
+struct Take
+{
+};
+
+template<typename T>
+using TakeOwn = Take<typename T::Own>;
+
+template<typename T> concept HasSlot = requires { typename Slot<T>; };
+template<typename T> concept HasSize = requires { SIZE<T>; };
+
+template<typename T>
+i32 taken(TakeOwn<T>*, T)
+{
+  return 1;
+}
+
+i32 taken(...)
+{
+  return 2;
+}
+
+template<typename T>
+i32 instance()
+{
+  TakeOwn<T>* own = nullptr;
+  return own ? 0 : SIZE<T>;
+}
+//--- file: plain.kpp
+i32 plain()
+{
+  Slot<Host> slot;
+  return i32(sizeof(slot));
+}
+
+struct Holder
+{
+  Slot<Host>* get() { return nullptr; }
+  i32 rest() { return 3; }
+};
+//--- file: host.kpp
+struct Host
+{
+  using Own = i8;
+  static constexpr i32 COUNT = 1;
+};

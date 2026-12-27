@@ -1,0 +1,60 @@
+// spec: what a template's default arguments name is judged once for the arguments it is given: each of these 40 steps names the one before in two defaults, and asked anew each time they would take twice as long with each step
+// factorio: none; until 2026-12-27 HasStep<i32> was true, silently, as i32 has no Own; the check that finds it took 1.6 s for 20 such steps in its first form, and twice as long for each one more
+struct Host { using Own = i32; };
+template<typename T, typename A = typename T::Own> struct Step0 { using Type = T; };
+template<typename T, typename A = Step0<T>::Type, typename B = Step0<T>::Type> struct Step1 { using Type = T; };
+template<typename T, typename A = Step1<T>::Type, typename B = Step1<T>::Type> struct Step2 { using Type = T; };
+template<typename T, typename A = Step2<T>::Type, typename B = Step2<T>::Type> struct Step3 { using Type = T; };
+template<typename T, typename A = Step3<T>::Type, typename B = Step3<T>::Type> struct Step4 { using Type = T; };
+template<typename T, typename A = Step4<T>::Type, typename B = Step4<T>::Type> struct Step5 { using Type = T; };
+template<typename T, typename A = Step5<T>::Type, typename B = Step5<T>::Type> struct Step6 { using Type = T; };
+template<typename T, typename A = Step6<T>::Type, typename B = Step6<T>::Type> struct Step7 { using Type = T; };
+template<typename T, typename A = Step7<T>::Type, typename B = Step7<T>::Type> struct Step8 { using Type = T; };
+template<typename T, typename A = Step8<T>::Type, typename B = Step8<T>::Type> struct Step9 { using Type = T; };
+template<typename T, typename A = Step9<T>::Type, typename B = Step9<T>::Type> struct Step10 { using Type = T; };
+template<typename T, typename A = Step10<T>::Type, typename B = Step10<T>::Type> struct Step11 { using Type = T; };
+template<typename T, typename A = Step11<T>::Type, typename B = Step11<T>::Type> struct Step12 { using Type = T; };
+template<typename T, typename A = Step12<T>::Type, typename B = Step12<T>::Type> struct Step13 { using Type = T; };
+template<typename T, typename A = Step13<T>::Type, typename B = Step13<T>::Type> struct Step14 { using Type = T; };
+template<typename T, typename A = Step14<T>::Type, typename B = Step14<T>::Type> struct Step15 { using Type = T; };
+template<typename T, typename A = Step15<T>::Type, typename B = Step15<T>::Type> struct Step16 { using Type = T; };
+template<typename T, typename A = Step16<T>::Type, typename B = Step16<T>::Type> struct Step17 { using Type = T; };
+template<typename T, typename A = Step17<T>::Type, typename B = Step17<T>::Type> struct Step18 { using Type = T; };
+template<typename T, typename A = Step18<T>::Type, typename B = Step18<T>::Type> struct Step19 { using Type = T; };
+template<typename T, typename A = Step19<T>::Type, typename B = Step19<T>::Type> struct Step20 { using Type = T; };
+template<typename T, typename A = Step20<T>::Type, typename B = Step20<T>::Type> struct Step21 { using Type = T; };
+template<typename T, typename A = Step21<T>::Type, typename B = Step21<T>::Type> struct Step22 { using Type = T; };
+template<typename T, typename A = Step22<T>::Type, typename B = Step22<T>::Type> struct Step23 { using Type = T; };
+template<typename T, typename A = Step23<T>::Type, typename B = Step23<T>::Type> struct Step24 { using Type = T; };
+template<typename T, typename A = Step24<T>::Type, typename B = Step24<T>::Type> struct Step25 { using Type = T; };
+template<typename T, typename A = Step25<T>::Type, typename B = Step25<T>::Type> struct Step26 { using Type = T; };
+template<typename T, typename A = Step26<T>::Type, typename B = Step26<T>::Type> struct Step27 { using Type = T; };
+template<typename T, typename A = Step27<T>::Type, typename B = Step27<T>::Type> struct Step28 { using Type = T; };
+template<typename T, typename A = Step28<T>::Type, typename B = Step28<T>::Type> struct Step29 { using Type = T; };
+template<typename T, typename A = Step29<T>::Type, typename B = Step29<T>::Type> struct Step30 { using Type = T; };
+template<typename T, typename A = Step30<T>::Type, typename B = Step30<T>::Type> struct Step31 { using Type = T; };
+template<typename T, typename A = Step31<T>::Type, typename B = Step31<T>::Type> struct Step32 { using Type = T; };
+template<typename T, typename A = Step32<T>::Type, typename B = Step32<T>::Type> struct Step33 { using Type = T; };
+template<typename T, typename A = Step33<T>::Type, typename B = Step33<T>::Type> struct Step34 { using Type = T; };
+template<typename T, typename A = Step34<T>::Type, typename B = Step34<T>::Type> struct Step35 { using Type = T; };
+template<typename T, typename A = Step35<T>::Type, typename B = Step35<T>::Type> struct Step36 { using Type = T; };
+template<typename T, typename A = Step36<T>::Type, typename B = Step36<T>::Type> struct Step37 { using Type = T; };
+template<typename T, typename A = Step37<T>::Type, typename B = Step37<T>::Type> struct Step38 { using Type = T; };
+template<typename T, typename A = Step38<T>::Type, typename B = Step38<T>::Type> struct Step39 { using Type = T; };
+template<typename T, typename A = Step39<T>::Type, typename B = Step39<T>::Type> struct Step40 { using Type = T; };
+
+template<typename T> i32 inInstance()
+{
+  Step40<T> step;
+  (void)step;
+  return std::isSame<decltype(step), Step40<T, T, T>> ? 1 : 2;
+}
+
+template<typename T> concept HasStep = requires { typename Step40<T>; };
+
+i32 main()
+{
+  Step40<Host>* step = nullptr;
+  std::println(step == nullptr, " ", inInstance<Host>(), " ", HasStep<Host>, " ", HasStep<i32>);
+  return 0;
+}

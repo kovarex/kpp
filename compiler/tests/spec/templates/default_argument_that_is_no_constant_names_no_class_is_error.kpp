@@ -1,0 +1,48 @@
+// spec: a default template argument that holds a constant the compiler cannot evaluate, a constant parameter's or one in a type, names no class, no type and no value of a variable template: what no parameter decides is an error at the default, the rest where the template is named without that argument, in an instance as well, with the reason
+// factorio: none; until 2026-12-27 `Of<Box<i16>>::value` was the primary's, silently, beside a specialization for `Box<T, 1>`
+// error: default_argument_that_is_no_constant_names_no_class_is_error.kpp:22: error: the default argument for N is a constant the compiler could not evaluate (a call to getpid, a C function, which has no body to run at compile time)
+// error: default_argument_that_is_no_constant_names_no_class_is_error.kpp:32: error: Box<int16>: the default argument for N is a constant the compiler could not evaluate (a call to getpid, a C function, which has no body to run at compile time)
+// error: default_argument_that_is_no_constant_names_no_class_is_error.kpp:33: error: Slot<int16>: the argument for N of Num is a constant the compiler could not evaluate (a call to getpid, a C function, which has no body to run at compile time)
+// error: default_argument_that_is_no_constant_names_no_class_is_error.kpp:34: error: Through<int16>: Slot<int16>: the argument for N of Num is a constant the compiler could not evaluate (a call to getpid, a C function, which has no body to run at compile time)
+// error: default_argument_that_is_no_constant_names_no_class_is_error.kpp:35: error: Same<int16>: the default argument for N is a constant the compiler could not evaluate (a call to getpid, a C function, which has no body to run at compile time)
+// error: default_argument_that_is_no_constant_names_no_class_is_error.kpp:36: error: fixed<int16>: the default argument for N is a constant the compiler could not evaluate (a call to getpid, a C function, which has no body to run at compile time)
+// error: default_argument_that_is_no_constant_names_no_class_is_error.kpp:37: error: Inner<int16, int8>: the default argument for N is a constant the compiler could not evaluate (a call to getpid, a C function, which has no body to run at compile time)
+// error: default_argument_that_is_no_constant_names_no_class_is_error.kpp:38: error: Box<int16>: the default argument for N is a constant the compiler could not evaluate (a call to getpid, a C function, which has no body to run at compile time) (in T = int16)
+// error: default_argument_that_is_no_constant_names_no_class_is_error.kpp:39: error: Slot<int16>: the argument for N of Num is a constant the compiler could not evaluate (a call to getpid, a C function, which has no body to run at compile time) (in T = int16)
+extern "C" i32 getpid();
+
+template<typename T> i32 offset() { return i32(sizeof(T)) == 1 ? 1 : getpid(); } // (a constant for an i8 alone)
+
+template<i32 N> struct Num { };
+template<typename T, i32 N = offset<T>()> struct Box { };
+template<typename T, typename U = Num<offset<T>()>> struct Slot { };
+template<typename T, typename U = Slot<T>> struct Through { };
+template<typename T, i32 N = offset<T>()> using Same = T;
+template<typename T, i32 N = offset<T>()> constexpr i32 fixed = 1;
+template<typename T, i32 N = getpid()> struct Never { };
+template<typename T> struct Outer
+{
+  template<typename U, i32 N = offset<T>()> struct Inner { };
+};
+
+template<typename T> struct Of { static constexpr i32 value = 1; };
+template<typename T> struct Of<Box<T, 1>> { static constexpr i32 value = 2; };
+template<typename T> struct Of<Slot<T, Num<1>>> { static constexpr i32 value = 2; };
+
+i32 box() { return Of<Box<i16>>::value; }
+i32 slot() { return Of<Slot<i16>>::value; }
+i32 through() { return Of<Through<i16>>::value; }
+i32 same() { return i32(sizeof(Same<i16>)); }
+i32 variable() { return fixed<i16>; }
+i32 inner() { return Of<Outer<i16>::Inner<i8>>::value; }
+template<typename T> i32 inInstance() { return Of<Box<T>>::value; }
+template<typename T> struct Holder { Of<Slot<T>>* p = nullptr; };
+
+i32 main()
+{
+  std::println(Of<Box<i8>>::value, Of<Slot<i8>>::value, Of<Outer<i8>::Inner<i16>>::value, inInstance<i8>());
+  std::println(box(), slot(), through(), same(), variable(), inner());
+  Holder<i16> holder;
+  std::println(inInstance<i16>(), holder.p == nullptr);
+  return 0;
+}

@@ -44,7 +44,8 @@ enum class TyKind : uint8_t
            // inner = its type in the class's instantiation, args[0] = the class type.
   Vector,  // SIMD vector: inner = element type (Float or Int), count = lane count (e.g. 4 for <4 x float>)
   Unknown, // Could not be determined; reason is tracked in the statistics, not in the type. count > 0: an argument that names several
-           // functions, or a function template, while its call's function is chosen (TypeTable::functionSet)
+           // functions, or a function template, while its call's function is chosen (TypeTable::functionSet); value = 1: an argument
+           // of a concept that does not form (TypeTable::refused)
 };
 
 struct Ty
@@ -55,6 +56,7 @@ struct Ty
   bool isIntegral() const { return kind == TyKind::Bool || kind == TyKind::Char || kind == TyKind::Int || kind == TyKind::Enum; }
   bool isKnown() const { return kind != TyKind::Unknown; }
   bool isFunctionSet() const { return kind == TyKind::Unknown && count > 0; } // TypeTable::functionSet
+  bool isRefused() const { return kind == TyKind::Unknown && value == 1; }    // TypeTable::refused
   bool isBraceList() const { return kind == TyKind::Class && count == 1; }
   bool isLong() const { return kind == TyKind::Int && count == 1; } // `long` or `unsigned long`
   bool isWchar() const { return kind == TyKind::Char && count == 1; } // wchar_t

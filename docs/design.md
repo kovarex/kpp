@@ -124,18 +124,25 @@ Clang's model, one file at a time with every name declared before its use, canno
   requirement must type-check for the arguments) and any other constant expression (`N1 * D2 <= N2 * D1`). Its names
   are looked up for those arguments: `Holder<F>::Value` is the Value of the specialization of Holder that F picks. A
   part that does not form for them (`decltype(declval<T>().str())` for a T without `str()`, `Holder<F>::Value == 7`
-  where that specialization declares no Value) is false, as C++'s substitution failure is, and so is a `!` over it,
-  which C++ takes for one atomic constraint with it. A clause naming something nothing declares (a member that neither
-  the class template nor any of its specializations declares), or one that cannot be evaluated once every argument is
-  known, is an error, never a silent pass; while an argument is still dependent, the clause waits. A call
-  of a function nothing declares names one where an argument is a type (`__is_union(T)`, a compiler's built-in kpp has
-  none of); a call given values only is looked up again in the instance, as C++'s argument-dependent lookup is, and one
-  that finds nothing there is a substitution failure.
+  where that specialization declares no Value, `isSame<Take<typename T::Own>, i32>` for a T without an Own) is false,
+  as C++'s substitution failure is, and so is a `!` over it, which C++ takes for one atomic constraint with it. A clause
+  naming something nothing declares (a member that neither the class template nor any of its specializations declares),
+  or one that cannot be evaluated once every argument is known, is an error, never a silent pass; while an argument is
+  still dependent, the clause waits. A call of a function nothing declares names one where an argument is a type
+  (`__is_union(T)`, a compiler's built-in kpp has none of); a call given values only is looked up again in the instance,
+  as C++'s argument-dependent lookup is, and one that finds nothing there is a substitution failure.
   - A constrained template parameter (`template<SmallInt T>`, `template<SameSize<int> T>`, a pack's `template<Small...
     Ts>`) checks its concept as a requires clause would, `C<T, X...>`, for each element of a pack. A constrained
     placeholder parameter (`Integral auto x`) is its invented template parameter's constraint; a constant template
     parameter's (`template<Small auto V>`) is checked against the type of its argument, `Small<decltype(V)>`
     ([temp.param] 4). A constrained placeholder anywhere else (a variable's, a result's) is an error: not built yet.
+  - An argument of a concept that does not form, `Sized<typename T::Own>` for a T without an Own or `Sized<Small<N>>`
+    of a `template<u8 N> struct Small` for an N of 300, leaves those atomic constraints of the concept unsatisfied that
+    name its parameter, and no other ([temp.constr.normal] 1.4, [temp.constr.atomic] 3). With it
+    `concept Sized = sizeof(T) > 0;` does not hold, `concept Any = true;` does. A requires-expression, a fold and a `!`
+    are each one atomic constraint with all that they hold, so `!Never<typename T::Own>` is not satisfied. A compound
+    requirement's type-constraint is given its arguments first ([expr.prim.req.compound] 1.3), so that
+    `{ t } -> Any<typename T::Own>` is not met.
   - A lambda's constraints (`[]<typename T> requires Small<T> (T x)`, `[](Integral auto x)`, a clause after its
     parameters) are its call operator's: they are checked for each call's arguments, by the traits that ask whether it
     can be called, and where it converts to a pointer to a function.
@@ -166,6 +173,10 @@ Clang's model, one file at a time with every name declared before its use, canno
     requirement that does either is false. It is declared all the same, so it hides its base's function of that name.
   - The destructor that ends a class's objects is the one whose clause holds, the more constrained of two. An instance
     of the class for which none holds, or two of which neither is the more constrained, is an error ([class.dtor] 4).
+  - The parameters of a requires-expression belong to it: one whose type does not form for the arguments, or names what
+    the code may not name, makes it false, whether or not a requirement names the parameter. So
+    `requires (typename T::Own* own) { sizeof(T); }` is false for a T without an Own, and of a pack
+    `requires (typename Ts::Own... own) { ... }` where one element has none.
   - A compound requirement checks its result's type-constraint (`{ t.size() } -> Integral` is
     `Integral<decltype((t.size()))>`), and a nested requirement (`requires sizeof(T) <= 2;`) must evaluate to true.
   - A requirement about a call, a signature's `decltype(f(x))` and std::isInvocable ask for the call's parameters too:
@@ -208,10 +219,12 @@ Clang's model, one file at a time with every name declared before its use, canno
   - A type name nothing declares anywhere in a template is an error in the template's own walk, used or not, as in
     C++'s first phase. A name its parameters decide stays its instances': `typename T::Inner`, a member of a class a
     decltype names, a name in a class with a base its parameters decide.
-  - A class template with specializations, named with a value argument that is no constant the compiler can evaluate
-    (a C function's result), names none of its classes, since which one the argument picks is not known: an error
-    naming the argument where the name is written (a type, a qualifier, an alias of the member a class's instance
-    gives), and the code generator's where it needs such a type.
+  - A template named with a value argument that is no constant the compiler can evaluate (a C function's result), one
+    written or a parameter's default, a type's too (`typename U = Num<limit<T>()>`), names no class, type or value,
+    since which one the argument picks, and whether two such names mean the same, is not known: an error naming the
+    argument where the name is written (a type, a qualifier, an alias of the member a class's instance gives), and the
+    code generator's where it needs such a type. A default that no parameter decides is told at the default: "the
+    default argument for N is a constant the compiler could not evaluate".
 - **Default template arguments** add up over a class template's declarations in its scope, as in C++ ([temp.param]
   12): one written only on a declaration before the definition is taken where the class is named and where a partial
   specialization is matched, in terms of that declaration's parameters, whose names may be others (`class C =
@@ -356,6 +369,20 @@ Clang's model, one file at a time with every name declared before its use, canno
   default argument and a base clause, through aliases, derived classes and using-declarations. `Take<T::template With>`
   is given that member template itself. It deduces nothing, and arguments whose class has no such member, or one that
   does not take what is written, leave the function out of the choice.
+- A name that a type does not have, `typename T::Inner`, `T::count`, `T::make()`, `typename T::template With<i8>` or
+  `decltype(x)::Inner`, is an error of the instance whose arguments make that type, wherever its code writes it: "Bare
+  has no member 'Inner'", "int32 has no member 'Inner'". What the declarations of a class template name is judged with
+  each instance that something looks into, used or not, its member templates' declarations and its friends' names
+  (`friend i32 Take<typename T::Inner>::run();`) too, and a body, an initializer or a default argument where it is used
+  ([temp.inst] 3). What a template writes of its own parameters, the default argument or the type of one of them, an
+  alias's or a variable's type, is judged where the template is named: `Slot<Bare>` of
+  `template<typename T, typename U = typename T::Inner> struct Slot` is an error, "Slot<Bare>: Bare has no member
+  'Inner'", and so is `InnerOf<Bare>` of `using InnerOf = Take<typename T::Inner>;`, "InnerOf<Bare> is no type". A
+  constant, a variable or a function has no members either: "'Bare::LIMIT' names no class, enumeration or namespace". In
+  a signature, and in what the default arguments of a function template write, such a name leaves the function out of
+  the choice, one that an alias template drops too (`std::VoidT<void (*)(typename T::Inner)>`), and in an expansion one
+  of any element. A requirement that writes one, anywhere in it, is not met: `requires { take(T::count); }`,
+  `requires { typename Take<typename T::Own>; }`.
 - The template arguments that a call writes, and those of its class, are put into the parameters' types before the call
   deduces the others ([temp.arg.explicit] 3): `take<Host>(with)` of a `take(typename T::template With<U>*)` takes a
   `Host::With<i32>*` and makes U an i32.
@@ -4400,6 +4427,9 @@ it asks, as C++ answers: whatever the same expression uses in plain code, named 
   requires clause and in a signature the function that has them, which a use that it may not make passes over. A concept
   is the code of no class, so a private member meets none, asked by the class's own code too (C++ leaves it open, CWG
   2589, where clang and g++ give all code the answer that the first one got).
+- What the clause or the type-constraint of a function or a lambda names is asked for where a call asks whether it
+  holds, and is no error of an instance ([temp.inst] 17): `requires (sizeof(T) > 4 || T::LIMIT == 1)` of a T with a
+  private LIMIT tells by the size alone.
 - It converts an object, reference or pointer of a derived class to its base, and names a member of a base through
   the derived class, only where that base is accessible ([class.access.base] 4 to 6). Accessible: through a public
   path; from a member or friend of the derived class, of a class between it and the base or of a class deriving from

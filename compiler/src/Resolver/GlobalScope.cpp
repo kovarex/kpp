@@ -1425,9 +1425,9 @@ std::vector<std::string> GlobalScope::checkerErrors(size_t instancesChecked, con
   for (const std::string& e : codegenErrors)
     said.insert(withoutInstance(e));
   auto saidByCodegen = [&](const CheckerError& e) { return e.codegenSays && !said.empty() && said.count(withoutInstance(e.text())) != 0; };
-  const bool undeclared = undeclaredReported();
+  const bool missing = missingNameReported();
   std::unordered_map<const Ty*, bool> holdUnknown; // (CheckerError::madeFor)
-  if (undeclared)
+  if (missing)
   {
     {
       std::lock_guard lock(impl->checkerErrorsMutex);
@@ -1460,32 +1460,41 @@ std::vector<std::string> GlobalScope::checkerErrors(size_t instancesChecked, con
   std::lock_guard lock(impl->checkerErrorsMutex);
   std::unordered_set<std::string> all; // (rendered: two errors that read the same are one)
   std::unordered_set<std::string> messages;
-  // (the name's own error is shown)
-  auto hidden = [&](const CheckerError& e)
+  // (the name's own error is shown, the program's or one of beside, the errors of the same instance)
+  auto hidden = [&](const CheckerError& e, const ErrorLists& beside)
   {
-    return undeclared && (e.follows || (e.because && impl->errorOn(e.file, e.because)) ||
-                          std::any_of(e.madeFor.begin(), e.madeFor.end(), [&](const Ty* t) { return holdUnknown.at(t); }));
+    auto misses = [](const auto* errors) { return std::any_of(errors->begin(), errors->end(), [](const CheckerError& other) { return other.missesName(); }); };
+    if ((e.follows || e.because) && (missing || std::any_of(beside.begin(), beside.end(), misses)) &&
+        (e.follows || impl->errorOn(e.file, e.because, beside, false)))
+      return true;
+    return missing && std::any_of(e.madeFor.begin(), e.madeFor.end(), [&](const Ty* t) { return holdUnknown.at(t); });
   };
-  auto say = [&](const CheckerError& e)
+  auto say = [&](const CheckerError& e, const ErrorLists& beside)
   {
-    if (saidByCodegen(e) || hidden(e))
+    if (saidByCodegen(e) || hidden(e, beside))
       return;
     std::string text = e.text();
     messages.insert(text);
     all.insert(std::move(text));
   };
+  // (what an instance's code fails at in the words of the template, `the bound of the array row is no constant`, is no instance's own)
+  ErrorLists instances;
+  for (const auto* table : {&impl->instanceNameErrors, &impl->instanceAssertErrors})
+    for (const auto& [f, errors] : *table)
+      if (impl->used(f))
+        instances.push_back(&errors);
   for (const auto& [e, units] : impl->checkerErrorSet)
-    say(e);
+    say(e, instances);
   // (one that the template's own walk reported is that error)
   const std::unordered_set<std::string> plain = messages;
   for (const auto& [cls, errors] : impl->classInstanceErrors)
     for (const CheckerError& e : errors)
       if (!plain.count(withoutInstance(e.text())))
-        say(e);
+        say(e, {&errors});
   for (const auto& [f, errors] : impl->instanceAssertErrors)
     if (impl->used(f))
       for (const CheckerError& e : errors)
-        if (!hidden(e))
+        if (!hidden(e, impl->errorsOfInstance(f)))
           all.insert(e.text());
   // A function argument's braces in template code, which its instances decide: one error where they agree on the fix
   // (no instance named, as the same at every thread count); where it differs by instance
@@ -1517,7 +1526,7 @@ std::vector<std::string> GlobalScope::checkerErrors(size_t instancesChecked, con
     if (impl->used(f))
       for (const CheckerError& e : errors)
       {
-        if (saidByCodegen(e) || hidden(e))
+        if (saidByCodegen(e) || hidden(e, impl->errorsOfInstance(f)))
           continue;
         CheckerError shown = e;
         if (auto fixes = bracedFixes.find({e.file, e.token}); fixes != bracedFixes.end() && fixes->second.size() == 1)
@@ -1540,13 +1549,13 @@ std::vector<std::string> GlobalScope::checkerErrors(size_t instancesChecked, con
   for (const auto& [p, errors] : impl->instanceDefaultErrors)
     if (impl->used(p))
       for (const CheckerError& e : errors)
-        if (std::string text = e.text(); !messages.count(withoutInstance(text)) && !saidByCodegen(e) && !hidden(e))
+        if (std::string text = e.text(); !messages.count(withoutInstance(text)) && !saidByCodegen(e) && !hidden(e, {&errors}))
           all.insert(std::move(text));
   // An instance's initializer where code that counts uses it (instanceInitializer, checkReadInitializers): likewise.
   for (const auto& [check, errors] : impl->instanceInitializerErrors)
     if (impl->used(check))
       for (const CheckerError& e : errors)
-        if (std::string text = e.text(); !messages.count(withoutInstance(text)) && !saidByCodegen(e) && !hidden(e))
+        if (std::string text = e.text(); !messages.count(withoutInstance(text)) && !saidByCodegen(e) && !hidden(e, {&errors}))
           all.insert(std::move(text));
   // A generic lambda's call operator's for a call's arguments: not one the lambda's walk where it is written found too, in
   // plain code or in the instance around it (`T inner = 9;` in its body is Holder<Number>'s, whatever the call's arguments),
@@ -1556,7 +1565,7 @@ std::vector<std::string> GlobalScope::checkerErrors(size_t instancesChecked, con
   for (const auto& [l, errors] : impl->instanceLambdaErrors)
     if (impl->used(l))
       for (const CheckerError& e : errors)
-        if (!saidByCodegen(e) && !hidden(e))
+        if (!saidByCodegen(e) && !hidden(e, {&errors}))
           lambdaErrors.push_back(e.text());
   std::sort(lambdaErrors.begin(), lambdaErrors.end(), [](const std::string& a, const std::string& b) {
     return a.size() != b.size() ? a.size() < b.size() : a < b;
@@ -1863,23 +1872,27 @@ bool GlobalScope::holdsUnknown(const Ty* t)
   return impl->holdsUnknown(t);
 }
 
-bool GlobalScope::checkerErrorOn(const ParsedFile* file, Node* n)
+bool GlobalScope::checkerErrorOn(const ParsedFile* file, Node* n, const FunctionDecl* owner, const LambdaExpr* lambda)
 {
   std::lock_guard lock(impl->checkerErrorsMutex);
-  return impl->errorOn(file, n);
+  return impl->errorOn(file, n, impl->errorsOfInstance(owner, lambda));
 }
 
 bool GlobalScope::undeclaredReported(const std::string& name)
 {
-  // (private to other code, design.md 15: until 2026-12-22 `void reset(State& state) { state.x = 0; }` of another file's
-  // private State was two errors, the second "'x' of ? is no data member")
-  const std::string undeclared = (name.empty() ? "'" : "'" + name + "'") + std::string(" is not declared"), hidden = "'" + name + "' is private to ";
+  const std::string undeclared = "'" + name + "' is not declared", hidden = "'" + name + "' is private to ";
   std::lock_guard lock(impl->checkerErrorsMutex);
-  return impl->anyCheckerError([&](const CheckerError& e)
-  {
-    return !e.follows &&
-           (e.message.ends_with(undeclared) || (name.empty() ? e.message.find("' is private to ") != std::string::npos : e.message.starts_with(hidden)));
-  });
+  return impl->anyCheckerError([&](const CheckerError& e) { return !e.follows && (e.message.ends_with(undeclared) || e.message.starts_with(hidden)); });
+}
+
+bool GlobalScope::missingNameReported(const FunctionDecl* in, const LambdaExpr* lambda)
+{
+  auto misses = [](const CheckerError& e) { return e.missesName(); };
+  std::lock_guard lock(impl->checkerErrorsMutex);
+  if (impl->anyCheckerError(misses))
+    return true;
+  const ErrorLists instance = impl->errorsOfInstance(in, lambda);
+  return std::any_of(instance.begin(), instance.end(), [&](const auto* errors) { return std::any_of(errors->begin(), errors->end(), misses); });
 }
 
 
@@ -2658,6 +2671,7 @@ thread_local uint64_t GlobalScope::Impl::endlessBases = 0;
 thread_local uint64_t GlobalScope::Impl::outermostTrips = 0;
 thread_local GlobalScope::Impl::SubstTypeMemo* GlobalScope::Impl::substTypeMemo = nullptr;
 thread_local std::vector<GlobalScope::Impl::TypeInProgress> GlobalScope::Impl::typesInProgress;
+thread_local std::vector<GlobalScope::Impl::UseInProgress> GlobalScope::Impl::usesInProgress;
 thread_local int GlobalScope::Impl::cycleCutAt = INT_MAX;
 thread_local uint64_t GlobalScope::Impl::pointerComparisons = 0;
 thread_local uint64_t GlobalScope::Impl::placeRanWrites = 0;
@@ -3465,7 +3479,7 @@ bool GlobalScope::variableTemplateArgs(NameExpr* n, VariableDecl* v, const Ty* o
     classes = impl->substFor(owner);
   bool known = inExpressionContext(impl, n, file, context, args, hooks, [&](const auto& ctx)
   { return impl->variableTemplateSource(v, n->name.last(), ctx, 0, false, chosen, nullptr, &bound, owner ? &classes : nullptr) != nullptr; });
-  own = impl->templateArgs(bound, v);
+  own = impl->templateArgs(known ? bound : Subst{}, v);
   return known;
 }
 

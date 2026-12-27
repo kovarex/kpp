@@ -25,16 +25,44 @@ struct Iterator
   using reference = Reference;
 };
 
-// What an iterator type yields (std::iterator_traits): a pointer's from the pointer, an iterator
-// class's from its value_type, difference_type and the rest.
+private template<typename It, typename = void>
+struct IteratorValueOf {};
 template<typename It>
-struct IteratorTraits
+struct IteratorValueOf<It, VoidT<typename It::value_type>> { using value_type = typename It::value_type; };
+
+private template<typename It, typename = void>
+struct IteratorDifferenceOf {};
+template<typename It>
+struct IteratorDifferenceOf<It, VoidT<typename It::difference_type>> { using difference_type = typename It::difference_type; };
+
+private template<typename It, typename = void>
+struct IteratorPointerOf {};
+template<typename It>
+struct IteratorPointerOf<It, VoidT<typename It::pointer>> { using pointer = typename It::pointer; };
+
+private template<typename It, typename = void>
+struct IteratorReferenceOf {};
+template<typename It>
+struct IteratorReferenceOf<It, VoidT<typename It::reference>> { using reference = typename It::reference; };
+
+private template<typename It, typename = void>
+struct IteratorCategoryOf {};
+
+template<typename It>
+struct IteratorCategoryOf<It, VoidT<typename It::iterator_category>>
 {
-  using value_type = typename It::value_type;
-  using difference_type = typename It::difference_type;
-  using pointer = typename It::pointer;
-  using reference = typename It::reference;
   using iterator_category = typename It::iterator_category;
+};
+
+// What an iterator type yields (std::iterator_traits): a pointer's from the pointer, an iterator
+// class's from its value_type, difference_type and the rest, each that the class declares.
+template<typename It>
+struct IteratorTraits : IteratorValueOf<It>,
+                        IteratorDifferenceOf<It>,
+                        IteratorPointerOf<It>,
+                        IteratorReferenceOf<It>,
+                        IteratorCategoryOf<It>
+{
 };
 
 template<typename T>

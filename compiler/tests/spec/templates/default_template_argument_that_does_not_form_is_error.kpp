@@ -1,0 +1,93 @@
+// spec: a default template argument that does not form for the arguments written is an error where the template is named without that argument ([temp.names], [temp.param] 14): a type that the argument lacks or keeps private (`typename U = typename T::Own`), one inside another template's argument, a constant, a decltype, the type of a constant parameter, one before a pack, an alias template's whose type does not name it, a variable template's and a member template's; in plain code at each use, in a template in the instance whose argument it is
+// factorio: none; until 2026-12-27 a class whose default formed nothing was taken without a word, `Slot<Nothing>* p` and `Slot<Nothing>::SIZE` alike, unless the default picked among partial specializations or code generation needed its layout
+// error: default_template_argument_that_does_not_form_is_error.kpp:55: error: One<Nothing>: Slot<Nothing>: Nothing has no member 'Own' (in TT = One, T = Nothing)
+// error: default_template_argument_that_does_not_form_is_error.kpp:58: error: Slot<Nothing>: Nothing has no member 'Own'
+// error: default_template_argument_that_does_not_form_is_error.kpp:59: error: Picked<Nothing>: Nothing has no member 'Own'
+// error: default_template_argument_that_does_not_form_is_error.kpp:60: error: Nested<Nothing>: Nothing has no member 'Own'
+// error: default_template_argument_that_does_not_form_is_error.kpp:61: error: Counted<Nothing>: Nothing has no member 'COUNT'
+// error: default_template_argument_that_does_not_form_is_error.kpp:62: error: Slot<Nothing>: Nothing has no member 'Own'
+// error: default_template_argument_that_does_not_form_is_error.kpp:63: error: Slot<Nothing>: Nothing has no member 'Own'
+// error: default_template_argument_that_does_not_form_is_error.kpp:64: error: Picked<Nothing>: Nothing has no member 'Own'
+// error: default_template_argument_that_does_not_form_is_error.kpp:65: error: Slot<Nothing>: Nothing has no member 'Own'
+// error: default_template_argument_that_does_not_form_is_error.kpp:66: error: Picked<Nothing>: Nothing has no member 'Own'
+// error: default_template_argument_that_does_not_form_is_error.kpp:67: error: Made<Nothing>: Nothing has no member 'make'
+// error: default_template_argument_that_does_not_form_is_error.kpp:68: error: Pointed<Nothing>: Nothing has no member 'Own'
+// error: default_template_argument_that_does_not_form_is_error.kpp:69: error: BeforePack<Nothing>: Nothing has no member 'Own'
+// error: default_template_argument_that_does_not_form_is_error.kpp:70: error: TakeSlot<Nothing>: Nothing has no member 'Own'
+// error: default_template_argument_that_does_not_form_is_error.kpp:71: error: SIZE<Nothing>: Nothing has no member 'Own'
+// error: default_template_argument_that_does_not_form_is_error.kpp:72: error: In<int32, Nothing>: Nothing has no member 'Own'
+// error: default_template_argument_that_does_not_form_is_error.kpp:73: error: IN_SIZE<Nothing>: Nothing has no member 'Own'
+// error: default_template_argument_that_does_not_form_is_error.kpp:74: error: One<Nothing>: Slot<Nothing>: Nothing has no member 'Own'
+// error: default_template_argument_that_does_not_form_is_error.kpp:75: error: Slot<Hidden, int32>: Hidden::Own is private
+// error: default_template_argument_that_does_not_form_is_error.kpp:76: error: Slot<int32>: int32 has no member 'Own'
+// error: default_template_argument_that_does_not_form_is_error.kpp:79: error: Slot<Nothing>: Nothing has no member 'Own' (in T = Nothing)
+// error: default_template_argument_that_does_not_form_is_error.kpp:80: error: Picked<Nothing>: Nothing has no member 'Own' (in T = Nothing)
+// error: default_template_argument_that_does_not_form_is_error.kpp:81: error: Counted<Nothing>: Nothing has no member 'COUNT' (in T = Nothing)
+// error: default_template_argument_that_does_not_form_is_error.kpp:82: error: SIZE<Nothing>: Nothing has no member 'Own' (in T = Nothing)
+// error: default_template_argument_that_does_not_form_is_error.kpp:83: error: Nested<Nothing>: Nothing has no member 'Own' (in T = Nothing)
+class Hidden
+{
+public:
+  i32 v = 0;
+
+private:
+  using Own = i32;
+};
+struct Nothing { i32 v = 0; };
+struct Host { using Own = i32; static constexpr i32 COUNT = 2; static i32 make() { return 3; } };
+template<typename T> struct Take { i32 v = 0; };
+template<typename T, typename U = typename T::Own> struct Slot { using Type = i32; static constexpr i32 SIZE = 4; i32 v = 0; };
+template<typename T, typename U = typename T::Own> struct Picked { using Type = i32; i32 v = 0; };
+template<typename T> struct Picked<T, i32> { using Type = i8; i32 v = 1; };
+template<typename T, typename U = Take<typename T::Own>> struct Nested { i32 v = 0; };
+template<typename T, i32 N = T::COUNT> struct Counted { i32 v = N; };
+template<typename T, typename U = decltype(T::make())> struct Made { i32 v = 0; };
+template<typename T, typename T::Own* P = nullptr> struct Pointed { i32 v = 0; };
+template<typename T, typename U = typename T::Own, typename... Rest> struct BeforePack { i32 v = 0; };
+template<typename T, typename U = typename T::Own> using TakeSlot = Take<T>;
+template<typename T, typename U = typename T::Own> constexpr i32 SIZE = i32(sizeof(U));
+template<typename T> using One = Slot<T>;
+template<typename T> struct Outer
+{
+  template<typename U, typename V = typename U::Own> struct In { i32 v = 0; };
+  template<typename U, typename V = typename U::Own> static constexpr i32 IN_SIZE = 5;
+};
+template<template<typename> typename TT, typename T> struct Applied { TT<T>* applied = nullptr; };
+
+// In plain code, at each use.
+Slot<Nothing>* global = nullptr;
+struct Member { Picked<Nothing>* member = nullptr; };
+struct Derived : Nested<Nothing> {};
+i32 parameter(Counted<Nothing>*) { return 0; }
+i32 pointer() { Slot<Nothing>* p = nullptr; return p == nullptr; }
+i32 object() { Slot<Nothing> slot; return slot.v; }
+i32 size() { return i32(sizeof(Picked<Nothing>)); }
+i32 qualifier() { return Slot<Nothing>::SIZE; }
+i32 qualifiedType() { Picked<Nothing>::Type* p = nullptr; return p == nullptr; }
+i32 calledStatic() { Made<Nothing>* p = nullptr; return p == nullptr; }
+i32 constantParameter() { Pointed<Nothing>* p = nullptr; return p == nullptr; }
+i32 beforePack() { BeforePack<Nothing>* p = nullptr; return p == nullptr; }
+i32 throughAlias() { TakeSlot<Nothing>* p = nullptr; return p == nullptr; }
+i32 variableTemplate() { return SIZE<Nothing>; }
+i32 memberTemplate() { Outer<i32>::In<Nothing>* p = nullptr; return p == nullptr; }
+i32 memberVariable() { return Outer<i32>::IN_SIZE<Nothing>; }
+i32 aliasOfOne() { One<Nothing>* p = nullptr; return p == nullptr; }
+i32 hidden() { Slot<Hidden>* p = nullptr; return p == nullptr; }
+i32 number() { Slot<i32>* p = nullptr; return p == nullptr; }
+
+// In the instance whose argument it is.
+template<typename T> i32 slotOf() { Slot<T>* p = nullptr; return p == nullptr; }
+template<typename T> i32 pickedOf() { typename Picked<T>::Type* p = nullptr; return p == nullptr; }
+template<typename T> i32 countedOf() { return Counted<T>().v; }
+template<typename T> i32 sizeOf() { return SIZE<T>; }
+template<typename T> struct Holder { Nested<T>* nested = nullptr; };
+
+i32 main()
+{
+  Applied<One, Host> host;
+  Applied<One, Nothing> nothing;
+  std::println(host.applied == nullptr, nothing.applied == nullptr);
+  std::println(slotOf<Host>(), pickedOf<Host>(), countedOf<Host>(), sizeOf<Host>(), Holder<Host>().nested == nullptr);
+  std::println(slotOf<Nothing>(), pickedOf<Nothing>(), countedOf<Nothing>(), sizeOf<Nothing>(), Holder<Nothing>().nested == nullptr);
+  return 0;
+}

@@ -1,0 +1,75 @@
+// spec: a name that a function template's signature writes in a template's argument list has to form for each element of the pack expansion it stands in ([temp.deduct] 8, [temp.variadic] 5): with the element of a pack of types, of a pack of numbers and of both, in the parameters of a function type, and where an alias template drops it (`Drop<typename Ts::Own...>*`); one in a function type, an array, a reference and a pointer to a member likewise; in constants and in the program
+// factorio: none; until 2026-12-27 8 of these 14 lines were wrong, silently: a function that writes `Drop<typename Ts::Own...>*` was left out for every pack, one that writes `Drop<void (*)(typename Ts::Own...)>*` was taken for every one
+struct With { using Own = i32; static constexpr i32 COUNT = 3; };
+struct Bare { i32 v = 0; };
+template<typename T> struct Held { using Type = T; T value = T(); };
+template<typename... Ts> struct Row { static constexpr i32 COUNT = i32(sizeof...(Ts)); };
+template<i32... Is> struct Seq {};
+template<bool FIRST, typename X, typename Y> struct Choose { using Type = X; };
+template<typename X, typename Y> struct Choose<false, X, Y> { using Type = Y; };
+template<typename... Ts> using Drop = void;
+constexpr Seq<0, 1> SEQ{};
+constexpr Row<i32, i16*> ROW{};
+constexpr Row<With, With> BOTH{};
+constexpr Row<With, Bare> HALF{};
+constexpr Row<> NONE{};
+constexpr Row<i8, i32>* CHOSEN = nullptr;
+constexpr Row<i32, i32>* NOT_CHOSEN = nullptr;
+constexpr Row<i32, i16*>* SAME = nullptr;
+constexpr Row<i32, i16>* OTHER = nullptr;
+
+// The pattern names the element of a pack of types and that of a pack of numbers.
+template<typename... Ts, i32... Is>
+constexpr i32 indexed(Row<Ts...>, Seq<Is...>, Row<typename Choose<(Is >= 1), i32, i8>::Type...>*) { return 1; }
+constexpr i32 indexed(...) { return 2; }
+template<typename... Ts> constexpr i32 elements(Row<Ts...>, Row<typename Held<Ts>::Type...>*) { return 1; }
+constexpr i32 elements(...) { return 2; }
+template<typename... Ts, i32... Is>
+constexpr Row<typename Choose<(Is >= 1), Ts, With>::Type...>* result(Row<Ts...>, Seq<Is...>) { return nullptr; }
+template<typename... Ts, i32... Is, typename U = Row<typename Choose<(Is >= 1), i32, i8>::Type...>>
+constexpr i32 defaulted(Row<Ts...>, Seq<Is...>) { return U::COUNT; }
+constexpr i32 defaulted(...) { return -1; }
+
+// What an alias template drops has to form for each element as well.
+template<typename... Ts> constexpr i32 dropped(Row<Ts...>, Drop<typename Ts::Own...>*) { return 1; }
+constexpr i32 dropped(...) { return 2; }
+template<typename... Ts> constexpr i32 inFunction(Row<Ts...>, Drop<void (*)(typename Ts::Own...)>*) { return 1; }
+constexpr i32 inFunction(...) { return 2; }
+template<typename... Ts> constexpr i32 nested(Row<Ts...>, Drop<Held<typename Ts::Own>...>*) { return 1; }
+constexpr i32 nested(...) { return 2; }
+template<typename... Ts, i32... Is>
+constexpr i32 chosen(Row<Ts...>, Seq<Is...>, Drop<typename Choose<(Is >= 1), Ts, With>::Type::Own...>*) { return 1; }
+constexpr i32 chosen(...) { return 2; }
+
+// One name in a function type, an array, a reference, a pointer to a member.
+template<typename T> constexpr i32 parameter(T, Drop<void (*)(i32, Held<typename T::Own>)>*) { return 1; }
+constexpr i32 parameter(...) { return 2; }
+template<typename T> constexpr i32 returned(T, Drop<typename T::Own (*)()>*) { return 1; }
+constexpr i32 returned(...) { return 2; }
+template<typename T> constexpr i32 rows(T, Drop<typename T::Own[3]>*) { return 1; }
+constexpr i32 rows(...) { return 2; }
+template<typename T> constexpr i32 member(T, Drop<typename T::Own Held<T>::*>*) { return 1; }
+constexpr i32 member(...) { return 2; }
+template<typename T> constexpr i32 reference(T, Drop<const typename T::Own&>*) { return 1; }
+constexpr i32 reference(...) { return 2; }
+
+i32 main()
+{
+  std::println("indexed ", indexed(ROW, SEQ, CHOSEN), " ", indexed(ROW, SEQ, NOT_CHOSEN));
+  std::println("elements ", elements(ROW, SAME), " ", elements(ROW, OTHER));
+  std::println("result ", std::isSame<decltype(result(Row<Bare, i64>(), SEQ)), Row<With, i64>*>);
+  std::println("defaulted ", defaulted(ROW, SEQ));
+  std::println("dropped ", dropped(BOTH, nullptr), " ", dropped(HALF, nullptr), " ", dropped(NONE, nullptr));
+  std::println("inFunction ", inFunction(BOTH, nullptr), " ", inFunction(HALF, nullptr), " ", inFunction(NONE, nullptr));
+  std::println("nested ", nested(BOTH, nullptr), " ", nested(HALF, nullptr), " ", nested(NONE, nullptr));
+  std::println("chosen ", chosen(Row<Bare, With>(), SEQ, nullptr), " ", chosen(HALF, SEQ, nullptr));
+  std::println("parameter ", parameter(With(), nullptr), " ", parameter(Bare(), nullptr));
+  std::println("returned ", returned(With(), nullptr), " ", returned(Bare(), nullptr));
+  std::println("rows ", rows(With(), nullptr), " ", rows(Bare(), nullptr));
+  std::println("member ", member(With(), nullptr), " ", member(Bare(), nullptr));
+  std::println("reference ", reference(With(), nullptr), " ", reference(Bare(), nullptr));
+  constexpr i32 inConstant = dropped(HALF, nullptr) * 10 + inFunction(HALF, nullptr);
+  constexpr i32 inConstants = parameter(Bare(), nullptr) * 10 + rows(Bare(), nullptr);
+  std::println("constants ", inConstant, " ", inConstants);
+  return 0;
+}

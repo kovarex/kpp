@@ -230,7 +230,7 @@ auto codegen::Emitter::followsUndeclared(Node* at, const std::string& message) -
   // Until 2026-12-22 a function whose result's type was mistyped (`Mter made(i32 value)`) was an error at each use in other functions too:
   // "a call to std::println with 3 arguments, which takes 1 (and the overload resolution let it through)" for `println("a ",
   // made(3).twice(), " b")`, "binding an unrelated class to a reference (Meter to const ?&)", "'append' of std::Vector<?> is no data member".
-  if (!global.undeclaredReported())
+  if (!global.missingNameReported(checkerChecked, checkedLambda))
     return false;
   if (message.find('?') != std::string::npos || message.find("<unknown>") != std::string::npos)
     return true;
@@ -247,7 +247,8 @@ auto codegen::Emitter::followsUndeclared(Node* at, const std::string& message) -
   if (at && at->kind == NodeKind::VariableDecl)
   {
     auto* v = static_cast<VariableDecl*>(at);
-    if (global.holdsUnknown(declType(v)) || global.checkerErrorOn(currentFile, v->type)) // (`i32 values[missing(3)];`)
+    if (global.holdsUnknown(declType(v)) || global.checkerErrorOn(currentFile, v->type, checkerChecked, checkedLambda) || // (`i32 values[missing(3)];`)
+        global.checkerErrorOn(currentFile, v->bitfield, checkerChecked, checkedLambda))
       return true;
     at = v->init;
   }
@@ -255,13 +256,19 @@ auto codegen::Emitter::followsUndeclared(Node* at, const std::string& message) -
     at = static_cast<EnumeratorDecl*>(at)->value;
   else if (at && at->kind == NodeKind::IfStmt)
     at = static_cast<IfStmt*>(at)->cond;
+  else if (at && at->kind == NodeKind::ReturnStmt)
+  {
+    if (returnUnknown)
+      return true;
+    at = static_cast<ReturnStmt*>(at)->value;
+  }
   auto isExpression = [](Node* n) { return n && n->kind >= NodeKind::NameExpr && n->kind <= NodeKind::ParenExpr; };
   if (!isExpression(at))
     return false;
   bool found = false;
   // (a braced list has no type of its own, whatever it holds: `Packet packet{};`, whose layout is what is not supported)
   forEachNode(at, [&](Node* n) { found = found || (isExpression(n) && n->kind != NodeKind::BraceInitExpr && unknown(static_cast<Expr*>(n)->ty)); });
-  return found || global.checkerErrorOn(currentFile, at);
+  return found || global.checkerErrorOn(currentFile, at, checkerChecked, checkedLambda);
 }
 
 auto codegen::Emitter::followsUndeclared(const Ty* t) -> bool

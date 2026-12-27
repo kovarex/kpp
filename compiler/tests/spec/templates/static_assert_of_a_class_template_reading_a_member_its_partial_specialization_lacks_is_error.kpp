@@ -1,6 +1,6 @@
 // spec: a class template's static_assert is checked for each instance under its arguments: `Holder<T>::Value` of a T whose Holder is a partial specialization that declares no Value is no constant, so Check<int32[4]> is an error (clang: "no member named 'Value' in 'Holder<int[4]>'"), and so is a sizeof of it; Check<int32> is not
-// error: static_assert_of_a_class_template_reading_a_member_its_partial_specialization_lacks_is_error.kpp:19: error: static assertion whose condition the compiler cannot evaluate yet
-// error: static_assert_of_a_class_template_reading_a_member_its_partial_specialization_lacks_is_error.kpp:20: error: static assertion whose condition the compiler cannot evaluate yet
+// error: static_assert_of_a_class_template_reading_a_member_its_partial_specialization_lacks_is_error.kpp:19: error: Holder<int32[4]> has no member 'Value' (in T = int32[4])
+// error: static_assert_of_a_class_template_reading_a_member_its_partial_specialization_lacks_is_error.kpp:20: error: Holder<int32[4]> has no member 'Value' (in T = int32[4])
 // found by the edit fuzzer's finding of seed 117 (2026-12-14): both read the primary template's Value (7, 4 bytes), to which the walk of the class template's own text had bound the name, and passed, silently
 template<typename T>
 struct Holder

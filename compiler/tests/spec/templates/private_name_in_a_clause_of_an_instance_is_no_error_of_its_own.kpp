@@ -1,0 +1,69 @@
+// spec: what a requires clause or a type constraint in an instance's code names is put in where a call or a use asks whether it holds ([temp.inst] 17): a name there that is private to the argument, `requires (sizeof(T) > 0 || T::LIMIT == 1)`, leaves its own atomic constraint unsatisfied and is no error of the instance; of a function, a member function, a member template, a member class template, a member variable template, a friend, a lambda, a class template and a variable template
+// factorio: none; until 2026-12-27 each such clause was an error of its instance, "Shut::LIMIT is private, named in the function value (in T = Shut)", as soon as the instance was used, where its other side holds as well
+class Shut
+{
+  using Own = i64;
+  static constexpr i32 LIMIT = 1;
+  static i32 make() { return 1; }
+
+public:
+  i32 x = 0;
+};
+
+template<typename T>
+struct Take
+{
+  static constexpr i32 VALUE = 1;
+};
+
+template<typename T>
+concept Any = sizeof(T) > 0;
+
+template<typename T> requires (sizeof(T) > 0 || std::isSame<Take<typename T::Own>, i32>) i32 type(i32) { return 1; }
+template<typename T> i32 type(...) { return 2; }
+template<typename T> requires (sizeof(T) > 0 || T::LIMIT == 1) i32 value(i32) { return 1; }
+template<typename T> i32 value(...) { return 2; }
+template<typename T> requires (sizeof(T) == 0 || T::LIMIT == 1) i32 neither(i32) { return 1; }
+template<typename T> i32 neither(...) { return 2; }
+template<typename T> requires (Any<T> || Any<typename T::Own>) i32 concepts(i32) { return 1; }
+template<typename T> i32 concepts(...) { return 2; }
+template<typename T> i32 trailing(i32) requires (sizeof(T) > 0 || T::make() == 1) { return 1; }
+template<typename T> i32 trailing(...) { return 2; }
+
+template<typename T>
+i32 lambda()
+{
+  auto either = []<typename U>(U) requires (sizeof(U) > 0 || T::LIMIT == 1) { return 1; };
+  return either(1);
+}
+
+template<typename T>
+struct Row
+{
+  i32 of() requires (sizeof(T) > 0 || T::LIMIT == 1) { return 1; }
+  i32 closed() requires (T::LIMIT == 1) { return 1; }
+  i32 closed() { return 2; }
+  template<typename U> requires (sizeof(U) > 0 || T::LIMIT == 1) i32 inner(U) { return 1; }
+  template<typename U> requires (sizeof(U) > 0 || T::LIMIT == 1) struct Cell { static constexpr i32 VALUE = 1; };
+  template<typename U> requires (sizeof(U) > 0 || T::LIMIT == 1) static constexpr i32 SIZE = 1;
+  friend i32 use(Row&) requires (sizeof(T) > 0 || T::LIMIT == 1) { return 1; }
+};
+
+template<typename T> requires (sizeof(T) > 0 || T::LIMIT == 1)
+struct Box
+{
+  static constexpr i32 VALUE = 1;
+};
+
+template<typename T> requires (sizeof(T) > 0 || T::LIMIT == 1)
+constexpr i32 SIZE = 1;
+
+i32 main()
+{
+  std::println("functions ", type<Shut>(0), value<Shut>(0), neither<Shut>(0), concepts<Shut>(0), trailing<Shut>(0),
+               lambda<Shut>());
+  Row<Shut> row;
+  std::println("members ", row.of(), row.closed(), row.inner(1), Row<Shut>::Cell<i32>::VALUE, Row<Shut>::SIZE<i32>, use(row));
+  std::println("templates ", Box<Shut>::VALUE, SIZE<Shut>);
+  return 0;
+}

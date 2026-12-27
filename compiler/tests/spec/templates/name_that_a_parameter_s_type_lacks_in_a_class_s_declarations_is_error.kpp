@@ -1,0 +1,137 @@
+// spec: what the declarations of a class template name of a parameter's argument that lacks it is an error of each instance that something looks into, whether the member is used or not ([temp.inst] 3): a data member's, a static member's and an alias's type, a function's result and parameter, a template's argument, a base, a friend's and a member template's parameter, `decltype(T::SIZE)`; a nested class's declarations where the nested class is used
+// factorio: none; until 2026-12-27 all but the base were taken, silently: `typename T::Inner* p` of a T without an Inner was an int*
+// error: name_that_a_parameter_s_type_lacks_in_a_class_s_declarations_is_error.kpp:33: error: Bare has no member 'Inner' (in T = Bare)
+// error: name_that_a_parameter_s_type_lacks_in_a_class_s_declarations_is_error.kpp:39: error: Bare has no member 'Inner' (in T = Bare)
+// error: name_that_a_parameter_s_type_lacks_in_a_class_s_declarations_is_error.kpp:45: error: Bare has no member 'Inner' (in T = Bare)
+// error: name_that_a_parameter_s_type_lacks_in_a_class_s_declarations_is_error.kpp:51: error: Bare has no member 'Inner' (in T = Bare)
+// error: name_that_a_parameter_s_type_lacks_in_a_class_s_declarations_is_error.kpp:57: error: Bare has no member 'Inner' (in T = Bare)
+// error: name_that_a_parameter_s_type_lacks_in_a_class_s_declarations_is_error.kpp:63: error: Bare has no member 'Inner' (in T = Bare)
+// error: name_that_a_parameter_s_type_lacks_in_a_class_s_declarations_is_error.kpp:67: error: Bare has no member 'Inner' (in T = Bare)
+// error: name_that_a_parameter_s_type_lacks_in_a_class_s_declarations_is_error.kpp:74: error: Bare has no member 'Inner' (in T = Bare)
+// error: name_that_a_parameter_s_type_lacks_in_a_class_s_declarations_is_error.kpp:80: error: Bare has no member 'Inner' (in T = Bare)
+// error: name_that_a_parameter_s_type_lacks_in_a_class_s_declarations_is_error.kpp:86: error: Bare has no member 'SIZE' (in T = Bare)
+// error: name_that_a_parameter_s_type_lacks_in_a_class_s_declarations_is_error.kpp:94: error: Bare has no member 'Inner' (in T = Bare)
+// error: name_that_a_parameter_s_type_lacks_in_a_class_s_declarations_is_error.kpp:114: error: the layout of Take<<unknown>>: the argument for T is a type the compiler could not resolve (in ofBase())
+struct Host
+{
+  using Inner = i64;
+  static constexpr i32 SIZE = 2;
+};
+
+struct Bare
+{
+};
+
+template<typename T>
+struct Take
+{
+};
+
+template<typename T>
+struct OfMember
+{
+  typename T::Inner* p = nullptr;
+};
+
+template<typename T>
+struct OfResult
+{
+  typename T::Inner* get() { return nullptr; }
+};
+
+template<typename T>
+struct OfParameter
+{
+  void set(typename T::Inner*) {}
+};
+
+template<typename T>
+struct OfStatic
+{
+  static typename T::Inner* p = nullptr;
+};
+
+template<typename T>
+struct OfAlias
+{
+  using Mine = typename T::Inner;
+};
+
+template<typename T>
+struct OfArgument
+{
+  Take<typename T::Inner>* p = nullptr;
+};
+
+template<typename T>
+struct OfBase : Take<typename T::Inner>
+{
+};
+
+template<typename T>
+struct OfFriend
+{
+  friend i32 use(OfFriend&, typename T::Inner*) { return 1; }
+};
+
+template<typename T>
+struct OfMemberTemplate
+{
+  template<typename U> void set(U, typename T::Inner*) {}
+};
+
+template<typename T>
+struct OfDecltype
+{
+  decltype(T::SIZE)* p = nullptr;
+};
+
+template<typename T>
+struct OfNested
+{
+  struct Cell
+  {
+    typename T::Inner* p = nullptr;
+  };
+
+  i32 run() { return Cell().p ? 1 : 2; }
+  i32 rest() { return 3; }
+};
+
+i32 good()
+{
+  return i32(sizeof(OfMember<Host>) + sizeof(OfResult<Host>) + sizeof(OfParameter<Host>) + sizeof(OfStatic<Host>) +
+             sizeof(OfAlias<Host>) + sizeof(OfArgument<Host>) + sizeof(OfBase<Host>) + sizeof(OfFriend<Host>) +
+             sizeof(OfMemberTemplate<Host>) + sizeof(OfDecltype<Host>) + OfNested<Host>().run());
+}
+
+i32 ofMember() { return i32(sizeof(OfMember<Bare>)); }
+i32 ofResult() { return i32(sizeof(OfResult<Bare>)); }
+i32 ofParameter() { return i32(sizeof(OfParameter<Bare>)); }
+i32 ofStatic() { return i32(sizeof(OfStatic<Bare>)); }
+i32 ofAlias() { return i32(sizeof(OfAlias<Bare>)); }
+i32 ofArgument() { return i32(sizeof(OfArgument<Bare>)); }
+i32 ofBase() { return i32(sizeof(OfBase<Bare>)); }
+i32 ofFriend() { return i32(sizeof(OfFriend<Bare>)); }
+i32 ofMemberTemplate() { return i32(sizeof(OfMemberTemplate<Bare>)); }
+i32 ofDecltype() { return i32(sizeof(OfDecltype<Bare>)); }
+i32 ofNestedUnused() { return OfNested<i64>().rest(); }
+i32 ofNested() { return OfNested<Bare>().run(); }
+
+i32 main()
+{
+  std::println(good());
+  std::println(ofMember());
+  std::println(ofResult());
+  std::println(ofParameter());
+  std::println(ofStatic());
+  std::println(ofAlias());
+  std::println(ofArgument());
+  std::println(ofBase());
+  std::println(ofFriend());
+  std::println(ofMemberTemplate());
+  std::println(ofDecltype());
+  std::println(ofNestedUnused());
+  std::println(ofNested());
+  return 0;
+}

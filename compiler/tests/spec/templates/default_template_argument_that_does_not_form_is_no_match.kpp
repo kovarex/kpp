@@ -1,0 +1,101 @@
+// spec: a template named in a signature, a requirement, a requires clause or a partial specialization whose default argument does not form for the arguments there, or whose own type where it is an alias template, leaves the function out, makes the requirement false and the clause unsatisfied, and matches no specialization ([temp.deduct] 8), also where the type made of it does not hold the part; in constants and in the program
+// factorio: none; until 2026-12-27 `requires { typename Slot<T>; }`, `requires { sizeof(Slot<T>); }` and `requires { SEVEN<T>; }` held for every T, and a signature that writes Num<SEVEN<T>> took every argument, silently
+struct Host { struct Own { i32 v = 1; }; static constexpr i32 COUNT = 3; static i32 make() { return 1; } };
+struct Nothing { i32 v = 1; };
+template<typename U> struct Take { i32 v = 0; };
+template<i32 N> struct Num { i32 v = N; };
+template<typename T> struct Same { using Type = T; };
+template<typename T, typename U = typename T::Own> struct Slot { i32 v = 0; };
+template<typename T, i32 N = T::COUNT> struct Counted { i32 v = 0; };
+template<typename T, typename U = decltype(T::make())> struct Made { i32 v = 0; };
+template<typename T, typename U = typename T::Own> using TakeSlot = Take<T>;
+template<typename T> using TakeOwn = Take<typename T::Own>;
+template<typename T> using Number = i32;
+template<typename T> using Dropped = Number<typename T::Own>;
+template<typename T> constexpr typename T::Own MADE{};
+template<typename T, typename U = typename T::Own> constexpr i32 SEVEN = 7;
+
+// A function template whose signature names one is left out.
+template<typename T> constexpr i32 slot(T, typename Same<Slot<T>>::Type*) { return 1; }
+constexpr i32 slot(...) { return 2; }
+template<typename T> constexpr i32 counted(T, typename Same<Counted<T>>::Type*) { return 1; }
+constexpr i32 counted(...) { return 2; }
+template<typename T> constexpr i32 made(T, typename Same<Made<T>>::Type*) { return 1; }
+constexpr i32 made(...) { return 2; }
+template<typename T> constexpr i32 takeSlot(T, typename Same<TakeSlot<T>>::Type*) { return 1; }
+constexpr i32 takeSlot(...) { return 2; }
+template<typename T> constexpr i32 dropped(T, Dropped<T>*) { return 1; }
+constexpr i32 dropped(...) { return 2; }
+template<typename T, typename U = Slot<T>> constexpr i32 defaulted(T) { return 1; }
+constexpr i32 defaulted(...) { return 2; }
+template<typename T, i32 N = SEVEN<T>> constexpr i32 number(T) { return 1; }
+constexpr i32 number(...) { return 2; }
+template<typename T, i32 N = sizeof(Take<typename T::Own>*)> constexpr i32 size(T) { return 1; }
+constexpr i32 size(...) { return 2; }
+template<typename T, typename U = void (*)(typename T::Own)> constexpr i32 pointer(T) { return 1; }
+constexpr i32 pointer(...) { return 2; }
+template<typename T> constexpr i32 inConstant(T, Num<SEVEN<T>>*) { return 1; }
+constexpr i32 inConstant(...) { return 2; }
+template<typename T> constexpr Slot<T>* result(T) { return nullptr; }
+constexpr i32 result(...) { return 2; }
+
+// A requirement that names one is not met, a clause not satisfied.
+template<typename T> concept HasSlot = requires { typename Slot<T>; };
+template<typename T> concept HasCounted = requires { typename Counted<T>; };
+template<typename T> concept HasMade = requires { typename Made<T>; };
+template<typename T> concept HasTakeSlot = requires { typename TakeSlot<T>; };
+template<typename T> concept HasTakeOwn = requires { typename TakeOwn<T>; };
+template<typename T> concept HasDropped = requires { typename Dropped<T>; };
+template<typename T> concept HasSeven = requires { SEVEN<T>; };
+template<typename T> concept HasSize = requires { sizeof(Slot<T>); };
+template<typename T> concept HasObject = requires (Slot<T> object) { object.v; };
+template<typename T> concept SevenIsSeven = SEVEN<T> == 7;
+template<typename T> requires (sizeof(Slot<T>) > 0) constexpr i32 clause(T) { return 1; }
+constexpr i32 clause(...) { return 2; }
+
+// A partial specialization that names one does not match.
+template<typename T, typename = void> struct SlotOf { static constexpr i32 KIND = 2; };
+template<typename T> struct SlotOf<T, std::VoidT<Slot<T>*>> { static constexpr i32 KIND = 1; };
+template<typename T, typename = void> struct SevenOf { static constexpr i32 KIND = 2; };
+template<typename T> struct SevenOf<T, std::VoidT<decltype(SEVEN<T>)>> { static constexpr i32 KIND = 1; };
+
+template<typename T> i32 branch()
+{
+  if constexpr (requires { typename Slot<T>; })
+    return Slot<T>().v + 1;
+  return 2;
+}
+
+i32 main()
+{
+  Host host;
+  Nothing nothing;
+  std::println("slot ", slot(host, nullptr), " ", slot(nothing, nullptr));
+  std::println("counted ", counted(host, nullptr), " ", counted(nothing, nullptr));
+  std::println("made ", made(host, nullptr), " ", made(nothing, nullptr));
+  std::println("takeSlot ", takeSlot(host, nullptr), " ", takeSlot(nothing, nullptr));
+  std::println("dropped ", dropped(host, nullptr), " ", dropped(nothing, nullptr));
+  std::println("defaulted ", defaulted(host), " ", defaulted(nothing));
+  std::println("number ", number(host), " ", number(nothing));
+  std::println("size ", size(host), " ", size(nothing));
+  std::println("pointer ", pointer(host), " ", pointer(nothing));
+  std::println("inConstant ", inConstant(host, nullptr), " ", inConstant(nothing, nullptr));
+  std::println("result ", result(host) == nullptr, " ", result(nothing));
+  std::println("HasSlot ", HasSlot<Host>, " ", HasSlot<Nothing>);
+  std::println("HasCounted ", HasCounted<Host>, " ", HasCounted<Nothing>);
+  std::println("HasMade ", HasMade<Host>, " ", HasMade<Nothing>);
+  std::println("HasTakeSlot ", HasTakeSlot<Host>, " ", HasTakeSlot<Nothing>);
+  std::println("HasTakeOwn ", HasTakeOwn<Host>, " ", HasTakeOwn<Nothing>);
+  std::println("HasDropped ", HasDropped<Host>, " ", HasDropped<Nothing>);
+  std::println("HasSeven ", HasSeven<Host>, " ", HasSeven<Nothing>);
+  std::println("HasSize ", HasSize<Host>, " ", HasSize<Nothing>);
+  std::println("HasObject ", HasObject<Host>, " ", HasObject<Nothing>);
+  std::println("SevenIsSeven ", SevenIsSeven<Host>, " ", SevenIsSeven<Nothing>);
+  std::println("clause ", clause(host), " ", clause(nothing));
+  std::println("SlotOf ", SlotOf<Host>::KIND, " ", SlotOf<Nothing>::KIND);
+  std::println("SevenOf ", SevenOf<Host>::KIND, " ", SevenOf<Nothing>::KIND);
+  std::println("branch ", branch<Host>(), " ", branch<Nothing>());
+  constexpr i32 all = slot(Nothing(), nullptr) * 1000 + defaulted(Nothing()) * 100 + number(Nothing()) * 10 + clause(Nothing());
+  std::println("constants ", all, " ", MADE<Host>.v);
+  return 0;
+}

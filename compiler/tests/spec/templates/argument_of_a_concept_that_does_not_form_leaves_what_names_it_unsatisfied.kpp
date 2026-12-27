@@ -1,0 +1,100 @@
+// spec: an argument of a concept that does not form for a template's arguments (a type that they lack or that is private, a constant that does not fit) leaves the atomic constraints of the concept unsatisfied that name its parameter, no other ([temp.constr.normal] 1.4, [temp.constr.atomic] 3): written in a requires clause, a nested requirement, a type constraint, a default argument of the concept and an expansion, through another concept too; a compound requirement's type-constraint is given its arguments first ([expr.prim.req.compound] 1.3)
+// factorio: none; until 2026-12-27 a clause with such an argument was an error, "the requires clause of sized cannot be evaluated for T = Bare"
+struct Host
+{
+  using Own = i64;
+};
+
+struct Bare
+{
+};
+
+class Shut
+{
+  using Own = i64;
+};
+
+template<typename T>
+struct Take
+{
+};
+
+template<u8 N>
+struct Small
+{
+};
+
+template<typename T> concept Sized = sizeof(T) > 0;
+template<typename T> concept Any = true;
+template<typename T> concept Never = false;
+template<typename T> concept Either = sizeof(T) > 100 || true;
+template<typename T> concept Nested = Sized<T*> || Any<T>;
+template<typename T> concept Asked = requires { sizeof(T); } || true;
+template<typename T, typename U> concept First = sizeof(T) > 0;
+template<typename T, typename U> concept Second = sizeof(U) > 0;
+template<typename T, typename U = Take<typename T::Own>> concept Defaulted = sizeof(U) > 0;
+template<typename T, typename U = Take<typename T::Own>> concept DefaultedFirst = sizeof(T) > 0;
+template<typename... Ts> concept Pack = sizeof...(Ts) == 2;
+template<typename... Ts> concept PackSized = (Sized<Ts> && ...);
+
+template<typename T> requires Sized<typename T::Own> i32 sized(i32) { return 1; }
+template<typename T> i32 sized(...) { return 2; }
+template<typename T> requires Any<typename T::Own> i32 any(i32) { return 1; }
+template<typename T> i32 any(...) { return 2; }
+template<typename T> requires (!Never<typename T::Own>) i32 never(i32) { return 1; }
+template<typename T> i32 never(...) { return 2; }
+template<typename T> requires Either<typename T::Own> i32 either(i32) { return 1; }
+template<typename T> i32 either(...) { return 2; }
+template<typename T> requires Nested<Take<typename T::Own>> i32 nested(i32) { return 1; }
+template<typename T> i32 nested(...) { return 2; }
+template<typename T> requires Asked<typename T::Own> i32 asked(i32) { return 1; }
+template<typename T> i32 asked(...) { return 2; }
+template<typename T> requires First<i32, typename T::Own> i32 first(i32) { return 1; }
+template<typename T> i32 first(...) { return 2; }
+template<typename T> requires Second<i32, typename T::Own> i32 second(i32) { return 1; }
+template<typename T> i32 second(...) { return 2; }
+template<typename T> requires Defaulted<T> i32 defaulted(i32) { return 1; }
+template<typename T> i32 defaulted(...) { return 2; }
+template<typename T> requires DefaultedFirst<T> i32 defaultedFirst(i32) { return 1; }
+template<typename T> i32 defaultedFirst(...) { return 2; }
+template<typename... Ts> requires Pack<typename Ts::Own...> i32 pack(i32) { return 1; }
+template<typename... Ts> i32 pack(...) { return 2; }
+template<typename... Ts> requires PackSized<typename Ts::Own...> i32 packSized(i32) { return 1; }
+template<typename... Ts> i32 packSized(...) { return 2; }
+template<typename T> requires requires { requires Any<typename T::Own>; } i32 requirement(i32) { return 1; }
+template<typename T> i32 requirement(...) { return 2; }
+template<typename T> requires requires { { 1 } -> First<typename T::Own>; } i32 result(i32) { return 1; }
+template<typename T> i32 result(...) { return 2; }
+template<typename T, First<typename T::Own> U> i32 parameter(U) { return 1; }
+template<typename T> i32 parameter(...) { return 2; }
+template<typename T, Second<typename T::Own> U> i32 parameterSecond(U) { return 1; }
+template<typename T> i32 parameterSecond(...) { return 2; }
+template<i32 N> requires Sized<Small<N>> i32 fits(i32) { return 1; }
+template<i32 N> i32 fits(...) { return 2; }
+template<i32 N> requires Any<Small<N>> i32 anyFits(i32) { return 1; }
+template<i32 N> i32 anyFits(...) { return 2; }
+
+i32 main()
+{
+  std::println("sized ", sized<Host>(0), sized<Bare>(0), sized<Shut>(0), sized<i32>(0));
+  std::println("any ", any<Host>(0), any<Bare>(0), any<Shut>(0), any<i32>(0));
+  std::println("never ", never<Host>(0), never<Bare>(0), never<Shut>(0), never<i32>(0));
+  std::println("either ", either<Host>(0), either<Bare>(0), either<Shut>(0), either<i32>(0));
+  std::println("nested ", nested<Host>(0), nested<Bare>(0), nested<Shut>(0), nested<i32>(0));
+  std::println("asked ", asked<Host>(0), asked<Bare>(0), asked<Shut>(0), asked<i32>(0));
+  std::println("first ", first<Host>(0), first<Bare>(0), first<Shut>(0), first<i32>(0));
+  std::println("second ", second<Host>(0), second<Bare>(0), second<Shut>(0), second<i32>(0));
+  std::println("defaulted ", defaulted<Host>(0), defaulted<Bare>(0), defaulted<Shut>(0), defaulted<i32>(0));
+  std::println("defaultedFirst ", defaultedFirst<Host>(0), defaultedFirst<Bare>(0), defaultedFirst<Shut>(0),
+               defaultedFirst<i32>(0));
+  std::println("pack ", pack<Host, Host>(0), pack<Host, Bare>(0), pack<Host>(0), pack<Bare>(0));
+  std::println("packSized ", packSized<Host, Host>(0), packSized<Host, Bare>(0), packSized<Bare, Host>(0), packSized<>(0));
+  std::println("requirement ", requirement<Host>(0), requirement<Bare>(0), requirement<Shut>(0), requirement<i32>(0));
+  std::println("result ", result<Host>(0), result<Bare>(0), result<Shut>(0), result<i32>(0));
+  std::println("parameter ", parameter<Host>(0), parameter<Bare>(0), parameter<Shut>(0), parameter<i32>(0));
+  std::println("parameterSecond ", parameterSecond<Host>(0), parameterSecond<Bare>(0), parameterSecond<Shut>(0),
+               parameterSecond<i32>(0));
+  std::println("fits ", fits<3>(0), fits<300>(0));
+  std::println("anyFits ", anyFits<3>(0), anyFits<300>(0));
+  return 0;
+}

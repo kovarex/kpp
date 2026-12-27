@@ -933,7 +933,8 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
   currentReturn = ft->inner;
   // If the return type is unknown, pretend it's ptr so the function body can be emitted;
   // return statements will try to convert their value to a pointer (and throw if they can't).
-  if (!currentReturn || !currentReturn->isKnown())
+  returnUnknown = !currentReturn || !currentReturn->isKnown();
+  if (returnUnknown)
     currentReturn = types.pointer(types.voidType());
   sretAddr.clear();
   currentFunctionName = nameOverride.empty() ? functionName(original, args, classTy) : nameOverride;

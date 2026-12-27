@@ -1,0 +1,92 @@
+// spec: a requires-expression with a parameter whose type does not form for the arguments is false, whether a requirement names the parameter or not ([expr.prim.req.general] 5): a type or a constant that the argument lacks, or that is private to it, a template's argument that does not fit, of a parameter pack for any of its elements; in a requires clause, a concept, a function's body, a constant of a class and under a `!`
+// factorio: none; until 2026-12-27 `requires (typename T::Own* o) { sizeof(T); }` was true for a T without an Own, silently, and one with a private Own was an error of the instance
+class Shut
+{
+  using Own = i64;
+  static constexpr i32 LIMIT = 3;
+  static constexpr i32 make() { return 1; }
+
+public:
+  i32 x = 0;
+};
+
+struct Host
+{
+  using Own = i64;
+  static constexpr i32 LIMIT = 3;
+  static constexpr i32 make() { return 1; }
+};
+
+struct Bare {};
+
+template<typename T>
+struct Take
+{
+  static constexpr i32 VALUE = 1;
+};
+
+template<u8 N>
+struct Small
+{
+  static constexpr i32 VALUE = N;
+};
+
+template<typename T> requires requires (typename T::Own o) { o; } i32 value(i32) { return 1; }
+template<typename T> i32 value(...) { return 2; }
+template<typename T> requires requires (typename T::Own* o) { sizeof(T); } i32 pointer(i32) { return 1; }
+template<typename T> i32 pointer(...) { return 2; }
+template<typename T> requires requires (Take<typename T::Own> o) { o; } i32 taken(i32) { return 1; }
+template<typename T> i32 taken(...) { return 2; }
+template<typename T> requires requires (decltype(T::LIMIT) o) { o; } i32 typed(i32) { return 1; }
+template<typename T> i32 typed(...) { return 2; }
+template<typename T> requires requires (T t, decltype(T::make())* o) { t; } i32 called(i32) { return 1; }
+template<typename T> i32 called(...) { return 2; }
+template<typename T> requires requires (i32 (*o)(typename T::Own)) { sizeof(T); } i32 function(i32) { return 1; }
+template<typename T> i32 function(...) { return 2; }
+template<typename T> requires requires (i32 (&o)[T::LIMIT]) { sizeof(T); } i32 array(i32) { return 1; }
+template<typename T> i32 array(...) { return 2; }
+template<typename T> requires (!requires (typename T::Own o) { o; }) i32 negated(i32) { return 1; }
+template<typename T> i32 negated(...) { return 2; }
+template<typename... Ts> requires requires (typename Ts::Own... o) { sizeof...(Ts); } i32 pack(i32) { return 1; }
+template<typename... Ts> i32 pack(...) { return 2; }
+template<typename... Ts> requires requires (Take<typename Ts::Own>... o) { sizeof...(o); } i32 packTaken(i32) { return 1; }
+template<typename... Ts> i32 packTaken(...) { return 2; }
+template<i32 N> requires requires (Small<N>* o) { o; } i32 small(i32) { return 1; }
+template<i32 N> i32 small(...) { return 2; }
+
+template<typename T>
+concept WithOwn = requires (typename T::Own* o) { sizeof(T); };
+
+template<typename T> requires WithOwn<T> i32 named(i32) { return 1; }
+template<typename T> i32 named(...) { return 2; }
+
+template<typename T> i32 body() { return requires (typename T::Own* o) { sizeof(T); } ? 1 : 2; }
+template<typename... Ts> i32 bodyPack() { return requires (typename Ts::Own... o) { sizeof...(Ts); } ? 1 : 2; }
+template<i32 N> i32 bodySmall() { return requires (Small<N>* o) { o; } ? 1 : 2; }
+
+template<typename T>
+struct Row
+{
+  static constexpr i32 VALUE = requires (typename T::Own* o) { sizeof(T); } ? 1 : 2;
+};
+
+i32 main()
+{
+  std::println("value ", value<Host>(0), value<Shut>(0), value<Bare>(0), value<i32>(0));
+  std::println("pointer ", pointer<Host>(0), pointer<Shut>(0), pointer<Bare>(0), pointer<i32>(0));
+  std::println("taken ", taken<Host>(0), taken<Shut>(0), taken<Bare>(0), taken<i32>(0));
+  std::println("typed ", typed<Host>(0), typed<Shut>(0), typed<Bare>(0), typed<i32>(0));
+  std::println("called ", called<Host>(0), called<Shut>(0), called<Bare>(0), called<i32>(0));
+  std::println("function ", function<Host>(0), function<Shut>(0), function<Bare>(0), function<i32>(0));
+  std::println("array ", array<Host>(0), array<Shut>(0), array<Bare>(0), array<i32>(0));
+  std::println("negated ", negated<Host>(0), negated<Shut>(0), negated<Bare>(0), negated<i32>(0));
+  std::println("pack ", pack<Host, Host>(0), pack<Host, Shut>(0), pack<Bare, Host>(0), pack<>(0));
+  std::println("packTaken ", packTaken<Host, Host>(0), packTaken<Host, Shut>(0), packTaken<Bare, Host>(0), packTaken<>(0));
+  std::println("small ", small<3>(0), small<300>(0));
+  std::println("named ", named<Host>(0), named<Shut>(0), named<Bare>(0), named<i32>(0));
+  std::println("body ", body<Host>(), body<Shut>(), body<Bare>(), body<i32>());
+  std::println("bodyPack ", bodyPack<Host, Host>(), bodyPack<Host, Shut>(), bodyPack<Bare, Host>(), bodyPack<>());
+  std::println("bodySmall ", bodySmall<3>(), bodySmall<300>());
+  std::println("row ", Row<Host>::VALUE, Row<Shut>::VALUE, Row<Bare>::VALUE, Row<i32>::VALUE);
+  return 0;
+}

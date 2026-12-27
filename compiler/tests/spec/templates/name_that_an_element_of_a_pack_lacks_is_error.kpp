@@ -1,0 +1,111 @@
+// spec: a name that one element of a pack lacks is an error of the instance wherever an expansion writes it, `typename Ts::Own...`: a lambda's parameters, called or not, those of a function pointer's type and of a local class's function, a template's arguments, by themselves and inside another's, a pointer to such a type, an alias, a constant argument, a call's arguments, a fold
+// factorio: none; until 2026-12-27 six of these ten were taken, silently
+// error: name_that_an_element_of_a_pack_lacks_is_error.kpp:47: error: Bare has no member 'Own' (in Ts = Host, Bare)
+// error: name_that_an_element_of_a_pack_lacks_is_error.kpp:48: error: Bare has no member 'Own' (in Ts = Host, Bare)
+// error: name_that_an_element_of_a_pack_lacks_is_error.kpp:54: error: Bare has no member 'Own' (in Ts = Host, Bare)
+// error: name_that_an_element_of_a_pack_lacks_is_error.kpp:61: error: Bare has no member 'Own' (in Ts = Bare, Host)
+// error: name_that_an_element_of_a_pack_lacks_is_error.kpp:70: error: Bare has no member 'Own' (in Ts = Host, Bare)
+// error: name_that_an_element_of_a_pack_lacks_is_error.kpp:75: error: Bare has no member 'Own' (in Ts = Bare, Host)
+// error: name_that_an_element_of_a_pack_lacks_is_error.kpp:80: error: Bare has no member 'Own' (in Ts = Host, Bare)
+// error: name_that_an_element_of_a_pack_lacks_is_error.kpp:87: error: Bare has no member 'Own' (in Ts = Bare, Host)
+// error: name_that_an_element_of_a_pack_lacks_is_error.kpp:91: error: Bare has no member 'LIMIT' (in Ts = Host, Bare)
+// error: name_that_an_element_of_a_pack_lacks_is_error.kpp:92: error: Bare has no member 'Own' (in Ts = Host, Bare)
+// error: name_that_an_element_of_a_pack_lacks_is_error.kpp:93: error: Bare has no member 'Own' (in Ts = Bare, Host)
+struct Host
+{
+  using Own = i64;
+  static constexpr i32 LIMIT = 3;
+};
+
+struct Bare
+{
+};
+
+template<typename T>
+struct Take
+{
+  static constexpr i32 VALUE = 1;
+};
+
+template<typename... Ts>
+struct Row
+{
+  static constexpr i32 COUNT = sizeof...(Ts);
+};
+
+template<i32... Ns>
+struct Nums
+{
+  static constexpr i32 COUNT = sizeof...(Ns);
+};
+
+i32 sum(auto... x) { return (0 + ... + i32(x)); }
+
+template<typename... Ts>
+i32 inLambda()
+{
+  auto counted = [](typename Ts::Own... own) { return i32(sizeof...(own)); };
+  return counted(typename Ts::Own(1)...);
+}
+
+template<typename... Ts>
+i32 inUnusedLambda()
+{
+  auto counted = [](Take<typename Ts::Own>... own) { return i32(sizeof...(own)); };
+  return sizeof(counted);
+}
+
+template<typename... Ts>
+i32 inFunctionPointer()
+{
+  i32 (*function)(typename Ts::Own...) = nullptr;
+  return function == nullptr ? 1 : 2;
+}
+
+template<typename... Ts>
+i32 inLocalClass()
+{
+  struct Local
+  {
+    i32 counted(Take<typename Ts::Own>... own) { return i32(sizeof...(own)); }
+  };
+  return sizeof(Local);
+}
+
+template<typename... Ts> i32 asArguments() { return Row<typename Ts::Own...>::COUNT; }
+
+template<typename... Ts>
+i32 asNestedArguments()
+{
+  Row<Take<typename Ts::Own>...>* row = nullptr;
+  return row == nullptr ? 1 : 2;
+}
+
+template<typename... Ts>
+i32 inAlias()
+{
+  using Mine = Row<Take<typename Ts::Own>...>;
+  return sizeof(Mine*);
+}
+
+template<typename... Ts> i32 asConstants() { return Nums<Ts::LIMIT...>::COUNT; }
+template<typename... Ts> i32 inCall() { return sum(Take<typename Ts::Own>::VALUE...); }
+template<typename... Ts> i32 inFold() { return (0 + ... + i32(sizeof(typename Ts::Own))); }
+
+i32 main()
+{
+  std::println(inLambda<Host, Host>(), inUnusedLambda<Host, Host>(), inFunctionPointer<Host, Host>(), inLocalClass<Host, Host>(),
+               asArguments<Host, Host>(), asNestedArguments<Host, Host>(), inAlias<Host, Host>(), asConstants<Host, Host>(),
+               inCall<Host, Host>(), inFold<Host, Host>());
+  std::println(inLambda<Host, Bare>());
+  std::println(inUnusedLambda<Host, Bare>());
+  std::println(inFunctionPointer<Bare, Host>());
+  std::println(inLocalClass<Host, Bare>());
+  std::println(asArguments<Bare, Host>());
+  std::println(asNestedArguments<Host, Bare>());
+  std::println(inAlias<Bare, Host>());
+  std::println(asConstants<Host, Bare>());
+  std::println(inCall<Host, Bare>());
+  std::println(inFold<Bare, Host>());
+  return 0;
+}

@@ -104,6 +104,8 @@ TypeTable::TypeTable() : impl(new Impl)
   nullptr_ = intern(t);
   t = Ty{TyKind::Unknown};
   unknown_ = intern(t);
+  t.value = 1;
+  refused_ = intern(t);
   t = Ty{TyKind::Auto};
   auto_ = intern(t);
   t.count = 1;

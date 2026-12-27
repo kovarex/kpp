@@ -1,0 +1,94 @@
+// spec: a requires-expression that writes a type, a constant or a function which the argument lacks, or that is private to it, or a template's argument that does not fit, is false, no failure of what is around it ([expr.prim.req.general] 5): `!requires { typename T::Own; }`, `requires { ... } == false`, `requires { ... } ? false : true` hold for it; in a requires clause, a constant argument of a function's parameter and of its type, over a concept, in an if constexpr and in a function's body
+// factorio: none; until 2026-12-27 `requires { typename Take<typename T::Own>; }` was true for a T without an Own, silently, so that its negation did not hold
+class Shut
+{
+  using Own = i64;
+  static constexpr i32 LIMIT = 1;
+  static constexpr i32 make() { return 1; }
+
+public:
+  i32 x = 0;
+};
+
+struct Host
+{
+  using Own = i64;
+  static constexpr i32 LIMIT = 1;
+  static constexpr i32 make() { return 1; }
+};
+
+struct Bare {};
+
+template<typename T>
+struct Take
+{
+  static constexpr i32 VALUE = 1;
+};
+
+template<u8 N>
+struct Small
+{
+  static constexpr i32 VALUE = N;
+};
+
+template<bool B> struct Flag {};
+template<> struct Flag<true> { using Type = i32; };
+
+template<typename T>
+concept HasOwn = requires { typename T::Own; };
+
+template<typename T> requires (!requires { typename T::Own; }) i32 type(i32) { return 1; }
+template<typename T> i32 type(...) { return 2; }
+template<typename T> requires (!requires { typename Take<typename T::Own>; }) i32 taken(i32) { return 1; }
+template<typename T> i32 taken(...) { return 2; }
+template<typename T> requires (!requires { T::LIMIT; }) i32 value(i32) { return 1; }
+template<typename T> i32 value(...) { return 2; }
+template<typename T> requires (!requires { T::make(); }) i32 call(i32) { return 1; }
+template<typename T> i32 call(...) { return 2; }
+template<typename T> requires (!(requires { typename T::Own; } && sizeof(T) > 0)) i32 both(i32) { return 1; }
+template<typename T> i32 both(...) { return 2; }
+template<typename T> requires (requires { typename T::Own; } == false) i32 equal(i32) { return 1; }
+template<typename T> i32 equal(...) { return 2; }
+template<typename T> requires (requires { typename Take<typename T::Own>; } ? false : true) i32 chosen(i32) { return 1; }
+template<typename T> i32 chosen(...) { return 2; }
+template<typename T> i32 argument(Flag<!requires { typename T::Own; }>*) { return 1; }
+template<typename T> i32 argument(...) { return 2; }
+template<typename T> i32 argumentType(typename Flag<!requires { typename T::Own; }>::Type) { return 1; }
+template<typename T> i32 argumentType(...) { return 2; }
+template<typename T> i32 argumentValue(typename Flag<!requires { T::LIMIT; }>::Type) { return 1; }
+template<typename T> i32 argumentValue(...) { return 2; }
+template<typename T> requires (!HasOwn<T>) i32 named(i32) { return 1; }
+template<typename T> i32 named(...) { return 2; }
+template<i32 N> requires (!requires { typename Small<N>; }) i32 small(i32) { return 1; }
+template<i32 N> i32 small(...) { return 2; }
+template<i32 N> requires (requires { typename Small<N>; } == false) i32 equalSmall(i32) { return 1; }
+template<i32 N> i32 equalSmall(...) { return 2; }
+
+template<typename T>
+i32 branch()
+{
+  if constexpr (!requires { typename T::Own; })
+    return 1;
+  return 2;
+}
+
+template<typename T> i32 body() { return !requires { T::LIMIT; } ? 1 : 2; }
+
+i32 main()
+{
+  std::println("type ", type<Host>(0), type<Shut>(0), type<Bare>(0), type<i32>(0));
+  std::println("taken ", taken<Host>(0), taken<Shut>(0), taken<Bare>(0), taken<i32>(0));
+  std::println("value ", value<Host>(0), value<Shut>(0), value<Bare>(0), value<i32>(0));
+  std::println("call ", call<Host>(0), call<Shut>(0), call<Bare>(0), call<i32>(0));
+  std::println("both ", both<Host>(0), both<Shut>(0), both<Bare>(0), both<i32>(0));
+  std::println("equal ", equal<Host>(0), equal<Shut>(0), equal<Bare>(0), equal<i32>(0));
+  std::println("chosen ", chosen<Host>(0), chosen<Shut>(0), chosen<Bare>(0), chosen<i32>(0));
+  std::println("argument ", argument<Host>(nullptr), argument<Shut>(nullptr), argument<Bare>(nullptr), argument<i32>(nullptr));
+  std::println("argumentType ", argumentType<Host>(0), argumentType<Shut>(0), argumentType<Bare>(0), argumentType<i32>(0));
+  std::println("argumentValue ", argumentValue<Host>(0), argumentValue<Shut>(0), argumentValue<Bare>(0), argumentValue<i32>(0));
+  std::println("named ", named<Host>(0), named<Shut>(0), named<Bare>(0), named<i32>(0));
+  std::println("small ", small<3>(0), small<300>(0), equalSmall<3>(0), equalSmall<300>(0));
+  std::println("branch ", branch<Host>(), branch<Shut>(), branch<Bare>(), branch<i32>());
+  std::println("body ", body<Host>(), body<Shut>(), body<Bare>(), body<i32>());
+  return 0;
+}
