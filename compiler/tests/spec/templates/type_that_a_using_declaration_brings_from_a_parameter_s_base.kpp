@@ -1,0 +1,255 @@
+// spec: [namespace.udecl], [temp.res]: a type that a using-declaration brings from a base that a template's parameter names is a type wherever one is written, of a template template parameter's class too: what such a base has is known with the arguments alone
+// factorio: none; a guard: master takes this too
+struct Plain { i32 v = 9; };
+template<typename U> struct Some
+{
+  using Own = i16;
+  using Class = Plain;
+  struct Nested { U u[3] = {}; };
+  enum Kind { First, Second };
+  static constexpr i32 LIMIT = 4;
+};
+template<typename U> using Same = Some<U>;
+struct Host { using Inner = Some<i8>; template<typename U> struct Of : Some<U> {}; };
+template<i32 N> struct Num { static constexpr i32 VALUE = N; };
+template<typename V> struct Take { static constexpr i32 SIZE = sizeof(V); };
+
+template<typename T, template<typename> class W> struct FromTemplate : W<T>
+{
+  using W<T>::Own;
+  using W<T>::Class;
+  using W<T>::Nested;
+  using W<T>::Kind;
+  using W<T>::LIMIT;
+  using Mine = Own;
+  Own own = 5;
+  typename This::Own other = 6;
+  Own* pointer = nullptr;
+  Class held;
+  Kind kind = Kind::Second;
+  Own (*function)(Own) = nullptr;
+  static Own twice(Own by) { return Own(by * 2); }
+
+  i32 sizes() const
+  {
+    return i32(sizeof(Own)) * 1000 + i32(sizeof(Nested)) * 100 + Take<Own>::SIZE * 10 + Take<typename This::Mine>::SIZE;
+  }
+
+  i32 values() const
+  {
+    return this.own + this.other * 10 + this.held.v * 100 + i32(this.kind) * 1000 + i32(This::twice(this.own)) * 10000;
+  }
+
+  i32 constants() const
+  {
+    return Num<i32(This::LIMIT)>::VALUE + Num<sizeof(Own)>::VALUE * 10 + Num<This::LIMIT + 1>::VALUE * 100;
+  }
+
+  bool asks() const
+  {
+    return requires { typename This::Own; Take<Own>(); Class{}.v; } && std::isSame<Own, i16> && !this.pointer && !this.function;
+  }
+};
+
+template<typename T> struct FromAliasTemplate : Same<T>
+{
+  using Same<T>::Own;
+  using Same<T>::Class;
+  using Same<T>::Nested;
+  using Same<T>::Kind;
+  using Same<T>::LIMIT;
+  using Mine = Own;
+  Own own = 5;
+  typename This::Own other = 6;
+  Own* pointer = nullptr;
+  Class held;
+  Kind kind = Kind::Second;
+  Own (*function)(Own) = nullptr;
+  static Own twice(Own by) { return Own(by * 2); }
+
+  i32 sizes() const
+  {
+    return i32(sizeof(Own)) * 1000 + i32(sizeof(Nested)) * 100 + Take<Own>::SIZE * 10 + Take<typename This::Mine>::SIZE;
+  }
+
+  i32 values() const
+  {
+    return this.own + this.other * 10 + this.held.v * 100 + i32(this.kind) * 1000 + i32(This::twice(this.own)) * 10000;
+  }
+
+  i32 constants() const
+  {
+    return Num<i32(This::LIMIT)>::VALUE + Num<sizeof(Own)>::VALUE * 10 + Num<This::LIMIT + 1>::VALUE * 100;
+  }
+
+  bool asks() const
+  {
+    return requires { typename This::Own; Take<Own>(); Class{}.v; } && std::isSame<Own, i16> && !this.pointer && !this.function;
+  }
+};
+
+template<typename T> struct FromType : T
+{
+  using T::Own;
+  using T::Class;
+  using T::Nested;
+  using T::Kind;
+  using T::LIMIT;
+  using Mine = Own;
+  Own own = 5;
+  typename This::Own other = 6;
+  Own* pointer = nullptr;
+  Class held;
+  Kind kind = Kind::Second;
+  Own (*function)(Own) = nullptr;
+  static Own twice(Own by) { return Own(by * 2); }
+
+  i32 sizes() const
+  {
+    return i32(sizeof(Own)) * 1000 + i32(sizeof(Nested)) * 100 + Take<Own>::SIZE * 10 + Take<typename This::Mine>::SIZE;
+  }
+
+  i32 values() const
+  {
+    return this.own + this.other * 10 + this.held.v * 100 + i32(this.kind) * 1000 + i32(This::twice(this.own)) * 10000;
+  }
+
+  i32 constants() const
+  {
+    return Num<i32(This::LIMIT)>::VALUE + Num<sizeof(Own)>::VALUE * 10 + Num<This::LIMIT + 1>::VALUE * 100;
+  }
+
+  bool asks() const
+  {
+    return requires { typename This::Own; Take<Own>(); Class{}.v; } && std::isSame<Own, i16> && !this.pointer && !this.function;
+  }
+};
+
+template<typename T> struct FromAlias : T
+{
+  using Base = T;
+  using Base::Own;
+  using Base::Class;
+  using Base::Nested;
+  using Base::Kind;
+  using Base::LIMIT;
+  using Mine = Own;
+  Own own = 5;
+  typename This::Own other = 6;
+  Own* pointer = nullptr;
+  Class held;
+  Kind kind = Kind::Second;
+  Own (*function)(Own) = nullptr;
+  static Own twice(Own by) { return Own(by * 2); }
+
+  i32 sizes() const
+  {
+    return i32(sizeof(Own)) * 1000 + i32(sizeof(Nested)) * 100 + Take<Own>::SIZE * 10 + Take<typename This::Mine>::SIZE;
+  }
+
+  i32 values() const
+  {
+    return this.own + this.other * 10 + this.held.v * 100 + i32(this.kind) * 1000 + i32(This::twice(this.own)) * 10000;
+  }
+
+  i32 constants() const
+  {
+    return Num<i32(This::LIMIT)>::VALUE + Num<sizeof(Own)>::VALUE * 10 + Num<This::LIMIT + 1>::VALUE * 100;
+  }
+
+  bool asks() const
+  {
+    return requires { typename This::Own; Take<Own>(); Class{}.v; } && std::isSame<Own, i16> && !this.pointer && !this.function;
+  }
+};
+
+template<typename T> struct FromMember : T::Inner
+{
+  using T::Inner::Own;
+  using T::Inner::Class;
+  using T::Inner::Nested;
+  using T::Inner::Kind;
+  using T::Inner::LIMIT;
+  using Mine = Own;
+  Own own = 5;
+  typename This::Own other = 6;
+  Own* pointer = nullptr;
+  Class held;
+  Kind kind = Kind::Second;
+  Own (*function)(Own) = nullptr;
+  static Own twice(Own by) { return Own(by * 2); }
+
+  i32 sizes() const
+  {
+    return i32(sizeof(Own)) * 1000 + i32(sizeof(Nested)) * 100 + Take<Own>::SIZE * 10 + Take<typename This::Mine>::SIZE;
+  }
+
+  i32 values() const
+  {
+    return this.own + this.other * 10 + this.held.v * 100 + i32(this.kind) * 1000 + i32(This::twice(this.own)) * 10000;
+  }
+
+  i32 constants() const
+  {
+    return Num<i32(This::LIMIT)>::VALUE + Num<sizeof(Own)>::VALUE * 10 + Num<This::LIMIT + 1>::VALUE * 100;
+  }
+
+  bool asks() const
+  {
+    return requires { typename This::Own; Take<Own>(); Class{}.v; } && std::isSame<Own, i16> && !this.pointer && !this.function;
+  }
+};
+
+template<typename T> struct FromMemberTemplate : T::template Of<i8>
+{
+  using T::template Of<i8>::Own;
+  using T::template Of<i8>::Class;
+  using T::template Of<i8>::Nested;
+  using T::template Of<i8>::Kind;
+  using T::template Of<i8>::LIMIT;
+  using Mine = Own;
+  Own own = 5;
+  typename This::Own other = 6;
+  Own* pointer = nullptr;
+  Class held;
+  Kind kind = Kind::Second;
+  Own (*function)(Own) = nullptr;
+  static Own twice(Own by) { return Own(by * 2); }
+
+  i32 sizes() const
+  {
+    return i32(sizeof(Own)) * 1000 + i32(sizeof(Nested)) * 100 + Take<Own>::SIZE * 10 + Take<typename This::Mine>::SIZE;
+  }
+
+  i32 values() const
+  {
+    return this.own + this.other * 10 + this.held.v * 100 + i32(this.kind) * 1000 + i32(This::twice(this.own)) * 10000;
+  }
+
+  i32 constants() const
+  {
+    return Num<i32(This::LIMIT)>::VALUE + Num<sizeof(Own)>::VALUE * 10 + Num<This::LIMIT + 1>::VALUE * 100;
+  }
+
+  bool asks() const
+  {
+    return requires { typename This::Own; Take<Own>(); Class{}.v; } && std::isSame<Own, i16> && !this.pointer && !this.function;
+  }
+};
+
+template<typename C> void show(const char* name)
+{
+  const C object;
+  std::println(name, " ", object.sizes(), " ", object.values(), " ", object.constants(), " ", object.asks());
+}
+
+i32 main()
+{
+  show<FromTemplate<i8, Some>>("FromTemplate");
+  show<FromAliasTemplate<i8>>("FromAliasTemplate");
+  show<FromType<Some<i8>>>("FromType");
+  show<FromAlias<Some<i8>>>("FromAlias");
+  show<FromMember<Host>>("FromMember");
+  show<FromMemberTemplate<Host>>("FromMemberTemplate");
+  return 0;
+}

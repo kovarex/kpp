@@ -1,0 +1,74 @@
+// spec: [temp.arg] 2: a template argument that reads as a function type and as a call or a cast is the type only where its names are types: a constant's name is none, whichever way it is named, a using-declaration's of a class or a namespace and a trait's value too
+// factorio: none; until 2026-12-28 `Num<This::half(This::SIZE)>` of names that a class's using-declarations bring was "a constant the compiler could not evaluate"; the others are guards
+template<typename A, typename B> constexpr bool SAME = std::isSame<A, B>;
+template<i32 N> struct Num { static constexpr i32 VALUE = N; };
+template<bool B> struct Flag { static constexpr bool VALUE = B; };
+template<typename V> struct Take { static constexpr i32 SIZE = sizeof(V); };
+namespace lib
+{
+  constexpr i32 LIMIT = 7;
+  constexpr i32 TABLE[3] = {5, 6, 7};
+  constexpr i32 twice(i32 x) { return 2 * x; }
+  enum Kind { One = 1, Two };
+  using Whole = i64;
+}
+using lib::LIMIT;
+using lib::TABLE;
+using lib::twice;
+using lib::Two;
+using lib::Whole;
+
+struct Base
+{
+  static constexpr i32 SIZE = 3;
+  static constexpr i32 ROW[2] = {8, 9};
+  static constexpr i32 half(i32 x) { return x / 2; }
+  using Count = i64;
+};
+
+struct Child : Base
+{
+  using Base::SIZE;
+  using Base::ROW;
+  using Base::half;
+  using Base::Count;
+  static i32 cast() { return Num<i32(This::SIZE)>::VALUE; }
+  static i32 called() { return Num<This::half(6)>::VALUE; }
+  static i32 element() { return Num<This::ROW[1]>::VALUE; }
+  static i32 both() { return Num<This::half(This::SIZE)>::VALUE; }
+  static i32 type() { return Take<Count[2]>::SIZE; }
+};
+
+template<typename T> struct Of : T
+{
+  using T::SIZE;
+  using T::ROW;
+  using T::half;
+  using typename T::Count;
+  static i32 cast() { return Num<i32(This::SIZE)>::VALUE; }
+  static i32 called() { return Num<This::half(6)>::VALUE; }
+  static i32 element() { return Num<This::ROW[1]>::VALUE; }
+  static i32 both() { return Num<This::half(This::SIZE)>::VALUE; }
+  static i32 type() { return Take<Count[2]>::SIZE; }
+};
+
+template<typename C> void show(const char* name)
+{
+  std::println(name, " ", C::cast(), " ", C::called(), " ", C::element(), " ", C::both(), " ", C::type());
+}
+
+template<typename T> i32 trait() { return Num<i32(std::isSame<T, i32>)>::VALUE * 10 + Num<i32(SAME<T, i32>)>::VALUE; }
+template<i32... Ns> i32 pack() { return (Num<i32(Ns)>::VALUE + ...); }
+
+i32 main()
+{
+  show<Child>("class");
+  show<Of<Base>>("template");
+  std::println("trait ", Num<i32(std::isSame<i8, i8>)>::VALUE, " ", trait<i32>(), " ", trait<i8>(), " ",
+               Flag<bool(std::isIntegral<i8>)>::VALUE);
+  std::println("namespace ", Num<i32(LIMIT)>::VALUE, " ", Num<twice(4)>::VALUE, " ", Num<TABLE[1]>::VALUE, " ",
+               Num<twice(LIMIT)>::VALUE);
+  std::println("enumerator ", Num<i32(Two)>::VALUE, " ", Num<twice(Two)>::VALUE, " ", Take<Whole[2]>::SIZE);
+  std::println("pack ", pack<1, 2, 3>());
+  return 0;
+}

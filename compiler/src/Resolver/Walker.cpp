@@ -5090,8 +5090,10 @@ auto GlobalScope::Impl::Walker::foundKind(const Lookup& l, const QualifiedName& 
   // (a template parameter's own name is found dependent in its instances too, a name through one is known there only)
   if (l.found == Found::Dependent && (l.decl->kind != NodeKind::TemplateParamDecl || name.parts.size() != 1 || name.typeQualifier))
     return ArgumentKind::Unsure;
-  Decl* d = l.decl->kind == NodeKind::UsingNameDecl ? impl.throughUsing(l.decl, 0) : l.decl; // (`using lib::limit;`)
-  if (!d)
+  // (`using lib::limit;`; what `using Base::limit;` names in a base that a template's parameter names is known in no template)
+  bool dependent = false;
+  Decl* d = l.decl->kind == NodeKind::UsingNameDecl ? impl.throughUsing(l.decl, 0, &dependent) : l.decl;
+  if (!d || dependent)
     return ArgumentKind::Unsure;
   const bool written = name.last().hasTemplateArgs;
   auto is = [&](ArgumentKind kind)

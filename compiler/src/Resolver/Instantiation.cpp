@@ -461,8 +461,11 @@ auto GlobalScope::Impl::namesNoType(Type* t, const TypeContext& ctx) -> bool
   if (!named || named->name.empty())
     return false;
   const Lookup l = lookupTypeName(named, ctx, 0);
-  Decl* d = l.ambiguousWith ? nullptr : l.decl;
-  if (!d)
+  if (l.found == Found::No && boolTraitPart(named->name, ctx.scope, ctx.locals, 0))
+    return true; // (`Holder<i32(std::isSame<A, B>)>`)
+  bool dependent = false;
+  Decl* d = l.ambiguousWith ? nullptr : throughUsing(l.decl, 0, &dependent); // (`using Base::LIMIT;` of a class)
+  if (!d || dependent)
     return false;
   switch (d->kind)
   {

@@ -297,8 +297,9 @@
   // The nearest namespace enclosing both a and b (the global one at worst).
   static Scope* enclosingBoth(Scope* a, Scope* b);
 
-  // The entity a namespace's using-declaration names (`using Colors::Red;`), else d itself.
-  Decl* throughUsing(Decl* d, int depth);
+  // The entity a namespace's using-declaration names (`using Colors::Red;`), else d itself. dependent is set where one on the way names
+  // a member of what a template's parameter names (`using Base::limit;` with `using Base = T;`), and that is no such entity.
+  Decl* throughUsing(Decl* d, int depth, bool* dependent = nullptr);
   // What a using-declaration names, its name looked up where it is written: of functions the set a call there has, those a
   // namespace's using-declarations name (withNamespaceUsings) and those of wider audiences (privateBesideGlobals) in it.
   // Nothing while that lookup is under way, where the lookup finds the using-declaration again (`using BaseType::Base;`

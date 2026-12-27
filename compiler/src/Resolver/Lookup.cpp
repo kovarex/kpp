@@ -2270,12 +2270,14 @@ auto GlobalScope::Impl::namedByUsing(const UsingNameDecl* u, int depth, Scope* s
   return lookupQualified(u->name, scope ? scope : lexicalScopeOf(d), &ofDeclaration, depth, instanceSubstOf(u));
 }
 
-auto GlobalScope::Impl::throughUsing(Decl* d, int depth) -> Decl*
+auto GlobalScope::Impl::throughUsing(Decl* d, int depth, bool* dependent) -> Decl*
 {
   if (!d || d->kind != NodeKind::UsingNameDecl || static_cast<UsingNameDecl*>(d)->isEnum || depth > 8)
     return d;
   Lookup target = usingTarget(static_cast<UsingNameDecl*>(d), depth + 1);
-  return target.decl ? throughUsing(target.decl, depth + 1) : d;
+  if (dependent && target.found == Found::Dependent)
+    *dependent = true;
+  return target.decl ? throughUsing(target.decl, depth + 1, dependent) : d;
 }
 
 auto GlobalScope::Impl::sameNameTogether(const Lookup& a0, const Lookup& b0, int depth) -> Lookup
