@@ -1,0 +1,58 @@
+// spec: [temp.inst] 3, [class.derived] 1: the bases of a class template's instance are those that its arguments give: of `template<typename T> struct Box : T {};` Box<Empty> has the base Empty alone, so a requirement that converts, compares or casts its objects is judged as for any other class
+// factorio: none; until 2026-12-27 `requires (i32& n, T t) { n = t; }`, and requirements that delete it, compare its pointer with an Other* or cast it to one, held for Box<Empty>, silently
+struct Empty
+{
+};
+
+struct Other
+{
+  i32 count = 0;
+};
+
+struct Number
+{
+  implicit operator i32() const { return 1; }
+};
+
+template<typename T>
+struct Box : T
+{
+};
+
+template<typename... Ts>
+struct Boxes : Ts...
+{
+};
+
+template<typename T>
+struct Deep : Box<T>
+{
+};
+
+template<typename T> concept Assigns = requires (i32& number, T object) { number = object; };
+template<typename T> concept Compares = requires (T* object, Other* other) { object == other; };
+template<typename T> concept Orders = requires (T* object, Other* other) { object < other; };
+template<typename T> concept Casts = requires (T* object) { static_cast<Other*>(object); };
+template<typename T> concept Chooses = requires (bool first, T* object, Other* other) { first ? object : other; };
+template<typename T> concept Deletes = requires (T object) { delete object; };
+template<typename T> concept Counts = requires (T object) { object.count; };
+
+template<typename T>
+void show(const char* name)
+{
+  std::println(name, ": assigns ", Assigns<T>, ", compares ", Compares<T>, " ", Orders<T>, ", casts ", Casts<T>, ", chooses ",
+               Chooses<T>,
+               ", deletes ", Deletes<T>, ", counts ", Counts<T>);
+}
+
+i32 main()
+{
+  show<Empty>("Empty");
+  show<Box<Empty>>("Box<Empty>");
+  show<Boxes<Empty, Number>>("Boxes<Empty, Number>");
+  show<Deep<Empty>>("Deep<Empty>");
+  show<Box<Other>>("Box<Other>");
+  show<Deep<Other>>("Deep<Other>");
+  show<Box<Number>>("Box<Number>");
+  return 0;
+}

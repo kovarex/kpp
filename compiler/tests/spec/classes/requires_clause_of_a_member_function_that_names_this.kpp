@@ -1,0 +1,60 @@
+// spec: [expr.prim.this] 3, [temp.constr.atomic]: a member function's requires clause has its object, const where the function is: `requires requires { this.count; }` is met, `requires requires { this.count = 1; }` by a function that is not const alone
+// factorio: none; until 2026-12-27 a requires-expression there that names `this` was met by none, silently: the call took the next overload; `requires (sizeof(this.at(0)) == 2)` was that of an object that is not const
+struct Plain
+{
+  i32 count = 3;
+  i8 at(i32) { return 1; }
+  i16 at(i32) const { return 2; }
+};
+struct Empty {};
+
+template<typename T> struct Box : T
+{
+  i32 reads() const requires requires { this.count; } { return 1; }
+  i32 reads() const { return 0; }
+  i32 readsParenthesized() const requires (requires { this.count; }) { return 1; }
+  i32 readsParenthesized() const { return 0; }
+  i32 writes() requires requires { this.count = 1; } { return 1; }
+  i32 writes() { return 0; }
+  i32 writesFixed() const requires requires { this.count = 1; } { return 1; }
+  i32 writesFixed() const { return 0; }
+  i32 calls() requires requires { { this.at(0) } -> std::SameAs<i8>; } { return 1; }
+  i32 calls() { return 0; }
+  i32 callsFixed() const requires requires { { this.at(0) } -> std::SameAs<i16>; } { return 1; }
+  i32 callsFixed() const { return 0; }
+  i32 nested() const requires requires { requires sizeof(this.at(0)) == 2; } { return 1; }
+  i32 nested() const { return 0; }
+  i32 lacks() const requires (!requires { this.nowhere; }) { return 1; }
+  i32 lacks() const { return 0; }
+  template<typename U> i32 adds(U by) const requires requires { this.count + by; } { return 1; }
+  template<typename U> i32 adds(U) const { return 0; }
+  i32 either() const requires (sizeof(T) > 100) || requires { this.count; } { return 1; }
+  i32 either() const { return 0; }
+};
+
+template<typename T> struct Sized : T
+{
+  i32 sizes() requires (sizeof(this.at(0)) == 1) { return 1; }
+  i32 sizes() requires (sizeof(this.at(0)) == 2) { return 2; }
+  i32 sizesFixed() const requires (sizeof(this.at(0)) == 1) { return 1; }
+  i32 sizesFixed() const requires (sizeof(this.at(0)) == 2) { return 2; }
+  i32 same() const requires std::SameAs<decltype(this.at(0)), i16> { return 1; }
+  i32 same() const { return 0; }
+  i32 bases() const requires (sizeof(T::at(0)) == 1) { return 1; }
+  i32 bases() const requires (sizeof(T::at(0)) == 2) { return 2; }
+};
+
+i32 main()
+{
+  Box<Plain> box;
+  Box<Empty> empty;
+  std::println("reads ", box.reads(), " ", empty.reads(), ", parenthesized ", box.readsParenthesized(), " ",
+               empty.readsParenthesized());
+  std::println("writes ", box.writes(), " ", empty.writes(), ", fixed ", box.writesFixed(), " ", empty.writesFixed());
+  std::println("calls ", box.calls(), " ", empty.calls(), ", fixed ", box.callsFixed(), " ", empty.callsFixed());
+  std::println("nested ", box.nested(), " ", empty.nested(), ", lacks ", box.lacks(), " ", empty.lacks());
+  std::println("adds ", box.adds(1), " ", box.adds(&box), " ", empty.adds(1), ", either ", box.either(), " ", empty.either());
+  Sized<Plain> sized;
+  std::println("sizes ", sized.sizes(), ", fixed ", sized.sizesFixed(), ", same ", sized.same(), ", bases ", sized.bases());
+  return 0;
+}

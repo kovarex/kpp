@@ -100,6 +100,8 @@
     // What is converted is a part of a type, a type argument, a function's result or parameter (partType): a template's name without
     // its arguments is no type there. Elsewhere it may stand for one whose arguments an initializer gives, or for the template.
     bool ofPart = false;
+    // What `this` is in the code of a walk that asks (Walker::ctx, its thisType). Null: what Impl::thisIn tells by the code.
+    const Ty* thisType = nullptr;
   };
 
   // The context of d's own code (its signature, its initializer, its body) under subst: where d is (lexicalScopeOf), d itself

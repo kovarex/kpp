@@ -323,6 +323,9 @@
   Decl* memberNamedIn(const Ty* cls, uint32_t symbol, int depth);
   // The class whose code ctx's is, under its arguments, for the protected members of a base that they choose; null for none.
   const Ty* selfUnder(const TypeContext& ctx);
+  // `this` in ctx's code: a walk's own (ctx.thisType), else that of the member function whose declaration or body the code is
+  // (thisOf); in a class's other declarations its object (`using Container = decltype(this.tasks);`); null where there is none.
+  const Ty* thisIn(const TypeContext& ctx);
 
   // The symbol a using-declaration names member by: its name's (a type's and an enumerator's too), an operator's by
   // functionSymbol (its name part has none); none (UINT32_MAX) for a constructor, which `using Base::Base;` inherits with

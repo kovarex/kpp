@@ -1,0 +1,8 @@
+plain 1, fixed 2 2, named 2
+element 2, given 2, called 2
+counted true true
+row true 5
+itself true, behind 1
+noexcept false true true
+volatile 4 3, 8 4, true
+enumeration 1 2 true

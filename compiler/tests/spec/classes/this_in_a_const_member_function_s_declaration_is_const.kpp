@@ -1,0 +1,72 @@
+// spec: [expr.prim.this] 3: `this` in a member function's trailing return type, its noexcept condition and its requires clause is const where the function is, as in its body: `auto fixed() const -> decltype(this.at(0))` has the type of the `at` that is const
+// factorio: none; until 2026-12-27 it was const in none of them, silently
+struct Shelf
+{
+  i8 at(i32) { return 1; }
+  i16 at(i32) const { return 2; }
+  i8 operator[](i32) { return 1; }
+  i16 operator[](i32) const { return 2; }
+  i32 count = 3;
+  i32 row[2] = {4, 5};
+  Shelf* next = nullptr;
+
+  auto plain() -> decltype(this.at(0)) { return this.at(0); }
+  auto fixed() const -> decltype(this.at(0)) { return this.at(0); }
+  auto named() const -> decltype(Shelf::at(0)) { return Shelf::at(0); }
+  auto element() const -> decltype(this[0]) { return this[0]; }
+  auto behind() const -> decltype(this.next->at(0)) { return 1; } // (the object that a pointer names is not const)
+  auto counted() -> decltype((this.count)) { return this.count; }
+  auto countedFixed() const -> decltype((this.count)) { return this.count; }
+  auto rowFixed() const -> decltype((this.row)) { return this.row; }
+  auto itself() const -> decltype(this) { return this; }
+  template<typename T> auto given(T index) const -> decltype(this.at(index)) { return this.at(index); }
+
+  i32 mayThrow() noexcept(sizeof(this.at(0)) == 2) { return 0; }
+  i32 mayThrowFixed() const noexcept(sizeof(this.at(0)) == 2) { return 0; }
+  template<typename T> i32 mayThrowGiven(T index) const noexcept(sizeof(this.at(index)) == 2) { return 0; }
+
+  auto operator()(i32 index) const -> decltype(this.at(index)) { return this.at(index); }
+};
+
+struct Register
+{
+  i8 at(i32) { return 1; }
+  i16 at(i32) const { return 2; }
+  i32 at(i32) volatile { return 3; }
+  i64 at(i32) const volatile { return 4; }
+  auto moving() volatile -> decltype(this.at(0)) { return this.at(0); }
+  auto both() const volatile -> decltype(this.at(0)) { return this.at(0); }
+  auto counted() volatile -> decltype((this.count)) { return this.count; }
+  i32 count = 3;
+};
+
+enum class Side : u8
+{
+  { Left, Right }
+
+  i8 at(i32) { return 1; }
+  i16 at(i32) const { return 2; }
+  auto plain() -> decltype(this.at(0)) { return this.at(0); }
+  auto fixed() const -> decltype(this.at(0)) { return this.at(0); }
+  i32 mayThrowFixed() const noexcept(sizeof(this.at(0)) == 2) { return 0; }
+};
+
+i32 main()
+{
+  Shelf shelf;
+  std::println("plain ", sizeof(shelf.plain()), ", fixed ", sizeof(shelf.fixed()), " ", shelf.fixed(), ", named ",
+               sizeof(shelf.named()));
+  std::println("element ", sizeof(shelf.element()), ", given ", sizeof(shelf.given(1)), ", called ", sizeof(shelf(1)));
+  std::println("counted ", std::isSame<decltype(shelf.counted()), i32&>, " ",
+               std::isSame<decltype(shelf.countedFixed()), const i32&>);
+  std::println("row ", std::isSame<decltype(shelf.rowFixed()), const i32 (&)[2]>, " ", shelf.rowFixed()[1]);
+  std::println("itself ", std::isSame<decltype(shelf.itself()), const Shelf&>, ", behind ", sizeof(shelf.behind()));
+  std::println("noexcept ", noexcept(shelf.mayThrow()), " ", noexcept(shelf.mayThrowFixed()), " ",
+               noexcept(shelf.mayThrowGiven(1)));
+  Register moving;
+  std::println("volatile ", sizeof(moving.moving()), " ", moving.moving(), ", ", sizeof(moving.both()), " ", moving.both(), ", ",
+               std::isSame<decltype(moving.counted()), volatile i32&>);
+  Side side = Side::Right;
+  std::println("enumeration ", sizeof(side.plain()), " ", sizeof(side.fixed()), " ", noexcept(side.mayThrowFixed()));
+  return 0;
+}

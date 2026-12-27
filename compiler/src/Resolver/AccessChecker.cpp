@@ -1134,6 +1134,22 @@ auto GlobalScope::Impl::selfUnder(const TypeContext& ctx) -> const Ty*
   return arguments ? substitute(selfType(cls), *arguments) : selfType(cls);
 }
 
+auto GlobalScope::Impl::thisIn(const TypeContext& ctx) -> const Ty*
+{
+  Decl* cls = ctx.scope ? enclosingClassDecl(ctx.scope) : nullptr;
+  if (!cls)
+    return nullptr;
+  if (ctx.thisType && types.unqualified(ctx.thisType->inner)->decl == cls)
+    return ctx.thisType;
+  Subst whole;
+  const bool enumeration = cls->kind == NodeKind::EnumDecl;
+  const Ty* object = thisTypeOf(enumeration ? enumTypeIn(cls, withPacksWhole(ctx, whole)) : selfUnder(ctx));
+  for (const Decl* d = ctx.locals ? ctx.locals->code : nullptr; d && d != cls; d = d->parent)
+    if (d->kind == NodeKind::FunctionDecl && owningClassOf(const_cast<Decl*>(d)) == cls)
+      return thisOf(static_cast<const FunctionDecl*>(d), object);
+  return enumeration ? nullptr : object; // (an enumerator's value has none)
+}
+
 auto GlobalScope::Impl::expressionAccessible(Expr* e, Decl* code, const TypeContext& ctx, FormingNote* note, const Ty** type) -> bool
 {
   std::string why = constWhy();

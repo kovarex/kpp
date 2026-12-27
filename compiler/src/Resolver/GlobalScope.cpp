@@ -4313,8 +4313,7 @@ void GlobalScope::Impl::setUpInitializerWalk(Walker& w, VariableDecl* v, const A
   if (v->name.parts.size() > 1)
     w.scope = w.semanticScopeFor(v, v->name);
   walkUnder(w, of);
-  if (Decl* cls = enclosingClassDecl(w.scope))
-    w.thisType = thisTypeOf(substitute(selfType(cls), subst));
+  w.thisType = thisIn(TypeContext{w.scope, &w.locals, &subst});
 }
 
 void GlobalScope::Impl::walkInitializerCopy(Walker& w, VariableDecl* v, const ArgumentsOfCode& of, Expr* init, const InstanceCopier* copier)

@@ -1,0 +1,30 @@
+method: 0 0 false false 0 0 0
+  another's 0 1, static 0, nested 0
+  derived 5 1 1 1
+const method: 0 0 false false 0 0 0
+  another's 0 1, static 0, nested 0
+  derived 5 1 1 1
+static: 1 1 true true 1 1 1
+  another's 1 1, static 1, nested 1
+  derived 5 1 1 1
+overloaded: 0 0 false false 0 0 0
+  another's 0 1, static 0, nested 0
+  derived 5 1 1 1
+static overloaded: 1 1 true true 1 1 1
+  another's 1 1, static 1, nested 1
+  derived 5 1 1 1
+template: 0 0 false false 0 0 0
+  another's 0 1, static 0, nested 0
+  derived 5 1 1 1
+static template: 1 1 true true 1 1 1
+  another's 1 1, static 1, nested 1
+  derived 5 1 1 1
+inherited: 0 0 false false 0 0 0
+  another's 0 1, static 0, nested 0
+  derived 5 1 1 1
+used: 1 1 true true 1 1 1
+  another's 1 1, static 1, nested 1
+  derived 5 1 1 1
+virtual: 0 0 false false 0 0 0
+  another's 0 1, static 0, nested 0
+  derived 5 1 1 1

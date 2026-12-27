@@ -75,6 +75,10 @@
   // `this` in a member function called on an object of type objectType: a pointer to it, in an
   // enumeration's method the value (a reference to it).
   const Ty* thisTypeOf(const Ty* objectType);
+  // `this` in member function f of the class or enumeration whose `this` is object, from the end of its parameters on (its trailing
+  // return type, its noexcept condition, its requires clause, its body, [expr.prim.this] 3): const and volatile as f is; null in a
+  // static function and in a friend.
+  const Ty* thisOf(const FunctionDecl* f, const Ty* object);
 
   // Maps the template parameters of `cls` to the arguments of an instantiation type.
   Subst substFor(const Ty* classTy);

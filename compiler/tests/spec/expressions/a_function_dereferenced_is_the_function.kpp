@@ -1,0 +1,26 @@
+// spec: [expr.unary.op] 1, [conv.func]: `*function` is the function, through the pointer that its name converts to: it is called as such, `(*twice)(1)`, assigned to a function pointer, bound to a reference to a function, and dereferenced again
+// factorio: none; until 2026-12-27 a requirement that calls one, `(*T::third)(9)`, was met by no function, silently; `(*twice)(1)` was refused (`passing int32 where a pointer is expected`)
+i32 twice(i32 x) { return 2 * x; }
+i64 wide(i64 x) noexcept { return x; }
+template<typename T> T same(T x) { return x; }
+struct Host { static i32 third(i32 x) { return x / 3; } };
+struct Lacks {};
+
+template<typename F> i32 run(F f) { return f(5); }
+template<typename F> i32 runReference(F& f) { return f(6); }
+template<typename T> concept Third = requires { (*T::third)(9); };
+template<typename T> concept Points = requires { { *T::third } -> std::SameAs<i32 (&)(i32)>; };
+template<typename T> i32 thirdOf(i32 x) { return (*T::third)(x); }
+
+i32 main()
+{
+  i32 (*pointer)(i32) = *twice;
+  i32 (&reference)(i32) = *twice;
+  std::println("called ", (*twice)(1), " ", (**twice)(2), " ", (*Host::third)(9), " ", (*wide)(4), " ", (*same<i32>)(7));
+  std::println("kept ", pointer(3), " ", reference(4), " ", (*pointer)(5), " ", (*reference)(6), " ", (***pointer)(7));
+  std::println("given ", run(*twice), " ", runReference(*twice), " ", thirdOf<Host>(12));
+  std::println("types ", std::isSame<decltype(*twice), i32 (&)(i32)>, " ", std::isSame<decltype((*twice)(1)), i32>, " ",
+               sizeof((*wide)(1)), " ", noexcept((*wide)(1)));
+  std::println("requirements ", Third<Host>, " ", Third<Lacks>, " ", Points<Host>, " ", Points<Lacks>);
+  return 0;
+}

@@ -6035,7 +6035,8 @@ bool CheckerError::missesName() const
   auto holds = [&](std::string_view text) { return said.find(text) != std::string_view::npos; };
   return !this->follows && (said.ends_with("' is not declared") || holds("' is private to ") || holds(" has no member '") ||
                             holds("' names no class, enumeration or namespace") || holds(", not a type") || holds(", not a value") ||
-                            holds("([temp.arg.type] 1)") || holds(", a constant parameter, is "));
+                            holds("([temp.arg.type] 1)") || holds(", a constant parameter, is ") || said.starts_with("`this` in ") ||
+                            holds(", and this call gives it none"));
 }
 
 auto GlobalScope::Impl::reportCheckerError(const ParsedFile* file, uint32_t token, const std::string& message, bool unused, bool follows) -> void

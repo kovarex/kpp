@@ -267,6 +267,16 @@ auto GlobalScope::Impl::thisTypeOf(const Ty* objectType) -> const Ty*
   return t->kind == TyKind::Enum ? types.lref(t) : types.pointer(t);
 }
 
+auto GlobalScope::Impl::thisOf(const FunctionDecl* f, const Ty* object) -> const Ty*
+{
+  if (!object || (f->flags & (DF_Static | DF_Friend)))
+    return nullptr;
+  if (!(f->flags & (DF_Const | DF_Volatile)))
+    return object;
+  const Ty* self = types.qualified(object->inner, object->inner->isConst || (f->flags & DF_Const), object->inner->isVolatile || (f->flags & DF_Volatile));
+  return object->kind == TyKind::LRef ? types.lref(self) : types.pointer(self); // (`const Kind& this` in an enumeration's)
+}
+
 auto GlobalScope::Impl::substFor(const Ty* classTy) -> Subst
 {
   Subst s;

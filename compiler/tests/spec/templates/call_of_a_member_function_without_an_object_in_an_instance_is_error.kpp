@@ -1,0 +1,58 @@
+// spec: [over.call.func] 3, [temp.inst] 2: `T::read(1)` of a T whose `read` is called on an object is an error of the instance whose code has no object of T or of a class derived from it, wherever it is asked: in the function's code, under sizeof, in a condition, an array's bound; a class derived from T has one
+// factorio: none; until 2026-12-27 those under sizeof, decltype and noexcept were taken, silently
+// error: call_of_a_member_function_without_an_object_in_an_instance_is_error.kpp:22: error: `T::read` is called on an object, and this call gives it none ([over.call.func] 3) (in T = Reader)
+// error: call_of_a_member_function_without_an_object_in_an_instance_is_error.kpp:23: error: `T::read` is called on an object, and this call gives it none ([over.call.func] 3) (in T = Reader)
+// error: call_of_a_member_function_without_an_object_in_an_instance_is_error.kpp:24: error: `T::read` is called on an object, and this call gives it none ([over.call.func] 3) (in T = Reader)
+// error: call_of_a_member_function_without_an_object_in_an_instance_is_error.kpp:25: error: `T::read` is called on an object, and this call gives it none ([over.call.func] 3) (in T = Reader)
+// error: call_of_a_member_function_without_an_object_in_an_instance_is_error.kpp:26: error: `T::read` is called on an object, and this call gives it none ([over.call.func] 3) (in T = Reader)
+// error: call_of_a_member_function_without_an_object_in_an_instance_is_error.kpp:27: error: `T::read` is called on an object, and this call gives it none ([over.call.func] 3) (in T = Reader)
+// error: call_of_a_member_function_without_an_object_in_an_instance_is_error.kpp:33: error: `T::read` is called on an object, and this call gives it none ([over.call.func] 3) (in T = Reader)
+// error: call_of_a_member_function_without_an_object_in_an_instance_is_error.kpp:34: error: `T::read` is called on an object, and this call gives it none ([over.call.func] 3) (in T = Reader)
+// error: call_of_a_member_function_without_an_object_in_an_instance_is_error.kpp:41: error: `T::read` is called on an object, and this call gives it none ([over.call.func] 3) (in T = Reader)
+struct Reader
+{
+  i32 read(i32 x) { return x; }
+};
+
+struct Maker
+{
+  static i32 read(i32 x) { return x; }
+};
+
+template<typename T> i32 called() { return T::read(1); }
+template<typename T> i32 measured() { return i32(sizeof(T::read(1))); }
+template<typename T> i32 chosen() { if constexpr (sizeof(T::read(1)) == 4) return 1; return 2; }
+template<typename T> i32 declared() { decltype(T::read(1)) x = 1; return x; }
+template<typename T> i32 asked() { return noexcept(T::read(1)) ? 1 : 2; }
+template<typename T> i32 bounded() { i32 row[sizeof(T::read(1))] = {}; return i32(sizeof(row)); }
+
+template<typename T>
+struct Held
+{
+  T held;
+  i32 fromHolder() { return T::read(1); }
+  static i32 fromStatic() { return i32(sizeof(T::read(1))); }
+};
+
+template<typename T>
+struct Derived : T
+{
+  i32 right() { return T::read(1) + i32(sizeof(T::read(1))); }
+  static i32 fromStatic() { return i32(sizeof(T::read(1))); }
+};
+
+template<typename T>
+void all()
+{
+  std::println("", called<T>(), " ", measured<T>(), " ", chosen<T>(), " ", declared<T>(), " ", asked<T>(), " ", bounded<T>());
+  Held<T> held;
+  Derived<T> derived;
+  std::println("", held.fromHolder(), " ", Held<T>::fromStatic(), " ", derived.right(), " ", Derived<T>::fromStatic());
+}
+
+i32 main()
+{
+  all<Maker>();
+  all<Reader>();
+  return 0;
+}

@@ -379,10 +379,12 @@ Clang's model, one file at a time with every name declared before its use, canno
   alias's or a variable's type, is judged where the template is named: `Slot<Bare>` of
   `template<typename T, typename U = typename T::Inner> struct Slot` is an error, "Slot<Bare>: Bare has no member
   'Inner'", and so is `InnerOf<Bare>` of `using InnerOf = Take<typename T::Inner>;`, "InnerOf<Bare> is no type". A
-  constant, a variable or a function has no members either: "'Bare::LIMIT' names no class, enumeration or namespace". In
-  a signature, and in what the default arguments of a function template write, such a name leaves the function out of
-  the choice, one that an alias template drops too (`std::VoidT<void (*)(typename T::Inner)>`), and in an expansion one
-  of any element. A requirement that writes one, anywhere in it, is not met: `requires { take(T::count); }`,
+  constant, a variable or a function has no members either: "'Bare::LIMIT' names no class, enumeration or namespace". A
+  class template's instance has the bases that its arguments give: `this.count` in a Box<Bare> of
+  `template<typename T> struct Box : T` is "Box<Bare> has no member 'count'". In a signature, and in what the default
+  arguments of a function template write, such a name leaves the function out of the choice, one that an alias template
+  drops too (`std::VoidT<void (*)(typename T::Inner)>`), and in an expansion one of any element. A requirement that
+  writes one, anywhere in it, is not met: `requires { take(T::count); }`,
   `requires { typename Take<typename T::Own>; }`.
 - A name that is there but is no type is an error where a type is written, in the instance whose arguments make it one
   too: a constant, a variable, a function, an enumerator, a variable template ("'Own' is a variable, not a type"), and
@@ -3584,13 +3586,16 @@ A member is named through the class, so that a new local or global never changes
 - **Statics** are `This::count` or `Train::count`. `this.count` of a static is an error (Rust's rule: it is no value of
   the object). A static or a friend function has no object: a data member named in one, which C++ allows in an
   unevaluated operand (`sizeof id`), is named by its class too, `This::id`, the bare member error's fix saying so, and
-  `this` there is an error, as in C++ ([expr.prim.this] 3). A name of static and non-static member functions named bare
-  is `this.f` where it is called, which calls either, and `This::f` where it is a value, not called (an argument, an
-  initializer, `&f`): C++ makes no value of a non-static member function's bare name, so the value is a static one's,
-  the one of the type wanted ([over.over]). Outside the class it is no value either ([expr.prim.id.general] 3):
-  `&Reader::plain` is a pointer to a member. Such a pointer's type chooses among the functions that are called on an
-  object, member function templates too (`i32 (Reader::*f)(i64) const = &Reader::read;`), a function pointer's among the
-  static ones. Nothing points to a function that is called on an enumeration's value.
+  `this` there is an error, as in C++ ([expr.prim.this] 3). Called by its class's name, `Reader::read(1)`, a function
+  that is called on an object needs one: outside the member functions of Reader and of the classes derived from it, in a
+  static function and in a default argument the call is an error ([over.call.func] 3), under `sizeof` too, and a
+  requirement that writes it is not met. A name of static and non-static member functions named bare is `this.f` where
+  it is called, which calls either, and `This::f` where it is a value, not called (an argument, an initializer, `&f`):
+  C++ makes no value of a non-static member function's bare name, so the value is a static one's, the one of the type
+  wanted ([over.over]). Outside the class it is no value either ([expr.prim.id.general] 3): `&Reader::plain` is a
+  pointer to a member. Such a pointer's type chooses among the functions that are called on an object, member function
+  templates too (`i32 (Reader::*f)(i64) const = &Reader::read;`), a function pointer's among the static ones. Nothing
+  points to a function that is called on an enumeration's value.
 - **Nested types and enumerators** stay bare; `This::State` works too.
 - **A bare name is a local, a parameter or a global, never a member**, so that saying just `speed` is clear. `void
   setX(i32 x) { this.x = x; }` is the form, with no warning for the parameter beside the member. A bare name that would
@@ -3646,6 +3651,12 @@ C++'s pointer. `--this-pointer` gives the program's own files C++'s meaning, for
   (any name, used as `copy.x`; `this` itself is not captured then). `[this]` is the error "write `&this`, not `this`",
   as a silent copy would be a gotcha and a C++ habit must fail loudly; `[*this]` is an error too. `[=]` never captures
   the object implicitly; `[&]` captures it by reference.
+- **From the end of a member function's parameters on `this` is as the function is** ([expr.prim.this] 3): const in a
+  const one, volatile in a volatile one, in its trailing return type, its noexcept condition and its requires clause as
+  in its body. `auto first() const -> decltype(this.at(0))` has the type of the `at` that is const, and `requires
+  requires { this.size(); }` asks the object that the function is called on. A static or a friend function has none
+  there either. In the class's other declarations `this` is the object, not const (`using Container =
+  decltype(this.tasks);`).
 - **`this` is never null**: `if (this)`, `this == nullptr` and `this &&` are errors.
 
 `this[7]`, `!this` and `this + 1` act on the object, as a reference's do. An enum's methods have `this` as the value.

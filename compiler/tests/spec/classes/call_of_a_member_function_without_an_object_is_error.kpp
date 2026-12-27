@@ -1,0 +1,52 @@
+// spec: [over.call.func] 3: a function that is called on an object and named by its class, `Reader::read(1)`, is an error where the code has no object of that class or of one derived from it: in a free function, another class's member function, a static one, a default argument, a lambda of these, and as an operand of sizeof, decltype and noexcept
+// factorio: none; until 2026-12-27 the calls under sizeof, decltype and noexcept were taken, silently; the others code generation alone refused (`a method call outside a method`)
+// error: call_of_a_member_function_without_an_object_is_error.kpp:22: error: `Reader::read` is called on an object, and this call gives it none ([over.call.func] 3)
+// error: call_of_a_member_function_without_an_object_is_error.kpp:23: error: `This::read` is called on an object, and this call gives it none ([over.call.func] 3)
+// error: call_of_a_member_function_without_an_object_is_error.kpp:24: error: `This::read` is called on an object, and this call gives it none ([over.call.func] 3)
+// error: call_of_a_member_function_without_an_object_is_error.kpp:25: error: `Reader::read` is called on an object, and this call gives it none ([over.call.func] 3)
+// error: call_of_a_member_function_without_an_object_is_error.kpp:31: error: `Reader::read` is called on an object, and this call gives it none ([over.call.func] 3)
+// error: call_of_a_member_function_without_an_object_is_error.kpp:33: error: `Reader::read` is called on an object, and this call gives it none ([over.call.func] 3)
+// error: call_of_a_member_function_without_an_object_is_error.kpp:34: error: `Reader::readFixed` is called on an object, and this call gives it none ([over.call.func] 3)
+// error: call_of_a_member_function_without_an_object_is_error.kpp:35: error: `Reader::readAny` is called on an object, and this call gives it none ([over.call.func] 3)
+// error: call_of_a_member_function_without_an_object_is_error.kpp:36: error: `Overloaded::read` is called on an object, and this call gives it none ([over.call.func] 3)
+// error: call_of_a_member_function_without_an_object_is_error.kpp:38: error: `Reader::read` is called on an object, and this call gives it none ([over.call.func] 3)
+// error: call_of_a_member_function_without_an_object_is_error.kpp:39: error: `Reader::read` is called on an object, and this call gives it none ([over.call.func] 3)
+// error: call_of_a_member_function_without_an_object_is_error.kpp:40: error: `Reader::read` is called on an object, and this call gives it none ([over.call.func] 3)
+// error: call_of_a_member_function_without_an_object_is_error.kpp:41: error: `Reader::read` is called on an object, and this call gives it none ([over.call.func] 3)
+struct Reader
+{
+  i32 read(i32 x) { return x; }
+  i32 readFixed(i32 x) const { return x; }
+  template<typename T> i32 readAny(T x) { return i32(x); }
+  static i32 make(i32 x) { return x; }
+  static i32 fromStatic() { return Reader::read(1); }
+  static i32 fromStaticThis() { return This::read(1); }
+  static i32 sizeFromStatic() { return i32(sizeof(This::read(1))); }
+  i32 given(i32 x = Reader::read(1)) { return x; }
+  static i32 right() { return Reader::make(1) + This::make(2); }
+  i32 rightToo() { return Reader::read(1) + This::readFixed(2) + This::readAny(3) + Reader::make(4); }
+};
+struct Fast : Reader { i32 right() { return Reader::read(1) + This::readFixed(2) + super::readAny(3); } };
+struct Overloaded { i32 read(i32 x) { return x; } static i32 read(i64 x) { return i32(x); } };
+struct Other { i32 fromOther() { return Reader::read(1); } };
+
+i32 plain() { return Reader::read(1); }
+i32 fixed() { return Reader::readFixed(1); }
+i32 any() { return Reader::readAny(1); }
+i32 overloaded() { return Overloaded::read(1); } // (the one that takes an i32, which is called on an object)
+i32 right() { return Overloaded::read(i64(1)); }
+i32 size() { return i32(sizeof(Reader::read(1))); }
+bool same() { return std::isSame<decltype(Reader::read(1)), i32>; }
+bool throws() { return noexcept(Reader::read(1)); }
+i32 inLambda() { return []() { return Reader::read(1); }(); }
+
+i32 main()
+{
+  Reader reader;
+  Fast fast;
+  Other other;
+  std::println(Reader::fromStatic(), Reader::fromStaticThis(), Reader::sizeFromStatic(), Reader::right(), reader.rightToo(),
+               reader.given(), fast.right());
+  std::println(other.fromOther(), plain(), fixed(), any(), overloaded(), right(), size(), same(), throws(), inLambda());
+  return 0;
+}
