@@ -1,0 +1,5 @@
+// spec: `--sanitize-callbacks PREFIX` without `--sanitize address` is refused: the program's functions are called in place of AddressSanitizer's checks, and a build without it would call none, silently
+// kpp: --sanitize undefined --sanitize-callbacks __probe_
+// exit: 2
+// error: --sanitize-callbacks __probe_: the program's functions are called in place of AddressSanitizer's checks, and this build is without --sanitize address
+int main() { return 0; }

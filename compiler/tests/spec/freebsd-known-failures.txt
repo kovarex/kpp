@@ -7,4 +7,6 @@
 # From CI run 41650507690 (2026-11-03, H's lists), less what has been fixed since.
 build kpp/sanitize_address_keeps_a_parameter_given_to_a_local  --sanitize address: kpp has no AddressSanitizer runtime for FreeBSD, as kpp/sanitize_config_constants
 build kpp/sanitize_address_runs_startup_functions_in_order  --sanitize address: kpp has no AddressSanitizer runtime for FreeBSD, as kpp/sanitize_config_constants
+build kpp/sanitize_callbacks_call_the_programs_functions  --sanitize address: kpp has no AddressSanitizer runtime for FreeBSD, as kpp/sanitize_config_constants
+build kpp/sanitize_callbacks_optimized_with_the_programs_experiment_functions  --sanitize address: kpp has no AddressSanitizer runtime for FreeBSD, as kpp/sanitize_config_constants
 build kpp/sanitize_config_constants  --sanitize address: kpp has no AddressSanitizer runtime for FreeBSD (an error, not a link without it)

@@ -9,4 +9,6 @@
 # C headers is skipped. None on 2026-11-09: 1435 built for each target, 293 skipped.
 build kpp/sanitize_address_keeps_a_parameter_given_to_a_local@macos-x64  --sanitize address: kpp brings AddressSanitizer's runtime for macOS arm64 only, as kpp/sanitize_config_constants
 build kpp/sanitize_address_runs_startup_functions_in_order@macos-x64  --sanitize address: kpp brings AddressSanitizer's runtime for macOS arm64 only, as kpp/sanitize_config_constants
+build kpp/sanitize_callbacks_call_the_programs_functions@macos-x64  --sanitize address: kpp brings AddressSanitizer's runtime for macOS arm64 only, as kpp/sanitize_config_constants
+build kpp/sanitize_callbacks_optimized_with_the_programs_experiment_functions@macos-x64  --sanitize address: kpp brings AddressSanitizer's runtime for macOS arm64 only, as kpp/sanitize_config_constants
 build kpp/sanitize_config_constants@macos-x64  --sanitize address: kpp brings AddressSanitizer's runtime for macOS arm64 only (LLVM's x86-64 one needs macOS 13.7; an error, not a link without it)

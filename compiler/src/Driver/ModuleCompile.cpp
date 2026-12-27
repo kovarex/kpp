@@ -90,9 +90,32 @@ static std::string targetAttributes(const Options& options)
   return attributes;
 }
 
+// --sanitize-callbacks in an optimized build: LLVM's pass declares, beside each function it calls, that function's
+// `exp_` variant (its experiments', which no option kpp gives turns on) and calls none. A declaration nothing uses is
+// still an undefined symbol of a module that is bitcode, which lld-link and ld64.lld ask the program for. So each
+// module defines them, weak: a program's own take their place, and one that were called stops the program there,
+// never an access its checker did not see. A name the module has already (a declaration of the program's) is left.
+static std::string sanitizeCallbackVariants(const std::string& text, const Options& options)
+{
+  std::string out;
+  for (const char* access : {"load", "store"})
+    for (const char* size : {"1", "2", "4", "8", "16", "N"})
+    {
+      std::string name = "@" + options.sanitizeCallbacks + "exp_" + access + size + "(";
+      if (text.find(name) == std::string::npos)
+        out += "define weak void " + name + (size[0] == 'N' ? "i64, i64, i32" : "i64, i32") + ") {\n  call void @llvm.trap()\n  unreachable\n}\n";
+    }
+  if (!out.empty() && text.find("declare void @llvm.trap()") == std::string::npos)
+    out += "declare void @llvm.trap()\n";
+  return out;
+}
+
 void forTarget(std::string& text, const Options& options)
 {
   bool mac = options.target.mac();
+  // (not --via-cpp's text: C++ has no weak definition that a C library's would replace, its `inline` one is a second)
+  if (options.optimize && !options.sanitizeCallbacks.empty() && !options.viaCpp)
+    text += sanitizeCallbackVariants(text, options);
   withUnwindTables(text, targetAttributes(options));
   if (mac)
     text = withoutComdats(text);

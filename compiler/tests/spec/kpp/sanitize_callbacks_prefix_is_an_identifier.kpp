@@ -1,0 +1,5 @@
+// spec: the prefix `--sanitize-callbacks` takes starts the names of functions, so it is an identifier (letters, digits and `_`, no digit first): anything else is refused, as it would reach clang's command line
+// kpp: --sanitize address --sanitize-callbacks probe-load
+// exit: 2
+// error: --sanitize-callbacks probe-load: the prefix of the functions' names is an identifier (letters, digits and _, no digit first)
+int main() { return 0; }

@@ -239,6 +239,20 @@ int compile(int argc, char** argv)
         from = comma + 1;
       }
     }
+    else if (arg == "--sanitize-callbacks" && i + 1 < argc)
+    {
+      // (it goes into clang's command line and into the names clang calls: nothing but a name's characters)
+      options.sanitizeCallbacks = argv[++i];
+      const std::string& prefix = options.sanitizeCallbacks;
+      bool identifier = !prefix.empty() && !isdigit((unsigned char)prefix[0]) &&
+                        std::all_of(prefix.begin(), prefix.end(), [](unsigned char c) { return isalnum(c) || c == '_'; });
+      if (!identifier)
+      {
+        fprintf(stderr, "--sanitize-callbacks %s: the prefix of the functions' names is an identifier (letters, digits and _, no digit first)\n",
+                prefix.c_str());
+        return 2;
+      }
+    }
     else if (arg == "--lto" && i + 1 < argc)
     {
       std::string mode = argv[++i];
@@ -809,6 +823,15 @@ int compile(int argc, char** argv)
       fprintf(stderr, "--coverage and --sanitize thread do not go together: coverage's probes are stores that ThreadSanitizer reports as races\n");
       return 2;
     }
+    if (!options.sanitizeCallbacks.empty() && !options.sanitizeAddress)
+    {
+      // (never a build that calls none of them: its checker would see nothing and report nothing)
+      fprintf(stderr,
+              "--sanitize-callbacks %s: the program's functions are called in place of AddressSanitizer's checks, and this build is "
+              "without --sanitize address\n",
+              options.sanitizeCallbacks.c_str());
+      return 2;
+    }
     if (options.sanitizeAddress && options.sanitizeThread)
     {
       fprintf(stderr, "--sanitize address,thread: AddressSanitizer and ThreadSanitizer do not go together (clang refuses both)\n");
@@ -878,6 +901,16 @@ int compile(int argc, char** argv)
       std::string flag = options.sanitizeAddress ? "-fsanitize=address" : "-fsanitize=thread";
       options.clangFlags += (options.clangFlags.empty() ? "" : " ") + flag;
       options.libs.push_back(flag);
+      // --sanitize-callbacks: the program's own checker in place of AddressSanitizer's. Every load and store is a
+      // call of its function (no inline check of the shadow memory, at any count of accesses), each one (not once
+      // per address in a block: a checker of its own tells the load of `x++` from its store), an atomic
+      // read-modify-write and compare-exchange none, and locals and globals without red zones, which only
+      // AddressSanitizer's own checks would read. They are the instrumentation pass's options, so the compile's
+      // alone; the runtime is linked as ever (its allocator, its interface).
+      if (!options.sanitizeCallbacks.empty())
+        options.clangFlags += " -mllvm -asan-instrumentation-with-call-threshold=0 -mllvm -asan-memory-access-callback-prefix=" +
+                              options.sanitizeCallbacks +
+                              " -mllvm -asan-opt-same-temp=0 -mllvm -asan-instrument-atomics=0 -mllvm -asan-stack=0 -mllvm -asan-globals=0";
       // Linux: clang links the runtime with what it needs (the whole archive, its .syms as the dynamic list,
       // -ldl and the rest) from the resource directory it is given: kpp's own (lib\clang\19 beside kpp) when
       // the runtime is kpp's, as its clang's has none.

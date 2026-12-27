@@ -161,6 +161,8 @@ namespace projects
         sanitizers += (sanitizers.empty() ? "" : ",") + s;
     if (!sanitizers.empty())
       args.push_back("--sanitize"), args.push_back(sanitizers);
+    if (!p.sanitizeCallbacks.empty())
+      args.push_back("--sanitize-callbacks"), args.push_back(p.sanitizeCallbacks);
     for (const std::string& a : p.arguments)
       args.push_back(a);
     // --coverage (the coverage configuration's): the run writes kpp-coverage.json into the project's

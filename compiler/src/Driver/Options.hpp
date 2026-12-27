@@ -96,6 +96,7 @@
     std::string profileUse;        // --profile-use PATH: such counts, which the modules are optimized for
     std::string profileKey;        // the hash of those counts, part of each module's cache key (profileOptions)
     bool sanitizeAddress = false;  // --sanitize address: AddressSanitizer (every function kpp defines checked, its runtime linked)
+    std::string sanitizeCallbacks; // --sanitize-callbacks PREFIX: loads and stores call the program's PREFIXload4, ..., not ASan's checks
     bool sanitizeThread = false;   // --sanitize thread: ThreadSanitizer (Linux)
     bool sanitizeUndefined = false; // --sanitize undefined: kpp's own checks of undefined behaviour, through the assert hook
     bool sanitizeOverflow = false;  // --sanitize overflow: signed overflow, which kpp wraps, checked the same way

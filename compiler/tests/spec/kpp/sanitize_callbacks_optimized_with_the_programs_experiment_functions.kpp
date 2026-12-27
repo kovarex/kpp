@@ -1,0 +1,16 @@
+// spec: an optimized `--sanitize-callbacks PREFIX` build links whether or not the program defines the `PREFIXexp_load4`, ... that LLVM's pass declares beside the functions it calls, and calls none of: kpp's modules define them weak, and the C file beside this one defines them too, as a program written before kpp did must (a ThinLTO module's unused declaration is an undefined symbol to lld-link). Its own take the place of kpp's, with no symbol defined twice
+// kpp: --optimize --sanitize address --sanitize-callbacks __probe_
+extern "C" u64 probeStores();
+extern "C" u64 probeExperiments();
+
+[[noinline]] void set(i32* value) { *value = 7; }
+
+i32 main()
+{
+  i32* value = new i32(5);
+  u64 before = probeStores();
+  set(value);
+  std::println("stores ", probeStores() - before, ", experiments ", probeExperiments(), ", value ", *value);
+  delete value;
+  return 0;
+}

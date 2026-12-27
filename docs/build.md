@@ -43,6 +43,7 @@ steps and nothing like make: a build of kpp code is only the choice of kpp's arg
 | `--clang-flags F` | more flags for clang's compile of the modules |
 | `--via-cpp` | each module written as C++ (`EXE.k.cpp`) and compiled as that, for a platform whose own C++ compiler builds the program ([cpp-backend.md](cpp-backend.md)); needs a kpp with LLVM in it |
 | `--sanitize L` | sanitizers, `address`, `thread` (clang's), `undefined` and `overflow` (kpp's own) ("Sanitizers" below); `config::sanitizeAddress`, `config::sanitizeThread`, `config::sanitizeUndefined` and `config::sanitizeOverflow` say which |
+| `--sanitize-callbacks PREFIX` | with `--sanitize address`, a program that brings its own checker: every load and store calls the program's `PREFIXload4`, `PREFIXstore4`, ... in place of AddressSanitizer's checks ("Sanitizers" below) |
 | `--incremental-link` | debug builds only: the next link redoes only the changed objects. For Windows it is link.exe's `/INCREMENTAL`; the modules have no section per function (the link keeps every function). For x86-64 Linux, on such a machine, it is kpp's own, which changes the executable in place ([compile-speed.md](compile-speed.md), "The link"). An error for another target |
 | `--subsystem S` | a Windows program's subsystem: `console` (the default) or `windows`, the GUI one, which opens no console window when the program starts (link.exe's `/SUBSYSTEM:WINDOWS` with main's entry named, `/ENTRY:mainCRTStartup` or wmain's; windows-gnu `--subsystem windows`). What it prints still reaches a redirection. A runtime failure of such a program (a failed assert, an unhandled exception) shows its report in an error dialog when its standard error is no file or pipe (design.md 36). Another target's build refuses it |
 | `--file-prefix-map FROM=TO` | the source paths the program's text holds (an assertion's message, a `CallerLocation`'s file) start with TO in place of the directory FROM, `/` between names; diagnostics and debug info keep theirs. kpp's release and final builds pass the standard library's as `stdlib`, each kpp library's as its name, and the project's as nothing (`src/main.kpp`), so that a release binary holds no path of the machine that built it |
@@ -255,6 +256,31 @@ not by an LLVM pass), so kpp has its own.
   `cFlag("-fsanitize=address")` adds kpp's C libraries); their memory still comes from ASan's malloc.
 - A configuration in build.kpp: `project.configuration("asan", "debug").sanitize("address");`. Such a configuration
   never links incrementally (link.exe's /INCREMENTAL and ASan's runtime do not go together).
+- A program that brings its own checker (a race detector, a tracer of memory accesses): `--sanitize address
+  --sanitize-callbacks PREFIX`, a configuration's `sanitizeCallbacks("PREFIX")` beside its `sanitize("address")`.
+  AddressSanitizer's instrumentation stays and its checks go: every load and store of kpp's code calls a function the
+  program defines, and nothing is checked inline.
+  - The functions, in C's terms: `void PREFIXload1(void* address)`, and `load2`, `load4`, `load8`, `load16`, the same
+    five of `PREFIXstore`, `void PREFIXloadN(void* address, size_t size)` and `PREFIXstoreN` for another size, and
+    `void* PREFIXmemcpy(void* to, const void* from, size_t size)`, `PREFIXmemmove` and
+    `void* PREFIXmemset(void* to, int value, size_t size)`, which do the copy or the fill themselves. A function the
+    program lacks is the link's undefined symbol. LLVM's pass also declares a `PREFIXexp_` variant of each load and
+    store function (`PREFIXexp_load4(address, experiment)`), which it calls only for its experiments, and kpp turns
+    none on. A ThinLTO module's unused declaration is still an undefined symbol to lld-link, so an optimized build's
+    modules define the twelve, weak, as functions that stop the program; a program's own definitions of them take
+    their place. With `--via-cpp` the program defines them: C++ has no weak definition that a C library's replaces.
+  - They belong in a C library of the project (`cLibrary`), which is not instrumented. kpp's own code all is, one of
+    these functions written in kpp too: its loads and stores would call it again.
+  - Every access is a call of its own (the load and the store of `x++` both, where AddressSanitizer checks an address
+    once in a block). An atomic read-modify-write and a compare-exchange call none; an atomic load or store does. Locals
+    and globals have no red zones, which only AddressSanitizer's checks would read.
+  - The rest is `--sanitize address`'s: the runtime is linked and placed (its allocator, and its interface, which such
+    a checker may use: `__sanitizer_install_malloc_and_free_hooks`, `__asan_locate_address`,
+    `__sanitizer_get_allocated_size`), `config::sanitizeAddress` is true, the link is whole. The prefix is part of each
+    module's cache key.
+  - PREFIX is an identifier (letters, digits, `_`, no digit first), and it is an error without `--sanitize address`,
+    never a build that calls none of the functions. `sanitizeCallbacks("")` in a configuration based on one that has
+    them gives AddressSanitizer's own checks again.
 
 ## The build description
 
@@ -1299,6 +1325,8 @@ void configure(Cell& cell)
   - `clangFlag(F)` (kpp `--clang-flags`) and `argument(OPTION)` (any kpp option);
   - `sanitize(NAME)`: a sanitizer, `address`, `thread`, `undefined` or `overflow` (kpp `--sanitize`, "Sanitizers"
     above);
+  - `sanitizeCallbacks(PREFIX)`: with `sanitize("address")`, the program's own functions in place of
+    AddressSanitizer's checks (kpp `--sanitize-callbacks`, "Sanitizers" above);
   - `cFlag(F)`: one more flag for its C libraries' compiles, after kpp's own (clang-cl's, or clang's
     for windows-gnu). A configuration with C flags builds its C libraries in a directory of those
     flags' own, `build\clib\flags-HASH`, which configurations with the same flags share: building it
