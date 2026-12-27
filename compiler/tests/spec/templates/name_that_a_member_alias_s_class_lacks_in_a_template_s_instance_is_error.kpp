@@ -1,0 +1,47 @@
+// spec: a template's code names something through an alias of its argument, `C::Policy::LIMIT`: an instance whose argument's alias is a class without it, or no class, is an error, whatever the unspecialized template's class has
+// factorio: none; until 2026-12-27 none was an error: the program printed `1 1 1` and `1 1`
+// error: name_that_a_member_alias_s_class_lacks_in_a_template_s_instance_is_error.kpp:33: error: Fast has no member 'LIMIT' (in C = Container<Item>)
+// error: name_that_a_member_alias_s_class_lacks_in_a_template_s_instance_is_error.kpp:33: error: int32 has no member 'LIMIT' (in C = Container<Number>)
+// error: name_that_a_member_alias_s_class_lacks_in_a_template_s_instance_is_error.kpp:39: error: Fast has no member 'made' (in T = Item)
+struct Item {};
+struct Number {};
+
+struct Slow
+{
+  static constexpr i32 LIMIT = 1;
+  static i32 made() { return 1; }
+};
+
+struct Fast
+{
+  static constexpr i32 SPEED = 2;
+};
+
+template<typename T> struct Select { using Type = Slow; };
+template<> struct Select<Item> { using Type = Fast; };
+template<> struct Select<Number> { using Type = i32; };
+
+template<typename T>
+struct Container
+{
+  using Policy = typename Select<T>::Type;
+};
+
+template<typename C>
+i32 limitOf()
+{
+  return C::Policy::LIMIT;
+}
+
+template<typename T>
+i32 madeOf()
+{
+  return Container<T>::Policy::made();
+}
+
+i32 main()
+{
+  std::println(limitOf<Container<i32>>(), " ", limitOf<Container<Item>>(), " ", limitOf<Container<Number>>());
+  std::println(madeOf<i32>(), " ", madeOf<Item>());
+  return 0;
+}

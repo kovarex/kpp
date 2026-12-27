@@ -849,6 +849,13 @@ auto GlobalScope::Impl::parameterOfAlias(Decl* alias, int depth) -> Lookup
   return {};
 }
 
+auto GlobalScope::Impl::isNamespaceAlias(const Decl* d) -> bool
+{
+  // (the parser makes one a UsingAliasDecl whose first token is its `namespace`)
+  return d && d->kind == NodeKind::UsingAliasDecl && d->file && d->file->tokens && d->token < d->file->tokens->size() &&
+         (*d->file->tokens)[d->token].is(Kw::namespace_);
+}
+
 auto GlobalScope::Impl::scopeOfType(Type* type, Scope* context, const LocalStack* locals, int depth) -> Scope*
 {
   if (!type || depth > 16)
@@ -856,9 +863,6 @@ auto GlobalScope::Impl::scopeOfType(Type* type, Scope* context, const LocalStack
   switch (type->kind)
   {
     case NodeKind::ConstType: return scopeOfType(static_cast<ConstType*>(type)->inner, context, locals, depth + 1);
-    case NodeKind::PointerType: return scopeOfType(static_cast<PointerType*>(type)->pointee, context, locals, depth + 1);
-    case NodeKind::LRefType: return scopeOfType(static_cast<LRefType*>(type)->referenced, context, locals, depth + 1);
-    case NodeKind::RRefType: return scopeOfType(static_cast<RRefType*>(type)->referenced, context, locals, depth + 1);
     // A pack of bases (`struct Many : Leaf<A>...`): the class template its elements are instances of.
     case NodeKind::PackType: return scopeOfType(static_cast<PackType*>(type)->pattern, context, locals, depth + 1);
     case NodeKind::NamedType:
@@ -874,6 +878,16 @@ auto GlobalScope::Impl::scopeOfType(Type* type, Scope* context, const LocalStack
       // class has. (Until 2026-12-23 none, so that nothing was found through `using Base = Mine;` in the function's class.)
       if (l.found == Found::Local && !l.scope && plainAliasType(l.decl))
         return scopeOfEntry(Entry{l.decl, nullptr}, depth + 1);
+      // An alias of a class template, or a using-declaration of one, through an instance (`struct Belt : Container<Item>::Policy`),
+      // and an alias template with its arguments (`struct Belt : SelectT<Item>`): what the arguments make of it, which the static
+      // lookup does not say (lookupWritten). Until 2026-12-27 Belt had the members of the class that the primary templates name,
+      // silently.
+      const bool alias = l.decl && (l.decl->kind == NodeKind::UsingAliasDecl || l.decl->kind == NodeKind::UsingNameDecl || plainAliasType(l.decl));
+      if (alias && (l.found == Found::Member || l.found == Found::Global) &&
+          ((!l.decl->templateParams.empty() && name.last().hasTemplateArgs) || !outsideTemplates(l.decl)))
+        if (const Ty* t = types.unqualified(convertType(type, TypeContext{context, locals, nullptr}, depth + 1));
+            t && t->isKnown() && !(t->decl && (t->decl->attributes & ATTR_Draft)) && !types.isDependent(t) && !mentionsUnknown(t))
+          return t->kind == TyKind::Class ? classScopeOf(resolveSpecialization(t, depth + 1)) : t->kind == TyKind::Enum && t->decl ? t->decl->ownScope : nullptr;
       // `struct S : IntegralConstant<bool, true>`: arguments that pick a specialisation name
       // its scope, not the primary template's.
       if (l.decl && l.decl->kind == NodeKind::ClassDecl && !name.empty() && name.last().hasTemplateArgs && l.overloads)
@@ -4042,9 +4056,10 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
   bool closedPart = false;       // (Lookup::closedPart)
   if (name.typeQualifier)
   {
-    // `decltype(this->inventories)::mapped_type`: the name inside the class the type names.
+    // `decltype(this->inventories)::mapped_type`: the name inside the class the type names. (A reference has no members: with
+    // `Belt& belt`, `decltype(belt)::LIMIT` names nothing.)
     const Ty* q = convertType(name.typeQualifier, own, depth + 1);
-    q = q ? types.unqualified(types.stripRef(q)) : nullptr;
+    q = q ? types.unqualified(q) : nullptr;
     auto descriptorType = [&](Type* t) {
       Expr* x = t && t->kind == NodeKind::DecltypeType ? static_cast<DecltypeType*>(t)->expr : nullptr;
       auto* m = x && x->kind == NodeKind::MemberExpr ? static_cast<MemberExpr*>(x) : nullptr;
@@ -4082,7 +4097,11 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
       return declaredTypeOf(alias, nullptr, depth + 1);
     if (local)
     {
+      // (in a lambda that an expansion's pattern writes, the element's: `[]() { using Policy = PolicyOf<Ts>; return Policy::LIMIT;
+      // }()...`, whose LIMIT was the primary's in each until 2026-12-27, silently)
       TypeContext atAlias{context, locals, under};
+      atAlias.elementPacks = elementPacks;
+      atAlias.elementIndex = elementIndex;
       std::optional<LocalStack> room;
       whereDeclared(alias, atAlias, room);
       return convertType(plainAliasType(alias), atAlias, depth + 1);
@@ -4168,7 +4187,7 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
           written.name = name;
           written.name.parts.count = uint32_t(i + 1);
           const Ty* applied = convertType(&written, own, depth + 1);
-          sub = applied ? types.unqualified(types.stripRef(applied)) : nullptr;
+          sub = applied ? types.unqualified(applied) : nullptr;
         }
         if (sub && sub->kind == TyKind::Class && sub->decl)
           if (Scope* inside = classScopeOf(sub))
@@ -4283,7 +4302,56 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
          step.decl->kind == NodeKind::UsingAliasDecl))
       return {};
     const Ty* stepTy = nullptr; // the class step names, when its arguments are known
-    const Ty* memberAliasTy = nullptr; // the type a member alias of currentTy stands for, under currentTy's arguments
+    // An alias that a template's code declares, `using Policy = typename Select<T>::Type;`, and an alias template's instance: the scope
+    // that its entry has is the static lookup's, which goes by the primary templates. What the arguments known here make of the alias
+    // decides, below. Until 2026-12-27 that only where the static lookup's class is a template's instance: `Container<Item>::Policy::COUNT`
+    // was the primary Select's Type's, silently, where Item picks a specialization
+    // (templates/name_through_a_member_alias_is_the_instance_s_class_s).
+    const bool aliasInTemplate = step.decl && !isNamespaceAlias(step.decl) &&
+                                 (plainAliasType(step.decl) ? !outsideTemplates(step.decl) : step.decl->kind == NodeKind::UsingAliasDecl);
+    // The rest of the name inside the class or enumeration that an alias stands for (`ResultType::Nothing` with `using ResultType = R;`
+    // and R an enum), of a class template's instance the specialization its arguments pick, as the instance written out has it. (Until
+    // 2026-12-02 the primary's scope, so that `Base<C>::Impl::template Apply<T>` with `using Impl = SelectIfImpl<C>;` was the
+    // primary's Apply where SelectIfImpl<false> is an explicit specialization, silently.)
+    auto enter = [&](const Ty* at)
+    {
+      if (!at || !at->decl || (at->decl->attributes & ATTR_Draft) || types.isDependent(at))
+        return false;
+      if (at->kind == TyKind::Class)
+        at = resolveSpecialization(types.unqualified(at), depth + 1); // (unknown where what picks among its specializations is)
+      if (!at || !at->decl)
+        return false;
+      Scope* const inside = at->kind == TyKind::Class ? classScopeOf(at) : at->kind == TyKind::Enum ? at->decl->ownScope : nullptr;
+      if (!inside)
+        return false;
+      current = inside;
+      currentTy = at->kind == TyKind::Class ? at : nullptr;
+      out = step;
+      return true;
+    };
+    // Whether what an alias stands for here, which enter did not take, has no members, the arguments of the templates around the
+    // alias being known: a type that does not form (Item's Select has no Type), an i32, a pointer, a class only declared. Nothing past
+    // it is found then, what the primary's has least of all. local: it is one of the naming code's own, which may be a generic lambda's,
+    // whose parameters only a call gives a type.
+    auto hasNoMembers = [&](const Ty* at, const Decl* around, const Subst* under, bool local)
+    {
+      if ((at && at->isKnown() && types.isDependent(at) && !namesMissingMember(at)) || isNamespaceAlias(step.decl))
+        return false;
+      auto unbound = [&](const LocalStack::Item& item)
+      { return item.decl && item.decl->kind == NodeKind::TemplateParamDecl && !(under && under->find(item.decl)); };
+      return argumentsKnown(around, under ? *under : Subst{}) &&
+             !(local && locals && std::any_of(locals->items.begin(), locals->items.end(), unbound));
+    };
+    // The arguments under which the instance that has the member step declares it: the qualifier's class's or its base's; for a bare
+    // name those of the base that it was found in.
+    auto memberArguments = [&]() -> Subst
+    {
+      if (!step.foundIn || step.foundIn->kind != ScopeKind::Class)
+        return {};
+      if (currentTy)
+        return currentTy->kind == TyKind::Class ? memberSubst(currentTy, step.foundIn, depth) : Subst{};
+      return i == 0 ? baseSubstForUnqualified(step, own, depth) : Subst{};
+    };
     if (part.hasTemplateArgs && step.decl && step.decl->kind == NodeKind::ClassDecl)
     {
       // `Limits<int>::max`: the specialisation for these arguments, when there is one.
@@ -4313,9 +4381,10 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
       // specializations were matched by their own arguments alone, R deduced as any parameter, so that it was the
       // specialization's, silently, in both places.
       Subst outer;
+      Subst from; // (what binds them)
       if (size_t n = primary ? enclosingParamCount(primary) : 0)
       {
-        Subst from = currentTy && currentTy->kind == TyKind::Class ? memberSubst(currentTy, step.foundIn, depth) : baseSubstForUnqualified(step, own, depth);
+        from = currentTy && currentTy->kind == TyKind::Class ? memberSubst(currentTy, step.foundIn, depth) : baseSubstForUnqualified(step, own, depth);
         Span<Decl*> params = effectiveParams(primary);
         for (size_t i = 0; i < n && i < params.size(); ++i)
         {
@@ -4365,10 +4434,14 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
         if (!primary)
           return {};
       }
-      if (const Ty* t = stepTy ? nullptr : typeOfTypeDecl(step.decl, step, part, actx, depth + 1); t && t->kind == TyKind::Class && !types.isDependent(t))
+      // (a member class template's: the instance's of the class around it, `Holder<Item>::Of<i8>::Kept::Policy`)
+      if (const Ty* t = stepTy         ? nullptr
+                        : from.empty() ? typeOfTypeDecl(step.decl, step, part, actx, depth + 1)
+                                       : typeOfTypeDecl(step.decl, step, part, TypeContext{step.foundIn, nullptr, &from}, depth + 1, &own);
+          t && t->kind == TyKind::Class && !types.isDependent(t))
         stepTy = t;
     }
-    else if (step.scope && step.scope->kind == ScopeKind::Class && step.scope->owner && effectiveParams(step.scope->owner).empty())
+    else if (!aliasInTemplate && step.scope && step.scope->kind == ScopeKind::Class && step.scope->owner && effectiveParams(step.scope->owner).empty())
       stepTy = types.classType(step.scope->owner, {});
     else if ((subst || currentTy) && !part.hasTemplateArgs && step.scope && step.scope->kind == ScopeKind::Class && step.scope->owner &&
              step.decl == step.scope->owner && step.decl->kind == NodeKind::ClassDecl)
@@ -4389,7 +4462,7 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
           if (const Ty* sub = types.unqualified(substitute(self, *around, depth + 1)); sub && sub->kind == TyKind::Class && !types.isDependent(sub))
             stepTy = sub;
     }
-    else if (step.scope && plainAliasType(step.decl))
+    else if (step.scope && step.scope->kind != ScopeKind::Namespace && plainAliasType(step.decl))
     {
       // `using HorizontalScrollBar = ScrollBar<HorizontalPolicy>;` then
       // `HorizontalScrollBar::PolicyType::defaultStyle`: the instantiation the alias names, so
@@ -4399,16 +4472,22 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
       // A member alias of a class whose arguments are known, `AliasBase<false>::Impl` with `using Impl = SelectIfImpl<C>;`:
       // under them, not under the arguments of the code naming it, where AliasBase's C is no parameter (until 2026-12-02 so,
       // and the rest of the name was looked up in the primary's scope, silently, where SelectIfImpl<false> is a specialization).
-      const Ty* at = nullptr;
-      if (currentTy && currentTy->kind == TyKind::Class && step.foundIn && step.foundIn->kind == ScopeKind::Class)
-        if (Subst ms = memberSubst(currentTy, step.foundIn, depth); !ms.empty())
-          if (const Ty* member = declaredTypeOf(alias, &ms, depth + 1); member && member->isKnown() && !types.isDependent(member))
-            at = memberAliasTy = types.unqualified(member);
-      if (!at)
-        at = aliasedType(alias, local, local && locals ? locals->substOf(alias, subst) : around);
-      if (at && at->kind == TyKind::Class && at->decl && !at->args.empty() && !(at->decl->attributes & ATTR_Draft) && !types.isDependent(at) &&
-          classScopeOf(at) == step.scope)
-        stepTy = at;
+      if (Subst ms = memberArguments(); !ms.empty())
+      {
+        const Ty* at = declaredTypeOf(alias, &ms, depth + 1);
+        if (enter(at))
+          continue;
+        if (hasNoMembers(at, alias, &ms, false))
+          return {};
+      }
+      const Subst* under = local && locals ? locals->substOf(alias, subst) : around;
+      const Ty* at = aliasedType(alias, local, under);
+      if (enter(at))
+        continue;
+      if (hasNoMembers(at, alias, under, local))
+        return {};
+      if (step.scope->kind == ScopeKind::Class && step.scope->owner && effectiveParams(step.scope->owner).empty())
+        stepTy = types.classType(step.scope->owner, {});
     }
     // (a typedef as well: `typedef Types::TrackFollower TrackFollower;` in OpenTTD's CYapfCostRailT, then
     // `TrackFollower::ErrorCode::None`; until 2026-12-02 an alias written so named nothing here, "codegen does not support
@@ -4416,42 +4495,14 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
     if (Type* aliased = step.scope ? nullptr : plainAliasType(step.decl))
     {
       Decl* alias = step.decl;
-      // The rest of the name inside the class or enum the alias stands for (`ResultType::Nothing`
-      // with `using ResultType = R;` and R an enum).
-      auto enterAliased = [&](const Ty* at)
-      {
-        if (!at || !at->decl || (at->decl->attributes & ATTR_Draft) || types.isDependent(at))
-          return false;
-        // (A class template's instance: the specialization its arguments pick, as the instance written out has it. Until
-        // 2026-12-02 the primary's scope, so that `Base<C>::Impl::template Apply<T>` with `using Impl = SelectIfImpl<C>;` was
-        // the primary's Apply where SelectIfImpl<false> is an explicit specialization, silently.)
-        if (at->kind == TyKind::Class)
-          if (const Ty* picked = resolveSpecialization(types.unqualified(at), depth + 1); picked && picked->kind == TyKind::Class && picked->decl)
-            at = picked;
-        if (at->kind == TyKind::Class)
-          if (Scope* inside = classScopeOf(at))
-          {
-            current = inside;
-            currentTy = at;
-            out = step;
-            return true;
-          }
-        if (at->kind == TyKind::Enum && at->decl->ownScope)
-        {
-          current = at->decl->ownScope;
-          currentTy = nullptr;
-          out = step;
-          return true;
-        }
-        return false;
-      };
+      const bool local = step.found == Found::Local;
       // An alias a base class template declares, `ItemPrototype::IDType::IndexType` with
       // `using IDType = IDTypeParameter;` in Prototype<ItemID>: its type under that base's
       // arguments, then the rest of the name inside it.
       if (currentTy && step.foundIn && step.foundIn->kind == ScopeKind::Class)
       {
         Subst ms = memberSubst(currentTy, step.foundIn, depth);
-        if (enterAliased(ms.empty() ? nullptr : declaredTypeOf(alias, &ms, depth + 1)))
+        if (enter(ms.empty() ? nullptr : declaredTypeOf(alias, &ms, depth + 1)))
           continue;
       }
       // The same alias inherited and named unqualified, `IDType::IndexType` in CollisionLayerPrototype
@@ -4460,28 +4511,32 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
       if (!currentTy && i == 0 && step.found == Found::Member)
       {
         Subst bs = baseSubstForUnqualified(step, TypeContext{context, locals, around}, depth);
-        if (enterAliased(bs.empty() ? nullptr : declaredTypeOf(alias, &bs, depth + 1)))
+        if (enter(bs.empty() ? nullptr : declaredTypeOf(alias, &bs, depth + 1)))
           continue;
       }
       // `using X = T::IDType;` in a template body, or `using IDType = IDTypeParameter;` in the class
       // being instantiated, then `X::IndexType` / `IDType::PrototypeType`: the alias's type under the
       // instantiation's arguments (a member alias in its own class's scope).
       const Ty* aliasedUnderSubst = nullptr;
-      if (subst && (step.found == Found::Local || step.found == Found::Member))
+      if (subst && (local || step.found == Found::Member))
       {
-        bool local = step.found == Found::Local;
-        aliasedUnderSubst = aliasedType(alias, local, local && locals ? locals->substOf(alias, subst) : around);
-        if (enterAliased(aliasedUnderSubst))
+        const Subst* under = local && locals ? locals->substOf(alias, subst) : around;
+        aliasedUnderSubst = aliasedType(alias, local, under);
+        if (enter(aliasedUnderSubst))
           continue;
+        if (local && hasNoMembers(aliasedUnderSubst, alias, under, true))
+          return {};
       }
       // `using HorizontalScrollBar = ScrollBar<HorizontalPolicy>;` then
       // `HorizontalScrollBar::PolicyType::defaultStyle`: the instantiation the alias names, so
       // that a member alias of ScrollBar after it has HorizontalPolicy for Policy.
       if (!subst)
       {
-        bool local = step.found == Found::Local;
-        if (enterAliased(aliasedType(alias, local, nullptr)))
+        const Ty* at = aliasedType(alias, local, nullptr);
+        if (enter(at))
           continue;
+        if (local && hasNoMembers(at, alias, nullptr, true))
+          return {};
       }
       // `using Kind = Token::Special;` (a local alias, say), then `Kind::None`: the rest of the
       // name inside the type the alias stands for.
@@ -4511,49 +4566,32 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
         if (Lookup target = parameterOfAlias(alias, depth + 1); target.found == Found::Dependent)
           return target;
     }
-    // An alias of a class template's instance (an alias template with its arguments: Unreal's `TTupleIndex<Type, Tuple>`, an
-    // alias of `TCVTupleIndex<Type, const volatile Tuple>`): the rest of the name inside the specialization the instance's
-    // arguments pick, as the instance written out finds it. Until 2026-11-22 the primary's scope its entry has, so
-    // `using P = Pick<...>;` then `P::value` was the primary's member, silently (TTupleIndex<...>::Value 0); a typedef's
-    // until 2026-12-02 (`typedef Pick<T*> P;` in a class template, then `P::value`: the primary's, silently).
+    // An alias template with its arguments, Unreal's `TTupleIndex<Type, Tuple>`, an alias of `TCVTupleIndex<Type, const volatile
+    // Tuple>`: the rest of the name inside the specialization the instance's arguments pick, as the instance written out finds it.
+    // Until 2026-11-22 the primary's scope its entry has, so that `TTupleIndex<...>::Value` was the primary's 0, silently.
     // And inside the class or enumeration that only the arguments give, `template<typename T> using SequenceOf =
     // decltype(toSequence<T>());`, whose entry has no scope: `SequenceOf<f32>::At<0>`. (Until 2026-12-22 nothing was found
     // there, and a member template's instance was a type of no declaration, which the check said nothing of: Blender's
     // soa_component_t.)
-    if (step.decl && (step.scope ? step.scope->kind == ScopeKind::Class && (step.decl->kind == NodeKind::UsingAliasDecl || plainAliasType(step.decl))
-                                 : step.decl->kind == NodeKind::UsingAliasDecl && part.hasTemplateArgs))
-      if (const Ty* at = memberAliasTy ? memberAliasTy : typeOfTypeDecl(step.decl, step, part, own, depth + 1);
-          at && at->decl && !types.isDependent(at) && (step.scope || !(at->decl->attributes & ATTR_Draft)))
-      {
-        if (at->kind == TyKind::Class)
-          if (const Ty* picked = resolveSpecialization(types.unqualified(at), depth + 1); picked && picked->decl)
-            if (Scope* inside = classScopeOf(picked))
-            {
-              if (inside == step.scope)
-                // (so that its bases are the ones the arguments pick: `Any<Ts...>::value` with `template<typename... Ts> using
-                // Any = std::Disjunction<Ts...>;`, whose base is a std::Conditional; until 2026-12-22 no constant there)
-                stepTy = picked;
-              else
-              {
-                current = inside;
-                currentTy = picked;
-                out = step;
-                continue;
-              }
-            }
-        if (!step.scope && at->kind == TyKind::Enum && at->decl->ownScope)
-        {
-          current = at->decl->ownScope;
-          currentTy = nullptr;
-          out = step;
-          continue;
-        }
-      }
+    if (part.hasTemplateArgs && step.decl && step.decl->kind == NodeKind::UsingAliasDecl)
+    {
+      const Subst ms = memberArguments(); // (`Container<Item>::PolicyOf<i8>::COUNT`)
+      AliasUse use;
+      TypeContext naming = ms.empty() ? own : TypeContext{step.foundIn, nullptr, &ms};
+      naming.aliasUse = &use;
+      const Ty* at = typeOfTypeDecl(step.decl, step, part, naming, depth + 1, ms.empty() ? nullptr : &own);
+      if (enter(at))
+        continue;
+      // (no use: an argument written does not form)
+      if (use.alias ? use.known && hasNoMembers(at, use.alias->parent, &use.subst, false) : !at || !at->isKnown())
+        return {};
+    }
     // `using typename Base<T>::Inner;` in a class template, then `This::Inner::tag`, `Holder<i32[4]>::Kind::count` or a bare
     // `Inner::tag` in the instance's code: the class or enum the using-declaration names as the instance has it, in the
     // specialization its qualifier's arguments pick, as `Base<T>::Inner::tag` written out finds it. Until 2026-12-14 the
     // static lookup's, the primary's member: the primary's Inner::tag and Kind::count where the instance's base is a
     // specialization with its own (spec templates/using_declaration_names_the_member_of_the_specialization_its_arguments_pick).
+    bool broughtNothing = false; // (the using-declaration names what has none)
     if (step.decl && step.decl->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(step.decl)->isEnum &&
         step.found == Found::Member && step.foundIn && step.foundIn->kind == ScopeKind::Class && step.foundIn->owner)
     {
@@ -4573,26 +4611,10 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
       // (a member template's arguments, `This::Box<i8>::tag`, typed where the name is written)
       const Subst ss = known ? memberSubst(self, step.foundIn, depth) : Subst{};
       const Ty* at = known ? typeOfTypeDecl(step.decl, step, part, TypeContext{step.foundIn, nullptr, ss.empty() ? nullptr : &ss}, depth + 1, &own) : nullptr;
-      at = at ? types.unqualified(types.stripRef(at)) : nullptr;
-      if (at && at->decl && !(at->decl->attributes & ATTR_Draft) && !types.isDependent(at))
-      {
-        if (at->kind == TyKind::Class)
-          if (const Ty* picked = resolveSpecialization(at, depth + 1); picked && picked->kind == TyKind::Class && picked->decl)
-            if (Scope* inside = classScopeOf(picked))
-            {
-              current = inside;
-              currentTy = picked;
-              out = step;
-              continue;
-            }
-        if (at->kind == TyKind::Enum && at->decl->ownScope)
-        {
-          current = at->decl->ownScope;
-          currentTy = nullptr;
-          out = step;
-          continue;
-        }
-      }
+      at = at ? types.unqualified(at) : nullptr;
+      if (enter(at))
+        continue;
+      broughtNothing = known && hasNoMembers(at, nullptr, nullptr, false);
     }
     // `using Super::AllocatorType;` in a class, then `AllocatorType::RequireRangeCheck`: the alias the using-declaration names
     // as the class its qualifier names has it (`using Super = TCompactSetBase<...>;`, under the arguments of the instance whose
@@ -4612,28 +4634,12 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
           self = substitute(self, *around, depth + 1);
         const Ty* named = self && self->kind == TyKind::Class && !types.isDependent(self) ? usingQualifierOf(u, self, step.foundIn, depth + 1) : nullptr;
         Subst ms = named && !types.isDependent(named) ? memberSubst(named, target.foundIn, depth) : Subst{};
-        const Ty* at = ms.empty() ? nullptr : declaredTypeOf(target.decl, &ms, depth + 1);
-        at = at ? types.unqualified(types.stripRef(at)) : nullptr;
-        if (at && at->decl && !(at->decl->attributes & ATTR_Draft) && !types.isDependent(at))
-        {
-          if (at->kind == TyKind::Class)
-            if (Scope* inside = classScopeOf(at))
-            {
-              current = inside;
-              currentTy = at;
-              out = step;
-              continue;
-            }
-          if (at->kind == TyKind::Enum && at->decl->ownScope)
-          {
-            current = at->decl->ownScope;
-            currentTy = nullptr;
-            out = step;
-            continue;
-          }
-        }
+        if (enter(ms.empty() ? nullptr : declaredTypeOf(target.decl, &ms, depth + 1)))
+          continue;
       }
     }
+    if (broughtNothing)
+      return {};
     if (!step.scope)
     {
       // `using typename T::Kind;`, then `Kind::two` where T is not known: dependent on it, as `T::Kind::two` is.

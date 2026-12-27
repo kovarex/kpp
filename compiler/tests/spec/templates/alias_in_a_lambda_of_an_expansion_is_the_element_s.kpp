@@ -1,0 +1,105 @@
+// spec: an alias that a lambda declares in a pack expansion's pattern, `[]() { using Policy = SelectOf<Ts>; return Policy::LIMIT; }()...`, is the element's: a constant, a class and a class's constant named through it, through another alias of the lambda, in `if constexpr`, in an array's bound and in a lambda inside the lambda
+// factorio: none; until 2026-12-27 a constant, a class's size and a condition read the unspecialized Select's class for each element, silently: the program printed `111 11 111 111` and `111 119 567 444`
+struct Item {};
+struct Fluid {};
+
+struct Slow
+{
+  static constexpr i32 LIMIT = 1;
+  struct Cell { static constexpr i32 SIZE = 1; i8 bytes[1]; };
+};
+
+struct Fast
+{
+  static constexpr i32 LIMIT = 2;
+  struct Cell { static constexpr i32 SIZE = 2; i8 bytes[2]; };
+};
+
+struct Still
+{
+  static constexpr i32 LIMIT = 3;
+  struct Cell { static constexpr i32 SIZE = 3; i8 bytes[3]; };
+};
+
+template<typename T> struct Select { using Type = Slow; };
+template<> struct Select<Item> { using Type = Fast; };
+template<> struct Select<Fluid> { using Type = Still; };
+
+template<typename T> using SelectOf = typename Select<T>::Type;
+
+i32 digits(std::InitializerList<i32> all)
+{
+  i32 result = 0;
+  for (i32 digit : all)
+    result = result * 10 + digit;
+  return result;
+}
+
+template<typename... Ts>
+i32 constant()
+{
+  return digits({[]() { using Policy = SelectOf<Ts>; return Policy::LIMIT; }()...});
+}
+
+template<typename... Ts>
+i32 size()
+{
+  return digits({[]() { using Policy = typename Select<Ts>::Type; return i32(sizeof(typename Policy::Cell)); }()...});
+}
+
+template<typename... Ts>
+i32 nested()
+{
+  return digits({[]() { typedef SelectOf<Ts> Policy; return Policy::Cell::SIZE; }()...});
+}
+
+template<typename... Ts>
+i32 throughAnotherAlias()
+{
+  return digits({[]() { using Selected = Select<Ts>; using Policy = typename Selected::Type; return Policy::LIMIT; }()...});
+}
+
+template<typename... Ts>
+i32 branch()
+{
+  return digits({[]()
+  {
+    using Policy = SelectOf<Ts>;
+    if constexpr (Policy::LIMIT == 3)
+      return 9;
+    else
+      return Policy::LIMIT;
+  }()...});
+}
+
+template<typename... Ts>
+i32 bound()
+{
+  return digits({[]()
+  {
+    using Policy = SelectOf<Ts>;
+    i8 values[Policy::LIMIT + 4];
+    (void)values;
+    return i32(sizeof(values));
+  }()...});
+}
+
+template<typename... Ts>
+i32 inALambdaOfTheLambda()
+{
+  return digits({[]()
+  {
+    using Policy = SelectOf<Ts>;
+    auto inside = [](i32 more) { return Policy::LIMIT + more; };
+    return inside(3);
+  }()...});
+}
+
+i32 main()
+{
+  std::println(constant<i32, Item, Fluid>(), " ", constant<Fluid, i32>(), " ", size<i32, Item, Fluid>(), " ",
+               nested<Item, Fluid, i32>());
+  std::println(throughAnotherAlias<Item, i32, Fluid>(), " ", branch<Item, i32, Fluid>(), " ", bound<i32, Item, Fluid>(), " ",
+               inALambdaOfTheLambda<i32, Item, Fluid>());
+  return 0;
+}

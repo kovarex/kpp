@@ -1217,7 +1217,7 @@ auto GlobalScope::Impl::qualifierSubst(const QualifiedName& name, const TypeCont
   {
     // `decltype(this->inventories)::mapped_type`: under the arguments of the class decltype gives.
     const Ty* q = convertType(name.typeQualifier, ctx, depth + 1);
-    q = q ? types.unqualified(types.stripRef(q)) : nullptr;
+    q = q ? types.unqualified(q) : nullptr;
     if (qualifierOut)
       *qualifierOut = q;
     if (q && q->kind == TyKind::Enum && !types.isDependent(q))
@@ -3589,7 +3589,7 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
           std::none_of(n->name.parts.begin(), n->name.parts.end(), [](const NamePart& p) { return p.hasTemplateArgs; }))
       {
         const Ty* q = convertType(n->name.typeQualifier, ctx, depth + 1);
-        q = q ? types.unqualified(types.stripRef(q)) : nullptr;
+        q = q ? types.unqualified(q) : nullptr;
         if (q && q->isKnown() && !types.isDependent(q) && q->kind == TyKind::Class)
         {
           const Ty* m = q;
@@ -3689,6 +3689,22 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
       // `template <struct Pool<Titem, Tindex> *Tpool>` of that class.
       if (aliasFound() && ((n->elaborated && n->name.parts.size() == 1 && n->name.parts[0].hasTemplateArgs) || isOwnAlias(l.decl, t)))
         l = lookupPastAlias(l.decl, n->name, ctx.locals, depth + 1);
+      // What a name without a qualifier names: a member of a base under the base's arguments, `const_iterator it(*this);` in a
+      // member of ParticleSurface : InfiniteRectangle<ParticleChunk*>.
+      auto typeOfUnqualified = [&](const Lookup& found, const NamePart& part)
+      {
+        Subst bs = baseSubstForUnqualified(found, ctx, depth);
+        if (bs.empty())
+          return typeOfTypeDecl(found.decl, found, part, ctx, depth);
+        bs.addAround(ctx.subst);
+        TypeContext c2{ctx.scope, ctx.locals, &bs, ctx.tokens, ctx.text};
+        // Its written arguments are a pattern's own nodes still: `Leaf<A>::width()` in a fold over a
+        // pack of bases names element k's base (until 2026-11-07 the whole pack's, Leaf<int, char>).
+        c2.elementPacks = ctx.elementPacks;
+        c2.elementIndex = ctx.elementIndex;
+        c2.aliasUse = ctx.aliasUse;
+        return typeOfTypeDecl(found.decl, found, part, c2, depth);
+      };
       if (n->name.parts.size() >= 2 && !n->name.last().hasTemplateArgs && n->name.parts[n->name.parts.size() - 2].hasTemplateArgs)
       {
         // `Num<I>::Type` with I still a parameter: the member of whichever specialisation the
@@ -3703,7 +3719,7 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
         if (pl.decl && pl.decl->kind == NodeKind::ClassDecl &&
             (n->name.parts.size() == 2 || !pl.decl->parent || pl.decl->parent->kind == NodeKind::NamespaceDecl))
         {
-          const Ty* q = typeOfTypeDecl(pl.decl, pl, prefix.last(), ctx, depth + 1);
+          const Ty* q = prefix.parts.size() == 1 ? typeOfUnqualified(pl, prefix.last()) : typeOfTypeDecl(pl.decl, pl, prefix.last(), ctx, depth + 1);
           if (q && q->kind == TyKind::Class && types.isDependent(q))
             return types.dependentMember(q, n->name.last().symbol);
           // `typename ParamTypeHelper<T, PassByValue>::ParamType` with PassByValue no constant the checker could evaluate
@@ -3738,6 +3754,10 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
       }
       if (l.found == Found::No)
       {
+        // `typename decltype(t)::Own` of a class without an Own: no type (until 2026-12-27 a class Own invented in the namespace, as
+        // one for an undeclared name is below, so that `requires { typename decltype(t)::Own; }` held for every t, silently).
+        if (n->name.typeQualifier)
+          return types.unknown();
         if (n->name.parts.size() >= 1)
         {
           const NamePart& first = n->name.parts[0];
@@ -3909,24 +3929,7 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
         if (qualifier && qualifier->kind == TyKind::DependentMember && !n->name.last().hasTemplateArgs)
           return types.dependentMember(qualifier, n->name.last().symbol);
       }
-      if (n->name.parts.size() == 1)
-      {
-        // `const_iterator it(*this);` in a member of ParticleSurface : InfiniteRectangle<ParticleChunk*>:
-        // the base's nested class with the base's arguments.
-        Subst bs = baseSubstForUnqualified(l, ctx, depth);
-        if (!bs.empty())
-        {
-          bs.addAround(ctx.subst);
-          TypeContext c2{ctx.scope, ctx.locals, &bs, ctx.tokens, ctx.text};
-          // Its written arguments are a pattern's own nodes still: `Leaf<A>::width()` in a fold over a
-          // pack of bases names element k's base (until 2026-11-07 the whole pack's, Leaf<int, char>).
-          c2.elementPacks = ctx.elementPacks;
-          c2.elementIndex = ctx.elementIndex;
-          c2.aliasUse = ctx.aliasUse;
-          return typeOfTypeDecl(l.decl, l, n->name.last(), c2, depth);
-        }
-      }
-      return typeOfTypeDecl(l.decl, l, n->name.last(), ctx, depth);
+      return n->name.parts.size() == 1 ? typeOfUnqualified(l, n->name.last()) : typeOfTypeDecl(l.decl, l, n->name.last(), ctx, depth);
     }
     case NodeKind::PointerType: return types.pointer(convertType(static_cast<PointerType*>(t)->pointee, ctx, depth));
     case NodeKind::LRefType: return types.lref(convertType(static_cast<LRefType*>(t)->referenced, ctx, depth));

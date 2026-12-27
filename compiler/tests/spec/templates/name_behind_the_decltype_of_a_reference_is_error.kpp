@@ -1,0 +1,26 @@
+// spec: a reference has no members, as a type, behind a decltype either: with `Belt& belt`, `decltype(belt)::LIMIT`, `decltype(belt)::made()` and `typename decltype(belt)::Cell` name nothing, nor do they with `decltype((belt))` of an object, which is a reference; `std::RemoveReference<decltype(belt)>` is the class
+// factorio: none; until 2026-12-27 they were Belt's, silently, where C++ has no such name
+// error: name_behind_the_decltype_of_a_reference_is_error.kpp:14: error: Belt& has no member 'LIMIT'
+// error: name_behind_the_decltype_of_a_reference_is_error.kpp:15: error: Belt& has no member 'made'
+// error: name_behind_the_decltype_of_a_reference_is_error.kpp:16: error: Belt& has no member 'Cell'
+// error: name_behind_the_decltype_of_a_reference_is_error.kpp:17: error: Belt& has no member 'LIMIT'
+struct Belt
+{
+  static constexpr i32 LIMIT = 1;
+  static i32 made() { return 2; }
+  struct Cell { i16 x; };
+};
+
+i32 constant(Belt& belt) { return decltype(belt)::LIMIT; }
+i32 function(Belt& belt) { return decltype(belt)::made(); }
+i32 cell(Belt& belt) { return i32(sizeof(typename decltype(belt)::Cell)); }
+i32 ofAnObject(Belt belt) { return decltype((belt))::LIMIT; }
+
+i32 main()
+{
+  Belt belt;
+  Belt& reference = belt;
+  std::println(decltype(belt)::LIMIT, " ", std::RemoveReference<decltype(reference)>::made());
+  std::println(constant(belt) + function(belt) + cell(belt) + ofAnObject(belt));
+  return 0;
+}

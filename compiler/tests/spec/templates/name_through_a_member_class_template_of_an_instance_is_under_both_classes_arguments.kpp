@@ -1,0 +1,71 @@
+// spec: a name through a member class template of a class template's instance, `Container<Item>::Of<i8>::LIMIT`, is looked up in the class that the arguments of both make: a member of the base and an alias that the enclosing class's argument decides, from outside, through an alias, in a derived class, in a template, as a base, in a constant and as a template's argument
+// factorio: none; until 2026-12-27 the enclosing class's argument was left out, silently: 1 for each 2 outside Of's own code, Belt::LIMIT aside; Inherits and the argument of Take were errors
+struct Slow
+{
+  static constexpr i32 LIMIT = 1;
+  static i32 made() { return 1; }
+  struct Cell { i8 bytes[1]; };
+};
+
+struct Fast
+{
+  static constexpr i32 LIMIT = 2;
+  static i32 made() { return 2; }
+  struct Cell { i8 bytes[2]; };
+};
+
+struct Item {};
+
+template<typename T> struct Select { using Type = Slow; };
+template<> struct Select<Item> { using Type = Fast; };
+
+template<typename T> struct Chosen : Slow {};
+template<> struct Chosen<Item> : Fast {};
+
+template<typename T>
+struct Container
+{
+  template<typename U>
+  struct Of : Chosen<T>
+  {
+    using Policy = typename Select<T>::Type;
+
+    static i32 inside() { return This::LIMIT * 100 + This::made() * 10 + This::Policy::LIMIT; }
+  };
+};
+
+using Items = Container<Item>;
+
+struct Belt : Container<Item>::Of<i8> {};
+
+struct Inherits : Container<Item>
+{
+  static i32 inside() { return Of<i8>::LIMIT * 100 + Of<i8>::Policy::made() * 10 + i32(sizeof(Of<i8>::Cell)); }
+};
+
+template<typename C>
+i32 through()
+{
+  return C::template Of<i8>::LIMIT * 100 + C::template Of<i8>::made() * 10 + C::template Of<i8>::Policy::LIMIT;
+}
+
+template<i32 N> struct Take { static constexpr i32 VALUE = N; };
+template<typename T> struct SizeOf { static constexpr i32 VALUE = i32(sizeof(T)); };
+
+constexpr i32 LIMIT = Container<Item>::Of<i8>::Policy::LIMIT;
+
+i32 main()
+{
+  std::println("outside ", Container<Item>::Of<i8>::LIMIT, " ", Container<Item>::Of<i8>::made());
+  std::println("its base's class ", sizeof(Container<Item>::Of<i8>::Cell), " ", SizeOf<Container<Item>::Of<i8>::Cell>::VALUE);
+  std::println("its alias ", Container<Item>::Of<i8>::Policy::LIMIT, " ", Container<Item>::Of<i8>::Policy::made());
+  std::println("an alias of the instance ", Items::Of<i8>::LIMIT, " ", Items::Of<i8>::Policy::made());
+  std::println("its own code ", Container<Item>::Of<i8>::inside());
+  std::println("derived ", Belt::LIMIT, " ", Belt::Policy::LIMIT, " ", Belt::inside());
+  std::println("in a derived class ", Inherits::inside());
+  std::println("in a template ", through<Container<Item>>(), " ", through<Container<i32>>());
+  std::println("its alias's class ", SizeOf<typename Container<Item>::Of<i8>::Policy::Cell>::VALUE);
+  std::println("constants ", LIMIT, " ", Take<Container<Item>::Of<i8>::LIMIT>::VALUE);
+  std::println("another ", Container<i32>::Of<i8>::LIMIT, " ", Container<i32>::Of<i8>::Policy::made());
+  return 0;
+}

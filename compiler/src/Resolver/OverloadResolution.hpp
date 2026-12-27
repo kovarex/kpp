@@ -475,6 +475,8 @@
   // which is false, not satisfied ([temp.constr.atomic] 3): so is a `!` over such a part, which is one atomic constraint
   // with it, not the negation of its value.
   std::optional<bool> constraintValue(Expr* e, Decl* f, const Subst& s, int depth = 0, Span<Decl*> local = {}, bool* failed = nullptr);
+  // Whether s gives each template parameter of d and of the templates around it an argument that is known.
+  bool argumentsKnown(const Decl* d, const Subst& s);
 
   // The primary of the variable template a lookup found (its declaration without written
   // arguments), or null when the name is no variable template.

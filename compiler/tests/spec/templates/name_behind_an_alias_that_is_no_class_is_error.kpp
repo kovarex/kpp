@@ -1,0 +1,74 @@
+// spec: an alias of a class template's or alias template's instance that the instance's arguments make a number, a pointer, a reference, a class that is only declared or no type at all has no members, whatever class the unspecialized template makes of it: a constant, a function and a class named through it are errors, through an alias template, a member alias, a member alias template, a using-declaration and a local alias
+// factorio: none; until 2026-12-27 none was an error: the program printed `1 1 1`, `7` and `4`, with the unspecialized Select's class's members
+// error: name_behind_an_alias_that_is_no_class_is_error.kpp:51: error: int32 has no member 'LIMIT'
+// error: name_behind_an_alias_that_is_no_class_is_error.kpp:52: error: Belt* has no member 'made'
+// error: name_behind_an_alias_that_is_no_class_is_error.kpp:53: error: Belt& has no member 'Cell'
+// error: name_behind_an_alias_that_is_no_class_is_error.kpp:54: error: SelectOf<Nothing> is no type: `using SelectOf = typename Select<T>::Type;` forms none there
+// error: name_behind_an_alias_that_is_no_class_is_error.kpp:55: error: SelectOf<Constant> is no type: `using SelectOf = typename Select<T>::Type;` forms none there
+// error: name_behind_an_alias_that_is_no_class_is_error.kpp:56: error: OnlyDeclared is only declared (no definition in the program): it has no member 'LIMIT'
+// error: name_behind_an_alias_that_is_no_class_is_error.kpp:57: error: Container<Nothing>::Policy is no type: `using Policy = SelectOf<T>;` forms none there
+// error: name_behind_an_alias_that_is_no_class_is_error.kpp:58: error: Container<Constant>::Policy is no type: `using Policy = SelectOf<T>;` forms none there
+// error: name_behind_an_alias_that_is_no_class_is_error.kpp:59: error: int32 has no member 'LIMIT'
+// error: name_behind_an_alias_that_is_no_class_is_error.kpp:60: error: OnlyDeclared is only declared (no definition in the program): it has no member 'LIMIT'
+// error: name_behind_an_alias_that_is_no_class_is_error.kpp:65: error: Belt* has no member 'LIMIT'
+struct Belt
+{
+  static constexpr i32 LIMIT = 1;
+  static i32 made() { return 1; }
+  struct Cell { i8 bytes[1]; };
+};
+
+struct Number {};
+struct Pointer {};
+struct Reference {};
+struct Nothing {};
+struct Constant {};
+struct Hidden {};
+struct OnlyDeclared;
+
+template<typename T> struct Select { using Type = Belt; };
+template<> struct Select<Number> { using Type = i32; };
+template<> struct Select<Pointer> { using Type = Belt*; };
+template<> struct Select<Reference> { using Type = Belt&; };
+template<> struct Select<Nothing> {};
+template<> struct Select<Constant> { static constexpr i32 Type = 3; };
+template<> struct Select<Hidden> { using Type = OnlyDeclared; };
+
+template<typename T> using SelectOf = typename Select<T>::Type;
+
+template<typename T>
+struct Container
+{
+  using Policy = SelectOf<T>;
+  template<typename> using PolicyOf = typename Select<T>::Type;
+};
+
+struct Brings : Container<Hidden>
+{
+  using Container<Hidden>::Policy;
+};
+
+i32 constant() { return SelectOf<Number>::LIMIT; }
+i32 function() { return SelectOf<Pointer>::made(); }
+i32 size() { return i32(sizeof(SelectOf<Reference>::Cell)); }
+i32 ofNothing() { return SelectOf<Nothing>::LIMIT; }
+i32 ofAConstant() { return SelectOf<Constant>::LIMIT; }
+i32 ofAClassOnlyDeclared() { return SelectOf<Hidden>::LIMIT; }
+i32 ofAMemberAlias() { return Container<Nothing>::Policy::LIMIT; }
+i32 ofAMemberAliasOfAConstant() { return Container<Constant>::Policy::made(); }
+i32 ofAMemberAliasTemplate() { return Container<Number>::PolicyOf<i8>::LIMIT; }
+i32 ofAUsingDeclaration() { return Brings::Policy::LIMIT; }
+
+i32 ofALocalAlias()
+{
+  using Local = SelectOf<Pointer>;
+  return Local::LIMIT;
+}
+
+i32 main()
+{
+  std::println(SelectOf<i32>::LIMIT, " ", Container<i32>::Policy::made(), " ", Container<i32>::PolicyOf<i8>::LIMIT);
+  std::println(constant() + function() + size() + ofNothing() + ofAConstant() + ofAClassOnlyDeclared() + ofAMemberAlias());
+  std::println(ofAMemberAliasOfAConstant() + ofAMemberAliasTemplate() + ofAUsingDeclaration() + ofALocalAlias());
+  return 0;
+}

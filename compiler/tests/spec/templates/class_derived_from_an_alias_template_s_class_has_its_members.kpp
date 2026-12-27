@@ -1,0 +1,71 @@
+// spec: a class derived from what an alias template names with its arguments, `struct Belt : SelectT<Item>`, or from an alias of that, has the members of the class that the arguments make of it: named through the derived class, of an object and in the derived class's own code, with an alias template of a namespace, of a class and of an instance
+// factorio: none; until 2026-12-27 the names were looked up in the unspecialized Select's class, silently: the program printed 1 for each 2 of Belt, ThroughAnAlias, OfAHost and OfAnInstance
+struct Slow
+{
+  static constexpr i32 LIMIT = 1;
+  static i32 made() { return 1; }
+  struct Cell { i8 bytes[1]; };
+};
+
+struct Fast
+{
+  static constexpr i32 LIMIT = 2;
+  static i32 made() { return 2; }
+  struct Cell { i8 bytes[2]; };
+};
+
+struct Item {};
+
+template<typename T> struct Select { using Type = Slow; };
+template<> struct Select<Item> { using Type = Fast; };
+
+template<typename T> using SelectT = typename Select<T>::Type;
+using Selected = SelectT<Item>;
+
+struct Host
+{
+  template<typename T> using PolicyOf = typename Select<T>::Type;
+};
+
+template<typename T>
+struct Container
+{
+  template<typename U> using PolicyOf = typename Select<T>::Type;
+};
+
+struct Belt : SelectT<Item>
+{
+  static i32 inside() { return This::LIMIT * 10 + This::made(); }
+};
+
+struct ThroughAnAlias : Selected
+{
+  static i32 inside() { return This::LIMIT * 10 + This::made(); }
+};
+
+struct OfAHost : Host::PolicyOf<Item>
+{
+  static i32 inside() { return This::LIMIT * 10 + This::made(); }
+};
+
+struct OfAnInstance : Container<Item>::PolicyOf<i8>
+{
+  static i32 inside() { return This::LIMIT * 10 + This::made(); }
+};
+
+template<typename T>
+struct OfATemplate : SelectT<T>
+{
+  static i32 inside() { return This::LIMIT * 10 + This::made(); }
+};
+
+i32 main()
+{
+  std::println("alias template ", Belt::LIMIT, " ", Belt::made(), " ", sizeof(Belt::Cell), " ", Belt::inside());
+  std::println("alias of it ", ThroughAnAlias::LIMIT, " ", ThroughAnAlias::made(), " ", ThroughAnAlias::inside());
+  std::println("of a class ", OfAHost::LIMIT, " ", OfAHost::made(), " ", OfAHost::inside());
+  std::println("of an instance ", OfAnInstance::LIMIT, " ", OfAnInstance::made(), " ", OfAnInstance::inside());
+  std::println("in a template ", OfATemplate<Item>::LIMIT, " ", OfATemplate<Item>::made(), " ", OfATemplate<Item>::inside());
+  std::println("of another ", OfATemplate<i32>::LIMIT, " ", OfATemplate<i32>::made(), " ", OfATemplate<i32>::inside());
+  return 0;
+}

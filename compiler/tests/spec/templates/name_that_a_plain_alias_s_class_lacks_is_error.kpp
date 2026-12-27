@@ -1,0 +1,48 @@
+// spec: a name that the class, enumeration or other type of an alias does not have is an error of the checker that says so, outside every template too: a constant, a function and an enumerator through an alias of a class, of an instance, of an enumeration, of a number, of a pointer and of a reference, which have no members, one brought in by a using-declaration too
+// factorio: none; until 2026-12-27 `Pointer::LIMIT`, `Reference::LIMIT` and `Derived::Inherited::LIMIT` were Belt's, silently, and the others errors of code generation, "an unresolved name"
+// error: name_that_a_plain_alias_s_class_lacks_is_error.kpp:33: error: Belt has no member 'MISSING'
+// error: name_that_a_plain_alias_s_class_lacks_is_error.kpp:34: error: Belt has no member 'missing'
+// error: name_that_a_plain_alias_s_class_lacks_is_error.kpp:35: error: Rows has no member 'LIMIT'
+// error: name_that_a_plain_alias_s_class_lacks_is_error.kpp:36: error: 'KindOf::Third' is not declared
+// error: name_that_a_plain_alias_s_class_lacks_is_error.kpp:37: error: int32 has no member 'LIMIT'
+// error: name_that_a_plain_alias_s_class_lacks_is_error.kpp:38: error: Belt* has no member 'LIMIT'
+// error: name_that_a_plain_alias_s_class_lacks_is_error.kpp:39: error: Belt& has no member 'LIMIT'
+// error: name_that_a_plain_alias_s_class_lacks_is_error.kpp:40: error: Belt& has no member 'LIMIT'
+struct Belt
+{
+  static constexpr i32 LIMIT = 1;
+};
+
+template<typename T>
+struct Row
+{
+  static constexpr i32 SIZE = i32(sizeof(T));
+};
+
+enum class Kind { First, Second };
+
+using Plain = Belt;
+using Rows = Row<i64>;
+using KindOf = Kind;
+using Number = i32;
+using Pointer = Belt*;
+using Reference = Belt&;
+struct Base { using Inherited = Belt&; };
+struct Derived : Base { using Base::Inherited; };
+
+i32 constant() { return Plain::MISSING; }
+i32 function() { return Plain::missing(); }
+i32 ofAnInstance() { return Rows::LIMIT; }
+i32 enumerator() { return i32(KindOf::Third); }
+i32 ofANumber() { return Number::LIMIT; }
+i32 ofAPointer() { return Pointer::LIMIT; }
+i32 ofAReference() { return Reference::LIMIT; }
+i32 ofAUsingDeclaration() { return Derived::Inherited::LIMIT; }
+
+i32 main()
+{
+  std::println(Plain::LIMIT, " ", Rows::SIZE, " ", i32(KindOf::Second));
+  std::println(constant() + function() + ofAnInstance() + enumerator() + ofANumber() + ofAPointer() + ofAReference() +
+               ofAUsingDeclaration());
+  return 0;
+}

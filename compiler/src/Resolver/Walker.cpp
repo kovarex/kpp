@@ -716,6 +716,37 @@ auto GlobalScope::Impl::Walker::undeclaredMessage(const QualifiedName& name) -> 
   return message;
 }
 
+auto GlobalScope::Impl::Walker::reportMissingInQualifier(const QualifiedName& name, uint32_t token) -> bool
+{
+  NamedType qualifier{};
+  qualifier.kind = NodeKind::NamedType;
+  qualifier.token = token;
+  qualifier.name = name;
+  qualifier.name.parts.count -= 1;
+  const Ty* t = typeOf(qualifier.name.parts.empty() ? name.typeQualifier : &qualifier); // (`decltype(belt)::missing`)
+  t = t ? types.unqualified(t) : nullptr;
+  // (an alias that forms no type for the arguments known: `Container<Item>::Policy::missing` where Item's Select has no Type)
+  if (!qualifier.name.parts.empty() && !inGenericTemplate() && (!t || !t->isKnown() || impl.namesMissingMember(t)))
+    if (const Lookup q = lookupHere(qualifier.name);
+        q.decl && (q.decl->kind == NodeKind::UsingAliasDecl || q.decl->kind == NodeKind::UsingNameDecl ||
+                   (q.decl->kind == NodeKind::VariableDecl && (q.decl->flags & DF_Typedef))))
+    {
+      reportFormsNone(qualifier.name, token, q.decl);
+      return true;
+    }
+  // (The last name's symbol: an operator's is its token's.)
+  const uint32_t last = name.last().special == 2 ? impl.functionSymbol(name) : name.last().symbol;
+  if (!t || !t->isKnown() || types.isDependent(t) || Impl::mentionsUnknown(t) || last == UINT32_MAX)
+    return false;
+  if (t->kind == TyKind::Class)
+    (void)memberOf(t, last, nullptr, token);
+  else if (t->kind == TyKind::Enum)
+    reportCheck(token, "'" + partsText(name) + "' is not declared");
+  else
+    reportCheck(token, types.toString(t, &impl.symbols) + " has no member '" + impl.namePartText(name.last()) + "'");
+  return true;
+}
+
 auto GlobalScope::Impl::Walker::reportUndeclared(const QualifiedName& name, uint32_t token, const NameExpr* at, bool dependentCall) -> void
 {
   if (probing && undeclaredSink && !(at && at == undeclaredLater) && !name.parts.empty() && name.parts[0].symbol != UINT32_MAX)
@@ -856,38 +887,25 @@ auto GlobalScope::Impl::Walker::reportUndeclared(const QualifiedName& name, uint
         !(inGenericTemplate() && !activeSubst) && !name.parts[name.parts.size() - 1].hasTemplateArgs)
     {
       // (A requirement's `X<T>::missing` is one not met, never an error.)
-      if (replayingRequirements)
-        return;
-      NamedType written{};
-      written.kind = NodeKind::NamedType;
-      written.token = token;
-      written.name = qualifier;
-      const Ty* cls = typeOf(&written);
-      cls = cls ? types.unqualified(types.stripRef(cls)) : nullptr;
-      if (cls && cls->kind == TyKind::Class && cls->isKnown() && !types.isDependent(cls) && !Impl::mentionsUnknown(cls) && last != UINT32_MAX)
-        (void)memberOf(cls, last, nullptr, token);
+      if (!replayingRequirements)
+        (void)reportMissingInQualifier(name, token);
       return;
     }
     // A qualifier that names, in an instance's walk, the instance's own class or a class its arguments decide (`This::make()`,
     // `super::Value`, a member alias of the class): that class's member lookup judges, under the arguments, and says
     // "Holder<int32[4]> has no member 'make'" where the class they pick declares none (until 2026-12-14 codegen's "a call that
     // did not resolve" or "an unresolved name", and the primary's member, silently, through a base whose specialization the
-    // arguments pick: templates/member_of_a_base_its_specialization_lacks_named_through_the_instance_is_error).
-    if (activeSubst && q.found != Found::No && q.decl && !q.ambiguousWith && !name.parts[name.parts.size() - 1].hasTemplateArgs &&
-        (q.decl->kind == NodeKind::ClassDecl || q.decl->kind == NodeKind::UsingAliasDecl) && !replayingRequirements)
-    {
-      NamedType written{};
-      written.kind = NodeKind::NamedType;
-      written.token = token;
-      written.name = qualifier;
-      const Ty* cls = typeOf(&written);
-      cls = cls ? types.unqualified(types.stripRef(cls)) : nullptr;
-      if (cls && cls->kind == TyKind::Class && cls->isKnown() && !types.isDependent(cls) && !Impl::mentionsUnknown(cls) && last != UINT32_MAX)
-      {
-        (void)memberOf(cls, last, nullptr, token);
-        return;
-      }
-    }
+    // arguments pick: templates/member_of_a_base_its_specialization_lacks_named_through_the_instance_is_error). So does the class
+    // that an alias stands for, wherever the alias is named: `Policy::make()` of a `using Policy = Direct;`, and
+    // `Container<Item>::Policy::make()`, whose class Container's argument decides (until 2026-12-27 code generation's errors as
+    // well, and nothing where it has no code: templates/name_that_a_member_alias_s_class_lacks_is_error).
+    const bool namespaceAlias = Impl::isNamespaceAlias(q.decl); // (`Open::missing` of a `namespace Open = Open_v2;`: as Open_v2::missing)
+    const bool aliased = q.decl && !namespaceAlias &&
+                         (q.decl->kind == NodeKind::UsingAliasDecl || (q.decl->kind == NodeKind::VariableDecl && (q.decl->flags & DF_Typedef)));
+    if (q.found != Found::No && q.decl && !q.ambiguousWith && !name.parts[name.parts.size() - 1].hasTemplateArgs &&
+        (activeSubst ? aliased || q.decl->kind == NodeKind::ClassDecl : aliased && !inGenericTemplate()) && !replayingRequirements &&
+        reportMissingInQualifier(name, token))
+      return;
     // A qualifier that is an enumeration declared here: its enumerators are all its names (no base, no specialization),
     // so one it does not have is not declared (2026-11-25: `case SignalIDBase::Type::VirtualSignal:` after the
     // enumerator's rename said nothing until codegen's "a case label that is not a constant").
@@ -914,8 +932,10 @@ auto GlobalScope::Impl::Walker::reportUndeclared(const QualifiedName& name, uint
       }
       return;
     }
-    if (!enumeration && (q.found == Found::No || !q.decl || q.decl->kind != NodeKind::NamespaceDecl || q.ambiguousWith))
+    if (!enumeration && (q.found == Found::No || !q.decl || (q.decl->kind != NodeKind::NamespaceDecl && !namespaceAlias) || q.ambiguousWith))
       return;
+    if (namespaceAlias && !q.scope)
+      q.scope = impl.scopeOfEntry(Entry{q.decl, nullptr}, 0);
     const std::string spelledName = partsText(name);
     std::string message = "'" + spelledName + "' is not declared";
     // (another file's private name in the namespace, or a package's, a library's, a list's, design.md 15)
@@ -934,6 +954,10 @@ auto GlobalScope::Impl::Walker::reportUndeclared(const QualifiedName& name, uint
       impl.reportCheckerError(file, token, message);
     return;
   }
+  // `decltype(items)::missing`, `decltype(items)::Policy::missing`: the type's member, its member's
+  if (name.typeQualifier && !name.last().hasTemplateArgs && !(inGenericTemplate() && !activeSubst) && !replayingRequirements &&
+      lookupHere(name).found == Found::No && reportMissingInQualifier(name, token))
+    return;
   if (name.parts.size() != 1)
     return; // (the C import's inline bodies name the C compiler's builtins: codegen's to judge, if emitted)
   // `decltype(object->AsShared())::Mode` in a template's own walk, the operand having no type there (a member of an object
@@ -4327,16 +4351,28 @@ auto GlobalScope::Impl::Walker::checkUndecidedMember(NamedType* t, const Lookup&
     return;
   if (!l.decl->templateParams.empty() && !t->name.last().hasTemplateArgs)
     return; // (`Asks<Outer<i64>::Size>`: the alias template itself)
-  NamedType qualifier{};
-  qualifier.kind = NodeKind::NamedType;
-  qualifier.token = t->token;
-  qualifier.name = t->name;
-  qualifier.name.parts.count -= 1;
-  const Ty* cls = typeOf(&qualifier);
-  const std::string of = cls && cls->isKnown() ? types.toString(types.unqualified(cls), &symbols) + "::" : std::string();
-  const std::string written = l.decl->file && l.decl->endToken > l.decl->token ? Impl::spelledTokens(l.decl->file, l.decl->token, l.decl->endToken - 1) : std::string();
-  reportCheck(t->token, of + std::string(symbols.name(t->name.last().symbol)) + " is no type" +
-                            (written.empty() || written.find('\n') != std::string::npos ? std::string() : ": `" + written + "` forms none there"));
+  reportFormsNone(t->name, t->token, l.decl);
+}
+
+auto GlobalScope::Impl::Walker::reportFormsNone(const QualifiedName& name, uint32_t token, const Decl* alias) -> void
+{
+  std::string of;
+  if (name.parts.size() > 1)
+  {
+    NamedType qualifier{};
+    qualifier.kind = NodeKind::NamedType;
+    qualifier.token = token;
+    qualifier.name = name;
+    qualifier.name.parts.count -= 1;
+    if (const Ty* cls = typeOf(&qualifier); cls && cls->isKnown())
+      of = types.toString(types.unqualified(cls), &symbols) + "::";
+  }
+  std::string arguments;
+  for (Node* a : name.last().templateArgs)
+    arguments += (arguments.empty() ? "" : ", ") + types.toString(impl.templateArgument(a, nullptr, ctx(), 0), &symbols);
+  const std::string written = alias->file && alias->endToken > alias->token ? Impl::spelledTokens(alias->file, alias->token, alias->endToken - 1) : std::string();
+  reportCheck(token, of + impl.namePartText(name.last()) + (arguments.empty() ? "" : "<" + arguments + ">") + " is no type" +
+                       (written.empty() || written.find('\n') != std::string::npos ? std::string() : ": `" + written + "` forms none there"));
 }
 
 auto GlobalScope::Impl::Walker::checkQualifierTies(const QualifiedName& name, uint32_t token) -> void
@@ -7285,8 +7321,8 @@ auto GlobalScope::Impl::Walker::memberOfQualifierInstance(NameExpr* e, MemberRes
   written.kind = NodeKind::NamedType;
   written.token = e->token;
   written.name = qualifier;
-  const Ty* q = typeOf(&written);
-  q = q ? types.unqualified(types.stripRef(q)) : nullptr;
+  const Ty* q = typeOf(&written); // (a reference has no members, as a type: `T::LIMIT` with T = Belt&)
+  q = q ? types.unqualified(q) : nullptr;
   if (!q || q->kind != TyKind::Class || types.isDependent(q))
     return {};
   found = memberOf(q, impl.functionSymbol(e->name), nullptr, e->token, false); // (`&Base::operator*` too)
@@ -15749,8 +15785,8 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
       // arguments make, which the class template's own scope does not have; a member template
       // with its arguments too (`super::staticInitGenericOnOffControlBehaviorMembers<T>()`).
       NamedType written{};
-      const Ty* q = typeOf(writtenQualifier(n->name, n->token, written));
-      q = q && q->isKnown() && !types.isDependent(q) ? types.unqualified(types.stripRef(q)) : nullptr;
+      const Ty* q = typeOf(writtenQualifier(n->name, n->token, written)); // (a reference has no members, as a type)
+      q = q && q->isKnown() && !types.isDependent(q) ? types.unqualified(q) : nullptr;
       if (q && q->kind == TyKind::Class)
       {
         // (an operator's symbol is its token's: until 2026-12-23 none was asked for, so `Base::operator=(other.derived())` with a

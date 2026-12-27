@@ -1,0 +1,54 @@
+// spec: `requires { typename decltype(t)::Own; }` is met only where the class that the decltype names has a type Own, as `typename T::Own` is: a nested class, an alias, one of a base, an enumeration, and a member of a member (`typename decltype(t)::Own::Part`), in a function's body, in a lambda's, in a concept and in a requires clause that chooses a function
+// factorio: none; until 2026-12-27 it held for every t, silently: a class Own was invented for the missing name (`bare 1 1 1 1`)
+struct Belt
+{
+  struct Own { struct Part { i8 x; }; };
+};
+
+struct Loader : Belt {};
+struct Named { using Own = Belt::Own; };
+struct Kinds { enum class Own { A, B }; };
+struct Bare { i8 x; };
+struct Valued { static constexpr i32 Own = 1; };
+
+template<typename T> concept Owner = requires (T t) { typename decltype(t)::Own; };
+
+template<typename T> requires requires (T t) { typename decltype(t)::Own; } i32 chosen(T) { return 1; }
+template<typename T> i32 chosen(T) { return 2; }
+
+template<typename T>
+i32 branch(T t)
+{
+  if constexpr (requires { typename decltype(t)::Own; })
+    return 1;
+  else
+    return 2;
+}
+
+template<typename T>
+i32 deep(T t)
+{
+  if constexpr (requires { typename decltype(t)::Own::Part; })
+    return 1;
+  else
+    return 2;
+}
+
+template<typename T>
+void show(const char* name, T t)
+{
+  auto inLambda = [](auto u) { return requires { typename decltype(u)::Own; } ? 1 : 2; };
+  std::println(name, " ", branch(t), " ", chosen(t), " ", Owner<T> ? 1 : 2, " ", inLambda(t), " ", deep(t));
+}
+
+i32 main()
+{
+  show("belt", Belt());
+  show("loader", Loader());
+  show("named", Named());
+  show("kinds", Kinds());
+  show("bare", Bare());
+  show("valued", Valued());
+  show("number", 5);
+  return 0;
+}

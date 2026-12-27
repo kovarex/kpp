@@ -1,0 +1,8 @@
+class true true true 1
+number false false false 2
+pointer false false false 2
+reference false false false 2
+nothing false false false 2
+constant false false false 2
+only declared false false false 2
+1 2 2 2 2

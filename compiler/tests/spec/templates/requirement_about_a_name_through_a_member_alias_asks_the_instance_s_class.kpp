@@ -1,0 +1,52 @@
+// spec: a requirement that names something through an alias of its argument, `requires { C::Policy::LIMIT; }`, holds where the class that the instance's arguments make of the alias has it: a constant, a call, a class, in a concept, a requires clause and `if constexpr`
+// factorio: none; until 2026-12-27 the unspecialized Select's class was asked, silently: the program printed `true true true` three times and then `1 1 1` twice
+struct Item {};
+struct Number {};
+
+struct Slow
+{
+  static constexpr i32 LIMIT = 1;
+  static i32 made() { return 1; }
+  struct Cell { i8 bytes[1]; };
+};
+
+struct Fast
+{
+  static constexpr i32 SPEED = 2;
+};
+
+template<typename T> struct Select { using Type = Slow; };
+template<> struct Select<Item> { using Type = Fast; };
+template<> struct Select<Number> { using Type = i32; };
+
+template<typename T>
+struct Container
+{
+  using Policy = typename Select<T>::Type;
+};
+
+template<typename C> concept Limited = requires { C::Policy::LIMIT; };
+template<typename C> concept Makes = requires { C::Policy::made(); };
+template<typename C> concept HasCells = requires { typename C::Policy::Cell; };
+
+template<typename C> requires requires { C::Policy::made(); } i32 chosen() { return 1; }
+template<typename C> i32 chosen() { return 2; }
+
+template<typename C>
+i32 branch()
+{
+  if constexpr (requires { C::Policy::LIMIT; })
+    return C::Policy::LIMIT;
+  else
+    return 3;
+}
+
+i32 main()
+{
+  std::println(Limited<Container<i32>>, " ", Limited<Container<Item>>, " ", Limited<Container<Number>>);
+  std::println(Makes<Container<i32>>, " ", Makes<Container<Item>>, " ", Makes<Container<Number>>);
+  std::println(HasCells<Container<i32>>, " ", HasCells<Container<Item>>, " ", HasCells<Container<Number>>);
+  std::println(chosen<Container<i32>>(), " ", chosen<Container<Item>>(), " ", chosen<Container<Number>>());
+  std::println(branch<Container<i32>>(), " ", branch<Container<Item>>(), " ", branch<Container<Number>>());
+  return 0;
+}

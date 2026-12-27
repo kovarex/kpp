@@ -1,0 +1,76 @@
+// spec: what only kpp has through an alias of a class template's instance, `Container<Item>::Usage::Damaged` of a set of flags, `Container<Item>::Sound::True` of an explicit bool, `Container<Item>::Action::Move(3)` of a typed union and an enumeration's `count`, `values` and `fromStr`: the ones that the instance's arguments make of the alias, in a template's code and outside
+// factorio: none; until 2026-12-27 the unspecialized Select's, silently: the program printed `slow quiet order 1 2 0` three times and then `fast Damaged 2 Right false`
+struct Item {};
+
+flags Slow : u8 { Damaged, Marked };
+flags Fast : u16 { Marked, Frozen, Damaged };
+
+enum class Side : u8 { Left, Right };
+enum class Direction : u8 { North, East, South, West };
+
+using Quiet = explicit bool;
+using Loud = explicit bool;
+
+union enum class Order : u8 { { {Move, i32}, {Stop, void} } };
+union enum class Command : u8 { { {Stop, void}, {Move, i64} } };
+
+template<typename T>
+struct Select
+{
+  using Usage = Slow;
+  using Way = Side;
+  using Sound = Quiet;
+  using Action = Order;
+};
+
+template<>
+struct Select<Item>
+{
+  using Usage = Fast;
+  using Way = Direction;
+  using Sound = Loud;
+  using Action = Command;
+};
+
+template<typename T>
+struct Container
+{
+  using Usage = typename Select<T>::Usage;
+  using Way = typename Select<T>::Way;
+  using Sound = typename Select<T>::Sound;
+  using Action = typename Select<T>::Action;
+};
+
+template<typename T> using UsageOf = typename Select<T>::Usage;
+template<typename T> using WayOf = typename Select<T>::Way;
+
+void describe(Slow) { std::print("slow "); }
+void describe(Fast) { std::print("fast "); }
+void describe(Quiet) { std::print("quiet "); }
+void describe(Loud) { std::print("loud "); }
+void describe(const Order&) { std::print("order "); }
+void describe(const Command&) { std::print("command "); }
+
+template<typename C>
+void through()
+{
+  describe(C::Usage::Damaged);
+  describe(C::Sound::True);
+  describe(C::Action::Move(3));
+  std::println(C::Usage::Damaged.bits(), " ", C::Way::count, " ", u8(C::Action::Tag::Move));
+}
+
+i32 main()
+{
+  through<Container<i32>>();
+  through<Container<Item>>();
+  describe(Container<Item>::Usage::Damaged);
+  describe(Container<Item>::Sound::True);
+  describe(Container<Item>::Action::Move(3));
+  std::println(Container<Item>::Usage::Damaged.bits(), " ", Container<Item>::Way::count, " ",
+               u8(Container<Item>::Action::Tag::Move));
+  describe(UsageOf<Item>::Marked);
+  std::println(UsageOf<Item>::fromBits(4), " ", WayOf<Item>::count, " ", WayOf<Item>::values[1], " ",
+               WayOf<Item>::fromStr("West").has_value());
+  return 0;
+}

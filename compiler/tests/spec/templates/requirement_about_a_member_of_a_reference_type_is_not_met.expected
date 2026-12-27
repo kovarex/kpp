@@ -1,0 +1,14 @@
+constant true false false false
+call true false false false
+template true false false false
+class true false false false
+constant true false false false
+call true false false false
+template true false false false
+class true false false false
+applied true false
+branch 2 1
+chosen 2 1
+stripped 1 1
+behind false false false true
+behind false false false true

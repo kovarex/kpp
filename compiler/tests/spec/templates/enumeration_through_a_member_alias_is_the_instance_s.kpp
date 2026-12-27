@@ -1,0 +1,49 @@
+// spec: an alias of a class template that names an enumeration, `using Kind = typename Select<T>::Kind;`, is the enumeration that the instance's arguments make of it: its enumerators, built-in names and case labels, outside the class, in a derived class and in a template
+// factorio: none; until 2026-12-27 `Container<Item>::Kind::First` was the unspecialized Select's enumerator, 1 for 3 where its value is taken, silently, and an error where the enumeration's type is asked for (a case label, an initializer)
+struct Item {};
+
+enum class Slow { First = 1, Second };
+enum class Fast { First = 3, Second, Fifth };
+
+template<typename T> struct Select { using Kind = Slow; };
+template<> struct Select<Item> { using Kind = Fast; };
+
+template<typename T>
+struct Container
+{
+  using Kind = typename Select<T>::Kind;
+  static i32 own() { return i32(Kind::First); }
+};
+
+using Items = Container<Item>;
+
+struct Belt : Container<Item>
+{
+  static i32 inside() { return i32(Kind::First); }
+};
+
+template<typename C> i32 first() { return i32(C::Kind::First); }
+template<typename T> i32 firstOf() { return i32(Container<T>::Kind::First); }
+
+template<typename C>
+i32 named(typename C::Kind kind)
+{
+  switch (kind)
+  {
+    case C::Kind::First: return 1;
+    default: return 2;
+  }
+}
+
+i32 main()
+{
+  std::println("enumerators ", i32(Container<Item>::Kind::First), " ", Items::Kind::Second, " ", i32(Items::Kind::Second));
+  std::println("built in ", Items::Kind::count, " ", Items::Kind::values[1], " ", Items::Kind::fromStr("Fifth").has_value());
+  std::println("in a class ", Items::own(), " ", Belt::inside(), " ", i32(Belt::Kind::First));
+  std::println("in a template ", first<Items>(), " ", firstOf<Item>());
+  std::println("case labels ", named<Items>(Fast::First), " ", named<Items>(Fast::Second));
+  Items::Kind kind = Items::Kind::First;
+  std::println("variable ", kind, " ", i32(kind), " ", kind == Fast::First);
+  std::println("another ", i32(Container<i32>::Kind::First), " ", Container<i32>::Kind::count, " ", first<Container<i32>>());
+  return 0;
+}

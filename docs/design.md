@@ -315,6 +315,19 @@ Clang's model, one file at a time with every name declared before its use, canno
   match so, nor `TT<T>` a `Two<i32, i64>`, and a function that asks for more is called only where no other takes the
   template. The default arguments of the parameter's own list complete what it is applied to (`C<i8>` of
   `template<typename T, typename U = i32> class C` is C<i8, i32>), before those of the template bound to it.
+- A name through an alias that a class template declares is a member of the type that the instance's arguments make of
+  the alias: with `using Policy = typename Select<T>::Type;` in Container, `Container<Item>::Policy::LIMIT` is the LIMIT
+  of the Type that Item's specialization of Select has. It is so in an expression, a type, a base clause
+  (`struct Belt : Container<Item>::Policy`), a using-declaration, a requirement and a template's code, through a class
+  derived from the instance and an instance that holds it, for an enumeration, and for an alias template with its
+  arguments (`SelectT<Item>::LIMIT`, `struct Belt : SelectT<Item>`). The bases and aliases of an instance's member class
+  template, `Container<Item>::Of<i8>::LIMIT`, are those that the arguments of both classes make. A name that the type
+  does not have is an error, "Fast has no member 'LIMIT'", and a requirement that is not met, whatever the class has
+  that the unspecialized templates name. So is each name past an alias that the arguments make a number, a class that is
+  only declared or no type at all (Item's Select has no Type): "Container<Item>::Policy is no type:
+  `using Policy = typename Select<T>::Type;` forms none there". A pointer or a reference has no members, as in C++:
+  `using Pointer = Belt*;` names none of Belt's, nor does `T::LIMIT` with T = Belt&, which a forwarding `T&&` deduces
+  from an lvalue, nor does `decltype(belt)::LIMIT` with `Belt& belt`; `std::RemoveReference<T>::LIMIT` does.
 - A member template of a class template's instance is another template in each instance: `Take<Outer<i64>::Inner>` and
   `Take<Outer<i8>::Inner>` are two classes, each with its own static members, and `TT<i8>` in the first is
   `Outer<i64>::Inner<i8>`. A member alias template is given so too (`Take<Outer<i64>::Size>`).

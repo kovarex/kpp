@@ -1,0 +1,121 @@
+// spec: the class that an instance's alias names is the instance's own wherever a declaration or statement takes it: inherited constructors, a using-declaration of its function, a base's initializer, `using enum` of its enumeration, a member's type, throw and catch, new, with the class named in plain code and in a class template
+// factorio: none; until 2026-12-27 `using Container<Item>::Policy::make;`, `using enum`, a member of the type `Container<Item>::Policy::Error` and what is thrown and caught were the unspecialized Select's class's, silently: 1 for 2; `Inherits(1).at` was an error of code generation
+struct Slow
+{
+  Slow(i32 at) : at(at + 100) {}
+
+  static i32 make(i32) { return 1; }
+
+  enum class Kind { First = 1 };
+  struct Error { i32 code = 1; };
+  i32 at;
+};
+
+struct Fast
+{
+  Fast(i32 at) : at(at + 200) {}
+
+  static i32 make(i32) { return 2; }
+
+  enum class Kind { First = 2 };
+  struct Error { i32 code = 2; };
+  i32 at;
+};
+
+struct Item {};
+
+template<typename T> struct Select { using Type = Slow; };
+template<> struct Select<Item> { using Type = Fast; };
+
+template<typename T>
+struct Container
+{
+  using Policy = typename Select<T>::Type;
+};
+
+struct Inherits : Container<Item>::Policy
+{
+  using Container<Item>::Policy::Policy;
+};
+
+template<typename T>
+struct InheritsOf : Container<T>::Policy
+{
+  using Container<T>::Policy::Policy;
+};
+
+struct Overloads : Container<Item>::Policy
+{
+  using Container<Item>::Policy::make;
+  static i32 make(i32, i32) { return 7; }
+};
+
+template<typename T>
+struct OverloadsOf : Container<T>::Policy
+{
+  using Container<T>::Policy::make;
+  static i32 make(i32, i32) { return 7; }
+};
+
+struct Initialized : Container<Item>::Policy
+{
+  Initialized() : Container<Item>::Policy(5) {}
+};
+
+template<typename T>
+struct InitializedOf : Container<T>::Policy
+{
+  InitializedOf() : Container<T>::Policy(5) {}
+};
+
+struct Named
+{
+  using enum Container<Item>::Policy::Kind;
+};
+
+struct Holder
+{
+  Container<Item>::Policy policy = Container<Item>::Policy(6);
+  Container<Item>::Policy::Error error;
+};
+
+i32 thrown()
+{
+  try
+  {
+    throw Container<Item>::Policy::Error();
+  }
+  catch (const Container<Item>::Policy::Error& error)
+  {
+    return error.code;
+  }
+}
+
+template<typename T>
+i32 thrownOf()
+{
+  try
+  {
+    throw typename Container<T>::Policy::Error();
+  }
+  catch (const typename Container<T>::Policy::Error& error)
+  {
+    return error.code;
+  }
+}
+
+i32 main()
+{
+  std::println("constructors ", Inherits(1).at, " ", InheritsOf<Item>(1).at, " ", InheritsOf<i32>(1).at);
+  std::println("using-declarations ", Overloads::make(1), " ", Overloads::make(1, 2));
+  std::println("in a template ", OverloadsOf<Item>::make(1), " ", OverloadsOf<Item>::make(1, 2), " ", OverloadsOf<i32>::make(1));
+  std::println("initializers ", Initialized().at, " ", InitializedOf<Item>().at, " ", InitializedOf<i32>().at);
+  std::println("enumerators ", i32(Named::First));
+  Holder holder;
+  std::println("members ", holder.policy.at, " ", holder.error.code);
+  std::println("thrown ", thrown(), " ", thrownOf<Item>(), " ", thrownOf<i32>());
+  auto* made = new Container<Item>::Policy(3);
+  std::println("new ", made->at);
+  delete made;
+  return 0;
+}

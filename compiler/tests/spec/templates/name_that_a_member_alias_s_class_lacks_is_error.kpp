@@ -1,0 +1,63 @@
+// spec: a name through an alias of an instance, `Container<Item>::Policy::LIMIT`, that the class which the instance's arguments make of the alias does not have is an error, whatever the unspecialized template's class has: of a constant, a function and a class, in a derived class, through an object's type, and where the alias names no class at all
+// factorio: none; until 2026-12-27 none was an error: the program compiled, with the unspecialized Select's class's members
+// error: name_that_a_member_alias_s_class_lacks_is_error.kpp:38: error: Fast has no member 'LIMIT'
+// error: name_that_a_member_alias_s_class_lacks_is_error.kpp:41: error: Fast has no member 'LIMIT'
+// error: name_that_a_member_alias_s_class_lacks_is_error.kpp:42: error: Fast has no member 'made'
+// error: name_that_a_member_alias_s_class_lacks_is_error.kpp:43: error: Fast has no member 'Cell'
+// error: name_that_a_member_alias_s_class_lacks_is_error.kpp:46: error: Fast has no member 'Cell'
+// error: name_that_a_member_alias_s_class_lacks_is_error.kpp:49: error: int32 has no member 'LIMIT'
+// error: name_that_a_member_alias_s_class_lacks_is_error.kpp:50: error: int32 has no member 'made'
+// error: name_that_a_member_alias_s_class_lacks_is_error.kpp:56: error: Fast has no member 'LIMIT'
+struct Item {};
+struct Number {};
+
+struct Slow
+{
+  static constexpr i32 LIMIT = 1;
+  static i32 made() { return 1; }
+  struct Cell { i8 bytes[1]; };
+};
+
+struct Fast
+{
+  static constexpr i32 SPEED = 2;
+};
+
+template<typename T> struct Select { using Type = Slow; };
+template<> struct Select<Item> { using Type = Fast; };
+template<> struct Select<Number> { using Type = i32; };
+
+template<typename T>
+struct Container
+{
+  using Policy = typename Select<T>::Type;
+};
+
+struct Belt : Container<Item>
+{
+  static i32 inside() { return Policy::LIMIT; }
+};
+
+i32 constant() { return Container<Item>::Policy::LIMIT; }
+i32 function() { return Container<Item>::Policy::made(); }
+i32 size() { return i32(sizeof(Container<Item>::Policy::Cell)); }
+i32 variable()
+{
+  Container<Item>::Policy::Cell cell;
+  return i32(sizeof(cell));
+}
+i32 ofNoClass() { return Container<Number>::Policy::LIMIT; }
+i32 ofNoClassEither() { return Container<Number>::Policy::made(); }
+
+i32 ofAnObject()
+{
+  Container<Item> items;
+  (void)items;
+  return decltype(items)::Policy::LIMIT;
+}
+
+i32 main()
+{
+  std::println(constant(), function(), size(), variable(), ofNoClass(), ofNoClassEither(), ofAnObject(), Belt::inside());
+  return 0;
+}

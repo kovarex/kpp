@@ -1,0 +1,76 @@
+// spec: a requirement about a name through an alias, `requires { SelectOf<T>::LIMIT; }`, is not met where the argument makes the alias a number, a pointer, a reference, a class that is only declared or no type at all: a constant, a call and a class, through an alias template, a member alias, a member alias template and a local alias
+// factorio: none; until 2026-12-27 the unspecialized Select's class was asked, silently: the program printed `class true true true 1`, the same for each but `nothing` and `constant`, which were `false true false 1`, and then `1 1 1 1 1`
+struct Belt
+{
+  static constexpr i32 LIMIT = 1;
+  static i32 made() { return 1; }
+  struct Cell { i8 bytes[1]; };
+};
+
+struct Number {};
+struct Pointer {};
+struct Reference {};
+struct Nothing {};
+struct Constant {};
+struct Hidden {};
+struct OnlyDeclared;
+
+template<typename T> struct Select { using Type = Belt; };
+template<> struct Select<Number> { using Type = i32; };
+template<> struct Select<Pointer> { using Type = Belt*; };
+template<> struct Select<Reference> { using Type = Belt&; };
+template<> struct Select<Nothing> {};
+template<> struct Select<Constant> { static constexpr i32 Type = 3; };
+template<> struct Select<Hidden> { using Type = OnlyDeclared; };
+
+template<typename T> using SelectOf = typename Select<T>::Type;
+
+template<typename T>
+struct Container
+{
+  using Policy = typename Select<T>::Type;
+  template<typename> using PolicyOf = typename Select<T>::Type;
+};
+
+template<typename T> concept Limited = requires { SelectOf<T>::LIMIT; };
+template<typename C> concept Makes = requires { C::Policy::made(); };
+template<typename C> concept HasCells = requires { typename C::template PolicyOf<i8>::Cell; };
+
+template<typename T>
+i32 branch()
+{
+  if constexpr (requires { Container<T>::Policy::LIMIT; })
+    return Container<T>::Policy::LIMIT;
+  else
+    return 2;
+}
+
+template<typename T>
+i32 branchOfALocalAlias()
+{
+  using Local = SelectOf<T>;
+  if constexpr (requires { Local::LIMIT; })
+    return Local::LIMIT;
+  else
+    return 2;
+}
+
+template<typename T>
+void show(const char* name)
+{
+  std::println(name, " ", Limited<T>, " ", Makes<Container<T>>, " ", HasCells<Container<T>>, " ", branch<T>());
+}
+
+i32 main()
+{
+  show<i32>("class");
+  show<Number>("number");
+  show<Pointer>("pointer");
+  show<Reference>("reference");
+  show<Nothing>("nothing");
+  show<Constant>("constant");
+  show<Hidden>("only declared");
+  std::println(branchOfALocalAlias<i32>(), " ", branchOfALocalAlias<Number>(), " ", branchOfALocalAlias<Pointer>(), " ",
+               branchOfALocalAlias<Reference>(), " ", branchOfALocalAlias<Hidden>());
+  return 0;
+}

@@ -356,6 +356,9 @@
     Scope* namespaceOfDirective(const UsingDirectiveDecl* u);
 
     void reportUndeclared(const QualifiedName& name, uint32_t token, const NameExpr* at = nullptr, bool dependentCall = false);
+    // The type that name's qualifier names, asked for name's last part, which name's lookup did not find: "Fast has no member
+    // 'LIMIT'", or what else keeps the name from it. False, nothing said, where that type is not known here.
+    bool reportMissingInQualifier(const QualifiedName& name, uint32_t token);
     // The declaration of name, `name` or `::name`, whose `when` is false here (design.md 19), null for none.
     Decl* absentNamed(const QualifiedName& name);
     // A name's parts, without their template arguments ("outer::Cell").
@@ -812,6 +815,9 @@
     // the primary), an error where the name is written, naming the argument (the alias's own walk, in the class template,
     // has no T; the code generator says the same where it needs such a type).
     void checkUndecidedMember(NamedType* t, const Lookup& l);
+    // Says that alias, which name names, forms no type for the arguments known: `using Big = decltype(This::big);` of an instance that does
+    // not have the `when` member big, `using Type = typename Select<T>::Type;` where Item's Select has no Type.
+    void reportFormsNone(const QualifiedName& name, uint32_t token, const Decl* alias);
 
     // Converts a type written in the current context.
     const Ty* typeOf(Type* t) { return impl.convertType(t, ctx(), 0); }

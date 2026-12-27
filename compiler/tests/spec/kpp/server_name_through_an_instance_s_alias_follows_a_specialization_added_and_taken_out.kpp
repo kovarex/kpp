@@ -1,0 +1,309 @@
+// spec: a compile server reads a name through an instance's alias again as an edit changes what the alias is for the instance's arguments: a specialization added and taken out, the alias written anew, the constant of the class that it names (design.md 3)
+// steps: any
+// factorio: none; until 2026-12-27 it was the unspecialized Select's class's member in every step, silently
+//--- step: the primary alone
+i32 main()
+{
+  std::println(Container<Item>::Policy::LIMIT, " ", Container<Item>::Policy::made(), " ", sizeof(Container<Item>::Policy::Cell));
+  std::println(Belt::LIMIT, " ", Belt::made(), " ", limitOf<Container<Item>>(), " ", Container<i32>::Policy::LIMIT);
+  return 0;
+}
+// expect: 1 1 1
+// expect: 1 1 1 1
+//--- file: container.kpp
+struct Item
+{
+};
+
+template<typename T>
+struct Container
+{
+  using Policy = typename Select<T>::Type;
+};
+//--- file: use.kpp
+struct Belt : Container<Item>::Policy
+{
+};
+
+template<typename C>
+i32 limitOf()
+{
+  return C::Policy::LIMIT;
+}
+//--- file: select.kpp
+template<typename T>
+struct Select
+{
+  using Type = Slow;
+  using Another = Slow;
+};
+//--- file: classes.kpp
+struct Slow
+{
+  static constexpr i32 LIMIT = 1;
+  static i32 made() { return 1; }
+  struct Cell { i8 bytes[1]; };
+};
+
+struct Fast
+{
+  static constexpr i32 LIMIT = 2;
+  static i32 made() { return 2; }
+  struct Cell { i8 bytes[2]; };
+};
+
+struct Other
+{
+  static constexpr i32 LIMIT = 7;
+  static i32 made() { return 7; }
+  struct Cell { i8 bytes[7]; };
+};
+//--- step: a specialization added
+i32 main()
+{
+  std::println(Container<Item>::Policy::LIMIT, " ", Container<Item>::Policy::made(), " ", sizeof(Container<Item>::Policy::Cell));
+  std::println(Belt::LIMIT, " ", Belt::made(), " ", limitOf<Container<Item>>(), " ", Container<i32>::Policy::LIMIT);
+  return 0;
+}
+// expect: 2 2 2
+// expect: 2 2 2 1
+//--- file: container.kpp
+struct Item
+{
+};
+
+template<typename T>
+struct Container
+{
+  using Policy = typename Select<T>::Type;
+};
+//--- file: use.kpp
+struct Belt : Container<Item>::Policy
+{
+};
+
+template<typename C>
+i32 limitOf()
+{
+  return C::Policy::LIMIT;
+}
+//--- file: select.kpp
+template<typename T>
+struct Select
+{
+  using Type = Slow;
+  using Another = Slow;
+};
+
+template<>
+struct Select<Item>
+{
+  using Type = Fast;
+  using Another = Other;
+};
+//--- file: classes.kpp
+struct Slow
+{
+  static constexpr i32 LIMIT = 1;
+  static i32 made() { return 1; }
+  struct Cell { i8 bytes[1]; };
+};
+
+struct Fast
+{
+  static constexpr i32 LIMIT = 2;
+  static i32 made() { return 2; }
+  struct Cell { i8 bytes[2]; };
+};
+
+struct Other
+{
+  static constexpr i32 LIMIT = 7;
+  static i32 made() { return 7; }
+  struct Cell { i8 bytes[7]; };
+};
+//--- step: the class's members changed
+i32 main()
+{
+  std::println(Container<Item>::Policy::LIMIT, " ", Container<Item>::Policy::made(), " ", sizeof(Container<Item>::Policy::Cell));
+  std::println(Belt::LIMIT, " ", Belt::made(), " ", limitOf<Container<Item>>(), " ", Container<i32>::Policy::LIMIT);
+  return 0;
+}
+// expect: 5 5 5
+// expect: 5 5 5 1
+//--- file: container.kpp
+struct Item
+{
+};
+
+template<typename T>
+struct Container
+{
+  using Policy = typename Select<T>::Type;
+};
+//--- file: use.kpp
+struct Belt : Container<Item>::Policy
+{
+};
+
+template<typename C>
+i32 limitOf()
+{
+  return C::Policy::LIMIT;
+}
+//--- file: select.kpp
+template<typename T>
+struct Select
+{
+  using Type = Slow;
+  using Another = Slow;
+};
+
+template<>
+struct Select<Item>
+{
+  using Type = Fast;
+  using Another = Other;
+};
+//--- file: classes.kpp
+struct Slow
+{
+  static constexpr i32 LIMIT = 1;
+  static i32 made() { return 1; }
+  struct Cell { i8 bytes[1]; };
+};
+
+struct Fast
+{
+  static constexpr i32 LIMIT = 5;
+  static i32 made() { return 5; }
+  struct Cell { i8 bytes[5]; };
+};
+
+struct Other
+{
+  static constexpr i32 LIMIT = 7;
+  static i32 made() { return 7; }
+  struct Cell { i8 bytes[7]; };
+};
+//--- step: the alias another
+i32 main()
+{
+  std::println(Container<Item>::Policy::LIMIT, " ", Container<Item>::Policy::made(), " ", sizeof(Container<Item>::Policy::Cell));
+  std::println(Belt::LIMIT, " ", Belt::made(), " ", limitOf<Container<Item>>(), " ", Container<i32>::Policy::LIMIT);
+  return 0;
+}
+// expect: 7 7 7
+// expect: 7 7 7 1
+//--- file: container.kpp
+struct Item
+{
+};
+
+template<typename T>
+struct Container
+{
+  using Policy = typename Select<T>::Another;
+};
+//--- file: use.kpp
+struct Belt : Container<Item>::Policy
+{
+};
+
+template<typename C>
+i32 limitOf()
+{
+  return C::Policy::LIMIT;
+}
+//--- file: select.kpp
+template<typename T>
+struct Select
+{
+  using Type = Slow;
+  using Another = Slow;
+};
+
+template<>
+struct Select<Item>
+{
+  using Type = Fast;
+  using Another = Other;
+};
+//--- file: classes.kpp
+struct Slow
+{
+  static constexpr i32 LIMIT = 1;
+  static i32 made() { return 1; }
+  struct Cell { i8 bytes[1]; };
+};
+
+struct Fast
+{
+  static constexpr i32 LIMIT = 5;
+  static i32 made() { return 5; }
+  struct Cell { i8 bytes[5]; };
+};
+
+struct Other
+{
+  static constexpr i32 LIMIT = 7;
+  static i32 made() { return 7; }
+  struct Cell { i8 bytes[7]; };
+};
+//--- step: the specialization taken out
+i32 main()
+{
+  std::println(Container<Item>::Policy::LIMIT, " ", Container<Item>::Policy::made(), " ", sizeof(Container<Item>::Policy::Cell));
+  std::println(Belt::LIMIT, " ", Belt::made(), " ", limitOf<Container<Item>>(), " ", Container<i32>::Policy::LIMIT);
+  return 0;
+}
+// expect: 1 1 1
+// expect: 1 1 1 1
+//--- file: container.kpp
+struct Item
+{
+};
+
+template<typename T>
+struct Container
+{
+  using Policy = typename Select<T>::Another;
+};
+//--- file: use.kpp
+struct Belt : Container<Item>::Policy
+{
+};
+
+template<typename C>
+i32 limitOf()
+{
+  return C::Policy::LIMIT;
+}
+//--- file: select.kpp
+template<typename T>
+struct Select
+{
+  using Type = Slow;
+  using Another = Slow;
+};
+//--- file: classes.kpp
+struct Slow
+{
+  static constexpr i32 LIMIT = 1;
+  static i32 made() { return 1; }
+  struct Cell { i8 bytes[1]; };
+};
+
+struct Fast
+{
+  static constexpr i32 LIMIT = 5;
+  static i32 made() { return 5; }
+  struct Cell { i8 bytes[5]; };
+};
+
+struct Other
+{
+  static constexpr i32 LIMIT = 7;
+  static i32 made() { return 7; }
+  struct Cell { i8 bytes[7]; };
+};

@@ -3750,6 +3750,15 @@ auto GlobalScope::Impl::unboundAround(FunctionDecl* f, const Subst& s) -> bool
   });
 }
 
+auto GlobalScope::Impl::argumentsKnown(const Decl* d, const Subst& s) -> bool
+{
+  for (; d; d = d->parent)
+    for (Decl* p : d->templateParams)
+      if (const Ty* t = s.find(p); !t || !t->isKnown() || types.isDependent(t) || mentionsUnknown(t))
+        return false;
+  return true;
+}
+
 auto GlobalScope::Impl::constraintValue(Expr* e, Decl* f, const Subst& s, int depth, Span<Decl*> local, bool* failed) -> std::optional<bool>
 {
   if (!e || depth > 16)

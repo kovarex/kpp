@@ -1,0 +1,88 @@
+// spec: a name through an alias that a class template declares, `Container<Item>::Policy::LIMIT` of a `using Policy = typename Select<T>::Type;`, is a member of the class that the instance's arguments make of the alias, where they pick a specialization as well: constants, functions, static variables, enumerators, classes, aliases and member templates, named through the instance, an alias of it, a class derived from it, an instance that holds it, an object of it and an argument of a template
+// factorio: none; until 2026-12-27 each was the unspecialized Select's class's, silently: the program printed 1 for each 2 but for those that the class itself names
+struct Slow
+{
+  static constexpr i32 LIMIT = 1;
+  static i32 made() { return 1; }
+  static i32 used = 1;
+  enum class Mode { First = 1 };
+  enum { WIDTH = 1 };
+  struct Cell { i8 bytes[1]; };
+  using Bytes = i8[1];
+  template<typename T> struct Of { T items[1]; };
+  template<typename T> static i32 count() { return 1; }
+  template<typename T> static constexpr i32 SIZE = 1;
+};
+
+struct Fast
+{
+  static constexpr i32 LIMIT = 2;
+  static i32 made() { return 2; }
+  static i32 used = 2;
+  enum class Mode { First = 2 };
+  enum { WIDTH = 2 };
+  struct Cell { i8 bytes[2]; };
+  using Bytes = i8[2];
+  template<typename T> struct Of { T items[2]; };
+  template<typename T> static i32 count() { return 2; }
+  template<typename T> static constexpr i32 SIZE = 2;
+};
+
+struct Item {};
+
+template<typename T> struct Select { using Type = Slow; };
+template<> struct Select<Item> { using Type = Fast; };
+
+template<typename T>
+struct Container
+{
+  using Policy = typename Select<T>::Type;
+  static i32 own() { return Policy::LIMIT * 10 + Policy::made(); }
+};
+
+using Items = Container<Item>;
+
+template<typename T>
+struct Sorted : Container<T>
+{
+  static i32 inside() { return This::Policy::LIMIT * 10 + This::Policy::made(); }
+};
+
+struct Belt : Container<Item>
+{
+  static i32 inside() { return Policy::LIMIT * 10 + Policy::made(); }
+};
+
+template<typename T>
+struct Holder
+{
+  using Kept = Container<T>;
+};
+
+template<typename C> i32 limitOf() { return C::Policy::LIMIT; }
+template<typename T> i32 madeOf() { return Container<T>::Policy::made(); }
+template<typename C> concept Small = C::Policy::LIMIT < 2;
+template<typename C> requires (C::Policy::LIMIT == 2) i32 chosen() { return 2; }
+template<typename C> i32 chosen() { return 1; }
+template<i32 N> struct Take { static constexpr i32 VALUE = N; };
+
+i32 main()
+{
+  std::println("constant ", Container<Item>::Policy::LIMIT, " ", Items::Policy::LIMIT, " ", Take<Items::Policy::LIMIT>::VALUE);
+  std::println("function ", Container<Item>::Policy::made(), " ", (&Items::Policy::made)());
+  std::println("variable ", Container<Item>::Policy::used, " ", *&Items::Policy::used);
+  std::println("enumerator ", i32(Container<Item>::Policy::Mode::First), " ", i32(Items::Policy::WIDTH));
+  std::println("class ", sizeof(Container<Item>::Policy::Cell), " ", sizeof(Items::Policy::Bytes));
+  std::println("class template ", sizeof(Items::Policy::Of<i8>));
+  std::println("template ", Container<Item>::Policy::count<i8>(), " ", (Items::Policy::SIZE<i8>));
+  std::println("in the class ", Container<Item>::own());
+  std::println("derived ", Sorted<Item>::Policy::LIMIT, " ", Belt::Policy::LIMIT);
+  std::println("in a derived class ", Sorted<Item>::inside(), " ", Belt::inside());
+  std::println("held ", Holder<Item>::Kept::Policy::LIMIT, " ", Holder<Item>::Kept::Policy::made());
+  Items items;
+  std::println("of an object ", decltype(items)::Policy::LIMIT, " ", decltype(items)::Policy::made());
+  std::println("in a template ", limitOf<Items>(), " ", madeOf<Item>(), " ", Small<Items> ? 1 : 2, " ", chosen<Items>());
+  std::println("of another ", Container<i32>::Policy::LIMIT, " ", Sorted<i32>::Policy::made());
+  std::println("of another in a template ", limitOf<Container<i32>>(), " ", chosen<Container<i32>>());
+  return 0;
+}

@@ -1,0 +1,187 @@
+// spec: names through a namespace's alias in templates, class templates, generic lambdas, a pack expansion's lambda, a concept, a requires clause, a base clause and a block: its constants, classes, class templates with a specialization, alias templates and nested namespaces, through an alias of an alias too; clang and g++ print the same
+// factorio: none; the namespace of an alias is looked up as the namespace itself, never as the class or enumeration of a type's alias
+struct Item
+{
+  i32 x = 0;
+};
+
+namespace Open_v2
+{
+  constexpr i32 limit = 5;
+
+  enum class Side { Left, Right };
+  enum Depth { DEPTH_A = 3, DEPTH_B };
+
+  struct Space
+  {
+    static constexpr i32 five = 5;
+    using Inner = Item;
+
+    struct Own
+    {
+      static constexpr i32 six = 6;
+    };
+
+    static i32 make() { return 7; }
+  };
+
+  template<typename T>
+  struct Box
+  {
+    static constexpr i32 size = i32(sizeof(T));
+    using Of = T;
+
+    template<typename U>
+    struct With
+    {
+      static constexpr i32 both = i32(sizeof(T) + sizeof(U));
+    };
+  };
+
+  template<>
+  struct Box<Item>
+  {
+    static constexpr i32 size = 100;
+    using Of = Space;
+  };
+
+  template<typename T> using BoxOf = Box<T>;
+  using BoxItem = Box<Item>;
+  template<i32 N> constexpr i32 times = N * limit;
+  template<typename T> i32 call(T) { return i32(sizeof(T)); }
+  i32 plain() { return 9; }
+
+  namespace inner
+  {
+    constexpr i32 deep = 9;
+
+    struct Deep
+    {
+      static constexpr i32 ten = 10;
+    };
+
+    namespace more
+    {
+      constexpr i32 most = 11;
+    }
+  }
+}
+
+namespace Open = Open_v2;
+namespace Deep = Open::inner;
+namespace Again = Open;
+
+struct Derived : Open::Space
+{
+};
+
+struct FromBox : Open::Box<Item>::Of
+{
+};
+
+struct FromAlias : Open::BoxItem::Of
+{
+};
+
+struct Second : Again::BoxOf<Item>::Of::Own
+{
+};
+
+template<typename T>
+struct Holder
+{
+  using Of = typename Open::Box<T>::Of;
+
+  static constexpr i32 LIMIT = Open::limit + Open::Box<T>::size;
+  static constexpr i32 MORE = Deep::more::most;
+
+  i32 get() { return Open::Space::make() + Again::plain(); }
+
+  Open::Box<T> box;
+  Open::Side side = Open::Side::Right;
+};
+
+template<typename T>
+i32 inTemplate(T t)
+{
+  namespace Local = Open;
+  namespace LocalDeep = Local::inner;
+  using Space = Local::Space;
+  Local::Box<T> box;
+  (void)box;
+  i32 constants = Local::limit + LocalDeep::deep + Space::five + Local::Space::Own::six;
+  return constants + Local::Box<T>::size + Local::BoxOf<T>::size + Local::call(t);
+}
+
+template<typename T>
+i32 inLambda(T t)
+{
+  auto f = [](auto x)
+  {
+    namespace Mine = Open::inner;
+    namespace Outer = Again;
+    return Mine::deep + Outer::limit + Outer::Box<decltype(x)>::size + Mine::Deep::ten + Mine::more::most;
+  };
+  return f(t);
+}
+
+template<typename... Ts>
+i32 packed(Ts...)
+{
+  i32 sum = 0;
+  auto add = [&sum](i32 value) { sum = sum * 10 + value; };
+  (add([]() { namespace Mine = Open; return Mine::Box<Ts>::size + Mine::limit; }()), ...);
+  return sum;
+}
+
+template<typename T>
+concept Boxed = requires { Open::Box<T>::size; } && Open::limit == 5;
+
+template<typename T>
+requires (Open::Box<T>::size == 100)
+i32 which(T)
+{
+  return 1;
+}
+
+template<typename T>
+requires (Open::Box<T>::size != 100)
+i32 which(T)
+{
+  return 2;
+}
+
+i32 local(Open::Side side)
+{
+  namespace Local = Open;
+  namespace Mine = Local::inner::more;
+  i32 counted[Local::limit] = {};
+  switch (side)
+  {
+    case Local::Side::Left:
+      return Mine::most + i32(sizeof(counted)) + Local::DEPTH_B + (Local::times<3>) + Local::Box<i64>::With<i8>::both;
+    case Local::Side::Right:
+      return Local::Box<i64>::With<i8>::both;
+  }
+  return 0;
+}
+
+using namespace Again;
+using Open::plain;
+
+i32 main()
+{
+  std::println("derived ", Derived::five, " ", FromBox::five, " ", FromAlias::five, " ", Second::six);
+  std::println("holder ", Holder<Item>::LIMIT, " ", Holder<i16>::LIMIT, " ", Holder<Item>::MORE);
+  std::println("held ", Holder<Item>::Of::five, " ", Holder<Item>().get());
+  std::println("template ", inTemplate(Item()), " ", inTemplate(i8(1)));
+  std::println("lambda ", inLambda(Item()), " ", inLambda(i8(1)));
+  std::println("packed ", packed(Item(), i8(1)));
+  std::println("boxed ", Boxed<Item>, " ", Boxed<i8>);
+  std::println("which ", which(Item()), " ", which(i8(1)));
+  std::println("local ", local(Open::Side::Left), " ", local(Again::Side::Right));
+  std::println("using ", limit, " ", plain(), " ", inner::deep, " ", Box<Item>::Of::five);
+  std::println("again ", Again::inner::more::most, " ", Again::BoxItem::size, " ", Again::BoxOf<Item>::size);
+  std::println("made ", Again::BoxOf<Item>::Of::make());
+  return 0;
+}

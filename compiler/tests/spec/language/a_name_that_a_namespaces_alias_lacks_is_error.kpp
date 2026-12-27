@@ -1,0 +1,75 @@
+// spec: a name past a namespace's alias (`namespace Open = Open_v2;`) that the namespace does not declare is not declared, as it is past the namespace's own name: in code, in a requirement, a signature, a constraint, a declaration's type and a template that nothing uses, through an alias of an alias and one in a function too
+// factorio: none; until 2026-12-27 the first two were code generation's errors and the others none: the requirements were not met, the functions were no candidates and the declarations had types that nothing declares
+// error: a_name_that_a_namespaces_alias_lacks_is_error.kpp:27: error: 'Open::missing' is not declared
+// error: a_name_that_a_namespaces_alias_lacks_is_error.kpp:28: error: 'Again::missing' is not declared
+// error: a_name_that_a_namespaces_alias_lacks_is_error.kpp:33: error: 'Local::missing' is not declared
+// error: a_name_that_a_namespaces_alias_lacks_is_error.kpp:36: error: 'Open::Missing' is not declared
+// error: a_name_that_a_namespaces_alias_lacks_is_error.kpp:42: error: 'Local::missing' is not declared
+// error: a_name_that_a_namespaces_alias_lacks_is_error.kpp:46: error: 'Open::missing' is not declared
+// error: a_name_that_a_namespaces_alias_lacks_is_error.kpp:52: error: 'Again::missing' is not declared
+// error: a_name_that_a_namespaces_alias_lacks_is_error.kpp:58: error: 'Open::Missing' is not declared
+// error: a_name_that_a_namespaces_alias_lacks_is_error.kpp:65: error: 'Open::Missing' is not declared
+// error: a_name_that_a_namespaces_alias_lacks_is_error.kpp:68: error: 'Open::Missing' is not declared
+// error: a_name_that_a_namespaces_alias_lacks_is_error.kpp:69: error: 'Again::Missing' is not declared
+namespace Open_v2
+{
+  constexpr i32 limit = 5;
+
+  namespace inner
+  {
+    constexpr i32 deep = 9;
+  }
+}
+
+namespace Open = Open_v2;
+namespace Again = Open;
+
+i32 value() { return Open::missing; }
+i32 called() { return Again::missing(1); }
+
+i32 local()
+{
+  namespace Local = Open::inner;
+  return requires { Local::missing; } ? 1 : 2;
+}
+
+bool typeRequired() { return requires { typename Open::Missing; }; }
+
+template<typename T>
+i32 unused(T)
+{
+  namespace Local = Open;
+  return Local::limit + Local::missing;
+}
+
+template<typename T>
+auto signature(T t) -> decltype(Open::missing(t))
+{
+  return 1;
+}
+
+template<typename T>
+requires requires (T t) { Again::missing(t); }
+i32 constrained(T)
+{
+  return 1;
+}
+
+struct Belt : Open::Missing
+{
+};
+
+template<typename T>
+struct Holder
+{
+  Open::Missing* pointer = nullptr;
+};
+
+Open::Missing* pointer = nullptr;
+using Alias = Again::Missing;
+
+i32 main()
+{
+  std::println(value(), " ", called(), " ", local(), " ", typeRequired());
+  return 0;
+}

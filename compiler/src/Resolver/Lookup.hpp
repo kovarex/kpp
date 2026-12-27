@@ -198,6 +198,8 @@
   // parameter's name gives it (Found::Dependent); found nothing where it stands for something else.
   Lookup parameterOfAlias(Decl* alias, int depth);
 
+  // Whether d is an alias of a namespace, `namespace Open = Open_v2;`: what it stands for is no type.
+  static bool isNamespaceAlias(const Decl* d);
   // Resolves a type to the scope it denotes (class/enum/namespace scope), following aliases.
   Scope* scopeOfType(Type* type, Scope* context, const LocalStack* locals, int depth);
 

@@ -1,0 +1,66 @@
+// spec: a template's code names something through an alias, of an alias template or of its own, that its argument makes a number, a class that is only declared or no type at all: an error of that instance, whatever class the unspecialized template makes of it
+// factorio: none; until 2026-12-27 `SelectOf<T>::LIMIT` and `Local::LIMIT` were the unspecialized Select's class's, silently, and `Local::made()` in a lambda an error of code generation, "a call that did not resolve"
+// error: name_behind_an_alias_that_is_no_class_in_a_template_s_instance_is_error.kpp:41: error: OnlyDeclared is only declared (no definition in the program): it has no member 'LIMIT' (in T = Hidden)
+// error: name_behind_an_alias_that_is_no_class_in_a_template_s_instance_is_error.kpp:41: error: SelectOf<Nothing> is no type: `using SelectOf = typename Select<T>::Type;` forms none there (in T = Nothing)
+// error: name_behind_an_alias_that_is_no_class_in_a_template_s_instance_is_error.kpp:41: error: int32 has no member 'LIMIT' (in T = Number)
+// error: name_behind_an_alias_that_is_no_class_in_a_template_s_instance_is_error.kpp:47: error: Select<Nothing> has no member 'Type' (in T = Nothing)
+// error: name_behind_an_alias_that_is_no_class_in_a_template_s_instance_is_error.kpp:48: error: Local is no type: `using Local = typename Select<T>::Type;` forms none there (in T = Nothing)
+// error: name_behind_an_alias_that_is_no_class_in_a_template_s_instance_is_error.kpp:48: error: OnlyDeclared is only declared (no definition in the program): it has no member 'LIMIT' (in T = Hidden)
+// error: name_behind_an_alias_that_is_no_class_in_a_template_s_instance_is_error.kpp:48: error: int32 has no member 'LIMIT' (in T = Number)
+// error: name_behind_an_alias_that_is_no_class_in_a_template_s_instance_is_error.kpp:54: error: Container<Nothing>::Policy is no type: `using Policy = typename Select<T>::Type;` forms none there (in C = Container<Nothing>)
+// error: name_behind_an_alias_that_is_no_class_in_a_template_s_instance_is_error.kpp:55: error: Local is no type: `using Local = typename C::Policy;` forms none there (in C = Container<Nothing>)
+// error: name_behind_an_alias_that_is_no_class_in_a_template_s_instance_is_error.kpp:55: error: OnlyDeclared is only declared (no definition in the program): it has no member 'made' (in C = Container<Hidden>)
+// error: name_behind_an_alias_that_is_no_class_in_a_template_s_instance_is_error.kpp:55: error: int32 has no member 'made' (in C = Container<Number>)
+struct Belt
+{
+  static constexpr i32 LIMIT = 1;
+  static i32 made() { return 1; }
+};
+
+struct Number {};
+struct Nothing {};
+struct Hidden {};
+struct OnlyDeclared;
+
+template<typename T> struct Select { using Type = Belt; };
+template<> struct Select<Number> { using Type = i32; };
+template<> struct Select<Nothing> {};
+template<> struct Select<Hidden> { using Type = OnlyDeclared; };
+
+template<typename T> using SelectOf = typename Select<T>::Type;
+
+template<typename T>
+struct Container
+{
+  using Policy = typename Select<T>::Type;
+};
+
+template<typename T>
+i32 limitOf()
+{
+  return SelectOf<T>::LIMIT;
+}
+
+template<typename T>
+i32 limitOfLocal()
+{
+  using Local = typename Select<T>::Type;
+  return Local::LIMIT;
+}
+
+template<typename C>
+i32 madeOfLocal()
+{
+  using Local = typename C::Policy;
+  auto made = []() { return Local::made(); };
+  return made();
+}
+
+i32 main()
+{
+  std::println(limitOf<i32>(), limitOfLocal<i32>(), madeOfLocal<Container<i32>>());
+  std::println(limitOf<Number>(), limitOf<Nothing>(), limitOf<Hidden>());
+  std::println(limitOfLocal<Number>(), limitOfLocal<Nothing>(), limitOfLocal<Hidden>());
+  std::println(madeOfLocal<Container<Number>>(), madeOfLocal<Container<Nothing>>(), madeOfLocal<Container<Hidden>>());
+  return 0;
+}

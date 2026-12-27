@@ -1,0 +1,76 @@
+// spec: a class derived from what an instance's alias names, `struct Belt : Container<Item>::Policy`, has the members of the class that the instance's arguments make of the alias, in a class template and through a using-declaration of the alias too: named through the derived class, of an object and in the derived class's own code
+// factorio: none; until 2026-12-27 the names were looked up in the unspecialized Select's class: Belt::LIMIT and belt.value() were 1 for 2, silently, and belt.field an error of code generation
+struct Slow
+{
+  static constexpr i32 LIMIT = 1;
+  static i32 made() { return 1; }
+  i32 value() const { return 1; }
+  struct Cell { i8 bytes[1]; };
+  i32 field = 1;
+};
+
+struct Fast
+{
+  static constexpr i32 LIMIT = 2;
+  static i32 made() { return 2; }
+  i32 value() const { return 2; }
+  struct Cell { i8 bytes[2]; };
+  i32 unrelated = 0;
+  i32 field = 2;
+};
+
+struct Item {};
+
+template<typename T> struct Select { using Type = Slow; };
+template<> struct Select<Item> { using Type = Fast; };
+
+template<typename T>
+struct Container
+{
+  using Policy = typename Select<T>::Type;
+};
+
+template<typename T>
+struct Used : Container<T>
+{
+  using typename Container<T>::Policy;
+};
+
+struct Belt : Container<Item>::Policy
+{
+  static i32 inside() { return This::LIMIT * 10 + This::made(); }
+  i32 own() const { return this.field * 10 + this.value(); }
+};
+
+struct Through : Used<Item>::Policy
+{
+  static i32 inside() { return This::LIMIT * 10 + This::made(); }
+  i32 own() const { return this.field * 10 + this.value(); }
+};
+
+template<typename T>
+struct Of : Container<T>::Policy
+{
+  static i32 inside() { return This::LIMIT * 10 + This::made(); }
+  i32 own() const { return this.field * 10 + this.value(); }
+};
+
+i32 main()
+{
+  Container<Item>::Policy object;
+  std::println("named by the alias ", object.Container<Item>::Policy::value(), " ", object.Container<Item>::Policy::field);
+  std::println("member pointers ", (object.*&Container<Item>::Policy::value)(), " ", object.*&Container<Item>::Policy::field);
+  Belt belt;
+  std::println("plain ", Belt::LIMIT, " ", Belt::made(), " ", sizeof(Belt::Cell), " ", belt.value(), " ", belt.field);
+  std::println("plain, in its code ", Belt::inside(), " ", belt.own());
+  Through used;
+  std::println("used ", Through::LIMIT, " ", Through::made(), " ", sizeof(Through::Cell), " ", used.value(), " ", used.field);
+  std::println("used, in its code ", Through::inside(), " ", used.own());
+  Of<Item> of;
+  std::println("template ", Of<Item>::LIMIT, " ", Of<Item>::made(), " ", sizeof(Of<Item>::Cell), " ", of.value(), " ", of.field);
+  std::println("template, in its code ", Of<Item>::inside(), " ", of.own());
+  Of<i32> other;
+  std::println("another ", Of<i32>::LIMIT, " ", Of<i32>::made(), " ", other.value(), " ", other.field);
+  std::println("another, in its code ", Of<i32>::inside(), " ", other.own());
+  return 0;
+}

@@ -1,0 +1,61 @@
+// spec: an alias template that a class template declares, named through an instance with its own arguments, `Container<Item>::PolicyOf<i8>::LIMIT`, is the class that the arguments of both make: where its type is the enclosing class's choice, its own argument's and both, from outside, through an alias, in a class derived from the instance, in a template, as a base, in requirements and as a template's argument
+// factorio: none; until 2026-12-27 the names were looked up in the unspecialized Select's class, silently: the program printed 1 for each 2 but the one of `its own`
+struct Slow
+{
+  static constexpr i32 LIMIT = 1;
+  static i32 made() { return 1; }
+  struct Cell { i8 bytes[1]; };
+};
+
+struct Fast
+{
+  static constexpr i32 LIMIT = 2;
+  static i32 made() { return 2; }
+  struct Cell { i8 bytes[2]; };
+  static constexpr i32 BOOST = 3;
+};
+
+struct Item {};
+
+template<typename T> struct Select { using Type = Slow; };
+template<> struct Select<Item> { using Type = Fast; };
+
+template<typename T, typename U> struct Both { using Type = Slow; };
+template<> struct Both<Item, Item> { using Type = Fast; };
+
+template<typename T>
+struct Container
+{
+  template<typename U> using PolicyOf = typename Select<T>::Type;
+  template<typename U> using Own = typename Select<U>::Type;
+  template<typename U> using Chosen = typename Both<T, U>::Type;
+};
+
+template<typename T> struct Shelf : Container<T> {};
+
+struct Belt : Container<Item>::PolicyOf<i8> {};
+
+template<typename C>
+i32 through()
+{
+  return C::template PolicyOf<i8>::LIMIT * 100 + C::template Own<Item>::LIMIT * 10 + C::template Chosen<Item>::LIMIT;
+}
+
+template<typename C> concept Boosted = requires { C::template PolicyOf<i8>::BOOST; };
+
+template<i32 N> struct Take { static constexpr i32 VALUE = N; };
+
+i32 main()
+{
+  using Items = Container<Item>;
+  std::println("the class's ", Container<Item>::PolicyOf<i8>::LIMIT, " ", Container<Item>::PolicyOf<i8>::made());
+  std::println("its own ", Container<i8>::Own<Item>::LIMIT, " ", Container<Item>::Own<i8>::LIMIT);
+  std::println("both ", Container<Item>::Chosen<Item>::LIMIT, " ", Items::Chosen<Item>::made(), " ", Items::Chosen<i8>::LIMIT);
+  std::println("types ", sizeof(Container<Item>::PolicyOf<i8>::Cell), " ", sizeof(Items::Chosen<Item>::Cell));
+  std::println("derived ", Shelf<Item>::PolicyOf<i8>::LIMIT, " ", Shelf<Item>::Chosen<Item>::made());
+  std::println("a base ", Belt::LIMIT, " ", Belt::made());
+  std::println("in a template ", through<Container<Item>>(), " ", through<Shelf<Item>>(), " ", through<Container<i8>>());
+  std::println("requirements ", Boosted<Container<Item>>, " ", Boosted<Container<i8>>);
+  std::println("argument ", Take<Container<Item>::PolicyOf<i8>::LIMIT>::VALUE);
+  return 0;
+}

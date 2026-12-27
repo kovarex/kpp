@@ -1,0 +1,72 @@
+// spec: a reference has no members, as a type: `T::LIMIT` with T = Belt&, which a forwarding parameter `T&&` deduces from an lvalue, and `decltype(t)::LIMIT` of such a parameter name nothing, so a requirement about them is not met, as one about a pointer's is not: a constant, a call, a member template and a class, through an alias template that makes the reference too, in a concept, in a requires clause that chooses a function and in `if constexpr`
+// factorio: none; until 2026-12-27 `requires { T::LIMIT; }` and `requires { T::made(); }` held for Belt&, and every one with a `decltype(t)::`, silently: `branch 1 1`, `chosen 1 1`, `behind 1 1 1`
+struct Belt
+{
+  static constexpr i32 LIMIT = 1;
+  static i32 made() { return 1; }
+  template<typename T> static constexpr i32 SIZE = 1;
+  struct Cell { i8 x; };
+};
+
+template<typename T> concept Limited = requires { T::LIMIT; };
+template<typename T> concept Makes = requires { T::made(); };
+template<typename T> concept Sized = requires { T::template SIZE<i8>; };
+template<typename T> concept HasCells = requires { typename T::Cell; };
+
+template<typename T> using RefTo = T&;
+template<typename T> using Same = T;
+template<template<typename> class L, typename T> concept Applied = requires { L<T>::LIMIT; } && requires { typename L<T>::Cell; };
+
+template<typename T> requires requires { T::made(); } i32 chosen(T&&) { return 1; }
+template<typename T> i32 chosen(T&&) { return 2; }
+
+template<typename T>
+i32 branch(T&&)
+{
+  if constexpr (requires { T::LIMIT; })
+    return 1;
+  else
+    return 2;
+}
+
+template<typename T>
+i32 stripped(T&&)
+{
+  if constexpr (requires { std::RemoveReference<T>::LIMIT; })
+    return std::RemoveReference<T>::LIMIT;
+  else
+    return 2;
+}
+
+template<typename T>
+void behind(T&& t)
+{
+  const bool constant = requires { decltype(t)::LIMIT; };
+  const bool call = requires { decltype(t)::made(); };
+  const bool cell = requires { typename decltype(t)::Cell; };
+  const bool strippedCell = requires { typename std::RemoveReference<decltype(t)>::Cell; };
+  std::println("behind ", constant, " ", call, " ", cell, " ", strippedCell);
+}
+
+template<typename T>
+void types()
+{
+  std::println("constant ", Limited<T>, " ", Limited<T&>, " ", Limited<T&&>, " ", Limited<T*>);
+  std::println("call ", Makes<T>, " ", Makes<T&>, " ", Makes<T&&>, " ", Makes<T*>);
+  std::println("template ", Sized<T>, " ", Sized<T&>, " ", Sized<T&&>, " ", Sized<T*>);
+  std::println("class ", HasCells<T>, " ", HasCells<T&>, " ", HasCells<T&&>, " ", HasCells<T*>);
+}
+
+i32 main()
+{
+  types<Belt>();
+  types<const Belt>();
+  std::println("applied ", Applied<Same, Belt>, " ", Applied<RefTo, Belt>);
+  Belt belt;
+  std::println("branch ", branch(belt), " ", branch(Belt()));
+  std::println("chosen ", chosen(belt), " ", chosen(Belt()));
+  std::println("stripped ", stripped(belt), " ", stripped(Belt()));
+  behind(belt);
+  behind(Belt());
+  return 0;
+}
