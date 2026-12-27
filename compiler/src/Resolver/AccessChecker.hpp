@@ -380,6 +380,7 @@
     bool names;   // may name another class's member
     bool held;    // a data member's type
     bool judged;  // writes a name whose template may refuse the arguments that an instance gives it (WRITES_Judged)
+    bool pack;    // the pattern of a pack of parameters or bases (`Held<Ts>... held`), each element's
   };
   std::vector<WrittenPart> writtenThroughArguments(Decl* c);
   // The names in those parts of c under the arguments of its instance cls: C++ makes a class's declarations with it ([temp.inst] 3).

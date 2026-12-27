@@ -315,7 +315,8 @@ Clang's model, one file at a time with every name declared before its use, canno
     bases, the types of its members, its functions' parameters and results, its aliases, the values of its unscoped
     enumerations, its friends, the parameters of its member templates and the patterns of their partial
     specializations; a name inside a `decltype`, a `sizeof` or an array's bound there too, and an argument written with
-    the class's own constant, enumerator or alias (`static constexpr i32 K = N * 100;`, `Small<K>* small;`).
+    the class's own constant, enumerator or alias (`static constexpr i32 K = N * 100;`, `Small<K>* small;`). Bases and
+    parameters that expand the class's pack (`Small<sizeof(Ts)>... parts`) are judged for each of its elements.
   - What only a use needs, where it is used: a function's body, default arguments and noexcept, an initializer, a
     scoped enumeration's values, a nested class's declarations.
   - What the constraints of a member template, a member function or a generic lambda name, where they are asked

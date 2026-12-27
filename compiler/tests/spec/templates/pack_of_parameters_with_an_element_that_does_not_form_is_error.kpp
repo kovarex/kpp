@@ -1,0 +1,64 @@
+// spec: the parameters of a member function, a friend, a member template or a pointer to a function that expand their class's own pack are an error of the class's instance where one element's template refuses its argument, or names what the element keeps private, whether the function is used or not ([temp.inst] 3)
+// factorio: none; until 2026-12-27 only the bases were judged so, a function that nothing calls said nothing
+// error: pack_of_parameters_with_an_element_that_does_not_form_is_error.kpp:23: error: a template argument narrows 300 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in Is = 1, 300)
+// error: pack_of_parameters_with_an_element_that_does_not_form_is_error.kpp:30: error: a template argument narrows 300 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in Is = 300, 1)
+// error: pack_of_parameters_with_an_element_that_does_not_form_is_error.kpp:38: error: a template argument narrows 300 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in Is = 1, 300)
+// error: pack_of_parameters_with_an_element_that_does_not_form_is_error.kpp:45: error: Hides::Own is private, named in Names::method (in Names<Shows, Hides>)
+// error: pack_of_parameters_with_an_element_that_does_not_form_is_error.kpp:52: error: a template argument narrows 300 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in Is = 1, 300)
+template<u8 N> struct Small { i32 count = N; };
+
+class Hides
+{
+  using Own = i32;
+};
+struct Shows
+{
+  using Own = i8;
+};
+
+template<i32... Is>
+struct Methods
+{
+  i32 count = 1;
+  void method(Small<Is>*...) const {}
+};
+
+template<i32... Is>
+struct Friendly
+{
+  i32 count = 2;
+  friend void given(const Friendly&, Small<Is>*...) {}
+};
+
+template<i32... Is>
+struct Templates
+{
+  i32 count = 3;
+  template<typename U>
+  void method(U, Small<Is>*...) const {}
+};
+
+template<typename... Ts>
+struct Names
+{
+  i32 count = 4;
+  void method(typename Ts::Own*...) const {}
+};
+
+template<i32... Is>
+struct Pointers
+{
+  i32 count = 5;
+  void (*call)(Small<Is>*...) = nullptr;
+};
+
+i32 main()
+{
+  std::println(Methods<1, 30>().count, Friendly<1, 30>().count, Templates<1, 30>().count, Names<Shows, Shows>().count);
+  std::println(Methods<1, 300>().count);
+  std::println(Friendly<300, 1>().count);
+  std::println(Templates<1, 300>().count);
+  std::println(Names<Shows, Hides>().count);
+  std::println(Pointers<1, 30>().count, Pointers<1, 300>().count);
+  return 0;
+}

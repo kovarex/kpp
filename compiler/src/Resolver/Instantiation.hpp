@@ -754,6 +754,9 @@
   // element of the packs it names; null when they are not bound to packs, its pattern is a bare pack, or an element is
   // not known.
   const Ty* expandedPattern(ParamDecl* pd, const TypeContext& ctx, int depth);
+  // The expansion of a pattern whose declaration says that it is a pack's (ParamDecl::isPack, ClassDecl::Base::isPack), as a list
+  // would write it: `const Box<Ts>&...`.
+  static PackType expansionOf(Type* pattern, uint32_t token);
 
   // The arguments of s with its packs whole, as an ElementClosure and code generation take them.
   static std::vector<std::pair<Decl*, const Ty*>> argumentsOf(const Subst& s);

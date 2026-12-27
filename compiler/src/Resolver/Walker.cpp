@@ -4478,6 +4478,7 @@ auto GlobalScope::Impl::Walker::checkNamesIn(Node* root) -> void
     const auto* u = n->kind == NodeKind::UnaryExpr ? static_cast<const UnaryExpr*>(n) : nullptr;
     return u && !u->isKeyword && u->postfix && P(u->op) == P::Ellipsis;
   };
+  const auto packOfParameters = [](const Node* n) { return n->kind == NodeKind::ParamDecl && static_cast<const ParamDecl*>(n)->isPack; };
   const auto eachElement = [&](Node* pattern)
   {
     if (!pattern)
@@ -4497,6 +4498,8 @@ auto GlobalScope::Impl::Walker::checkNamesIn(Node* root) -> void
   {
     if (n->kind == NodeKind::PackType)
       eachElement(static_cast<PackType*>(n)->pattern);
+    else if (packOfParameters(n)) // (a function type's: `i32 (*)(Small<sizeof(Ts)>...)`)
+      eachElement(static_cast<ParamDecl*>(n)->type);
     else if (expands(n))
       eachElement(static_cast<UnaryExpr*>(n)->operand);
     else if (n->kind == NodeKind::FoldExpr)
@@ -4522,7 +4525,8 @@ auto GlobalScope::Impl::Walker::checkNamesIn(Node* root) -> void
   // (what a lambda or a requirement names is their own walks')
   forEachNodeExcept(root, check, [&](Node* n)
   {
-    return n->kind == NodeKind::PackType || n->kind == NodeKind::FoldExpr || n->kind == NodeKind::LambdaExpr || n->kind == NodeKind::RequiresExpr || expands(n);
+    return n->kind == NodeKind::PackType || n->kind == NodeKind::FoldExpr || n->kind == NodeKind::LambdaExpr || n->kind == NodeKind::RequiresExpr || expands(n) ||
+           packOfParameters(n);
   });
 }
 
@@ -23792,7 +23796,7 @@ auto GlobalScope::Impl::writtenThroughArguments(Decl* c) -> std::vector<WrittenP
   }
   if (parameters.empty() || !(cls ? cls->isDefinition : enumeration && enumeration->isDefinition))
     return parts;
-  auto add = [&](Decl* code, Node* n, Scope* scope, bool held = false)
+  auto add = [&](Decl* code, Node* n, Scope* scope, bool held = false, bool pack = false)
   {
     // (a member of another class is named with a qualifier, or through an object, by an operator too)
     bool member = false;
@@ -23833,7 +23837,7 @@ auto GlobalScope::Impl::writtenThroughArguments(Decl* c) -> std::vector<WrittenP
     else if (!dependent)
       dependent = !static_cast<Expr*>(n)->ty || types.isDependent(static_cast<Expr*>(n)->ty);
     if (dependent || decided)
-      parts.push_back({code, n, scope, member && dependent, held && dependent, judged});
+      parts.push_back({code, n, scope, member && dependent, held && dependent, judged, pack});
   };
   auto addEnumeration = [&](EnumDecl* e, Scope* around)
   {
@@ -23847,7 +23851,7 @@ auto GlobalScope::Impl::writtenThroughArguments(Decl* c) -> std::vector<WrittenP
   if (cls)
   {
     for (const ClassDecl::Base& b : cls->bases)
-      add(c, b.type, lexicalScopeOf(c));
+      add(c, b.type, lexicalScopeOf(c), false, b.isPack);
     add(c, cls->alignment, lexicalScopeOf(c));
   }
   else if (!c->templateParams.empty()) // (a class template's own enumeration is a declaration of the class's instance, below)
@@ -23855,7 +23859,7 @@ auto GlobalScope::Impl::writtenThroughArguments(Decl* c) -> std::vector<WrittenP
   for (Decl* m : cls ? membersRead(cls) : enumeration->members)
   {
     if (m && (m->flags & DF_Friend) && (accessErrors || accessWarnings) && friendNameDepends(m, c))
-      parts.push_back({m, nullptr, nullptr, true, false, false});
+      parts.push_back({m, nullptr, nullptr, true, false, false, false});
     if (!m || (m->kind == NodeKind::UsingAliasDecl && (m->flags & DF_Implicit)))
       continue; // (`super` is the base clause's)
     // The declaration of a friend or of a member template is made with the instance too, all but its body: the names in it whose
@@ -23868,7 +23872,7 @@ auto GlobalScope::Impl::writtenThroughArguments(Decl* c) -> std::vector<WrittenP
       if (auto* t = p->kind == NodeKind::TemplateParamDecl ? static_cast<TemplateParamDecl*>(p) : nullptr)
       {
         if (!constraintWritten(t)) // (what a constraint names is put in where it is asked, [temp.inst] 17)
-          add(m, t->valueType, c->ownScope);
+          add(m, t->valueType, c->ownScope, false, t->isPack);
         add(m, t->defaultArg, c->ownScope);
       }
     const QualifiedName* name = m->kind == NodeKind::ClassDecl      ? &static_cast<ClassDecl*>(m)->name
@@ -23886,7 +23890,7 @@ auto GlobalScope::Impl::writtenThroughArguments(Decl* c) -> std::vector<WrittenP
       written.token = m->token;
       written.name = *name;
       if ((typeWrites(&written, effectiveParams(c), c->ownScope, &own, 0) & WRITES_Judged) && decidedByArguments(&written, c->ownScope, &own))
-        parts.push_back({m, nullptr, c->ownScope, false, false, true});
+        parts.push_back({m, nullptr, c->ownScope, false, false, true, false});
     }
     if (auto* f = m->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(m) : nullptr)
     {
@@ -23895,7 +23899,7 @@ auto GlobalScope::Impl::writtenThroughArguments(Decl* c) -> std::vector<WrittenP
       if (!f->name.empty())
         add(f, f->name.last().convType, c->ownScope);
       for (Decl* p : f->params)
-        add(f, static_cast<ParamDecl*>(p)->type, c->ownScope);
+        add(f, static_cast<ParamDecl*>(p)->type, c->ownScope, false, static_cast<ParamDecl*>(p)->isPack);
     }
     else if (auto* v = m->kind == NodeKind::VariableDecl ? static_cast<VariableDecl*>(m) : nullptr)
     {
@@ -24023,11 +24027,15 @@ auto GlobalScope::Impl::checkInstanceDeclarations(const Ty* cls, Decl* c, const 
       written = isTypeNode(part.node) ? static_cast<Node*>(copier.typeAlone(static_cast<Type*>(part.node)))
                                       : static_cast<Node*>(copier.expression(static_cast<Expr*>(part.node)));
       indexCopy(copier, written, part.scope, &subst);
-      w.walkNode(written);
+      if (part.pack)
+        w.walkExpansionPattern(written);
+      else
+        w.walkNode(written);
       checkAccessIn(part.code, w.namingClasses, cls, written, {}, report);
     }
     // (the type as the declaration has it: `using Next = typename Box<T>::Type;` looks into Box<T>, whether Next is used or not)
-    const Ty* t = isTypeNode(written) ? convertType(static_cast<Type*>(written), w.ctx(), 1) : nullptr;
+    PackType expansion = expansionOf(part.pack ? static_cast<Type*>(written) : nullptr, written->token);
+    const Ty* t = isTypeNode(written) ? convertType(part.pack ? &expansion : static_cast<Type*>(written), w.ctx(), 1) : nullptr;
     while (part.held && t && t->kind == TyKind::Array)
       t = t->inner;
     if (part.held && t)
@@ -24066,7 +24074,13 @@ auto GlobalScope::Impl::checkInstanceNames(const Ty* cls, Decl* c, const std::ve
       w.scope = part.scope;
       // (`This` in an enumerator's value: the class around)
       w.locals.enumeratorValuesOf = part.code->kind == NodeKind::EnumDecl && part.scope == part.code->ownScope ? part.scope : nullptr;
-      if (part.node)
+      if (part.pack)
+      {
+        // (each element's names: `Small<sizeof(Ts)>... parts` names no Small of the whole pack)
+        PackType expansion = expansionOf(static_cast<Type*>(part.node), part.node->token);
+        w.checkNamesIn(&expansion);
+      }
+      else if (part.node)
         w.checkNamesIn(part.node);
       else if (!(part.code->flags & DF_Friend))
         w.checkSpecializationArguments(part.code);

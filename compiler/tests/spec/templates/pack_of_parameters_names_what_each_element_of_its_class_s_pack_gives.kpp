@@ -1,0 +1,89 @@
+// spec: the parameters of a constructor, a member function, an operator, a friend, a member template or a pointer to a function that expand their class's own pack are made for each element (`Small<sizeof(Ts)>*... parts`, `typename Choose<(Is > 0), i32, i8>::Type... values`), whether the function is used or not ([temp.variadic] 5, 8)
+// factorio: none; release 0.2.3530 refused each of these eight classes ("the argument for N of Small is a constant the compiler could not evaluate"), release 0.2.3529 took them
+template<bool B, typename X, typename Y> struct Choose { using Type = X; };
+template<typename X, typename Y> struct Choose<false, X, Y> { using Type = Y; };
+template<u8 N> struct Small { i32 count = N; };
+template<typename... Ts> struct Row {};
+template<i32... Is> struct Seq {};
+
+template<typename S> class Values;
+
+template<i32... Is>
+class Values<Seq<Is...>>
+{
+public:
+  Values(typename Choose<(Is > 0), i32, i8>::Type... values) : values{i32(values)...}, size(i32((0 + ... + sizeof(values)))) {}
+  i32 at(i32 index) const { return this.values[index]; }
+  i32 bytes() const { return this.size; }
+
+private:
+  i32 values[sizeof...(Is)];
+  i32 size = 0;
+};
+
+template<typename... Ts>
+struct Sizes
+{
+  i32 method(Small<sizeof(Ts)>... parts) const { return (0 + ... + parts.count); }
+};
+
+template<typename... Ts>
+struct Called
+{
+  i32 operator()(const Small<sizeof(Ts)>&... parts) const { return (0 + ... + parts.count); }
+};
+
+template<typename... Ts>
+struct Friendly
+{
+  friend i32 given(const Friendly&, Small<sizeof(Ts)>*... parts) { return (0 + ... + parts->count); }
+};
+
+template<typename... Ts>
+struct Templates
+{
+  template<typename U>
+  i32 method(U first, Small<sizeof(Ts)>... parts) const { return i32(first) + (0 + ... + parts.count); }
+};
+
+template<i32... Is>
+struct Arrays
+{
+  static i32 total(const i32 (&... parts)[Is + 1]) { return i32((0 + ... + sizeof(parts))); }
+};
+
+template<typename... Ts>
+struct Unused
+{
+  i32 count = i32(sizeof...(Ts));
+  void method(typename Choose<(sizeof(Ts) > 2), i32, i8>::Type...) const;
+};
+
+template<typename... Ts>
+struct Callback
+{
+  i32 (*read)(Small<sizeof(Ts)>...) = nullptr;
+  i32 call() const { return this.read(Small<sizeof(Ts)>()...); }
+};
+
+i32 readTwo(Small<1> first, Small<4> second) { return first.count * 10 + second.count; }
+
+i32 main()
+{
+  Values<Seq<0, 1, 2>> values(5, 6, 7);
+  std::println(values.at(0), " ", values.at(1), " ", values.at(2), " ", values.bytes());
+  std::println(Sizes<i8, i32, i64>().method(Small<1>(), Small<4>(), Small<8>()));
+  std::println(Called<i8, i32>()(Small<1>(), Small<4>()));
+  Small<2> two;
+  Small<8> eight;
+  std::println(given(Friendly<i16, f64>(), &two, &eight));
+  std::println(Templates<i16, f64>().method(5, two, eight));
+  i32 one[1] = {};
+  i32 three[3] = {};
+  std::println(Arrays<0, 2>::total(one, three));
+  std::println(Unused<i8, i64, i16>().count);
+  Callback<i8, i32> callback;
+  callback.read = readTwo;
+  std::println(callback.call());
+  return 0;
+}

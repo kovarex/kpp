@@ -4581,15 +4581,21 @@ auto GlobalScope::Impl::expandedPattern(ParamDecl* pd, const TypeContext& ctx, i
   }
   if (!core || isBarePack(core))
     return nullptr;
-  PackType expansion{};
-  expansion.kind = NodeKind::PackType;
-  expansion.token = pd->token;
-  expansion.pattern = pd->type;
+  PackType expansion = expansionOf(pd->type, pd->token);
   const Ty* elements = convertType(&expansion, ctx, depth + 1);
   if (!elements || elements->kind != TyKind::Pack ||
       !std::all_of(elements->args.begin(), elements->args.end(), [&](const Ty* e) { return e && e->isKnown() && !types.isDependent(e); }))
     return nullptr;
   return elements;
+}
+
+auto GlobalScope::Impl::expansionOf(Type* pattern, uint32_t token) -> PackType
+{
+  PackType expansion{};
+  expansion.kind = NodeKind::PackType;
+  expansion.token = token;
+  expansion.pattern = pattern;
+  return expansion;
 }
 
 auto GlobalScope::Impl::classAroundCode(FunctionDecl* f) -> Scope*
