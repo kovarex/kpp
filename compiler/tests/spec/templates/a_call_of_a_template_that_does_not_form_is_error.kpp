@@ -8,7 +8,7 @@
 // error: a_call_of_a_template_that_does_not_form_is_error.kpp:73: error: no byCall takes (const None): with T = None, its result type does not form (line 53)
 // error: a_call_of_a_template_that_does_not_form_is_error.kpp:74: error: no byCall takes (const Secret): with T = Secret, its result type does not form (line 53)
 // error: a_call_of_a_template_that_does_not_form_is_error.kpp:75: error: no byDefault takes (const None): with T = None, a template parameter's default argument or type does not form (line 56)
-// error: a_call_of_a_template_that_does_not_form_is_error.kpp:76: error: no byDefault takes (const Secret): with T = Secret, U = int32, a template parameter's default argument or type does not form, as Secret::Id is private (line 56)
+// error: a_call_of_a_template_that_does_not_form_is_error.kpp:76: error: no byDefault takes (const Secret): with T = Secret, a template parameter's default argument or type does not form, as Secret::Id is private (line 56)
 // error: a_call_of_a_template_that_does_not_form_is_error.kpp:77: error: no bySizeOfAll takes (const None): with T = None, a template parameter's default argument or type does not form (line 59)
 
 struct Open

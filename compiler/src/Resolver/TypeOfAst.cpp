@@ -6034,7 +6034,7 @@ bool CheckerError::missesName() const
   const std::string_view said = std::string_view(this->message).substr(0, this->message.find(" (in "));
   auto holds = [&](std::string_view text) { return said.find(text) != std::string_view::npos; };
   return !this->follows && (said.ends_with("' is not declared") || holds("' is private to ") || holds(" has no member '") ||
-                            holds("' names no class, enumeration or namespace") || holds(" is no type: `using "));
+                            holds("' names no class, enumeration or namespace"));
 }
 
 auto GlobalScope::Impl::reportCheckerError(const ParsedFile* file, uint32_t token, const std::string& message, bool unused, bool follows) -> void

@@ -4620,6 +4620,7 @@ auto GlobalScope::Impl::refusedInUse(const TemplateUse& use) -> std::string
     if (auto* p = static_cast<TemplateParamDecl*>(params[i]); p->defaultArg && (writes(p, def) & WRITES_Judged))
       within(def, use.subst, [&](Walker& w)
       {
+        w.locals = parametersOf(def, p); // (`bool flag = flag<T>::value`: neither p nor what comes after it is seen there)
         w.checkNamesIn(p->defaultArg);
         w.checkDefaultConstant(p);
       });
@@ -22174,12 +22175,13 @@ auto GlobalScope::Impl::Walker::checkDefaultConstant(TemplateParamDecl* p) -> vo
   Impl::constWhy().clear();
   const Ty* a = impl.templateArgument(p->defaultArg, p, ctx(), 0, activeSubst);
   const std::string why = Impl::constWhy();
-  const Ty* of = a && a->kind == TyKind::Value && !a->decl ? impl.constantParamType(p, activeSubst, nullptr, 0) : nullptr;
-  if (const std::string narrows = of && !types.isDependent(of) ? impl.valueNarrowing(a, of) : std::string(); !narrows.empty())
+  const Ty* of = impl.constantParamType(p, activeSubst, &locals, 0); // (`u16 (*Call)(T)`: a parameter before p)
+  const bool open = !of || !of->isKnown() || types.isDependent(of);
+  if (const std::string narrows = !open && a && a->kind == TyKind::Value && !a->decl ? impl.valueNarrowing(a, of) : std::string(); !narrows.empty())
     reportNameItself(p->defaultArg->token, valueNarrowingMessage(narrows, p, std::string()));
   else if (std::string mismatch; impl.argumentForms(p->defaultArg, a, p, activeSubst, ctx(), 0, &mismatch) == Impl::Formed::No && !mismatch.empty())
     reportNameItself(p->defaultArg->token, valueMismatchMessage(mismatch, p, std::string()));
-  else if (!(a && a->isKnown()) && !instancesTell(p->defaultArg, p, activeSubst))
+  else if (!(a && a->isKnown()) && !open && !instancesTell(p->defaultArg))
     reportName(p->defaultArg->token, impl.noDefaultConstantText(p, why), p->defaultArg);
 }
 
