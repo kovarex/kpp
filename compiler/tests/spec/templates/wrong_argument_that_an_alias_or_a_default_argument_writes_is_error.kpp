@@ -1,0 +1,44 @@
+// spec: what an alias template, a variable template's type or a default template argument writes is checked for the arguments of each use, and said where it is used
+// factorio: none; until 2026-12-26 none of the five was an error
+// error: wrong_argument_that_an_alias_or_a_default_argument_writes_is_error.kpp:36: error: Alias<300>: a template argument narrows 300 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+// error: wrong_argument_that_an_alias_or_a_default_argument_writes_is_error.kpp:37: error: Hundred<200>: Alias<300>: a template argument narrows 300 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+// error: wrong_argument_that_an_alias_or_a_default_argument_writes_is_error.kpp:38: error: VALUE<300>: a template argument narrows 300 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+// error: wrong_argument_that_an_alias_or_a_default_argument_writes_is_error.kpp:39: error: Defaulted<300, Small<300>>: a template argument narrows 300 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+// error: wrong_argument_that_an_alias_or_a_default_argument_writes_is_error.kpp:41: error: Counted<300, 300>: a template argument narrows 300 to uint8, M ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+template<u8 N> struct Small
+{
+  i32 value = N;
+};
+
+template<i32 N> using Alias = Small<N>;
+template<i32 N> using Hundred = Alias<N + 100>;
+
+template<i32 N> const Small<N> VALUE = Small<N>();
+
+template<typename T> const i32 SIZE = 1;
+template<i32 N> const i32 SIZE<Small<N>> = 2;
+
+template<i32 N, typename T = Small<N>> struct Defaulted
+{
+  T* value = nullptr;
+};
+
+template<i32 N, u8 M = N> struct Counted
+{
+  i32 value = M;
+};
+
+i32 main()
+{
+  i32 sum = Alias<200>().value + Hundred<100>().value + Counted<200>().value + (VALUE<200>).value;
+  sum += SIZE<Small<200>>;
+  sum += i32(sizeof(Defaulted<200>));
+  sum += i32(sizeof(Alias<300>*));
+  sum += i32(sizeof(Hundred<200>*));
+  sum += i32(sizeof(VALUE<300>));
+  sum += i32(sizeof(Defaulted<300>));
+  sum += i32(sizeof(Defaulted<300, i32>));
+  sum += i32(sizeof(Counted<300>));
+  sum += i32(sizeof(Counted<300, 1>));
+  return sum;
+}

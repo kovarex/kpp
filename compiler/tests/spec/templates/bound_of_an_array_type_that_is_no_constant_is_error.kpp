@@ -1,0 +1,61 @@
+// spec: the bound of an array is a constant that is not negative wherever the array type is written, in a pointer's or a reference's type, an alias, a cast, a template argument, a sizeof, a lambda's or a function's signature as in a variable's own declaration; only the first of `new T[n][3]` may be any number
+// factorio: none; until 2026-12-26 only the sizeof was an error: `Kind<i32[count]>` was Kind<i32[]>, and `new i32[2][count]` made elements of no size
+// error: bound_of_an_array_type_that_is_no_constant_is_error.kpp:30: error: the bound of an array is no constant ([dcl.array] 1)
+// error: bound_of_an_array_type_that_is_no_constant_is_error.kpp:35: error: the bound of an array is no constant ([dcl.array] 1)
+// error: bound_of_an_array_type_that_is_no_constant_is_error.kpp:36: error: the bound of an array is no constant ([dcl.array] 1)
+// error: bound_of_an_array_type_that_is_no_constant_is_error.kpp:38: error: the bound of an array is no constant ([dcl.array] 1)
+// error: bound_of_an_array_type_that_is_no_constant_is_error.kpp:39: error: the bound of an array is no constant ([dcl.array] 1)
+// error: bound_of_an_array_type_that_is_no_constant_is_error.kpp:40: error: the bound of an array is no constant ([dcl.array] 1)
+// error: bound_of_an_array_type_that_is_no_constant_is_error.kpp:41: error: the bound of an array is no constant ([dcl.array] 1)
+// error: bound_of_an_array_type_that_is_no_constant_is_error.kpp:45: error: the bound of an array is no constant ([dcl.array] 1)
+// error: bound_of_an_array_type_that_is_no_constant_is_error.kpp:52: error: the bound of an array is no constant ([dcl.array] 1)
+// error: bound_of_an_array_type_that_is_no_constant_is_error.kpp:53: error: the bound of an array is no constant ([dcl.array] 1)
+// error: bound_of_an_array_type_that_is_no_constant_is_error.kpp:54: error: the bound of an array is no constant ([dcl.array] 1)
+// error: bound_of_an_array_type_that_is_no_constant_is_error.kpp:55: error: the bound of an array is no constant ([dcl.array] 1)
+// error: bound_of_an_array_type_that_is_no_constant_is_error.kpp:56: error: the bound of an array is negative (-1)
+// error: bound_of_an_array_type_that_is_no_constant_is_error.kpp:57: error: the bound of an array is no constant ([dcl.array] 1)
+i32 count = 3;
+i32 read() { return count; }
+
+template<typename T> struct Kind
+{
+  static constexpr i32 ID = 1;
+};
+
+template<typename T> struct Kind<T[]>
+{
+  static constexpr i32 ID = 2;
+};
+
+template<> struct Kind<f64[count]>
+{
+  static constexpr i32 ID = 3;
+};
+
+using Row = i32[count];
+i32 (*ROWS)[count] = nullptr;
+
+i32 taken(i32 (*rows)[count]) { return rows ? 1 : 2; }
+i32 bound(i32 (&row)[read()]) { return row[0]; }
+i32 listed(i32 values[count]) { return values[0]; }
+i32 (*given())[count] { return nullptr; }
+
+struct Holder
+{
+  i32 (*rows)[count] = nullptr;
+};
+
+i32 main()
+{
+  i32 store[3] = {1, 2, 3};
+  i32 (*all)[3] = new i32[count][3];
+  auto rows = new i32[2][count];
+  auto cast = reinterpret_cast<i32 (*)[count]>(&store);
+  auto lambda = [](i32 (*row)[count]) { return row ? 1 : 2; };
+  i32 sum = Kind<i32[count]>::ID + i32(sizeof(i32[count]));
+  sum += i32(sizeof(i32 (*)[-1]));
+  sum += i32(sizeof(i32 (*)[2.5]));
+  delete[] all;
+  delete[] rows;
+  return sum + (cast ? 1 : 2) + lambda(nullptr);
+}

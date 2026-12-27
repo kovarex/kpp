@@ -3476,7 +3476,12 @@ auto GlobalScope::Impl::whenMemberHolds(Decl* m, const Subst& subst, int depth) 
   {
     const Restore outer(deciding);
     deciding = &own;
-    holds = constCondition(m->when, wctx, depth + 1);
+    // (`when (Small<N>::value == 44)` of a `template<u8 N> struct Small`, for an N of 300)
+    const bool judged = typeWrites(m->when, effectiveParams(c), dc.scope, &dc.params, 0) & WRITES_Judged;
+    if (std::string refused = judged ? refusedName(m, m->when, wctx) : std::string(); !refused.empty())
+      constWhy() = refused;
+    else
+      holds = constCondition(m->when, wctx, depth + 1);
   }
   return holds && !own.asked ? holds : undecided();
 }
@@ -3837,11 +3842,7 @@ auto GlobalScope::Impl::constraintValue(Expr* e, Decl* f, const Subst& s, int de
     if (p && p->kind == NodeKind::ParamDecl)
       own.push(static_cast<ParamDecl*>(p)->name, p);
   TypeContext ctx = contextOf(f, own, &s);
-  bool known = true; // (each argument)
-  for (Decl* p = f; p; p = p->parent)
-    for (Decl* tp : p->templateParams)
-      if (const Ty* t = s.find(tp); !t || !t->isKnown() || types.isDependent(t) || mentionsUnknown(t))
-        known = false;
+  const bool known = argumentsKnown(f, s);
   // Its types must form (`sizeof(InfoOf<T>)`, `isSame<InfoOf<T>, i32>`) and its names must be ones that f may use
   // (`T::count` of a private member), or it is not satisfied ([temp.constr.atomic] 3): writtenForms. Until 2026-12-22
   // neither was asked, and it held, silently.
@@ -4078,10 +4079,11 @@ auto GlobalScope::Impl::variableTemplateSource(VariableDecl* v, const NamePart& 
     *unsatisfied = "the partial specializations of " + debugName(v->name.last().symbol) + "<" + named + "> are ambiguous: " +
                    tiedSpecializationsText(tied, v, 0);
   }
-  // The primary for arguments all known: its constraints must hold (`template<class T> requires Big<T> constexpr int
-  // v = ...;` named as v<char> is an error, [temp.names] 8; until 2026-11-10 the requires clause was dropped).
-  if (source == v && std::all_of(bound.pairs.begin(), bound.pairs.end(), [&](const Subst::Pair& q)
-                                 { return q.type && q.type->isKnown() && !types.isDependent(q.type) && !mentionsUnknown(q.type); }))
+  // Where the arguments are all known the template's constraints must hold, whichever specialization they pick (`template<class T>
+  // requires Big<T> constexpr int v = ...;` named as v<char> is an error, [temp.names] 8; until 2026-11-10 the requires clause was
+  // dropped, and until 2026-12-26 a specialization for a char took it).
+  if (source && std::all_of(bound.pairs.begin(), bound.pairs.end(), [&](const Subst::Pair& q)
+                            { return q.type && q.type->isKnown() && !types.isDependent(q.type) && !mentionsUnknown(q.type); }))
     if (std::optional<bool> holds = variableConstraintsHold(v, *withClasses()); !holds || !*holds)
     {
       if (unsatisfied)
@@ -4399,6 +4401,15 @@ auto GlobalScope::Impl::conceptArguments(VariableDecl* concept_, const std::vect
   return cs;
 }
 
+auto GlobalScope::Impl::requirementForms(Node* written, const TypeContext& ctx) -> Formed
+{
+  if (!isTypeNode(written))
+    return expressionTypesForm(written, nullptr, nullptr, ctx, 1, nullptr);
+  if (!(typeWrites(written, {}, ctx.scope, ctx.locals, 0) & (WRITES_Forming | WRITES_Judged)))
+    return Formed::Yes;
+  return writtenForms(written, nullptr, nullptr, ctx, 1);
+}
+
 auto GlobalScope::Impl::requirementsHold(RequiresExpr* r, Decl* owner, const Subst& s) -> std::optional<bool>
 {
   // Not for arguments that are not known: the requirements would be probed on unknown types,
@@ -4456,10 +4467,8 @@ auto GlobalScope::Impl::requirementsHold(RequiresExpr* r, Decl* owner, const Sub
   // requirement held, silently. (The access of the names written here is checked below.)
   const TypeContext written{probe.scope, &probe.locals, &s, file->tokens, file->text};
   const Ty* self = selfUnder(written);
-  auto forms = [&](Type* t) {
-    if (!(typeWrites(t, {}, probe.scope, &probe.locals, 0) & WRITES_Forming))
-      return true;
-    Formed formed = writtenForms(t, nullptr, nullptr, written, 1);
+  auto forms = [&](Node* n) {
+    const Formed formed = requirementForms(n, written);
     undecided = undecided || formed == Formed::Undecided;
     return formed != Formed::No;
   };
@@ -4496,12 +4505,8 @@ auto GlobalScope::Impl::requirementsHold(RequiresExpr* r, Decl* owner, const Sub
       dependent = true;
     else if (!namesOnlyAccessible(copy, fn, context, self, probe.namingClasses, owner))
       return false;
-    else if (Formed formed = expressionTypesForm(r->requirements[i], nullptr, nullptr, written, 1, nullptr); formed != Formed::Yes)
-    {
-      if (formed == Formed::No)
-        return false;
-      undecided = true;
-    }
+    else if (!forms(r->requirements[i]))
+      return false;
     else if (i < r->noexceptRequired.size() && r->noexceptRequired[i] && !probe.inGenericTemplate())
     {
       // `{ t.size() } noexcept`: not satisfied when the expression is potentially-throwing ([expr.prim.req.compound] 1.2).
@@ -4568,6 +4573,10 @@ auto GlobalScope::Impl::resultConstraintHolds(Type* constraint, const Ty* type, 
   const QualifiedName& name = static_cast<NamedType*>(constraint)->name;
   VariableDecl* concept_ = conceptOf(throughNamespaceUsing(lookupQualified(name, ctx.scope, &own, 1, &s), 1).decl);
   if (!concept_ || concept_->templateParams.empty())
+    return false;
+  // The arguments are put in the constraint first ([expr.prim.req.compound] 1): `{ t } -> Same<Small<N>>` of a `template<u8 N>`
+  // for an N of 300 is not met, whatever Same asks.
+  if (!name.last().templateArgs.empty() && argumentsKnown(owner, s) && writtenForms(constraint, owner, nullptr, ctx, 1) == Formed::No)
     return false;
   std::vector<const Ty*> given{type};
   size_t n = concept_->templateParams.size();
@@ -4823,6 +4832,8 @@ auto GlobalScope::Impl::typeConstraintHolds(TemplateParamDecl* p, Decl* owner, c
   TypeContext ctx = contextOf(owner, own, &s);
   std::vector<const Ty*> rest;
   const NamePart& part = constraintWritten(p)->name.last();
+  if (!part.templateArgs.empty() && argumentsKnown(owner, s) && writtenForms(constraintWritten(p), owner, nullptr, ctx, depth + 1) == Formed::No)
+    return false; // (`template<Same<Small<N>> T>`)
   size_t n = concept_->templateParams.size();
   for (Node* written : part.templateArgs)
   {
@@ -4866,16 +4877,8 @@ auto GlobalScope::Impl::constrainedTemplate(Decl* d) -> bool
          std::any_of(d->templateParams.begin(), d->templateParams.end(), [&](Decl* p) { return typeConstraintOf(static_cast<TemplateParamDecl*>(p), d); });
 }
 
-auto GlobalScope::Impl::unmetConstraint(NamedType* t, const Lookup& l, const TypeContext& ctx, int depth) -> std::optional<UnmetConstraint>
+auto GlobalScope::Impl::argumentsNamed(NamedType* t, Decl* def, Span<Decl*> params, const TypeContext& ctx, int depth, Subst& arguments) -> bool
 {
-  Span<Decl*> params;
-  size_t enclosing = 0;
-  Decl* def = t->name.last().hasTemplateArgs ? argumentsTemplate(t, l, ctx.locals, ctx.subst, params, enclosing) : nullptr;
-  if (!constrainedTemplate(def))
-    return std::nullopt;
-  // The template's parameters with the arguments that the name gives them.
-  Subst s;
-  UnmetConstraint unmet;
   if (def->kind == NodeKind::UsingAliasDecl)
   {
     AliasUse use;
@@ -4883,45 +4886,70 @@ auto GlobalScope::Impl::unmetConstraint(NamedType* t, const Lookup& l, const Typ
     asking.aliasUse = &use;
     convertType(t, asking, depth + 1);
     if (use.alias != def || !use.known)
-      return std::nullopt;
-    s = std::move(use.subst);
-    for (Decl* p : params)
-      if (const Ty* a = s.find(p))
-        unmet.named += (unmet.named.empty() ? "" : ", ") + types.toString(a, &symbols);
-    unmet.name = debugName(static_cast<UsingAliasDecl*>(def)->name);
-    unmet.named = unmet.name + "<" + unmet.named + ">";
+      return false;
+    arguments = std::move(use.subst);
+    return true;
   }
-  else
+  const Ty* ty = convertType(t, ctx, depth + 1);
+  if (!ty || ty->kind != TyKind::Class || types.isDependent(ty) || mentionsUnknown(ty))
+    return false;
+  // (a partial or explicit specialization's type names its own: `template<> class S<String>` has none, its arguments the
+  // primary's String)
+  if (ty->decl == def)
   {
-    const Ty* ty = convertType(t, ctx, depth + 1);
-    if (!ty || ty->kind != TyKind::Class || types.isDependent(ty) || mentionsUnknown(ty))
-      return std::nullopt;
-    // (a partial or explicit specialization's type names its own: `template<> class S<String>` has none, its arguments the
-    // primary's String)
-    const Ty* shown = ty;
-    if (ty->decl == def)
-      s = substFor(ty);
-    else
-    {
-      std::optional<std::vector<const Ty*>> found = primaryArgumentsOf(ty, def, 0);
-      if (!found || found->empty())
-        return std::nullopt;
-      std::vector<const Ty*>& args = *found;
-      shown = types.classType(def, Span<const Ty*>{args.data(), uint32_t(args.size())});
-      for (size_t i = 0; i < params.size() && i < args.size(); ++i) // (a member template's: the enclosing instance's arguments first)
-      {
-        auto* tp = static_cast<TemplateParamDecl*>(params[i]);
-        if (tp->isPack && i + 1 == params.size()) // (an enclosing template's pack is one argument, a Pack)
-        {
-          s.pairs.push_back({tp, types.pack(Span<const Ty*>{args.data() + i, uint32_t(args.size() - i)})});
-          break;
-        }
-        s.pairs.push_back({tp, args[i]});
-      }
-    }
-    unmet.name = debugName(static_cast<ClassDecl*>(def)->name.last().symbol);
-    unmet.named = types.toString(shown, &symbols);
+    arguments = substFor(ty);
+    return true;
   }
+  std::optional<std::vector<const Ty*>> found = primaryArgumentsOf(ty, def, 0);
+  if (!found || found->empty())
+    return false;
+  std::vector<const Ty*>& args = *found;
+  for (size_t i = 0; i < params.size() && i < args.size(); ++i) // (a member template's: the enclosing instance's arguments first)
+  {
+    auto* tp = static_cast<TemplateParamDecl*>(params[i]);
+    if (tp->isPack && i + 1 == params.size()) // (an enclosing template's pack is one argument, a Pack)
+    {
+      arguments.pairs.push_back({tp, types.pack(Span<const Ty*>{args.data() + i, uint32_t(args.size() - i)})});
+      break;
+    }
+    arguments.pairs.push_back({tp, args[i]});
+  }
+  return true;
+}
+
+auto GlobalScope::Impl::nameWithArguments(Decl* def, Span<Decl*> params, const Subst& arguments) -> std::string
+{
+  std::vector<const Ty*> args;
+  for (size_t i = 0; i < params.size(); ++i)
+    if (const Ty* a = arguments.find(params[i]); a && a->kind == TyKind::Pack && i + 1 == params.size())
+      args.insert(args.end(), a->args.begin(), a->args.end());
+    else if (a)
+      args.push_back(a);
+  if (def->kind == NodeKind::ClassDecl)
+    return types.toString(types.classType(def, Span<const Ty*>{args.data(), uint32_t(args.size())}), &symbols);
+  std::string named;
+  for (const Ty* a : args)
+    named += (named.empty() ? "" : ", ") + types.toString(a, &symbols);
+  return debugName(def->kind == NodeKind::UsingAliasDecl ? static_cast<UsingAliasDecl*>(def)->name : static_cast<VariableDecl*>(def)->name.last().symbol) +
+         "<" + named + ">";
+}
+
+auto GlobalScope::Impl::unmetConstraint(NamedType* t, const Lookup& l, const TypeContext& ctx, int depth) -> std::optional<UnmetConstraint>
+{
+  Span<Decl*> params;
+  size_t enclosing = 0;
+  Decl* def = t->name.last().hasTemplateArgs ? argumentsTemplate(t, l, ctx.locals, ctx.subst, params, enclosing) : nullptr;
+  Subst s; // the template's parameters with the arguments that the name gives them
+  if (!constrainedTemplate(def) || !argumentsNamed(t, def, params, ctx, depth, s))
+    return std::nullopt;
+  UnmetConstraint unmet;
+  auto unsatisfied = [&](bool evaluated)
+  {
+    unmet.name = debugName(def->kind == NodeKind::UsingAliasDecl ? static_cast<UsingAliasDecl*>(def)->name : static_cast<ClassDecl*>(def)->name.last().symbol);
+    unmet.named = nameWithArguments(def, params, s);
+    unmet.evaluated = evaluated;
+    return unmet;
+  };
   auto undecided = [&](const Ty* a) { return !a || !a->isKnown() || types.isDependent(a) || mentionsUnknown(a); };
   for (Decl* p : def->templateParams)
   {
@@ -4934,8 +4962,7 @@ auto GlobalScope::Impl::unmetConstraint(NamedType* t, const Lookup& l, const Typ
     if (holds ? *holds : undecided(unmet.given))
       continue;
     unmet.param = tp;
-    unmet.evaluated = holds.has_value();
-    return unmet;
+    return unsatisfied(holds.has_value());
   }
   // Its requires clause (`template<class T> requires (sizeof(T) <= 4) struct S`), conjoined after the parameters' constraints
   // ([temp.constr.decl] 3).
@@ -4945,8 +4972,7 @@ auto GlobalScope::Impl::unmetConstraint(NamedType* t, const Lookup& l, const Typ
   const std::optional<bool> holds = constraintValue(clause, def, s);
   if (holds ? *holds : std::any_of(s.pairs.begin(), s.pairs.end(), [&](const Subst::Pair& p) { return undecided(p.type); }))
     return std::nullopt;
-  unmet.evaluated = holds.has_value();
-  return unmet;
+  return unsatisfied(holds.has_value());
 }
 
 auto GlobalScope::Impl::unmetText(const UnmetConstraint& unmet) -> std::string
@@ -5011,13 +5037,66 @@ auto GlobalScope::Impl::instanceName(FunctionDecl* f, const Subst& classArgs) ->
   return of && of->kind == TyKind::Class ? types.toString(of, &symbols) + name.substr(accessName(f->parent).size()) : name;
 }
 
+// Whether t writes the arguments of a template, which that may refuse.
+static bool writesArguments(Node* t)
+{
+  bool found = false;
+  if (t)
+    forEachNode(t, [&](Node* n)
+    {
+      const QualifiedName* name = n->kind == NodeKind::NamedType ? &static_cast<NamedType*>(n)->name : n->kind == NodeKind::NameExpr ? &static_cast<NameExpr*>(n)->name : nullptr;
+      if (name)
+        found = found || std::any_of(name->parts.begin(), name->parts.end(), [](const NamePart& part) { return part.hasTemplateArgs; });
+    });
+  return found;
+}
+
 auto GlobalScope::Impl::constrainedClosure(const Ty* closure) -> ClosureCall*
 {
   LambdaExpr* l = lambdaOf(closure);
-  if (!l || (!l->requiresClause && std::none_of(l->templateParams.begin(), l->templateParams.end(),
-                                                [](Decl* p) { return constraintWritten(static_cast<TemplateParamDecl*>(p)) != nullptr; })))
+  if (!l)
+    return nullptr;
+  const auto constrained = [](Decl* p) { return constraintWritten(static_cast<TemplateParamDecl*>(p)) != nullptr; };
+  const auto mayNotForm = [](Decl* p) { return p->kind == NodeKind::ParamDecl && writesArguments(static_cast<ParamDecl*>(p)->type); };
+  if (!l->requiresClause && std::none_of(l->templateParams.begin(), l->templateParams.end(), constrained) &&
+      (l->templateParams.empty() || (!writesArguments(l->returnType) && std::none_of(l->params.begin(), l->params.end(), mayNotForm))))
     return nullptr;
   return closureCall(types.unqualified(closure));
+}
+
+auto GlobalScope::Impl::closureForms(ClosureCall& call, const Subst& s, FormingNote* note) -> Formed
+{
+  LambdaExpr* l = lambdaOf(call.closure);
+  if (!l || l->templateParams.empty() || !argumentsKnown(&call.decl, s))
+    return Formed::Yes; // (one that is no template: with the code that it is written in)
+  LocalStack own = constraintLocals(&call.decl, true);
+  const TypeContext ctx = contextOf(&call.decl, own, &s);
+  Formed all = Formed::Yes;
+  const auto look = [&](Type* t, const TypeContext& c)
+  {
+    if (t && all != Formed::No && (typeWrites(t, {}, c.scope, c.locals, 0) & (WRITES_Forming | WRITES_Judged)))
+      all = std::min(all, writtenForms(t, nullptr, nullptr, c, 1, note));
+  };
+  look(l->returnType, ctx);
+  for (Decl* p : l->params)
+    if (auto* param = p->kind == NodeKind::ParamDecl ? static_cast<ParamDecl*>(p) : nullptr)
+    {
+      if (!param->isPack)
+        look(param->type, ctx);
+      else if (!forEachElement(param->type, ctx, [&](const TypeContext& c) { look(param->type, c); }))
+        return Formed::No;
+    }
+  return all;
+}
+
+auto GlobalScope::Impl::closureTakes(ClosureCall& call, const Subst& s) -> bool
+{
+  if (!constraintsHoldFor(&call.decl, s))
+    return false;
+  const Formed formed = closureForms(call, s);
+  if (formed == Formed::Undecided)
+    reportCheckerError(call.decl.file, call.decl.token, undecidedConstant(&call.decl, s));
+  return formed == Formed::Yes;
 }
 
 auto GlobalScope::Impl::constraintsHold(FunctionDecl* f, const Subst& deduced) -> bool
@@ -5025,8 +5104,11 @@ auto GlobalScope::Impl::constraintsHold(FunctionDecl* f, const Subst& deduced) -
   // A lambda's name the parameters of the template that it is written in too: under the arguments of the instance that made the
   // closure, which its type tells and whoever asks does not know (`[](auto x) requires (sizeof(x) <= sizeof(T)) {...}`).
   if (ClosureCall* call = maybeClosureCall(f) ? closureCallOf(f) : nullptr)
+  {
     if (LambdaEnv env; lambdaEnvOf(call->closure, env) && !env.subst.pairs.empty())
-      return constraintsHoldFor(f, ArgumentsOfCode(env, deduced).args);
+      return closureTakes(*call, ArgumentsOfCode(env, deduced).args);
+    return closureTakes(*call, deduced);
+  }
   return constraintsHoldFor(f, deduced);
 }
 
@@ -6577,7 +6659,7 @@ auto GlobalScope::Impl::undecidedConstant(FunctionDecl* f, const Subst& s) -> st
     if (uint32_t name = static_cast<TemplateParamDecl*>(p)->name; const Ty* t = s.find(p))
       with += (with.empty() ? "" : ", ") + std::string(name == UINT32_MAX ? "?" : symbols.name(name)) + " = " + types.toString(t, &symbols);
   const std::string& why = constWhy();
-  return "this constant in the type of " + (f->name.empty() ? std::string("?") : debugName(f->name.last().symbol)) + " cannot be evaluated for " +
+  return "this constant in the type of " + constrainedName(f) + " cannot be evaluated for " +
          with + (why.empty() ? std::string() : " (" + why + ")") + ", so whether the call may take it is not known";
 }
 

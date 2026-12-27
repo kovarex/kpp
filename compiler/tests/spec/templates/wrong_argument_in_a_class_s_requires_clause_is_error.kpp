@@ -1,0 +1,53 @@
+// spec: what is wrong in a class template's requires clause, or a partial specialization's, whatever its arguments are is an error in the template itself, used or not, as in a function template's: a template argument of the other kind or one that does not fit, a name that nothing declares
+// factorio: none; until 2026-12-26 none was an error: the program printed 1 1 1
+// error: wrong_argument_in_a_class_s_requires_clause_is_error.kpp:19: error: a template argument for One's T, a type parameter, is a value ([temp.arg.type] 1): C++ refuses it
+// error: wrong_argument_in_a_class_s_requires_clause_is_error.kpp:25: error: a template argument for One's T, a type parameter, is 'N', a constant parameter ([temp.arg.type] 1): C++ refuses it
+// error: wrong_argument_in_a_class_s_requires_clause_is_error.kpp:37: error: a template argument narrows 300 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+// error: wrong_argument_in_a_class_s_requires_clause_is_error.kpp:43: error: 'undeclared' is not declared
+template<typename T>
+struct One
+{
+  static constexpr i32 value = 1;
+};
+
+template<u8 N>
+struct Small
+{
+  static constexpr i32 value = 1;
+};
+
+template<typename T> requires (One<3>::value == 1)
+struct OfAValue
+{
+  static constexpr i32 value = 1;
+};
+
+template<typename T, i32 N> requires (sizeof(T) == 4 && One<N>::value == 1)
+struct OfAParameter
+{
+  static constexpr i32 value = 1;
+};
+
+template<typename T>
+struct Chosen
+{
+  static constexpr i32 value = 1;
+};
+
+template<typename T> requires (Small<300>::value == 1)
+struct Chosen<T*>
+{
+  static constexpr i32 value = 2;
+};
+
+template<typename T> requires (undeclared<T>)
+struct Unused
+{
+  static constexpr i32 value = 1;
+};
+
+i32 main()
+{
+  std::println(OfAValue<i32>::value, " ", OfAParameter<i32, 4>::value, " ", Chosen<i32*>::value);
+  return 0;
+}

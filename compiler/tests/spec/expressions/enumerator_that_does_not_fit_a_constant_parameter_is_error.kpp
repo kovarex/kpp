@@ -1,0 +1,50 @@
+// spec: an unscoped enumeration's enumerator given to a constant template parameter of an integer type is converted as a number of its own is: one that the type cannot hold is narrowed, an error ([temp.arg.nontype] 2), in a class template's argument, a function template's, an element of a pack and a default argument
+// factorio: none; until 2026-12-26 the value was cut without a word: the program printed 44 255 44 45 44 1
+// error: enumerator_that_does_not_fit_a_constant_parameter_is_error.kpp:26: error: a template argument narrows 300 to uint8, N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+// error: enumerator_that_does_not_fit_a_constant_parameter_is_error.kpp:38: error: a template argument narrows 300 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+// error: enumerator_that_does_not_fit_a_constant_parameter_is_error.kpp:39: error: a template argument narrows -1 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+// error: enumerator_that_does_not_fit_a_constant_parameter_is_error.kpp:40: error: a template argument narrows 300 to uint8, given's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+// error: enumerator_that_does_not_fit_a_constant_parameter_is_error.kpp:41: error: a template argument narrows 300 to uint8, Sum's Ns ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+// error: enumerator_that_does_not_fit_a_constant_parameter_is_error.kpp:42: error: a template argument narrows 3 to bool, Flag's B ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+template<u8 N>
+struct Small
+{
+  static constexpr i32 value = N;
+};
+
+template<u8 N>
+i32 given() { return N; }
+
+template<u8... Ns>
+struct Sum
+{
+  static constexpr i32 value = (i32(Ns) + ... + 0);
+};
+
+enum { WIDE = 300, FITS = 3, NEGATIVE = -1 };
+
+template<u8 N = WIDE>
+struct ByDefault
+{
+  static constexpr i32 value = N;
+};
+
+template<bool B>
+struct Flag
+{
+  static constexpr i32 value = B ? 1 : 0;
+};
+
+i32 ofAClass() { return Small<WIDE>::value; }
+i32 negative() { return Small<NEGATIVE>::value; }
+i32 ofAFunction() { return given<WIDE>(); }
+i32 ofAPack() { return Sum<1, WIDE>::value; }
+i32 aFlag() { return Flag<FITS>::value; }
+
+i32 main()
+{
+  std::println(ofAClass(), " ", negative(), " ", ofAFunction(), " ", ofAPack(), " ", ByDefault<>::value, " ", aFlag());
+  // (these fit, the last by its cast)
+  std::println(Small<FITS>::value, given<FITS>(), Sum<1, FITS>::value, ByDefault<FITS>::value, Small<u8(WIDE)>::value);
+  return 0;
+}

@@ -371,7 +371,14 @@ auto codegen::Emitter::debugTypeText(const Ty* t, const std::string& spelling) -
         auto* e = static_cast<EnumDecl*>(t->decl);
         Restore<bool> sharedRestore(enumeratorsShared);
         enumeratorsShared = true;
-        const Ty* underlying = enumUnderlying(t);
+        // An instance's that only pointers name is described too, and is not checked for that (design.md 8.4). Whoever uses it is told of an
+        // enumerator that has no value in it, which is left out here with those after it, and of an underlying type that forms none (an
+        // int here).
+        const Ty* instance = enumInstance(t);
+        const Restore describing(TypeTable::described(), std::exchange(TypeTable::described(), instance));
+        const Ty* underlying = instance ? global.underlyingOf(instance) : enumUnderlying(t);
+        if (!underlying || !underlying->isKnown() || types.isDependent(underlying))
+          underlying = types.intType(32);
         std::string elements, enumerators;
         uint32_t next = 2;
         for (Decl* d : e->enumerators)
@@ -379,10 +386,13 @@ auto codegen::Emitter::debugTypeText(const Ty* t, const std::string& spelling) -
           if (d->kind != NodeKind::EnumeratorDecl)
             continue;
           auto* en = static_cast<EnumeratorDecl*>(d);
+          const std::optional<int64_t> known = instance ? instanceEnumerator(en, instance) : enumeratorValue(en, t);
+          if (!known)
+            break;
           append(elements, (elements.empty() ? "" : ", "), debugId(next));
           // An unsigned enumeration's value as its type holds it (`Top = ~0ull`, `None = -1`: LLVM
           // rejects an unsigned enumerator with a negative value).
-          int64_t value = enumeratorValue(en, t);
+          const int64_t value = *known;
           std::string valueText = std::to_string(value);
           // CodeView's (LLVM 19's lowerTypeEnum) writes every enumerator unsigned, at the width LLVM's parser reads its value
           // with: `value: -1` is one bit, and -1 would be written as 1. On Windows a negative enumerator of a signed enumeration
@@ -405,7 +415,7 @@ auto codegen::Emitter::debugTypeText(const Ty* t, const std::string& spelling) -
           shown = types.toString(t, &symbols, true);
         }
         return one("!DICompositeType(tag: DW_TAG_enumeration_type, name: " + metadataString(debuggerTypeName(shown)) +
-                   (underlying ? ", baseType: " + debugType(underlying) : std::string()) + ", size: " + std::to_string(sizeOf(t) * 8) +
+                   ", baseType: " + debugType(underlying) + ", size: " + std::to_string(sizeOf(underlying) * 8) +
                    (e->isClass ? ", flags: DIFlagEnumClass" : "") + ", elements: " + debugId(1) + ", identifier: " + debugTypeIdentifier(spelling) + ")") +
                debugId(1) + " = !{ " + elements + "}\n" + enumerators; // (`!{ `: renumberDebugIds takes an id after a blank)
       }

@@ -1,0 +1,67 @@
+// spec: a template that a class template's declarations name has its constraints asked for the instance's arguments, a requires clause, a concept on its parameter, an alias template's and a variable template's too: one that does not hold is an error with the instance
+// factorio: none; until 2026-12-26 only the constant's value was an error
+// error: constraint_of_a_template_named_in_a_class_template_is_asked_is_error.kpp:30: error: Asked<int64>: the requires clause of Asked is not satisfied
+// error: constraint_of_a_template_named_in_a_class_template_is_asked_is_error.kpp:33: error: Constrained<int64>: T = int64 does not satisfy Small
+// error: constraint_of_a_template_named_in_a_class_template_is_asked_is_error.kpp:39: error: Pointer<int64>: T = int64 does not satisfy Small
+// error: constraint_of_a_template_named_in_a_class_template_is_asked_is_error.kpp:44: error: the constraints of count are not satisfied for T = int64 (in T = int64)
+// error: constraint_of_a_template_named_in_a_class_template_is_asked_is_error.kpp:49: error: Asked<int64>: the requires clause of Asked is not satisfied
+// error: constraint_of_a_template_named_in_a_class_template_is_asked_is_error.kpp:49: error: Constrained<int64>: T = int64 does not satisfy Small
+// error: constraint_of_a_template_named_in_a_class_template_is_asked_is_error.kpp:54: error: Asked<int64>: the requires clause of Asked is not satisfied
+// error: constraint_of_a_template_named_in_a_class_template_is_asked_is_error.kpp:44: error: the constexpr variable all of Counted<int64> is no constant the compiler could evaluate
+template<typename T> concept Small = sizeof(T) <= 4;
+
+template<typename T> requires Small<T> struct Asked
+{
+  static constexpr i32 size = 1;
+  i32 value = 0;
+};
+
+template<Small T> struct Constrained
+{
+  i32 value = 0;
+};
+
+template<Small T> using Pointer = T*;
+
+template<Small T> constexpr i32 count = 1;
+
+template<typename T> struct Member
+{
+  Asked<T>* asked = nullptr;
+};
+
+template<typename T> struct Based : Constrained<T>
+{
+};
+
+template<typename T> struct Aliased
+{
+  Pointer<T> pointer = nullptr;
+};
+
+template<typename T> struct Counted
+{
+  static constexpr i32 all = count<T>;
+};
+
+template<typename T> struct Taking
+{
+  void take(Asked<T>*, Constrained<T>*) {}
+};
+
+template<typename T> struct Sized
+{
+  i32 values[Asked<T>::size] = {};
+};
+
+i32 main()
+{
+  i32 sum = 0;
+  sum += i32(sizeof(Member<i64>));
+  sum += i32(sizeof(Based<i64>));
+  sum += i32(sizeof(Aliased<i64>));
+  sum += Counted<i64>::all;
+  sum += i32(sizeof(Taking<i64>));
+  sum += i32(sizeof(Sized<i64>));
+  return sum;
+}

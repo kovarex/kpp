@@ -230,9 +230,17 @@ std::vector<const Ty*> TypeTable::classInstances(size_t from)
   return std::vector<const Ty*>(impl->classInstances.begin() + std::min(from, impl->classInstances.size()), impl->classInstances.end());
 }
 
+const Ty*& TypeTable::described()
+{
+  static thread_local const Ty* enumeration = nullptr;
+  return enumeration;
+}
+
 void TypeTable::lookIntoFirst(const Ty* t)
 {
   const Ty* bare = unqualified(t);
+  if (bare == described())
+    return;
   if (t != bare)
     std::atomic_ref<uint8_t>(t->lookedInto).store(1, std::memory_order_relaxed);
   if (std::atomic_ref<uint8_t>(bare->lookedInto).exchange(1, std::memory_order_relaxed))

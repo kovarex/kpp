@@ -1,0 +1,58 @@
+// spec: a template's name inside a decltype or a sizeof of a class template's declarations is checked for each instance's arguments, as one written outside of it
+// factorio: none; until 2026-12-26 none of the six was an error
+// error: wrong_argument_inside_a_decltype_of_a_declaration_is_error.kpp:19: error: a template argument narrows 300 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in N = 300)
+// error: wrong_argument_inside_a_decltype_of_a_declaration_is_error.kpp:24: error: a template argument narrows 301 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in N = 301)
+// error: wrong_argument_inside_a_decltype_of_a_declaration_is_error.kpp:29: error: a template argument narrows 302 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in N = 302)
+// error: wrong_argument_inside_a_decltype_of_a_declaration_is_error.kpp:34: error: a template argument narrows 303 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in N = 303)
+// error: wrong_argument_inside_a_decltype_of_a_declaration_is_error.kpp:39: error: a template argument narrows 304 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in N = 304)
+// error: wrong_argument_inside_a_decltype_of_a_declaration_is_error.kpp:44: error: a template argument narrows 305 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in N = 305)
+template<u8 N> struct Small
+{
+  static constexpr i32 size = N;
+  i32 value = N;
+};
+
+template<typename T> T make() { return T(); }
+
+template<i32 N> struct Member
+{
+  decltype(Small<N>().value) value = 0;
+};
+
+template<i32 N> struct Called
+{
+  decltype(make<Small<N>>().value) value = 0;
+};
+
+template<i32 N> struct Nested
+{
+  decltype(decltype(Small<N>())::size) value = 0;
+};
+
+template<i32 N> struct Argument
+{
+  std::Array<i32, sizeof(Small<N>)> values;
+};
+
+template<i32 N> struct Result
+{
+  auto of(i32) -> decltype(Small<N>().value) { return 0; }
+};
+
+template<i32 N> struct Aliased
+{
+  using Other = decltype(Small<N>());
+};
+
+i32 main()
+{
+  i32 sum = Member<3>().value + Called<3>().value + Nested<3>().value + Result<3>().of(1) + Aliased<3>::Other::size;
+  sum += i32(sizeof(Argument<3>));
+  sum += i32(sizeof(Member<300>));
+  sum += i32(sizeof(Called<301>));
+  sum += i32(sizeof(Nested<302>));
+  sum += i32(sizeof(Argument<303>));
+  sum += i32(sizeof(Result<304>));
+  sum += i32(sizeof(Aliased<305>));
+  return sum;
+}

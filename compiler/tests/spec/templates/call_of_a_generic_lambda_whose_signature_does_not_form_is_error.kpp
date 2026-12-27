@@ -1,0 +1,28 @@
+// spec: a call of a generic lambda whose result's or parameters' type names a template that refuses the arguments deduced is an error that says so, as a function template's
+// factorio: none; until 2026-12-26 the errors were the lambdas', at their declarations, and none named the call
+// error: call_of_a_generic_lambda_whose_signature_does_not_form_is_error.kpp:24: error: no result takes (Key<300>): with N = 300, a constant or an alias template in its type does not form (line 20)
+// error: call_of_a_generic_lambda_whose_signature_does_not_form_is_error.kpp:25: error: no parameter takes (Key<301>): with N = 301, a constant or an alias template in its type does not form (line 21)
+// error: call_of_a_generic_lambda_whose_signature_does_not_form_is_error.kpp:26: error: no four takes (int64): with T = int64, its type does not form, as Four<int64>: the requires clause of Four is not satisfied (line 22)
+template<u8 N> struct Small
+{
+  i32 value = 7;
+};
+
+template<typename T> requires (sizeof(T) <= 4) struct Four
+{
+  i32 value = 8;
+};
+
+template<i32 N> struct Key {};
+
+i32 main()
+{
+  auto result = []<i32 N>(Key<N>) -> Small<N> { return {}; };
+  auto parameter = []<i32 N>(Key<N>, Small<N>* = nullptr) { return 1; };
+  auto four = []<typename T>(T) -> Four<T> { return {}; };
+  i32 sum = 0;
+  sum += result(Key<300>()).value;
+  sum += parameter(Key<301>());
+  sum += four(i64(1)).value;
+  return sum;
+}

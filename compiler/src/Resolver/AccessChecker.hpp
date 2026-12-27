@@ -367,22 +367,31 @@
   void checkAccessIn(Decl* d, const NamingClasses& through, const Ty* self = nullptr, Node* root = nullptr,
                      const std::vector<const Node*>& apart = {}, const AccessReport& report = {});
 
-  // A type or a constant that a declaration in a class template's class writes and that may name another class's member once an
+  // A type or a constant that a declaration in a class template's class (or in an enumeration of one, or of an enumeration
+  // template) writes and that may name another class's member once an
   // instance gives the parameters their arguments (`typename T::Hidden n;`, `enum { One = T::count };`, a base, an array's
-  // length, a static_assert's condition), or that a data member is an object of (`Box<T> held;`).
+  // length, a static_assert's condition), or that a data member is an object of (`Box<T> held;`), or in which a template may
+  // refuse those arguments (`Small<N>`; in the declarations of friends and member templates too).
   struct WrittenPart
   {
     Decl* code;   // the declaration it is in, whose access it is named with
-    Node* node;   // null: code is a friend declaration, whose name they decide (checkFriendName)
+    Node* node;   // null: code's own name, a friend declaration's, which they decide (checkFriendName), or a specialization's (judged)
     Scope* scope; // where its names are looked up from
     bool names;   // may name another class's member
     bool held;    // a data member's type
+    bool judged;  // writes a name whose template may refuse the arguments that an instance gives it (WRITES_Judged)
   };
-  std::vector<WrittenPart> writtenThroughArguments(ClassDecl* c);
+  std::vector<WrittenPart> writtenThroughArguments(Decl* c);
+  // The names in those parts of c under the arguments of its instance cls: C++ makes a class's declarations with it ([temp.inst] 3).
+  void checkInstanceNames(const Ty* cls, Decl* c, const std::vector<WrittenPart>& parts);
+  // An instance as messages name it: a class template's own enumeration through its class (`Meter<uint8>::Kind`).
+  std::string instanceText(const Ty* t);
+  // What is wrong with the first name in written, a part of code's under ctx, whose template refuses its arguments; empty: none.
+  std::string refusedName(Decl* code, Node* written, const TypeContext& ctx);
   // What those parts of c name in its instance cls, against its access: C++ makes the declarations with the instance, a function's
   // body, a default argument and an initializer where they are used (Walker::checkInstanceAccess, checkInitializer). The classes
   // they name a member of, and those that its data members are objects of, are looked into with it (TypeTable::lookInto).
-  void checkInstanceDeclarations(const Ty* cls, ClassDecl* c, const std::vector<WrittenPart>& parts);
+  void checkInstanceDeclarations(const Ty* cls, Decl* c, const std::vector<WrittenPart>& parts);
   // Whether t names one of decls, itself or in its arguments.
   static bool madeOf(const Ty* t, const std::unordered_set<const Decl*>& decls, int depth = 0);
   // Whether t names one of the types that nothing in the program makes, itself or in its arguments (Impl::writtenTypes).
@@ -427,11 +436,6 @@
   // Base<T>::value;`): an error where the class the qualifier names under cls's arguments has no such member
   // (Walker::checkUsingDeclaredMember).
   void checkInstanceUsingDeclarations(const Ty* cls, ClassDecl* c);
-  // The types in the declarations of c, a class template's class, that apply a template that its instance cls is given (`Made<T>`
-  // with a template template parameter Made): an error where that template needs more arguments (Walker::checkTemplateArgumentCount;
-  // those too many are left out, appliedTemplate). isGivenTemplates: whether c has such a parameter.
-  void checkGivenTemplates(const Ty* cls, ClassDecl* c);
-  static bool isGivenTemplates(ClassDecl* c);
   // Whether the enumerator after one of value before (as type u holds it) with no value written, before plus one, is
   // past u's greatest value; shown: that value.
   static bool enumeratorPastType(const Ty* u, int64_t before, std::string& shown);

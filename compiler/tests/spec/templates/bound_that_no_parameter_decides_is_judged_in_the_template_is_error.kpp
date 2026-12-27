@@ -1,0 +1,52 @@
+// spec: an array's bound that is no constant or is negative, in a type that a template writes, is an error in the template's own code where none of its parameters decides it, once, whether or not an instance is made, as in C++ ([temp.res] 8): in a member, an alias template, a function template's parameters and body, a friend, a member template
+// factorio: none; until 2026-12-26 none was an error: the program printed 1 1 1
+// error: bound_that_no_parameter_decides_is_judged_in_the_template_is_error.kpp:16: error: the bound of an array is no constant ([dcl.array] 1)
+// error: bound_that_no_parameter_decides_is_judged_in_the_template_is_error.kpp:23: error: the bound of an array is negative (-2)
+// error: bound_that_no_parameter_decides_is_judged_in_the_template_is_error.kpp:27: error: the bound of an array is no constant ([dcl.array] 1)
+// error: bound_that_no_parameter_decides_is_judged_in_the_template_is_error.kpp:30: error: the bound of an array is negative (-1)
+// error: bound_that_no_parameter_decides_is_judged_in_the_template_is_error.kpp:35: error: the bound of an array is no constant ([dcl.array] 1)
+// error: bound_that_no_parameter_decides_is_judged_in_the_template_is_error.kpp:42: error: the bound of an array is no constant ([dcl.array] 1)
+// error: bound_that_no_parameter_decides_is_judged_in_the_template_is_error.kpp:43: error: the bound of an array is no constant ([dcl.array] 1)
+i32 count = 3;
+constexpr i32 FEW = 2;
+
+template<typename T>
+struct Member
+{
+  i32 (*rows)[count] = nullptr;
+  T one = T(1);
+};
+
+template<typename T>
+struct Unused
+{
+  i32 (*rows)[FEW - 4] = nullptr;
+  T one = T(1);
+};
+
+template<typename T> using Rows = i32 (*)[count];
+
+template<typename T>
+i32 taken(T one, i32 (*)[FEW - 3]) { return i32(one); }
+
+template<typename T>
+i32 inTheBody(T one)
+{
+  i32 (*rows)[count] = nullptr;
+  return rows ? 2 : i32(one);
+}
+
+template<typename T>
+struct Befriended
+{
+  friend i32 befriended(Befriended, i32 (*rows)[count]) { return rows ? 2 : 1; }
+  template<typename U> i32 member(U, i32 (*rows)[count]) { return rows ? 2 : 1; }
+  T one = T(1);
+};
+
+i32 main()
+{
+  Rows<i32> rows = nullptr;
+  std::println(Member<i32>().one, " ", rows ? 2 : 1, " ", Befriended<i32>().one);
+  return 0;
+}

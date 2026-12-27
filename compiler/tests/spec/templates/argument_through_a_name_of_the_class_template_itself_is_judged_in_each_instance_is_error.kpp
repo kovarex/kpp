@@ -1,0 +1,97 @@
+// spec: a template argument, or an array's bound, that a class template's declarations write with the class's own constant, enumerator, alias or nested class is judged with each instance, as one that names the parameter is: what the template it is given to refuses there is an error, whether or not the member is used
+// factorio: none; until 2026-12-26 none was an error: the program printed 1 1 1 1 1 1 1 1
+// error: argument_through_a_name_of_the_class_template_itself_is_judged_in_each_instance_is_error.kpp:27: error: a template argument narrows 300 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in N = 3)
+// error: argument_through_a_name_of_the_class_template_itself_is_judged_in_each_instance_is_error.kpp:35: error: a template argument narrows 300 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in N = 3)
+// error: argument_through_a_name_of_the_class_template_itself_is_judged_in_each_instance_is_error.kpp:46: error: a template argument narrows 300 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in N = 3)
+// error: argument_through_a_name_of_the_class_template_itself_is_judged_in_each_instance_is_error.kpp:54: error: Four<int64>: the requires clause of Four is not satisfied
+// error: argument_through_a_name_of_the_class_template_itself_is_judged_in_each_instance_is_error.kpp:62: error: Four<int64>: the requires clause of Four is not satisfied
+// error: argument_through_a_name_of_the_class_template_itself_is_judged_in_each_instance_is_error.kpp:70: error: the bound of an array is negative (-1) (in N = 3)
+// error: argument_through_a_name_of_the_class_template_itself_is_judged_in_each_instance_is_error.kpp:78: error: Four<int64>: the requires clause of Four is not satisfied
+// error: argument_through_a_name_of_the_class_template_itself_is_judged_in_each_instance_is_error.kpp:86: error: a template argument narrows 300 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in N = 3)
+template<u8 N>
+struct Small
+{
+  i32 value = N;
+};
+
+template<typename T> requires (sizeof(T) == 4)
+struct Four
+{
+  T value = T();
+};
+
+template<i32 N>
+struct ByConstant
+{
+  static constexpr i32 WIDTH = N * 100;
+  Small<WIDTH>* small = nullptr;
+  i32 one = 1;
+};
+
+template<i32 N>
+struct ByEnumerator
+{
+  enum { WIDTH = N * 100 };
+  i32 take(Small<WIDTH>* small) { return small ? 2 : 1; }
+  i32 one = 1;
+};
+
+template<i32 N>
+struct ByNestedClass
+{
+  struct Sizes
+  {
+    static constexpr i32 WIDTH = N * 100;
+  };
+  using Kept = Small<Sizes::WIDTH>;
+  i32 one = 1;
+};
+
+template<typename T>
+struct ByAlias
+{
+  using Value = T;
+  template<typename U> i32 take(U, Four<Value>* four) { return four ? 2 : 1; }
+  i32 one = 1;
+};
+
+template<typename T>
+struct ByAliasInAConstant
+{
+  using Value = T;
+  enum { SIZE = sizeof(Four<Value>) };
+  i32 one = 1;
+};
+
+template<i32 N>
+struct ByBound
+{
+  static constexpr i32 COUNT = N - 4;
+  i32 (*rows)[COUNT] = nullptr;
+  i32 one = 1;
+};
+
+template<typename T>
+struct ByFriend
+{
+  using Value = T;
+  friend i32 befriended(ByFriend, Four<Value>* four) { return four ? 2 : 1; }
+  i32 one = 1;
+};
+
+template<i32 N>
+struct ByTheClassItself
+{
+  static constexpr i32 WIDTH = N * 100;
+  Small<This::WIDTH>* small = nullptr;
+  i32 one = 1;
+};
+
+i32 main()
+{
+  std::println(ByConstant<3>().one, " ", ByEnumerator<3>().one, " ", ByNestedClass<3>().one, " ", ByAlias<i64>().one, " ",
+               ByAliasInAConstant<i64>().one, " ", ByBound<3>().one, " ", ByFriend<i64>().one, " ", ByTheClassItself<3>().one);
+  std::println(ByConstant<2>().one, ByEnumerator<2>().one, ByNestedClass<2>().one, ByAlias<i32>().one,
+               ByAliasInAConstant<i32>().one, ByBound<5>().one, ByFriend<i32>().one, ByTheClassItself<2>().one); // (these fit)
+  return 0;
+}

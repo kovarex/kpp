@@ -1,0 +1,36 @@
+// spec: the partial specializations of a class template's member templates are declared with each instance: a template's name in the arguments that one is for is checked with the instance's own, whether or not the member template is used
+// factorio: none; until 2026-12-26 neither was an error
+// error: wrong_argument_in_a_member_template_s_partial_specialization_is_error.kpp:17: error: a template argument narrows 300 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in N = 300)
+// error: wrong_argument_in_a_member_template_s_partial_specialization_is_error.kpp:26: error: a template argument narrows 301 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in N = 301)
+template<u8 N> struct Small
+{
+  i32 value = N;
+};
+
+template<i32 N> struct Classes
+{
+  template<typename T, typename U> struct In
+  {
+    i32 value = 1;
+  };
+
+  template<typename T> struct In<T, Small<N>*>
+  {
+    i32 value = 2;
+  };
+};
+
+template<i32 N> struct Constants
+{
+  template<typename T, typename U> static constexpr i32 V = 1;
+  template<typename T> static constexpr i32 V<T, Small<N>*> = 2;
+};
+
+i32 main()
+{
+  Classes<3>::In<i32, Small<3>*> right;
+  i32 sum = right.value + Constants<3>::V<i32, Small<3>*>;
+  sum += i32(sizeof(Classes<300>));
+  sum += i32(sizeof(Constants<301>));
+  return sum;
+}

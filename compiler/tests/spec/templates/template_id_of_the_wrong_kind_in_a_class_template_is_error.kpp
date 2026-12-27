@@ -1,0 +1,47 @@
+// spec: a template's name in the declarations of a class template is checked for the arguments that the class template's own parameters give it: a constant for a type, a type for a constant and a type for a template are errors, whether or not an instance is made
+// factorio: none; until 2026-12-26 none of the seven was an error
+// error: template_id_of_the_wrong_kind_in_a_class_template_is_error.kpp:25: error: a template argument for One's T, a type parameter, is 'N', a constant parameter ([temp.arg.type] 1): C++ refuses it
+// error: template_id_of_the_wrong_kind_in_a_class_template_is_error.kpp:31: error: a template argument for One's T, a type parameter, is 'N', a constant parameter ([temp.arg.type] 1): C++ refuses it
+// error: template_id_of_the_wrong_kind_in_a_class_template_is_error.kpp:32: error: a template argument for Row's N, a constant parameter, is a type, T ([temp.arg.nontype] 2): C++ refuses it
+// error: template_id_of_the_wrong_kind_in_a_class_template_is_error.kpp:33: error: a template argument for Of32's Of, a template template parameter, is T, no template ([temp.arg.template] 1): C++ refuses it
+// error: template_id_of_the_wrong_kind_in_a_class_template_is_error.kpp:38: error: a template argument for One's T, a type parameter, is 'N', a constant parameter ([temp.arg.type] 1): C++ refuses it
+// error: template_id_of_the_wrong_kind_in_a_class_template_is_error.kpp:39: error: a template argument for Row's N, a constant parameter, is a type, T ([temp.arg.nontype] 2): C++ refuses it
+// error: template_id_of_the_wrong_kind_in_a_class_template_is_error.kpp:42: error: a template argument for One's T, a type parameter, is 'N', a constant parameter ([temp.arg.type] 1): C++ refuses it
+template<typename T> struct One
+{
+  T value = T();
+};
+
+template<i32 N> struct Row
+{
+  i32 values[N] = {};
+};
+
+template<template<typename> typename Of> struct Of32
+{
+  Of<i32> of;
+};
+
+template<typename T, i32 N> struct Base : One<N>
+{
+};
+
+template<typename T, i32 N> struct Members
+{
+  One<N>* one = nullptr;
+  Row<T>* row = nullptr;
+  static inline i32 size = i32(sizeof(Of32<T>*));
+};
+
+template<typename T, i32 N> struct Functions
+{
+  void takes(One<N>*) {}
+  Row<T>* gives() { return nullptr; }
+};
+
+template<typename T, i32 N> using Alias = One<N>;
+
+i32 main()
+{
+  return 0;
+}

@@ -1,0 +1,82 @@
+// spec: a constant that a class template's instance gives another template must fit that one's parameter without narrowing: a base, a data member, a static one, an alias, a function's signature, an array's bound and an enumeration's values are made with the instance and say it, used or not
+// factorio: none; until 2026-12-26 none of the ten was an error
+// error: narrowing_argument_of_a_template_named_in_a_class_template_is_error.kpp:19: error: a template argument narrows 300 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in N = 300)
+// error: narrowing_argument_of_a_template_named_in_a_class_template_is_error.kpp:25: error: a template argument narrows 301 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in N = 301)
+// error: narrowing_argument_of_a_template_named_in_a_class_template_is_error.kpp:30: error: a template argument narrows 302 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in N = 302)
+// error: narrowing_argument_of_a_template_named_in_a_class_template_is_error.kpp:35: error: a template argument narrows 303 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in N = 303)
+// error: narrowing_argument_of_a_template_named_in_a_class_template_is_error.kpp:40: error: a template argument narrows 304 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in N = 304)
+// error: narrowing_argument_of_a_template_named_in_a_class_template_is_error.kpp:45: error: a template argument narrows 305 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in N = 305)
+// error: narrowing_argument_of_a_template_named_in_a_class_template_is_error.kpp:50: error: a template argument narrows 306 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in N = 306)
+// error: narrowing_argument_of_a_template_named_in_a_class_template_is_error.kpp:55: error: a template argument narrows 307 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in N = 307)
+// error: narrowing_argument_of_a_template_named_in_a_class_template_is_error.kpp:60: error: a template argument narrows 308 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in N = 308)
+// error: narrowing_argument_of_a_template_named_in_a_class_template_is_error.kpp:65: error: a template argument narrows 309 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in N = 309)
+template<u8 N> struct Small
+{
+  static constexpr i32 size = 1;
+  i32 value = N;
+};
+
+template<i32 N> struct Derived : Small<N>
+{
+};
+
+template<i32 N> struct Member
+{
+  Small<N> member;
+};
+
+template<i32 N> struct Pointer
+{
+  Small<N>* member = nullptr;
+};
+
+template<i32 N> struct Static
+{
+  static Small<N>* member;
+};
+
+template<i32 N> struct Aliased
+{
+  using Other = Small<N>;
+};
+
+template<i32 N> struct Taking
+{
+  void take(const Small<N>&) {}
+};
+
+template<i32 N> struct Giving
+{
+  Small<N>* give() { return nullptr; }
+};
+
+template<i32 N> struct Bound
+{
+  i32 values[Small<N>::size] = {};
+};
+
+template<i32 N> struct Enumerated
+{
+  enum { Size = Small<N>::size };
+};
+
+template<i32 N> struct Typed
+{
+  decltype(Small<N>::size) member = 0;
+};
+
+i32 main()
+{
+  i32 sum = 0;
+  sum += i32(sizeof(Derived<300>));
+  sum += i32(sizeof(Member<301>));
+  sum += i32(sizeof(Pointer<302>));
+  sum += i32(sizeof(Static<303>));
+  sum += i32(sizeof(Aliased<304>));
+  sum += i32(sizeof(Taking<305>));
+  sum += i32(sizeof(Giving<306>));
+  sum += i32(sizeof(Bound<307>));
+  sum += i32(sizeof(Enumerated<308>));
+  sum += i32(sizeof(Typed<309>));
+  return sum;
+}

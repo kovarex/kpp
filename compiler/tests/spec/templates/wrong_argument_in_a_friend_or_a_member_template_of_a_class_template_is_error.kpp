@@ -1,0 +1,62 @@
+// spec: the declarations of a class template's friends and member templates are made with each instance of the class, all but their bodies: a template that they name and that refuses the instance's arguments is an error, used or not
+// factorio: none; until 2026-12-26 only the last was an error
+// error: wrong_argument_in_a_friend_or_a_member_template_of_a_class_template_is_error.kpp:17: error: a template argument narrows 300 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in N = 300)
+// error: wrong_argument_in_a_friend_or_a_member_template_of_a_class_template_is_error.kpp:22: error: a template argument narrows 301 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in N = 301)
+// error: wrong_argument_in_a_friend_or_a_member_template_of_a_class_template_is_error.kpp:27: error: a template argument narrows 302 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in N = 302)
+// error: wrong_argument_in_a_friend_or_a_member_template_of_a_class_template_is_error.kpp:32: error: a template argument narrows 303 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in N = 303)
+// error: wrong_argument_in_a_friend_or_a_member_template_of_a_class_template_is_error.kpp:37: error: a template argument narrows 304 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in N = 304)
+// error: wrong_argument_in_a_friend_or_a_member_template_of_a_class_template_is_error.kpp:42: error: a template argument narrows 305 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in N = 305)
+// error: wrong_argument_in_a_friend_or_a_member_template_of_a_class_template_is_error.kpp:47: error: a template argument narrows 307 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in N = 307, U = int32)
+template<u8 N> struct Small
+{
+  i32 value = N;
+};
+
+template<i32 N> struct WithFriend
+{
+  friend i32 read(const WithFriend&, Small<N>*) { return 1; }
+};
+
+template<i32 N> struct WithFriendClass
+{
+  friend struct Small<N>;
+};
+
+template<i32 N> struct WithTemplate
+{
+  template<typename U> U make(U value, Small<N>*) { return value; }
+};
+
+template<i32 N> struct WithResult
+{
+  template<typename U> Small<N>* find(U) { return nullptr; }
+};
+
+template<i32 N> struct WithDefault
+{
+  template<typename U = Small<N>> void fill() {}
+};
+
+template<i32 N> struct WithConstant
+{
+  template<Small<N>* P = nullptr> void fill() {}
+};
+
+template<i32 N> struct WithBody
+{
+  template<typename U> U make(U value) { return value + U(Small<N>().value); }
+};
+
+i32 main()
+{
+  i32 sum = 0;
+  sum += i32(sizeof(WithFriend<300>));
+  sum += i32(sizeof(WithFriendClass<301>));
+  sum += i32(sizeof(WithTemplate<302>));
+  sum += i32(sizeof(WithResult<303>));
+  sum += i32(sizeof(WithDefault<304>));
+  sum += i32(sizeof(WithConstant<305>));
+  sum += i32(sizeof(WithBody<306>)); // (its body is made where it is called)
+  sum += WithBody<307>().make(1);
+  return sum;
+}

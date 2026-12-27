@@ -1,0 +1,49 @@
+// spec: a template argument that is wrong whatever a variable template's specialization is for, written in the arguments that it is for or in its requires clause, is an error where it is written, in a namespace and in a class, as in a class template's specialization
+// factorio: none; until 2026-12-26 none was an error, and no use took the specialization but the last: the program printed 1 1 1 1 1 2
+// error: wrong_argument_in_a_variable_template_s_specialization_is_error.kpp:30: error: a template argument narrows 300 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+// error: wrong_argument_in_a_variable_template_s_specialization_is_error.kpp:31: error: a template argument for One's T, a type parameter, is a value ([temp.arg.type] 1): C++ refuses it
+// error: wrong_argument_in_a_variable_template_s_specialization_is_error.kpp:32: error: the bound of an array is no constant ([dcl.array] 1)
+// error: wrong_argument_in_a_variable_template_s_specialization_is_error.kpp:33: error: Four<int64>: the requires clause of Four is not satisfied
+// error: wrong_argument_in_a_variable_template_s_specialization_is_error.kpp:38: error: a template argument narrows 300 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+// error: wrong_argument_in_a_variable_template_s_specialization_is_error.kpp:42: error: a template argument for One's T, a type parameter, is a value ([temp.arg.type] 1): C++ refuses it
+i32 count = 3;
+
+template<u8 N>
+struct Small
+{
+  static constexpr i32 value = N;
+};
+
+template<typename T>
+struct One
+{
+  static constexpr i32 value = 1;
+};
+
+template<typename T> requires (sizeof(T) == 4)
+struct Four
+{
+  T value = T();
+};
+
+template<typename A, typename B> constexpr i32 pair = 1;
+template<typename T> constexpr i32 pair<T, Small<300>> = 2;
+template<typename T> constexpr i32 pair<T, One<3>> = 2;
+template<typename T> constexpr i32 pair<T, i32 (*)[count]> = 2;
+template<> constexpr i32 pair<i32, Four<i64>> = 2;
+
+struct Holder
+{
+  template<typename A, typename B> static constexpr i32 held = 1;
+  template<typename T> static constexpr i32 held<T, Small<300>> = 2;
+};
+
+template<typename A> constexpr i32 asked = 1;
+template<typename T> requires (One<3>::value == 1) constexpr i32 asked<T*> = 2;
+
+i32 main()
+{
+  std::println(pair<i32, Small<44>>, " ", pair<i32, One<i32>>, " ", pair<i32, i32 (*)[3]>, " ", pair<i32, Four<i32>>, " ",
+               Holder::held<i32, Small<44>>, " ", asked<i32*>);
+  return 0;
+}

@@ -988,8 +988,8 @@ auto GlobalScope::Impl::codeName(Decl* d) -> std::string
   Decl* cls = owningClassOf(d);
   if (!cls)
     return "the function " + accessName(d);
-  // (with its class also where it is defined outside it)
-  return f->parent != cls && !f->name.empty() ? accessName(cls) + "::" + accessName(d) : accessName(d);
+  // (with its class also where it is defined outside it, and with the enumeration that it is a function of)
+  return (f->parent != cls || cls->kind == NodeKind::EnumDecl) && !f->name.empty() ? accessName(cls) + "::" + accessName(d) : accessName(d);
 }
 
 auto GlobalScope::Impl::arrowObject(const Ty* t, int depth) -> const Ty*
@@ -1931,6 +1931,14 @@ auto GlobalScope::Impl::constantFitsType(const ConstValue& v, const Ty* u, std::
   return !big && (u->bits >= 64 || (v.i >= -(int64_t(1) << (u->bits - 1)) && v.i < (int64_t(1) << (u->bits - 1))));
 }
 
+auto GlobalScope::Impl::instanceText(const Ty* t) -> std::string
+{
+  auto* e = t->kind == TyKind::Enum && t->decl && t->decl->kind == NodeKind::EnumDecl ? static_cast<EnumDecl*>(t->decl) : nullptr;
+  if (e && e->parent && e->parent->kind == NodeKind::ClassDecl && e->templateParams.empty() && !e->name.empty() && !t->args.empty())
+    return types.toString(types.classType(e->parent, t->args), &symbols) + "::" + debugName(e->name.last().symbol);
+  return types.toString(t, &symbols);
+}
+
 auto GlobalScope::Impl::checkInstanceEnumerators(EnumDecl* e, const Ty* cls, const std::string& instance) -> void
 {
   // (each instance's: the walk of a class template's own body reports none of its errors, Walker::reportCheck, and no
@@ -2386,6 +2394,7 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
       enumType = types.enumType(e);
       instance = nullptr;
     }
+    types.lookInto(enumType);
     // Named in the values of its own enumeration: a number, of the type it has there.
     if (const Ty* among = typeAmongItsOwn(d, ctx, instance, depth + 1))
     {
@@ -2437,18 +2446,21 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
     }
     auto notHeld = [&](EnumeratorDecl* cur, const std::string& shown)
     {
-      // (an enumeration of a class template's instance named through its class, `S<uint8>::Dir`, not as its type prints)
-      std::string of = types.toString(enumType, &symbols);
-      if (e->parent && e->parent->kind == NodeKind::ClassDecl && e->templateParams.empty() && !e->name.empty() && !enumType->args.empty())
-        of = types.toString(types.classType(e->parent, enumType->args), &symbols) + "::" + debugName(e->name.last().symbol);
-      constWhy() = "the enumerator " + debugName(cur->name) + " of " + of + " is " + shown + ", which its underlying type " + types.toString(fixed, &symbols) +
-                   " cannot hold ([dcl.enum] 5)";
+      constWhy() = "the enumerator " + debugName(cur->name) + " of " + instanceText(enumType) + " is " + shown + ", which its underlying type " +
+                   types.toString(fixed, &symbols) + " cannot hold ([dcl.enum] 5)";
       return std::optional<ConstValue>();
     };
     auto writtenValue = [&](EnumeratorDecl* cur) -> std::optional<ConstValue>
     {
       if (!plain)
         readEnumerator(cur);
+      // (`enum class Size { Of = Small<N>::size };` of a `template<u8 N>` for an N of 300; an unscoped one's: checkInstanceNames)
+      if (!plain && e->isClass && (writes(cur) & WRITES_Judged))
+        if (const std::string refused = refusedName(cur, cur->value, ectx); !refused.empty())
+        {
+          constWhy() = refused;
+          return std::nullopt;
+        }
       // (its value as a walk of it typed it: constWalkedCopy)
       std::optional<ConstValue> written = constValue(constWalkedCopy(cur, cur->value, e->file, ectx.scope, e, instance), ectx, depth + 1);
       std::string shown;

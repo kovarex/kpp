@@ -1,0 +1,27 @@
+// spec: an enum class of a class template is made with the instance but for its values, which are made where the enumeration is used: a value that names a template with arguments that this refuses is an error there, of a plain enumeration with the instance
+// factorio: none; until 2026-12-26 neither was an error
+// error: wrong_argument_in_an_enum_class_of_a_class_template_is_said_where_it_is_used_is_error.kpp:17: error: a template argument narrows 301 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in N = 301)
+// error: wrong_argument_in_an_enum_class_of_a_class_template_is_said_where_it_is_used_is_error.kpp:12: error: the enumerator First of Kind<302> is no constant the compiler could evaluate: a template argument narrows 302 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in main())
+template<u8 N> struct Small
+{
+  static constexpr i32 size = N;
+};
+
+template<i32 N> struct Scoped
+{
+  enum class Kind { First = Small<N>::size };
+};
+
+template<i32 N> struct Plain
+{
+  enum { First = Small<N>::size };
+};
+
+i32 main()
+{
+  i32 sum = 0;
+  sum += i32(sizeof(Scoped<300>)); // (no value of it is asked for)
+  sum += i32(sizeof(Plain<301>));
+  sum += i32(Scoped<302>::Kind::First);
+  return sum;
+}

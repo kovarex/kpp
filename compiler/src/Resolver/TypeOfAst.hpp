@@ -216,8 +216,9 @@
   // What the types that a declaration writes hold, kept per declaration until an index change (writes): one that may not form
   // though each parameter has its argument (writtenForms); a type trait's name; an alias template of one, itself or through
   // another (`Pres<A, U>*` with `using Pres = std::EnableIf<...>`), typed again under the deduced arguments as EnableIf
-  // written in the signature is.
-  static constexpr uint8_t WRITES_Forming = 1, WRITES_Trait = 2, WRITES_AliasOfTrait = 4;
+  // written in the signature is; a name whose template may refuse its arguments, which only an instance knows (`Four<T>`,
+  // `Small<N>`, `Pick<T, U>` of several partial specializations: Walker::checkNamesIn). Of a variable template, this of its type.
+  static constexpr uint8_t WRITES_Forming = 1, WRITES_Trait = 2, WRITES_AliasOfTrait = 4, WRITES_Judged = 8;
   struct WrittenAnswer
   {
     const Decl* decl;
@@ -225,10 +226,19 @@
     uint8_t writes;
   };
   // Of a function template's result and parameters, an alias template's type and defaults, the arguments of a partial
-  // specialization, and the default and type of template parameter d of `of`.
+  // specialization, the default and type of template parameter d of `of`, and an enumerator's value.
   uint8_t writes(Decl* d, Decl* of = nullptr, int depth = 0);
   // Of type n, where names are looked up from scope and own, params the parameters around it.
   uint8_t typeWrites(Node* n, Span<Decl*> params, Scope* scope, const LocalStack* own, int depth);
+  // What written argument a names, by its name alone or expanded, where parameter asked of the template it is given to may not take
+  // it in every instance of the code around it: a constant template parameter of another type (`Small<N>` of a `template<u8 N>` and
+  // an i32 N), a constant or an enumerator that a template declares (`static constexpr i32 K = N * 100;`, `Small<K>`); else null.
+  Decl* constantMayNotFit(const Node* a, Scope* scope, const LocalStack* own, Decl* asked);
+  // Whether the arguments of the templates around n decide what it is: it names a template's parameter, a local, or what a
+  // template's code declares (names looked up from scope and own), or its value is worked out for each instance alone (`noexcept(f())`);
+  // those of the templates whose parameters `bound` binds are known. Else it is one thing in all their instances, which is told in the
+  // template's own walk (Walker::instancesTell).
+  bool decidedByArguments(Node* n, Scope* scope, const LocalStack* own, const Subst* bound = nullptr);
   KeptShard<WrittenAnswer> writtenShard;
 
   // The specialisation of a variable template a use with these arguments (one per parameter of

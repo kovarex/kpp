@@ -1155,21 +1155,37 @@ bool GlobalScope::checkClassInstances(size_t& from)
     std::lock_guard lock(impl->takenOutMutex);
     takenOut = impl->takenOut;
   }
-  // What the declarations of each class template write that its instances' access is checked in, found once: most have none.
-  std::unordered_map<const ClassDecl*, std::vector<Impl::WrittenPart>> written;
-  if (impl->accessErrors || impl->accessWarnings)
+  // What the declarations of each class template write that its instances are checked in, found once: most have none.
+  std::unordered_map<const Decl*, std::vector<Impl::WrittenPart>> written;
   {
-    std::vector<std::pair<ClassDecl*, std::vector<Impl::WrittenPart>*>> classes;
+    std::vector<std::pair<Decl*, std::vector<Impl::WrittenPart>*>> classes;
     for (const Ty* cls : instances)
-      if (auto* c = cls->decl && cls->decl->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(cls->decl) : nullptr; c && c->file && !c->file->isImported)
+      if (Decl* c = cls->decl; c && c->file && !c->file->isImported)
         if (auto [it, first] = written.try_emplace(c); first)
           classes.push_back({c, &it->second});
     parallelFor(classes.size(), unsigned(std::min<size_t>(std::max(1u, std::thread::hardware_concurrency()), std::max<size_t>(1, classes.size() / 256))),
                 [&](size_t i) { *classes[i].second = impl->writtenThroughArguments(classes[i].first); });
   }
+  // The static_asserts among c's members, under the arguments of its instance.
+  auto checkAsserts = [&](const Ty* instance, Decl* c, Span<Decl*> members)
+  {
+    if (std::none_of(members.begin(), members.end(), [](Decl* m) { return m->kind == NodeKind::StaticAssertDecl; }))
+      return; // (most have none: no substitution and context to build for them)
+    Subst subst = impl->substFor(instance);
+    LocalStack params(c);
+    for (Decl* p : Impl::effectiveParams(c))
+      params.push(static_cast<TemplateParamDecl*>(p)->name, p);
+    Impl::TypeContext ctx{c->ownScope ? c->ownScope : impl->lexicalScopeOf(c), &params, subst.empty() ? nullptr : &subst,
+                          c->file ? c->file->tokens : nullptr, c->file ? c->file->text : std::string_view()};
+    checkingInstanceAsserts = true;
+    for (Decl* m : members)
+      if (m->kind == NodeKind::StaticAssertDecl)
+        impl->checkStaticAssert(static_cast<StaticAssertDecl*>(m), ctx, impl->instanceText(instance));
+    checkingInstanceAsserts = false;
+  };
   auto checkOne = [&](const Ty* cls)
   {
-    if (!cls->decl || cls->decl->kind != NodeKind::ClassDecl || !cls->isKnown() || impl->types.isDependent(cls) ||
+    if (!cls->decl || (cls->decl->kind != NodeKind::ClassDecl && cls->decl->kind != NodeKind::EnumDecl) || !cls->isKnown() || impl->types.isDependent(cls) ||
         Impl::mentionsUnknown(cls) || (!takenOut.empty() && Impl::madeOf(cls, takenOut)))
       return;
     // (`Box<decltype(f)>` of a lambda f in a function template, as the template is written: a capture of T has no type there.
@@ -1179,11 +1195,26 @@ bool GlobalScope::checkClassInstances(size_t& from)
       return;
     // The primary's arguments that pick a specialisation (`Atomic<SharedPtr<Config>>`) instantiate
     // the specialisation's body, not the primary's: its own instance is walked by itself.
-    if (impl->resolveSpecialization(cls, 0) != cls)
+    if (cls->kind == TyKind::Class && impl->resolveSpecialization(cls, 0) != cls)
       return;
-    auto* c = static_cast<ClassDecl*>(cls->decl);
     Restore restoreChecked(checkedInstance);
     checkedInstance = cls;
+    // What it writes through its arguments: the types its declarations name, their access, the arguments they give templates.
+    auto checkWritten = [&](Decl* c)
+    {
+      if (auto it = written.find(c); it != written.end() && !it->second.empty())
+      {
+        impl->checkInstanceDeclarations(cls, c, it->second);
+        impl->checkInstanceNames(cls, c, it->second);
+      }
+    };
+    // An instance's enumeration (design.md 8.4): its members are declarations as a class's are.
+    if (cls->kind == TyKind::Enum)
+    {
+      checkWritten(cls->decl);
+      return checkAsserts(cls, cls->decl, static_cast<EnumDecl*>(cls->decl)->members);
+    }
+    auto* c = static_cast<ClassDecl*>(cls->decl);
     // Required `override` per instance (design.md 23b, Q7): an instance overrides through a member nothing
     // calls by name, which no walk reaches (a virtual call does not), so each instance says what its members
     // override, an error naming the instance.
@@ -1203,29 +1234,14 @@ bool GlobalScope::checkClassInstances(size_t& from)
         std::any_of(membersRead(c).begin(), membersRead(c).end(),
                     [](Decl* m) { return m->kind == NodeKind::UsingNameDecl && Impl::Walker::namesBaseMember(static_cast<UsingNameDecl*>(m)); }))
       impl->checkInstanceUsingDeclarations(cls, c);
-    if (auto it = written.find(c); it != written.end() && !it->second.empty())
-      impl->checkInstanceDeclarations(cls, c, it->second);
-    if (c->file && !c->file->isImported && Impl::isGivenTemplates(c))
-      impl->checkGivenTemplates(cls, c);
+    checkWritten(c);
     if (c->file && !c->file->isImported)
       impl->checkInstanceConditions(cls, c);
     if (c->file && !c->file->isImported && c->keyword == Kw::union_)
       impl->checkInstanceUnion(cls, c);
     if (c->file && !c->file->isImported)
       impl->checkInstanceDestructor(cls, c);
-    if (std::none_of(membersRead(c).begin(), membersRead(c).end(), [](Decl* m) { return m->kind == NodeKind::StaticAssertDecl; }))
-      return; // (most have none: no substitution and context to build for them)
-    Subst subst = impl->substFor(cls);
-    LocalStack params(c);
-    for (Decl* p : Impl::effectiveParams(c))
-      params.push(static_cast<TemplateParamDecl*>(p)->name, p);
-    Impl::TypeContext ctx{c->ownScope ? c->ownScope : impl->lexicalScopeOf(c), &params, subst.empty() ? nullptr : &subst,
-                          c->file ? c->file->tokens : nullptr, c->file ? c->file->text : std::string_view()};
-    checkingInstanceAsserts = true;
-    for (Decl* m : membersRead(c))
-      if (m->kind == NodeKind::StaticAssertDecl)
-        impl->checkStaticAssert(static_cast<StaticAssertDecl*>(m), ctx, impl->types.toString(cls, &impl->symbols));
-    checkingInstanceAsserts = false;
+    checkAsserts(cls, c, membersRead(c));
   };
   // On every thread (the code generator's levels are done when it runs: 87,252 instances in the game, 1.7 s on
   // one thread, B's profile 2026-11-07): what an instance reports goes into sets and layoutAsserts, which
@@ -1460,9 +1476,12 @@ std::vector<std::string> GlobalScope::checkerErrors(size_t instancesChecked, con
   };
   for (const auto& [e, units] : impl->checkerErrorSet)
     say(e);
+  // (one that the template's own walk reported is that error)
+  const std::unordered_set<std::string> plain = messages;
   for (const auto& [cls, errors] : impl->classInstanceErrors)
     for (const CheckerError& e : errors)
-      say(e);
+      if (!plain.count(withoutInstance(e.text())))
+        say(e);
   for (const auto& [f, errors] : impl->instanceAssertErrors)
     if (impl->used(f))
       for (const CheckerError& e : errors)

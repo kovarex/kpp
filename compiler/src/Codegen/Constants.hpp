@@ -76,6 +76,8 @@
     // (`Outer<4>::Plain::twice`, whose enumeration has no arguments of its own).
     int64_t enumeratorNamed(EnumeratorDecl* en, Expr* e);
     int64_t enumeratorValue(EnumeratorDecl* en, const Ty* type = nullptr); // type: the enumeration it is read as, an instance's
+    // The value of the enumerator en of an instance's enumeration; none where it is no constant (GlobalScope::constantReason).
+    std::optional<int64_t> instanceEnumerator(EnumeratorDecl* en, const Ty* instance);
 
     // A string literal's code units, its adjacent tokens joined (consteval.hpp); an error for one that cannot be read.
     StringLiteralUnits literalUnits(LiteralExpr* l);

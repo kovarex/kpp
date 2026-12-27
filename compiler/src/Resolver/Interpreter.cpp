@@ -573,6 +573,8 @@ auto GlobalScope::Impl::keptEnumerators(const Ty* enumType) -> std::shared_ptr<c
 
 auto GlobalScope::Impl::declaredUnderlying(const Ty* t, const Subst* local, bool* notKnown, const TypeContext* in) -> const Ty*
 {
+  if (t)
+    types.lookInto(t); // (whoever asks: the kept answer may be one that its description for a debugger asked for first)
   static thread_local ThreadCopy<const Ty*> copy;
   std::unordered_map<const Ty*, const Ty*>& mine = copy.of(cacheOwner.load(std::memory_order_relaxed));
   if (auto it = mine.find(t); it != mine.end())

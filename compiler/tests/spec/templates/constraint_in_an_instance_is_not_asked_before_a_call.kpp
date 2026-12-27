@@ -1,0 +1,47 @@
+// spec: what a type constraint or a requires clause of a member template, of a member function or of a generic lambda names is put in where a call asks whether it holds: an instance whose arguments a template named there refuses is no error, and the call takes another function
+// factorio: none; until 2026-12-26 the lambdas' constraints were errors of the instance around them
+template<typename T> concept IsFour = sizeof(T) == 4;
+
+template<typename T> requires IsFour<T> struct Four
+{
+  using Type = T;
+  static constexpr i32 size = 4;
+};
+
+template<typename T, typename U> concept Same = std::isSame<T, U>;
+
+template<typename T> struct Holder
+{
+  template<Same<typename Four<T>::Type> U> i32 constrained(U) { return 1; }
+  i32 constrained(f64) { return 2; }
+
+  template<typename U> requires (Four<T>::size == 4) i32 required(U) { return 3; }
+  i32 required(f64) { return 4; }
+
+  i32 own(i32) requires (Four<T>::size == 4) { return 5; }
+  i32 own(f64) { return 6; }
+
+  i32 placeholder(Same<typename Four<T>::Type> auto) { return 7; }
+  i32 placeholder(f64) { return 8; }
+};
+
+template<typename T> i32 lambda(T value)
+{
+  auto takes = [](Same<typename Four<T>::Type> auto) { return 9; };
+  auto also = []<Same<typename Four<T>::Type> U>(U) { return 10; };
+  auto clause = [](auto) requires (Four<T>::size == 4) { return 11; };
+  if constexpr (std::isInvocable<decltype(takes), T>)
+    return takes(value) + also(value) + clause(value);
+  else
+    return i32(sizeof(takes)) + i32(sizeof(also)) + i32(sizeof(clause));
+}
+
+i32 main()
+{
+  Holder<i32> right;
+  std::println(right.constrained(i32(1)), " ", right.required(i32(1)), " ", right.own(i32(1)), " ", right.placeholder(i32(1)), " ",
+               lambda(i32(1)));
+  Holder<i64> other;
+  std::println(other.constrained(2.5), " ", other.required(2.5), " ", other.own(2.5), " ", other.placeholder(2.5), " ",
+               lambda(i64(1)));
+}

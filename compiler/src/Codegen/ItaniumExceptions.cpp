@@ -190,7 +190,10 @@ auto codegen::Emitter::typeinfoFor(const Ty* t, Node* at) -> std::string
     // points to, at the base's offset (until 2026-11-05 none: only a handler of its own type took it),
     // each also as a pointer to const.
     const Ty* pointee = t->inner;
-    bool isConst = pointee->isConst, isVolatile = pointee->isVolatile;
+    const Ty* element = pointee; // (an array's qualifiers are its elements': `catch (const i32 (*p)[3])`)
+    while (element->kind == TyKind::Array && element->inner)
+      element = element->inner;
+    bool isConst = element->isConst, isVolatile = element->isVolatile;
     auto andConst = [&](const Ty* to, const std::string& offset)
     {
       if (!isConst)

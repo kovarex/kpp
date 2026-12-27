@@ -1,0 +1,73 @@
+// spec: language: a pointer to an array is thrown and caught by its type ([except.handle] 3): of the same elements and bound, also as one to const elements, and as a void*; one of another bound or of other elements goes on to the next handler
+// factorio: none; until 2026-12-26 the compiler ended without a word, its stack overflowed
+struct Point
+{
+  i32 x = 0;
+  i32 y = 0;
+};
+
+i32 store[3] = {1, 2, 3};
+Point points[2] = {{4, 5}, {6, 7}};
+
+void throwOne(i32 which)
+{
+  if (which == 0)
+    throw &store;
+  if (which == 1)
+    throw &points;
+  const i32 (*fixed)[3] = &store;
+  if (which == 2)
+    throw fixed;
+  throw which;
+}
+
+i32 caught(i32 which)
+{
+  try
+  {
+    throwOne(which);
+  }
+  catch (i32 (*)[4])
+  {
+    return -1;
+  }
+  catch (i8 (*)[3])
+  {
+    return -2;
+  }
+  catch (i32 (*values)[3])
+  {
+    return (*values)[0] + (*values)[2];
+  }
+  catch (const Point (*all)[2])
+  {
+    return (*all)[1].y;
+  }
+  catch (const i32 (*values)[3])
+  {
+    return 100 + (*values)[1];
+  }
+  catch (i32 number)
+  {
+    return 1000 + number;
+  }
+  return 0;
+}
+
+bool caughtAsAnything()
+{
+  try
+  {
+    throw &store;
+  }
+  catch (void* pointer)
+  {
+    return pointer == &store;
+  }
+  return false;
+}
+
+i32 main()
+{
+  std::println(caught(0), " ", caught(1), " ", caught(2), " ", caught(3), " ", caughtAsAnything());
+}

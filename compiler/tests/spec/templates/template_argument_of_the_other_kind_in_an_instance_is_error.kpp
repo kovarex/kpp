@@ -1,8 +1,8 @@
-// spec: a template argument of the other kind than its parameter in a template is an error in its instance, where the parameter it names is bound: `Box<N>` of a constant parameter N for a type parameter, `Pick<T>` of a type parameter T for a constant one, in a function template's body, a type there (`sizeof(Pick<T>)`) and a class template's member function. clang and g++ refuse each already in the template
+// spec: a template argument of the other kind than its parameter in a template's code is an error there, once, whatever its instances are: `Box<N>` of a constant parameter N for a type parameter, `Pick<T>` of a type parameter T for a constant one, in a function template's body, a type there (`sizeof(Pick<T>)`) and a class template's member function. clang and g++ refuse each in the template
 // found 2026-12-14 beside templates/template_argument_of_the_other_kind_than_its_parameter_is_error: each was taken without a word, `wrongKind<3>()` 4, `sizeOfPick<i32>()` 1, `Holder<i32>::get()` 1, the primary's
-// error: template_argument_of_the_other_kind_in_an_instance_is_error.kpp:19: error: a template argument for Box's T, a type parameter, is 'N', a constant parameter ([temp.arg.type] 1): C++ refuses it (in N = 3)
-// error: template_argument_of_the_other_kind_in_an_instance_is_error.kpp:22: error: a template argument for Pick's B, a constant parameter, is a type, int32 ([temp.arg.nontype] 2): C++ refuses it (in T = int32)
-// error: template_argument_of_the_other_kind_in_an_instance_is_error.kpp:27: error: a template argument for Pick's B, a constant parameter, is a type, int32 ([temp.arg.nontype] 2): C++ refuses it (in T = int32)
+// error: template_argument_of_the_other_kind_in_an_instance_is_error.kpp:19: error: a template argument for Box's T, a type parameter, is 'N', a constant parameter ([temp.arg.type] 1): C++ refuses it
+// error: template_argument_of_the_other_kind_in_an_instance_is_error.kpp:22: error: a template argument for Pick's B, a constant parameter, is a type, T ([temp.arg.nontype] 2): C++ refuses it
+// error: template_argument_of_the_other_kind_in_an_instance_is_error.kpp:27: error: a template argument for Pick's B, a constant parameter, is a type, T ([temp.arg.nontype] 2): C++ refuses it
 template <typename T>
 struct Box
 {

@@ -1,0 +1,140 @@
+// spec: a constant that a template's code writes as an argument of another template, or as an array's bound, may be made of a `noexcept(...)`, a requires-expression or a lambda that names no parameter of the template: it has its value in every instance, in a body, a parameter, a result, a member, a default argument, a specialization and a generic lambda; a member variable template's specialization names a static member of its class by the bare name, as the member's type does
+// factorio: none; the check of the arguments that a template's declarations write asks for no such constant before an instance is made
+i32 quiet() noexcept { return 1; }
+i32 loud() { throw 1; }
+struct Has { i32 v = 1; };
+
+template<i32 N>
+struct Num { static constexpr i32 VALUE = N; };
+
+// `noexcept(...)`
+template<typename T>
+i32 local()
+{
+  Num<(noexcept(quiet()) ? 9 : 90)> n;
+  return n.VALUE;
+}
+
+template<typename T>
+i32 localLoud()
+{
+  Num<(noexcept(loud()) ? 9 : 90)> n;
+  return n.VALUE;
+}
+
+template<typename T> i32 parameter(Num<(noexcept(quiet()) ? 9 : 90)> n) { return n.VALUE; }
+template<typename T> Num<(noexcept(quiet()) ? 9 : 90)> result() { return {}; }
+template<typename T> i32 cast() { return Num<i32(noexcept(quiet()))>::VALUE; }
+
+template<typename T>
+i32 bound()
+{
+  i32 values[noexcept(quiet()) ? 2 : 3] = {};
+  return i32(sizeof(values));
+}
+
+template<typename T>
+i32 throughAConstant()
+{
+  constexpr bool QUIET = noexcept(quiet());
+  Num<(QUIET ? 9 : 90)> n;
+  return n.VALUE;
+}
+
+template<typename T>
+i32 throughAnEnumerator()
+{
+  enum { SIZE = noexcept(quiet()) ? 5 : 6 };
+  Num<SIZE> n;
+  return n.VALUE;
+}
+
+template<typename T>
+struct Holder
+{
+  static constexpr bool QUIET = noexcept(quiet());
+  Num<(noexcept(quiet()) ? 9 : 90)> member;
+  Num<(This::QUIET ? 9 : 90)> named;
+  i32 values[noexcept(quiet()) ? 2 : 3] = {};
+};
+
+template<bool B = noexcept(quiet())> i32 defaulted() { return B; }
+template<typename T, i32 N = noexcept(quiet()) ? 4 : 5> i32 defaultedAfter() { return N; }
+template<typename T, typename U = Num<(noexcept(quiet()) ? 4 : 5)>> i32 defaultedType() { return U::VALUE; }
+
+template<typename T>
+i32 genericLambda()
+{
+  return [](auto x) { Num<(noexcept(quiet()) ? 9 : 90)> n; return n.VALUE + x; }(1);
+}
+
+template<typename T, i32 N>
+constexpr i32 OF_TWO = 1;
+template<typename T>
+constexpr i32 OF_TWO<T, (noexcept(quiet()) ? 9 : 90)> = 2;
+
+// a requires-expression
+template<typename T>
+i32 localRequirement()
+{
+  Num<(requires { quiet(); } ? 9 : 90)> n;
+  return n.VALUE;
+}
+
+template<typename T>
+i32 localRequirementNotMet()
+{
+  Num<(requires(Has h) { h.w; } ? 9 : 90)> n;
+  return n.VALUE;
+}
+
+template<typename T> i32 parameterRequirement(Num<(requires { quiet(); } ? 9 : 90)> n) { return n.VALUE; }
+
+template<typename T>
+i32 boundRequirement()
+{
+  i32 values[requires { quiet(); } ? 2 : 3] = {};
+  return i32(sizeof(values));
+}
+
+// a lambda, one with a class of its own whose function names the class
+template<typename T> i32 lambda() { return Num<([] { return 7; }())>::VALUE; }
+template<typename T> i32 lambdaParameter(Num<([] { return 7; }())> n) { return n.VALUE; }
+
+template<typename T>
+i32 lambdaWithAClass(Num<([] { struct Local { i32 v = 8; i32 get() const { return Local().v; } }; return Local().get(); }())> n)
+{
+  return n.VALUE;
+}
+
+template<typename T>
+i32 lambdaWithAClassInside()
+{
+  Num<([] { struct Local { i32 v = 8; i32 get() const { return Local().v; } }; return Local().get(); }())> n;
+  return n.VALUE;
+}
+
+// a static member's bare name
+struct Limits
+{
+  static constexpr i32 LIMIT = 8;
+  template<typename T, i32 N>
+  static constexpr i32 MEMBER = 0;
+  template<typename T>
+  static constexpr i32 MEMBER<T, LIMIT> = 1;
+};
+
+i32 main()
+{
+  std::println(local<i32>(), " ", localLoud<i32>(), " ", parameter<i32>(Num<9>{}), " ", result<i32>().VALUE, " ", cast<i32>());
+  std::println(bound<i32>(), " ", throughAConstant<i32>(), " ", throughAnEnumerator<i32>());
+  std::println(Holder<i32>().member.VALUE, " ", Holder<i32>().named.VALUE, " ", sizeof(Holder<i32>().values));
+  std::println(defaulted(), " ", defaultedAfter<i32>(), " ", defaultedType<i32>(), " ", genericLambda<i32>());
+  std::println((OF_TWO<i32, 9>), " ", (OF_TWO<i32, 90>));
+  std::println(localRequirement<i32>(), " ", localRequirementNotMet<i32>(), " ", parameterRequirement<i32>(Num<9>{}), " ",
+               boundRequirement<i32>());
+  std::println(lambda<i32>(), " ", lambdaParameter<i32>(Num<7>{}), " ", lambdaWithAClass<i32>(Num<8>{}), " ",
+               lambdaWithAClassInside<i32>());
+  std::println((Limits::MEMBER<i32, 8>), " ", (Limits::MEMBER<i32, 7>));
+  return 0;
+}

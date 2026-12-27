@@ -1,0 +1,38 @@
+// spec: a data member's `when` condition in which a template refuses the instance's arguments is no constant: an error at the member, of each instance, and what no parameter decides once in the template (design.md 3, 19)
+// factorio: none; until 2026-12-27 all three were taken, silently: Row<300> without the member
+// error: when_condition_with_an_argument_that_a_template_does_not_take_is_error.kpp:19: error: the `when` condition of Row<300>'s member more is no constant the compiler could evaluate (design.md 19): a template argument narrows 300 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+// error: when_condition_with_an_argument_that_a_template_does_not_take_is_error.kpp:24: error: a template argument narrows 300 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+// error: when_condition_with_an_argument_that_a_template_does_not_take_is_error.kpp:29: error: a template argument for One's T, a type parameter, is 'N', a constant parameter ([temp.arg.type] 1): C++ refuses it
+// error: when_condition_with_an_argument_that_a_template_does_not_take_is_error.kpp:36: error: the `when` condition of Row<300>'s member more is no constant the compiler could evaluate (design.md 19) (in main())
+template<u8 N> struct Small
+{
+  static constexpr i32 value = N;
+};
+
+template<typename T> struct One
+{
+  static constexpr i32 value = 1;
+};
+
+template<i32 N> struct Row
+{
+  when (Small<N>::value == 44) i64 more = 5;
+  i32 first = 1;
+};
+template<i32 N> struct Plain
+{
+  when (Small<300>::value == 44) i64 more = 5;
+  i32 first = N;
+};
+template<i32 N> struct Kinds
+{
+  when (One<N>::value == 1) i64 more = 5;
+  i32 first = N;
+};
+
+i32 main()
+{
+  std::println(sizeof(Row<44>), sizeof(Row<45>));
+  std::println(sizeof(Row<300>));
+  return 0;
+}

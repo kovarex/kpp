@@ -1,0 +1,63 @@
+// spec: a bare name in an enumerator's value is what is around the enumeration, as in C++, also where the enumeration has a member of that name by itself (`count`, `values`); that one is named with the enumeration, `Own::count`
+// factorio: none; until 2026-12-26 a bare count there was the enumeration's own number of values, without a word (A was 2, and C 4), and a bare values was an error
+constexpr i32 count = 5;
+constexpr i32 values = 7;
+
+template<i32 N>
+struct Val
+{
+  static constexpr i32 value = N;
+};
+
+enum class First
+{
+  A = count,
+  B
+};
+
+enum class Second : u8
+{
+  A = values,
+  B = count,
+  C = Val<count>::value,
+  D = sizeof(i8[count])
+};
+
+struct Holder
+{
+  static constexpr i32 count = 9;
+
+  enum class Third
+  {
+    A = This::count,
+    B = Holder::count,
+    C = ::count
+  };
+};
+
+enum class Own
+{
+  A,
+  B,
+  LAST = 2 * Own::count
+};
+
+i32 inAFunction()
+{
+  constexpr i32 count = 4;
+  enum class Local
+  {
+    A = count,
+    B
+  };
+  return i32(Local::B);
+}
+
+i32 main()
+{
+  std::println(i32(First::A), " ", i32(First::B), " ", First::count);
+  std::println(i32(Second::A), " ", i32(Second::B), " ", i32(Second::C), " ", i32(Second::D));
+  std::println(i32(Holder::Third::A), " ", i32(Holder::Third::B), " ", i32(Holder::Third::C));
+  std::println(i32(Own::LAST), " ", inAFunction());
+  return 0;
+}

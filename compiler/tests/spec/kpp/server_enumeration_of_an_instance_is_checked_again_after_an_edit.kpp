@@ -1,0 +1,265 @@
+// spec: a compile server checks the enumerations of instances again as an edit makes something look into them or changes what their declarations read: the static_assert of an enumeration template, and the argument that a function of a class template's enumeration gives a template (design.md 3, 8.4)
+// steps: any
+// factorio: none; until 2026-12-27 neither was an error in any step, silently
+//--- step: both used
+i32 main()
+{
+  std::println(Slot<i32>::Second.bytes(), " ", Row<i32>().side.with(nullptr));
+  return 0;
+}
+// expect: 8 1
+//--- file: slot.kpp
+template<u8 N>
+struct Small
+{
+  static constexpr i32 value = N;
+};
+
+template<typename T>
+enum class Slot : u8
+{
+  { First, Second }
+
+  static_assert(sizeof(T) <= LIMIT, "too large");
+  i32 bytes() const { return i32(sizeof(T)) * (this == First ? 1 : 2); }
+};
+
+template<typename T>
+struct Row
+{
+  enum class Side : u8
+  {
+    { Left, Right }
+
+    i32 with(Small<sizeof(T) * STEP>*) const { return i32(this); }
+  };
+  Side side = Side::Right;
+};
+//--- file: limit.kpp
+constexpr u64 LIMIT = 4;
+constexpr u64 STEP = 50;
+//--- step: the limit too small
+i32 main()
+{
+  std::println(Slot<i32>::Second.bytes(), " ", Row<i32>().side.with(nullptr));
+  return 0;
+}
+// error: slot.kpp:12: error: static assertion failed: "too large" (4 <= 2) (in Slot<int32>)
+//--- file: slot.kpp
+template<u8 N>
+struct Small
+{
+  static constexpr i32 value = N;
+};
+
+template<typename T>
+enum class Slot : u8
+{
+  { First, Second }
+
+  static_assert(sizeof(T) <= LIMIT, "too large");
+  i32 bytes() const { return i32(sizeof(T)) * (this == First ? 1 : 2); }
+};
+
+template<typename T>
+struct Row
+{
+  enum class Side : u8
+  {
+    { Left, Right }
+
+    i32 with(Small<sizeof(T) * STEP>*) const { return i32(this); }
+  };
+  Side side = Side::Right;
+};
+//--- file: limit.kpp
+constexpr u64 LIMIT = 2;
+constexpr u64 STEP = 50;
+//--- step: the limit large enough again
+i32 main()
+{
+  std::println(Slot<i32>::Second.bytes(), " ", Row<i32>().side.with(nullptr));
+  return 0;
+}
+// expect: 8 1
+//--- file: slot.kpp
+template<u8 N>
+struct Small
+{
+  static constexpr i32 value = N;
+};
+
+template<typename T>
+enum class Slot : u8
+{
+  { First, Second }
+
+  static_assert(sizeof(T) <= LIMIT, "too large");
+  i32 bytes() const { return i32(sizeof(T)) * (this == First ? 1 : 2); }
+};
+
+template<typename T>
+struct Row
+{
+  enum class Side : u8
+  {
+    { Left, Right }
+
+    i32 with(Small<sizeof(T) * STEP>*) const { return i32(this); }
+  };
+  Side side = Side::Right;
+};
+//--- file: limit.kpp
+constexpr u64 LIMIT = 4;
+constexpr u64 STEP = 50;
+//--- step: an argument that Small does not take
+i32 main()
+{
+  std::println(Slot<i32>::Second.bytes(), " ", Row<i32>().side.with(nullptr));
+  return 0;
+}
+// error: slot.kpp:23: error: a template argument narrows 400 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in T = int32)
+//--- file: slot.kpp
+template<u8 N>
+struct Small
+{
+  static constexpr i32 value = N;
+};
+
+template<typename T>
+enum class Slot : u8
+{
+  { First, Second }
+
+  static_assert(sizeof(T) <= LIMIT, "too large");
+  i32 bytes() const { return i32(sizeof(T)) * (this == First ? 1 : 2); }
+};
+
+template<typename T>
+struct Row
+{
+  enum class Side : u8
+  {
+    { Left, Right }
+
+    i32 with(Small<sizeof(T) * STEP>*) const { return i32(this); }
+  };
+  Side side = Side::Right;
+};
+//--- file: limit.kpp
+constexpr u64 LIMIT = 4;
+constexpr u64 STEP = 100;
+//--- step: pointers alone name them
+i32 main()
+{
+  Slot<i32>* slot = nullptr;
+  Row<i32>* row = nullptr;
+  std::println(slot == nullptr, " ", row == nullptr);
+  return 0;
+}
+// expect: true true
+//--- file: slot.kpp
+template<u8 N>
+struct Small
+{
+  static constexpr i32 value = N;
+};
+
+template<typename T>
+enum class Slot : u8
+{
+  { First, Second }
+
+  static_assert(sizeof(T) <= LIMIT, "too large");
+  i32 bytes() const { return i32(sizeof(T)) * (this == First ? 1 : 2); }
+};
+
+template<typename T>
+struct Row
+{
+  enum class Side : u8
+  {
+    { Left, Right }
+
+    i32 with(Small<sizeof(T) * STEP>*) const { return i32(this); }
+  };
+  Side side = Side::Right;
+};
+//--- file: limit.kpp
+constexpr u64 LIMIT = 2;
+constexpr u64 STEP = 100;
+//--- step: the uses again
+i32 main()
+{
+  std::println(Slot<i32>::Second.bytes(), " ", Row<i32>().side.with(nullptr));
+  return 0;
+}
+// error: slot.kpp:12: error: static assertion failed: "too large" (4 <= 2) (in Slot<int32>)
+// error: slot.kpp:23: error: a template argument narrows 400 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in T = int32)
+//--- file: slot.kpp
+template<u8 N>
+struct Small
+{
+  static constexpr i32 value = N;
+};
+
+template<typename T>
+enum class Slot : u8
+{
+  { First, Second }
+
+  static_assert(sizeof(T) <= LIMIT, "too large");
+  i32 bytes() const { return i32(sizeof(T)) * (this == First ? 1 : 2); }
+};
+
+template<typename T>
+struct Row
+{
+  enum class Side : u8
+  {
+    { Left, Right }
+
+    i32 with(Small<sizeof(T) * STEP>*) const { return i32(this); }
+  };
+  Side side = Side::Right;
+};
+//--- file: limit.kpp
+constexpr u64 LIMIT = 2;
+constexpr u64 STEP = 100;
+//--- step: both right
+i32 main()
+{
+  std::println(Slot<i32>::Second.bytes(), " ", Row<i32>().side.with(nullptr));
+  return 0;
+}
+// expect: 8 1
+//--- file: slot.kpp
+template<u8 N>
+struct Small
+{
+  static constexpr i32 value = N;
+};
+
+template<typename T>
+enum class Slot : u8
+{
+  { First, Second }
+
+  static_assert(sizeof(T) <= LIMIT, "too large");
+  i32 bytes() const { return i32(sizeof(T)) * (this == First ? 1 : 2); }
+};
+
+template<typename T>
+struct Row
+{
+  enum class Side : u8
+  {
+    { Left, Right }
+
+    i32 with(Small<sizeof(T) * STEP>*) const { return i32(this); }
+  };
+  Side side = Side::Right;
+};
+//--- file: limit.kpp
+constexpr u64 LIMIT = 4;
+constexpr u64 STEP = 50;

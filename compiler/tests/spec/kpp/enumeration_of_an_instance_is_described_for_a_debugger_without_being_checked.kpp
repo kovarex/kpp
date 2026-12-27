@@ -1,0 +1,60 @@
+// spec: an enumeration of an instance that only pointers name is described for a debugger, and is not checked for that: neither its static_assert, nor an enumerator that has no value for the instance's arguments, nor an underlying type that forms none is an error (design.md 8.4)
+// kpp: --debug-info
+// factorio: none; until 2026-12-27 the enumerator and the underlying type were errors with --debug-info alone
+struct Full
+{
+  using Under = u16;
+
+  static constexpr i32 VALUE = 3;
+};
+
+struct Bare
+{
+  i32 value = 0;
+};
+
+template<typename T>
+enum class Checked : u8
+{
+  { One, Two }
+
+  static_assert(sizeof(T) <= 2, "too large");
+};
+
+template<typename T>
+enum class Valued : u8 { None, Some = T::VALUE, More };
+
+template<typename T>
+enum class Under : typename T::Under { First, Second };
+
+template<typename T>
+struct Row
+{
+  enum class Side : u8 { Left = T::VALUE, Right };
+  T value = T();
+};
+
+struct Holder
+{
+  Checked<i32>* checked = nullptr;
+  Valued<Bare>* valued = nullptr;
+  Under<Bare>* under = nullptr;
+  Row<Bare>::Side* side = nullptr;
+};
+
+i32 main()
+{
+  Holder holder;
+  Checked<i32>* checked = holder.checked;
+  Valued<Bare>* valued = holder.valued;
+  Under<Bare>* under = holder.under;
+  Row<Bare>::Side* side = holder.side;
+  std::println(checked == nullptr, " ", valued == nullptr, " ", under == nullptr, " ", side == nullptr);
+
+  Checked<i16> two = Checked<i16>::Two;
+  Valued<Full> more = Valued<Full>::More;
+  Under<Full> second = Under<Full>::Second;
+  Row<Full>::Side right = Row<Full>::Side::Right;
+  std::println(i32(two), " ", i32(more), " ", i32(second), " ", sizeof(second), " ", i32(right));
+  return 0;
+}

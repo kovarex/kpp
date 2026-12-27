@@ -1,0 +1,30 @@
+// spec: a function template's explicit argument that an unscoped enumeration's enumerator would narrow takes no part in the call, and a requirement that names such an argument does not hold, as with a number that does not fit
+// factorio: none; until 2026-12-26 the enumerator was cut to fit: the program printed 44 3 true true 1 1
+template<u8 N>
+struct Small
+{
+  static constexpr i32 value = N;
+};
+
+enum { WIDE = 300, FITS = 3 };
+
+template<u8 N> i32 given(i32) { return N; }
+template<i32 N> i32 given(i64) { return N; }
+
+template<i32 N>
+struct Holder
+{
+  enum { WIDTH = N };
+};
+
+template<typename T> concept Narrow = requires { typename Small<T::WIDTH>; };
+
+template<typename T> i32 chosen(Small<T::WIDTH>*) { return 1; }
+template<typename T> i32 chosen(...) { return 2; }
+
+i32 main()
+{
+  std::println(given<WIDE>(1), " ", given<FITS>(1), " ", Narrow<Holder<300>>, " ", Narrow<Holder<3>>, " ",
+               chosen<Holder<300>>(nullptr), " ", chosen<Holder<3>>(nullptr));
+  return 0;
+}

@@ -1,0 +1,47 @@
+// spec: a function template whose signature names a template with arguments that this refuses for the call's, a constant that its parameter does not take or a constraint that does not hold, is no candidate ([temp.deduct] 8): another overload takes the call
+// factorio: none; until 2026-12-26 a constant that does not fit left the overload in: five of the seven second calls took the first function
+template<u8 N> struct Small
+{
+  static constexpr i32 size = 1;
+};
+
+template<typename T> requires (sizeof(T) <= 4) struct Four
+{
+  using Type = i32;
+};
+
+template<i32 N> using SmallOf = Small<N>*;
+template<i32 N> struct Key {};
+
+template<i32 N> i32 byParameter(Small<N>*) { return 1; }
+template<i32 N> i32 byParameter(...) { return 2; }
+
+template<i32 N> i32 byAlias(SmallOf<N>) { return 1; }
+template<i32 N> i32 byAlias(...) { return 2; }
+
+template<typename T> i32 byConstraint(Four<T>*) { return 1; }
+template<typename T> i32 byConstraint(...) { return 2; }
+
+template<i32 N> auto byResult(i32) -> Small<N>* { return nullptr; }
+template<i32 N> i64 byResult(...) { return 2; }
+
+template<i32 N, typename = Small<N>> i32 byDefault(i32) { return 1; }
+template<i32 N> i32 byDefault(...) { return 2; }
+
+template<i32 N> i32 deduced(Key<N>, Small<N>* = nullptr) { return 1; }
+i32 deduced(...) { return 2; }
+
+template<typename T> i32 nested(typename Four<T>::Type) { return 1; }
+template<typename T> i32 nested(...) { return 2; }
+
+i32 main()
+{
+  std::println(byParameter<3>(nullptr), " ", byParameter<300>(nullptr));
+  std::println(byAlias<3>(nullptr), " ", byAlias<300>(nullptr));
+  std::println(byConstraint<i32>(nullptr), " ", byConstraint<i64>(nullptr));
+  std::println(byResult<3>(1) == nullptr, " ", byResult<300>(1));
+  std::println(byDefault<3>(1), " ", byDefault<300>(1));
+  std::println(deduced(Key<3>()), " ", deduced(Key<300>()));
+  std::println(nested<i32>(1), " ", nested<i64>(1));
+  return 0;
+}

@@ -1,0 +1,50 @@
+// spec: a bound that a template's parameters compute is checked in each instance, in an array type of a declaration as in one of its code
+// factorio: none; until 2026-12-26 only the sizeof was an error
+// error: bound_of_an_array_type_that_an_instance_computes_is_error.kpp:12: error: the bound of an array is negative (-1) (in N = 3)
+// error: bound_of_an_array_type_that_an_instance_computes_is_error.kpp:17: error: the bound of an array is negative (-2) (in N = 2)
+// error: bound_of_an_array_type_that_an_instance_computes_is_error.kpp:22: error: the bound of an array is negative (-3) (in N = 1)
+// error: bound_of_an_array_type_that_an_instance_computes_is_error.kpp:27: error: the bound of an array is negative (-1) (in T = Minus)
+// error: bound_of_an_array_type_that_an_instance_computes_is_error.kpp:32: error: the bound of an array is negative (-1) (in N = 3)
+// error: bound_of_an_array_type_that_an_instance_computes_is_error.kpp:33: error: the bound of an array is negative (-2) (in N = 3)
+// error: bound_of_an_array_type_that_an_instance_computes_is_error.kpp:34: error: this sizeof is no constant the compiler could evaluate: an array without a length, or whose length is itself no constant, has no size (in counted<3>(), requested by main())
+template<i32 N> struct Pointer
+{
+  i32 (*rows)[N - 4] = nullptr;
+};
+
+template<i32 N> struct Aliased
+{
+  using Row = i32[N - 4];
+};
+
+template<i32 N> struct Giving
+{
+  i32 (*give())[N - 4] { return nullptr; }
+};
+
+template<typename T> struct Sized
+{
+  i32 (*rows)[T::size] = nullptr;
+};
+
+template<i32 N> i32 counted()
+{
+  i32 (*rows)[N - 4] = nullptr;
+  using Row = i32[N - 5];
+  return rows ? 1 : i32(sizeof(Row));
+}
+
+struct Minus
+{
+  static constexpr i32 size = -1;
+};
+
+i32 main()
+{
+  i32 sum = i32(sizeof(Pointer<7>)) + i32(sizeof(Aliased<7>::Row)) + i32(sizeof(Giving<7>)) + counted<7>();
+  sum += i32(sizeof(Pointer<3>));
+  sum += i32(sizeof(Aliased<2>));
+  sum += i32(sizeof(Giving<1>));
+  sum += i32(sizeof(Sized<Minus>));
+  return sum + counted<3>();
+}

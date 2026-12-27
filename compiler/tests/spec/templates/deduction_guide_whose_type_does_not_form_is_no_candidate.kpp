@@ -1,0 +1,35 @@
+// spec: a deduction guide whose parameters' types or whose own type name a template with arguments that this refuses for the ones deduced is no candidate ([over.match.class.deduct] 1, [temp.deduct] 8), nor is a constructor: another guide deduces the class
+// factorio: none; until 2026-12-26 it printed 8 8 twice: the guide was taken, and its type was another class
+template<u8 N> struct Small
+{
+  i32 value = 0;
+};
+
+template<i32 N> struct Key {};
+
+template<typename T> struct Kept
+{
+  T value = T();
+
+  template<typename... As> Kept(As...) {}
+};
+
+template<i32 N> Kept(Key<N>, Small<N>* = nullptr) -> Kept<i64>;
+template<typename K> Kept(K) -> Kept<i8>;
+
+template<typename T> struct Of
+{
+  T value = T();
+
+  template<typename... As> Of(As...) {}
+};
+
+template<i32 N> Of(Key<N>) -> Of<Small<N>*>;
+template<typename K> Of(K) -> Of<i8>;
+
+i32 main()
+{
+  std::println(sizeof(Kept(Key<3>()).value), " ", sizeof(Kept(Key<300>()).value));
+  std::println(sizeof(Of(Key<3>()).value), " ", sizeof(Of(Key<300>()).value));
+  return 0;
+}

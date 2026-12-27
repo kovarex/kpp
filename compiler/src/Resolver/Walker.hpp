@@ -47,6 +47,8 @@
     const Ty* deducedLocal = nullptr;  // the type that walkDecl just deduced for a variable, an `auto` one's, for walkLocalDecl
     Decl* declaredBeforeInit = nullptr; // a local walkDecl declares after its type, before its initializer (walkLocalDecl)
     Type* initTypeWalked = nullptr;     // `T x(args)`: the type its initializer, the parser's `T(args)`, shares, walked as the declaration's
+    const Type* boundsSaid = nullptr;   // the array type of the variable declared here, whose bounds checkArrayBounds says
+    const Type* runtimeBound = nullptr; // that of `new T[n]`, whose first bound is no constant
     const Expr* unmade = nullptr;       // the call that is a decltype's operand: it makes no object ([dcl.type.decltype] 2)
     // What a decltype's operand e is that may be such a call: e, or what its parentheses or its last comma give.
     static const Expr* madeLast(const Expr* e);
@@ -207,7 +209,7 @@
     // whose walk adds one is not met, as C++'s overload resolution finds no candidate for it (until 2026-11-18 the
     // requirement was met, `requires { value.f(); }` true for a const value).
     uint32_t probeErrors = 0;
-    bool inSpecializationPattern = false; // a class specialization's arguments, which no instance walks again
+    bool inSpecializationPattern = false; // a class's or a variable's specialization's arguments, which no instance walks again
     // A probe's names that nothing declares, kept for the walker that made it (a requires-expression in a template's own
     // walk or in a function that is no template), which reports them: in a requirement that depends on nothing they are
     // an error as anywhere, never a requirement false (C++'s two phases; until 2026-11-10 silently false, or true for a
@@ -363,14 +365,14 @@
     Decl* absentNamed(const QualifiedName& name);
     // A name's parts, without their template arguments ("outer::Cell").
     std::string partsText(const QualifiedName& name) const;
-    // The names a variable template specialization's arguments write (`hasBig<T, VoidT<typename T::Big>>`): one nothing
-    // declares is an error, as in C++ (until 2026-11-10 the specialization silently matched nothing, and its instances were
-    // the primary's); one whose qualifier depends on a parameter is its instances' to judge. A class's: walkClass.
-    void checkSpecializationNames(Decl* d, const QualifiedName& name);
     // The constants that a specialization's arguments write (`template<> struct Spec<held>`, a function's, a variable's): one
-    // that the compiler cannot evaluate is an error, for which of the template's uses it is for is not known. (Not in a class
-    // template's body, whose instances decide them.)
-    void checkSpecializationConstants(Decl* d, const QualifiedName& name);
+    // that the compiler cannot evaluate is an error (true), for which of the template's uses it is for is not known. (Not in a
+    // class template's body, whose instances decide them.)
+    bool checkSpecializationConstants(Decl* d, const QualifiedName& name);
+    // The arguments that a class's or a variable's specialization is for, given to the template that it is of as a use gives them
+    // (`template<> struct Small<300>`, `template<typename T> struct Pair<T, 3>`): the specialization is for no use of the template
+    // where that takes none of them.
+    void checkSpecializationArguments(Decl* d);
 
     // The function's copy by whose use what is wrong in the code walked counts; none where it counts by something else: plain
     // code's, a generic lambda's for a call, an initializer's check's.
@@ -605,6 +607,13 @@
     // where its template parameters are known (not in a template's own walk: in its instances);
     // `int a[] = {1, 2}` has its bound from the list, `new T[n]` a run-time one.
     void checkArrayBounds(VariableDecl* v);
+    // The same of an array type written anywhere else: a pointer's or a reference's (`i32 (*p)[n]`), an alias's, a template's argument,
+    // a cast's, all but the first of `new T[2][n]`.
+    void checkWrittenBound(ArrayType* a);
+    // Whether this is the walk of a template's code whose instances tell what constant is, written for constant parameter p after
+    // the arguments `earlier` (null: the bound of an array): what no parameter decides is told once, in the template's own walk,
+    // and what those of a class around decide with its instance.
+    bool instancesTell(Node* constant, TemplateParamDecl* p = nullptr, const Subst* earlier = nullptr);
 
     // An expression statement that discards a call's result where the function, or the class or
     // enumeration it returns, is [[nodiscard]]: a warning, as C++ compilers give (a cast to void
@@ -783,8 +792,19 @@
     // template's constraints checked for the arguments written, as C++ checks them where the specialization is named
     // ([temp.names] 8); one that they do not satisfy is a compile error (Impl::unmetConstraint).
     void checkTemplateConstraints(NamedType* t, const Lookup& l);
+    // An error of a name's written arguments: in a template's own walk too, which tells what none of its parameters decides
+    // (`One<N>` of a `template<typename T> struct One`, `Small<300>`), its instances the rest.
+    void reportName(uint32_t token, const std::string& message, Node* because = nullptr);
+    // One that names alone decide, which a template's own walk and an instance's say alike.
+    void reportNameItself(uint32_t token, const std::string& message);
     // All of these of the name t of a class, alias or variable template, which l found.
     void checkTemplateArguments(NamedType* t, const Lookup& l);
+    // The names that the template named by t writes, under t's arguments: an alias's type ([temp.alias] 2), a variable's, the
+    // default arguments that t leaves to it. What is wrong in them is told where t is written.
+    void checkTemplateUsed(NamedType* t, const Lookup& l);
+    // The names in root, a type or a constant that a declaration writes, that template arguments decide: of a class template's
+    // declarations for an instance (Impl::checkInstanceNames), and of a template that a name uses.
+    void checkNamesIn(Node* root);
     // The same of a name in an expression, which l found: a variable template's (`typeVar<i32, i32>`), and a class's or an
     // alias's that a call makes an object of (`Small<300>()`, `Four<i64>()`). (Until 2026-12-24 a call's were not checked:
     // Small<300>() was a Small<44>, silently, where the type's name in `Small<300>{}` was an error.)
@@ -2124,6 +2144,10 @@
     // A class template instance's own declarations (Impl::checkInstanceUsingDeclarations, once per instance, outside any
     // walk): their errors are the instance's, reported as found (reportInInstance).
     bool instanceDeclarations = false;
+    // The names that a template writes, checked for a name that uses it (checkTemplateUsed): what is wrong in the first of them,
+    // which that name's own walk tells, and how many such templates it was reached through.
+    std::string* usedError = nullptr;
+    uint32_t usedDepth = 0;
     // A walk of a copy that keeps the closures, the classes and the enumerations of the nodes copied (InstanceCopier::keepClosures),
     // as code generation's walk of its own copy for one element does: what a class declares in turn is walked where it is written;
     // and, in the check of an initializer (initializerOf), in a copy of each (checkKeptType), whose errors are the check's. The
@@ -3253,8 +3277,9 @@
   std::pair<const InstanceRecord*, const void*> checkReadInitializer(const InitializerRead& read);
   // f's instance for args, as code generation asks for it: a copy typed once, by whoever asks first (GlobalScope::instanceBody).
   InstanceRecord* functionInstance(FunctionDecl* f, const TemplateArgs& args, const Ty* objectType);
-  // Sets up w, a walk of the declarations in class template c's class, for the arguments subst of an instance of it.
-  void setUpDeclarationsWalk(Walker& w, ClassDecl* c, const Subst& subst);
+  // Sets up w, a walk of the declarations in class template c's class (or in an enumeration of an instance), for the arguments
+  // subst of an instance of it.
+  void setUpDeclarationsWalk(Walker& w, Decl* c, const Subst& subst);
   // w set up for v's initializer in that instance: in v's scope, its template parameters and the loop variables of subst named,
   // `this` the instance's.
   void setUpInitializerWalk(Walker& w, VariableDecl* v, const ArgumentsOfCode& of);

@@ -1,0 +1,32 @@
+// spec: a static_assert among the members of an enumeration template, or of a class template's enumeration, is checked for each instance that something looks into, as a class's is (design.md 8.4)
+// factorio: none; until 2026-12-27 neither of the static_asserts was evaluated, silently
+// error: static_assert_in_an_enumeration_of_an_instance_is_checked_is_error.kpp:9: error: static assertion failed: "a slot is small" (8 <= 4) (in Slot<int64>)
+// error: static_assert_in_an_enumeration_of_an_instance_is_checked_is_error.kpp:19: error: static assertion failed: "a side is small" (8 <= 4) (in Row<double>::Side)
+template<typename T> enum class Slot : u8
+{
+  { First, Second }
+
+  static_assert(sizeof(T) <= 4, "a slot is small");
+  i32 bytes() const { return i32(sizeof(T)) * (this == First ? 1 : 2); }
+};
+
+template<typename T> struct Row
+{
+  enum class Side : u8
+  {
+    { Left, Right }
+
+    static_assert(sizeof(T) <= 4, "a side is small");
+    bool isLeft() const { return this == Left; }
+  };
+  Side side = Side::Right;
+};
+
+i32 main()
+{
+  std::println(Slot<i32>::Second.bytes(), Slot<i64>::Second.bytes());
+  std::println(Row<i8>().side.isLeft(), Row<f64>().side.isLeft());
+  Slot<i16*>* unused = nullptr; // (only named)
+  std::println(unused == nullptr);
+  return 0;
+}

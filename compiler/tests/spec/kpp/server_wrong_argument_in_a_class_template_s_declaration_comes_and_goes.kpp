@@ -1,0 +1,173 @@
+// spec: a compile server says an error in the declarations of a class template's instance when an edit of a function's body names that instance or an edit of another template's parameter or constraint makes it wrong, and no longer when it is taken back
+// factorio: none; until 2026-12-26 neither was an error, on a build from scratch either: the second program printed 70 1
+// steps: any
+//--- step: the program
+i32 main()
+{
+  std::println(counted(), " ", asked());
+  return 0;
+}
+// expect: 3 1
+//--- file: holder.kpp
+template<typename T, i32 N> struct Holder
+{
+  Small<N>* small = nullptr;
+  Four<T>* four = nullptr;
+  i32 count = N;
+};
+//--- file: parts.kpp
+template<u16 N> struct Small
+{
+  i32 value = N;
+};
+
+template<typename T> requires (sizeof(T) <= 8) struct Four
+{
+  T value = T();
+};
+//--- file: use.kpp
+i32 counted()
+{
+  return Holder<i32, 3>().count;
+}
+
+i32 asked()
+{
+  return Holder<i64, 4>().count == 4 ? 1 : 0;
+}
+//--- step: a function's body names another instance
+i32 main()
+{
+  std::println(counted(), " ", asked());
+  return 0;
+}
+// error: holder.kpp:3: error: a template argument narrows 70000 to uint16, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in T = int32, N = 70000)
+//--- file: holder.kpp
+template<typename T, i32 N> struct Holder
+{
+  Small<N>* small = nullptr;
+  Four<T>* four = nullptr;
+  i32 count = N;
+};
+//--- file: parts.kpp
+template<u16 N> struct Small
+{
+  i32 value = N;
+};
+
+template<typename T> requires (sizeof(T) <= 8) struct Four
+{
+  T value = T();
+};
+//--- file: use.kpp
+i32 counted()
+{
+  return Holder<i32, 70'000>().count / 1'000;
+}
+
+i32 asked()
+{
+  return Holder<i64, 4>().count == 4 ? 1 : 0;
+}
+//--- step: the instance of the program before
+i32 main()
+{
+  std::println(counted(), " ", asked());
+  return 0;
+}
+// expect: 3 1
+//--- file: holder.kpp
+template<typename T, i32 N> struct Holder
+{
+  Small<N>* small = nullptr;
+  Four<T>* four = nullptr;
+  i32 count = N;
+};
+//--- file: parts.kpp
+template<u16 N> struct Small
+{
+  i32 value = N;
+};
+
+template<typename T> requires (sizeof(T) <= 8) struct Four
+{
+  T value = T();
+};
+//--- file: use.kpp
+i32 counted()
+{
+  return Holder<i32, 3>().count;
+}
+
+i32 asked()
+{
+  return Holder<i64, 4>().count == 4 ? 1 : 0;
+}
+//--- step: a constraint that the instance's name does not meet
+i32 main()
+{
+  std::println(counted(), " ", asked());
+  return 0;
+}
+// error: holder.kpp:4: error: Four<int64>: the requires clause of Four is not satisfied
+//--- file: holder.kpp
+template<typename T, i32 N> struct Holder
+{
+  Small<N>* small = nullptr;
+  Four<T>* four = nullptr;
+  i32 count = N;
+};
+//--- file: parts.kpp
+template<u16 N> struct Small
+{
+  i32 value = N;
+};
+
+template<typename T> requires (sizeof(T) <= 4) struct Four
+{
+  T value = T();
+};
+//--- file: use.kpp
+i32 counted()
+{
+  return Holder<i32, 3>().count;
+}
+
+i32 asked()
+{
+  return Holder<i64, 4>().count == 4 ? 1 : 0;
+}
+//--- step: and one that it does
+i32 main()
+{
+  std::println(counted(), " ", asked());
+  return 0;
+}
+// expect: 3 1
+//--- file: holder.kpp
+template<typename T, i32 N> struct Holder
+{
+  Small<N>* small = nullptr;
+  Four<T>* four = nullptr;
+  i32 count = N;
+};
+//--- file: parts.kpp
+template<u16 N> struct Small
+{
+  i32 value = N;
+};
+
+template<typename T> requires (sizeof(T) <= 8) struct Four
+{
+  T value = T();
+};
+//--- file: use.kpp
+i32 counted()
+{
+  return Holder<i32, 3>().count;
+}
+
+i32 asked()
+{
+  return Holder<i64, 4>().count == 4 ? 1 : 0;
+}

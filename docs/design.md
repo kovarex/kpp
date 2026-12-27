@@ -104,8 +104,10 @@ Clang's model, one file at a time with every name declared before its use, canno
   - A constant that a type of the signature writes takes part, as a type does ([temp.deduct] 8): a template argument
     (`Helper<Data (*)(), &T::info>*`, `Size<sizeof(T::field)>*`) or an array's length that has no type for the deduced
     arguments, does not convert to its parameter's type or does not fit it removes the candidate, also where the type
-    drops it (`VoidT<Size<sizeof(T::field)>>`). So it is in a constant parameter's type, a default template argument, a
-    requirement and a partial specialization's pattern.
+    drops it (`VoidT<Size<sizeof(T::field)>>`), and so does a template's own constant parameter: `f<300>(nullptr)` of a
+    `template<i32 N> i32 f(Small<N>*)`, where Small's parameter is a u8. So it is in a constant parameter's type, a
+    default template argument, a requirement, a partial specialization's pattern, a deduction guide, a constructor that
+    deduces its class's arguments and the signature of a generic lambda, which then takes no call.
   - So does a template argument written in an expression of the signature, a call's explicit one or a name's
     (`decltype(tag<typename T::Row>(0))`, `Holder<T::count>::value`): one that names nothing for the deduced arguments
     removes the candidate, and the call is never of another overload with the argument left out.
@@ -303,8 +305,26 @@ Clang's model, one file at a time with every name declared before its use, canno
 - A template argument of the other kind than its parameter is an error where it is written: a value for a type
   parameter ([temp.arg.type] 1: `Box<5>`, `Box<flag>`, `Box<bool(flag)>`), a type for a constant parameter
   ([temp.arg.nontype] 2: `Pick<i32>`, `Pick<bool(Thing)>`), a class template's, an alias template's and a variable
-  template's, in a type, in a qualifier and in an expression, and in an instance where the argument is one of the
-  template's parameters (`Box<N>` of a constant N).
+  template's, in a type, in a qualifier and in an expression. `Box<N>` of a template's constant parameter N is one in
+  that template, whether or not an instance is made.
+- The arguments that a template's code, its requires clause too, gives another template are checked, their kinds, the
+  constants' fit and the other template's constraints: in the template itself what none of its parameters decides, the
+  rest (the value of a `noexcept(...)` and of a requires-expression too) with each instance, as C++ makes its parts
+  ([temp.inst] 3):
+  - What the declarations of a class template write, used or not, with each instance that something looks into: its
+    bases, the types of its members, its functions' parameters and results, its aliases, the values of its unscoped
+    enumerations, its friends, the parameters of its member templates and the patterns of their partial
+    specializations; a name inside a `decltype`, a `sizeof` or an array's bound there too, and an argument written with
+    the class's own constant, enumerator or alias (`static constexpr i32 K = N * 100;`, `Small<K>* small;`).
+  - What only a use needs, where it is used: a function's body, default arguments and noexcept, an initializer, a
+    scoped enumeration's values, a nested class's declarations.
+  - What the constraints of a member template, a member function or a generic lambda name, where they are asked
+    ([temp.inst] 17).
+  - What an alias template, a variable template's type or a default template argument writes, where the template is
+    named: "Alias<300>: a template argument narrows 300 to uint8, Small's N".
+- The arguments that a specialization of a class or variable template is for are checked as a use's are: `template<>
+  struct Small<300>`, `template<typename T> struct Pair<T, 3>` where the second parameter is a type, more arguments than
+  the template has, or ones that do not meet its constraints, are errors where the specialization is written.
 - A template template parameter takes a template with the parameters it asks for ([temp.arg.template] 3): each a type, a
   constant or a template as its own list says, a constant of a type that the list's converts to, any number of them
   where the list has a pack, and default arguments or a pack for those that the list has no more. A type, an instance
@@ -331,11 +351,12 @@ Clang's model, one file at a time with every name declared before its use, canno
 - A member template of a class template's instance is another template in each instance: `Take<Outer<i64>::Inner>` and
   `Take<Outer<i8>::Inner>` are two classes, each with its own static members, and `TT<i8>` in the first is
   `Outer<i64>::Inner<i8>`. A member alias template is given so too (`Take<Outer<i64>::Size>`).
-- A constant argument converts to its parameter's type as a converted constant expression does ([expr.const]): a
-  pointer to a function, to a member or to an object only by qualifications, a lost `noexcept` or nullptr, no scoped
-  enumerator to an integer, no integer to an enumeration or a pointer. Another one is an error where it is written,
-  "a template argument of type int64 Base::* does not convert to int32 Base::*, the type of Read's M"; a function
-  template it is written for is no candidate while the call has another.
+- A constant argument converts to its parameter's type as a converted constant expression does ([expr.const]): a number,
+  an unscoped enumerator's too, to a type that holds it (`Small<WIDE>` of a `u8` parameter is an error where WIDE is
+  300), a pointer to a function, to a member or to an object only by qualifications, a lost `noexcept` or nullptr, no
+  scoped enumerator to an integer, no integer to an enumeration or a pointer. Another one is an error where it is
+  written, "a template argument of type int64 Base::* does not convert to int32 Base::*, the type of Read's M"; a
+  function template it is written for is no candidate while the call has another.
 - **A function as a template argument** is its name, with or without `&`, in parentheses or not; one that is called on
   an object is `&Reader::read`. The parameter's type chooses the function as a function pointer's does ([over.over]):
   with `template<i32 (*F)(i64)> struct Take`, `Take<&two>` is the plain `two(i64)`, and where there is none the
@@ -674,6 +695,11 @@ re2, a vendor's SDK) gets a thin C interface or a port.
   `T[0]` does, and `T[N]` deduces no N from it. Its traits are clang's builtins' (which libc++'s std traits are): an
   object of no elements, of 0 bytes, constructed and destroyed as its element type is (isDefaultConstructible,
   isTriviallyDestructible, isTrivial true for `i32[0]`), and isArray false.
+- **Array bounds.** The bound of an array's type is a constant and not negative wherever the type is written
+  ([dcl.array] 1): a variable's, a parameter's (`i32 values[count]`), a template argument's (`Kind<i32[n]>`), an
+  alias's, a cast's. Only the first bound of `new T[n][3]` may be any number. A bound in a template that none of its
+  parameters decides is judged in the template, another with each instance; a function whose signature writes a negative
+  bound for a call's arguments is no candidate, and a requirement that does is not met.
 - **alloca.** `alloca` (imported with malloc.h) and `_alloca` allocate stack memory, aligned to 16, that lasts until
   the calling function returns, in a loop or an ended block too. A compile-time evaluation that reaches either is no
   constant.
@@ -1027,7 +1053,9 @@ enum is an error; such a method's body does not name `this` yet (an error).
 
 In the enumeration's own values an enumerator is a number, as in C++ ([dcl.enum] 5): of the fixed underlying type
 (i32 for an enum class without one), else of the type its value has. So `Both = First | 2` calls no `operator|` that
-the program declares for the enumeration.
+the program declares for the enumeration. A bare name there is an enumerator before it or what is around the
+enumeration (`A = count` beside a `constexpr i32 count`), never one of the members that every enum has: that is
+`Color::count`.
 
 An enum may declare constructors, as a class does (`Direction() { this = None; }`). Its default constructor makes
 every value of it that has no initializer, wherever kpp would make it zero: a local, a global, a static, a member, an
@@ -1092,6 +1120,12 @@ enum), which C++ has not. Each instance is a type of its own, as an enumeration 
 PlaySound::True;` is an error), a static method called through an instance or its alias (`DragBuild::fromBool(b)`)
 is that instance's and returns it, and a function template deduces Tag from `const NamedBool<Tag>&`. Inside its body
 the name alone is the instance it is in. Named without arguments outside it, or with the wrong number, it is no type.
+
+An instance's enumeration, a class template's or an enumeration template's, is checked as an instance of a class
+template is, once something looks into it ("A class's instance where something looks into it"): an enumerator of it, its
+underlying type, a member. What is checked are its static_asserts and the declarations of its members: the names in
+them, the access to those and the arguments that they give templates (section 3). One that is only named (`Slot<T>*
+slot;`) is not checked, nor where `--debug-info` describes it.
 
 **8.5 Typed unions**, `union enum`: an enum whose every value carries a typed payload, stored as the tag plus storage
 for the largest alternative.
@@ -3183,9 +3217,10 @@ A declaration that exists in the current scope only when a constant condition ho
   copy;` is an error there, and `using Third = decltype(This::third);` where the program names `S<1>::Third`). A
   constructor's member initializer for a `when` member exists exactly when the member does, as part of that member's
   declaration: an instance without it does not check it.
-- A condition that is no constant in an instance is an error of that instance, said at the member. So is a condition
-  that asks about the instance it is a member of what the member itself decides (`when (sizeof(S<N>) > 4)`); it may ask
-  about another one (`S<N - 1>`).
+- A condition that is no constant in an instance is an error of that instance, said at the member. So is a condition in
+  which a template refuses the instance's arguments (`when (Small<N>::value == 44)` of a `template<u8 N> struct Small`,
+  for an N of 300), and one that asks about the instance it is a member of what the member itself decides (`when
+  (sizeof(S<N>) > 4)`); it may ask about another one (`S<N - 1>`).
 - Several `when` declarations may declare one name in one scope, as an `#ifdef`/`#else` pair did: `when
   (config::debug) DebugTimer timer("x"); when (!config::debug) NullTimer timer("x");`. It is decided at compile time:
   where two of them exist at once, in a configuration or a template instance, that is a clash and a compile error
@@ -4512,13 +4547,13 @@ program uses the copy it is in: code generation emits the function, takes the in
 constant runs or reads it, one of plain code or of an instance's copy that is used itself.
 
 **A class's instance where something looks into it.** An instance of a class template is checked (its static_asserts,
-the names in its declarations and their access, its overrides, the values of its unscoped enumerations) once something
-looks into it: a name in it, its bases, its layout. That is where C++ instantiates the class, which has to be complete
-there ([temp.inst] 2). One that is only named is not checked: a pointer's or a reference's (`Node<T>* next;`), an
-argument of another instance, the class that std::Conditional did not choose, a member function's parameter or result.
-What is wrong in it for its arguments is no error, and a class whose declarations name further instances of itself
-(`typename Sized<List<List<T>>, 4>::Type` in List<T>) has an end. Nor is one made of a closure or of a class that a
-template's body declares, as the template is written (`Box<decltype(f)>` of a lambda f that holds a T): its instances'
+the names in its declarations, their arguments and their access, its overrides, the values of its unscoped enumerations)
+once something looks into it: a name in it, its bases, its layout. That is where C++ instantiates the class, which has
+to be complete there ([temp.inst] 2). One that is only named is not checked: a pointer's or a reference's (`Node<T>*
+next;`), an argument of another instance, the class that std::Conditional did not choose, a member function's parameter
+or result. What is wrong in it for its arguments is no error, and a class whose declarations name further instances of
+itself (`typename Sized<List<List<T>>, 4>::Type` in List<T>) has an end. Nor is one made of a closure or of a class that
+a template's body declares, as the template is written (`Box<decltype(f)>` of a lambda f that holds a T): its instances'
 own are checked. An alias that forms no type for the instance's arguments (`using Type = decltype(T::value);` of a T
 without value) is an error where the program names it. The resolver marks the type where it reads a class's definition
 or takes the arguments that its declarations are read with (TypeTable::lookInto). What the declarations of an instance

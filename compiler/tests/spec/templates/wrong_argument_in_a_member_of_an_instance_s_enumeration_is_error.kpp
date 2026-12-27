@@ -1,0 +1,87 @@
+// spec: the declarations of the members of an enumeration template, and of a class template's enumeration, are made with the instance, as a class's are: an argument that a template named there does not take is an error (design.md 3, 8.4)
+// factorio: none; until 2026-12-27 all of them were taken, silently
+// error: wrong_argument_in_a_member_of_an_instance_s_enumeration_is_error.kpp:25: error: a template argument narrows 300 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in N = 300)
+// error: wrong_argument_in_a_member_of_an_instance_s_enumeration_is_error.kpp:31: error: a template argument narrows 300 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in N = 300)
+// error: wrong_argument_in_a_member_of_an_instance_s_enumeration_is_error.kpp:37: error: a template argument narrows 300 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in N = 300)
+// error: wrong_argument_in_a_member_of_an_instance_s_enumeration_is_error.kpp:43: error: a template argument narrows 300 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in N = 300)
+// error: wrong_argument_in_a_member_of_an_instance_s_enumeration_is_error.kpp:49: error: a template argument narrows 300 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in N = 300)
+// error: wrong_argument_in_a_member_of_an_instance_s_enumeration_is_error.kpp:51: error: a template argument narrows 300 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in N = 300)
+// error: wrong_argument_in_a_member_of_an_instance_s_enumeration_is_error.kpp:63: error: a template argument narrows 300 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in N = 300)
+// error: wrong_argument_in_a_member_of_an_instance_s_enumeration_is_error.kpp:71: error: a template argument for One's T, a type parameter, is 'N', a constant parameter ([temp.arg.type] 1): C++ refuses it
+template<u8 N> struct Small
+{
+  static constexpr i32 value = N;
+};
+
+template<typename T> struct One
+{
+  static constexpr i32 value = i32(sizeof(T));
+};
+
+template<i32 N> enum class Taking : u8
+{
+  { A, B }
+
+  i32 with(Small<N>*) const { return i32(this); }
+};
+template<i32 N> enum class Giving : u8
+{
+  { A, B }
+
+  Small<N>* made() const { return nullptr; }
+};
+template<i32 N> enum class Holding : u8
+{
+  { A, B }
+
+  static Small<N>* held = nullptr;
+};
+template<i32 N> enum class Naming : u8
+{
+  { A, B }
+
+  using Part = Small<N>;
+};
+template<i32 N> enum class Turning : u8
+{
+  { A, B }
+
+  operator Small<N>*() const { return nullptr; }
+};
+template<i32 N> enum class Under : std::Conditional<Small<N>::value == 44, u8, u16>
+{
+  { A, B }
+
+  i32 number() const { return i32(this); }
+};
+template<i32 N> struct Row
+{
+  enum class Side : u8
+  {
+    { Left, Right }
+
+    i32 with(Small<N>*) const { return i32(this); }
+  };
+  Side side = Side::Right;
+};
+template<i32 N> enum class Always : u8
+{
+  { A, B }
+
+  i32 with(One<N>*) const { return i32(this); } // (whatever N is)
+};
+
+i32 main()
+{
+  std::println(i32(Taking<30>::B), i32(Giving<30>::B), i32(Holding<30>::B));
+  std::println(i32(Naming<30>::B), i32(Turning<30>::B), i32(Under<30>::B));
+  std::println(i32(Row<30>().side));
+  std::println(i32(Taking<300>::B));
+  std::println(i32(Giving<300>::B));
+  std::println(i32(Holding<300>::B));
+  std::println(i32(Naming<300>::B));
+  std::println(i32(Turning<300>::B));
+  std::println(i32(Under<300>::B));
+  std::println(i32(Row<300>().side));
+  return 0;
+}

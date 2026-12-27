@@ -298,61 +298,20 @@ auto codegen::Emitter::enumeratorValue(EnumeratorDecl* en, const Ty* type) -> in
   // Of an instance (`Tm<3>::value`): as the interpreter computes it from the instance's arguments.
   if (const Ty* instance = enumInstance(type))
   {
-    // What takes the value depends on the written values that lead to it and on what evaluating them ran and read: a compile server
-    // emits it again once one of them read a change (rebuildModules' edited and rechecked), and generates the program in full when a text
-    // written once for the program holds one (Shared::enumeratorsHeld). Until 2026-12-23 the code kept the value it had where its
-    // function read nothing of the change, SILENT: `i32(Holds<Item>::Kind::First)` in main, with `First = requires (const T& t) {
-    // t.hidden(); } ? 8 : 4` (spec kpp/server_enumerator_of_an_instance_that_reads_a_change_has_its_new_value).
-    auto taken = [&](const InstanceEnumerator& e)
-    {
-      for (const void* d : e.read)
-        noteHeld(d);
-      if ((emittingShared || enumeratorsShared) && GlobalScope::recordsDependencies())
-      {
-        std::lock_guard lock(sh.variableValuesMutex);
-        sh.enumeratorsHeld.insert(e.read.begin(), e.read.end());
-      }
-      return e.value;
-    };
-    std::pair<Decl*, const Ty*> key{en, instance};
-    if (auto known = instanceEnumerators.find(key); known != instanceEnumerators.end())
-      return taken(known->second);
-    bool layoutFailed = false;
-    ConstContextScope context(*this, en->parent);
-    GlobalScope::clearConstantReason();
-    GlobalScope::EnumeratorReads reads(global, static_cast<EnumDecl*>(en->parent)); // (as those below)
-    InstanceEnumerator found;
-    for (Decl* d : static_cast<EnumDecl*>(en->parent)->enumerators)
-    {
-      if (d->kind == NodeKind::EnumeratorDecl && static_cast<EnumeratorDecl*>(d)->value)
-        found.read.push_back(d);
-      if (d == en)
-        break;
-    }
-    std::optional<ConstValue> v;
-    {
-      Restore<std::vector<const void*>*> notesRestore(notesKept);
-      notesKept = &found.read;
-      v = global.evaluateEnumerator(en, instance, foldHooks(en, layoutFailed));
-    }
-    if (!v || v->kind != ConstValue::Kind::Int)
-    {
-      // An enumerator's value is a constant expression: a signed overflow is an error, said with its reason.
-      std::string why = GlobalScope::constantReason();
-      auto* enumeration = static_cast<EnumDecl*>(en->parent);
-      Decl* cls = enumeration && enumeration->name.empty() ? enumeration->parent : nullptr;
-      std::string of = cls && cls->kind == NodeKind::ClassDecl ? "an unnamed enumeration of " + types.toString(types.classType(cls, instance->args), &symbols)
-                                                               : types.toString(instance, &symbols);
-      Restore<ParsedFile*> fileRestore(currentFile);
-      currentFile = enumeration && enumeration->file ? enumeration->file : currentFile; // (said at the enumerator, whose tokens are its file's)
-      if (why.empty())
-        unsupported(en, "the enumerator " + sym(en->name) + " of " + of + ", no constant the compiler could evaluate");
-      fail(en, "the enumerator " + sym(en->name) + " of " + of + " is no constant the compiler could evaluate: " + why);
-    }
-    found.value = v->i;
-    std::sort(found.read.begin(), found.read.end());
-    found.read.erase(std::unique(found.read.begin(), found.read.end()), found.read.end());
-    return taken(instanceEnumerators[key] = std::move(found));
+    types.lookInto(instance); // (its value may be known from a description of the enumeration alone: TypeTable::described)
+    if (const std::optional<int64_t> value = instanceEnumerator(en, instance))
+      return *value;
+    // An enumerator's value is a constant expression: a signed overflow is an error, said with its reason.
+    std::string why = GlobalScope::constantReason();
+    auto* enumeration = static_cast<EnumDecl*>(en->parent);
+    Decl* cls = enumeration && enumeration->name.empty() ? enumeration->parent : nullptr;
+    std::string of = cls && cls->kind == NodeKind::ClassDecl ? "an unnamed enumeration of " + types.toString(types.classType(cls, instance->args), &symbols)
+                                                             : types.toString(instance, &symbols);
+    Restore<ParsedFile*> fileRestore(currentFile);
+    currentFile = enumeration && enumeration->file ? enumeration->file : currentFile; // (said at the enumerator, whose tokens are its file's)
+    if (why.empty())
+      unsupported(en, "the enumerator " + sym(en->name) + " of " + of + ", no constant the compiler could evaluate");
+    fail(en, "the enumerator " + sym(en->name) + " of " + of + " is no constant the compiler could evaluate: " + why);
   }
   auto it = enumeratorValues.find(en);
   if (it != enumeratorValues.end())
@@ -414,6 +373,56 @@ auto codegen::Emitter::enumeratorValue(EnumeratorDecl* en, const Ty* type) -> in
   currentFile = saved;
   it = enumeratorValues.find(en);
   return it == enumeratorValues.end() ? 0 : it->second;
+}
+
+auto codegen::Emitter::instanceEnumerator(EnumeratorDecl* en, const Ty* instance) -> std::optional<int64_t>
+{
+  // What takes the value depends on the written values that lead to it and on what evaluating them ran and read: a compile server
+  // emits it again once one of them read a change (rebuildModules' edited and rechecked), and generates the program in full when a text
+  // written once for the program holds one (Shared::enumeratorsHeld). Until 2026-12-23 the code kept the value it had where its
+  // function read nothing of the change, SILENT: `i32(Holds<Item>::Kind::First)` in main, with `First = requires (const T& t) {
+  // t.hidden(); } ? 8 : 4` (spec kpp/server_enumerator_of_an_instance_that_reads_a_change_has_its_new_value).
+  auto note = [&](const std::vector<const void*>& read)
+  {
+    for (const void* d : read)
+      noteHeld(d);
+    if ((emittingShared || enumeratorsShared) && GlobalScope::recordsDependencies())
+    {
+      std::lock_guard lock(sh.variableValuesMutex);
+      sh.enumeratorsHeld.insert(read.begin(), read.end());
+    }
+  };
+  std::pair<Decl*, const Ty*> key{en, instance};
+  if (auto known = instanceEnumerators.find(key); known != instanceEnumerators.end())
+  {
+    note(known->second.read);
+    return known->second.value;
+  }
+  bool layoutFailed = false;
+  ConstContextScope context(*this, en->parent);
+  GlobalScope::clearConstantReason();
+  GlobalScope::EnumeratorReads reads(global, static_cast<EnumDecl*>(en->parent)); // (as enumeratorValue's)
+  InstanceEnumerator found;
+  for (Decl* d : static_cast<EnumDecl*>(en->parent)->enumerators)
+  {
+    if (d->kind == NodeKind::EnumeratorDecl && static_cast<EnumeratorDecl*>(d)->value)
+      found.read.push_back(d);
+    if (d == en)
+      break;
+  }
+  std::optional<ConstValue> v;
+  {
+    Restore<std::vector<const void*>*> notesRestore(notesKept);
+    notesKept = &found.read;
+    v = global.evaluateEnumerator(en, instance, foldHooks(en, layoutFailed));
+  }
+  std::sort(found.read.begin(), found.read.end());
+  found.read.erase(std::unique(found.read.begin(), found.read.end()), found.read.end());
+  note(found.read);
+  if (!v || v->kind != ConstValue::Kind::Int)
+    return std::nullopt;
+  found.value = v->i;
+  return (instanceEnumerators[key] = std::move(found)).value;
 }
 
 auto codegen::Emitter::literalUnits(LiteralExpr* l) -> StringLiteralUnits

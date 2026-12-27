@@ -260,14 +260,19 @@ public:
   std::vector<const Ty*> classInstances(size_t from = 0);
   // The class template's instance t is looked into: a name in it, its bases, its layout. That is where C++ instantiates the class,
   // which has to be complete there, with the declarations of its members and its static_asserts ([temp.inst] 2, 3); a type that
-  // only names it (`Node<T>* next;`, an argument of another's) does not. Many ask, most of them again.
+  // only names it (`Node<T>* next;`, an argument of another's) does not. Likewise an instance's enumeration, whose members are
+  // declarations as a class's are (design.md 8.4). Many ask, most of them again.
   void lookInto(const Ty* t)
   {
-    if (t->kind == TyKind::Class && !t->args.empty() && !std::atomic_ref<uint8_t>(t->lookedInto).load(std::memory_order_relaxed))
+    if ((t->kind == TyKind::Class || t->kind == TyKind::Enum) && !t->args.empty() &&
+        !std::atomic_ref<uint8_t>(t->lookedInto).load(std::memory_order_relaxed))
       lookIntoFirst(t);
   }
   // Those looked into so far, without qualifiers, from the from-th on, in the order they first were.
   std::vector<const Ty*> instancesLookedInto(size_t from = 0);
+  // The instance's enumeration that this thread describes for a debugger (Emitter::debugTypeNodes), without qualifiers. That is no use
+  // of it, as one that only pointers name is described too: lookInto leaves it.
+  static const Ty*& described();
 private:
   const Ty* intern(const Ty& t);
   void lookIntoFirst(const Ty* t);

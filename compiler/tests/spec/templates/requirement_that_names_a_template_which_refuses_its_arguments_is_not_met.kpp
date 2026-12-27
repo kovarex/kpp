@@ -1,0 +1,54 @@
+// spec: a requires-expression is false where a template that it names refuses the arguments given it ([expr.prim.req] 5): in a type requirement, in an expression, in a parameter's type and in a result's constraint, as a concept and in a function's body
+// factorio: none; until 2026-12-26 three of the concepts held for the second argument, and so did every requirement in a function: named<300>() was 1
+template<u8 N> struct Small
+{
+  static constexpr i32 size = 1;
+  i32 value = 0;
+};
+
+template<typename T> requires (sizeof(T) <= 4) struct Four
+{
+  i32 value = 0;
+};
+
+template<typename T, typename U> concept Whatever = true;
+
+template<i32 N> concept Named = requires { typename Small<N>; };
+template<i32 N> concept Made = requires { Small<N>(); };
+template<i32 N> concept Sized = requires { sizeof(Small<N>); };
+template<i32 N> concept Taken = requires (Small<N>* p) { p; };
+template<typename T> concept TakenFour = requires (Four<T>* p) { p; };
+template<i32 N> concept Given = requires (i32 n) { { n } -> Whatever<Small<N>>; };
+template<typename T> concept GivenFour = requires (i32 n) { { n } -> Whatever<Four<T>>; };
+
+template<i32 N> i32 named() { return requires { typename Small<N>; } ? 1 : 2; }
+template<i32 N> i32 made() { return requires { Small<N>(); } ? 1 : 2; }
+template<i32 N> i32 taken() { return requires (Small<N>* p) { p; } ? 1 : 2; }
+template<typename T> i32 takenFour() { return requires (Four<T>* p) { p; } ? 1 : 2; }
+template<i32 N> i32 given() { return requires (i32 n) { { n } -> Whatever<Small<N>>; } ? 1 : 2; }
+
+template<i32 N> i32 chosen()
+{
+  if constexpr (requires { typename Small<N>; })
+    return Small<N>::size;
+  else
+    return 2;
+}
+
+i32 main()
+{
+  std::println(Named<3>, " ", Named<300>);
+  std::println(Made<3>, " ", Made<300>);
+  std::println(Sized<3>, " ", Sized<300>);
+  std::println(Taken<3>, " ", Taken<300>);
+  std::println(TakenFour<i32>, " ", TakenFour<i64>);
+  std::println(Given<3>, " ", Given<300>);
+  std::println(GivenFour<i32>, " ", GivenFour<i64>);
+  std::println(named<3>(), " ", named<300>());
+  std::println(made<3>(), " ", made<300>());
+  std::println(taken<3>(), " ", taken<300>());
+  std::println(takenFour<i32>(), " ", takenFour<i64>());
+  std::println(given<3>(), " ", given<300>());
+  std::println(chosen<3>(), " ", chosen<300>());
+  return 0;
+}

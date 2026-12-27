@@ -1693,6 +1693,12 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
     const Lookup own = lookupUnqualified(symbol, context, &ofFunction, depth, qualifierOnly, namespaceOnly);
     return own.found != Found::No ? own : lookupUnqualified(symbol, locals->befriending, &ofFunction, depth, qualifierOnly, namespaceOnly);
   }
+  // An enumerator's value names none of the members that its enumeration has by itself, `count`, `values`, `str()`: a bare name is there
+  // what is around the enumeration, as in C++, which has none of them (`constexpr i32 count = 5; enum class Kind { A = count, B };`).
+  if (locals && locals->enumeratorValuesOf && context == locals->enumeratorValuesOf)
+    if (const std::vector<Entry>* own = context->find(symbol);
+        own && !own->empty() && std::all_of(own->begin(), own->end(), [](const Entry& e) { return e.decl && e.decl->builtin; }))
+      context = context->parent;
   Lookup out;
   // The file the name is looked up for (design.md 15), whose private names the search sees: privateFileFor, once.
   const ParsedFile* fileOfName = nullptr;

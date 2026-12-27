@@ -558,6 +558,11 @@
     VariableDecl* concept_ = nullptr;
     bool evaluated = true;
   };
+  // The arguments that name t gives the parameters of def, the class or alias template it names, under ctx (params: def's, after those
+  // of the templates around it), those left to the defaults too. False where one of them is not known.
+  bool argumentsNamed(NamedType* t, Decl* def, Span<Decl*> params, const TypeContext& ctx, int depth, Subst& arguments);
+  // The template with them, for a message.
+  std::string nameWithArguments(Decl* def, Span<Decl*> params, const Subst& arguments);
   // The first one of the template that t names under ctx, l being what t names: the name does not form then ([temp.names] 8).
   std::optional<UnmetConstraint> unmetConstraint(NamedType* t, const Lookup& l, const TypeContext& ctx, int depth);
   std::string unmetText(const UnmetConstraint& unmet);
@@ -569,6 +574,9 @@
   // template, a constrained function) is well-typed under s, probed on a scratch walker; nullopt
   // while one still depends on a parameter.
   std::optional<bool> requirementsHold(RequiresExpr* r, Decl* owner, const Subst& s);
+  // Whether what a requirement writes, a type or an expression, forms where ctx is ([temp.deduct] 8): `typename Small<N>` of a
+  // `template<u8 N> struct Small` does not for an N of 300. One answer for a constraint's and for a body's requires-expression.
+  Formed requirementForms(Node* written, const TypeContext& ctx);
   // The value of a requires-expression that is evaluated in ctx: the one its walk recorded, else (RequiresExpr::value) that of
   // a copy typed there; nullopt while it depends on a parameter or on what ctx does not know.
   std::optional<bool> requirementsMet(RequiresExpr* r, const TypeContext& ctx);
@@ -632,8 +640,13 @@
   // took g(2.5).
   bool constraintsHold(FunctionDecl* f, const Subst& deduced);
   bool constraintsHoldFor(FunctionDecl* f, const Subst& deduced); // (deduced with the arguments around a lambda, constraintsHold)
-  // The call operator of a closure type whose lambda has constraints (`[](Small auto x)`, a requires clause), or null.
+  // The call operator of a closure type whose lambda has constraints (`[](Small auto x)`, a requires clause) or is a template whose
+  // signature writes a template's arguments (`[]<i32 N>(Row<N>) -> Small<N> {...}`), which may not form; null for any other.
   ClosureCall* constrainedClosure(const Ty* closure);
+  // Whether the types that such a lambda's signature writes form for s, its arguments with those around it, as a function template's
+  // do (signatureForms).
+  Formed closureForms(ClosureCall& call, const Subst& s, FormingNote* note = nullptr);
+  bool closureTakes(ClosureCall& call, const Subst& s); // (its constraints hold too)
 
   // An array bound computed in f's signature as written (its result or a parameter's type: `char (*)[B]`, `-> int32
   // (&)[!!(TModels_V<C, Args...>) * 2 - 1]`, Unreal's Refines) that is zero or negative under the deduced arguments, as

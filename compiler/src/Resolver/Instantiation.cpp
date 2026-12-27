@@ -864,6 +864,11 @@ auto GlobalScope::Impl::typeOfConstantParam(TemplateParamDecl* p, LocalStack& na
   return convertType(p->valueType, context, depth + 1);
 }
 
+auto GlobalScope::Impl::isUnscopedEnum(const Ty* t) -> bool
+{
+  return t && t->kind == TyKind::Enum && t->decl && t->decl->kind == NodeKind::EnumDecl && !static_cast<const EnumDecl*>(t->decl)->isClass;
+}
+
 auto GlobalScope::Impl::valueNarrowing(const Ty* a, const Ty* of) -> std::string
 {
   if (!a || a->kind != TyKind::Value || a->decl || a->isObjectValue() || !a->inner || !of || !of->isKnown() || types.isDependent(of))
@@ -874,8 +879,13 @@ auto GlobalScope::Impl::valueNarrowing(const Ty* a, const Ty* of) -> std::string
     return {}; // (a floating parameter takes its argument's value: valueArgumentAs)
   if (from->kind == TyKind::Float)
     return types.toString(a, &symbols) + " to " + types.toString(of, &symbols); // (never a converted constant expression's conversion)
+  if (isUnscopedEnum(from)) // (an enumerator is a number of the type that holds its enumeration's)
+  {
+    const Ty* holds = declaredUnderlying(from);
+    from = holds ? types.unqualified(holds) : types.intType(32);
+  }
   if (from->kind != TyKind::Bool && from->kind != TyKind::Char && from->kind != TyKind::Int)
-    return {}; // (an enumerator: its own rules')
+    return {}; // (a scoped enumeration's converts to none)
   // The value as written: a literal is typed by the parameter's type (templateArgument), its value kept whole, so
   // `Small<300>` of `template<u8 N>` is a u8 of 300 until converted, and `-1` for a u32 one a u32 of -1.
   bool negative = from->kind != TyKind::Bool && a->value < 0 && (!from->isUnsigned || from->bits < 64);
@@ -1877,7 +1887,7 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
   const Ty* u = paramClass;
   if (u && (u->kind == TyKind::Pointer || u->kind == TyKind::MemberPointer) && v->type && (v->type->isArithmetic() || v->type->kind == TyKind::Enum))
     return types.unknown(); // (no number is a pointer)
-  if (u && v->type && v->type->isArithmetic() && u->isArithmetic())
+  if (u && v->type && (v->type->isArithmetic() || isUnscopedEnum(types.unqualified(v->type))) && u->isArithmetic())
     if (const Ty* own = types.valueType(types.unqualified(v->type), v->i); !valueNarrowing(own, u).empty())
       return own;
   if (u && (u->isArithmetic() || u->kind == TyKind::Enum))
@@ -2551,6 +2561,8 @@ auto GlobalScope::Impl::bestCandidate(const std::vector<DeductionCandidate>& can
         *tied = text(*best) + " and " + text(c);
       return nullptr;
     }
+  if (best && !best->undecided.empty())
+    reportCheckerError(best->f->file, best->f->token, best->undecided);
   return best ? best->result : nullptr;
 }
 
@@ -2584,6 +2596,9 @@ auto GlobalScope::Impl::deduceFromGuides(ClassDecl* cls, const std::vector<const
     // until 2026-11-08 they were never checked, G(2.5) took it.
     if (!constraintsHold(g, d))
       continue;
+    const Formed formed = signatureForms(g, d); // (its parameters' types and its target, as a function's signature)
+    if (formed == Formed::No)
+      continue;
     // Its target and parameters as written, under the arguments deduced: a type transform of a parameter
     // (`Holder(U&&) -> Holder<std::RemoveCvRef<U>>`) is the parameter itself in the guide's own type, settled only when
     // the written type is converted with the parameter's argument, so until 2026-11-30 the guide's type with the
@@ -2595,7 +2610,7 @@ auto GlobalScope::Impl::deduceFromGuides(ClassDecl* cls, const std::vector<const
     if (!result || result->kind != TyKind::Class || !result->isKnown() || types.isDependent(result) || mentionsUnknown(result) ||
         (result->decl != cls && !primaryArgumentsOf(result, cls, 0)))
       continue;
-    DeductionCandidate candidate{g, inst, result, {}, true};
+    DeductionCandidate candidate{g, inst, result, {}, true, formed == Formed::Undecided ? undecidedConstant(g, d) : std::string()};
     if (candidateTakes(candidate, argTypes))
       out.push_back(std::move(candidate));
   }
@@ -2784,10 +2799,14 @@ auto GlobalScope::Impl::deduceClassArgs(const Ty* primary, const std::vector<con
       // until 2026-11-08 neither was checked.
       if (!classConstraintsHold(cls, d) || !constraintsHold(ctor, d))
         continue;
+      const Formed formed = signatureForms(ctor, d);
+      if (formed == Formed::No)
+        continue;
       // The better of all that take the arguments, as a call's functions ([over.match.class.deduct] 1). Until 2026-12-22 the
       // first constructor decided: `GArray(type, size, noInitialization)` was a GArray whose allocator is a NoInitialization,
       // by `GArray(const CPPType&, i64, Allocator = {})`, not by the constructor that names the class (Blender).
-      DeductionCandidate candidate{ctor, parametersUnder(own, ft->args, d, ft->variadic), nullptr, {}, false};
+      DeductionCandidate candidate{ctor, parametersUnder(own, ft->args, d, ft->variadic), nullptr, {}, false,
+                                   formed == Formed::Undecided ? undecidedConstant(ctor, d) : std::string()};
       if (!candidateTakes(candidate, given))
         continue;
       // (The arguments may pick a specialization: `W w(&a)` is W<int*>, an instance of W<T*> if there is one.)
@@ -4219,7 +4238,7 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
   }
 }
 
-auto GlobalScope::Impl::forEachElement(Type* pattern, const TypeContext& ctx, const std::function<void(const TypeContext&)>& each) -> std::optional<bool>
+auto GlobalScope::Impl::forEachElement(Node* pattern, const TypeContext& ctx, const std::function<void(const TypeContext&)>& each) -> std::optional<bool>
 {
   // Inside a pattern converted for one element of another expansion (ctx.subst binds its packs to that element,
   // Subst::Pair::pack): this expansion expands the packs it names whole, as C++ expands a pack by the innermost
@@ -4232,7 +4251,7 @@ auto GlobalScope::Impl::forEachElement(Type* pattern, const TypeContext& ctx, co
   Subst wholeSubst;
   const TypeContext whole = expansionContext(ctx, wholeSubst);
   std::vector<Decl*> packs;
-  if (whole.subst && !isBarePack(pattern))
+  if (whole.subst && !(isTypeNode(pattern) && isBarePack(static_cast<Type*>(pattern))))
     packsNamedIn(pattern, *whole.subst, packs, 0, ctx.locals, ctx.scope);
   if (packs.empty())
   {
@@ -6953,6 +6972,9 @@ auto GlobalScope::Impl::fillDefaultTemplateArgs(FunctionDecl* f, Subst& s, Formi
       // call's instance was "the function template f without its argument". A default made here always takes it: the
       // generic type its value was made with is the one a walk left on a decltype, which the threads' order decides.)
       bool madeHere = std::find(defaulted.begin(), defaulted.end(), d) != defaulted.end();
+      // (`template<typename E, E N = 300>` given an i8 for E: the default is no value of that type, [temp.arg.nontype] 2)
+      if (madeHere && argumentForms(p->defaultArg, s.find(d), p, &before, ctx, 1) == Formed::No)
+        return false;
       for (Subst::Pair& q : s.pairs)
         if (q.param == d && q.type && q.type->kind == TyKind::Value && !q.type->decl && !q.type->isObjectValue() &&
             (madeHere || !q.type->inner || !q.type->inner->isKnown() || types.isDependent(q.type->inner) || mentionsUnknown(q.type->inner)) &&

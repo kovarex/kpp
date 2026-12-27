@@ -217,6 +217,8 @@
   // narrowing conversion ([expr.const] 10): what converting value a to of narrows ("300 to uint8": an integer of has no
   // value for, a bool's other than 0 and 1, a floating value for an integral type), or nothing.
   std::string valueNarrowing(const Ty* a, const Ty* of);
+  // Whether t is an enumeration whose enumerators are numbers without a cast (`enum { WIDTH = 300 }`, `enum Kind : u8 { ... }`).
+  static bool isUnscopedEnum(const Ty* t);
   // The first value s binds for params that its parameter's type cannot hold, as valueNarrowing says it, its parameter's
   // index in at; or nothing.
   std::string valueSubstNarrowing(Span<Decl*> params, const Subst& s, int depth, size_t& at);
@@ -438,6 +440,7 @@
     const Ty* result = nullptr;
     std::vector<int> ranks;
     bool guide = false;
+    std::string undecided{}; // the constant in its type that leaves open whether it is one (undecidedConstant), an error where it is taken
   };
   // Whether a is a better candidate for these arguments than b ([over.match.best] 2): by their conversions, then the more
   // specialized template, then the one whose constraints subsume the other's, then a guide before the copy and that before a
@@ -736,7 +739,7 @@
   // An expansion's pattern where ctx binds the packs it names: each, with the context of every element in turn (true); once,
   // with ctx and its packs whole, where ctx binds none of them, and a bare pack's (false: TypeTable::expansion of what the pattern
   // is there is the expansion); nullopt for packs of different lengths, which expand to nothing.
-  std::optional<bool> forEachElement(Type* pattern, const TypeContext& ctx, const std::function<void(const TypeContext&)>& each);
+  std::optional<bool> forEachElement(Node* pattern, const TypeContext& ctx, const std::function<void(const TypeContext&)>& each);
 
   // Whether t stands for any number of types or constants in a list of them (Ty::isExpansion).
   static bool standsForAny(const Ty* t) { return t && t->isExpansion; }

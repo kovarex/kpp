@@ -1,0 +1,76 @@
+// spec: the arguments that a specialization of a class or a variable template is for are given to the template as those of a use are: an argument of the other kind, a constant that does not fit its parameter's type, too many or too few arguments and ones that the template's constraints refuse are an error where the specialization is written, as in C++, whether or not anything uses it
+// factorio: none; until 2026-12-26 none was an error, and no use took such a specialization: the program printed 1 1 1 1 1 1 1 1
+// error: specialization_for_arguments_its_template_does_not_take_is_error.kpp:18: error: a template argument for Pair's B, a type parameter, is a value ([temp.arg.type] 1): C++ refuses it
+// error: specialization_for_arguments_its_template_does_not_take_is_error.kpp:30: error: a template argument narrows 300 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+// error: specialization_for_arguments_its_template_does_not_take_is_error.kpp:42: error: One takes 1 template argument, 2 given
+// error: specialization_for_arguments_its_template_does_not_take_is_error.kpp:54: error: Four<int64>: the requires clause of Four is not satisfied
+// error: specialization_for_arguments_its_template_does_not_take_is_error.kpp:60: error: a template argument for counted's N, a constant parameter, is a type, int32 ([temp.arg.nontype] 2): C++ refuses it
+// error: specialization_for_arguments_its_template_does_not_take_is_error.kpp:63: error: a template argument narrows 300 to uint8, small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+// error: specialization_for_arguments_its_template_does_not_take_is_error.kpp:66: error: one takes 1 template argument, 2 given
+// error: specialization_for_arguments_its_template_does_not_take_is_error.kpp:69: error: the constraints of four are not satisfied for A = int64
+template<typename A, typename B>
+struct Pair
+{
+  static constexpr i32 value = 1;
+};
+
+template<typename T>
+struct Pair<T, 3>
+{
+  static constexpr i32 value = 2;
+};
+
+template<u8 N>
+struct Small
+{
+  static constexpr i32 value = 1;
+};
+
+template<>
+struct Small<300>
+{
+  static constexpr i32 value = 2;
+};
+
+template<typename A>
+struct One
+{
+  static constexpr i32 value = 1;
+};
+
+template<>
+struct One<i32, i32>
+{
+  static constexpr i32 value = 2;
+};
+
+template<typename A> requires (sizeof(A) == 4)
+struct Four
+{
+  static constexpr i32 value = 1;
+};
+
+template<>
+struct Four<i64>
+{
+  static constexpr i32 value = 2;
+};
+
+template<typename A, i32 N> constexpr i32 counted = 1;
+template<typename T> constexpr i32 counted<T, i32> = 2;
+
+template<typename A, u8 N> constexpr i32 small = 1;
+template<typename T> constexpr i32 small<T, 300> = 2;
+
+template<typename A> constexpr i32 one = 1;
+template<> constexpr i32 one<i32, i32> = 2;
+
+template<typename A> requires (sizeof(A) == 4) constexpr i32 four = 1;
+template<> constexpr i32 four<i64> = 2;
+
+i32 main()
+{
+  std::println(Pair<i32, i32>::value, " ", Small<44>::value, " ", One<i32>::value, " ", Four<i32>::value, " ",
+               counted<i32, 3>, " ", small<i32, 44>, " ", one<i32>, " ", four<i32>);
+  return 0;
+}

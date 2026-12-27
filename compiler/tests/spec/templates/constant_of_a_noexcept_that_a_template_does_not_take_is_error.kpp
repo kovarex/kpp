@@ -1,0 +1,57 @@
+// spec: a constant made of a `noexcept(...)`, a requires-expression or a lambda, which has its value in the instances alone, does not fit the parameter that it is given to, or is no array's bound: the instance is an error, in a function's code, in a class template's member, base, alias, member function's parameter and result, and in an array type
+// factorio: none; until 2026-12-27 those in a class template's declarations were silent, `Small<44>` for a 300, but for the bound of a member that is laid out
+// error: constant_of_a_noexcept_that_a_template_does_not_take_is_error.kpp:22: error: a template argument narrows 300 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in T = int32)
+// error: constant_of_a_noexcept_that_a_template_does_not_take_is_error.kpp:29: error: a template argument narrows 300 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in T = int32)
+// error: constant_of_a_noexcept_that_a_template_does_not_take_is_error.kpp:33: error: a template argument narrows 300 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in T = int32)
+// error: constant_of_a_noexcept_that_a_template_does_not_take_is_error.kpp:34: error: a template argument narrows 300 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in T = int32)
+// error: constant_of_a_noexcept_that_a_template_does_not_take_is_error.kpp:35: error: a template argument narrows 300 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+// error: constant_of_a_noexcept_that_a_template_does_not_take_is_error.kpp:36: error: a template argument narrows 300 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in T = int32)
+// error: constant_of_a_noexcept_that_a_template_does_not_take_is_error.kpp:37: error: a template argument narrows 300 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in T = int32)
+// error: constant_of_a_noexcept_that_a_template_does_not_take_is_error.kpp:38: error: a template argument narrows 300 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in T = int32)
+// error: constant_of_a_noexcept_that_a_template_does_not_take_is_error.kpp:39: error: a template argument narrows 300 to uint8, Small's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in T = int32)
+// error: constant_of_a_noexcept_that_a_template_does_not_take_is_error.kpp:40: error: the bound of an array is negative (-3) (in T = int32)
+// error: constant_of_a_noexcept_that_a_template_does_not_take_is_error.kpp:51: error: the layout of Bound<int32>: the member values (`i32 values[noexcept(quiet()) ? -3 : 9]`) is an array whose length is no constant the compiler could evaluate (in useBound())
+i32 quiet() noexcept { return 1; }
+
+template<u8 N>
+struct Small { static constexpr i32 VALUE = N; };
+
+template<typename T>
+i32 local()
+{
+  Small<(noexcept(quiet()) ? 300 : 9)> n;
+  return n.VALUE;
+}
+
+template<typename T>
+i32 localRequirement()
+{
+  Small<(requires { quiet(); } ? 300 : 9)> n;
+  return n.VALUE;
+}
+
+template<typename T> struct Member { Small<(noexcept(quiet()) ? 300 : 9)> member; };
+template<typename T> struct MemberRequirement { Small<(requires { quiet(); } ? 300 : 9)> member; };
+template<typename T> struct MemberLambda { Small<([] { return 300; }())> member; };
+template<typename T> struct Derived : Small<(noexcept(quiet()) ? 300 : 9)> {};
+template<typename T> struct Aliased { using Type = Small<(noexcept(quiet()) ? 300 : 9)>; };
+template<typename T> struct Parameter { i32 of(Small<(noexcept(quiet()) ? 300 : 9)>* p) { return p ? 1 : 2; } };
+template<typename T> struct Result { Small<(noexcept(quiet()) ? 300 : 9)>* of() { return nullptr; } };
+template<typename T> struct Bound { i32 values[noexcept(quiet()) ? -3 : 9]; };
+
+i32 useLocal() { return local<i32>(); }
+i32 useLocalRequirement() { return localRequirement<i32>(); }
+i32 useMember() { return i32(sizeof(Member<i32>)); }
+i32 useMemberRequirement() { return i32(sizeof(MemberRequirement<i32>)); }
+i32 useMemberLambda() { return i32(sizeof(MemberLambda<i32>)); }
+i32 useDerived() { return i32(sizeof(Derived<i32>)); }
+i32 useAliased() { return i32(sizeof(Aliased<i32>)); }
+i32 useParameter() { return Parameter<i32>().of(nullptr); }
+i32 useResult() { return Result<i32>().of() ? 1 : 2; }
+i32 useBound() { return i32(sizeof(Bound<i32>)); }
+
+i32 main()
+{
+  return useLocal() + useLocalRequirement() + useMember() + useMemberRequirement() + useMemberLambda() + useDerived() + useAliased() +
+         useParameter() + useResult() + useBound();
+}
