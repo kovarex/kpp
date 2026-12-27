@@ -1,0 +1,6 @@
+reads 1 0, parenthesized 1 0
+writes 1 0, fixed 0 0
+calls 1 0, fixed 1 0
+nested 1 0, lacks 1 1
+adds 1 1 0, either 1 0
+sizes 1, fixed 2, same 1, bases 2

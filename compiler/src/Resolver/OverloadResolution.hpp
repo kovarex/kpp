@@ -482,7 +482,7 @@
   // Whether n names a parameter that s gives an argument which does not form: what n is part of does not form either.
   bool namesRefused(Node* n, const Subst& s);
   // Whether n writes a name that the arguments of the code around it may leave without a meaning: a member of what they decide (`T::Own`,
-  // `Traits<T>::size`, `decltype(v)::Own`), or an alias template's instance, whose type may be one.
+  // `Traits<T>::size`, `decltype(v)::Own`, `this.size`), or an alias template's instance, whose type may be one.
   bool writesMember(Node* n, const TypeContext& ctx);
   // Whether what is written, an expression, a type or a template argument, is wrong for the arguments that ctx binds, all of them known, as
   // it names what a type does not have: `sizeof(Take<typename T::Own>)` of a T without an Own. Walked as typeOfSignatureExpression does.

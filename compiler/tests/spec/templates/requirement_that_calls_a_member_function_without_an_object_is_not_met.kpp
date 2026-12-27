@@ -1,0 +1,68 @@
+// spec: [over.call.func] 3: `T::make(1)` of a function that is called on an object is no call where the code has no object of T or of a class derived from it, whatever asks: a requirement, a requires clause, a concept, a signature, a default template argument; in a member function of a class derived from T it is `this.make(1)`
+// factorio: none; until 2026-12-27 every one of them held, silently
+struct Method { i32 make(i32 x) { return x; } };
+struct ConstMethod { i32 make(i32 x) const { return x; } };
+struct Static { static i32 make(i32 x) { return x; } };
+struct Overloaded { i32 make(i32 x) { return x; } static i32 make(i64 x) { return i32(x); } }; // (the i32 one is chosen)
+struct StaticOverloaded { i32 make(i64 x) { return i32(x); } static i32 make(i32 x) { return x; } };
+struct Template { template<typename U> i32 make(U x) { return i32(x); } };
+struct StaticTemplate { template<typename U> static i32 make(U x) { return i32(x); } };
+struct Inherited : Method {};
+struct Used : Static { using Static::make; };
+class Virtual { public: virtual i32 make(i32 x) const { return x; } };
+
+template<typename T> concept Makes = requires { T::make(1); };
+template<typename T> concept MakesNumber = requires { { T::make(1) } -> std::SameAs<i32>; };
+
+template<typename T> i32 inBody() { return requires { T::make(1); } ? 1 : 0; }
+template<typename T> i32 clause() requires requires { T::make(1); } { return 1; }
+template<typename T> i32 clause() { return 0; }
+template<typename T> auto signature(i32) -> decltype(T::make(1)) { return 1; }
+template<typename T> i32 signature(i64) { return 0; }
+template<typename T, typename R = decltype(T::make(1))> i32 defaulted(i32) { return 1; }
+template<typename T> i32 defaulted(i64) { return 0; }
+template<typename T> i32 inLambda() { return []() { return requires { T::make(1); } ? 1 : 0; }(); }
+
+template<typename T> struct Unrelated
+{
+  T held;
+  i32 asks() { return requires { T::make(1); } ? 1 : 0; }
+  i32 asksObject() { return requires { this.held.make(1); } ? 1 : 0; }
+};
+
+template<typename T> struct Derived : T
+{
+  i32 runs() { return T::make(2) + This::make(3); }
+  i32 asks() { return requires { T::make(1); } ? 1 : 0; }
+  i32 asksInLambda() { return [&]() { return requires { T::make(1); } ? 1 : 0; }(); }
+  auto signature() -> decltype(T::make(1)) { return 1; }
+  static i32 asksWithoutObject() { return requires { T::make(1); } ? 1 : 0; }
+  struct Nested { i32 asks() { return requires { T::make(1); } ? 1 : 0; } };
+};
+
+template<typename T> void show(const char* name)
+{
+  Unrelated<T> unrelated;
+  Derived<T> derived;
+  typename Derived<T>::Nested nested;
+  std::println(name, ": ", inBody<T>(), " ", clause<T>(), " ", Makes<T>, " ", MakesNumber<T>, " ", signature<T>(1), " ",
+               defaulted<T>(1), " ", inLambda<T>());
+  std::println("  another's ", unrelated.asks(), " ", unrelated.asksObject(), ", static ", Derived<T>::asksWithoutObject(),
+               ", nested ", nested.asks());
+  std::println("  derived ", derived.runs(), " ", derived.asks(), " ", derived.asksInLambda(), " ", derived.signature());
+}
+
+i32 main()
+{
+  show<Method>("method");
+  show<ConstMethod>("const method");
+  show<Static>("static");
+  show<Overloaded>("overloaded");
+  show<StaticOverloaded>("static overloaded");
+  show<Template>("template");
+  show<StaticTemplate>("static template");
+  show<Inherited>("inherited");
+  show<Used>("used");
+  show<Virtual>("virtual");
+  return 0;
+}

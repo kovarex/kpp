@@ -1,0 +1,35 @@
+// spec: [expr.prim.this] 3: a static member function's declaration has no object, nor has its body, nor a friend's: `this` in its trailing return type, its noexcept condition or its requires clause is an error
+// factorio: none; until 2026-12-27 it was taken there, silently, as an object of the class (in a requires-expression it was not)
+// error: this_in_a_static_function_s_declaration_is_error.kpp:14: error: `this` in counted, a static member function, which has no object: name the object, or a data member in an unevaluated operand by its class (`sizeof This::x`)
+// error: this_in_a_static_function_s_declaration_is_error.kpp:15: error: `this` in mayThrow, a static member function, which has no object: name the object, or a data member in an unevaluated operand by its class (`sizeof This::x`)
+// error: this_in_a_static_function_s_declaration_is_error.kpp:16: error: `this` in countOf, a friend function, which has no object: name the object, or a data member in an unevaluated operand by its class (`sizeof This::x`)
+// error: this_in_a_static_function_s_declaration_is_error.kpp:21: error: `this` in counted, a static member function, which has no object: name the object, or a data member in an unevaluated operand by its class (`sizeof This::x`)
+// error: this_in_a_static_function_s_declaration_is_error.kpp:22: error: `this` in clause, a static member function, which has no object: name the object, or a data member in an unevaluated operand by its class (`sizeof This::x`)
+// error: this_in_a_static_function_s_declaration_is_error.kpp:26: error: `this` in countedFreely, a member of no class, which has no object
+// error: this_in_a_static_function_s_declaration_is_error.kpp:32: error: Box<Shelf>::requirement cannot be called: its requires clause does not hold
+struct Shelf
+{
+  i32 count = 3;
+
+  static auto counted() -> decltype(this.count) { return 1; }
+  static i32 mayThrow() noexcept(sizeof(this.count) == 4) { return 1; }
+  friend auto countOf(const Shelf& shelf) -> decltype(this.count) { return shelf.count; }
+};
+
+template<typename T> struct Box : T
+{
+  static auto counted() -> decltype(this.count) { return 1; }
+  static i32 clause() requires (sizeof(this.count) == 4) { return 1; }
+  static i32 requirement() requires requires { this.count; } { return 1; }
+};
+
+auto countedFreely() -> decltype(this.count) { return 1; }
+
+i32 main()
+{
+  Shelf shelf;
+  std::println(Shelf::counted(), Shelf::mayThrow(), countOf(shelf));
+  std::println(Box<Shelf>::counted(), Box<Shelf>::clause(), Box<Shelf>::requirement());
+  std::println(countedFreely());
+  return 0;
+}

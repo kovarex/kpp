@@ -1,0 +1,7 @@
+Empty: assigns false, compares false false, casts false, chooses false, deletes false, counts false
+Box<Empty>: assigns false, compares false false, casts false, chooses false, deletes false, counts false
+Boxes<Empty, Number>: assigns true, compares false false, casts false, chooses false, deletes false, counts false
+Deep<Empty>: assigns false, compares false false, casts false, chooses false, deletes false, counts false
+Box<Other>: assigns false, compares true true, casts true, chooses true, deletes false, counts true
+Deep<Other>: assigns false, compares true true, casts true, chooses true, deletes false, counts true
+Box<Number>: assigns true, compares false false, casts false, chooses false, deletes false, counts false

@@ -3271,6 +3271,7 @@ auto GlobalScope::Impl::Walker::ctx() const -> TypeContext
   TypeContext c{scope, &locals, activeSubst, &tokens, text};
   c.elementPacks = elementPacks;
   c.elementIndex = elementIndex;
+  c.thisType = thisType;
   return c;
 }
 
@@ -8666,7 +8667,7 @@ auto GlobalScope::Impl::Walker::memberOf(const Ty* objectTy, uint32_t symbol, co
         ++stats.membersDependent;
       return r;
     }
-    if (hasUnknownBase(cls, 0))
+    if (hasUnknownBase(t))
     {
       // A base class outside the corpus (std::vector...) may declare it.
       r.why = Why::Base;
@@ -8823,17 +8824,19 @@ auto GlobalScope::Impl::Walker::memberOf(const Ty* objectTy, uint32_t symbol, co
   return r;
 }
 
-auto GlobalScope::Impl::Walker::hasUnknownBase(Scope* cls, int depth) -> bool
+auto GlobalScope::Impl::Walker::hasUnknownBase(const Ty* t, int depth) -> bool
 {
+  Scope* cls = impl.classScopeOf(t);
   if (!cls || depth > 16 || cls->baseTypes.empty())
     return false;
-  impl.ensureBases(cls, 0);
-  if (cls->baseScopes.size() < cls->baseTypes.size())
-    return true;
-  for (Scope* b : cls->baseScopes)
-    if (hasUnknownBase(b, depth + 1))
-      return true;
-  return false;
+  // (An instance's are those that its arguments give: Empty is that of Box<Empty>, a `struct Box : T`. Until 2026-12-27 the template's
+  // own were asked, of which T is none that is known: what Box<Empty> lacks was not said, and `requires (i32& n, Box<Empty> b) { n = b; }`
+  // and requirements that compare or cast its pointers held, silently.)
+  const std::vector<const Ty*> bases = impl.directBaseInstances(types.unqualified(t), cls, 0);
+  return std::any_of(bases.begin(), bases.end(), [&](const Ty* b) {
+    return !b || !b->isKnown() || types.isDependent(b) || Impl::mentionsUnknown(b) || (b->kind == TyKind::Class && !impl.classDefinition(b)) ||
+           hasUnknownBase(b, depth + 1);
+  });
 }
 
 auto GlobalScope::Impl::Walker::typeOfMember(MemberExpr* m) -> const Ty*
@@ -11012,6 +11015,19 @@ auto GlobalScope::Impl::Walker::refuseNameWithoutObject(NameExpr* e) -> bool
   return true;
 }
 
+auto GlobalScope::Impl::Walker::refuseCallWithoutObject(const CallExpr* c, const NameExpr* n, const FunctionDecl* f) -> bool
+{
+  // (a bare name of a member is told to be `this.read`, design.md 23c; what a parameter of the code's templates decides, by the instances)
+  if (!Impl::calledOnObject(f) || !n->name.qualified() || (!activeSubst && inGenericTemplate()))
+    return false;
+  // (`Kind::isOpen()` and `This::isOpen()` in a member function of the enumeration Kind)
+  if (f->parent->kind == NodeKind::EnumDecl && thisType)
+    if (const Ty* self = types.unqualified(types.stripRef(thisType)); self && self->kind == TyKind::Enum && self->decl == f->parent)
+      return false;
+  reportCheck(c->token, "`" + partsText(n->name) + "` is called on an object, and this call gives it none ([over.call.func] 3)");
+  return true;
+}
+
 auto GlobalScope::Impl::Walker::walkTemplateArgument(Node* arg) -> void
 {
   bool outer = walkingTemplateArgument;
@@ -12766,7 +12782,7 @@ auto GlobalScope::Impl::Walker::deletedPointerOf(DeleteExpr* d, const Ty* operan
 {
   const Ty* cls = types.unqualified(types.stripRef(operand));
   if (types.isDependent(cls) || Impl::mentionsUnknown(cls) || (cls->decl && (cls->decl->attributes & ATTR_Draft)) || !impl.classDefinition(cls) ||
-      hasUnknownBase(impl.classScopeOf(cls), 0))
+      hasUnknownBase(cls))
     return nullptr;
   const Ty* object = impl.conversionObject(argumentType(d->operand, operand, types));
   bool ambiguous = false;
@@ -16369,6 +16385,13 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
         classSubst = entrySubsts.chosen; // (the arguments of the instance whose member or friend it is: InstanceArgs)
       if (f && !ambiguous && !probesSharedNodes())
         c->calleeClass = entrySubsts.chosenClass; // (codegen and the evaluator call that instance's)
+      if (f && !ambiguous && !implicitObject && refuseCallWithoutObject(c, n, f))
+      {
+        c->deducedArgs = nullptr;
+        n->resolved = nullptr;
+        record(n, types.unknown());
+        return unknown(Why::Overload);
+      }
       bool byTypeLeft = f && !ambiguous && impl.lastArgumentsByType.chosen == f && !arrangeByType(c->args, c->token);
       if (f && !ambiguous && !byTypeLeft)
       {
@@ -18254,7 +18277,7 @@ auto GlobalScope::Impl::Walker::probedScalarConversion(const Expr* value, const 
     // A class's value by its implicit conversion functions alone ([over.match.copy] 1), one of a defined class whose bases
     // are known: until 2026-12-14 none was decided here, so `requires (i32& n, Empty e) { n = e; }`, and isAssignable of
     // a number, an enumeration or a pointer from any class held where clang's does not.
-    decided = impl.classDefinition(from) && !hasUnknownBase(impl.classScopeOf(from), 0);
+    decided = impl.classDefinition(from) && !hasUnknownBase(from);
   else if (from->kind == TyKind::Enum || to->kind == TyKind::Enum)
     // An enumeration to or from std::nullptr_t, a pointer or a pointer to a member, which convert to none another (until
     // 2026-12-14 `requires (Scoped& s) { s = nullptr; }` held, and isAssignable<nullptr_t&, Scoped>).
@@ -20064,6 +20087,8 @@ auto GlobalScope::Impl::Walker::typeOfUnaryOperator(UnaryExpr* u, OperatorCall& 
     case P::Star:
       if (s->kind == TyKind::Pointer || s->kind == TyKind::Array)
         return types.lref(s->inner);
+      if (s->kind == TyKind::Function)
+        return types.lref(s); // (`(*twice)(1)` of a function: the function, through its pointer, [expr.unary.op] 1)
       return unknown(Why::Operator);
     case P::Amp: return types.pointer(s);
     case P::Bang: case P::Minus: case P::Plus: case P::Tilde:
@@ -20401,8 +20426,7 @@ auto GlobalScope::Impl::Walker::compositePointerFormed(const Ty* a, const Ty* b)
     return false;
   if (impl.isBaseClass(pa, pb) || impl.isBaseClass(pb, pa))
     return true;
-  return !impl.classDefinition(pa) || !impl.classDefinition(pb) || hasUnknownBase(impl.classScopeOf(pa), 0) ||
-         hasUnknownBase(impl.classScopeOf(pb), 0);
+  return !impl.classDefinition(pa) || !impl.classDefinition(pb) || hasUnknownBase(pa) || hasUnknownBase(pb);
 }
 
 auto GlobalScope::Impl::Walker::conditionalRefused(const Ty* a, const Ty* b, Expr* ae, Expr* be) -> std::string
@@ -20685,8 +20709,7 @@ auto GlobalScope::Impl::Walker::staticCastRefused(Expr* operand, const Ty* from,
       const Ty* other = a->kind == TyKind::Lambda ? b : a;
       return other->kind == TyKind::Class && !impl.classDefinition(other);
     }
-    return !impl.classDefinition(a) || !impl.classDefinition(b) || hasUnknownBase(impl.classScopeOf(a), 0) ||
-           hasUnknownBase(impl.classScopeOf(b), 0);
+    return !impl.classDefinition(a) || !impl.classDefinition(b) || hasUnknownBase(a) || hasUnknownBase(b);
   };
   auto classLike = [](const Ty* x) { return x->kind == TyKind::Class || x->kind == TyKind::Lambda; };
   bool null = f->kind == TyKind::Nullptr || (integral(f) && nullPointerConstant(operand));
@@ -23171,6 +23194,7 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
         walkParam(static_cast<ParamDecl*>(p), activeSubst && !bodyOf && !initializedBy);
         checkDeclaredOnce(p, static_cast<ParamDecl*>(p)->name, p->token);
       }
+      thisType = impl.thisOf(f, thisType);
       walkType(f->trailingReturn, TypePlace{TypePlace::Type, "a function's result is a type"});
       walkExpr(f->requiresClause);
       walkExpr(f->condition);
@@ -23354,14 +23378,6 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
         returnFrames.push_back(nullptr);
         decltypeReturns.push_back(f->returnType->kind == NodeKind::AutoType && static_cast<AutoType*>(f->returnType)->isDecltypeAuto);
       }
-      if (f->flags & DF_Static)
-        thisType = nullptr;
-      else if ((f->flags & (DF_Const | DF_Volatile)) && thisType && thisType->kind == TyKind::Pointer)
-        thisType = impl.types.pointer(impl.types.qualified(thisType->inner, thisType->inner->isConst || (f->flags & DF_Const), // `const C* this` in a const method,
-                                                           thisType->inner->isVolatile || (f->flags & DF_Volatile)));       // `volatile C* this` in a volatile one
-      else if ((f->flags & (DF_Const | DF_Volatile)) && thisType && thisType->kind == TyKind::LRef)
-        thisType = impl.types.lref(impl.types.qualified(thisType->inner, thisType->inner->isConst || (f->flags & DF_Const), // an enum's: `const E& this`
-                                                        thisType->inner->isVolatile || (f->flags & DF_Volatile)));          // (2026-11-11: it was assignable)
       FunctionDecl* savedBodyOf = bodyOf;
       bodyOf = f;
       const FunctionDecl* savedConstBodyOf = impl.constBodyOf;
@@ -24253,7 +24269,7 @@ auto GlobalScope::Impl::checkInstanceDeclarations(const Ty* cls, Decl* c, const 
       continue;
     }
     Node* written = part.node;
-    const size_t mark = enterWrittenPart(w, c, part);
+    const size_t mark = enterWrittenPart(w, cls, c, part);
     const uint64_t trips = evaluationTrips;
     Restore restoreWhy(constWhy(), std::exchange(constWhy(), std::string()));
     if (part.walked)
@@ -24285,7 +24301,7 @@ auto GlobalScope::Impl::checkInstanceDeclarations(const Ty* cls, Decl* c, const 
   }
 }
 
-auto GlobalScope::Impl::enterWrittenPart(Walker& w, Decl* c, const WrittenPart& part) -> size_t
+auto GlobalScope::Impl::enterWrittenPart(Walker& w, const Ty* cls, Decl* c, const WrittenPart& part) -> size_t
 {
   const size_t mark = w.locals.mark();
   if (part.code != c)
@@ -24294,6 +24310,11 @@ auto GlobalScope::Impl::enterWrittenPart(Walker& w, Decl* c, const WrittenPart& 
         w.locals.push(static_cast<TemplateParamDecl*>(p)->name, p);
   pushFunctionParams(part.code, w.locals); // (`auto f(T t) -> decltype(...)`)
   w.scope = part.scope;
+  // (`this` as walkDecl has it in the class's members)
+  auto* f = part.code->kind == NodeKind::FunctionDecl ? static_cast<const FunctionDecl*>(part.code) : nullptr;
+  w.thisType = part.code == c || part.code->kind == NodeKind::EnumDecl ? nullptr : thisTypeOf(cls);
+  if (f && part.node && part.node == f->trailingReturn)
+    w.thisType = thisOf(f, w.thisType);
   // (`This` in an enumerator's value: the class around)
   w.locals.enumeratorValuesOf = part.code->kind == NodeKind::EnumDecl && part.scope == part.code->ownScope ? part.scope : nullptr;
   return mark;
@@ -24315,7 +24336,7 @@ auto GlobalScope::Impl::checkInstanceNames(const Ty* cls, Decl* c, const std::ve
   for (const WrittenPart& part : parts)
     if (part.judged && !(part.code->when && whenMemberHolds(part.code, subst) == std::optional<bool>(false)))
     {
-      const size_t mark = enterWrittenPart(w, c, part);
+      const size_t mark = enterWrittenPart(w, cls, c, part);
       if (part.pack)
       {
         // (each element's names: `Small<sizeof(Ts)>... parts` names no Small of the whole pack)
@@ -25678,10 +25699,13 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       // code generator's "a member used outside a method" or "this sizeof".
       if (!thisType && file && !probing && !substituting)
       {
-        const bool named = bodyOf && !bodyOf->name.empty(), friendFunction = named && (bodyOf->flags & DF_Friend);
-        const bool member = named && impl.owningClassOf(bodyOf);
-        if (friendFunction || (member && (bodyOf->flags & DF_Static)))
-          impl.reportCheckerError(file, e->token, "`this` in " + impl.namePartText(bodyOf->name.last()) + ", a " + (friendFunction ? "friend" : "static member") +
+        // (the function in whose body it is, or in whose trailing return type, noexcept condition or requires clause)
+        const Decl* code = bodyOf ? bodyOf : inDefaultArgument ? nullptr : locals.code;
+        auto* of = code && code->kind == NodeKind::FunctionDecl ? const_cast<FunctionDecl*>(static_cast<const FunctionDecl*>(code)) : nullptr;
+        const bool named = of && !of->name.empty(), friendFunction = named && (of->flags & DF_Friend);
+        const bool member = named && impl.owningClassOf(of);
+        if (friendFunction || (member && (of->flags & DF_Static)))
+          impl.reportCheckerError(file, e->token, "`this` in " + impl.namePartText(of->name.last()) + ", a " + (friendFunction ? "friend" : "static member") +
                                                       " function, which has no object: name the object, or a data member in an "
                                                       "unevaluated operand by its class (`sizeof This::x`)");
         // Nor has a default argument ([dcl.fct.default] 8). Until 2026-12-23 it was the object of the function that calls,
@@ -25689,10 +25713,10 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         else if (inDefaultArgument)
           impl.reportCheckerError(file, e->token, "`this` in a default argument, which each call evaluates, where `this` is the caller's own object or none "
                                                   "([dcl.fct.default] 8): give the value in an overload without this parameter");
-        else if (named && !member && !bodyOf->name.qualified() && !(bodyOf->parent && bodyOf->parent->kind == NodeKind::EnumDecl))
+        else if (named && !member && !of->name.qualified() && !(of->parent && of->parent->kind == NodeKind::EnumDecl))
         {
-          const std::string name = impl.namePartText(bodyOf->name.last());
-          impl.reportCheckerError(file, e->token, bodyOf->testCode && name.rfind("__kpp_test_", 0) == 0
+          const std::string name = impl.namePartText(of->name.last());
+          impl.reportCheckerError(file, e->token, of->testCode && name.rfind("__kpp_test_", 0) == 0
                                                       ? "`this` in a test without a fixture, which has no object"
                                                       : "`this` in " + name + ", a member of no class, which has no object");
         }

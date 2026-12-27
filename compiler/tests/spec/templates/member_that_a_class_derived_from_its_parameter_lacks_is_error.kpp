@@ -1,0 +1,51 @@
+// spec: [class.member.lookup], [temp.dep] 3: a member of a class template's instance is looked up in the bases that its arguments give; one that they do not have is an error of the instance, wherever it is named: Box<Empty> of `template<typename T> struct Box : T` has none that Empty has not
+// factorio: none; until 2026-12-27 `decltype(this.nowhere) x = 1;` was an x of its initializer's type and `noexcept(this.nowhere)` true, silently; the others code generation alone refused, as `'nowhere' of const Box<Empty> is no data member`
+// error: member_that_a_class_derived_from_its_parameter_lacks_is_error.kpp:24: error: Box<Empty> has no member 'nowhere' (in T = Empty)
+// error: member_that_a_class_derived_from_its_parameter_lacks_is_error.kpp:25: error: Box<Empty> has no member 'nowhere' (in T = Empty)
+// error: member_that_a_class_derived_from_its_parameter_lacks_is_error.kpp:26: error: Box<Empty> has no member 'nowhere' (in T = Empty)
+// error: member_that_a_class_derived_from_its_parameter_lacks_is_error.kpp:27: error: Box<Empty> has no member 'nowhere' (in T = Empty)
+// error: member_that_a_class_derived_from_its_parameter_lacks_is_error.kpp:28: error: Box<Empty> has no member 'nowhere' (in T = Empty)
+// error: member_that_a_class_derived_from_its_parameter_lacks_is_error.kpp:29: error: Box<Empty> has no member 'nowhere' (in T = Empty)
+// error: member_that_a_class_derived_from_its_parameter_lacks_is_error.kpp:30: error: Box<Empty> has no member 'nowhere' (in T = Empty)
+// error: member_that_a_class_derived_from_its_parameter_lacks_is_error.kpp:31: error: Box<Empty> has no member 'nowhere' (in T = Empty)
+// error: member_that_a_class_derived_from_its_parameter_lacks_is_error.kpp:37: error: Deep<Empty> has no member 'nowhere' (in T = Empty)
+struct Empty
+{
+};
+
+struct Shelf
+{
+  i32 nowhere = 3;
+};
+
+template<typename T>
+struct Box : T
+{
+  i32 read() const { return this.nowhere; }
+  i32 called() { return this.nowhere(1); }
+  i32 assigned() { this.nowhere = 1; return 1; }
+  i32 measured() const { return i32(sizeof(this.nowhere)); }
+  i32 declared() const { decltype(this.nowhere) x = 1; return x; }
+  i32 asked() const { return noexcept(this.nowhere) ? 1 : 2; }
+  i32 ofAnother() const { Box other; return other.nowhere; }
+  i32 inLambda() const { auto read = [&this] { return this.nowhere; }; return read(); }
+};
+
+template<typename T>
+struct Deep : Box<T>
+{
+  i32 read() const { return this.nowhere; }
+};
+
+i32 main()
+{
+  Box<Shelf> shelf;
+  std::println(shelf.read(), shelf.assigned(), shelf.measured(), shelf.declared(), shelf.asked(), shelf.ofAnother(),
+               shelf.inLambda());
+  Box<Empty> box;
+  std::println(box.read(), box.called(), box.assigned(), box.measured(), box.declared(), box.asked(), box.ofAnother(),
+               box.inLambda());
+  Deep<Empty> deep;
+  std::println(deep.read());
+  return 0;
+}

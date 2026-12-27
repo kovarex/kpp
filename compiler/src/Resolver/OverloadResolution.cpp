@@ -3788,6 +3788,7 @@ auto GlobalScope::Impl::writesMember(Node* n, const TypeContext& ctx) -> bool
   forEachNode(n, [&](Node* x) {
     const QualifiedName* name = x->kind == NodeKind::NamedType ? &static_cast<NamedType*>(x)->name
                                 : x->kind == NodeKind::NameExpr ? &static_cast<NameExpr*>(x)->name : nullptr;
+    writes = writes || x->kind == NodeKind::MemberExpr;
     if (writes || !name || name->parts.empty())
       return;
     writes = name->typeQualifier != nullptr;
@@ -4524,6 +4525,9 @@ auto GlobalScope::Impl::requirementsHold(RequiresExpr* r, Decl* owner, const Sub
   // requirement held, silently. (The access of the names written here is checked below.)
   const TypeContext written{probe.scope, &probe.locals, &s, file->tokens, file->text};
   const Ty* self = selfUnder(written);
+  // (a member function's requires clause has its object: until 2026-12-27 `requires requires { this.v; }` held for none, silently)
+  if (owner->kind == NodeKind::FunctionDecl)
+    probe.thisType = thisIn(written);
   auto forms = [&](Node* n) {
     const Formed formed = requirementForms(n, written);
     undecided = undecided || formed == Formed::Undecided;
@@ -4719,13 +4723,12 @@ auto GlobalScope::Impl::walkInSignature(Node* written, const TypeContext& ctx, N
   probe.unmade = ofDecltype ? Walker::madeLast(typed) : nullptr;
   probe.packPatterns = 1; // (whether the pack that e names stands in an expansion's pattern, the walk of what e is written in says)
   probe.apart = true;
-  if (objectType)
-    probe.thisType = types.pointer(objectType);
   // `noexcept(noexcept(this.v = x))` in a member, `using Container = decltype(this.tasks);` in a class: its object, the
   // instance's under an instance's arguments. (Until 2026-12-22 only there: such an alias of a class that is no template had
-  // no type outside its class, `Component::Container::Iterator Component::first() const {...}` "matches no declaration".)
-  else if (const Ty* self = selfUnder(ctx))
-    probe.thisType = types.pointer(self);
+  // no type outside its class, `Component::Container::Iterator Component::first() const {...}` "matches no declaration". Until
+  // 2026-12-27 never const: `auto first() const -> decltype(this.at(1))` had the type of the `at` that is not const, silently,
+  // and so had `sizeof(T::at(1))` in the body of a const function of a class derived from T.)
+  probe.thisType = objectType ? types.pointer(objectType) : thisIn(ctx);
   if (ctx.elementPacks && !ctx.elementPacks->empty())
   {
     // One element of a pack expansion's pattern: the packs' mentions name it, ctx.subst binding them whole. The pattern

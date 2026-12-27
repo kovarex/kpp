@@ -1210,7 +1210,7 @@
     const Ty* namedClass(MemberExpr* m, const Ty* object);
 
     // True if the class or one of its bases has a base type that could not be resolved.
-    bool hasUnknownBase(Scope* cls, int depth);
+    bool hasUnknownBase(const Ty* t, int depth = 0);
 
     const Ty* typeOfMember(MemberExpr* m);
     // The type of what r found in object, as m names it: a data member of a const object is const (of a volatile one
@@ -1653,6 +1653,10 @@
     // value is wanted (`p = Reader::read;`): none is one ([expr.prim.id.general] 3), and `&Reader::read` is a pointer to a member. Of a
     // name that a static function has too the target chooses. Whether it is one.
     bool refuseNameWithoutObject(NameExpr* e);
+    // The same of a call by such a name where the code has no object of its class or of one derived from it (`Reader::read(1)` outside
+    // the class, in a static function or in another class's): the chosen function has nothing to be called on ([over.call.func] 3),
+    // also where nothing is run (`sizeof(Reader::read(1))`, a requirement). Whether it is one.
+    bool refuseCallWithoutObject(const CallExpr* c, const NameExpr* n, const FunctionDecl* f);
     void walkTemplateArgument(Node* arg);
     // A user operator's parameters are targets for its operands ([over.over] 1), as a call's are its arguments'.
     void bindOperatorOperands(FunctionDecl* callee, bool member, Expr* lhs, Expr* rhs);
@@ -3308,7 +3312,7 @@
   // subst of an instance of it.
   void setUpDeclarationsWalk(Walker& w, Decl* c, const Subst& subst);
   // That walker at one part of c's declarations: its scope and the parameters around it. The mark of its locals before.
-  size_t enterWrittenPart(Walker& w, Decl* c, const WrittenPart& part);
+  size_t enterWrittenPart(Walker& w, const Ty* cls, Decl* c, const WrittenPart& part);
   // w set up for v's initializer in that instance: in v's scope, its template parameters and the loop variables of subst named,
   // `this` the instance's.
   void setUpInitializerWalk(Walker& w, VariableDecl* v, const ArgumentsOfCode& of);
@@ -3393,8 +3397,7 @@
     w.scope = scope;
     if (active)
       w.activeSubst = active;
-    if (Decl* cls = enclosingClassDecl(w.scope))
-      w.thisType = thisTypeOf(active ? substitute(selfType(cls), *active) : selfType(cls));
+    w.thisType = thisIn(TypeContext{w.scope, &w.locals, w.activeSubst});
     indexCopy(copier, copy, scope, active ? active : &s); // (the classes its lambdas declare: the copy's, as a function instance's are)
     const auto* parameter = key->kind == NodeKind::ParamDecl ? static_cast<const ParamDecl*>(key) : nullptr;
     if (parameter)
