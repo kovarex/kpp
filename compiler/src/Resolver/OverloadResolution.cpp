@@ -567,7 +567,7 @@ auto GlobalScope::Impl::chooseConstructor(const Ty* classType, const std::vector
     static FunctionDecl implicitConstructor;
     auto add = [&](FunctionDecl* f, const Ty* param, int rank, const Subst* args, const ConversionFunction* function)
     {
-      Candidate c{f, {rank}, 0, 0, {param->isReference()}, {param}};
+      Candidate c{f, {rank}, 0, 0, {param}};
       c.subst = args;
       c.index = candidates.size() + madeOf.size();
       c.conversion = function;
@@ -614,8 +614,8 @@ auto GlobalScope::Impl::chooseConstructor(const Ty* classType, const std::vector
     if (implicitOnly)
     {
       functions = conversionFunctions(converted, p, reference ? ConversionKind::ToValue : ConversionKind::ToType, explicitToo, false);
-      if (reference && !reference->inner->isConst)
-        std::erase_if(functions, [&](const ConversionFunction& function) { return types.stripRef(function.result)->isConst; });
+      if (reference)
+        std::erase_if(functions, [&](const ConversionFunction& function) { return dropsQualifiers(types.stripRef(function.result), reference->inner); });
       for (const ConversionFunction& function : functions)
         addFunction(function);
       return;
@@ -797,9 +797,10 @@ auto GlobalScope::Impl::referenceFrom(const Ty* reference, const Ty* given, bool
     bool ambiguous = false;
     const ConversionFunction* best = bestConversion(functions, ambiguous);
     // (The function is chosen as for an object of the type, and only then the reference binds what it gives: an rvalue one no
-    // lvalue of its own type or a similar one, and one not to const no const object, whatever another function would give.)
-    if (best && !toClass && reference->kind == TyKind::RRef && best->result->isReference() && types.similar(object(*best), bound) &&
-        (best->result->kind == TyKind::LRef ? object(*best)->kind != TyKind::Function : object(*best)->isConst && !bound->isConst))
+    // lvalue of its own type or a similar one, and one not to const no const object, one not to volatile no volatile one, whatever
+    // another function would give.)
+    if (best && !toClass && best->result->isReference() && types.similar(object(*best), bound) &&
+        ((reference->kind == TyKind::RRef && best->result->kind == TyKind::LRef && object(*best)->kind != TyKind::Function) || dropsQualifiers(object(*best), bound)))
       return false;
     if (best)
       from = objectOf(*best);
@@ -808,7 +809,7 @@ auto GlobalScope::Impl::referenceFrom(const Ty* reference, const Ty* given, bool
     return from.by != GlobalScope::ObjectFrom::By::Nothing;
   };
   if (reference->kind == TyKind::LRef)
-    if (chosen(isConstObject(bound) ? ConversionKind::ToConstLvalue : ConversionKind::ToLvalue, direct) || !isConstObject(bound))
+    if (chosen(isConstObject(bound) ? ConversionKind::ToConstLvalue : ConversionKind::ToLvalue, direct) || !bindsTemporary(reference))
       return from;
   if (toClass)
   {
@@ -1675,12 +1676,12 @@ auto GlobalScope::Impl::conversionFunctions(const Ty* from, const Ty* to, Conver
       case ConversionKind::ToValue:
       case ConversionKind::ToLvalue:
       case ConversionKind::ToConstLvalue:
-        if ((c.result->kind == TyKind::LRef) == (kind == ConversionKind::ToValue) || (kind == ConversionKind::ToLvalue && types.stripRef(c.result)->isConst))
+        if ((c.result->kind == TyKind::LRef) == (kind == ConversionKind::ToValue) || (kind != ConversionKind::ToValue && dropsQualifiers(types.stripRef(c.result), types.stripRef(to))))
           break;
         [[fallthrough]];
       case ConversionKind::ToType:
       {
-        bool exact = ret == target;
+        bool exact = ret == target || (ret->kind == TyKind::Array && unqualifiedDeep(ret) == unqualifiedDeep(target));
         bool derived = !exact && ret->kind == TyKind::Class && target->kind == TyKind::Class && !types.isDependent(ret) && isBaseClass(target, ret);
         // An explicit one only in a direct-initialization (a cast; a condition, contextually to bool) and
         // only where it gives the type itself, or a pointer that a qualification conversion makes it ([over.match.conv] 1.1):
@@ -2378,13 +2379,13 @@ auto GlobalScope::Impl::closureRuledOut(const Ty* closure) -> bool
   return call && constrainedAway(&call->decl, {});
 }
 
-auto GlobalScope::Impl::relatedTargetsOrder(const Ty* argument, const Ty* paramA, const Ty* paramB) -> int
+auto GlobalScope::Impl::relatedTargetsOrder(const Ty* argument, const Ty* paramA, const Ty* paramB, bool* qualifiersAlone) -> int
 {
   const Ty* pa = types.unqualified(types.stripRef(paramA));
   const Ty* pb = types.unqualified(types.stripRef(paramB));
   const Ty* ta = nullptr;
   const Ty* tb = nullptr;
-  if (pa->kind == TyKind::Pointer && pb->kind == TyKind::Pointer)
+  if (pa->kind == TyKind::Pointer && pb->kind == TyKind::Pointer && pa != pb)
     ta = pa->inner, tb = pb->inner;
   else if (paramA->isReference() && paramB->isReference() && paramA->kind == paramB->kind)
     ta = types.stripRef(paramA), tb = types.stripRef(paramB);
@@ -2392,12 +2393,12 @@ auto GlobalScope::Impl::relatedTargetsOrder(const Ty* argument, const Ty* paramA
     ta = pa, tb = pb; // a class by value beside another by value or by reference: the nearer base (m(D&) over m(B) given a DD)
   if (!ta || !tb || ta == tb)
     return 0;
-  bool aWeaker = (!ta->isConst || tb->isConst) && (!ta->isVolatile || tb->isVolatile); // a's target no more qualified
-  bool bWeaker = (!tb->isConst || ta->isConst) && (!tb->isVolatile || ta->isVolatile);
-  const Ty* ua = types.unqualified(ta);
-  const Ty* ub = types.unqualified(tb);
+  const Ty* ua = unqualifiedDeep(ta);
+  const Ty* ub = unqualifiedDeep(tb);
+  if (qualifiersAlone)
+    *qualifiersAlone = ua == ub;
   if (ua == ub)
-    return aWeaker && !bWeaker ? -1 : bWeaker && !aWeaker ? 1 : 0;
+    return moreQualified(tb, ta) ? -1 : moreQualified(ta, tb) ? 1 : 0;
   // (whatever the qualifiers: `pick(const D&)` over `pick(B&)` and `pick(D*)` over `pick(const B* const&)` given a DD, as
   // clang and g++ have it; they were ambiguous)
   if (classOrClosure(ua) && classOrClosure(ub))
@@ -2567,7 +2568,7 @@ auto GlobalScope::Impl::conversionRank(const Ty* arg, const Ty* param, int depth
     // `{a, b}` for anything but an InitializerList: the object it list-initializes, whose
     // temporary binds a `T&&` better than a `const T&` (C++'s rvalue-reference rule) and a `T&`
     // not at all (`take({1, makeUnique<int>(5)})`).
-    if (param->kind == TyKind::LRef && !isConstObject(param->inner))
+    if (param->isReference() && !bindsTemporary(param))
       return NotViable;
     int r = listInitRank(a, types.unqualified(types.stripRef(param)), depth);
     if (r >= NotViable)
@@ -2608,10 +2609,11 @@ auto GlobalScope::Impl::conversionRank(const Ty* arg, const Ty* param, int depth
     // whose conversion operator gives an lvalue of pt's type (of a class derived from pt's class)
     // binds a non-const `pt&` (a user-defined conversion), whatever the object's own value category;
     // a pointer's too (Agui's ValueComparePointer<Image> with `operator T*&()` for an `Image*&`).
-    if (userDefined && param->kind == TyKind::LRef && !isConstObject(pt) && a->kind == TyKind::Class && types.unqualified(a) != types.unqualified(pt) &&
+    const bool lvalueAlone = !bindsTemporary(param);
+    if (userDefined && lvalueAlone && a->kind == TyKind::Class && types.unqualified(a) != types.unqualified(pt) &&
         !(classOrClosure(pt) && isBaseClass(pt, a)) && convertsByOperator(conversionObject(arg), param, depth + 1))
       return 4;
-    if (param->kind == TyKind::LRef && !isConstObject(pt) && (!arg->isReference() || arg->kind == TyKind::RRef))
+    if (lvalueAlone && (!arg->isReference() || arg->kind == TyKind::RRef))
       return NotViable; // `T&` binds no rvalue (a temporary, a lambda, `move(x)`): lvalues present themselves as `T&` (argumentType)
     if (types.unqualified(a) == types.unqualified(pt))
     {
@@ -2620,9 +2622,9 @@ auto GlobalScope::Impl::conversionRank(const Ty* arg, const Ty* param, int depth
       return (pt->isConst && !a->isConst) || (pt->isVolatile && !a->isVolatile) ? 1 : 0;
     }
     if (a->kind == TyKind::Class && classOrClosure(pt) && isBaseClass(pt, a))
-      return lvalueToRvalueRef || (!pt->isConst && a->isConst) ? NotViable : 3;
-    if (lvalueToRvalueRef && a->kind == TyKind::Pointer && types.similar(a, pt))
-      return NotViable; // (`const i32*&&` binds no temporary made of an `i32*` variable: [dcl.init.ref] 5.4.4)
+      return lvalueToRvalueRef || (!pt->isConst && a->isConst) || (!pt->isVolatile && a->isVolatile) ? NotViable : 3;
+    if (a->kind == TyKind::Pointer && types.similar(a, pt) && (lvalueToRvalueRef || (arg->isReference() && dropsQualifiers(a, pt))))
+      return NotViable; // (`const i32*&&` binds no temporary made of an `i32*` variable, nor of an `i32* const`: [dcl.init.ref] 5.4.4)
     if (a->kind == TyKind::Array && pt->kind == TyKind::Array)
     {
       // `const int (&)[5]` given an int[5], `const Point (&)[16][2]` given a Point[16][2]: the
@@ -2634,26 +2636,30 @@ auto GlobalScope::Impl::conversionRank(const Ty* arg, const Ty* param, int depth
         x = x->inner;
         y = y->inner;
       }
-      if (x && y && x->kind != TyKind::Array && y->kind != TyKind::Array && types.unqualified(x) == types.unqualified(y) && (y->isConst || !x->isConst))
+      if (x && y && x->kind != TyKind::Array && y->kind != TyKind::Array && types.unqualified(x) == types.unqualified(y) && (y->isConst || !x->isConst) &&
+          (y->isVolatile || !x->isVolatile))
         return lvalueToRvalueRef ? NotViable : (a == pt ? 0 : 1);
     }
-    if (param->kind == TyKind::LRef && !isConstObject(pt))
-      return NotViable; // A non-const lvalue reference binds only to the same type.
+    if (lvalueAlone) // An lvalue reference that is not to const, or to volatile, binds only to the same type, or to a similar one:
+      return a->kind == TyKind::Pointer && types.similar(a, pt) && types.referenceCompatible(a, pt) ? 1 // `const i32* const volatile&` of an `i32*`
+                                                                                                    : NotViable;
     // The argument as it is (an lvalue stays one): a converting constructor taking `T&`
     // binds it (`implicit EntityAndIndex(T& entity)` given a Tower lvalue).
     int r = conversionRank(arg, pt, depth + 1, userDefined);
     if (r >= NotViable)
       return NotViable;
-    if (r >= 4 && param->kind == TyKind::LRef)
-      return 5; // the converted temporary binds better to `T&&` than to `const T&`
     // An rvalue reference binds no lvalue that a conversion function gives, neither the lvalue
     // itself nor a copy of it (C++ [over.ics.ref] 3, as clang applies it): take(String&&) given
     // a class whose conversion is `operator const String&()` is no candidate, take(const
-    // String&) is called (UnitTest's names, moved out of their objects through try_emplace).
-    if (r >= 4 && param->kind == TyKind::RRef && a->kind == TyKind::Class && convertsByOperator(conversionObject(arg), pt, depth + 1) &&
+    // String&) is called (UnitTest's names, moved out of their objects through try_emplace). And
+    // a `const T&` binds no copy of the volatile object that one gives.
+    if (r >= 4 && a->kind == TyKind::Class && convertsByOperator(conversionObject(arg), pt, depth + 1) &&
         referenceFrom(param, arg, false).by == GlobalScope::ObjectFrom::By::Nothing)
       return NotViable;
-    return std::max(r, 2);
+    // (a converted temporary binds better to `T&&` than to `const T&`; and what a reference binds of an array made a pointer, or
+    // of a pointer with a qualifier more, ranks as the pointer itself does ([over.ics.ref] 2): `f(char* const&)` beside
+    // `f(const char*)` given a `char[4]` is the first)
+    return r >= 4 && param->kind == TyKind::LRef ? 5 : r;
   }
   a = types.decay(a);
   const Ty* p = types.unqualified(param);
@@ -3434,7 +3440,7 @@ auto GlobalScope::Impl::convertsByOperator(const Ty* a, const Ty* param, int dep
   // The one rule codegen converts by (design.md 24, chooseConversion), so that an overload is viable
   // through an operator exactly when the call can run it.
   // (An ambiguous conversion is still a user-defined one, the overload viable; a call that chooses it is an error.)
-  if (param->kind == TyKind::LRef && param->inner && !isConstObject(param->inner))
+  if (param->isReference() && param->inner && !bindsTemporary(param))
     return referenceFrom(param, object, allowExplicit).by != GlobalScope::ObjectFrom::By::Nothing; // (a non-const `T&`)
   Subst args;
   bool ambiguous = false;
@@ -5709,9 +5715,16 @@ auto GlobalScope::Impl::typeForOrdering(FunctionDecl* f, const Ty* t, Node* n, c
   return !mentionsUnknown(t) || f->templateParams.empty() ? t : withComputedNamed(t, n, f, of ? *of : Subst{}, f->templateParams[0]);
 }
 
+auto GlobalScope::Impl::dropsQualifiers(const Ty* from, const Ty* to) -> bool
+{
+  return (isConstObject(from) && !isConstObject(to)) || (isVolatileObject(from) && !isVolatileObject(to));
+}
+
 auto GlobalScope::Impl::moreQualified(const Ty* x, const Ty* y) -> bool
 {
-  return (x->isConst || !y->isConst) && (x->isVolatile || !y->isVolatile) && (x->isConst != y->isConst || x->isVolatile != y->isVolatile);
+  // (an array's own are its elements')
+  const bool xConst = isConstObject(x), yConst = isConstObject(y), xVolatile = isVolatileObject(x), yVolatile = isVolatileObject(y);
+  return (xConst || !yConst) && (xVolatile || !yVolatile) && (xConst != yConst || xVolatile != yVolatile);
 }
 
 auto GlobalScope::Impl::orderReferences(const Ty* a, const Ty* b, bool& ofA, bool& ofB) -> void
@@ -7155,6 +7168,104 @@ auto GlobalScope::Impl::chooseByType(const std::vector<FunctionDecl*>& candidate
   return chosen;
 }
 
+auto GlobalScope::Impl::conversionOrder(const Ty* given, const Ty* a, int rankA, const Ty* b, int rankB, bool nullConstant, bool plainObject) -> int
+{
+  const FunctionSet* set = functionSetOf(given);
+  given = set && set->own ? set->own : given;
+  // A brace list made an InitializerList beats one made anything else, whatever the other
+  // rules say (C++ [over.ics.rank] 3.1): `FlatSet<ChunkPosition>({{-1, -1}, {0, -1}})` takes
+  // the InitializerList constructor, not the move constructor through a conversion by it.
+  if (given && types.stripRef(given)->isBraceList() && a && b)
+  {
+    const bool listA = isInitializerList(types.unqualified(types.stripRef(a)));
+    const bool listB = isInitializerList(types.unqualified(types.stripRef(b)));
+    if (listA != listB)
+      return listA ? -1 : 1;
+    if (const int order = listTargetsOrder(types.stripRef(given), a, b))
+      return order;
+    // (`{name}` where both parameters refer to name itself: as name given alone)
+    if (const Ty* element = boundListElement(types.stripRef(given), a); element && boundListElement(types.stripRef(given), b))
+      given = element;
+  }
+  const bool refA = a && a->isReference(), refB = b && b->isReference();
+  // Exact and const-qualified-reference bindings differ only between two references
+  // (`T&` beats `const T&`); a reference binding to the argument's own type is an identity against
+  // a by-value parameter, the same match as a by-value identity and better than a by-value
+  // qualification conversion (`const Entity*` given an Entity*, [over.ics.rank] 3.2.1): `f(const T&)`
+  // with T = Derived* beats `f(const T*)` with T = Derived given a Derived*. A reference to a
+  // similar type, `const Entity* const&` given an Entity*, is that qualification conversion itself
+  // ([over.ics.ref] 1.4), the worse beside another reference too, whatever kind either is. Between
+  // two by-value parameters the qualification conversion loses to the identity, below.
+  if ((refA || refB) && rankA <= 1 && rankB <= 1)
+  {
+    auto exact = [&](const Ty* param, int rank)
+    {
+      return rank == 0 || (param && param->isReference() && (!given || unqualifiedDeep(types.stripRef(given)) == unqualifiedDeep(param->inner)));
+    };
+    const bool exactA = exact(a, rankA);
+    if (exactA != exact(b, rankB))
+      return exactA ? -1 : 1;
+    if (refA != refB)
+      return 0;
+  }
+  // Two user-defined conversions: the same conversion function's second standard conversions decide, or neither is
+  // better (compareUserDefined).
+  if (const int order = compareUserDefined(given, a, rankA, b, rankB); order != 2)
+    return order;
+  // (Of two references of different kinds that bind the argument itself the kind is asked before const and volatile, 3.2.3 before
+  // 3.2.6: `f(const volatile T&&)` over `f(const T&)` given a const T&&.)
+  const bool twoKinds = refA && refB && a->kind != b->kind && !plainObject;
+  if (rankA != rankB && !(twoKinds && rankA <= 1 && rankB <= 1))
+    return rankA < rankB ? -1 : 1;
+  if (!a || !b)
+    return 0;
+  const Ty* argument = given ? types.unqualified(types.stripRef(given)) : nullptr;
+  // Two promotions of an enumeration with a fixed underlying type: the one to that type is
+  // better than the one to the type it promotes to (C++ [over.ics.rank] 4.2): take(uint8)
+  // over take(int32) given an `enum Small : uint8_t`.
+  if (rankA == 2 && argument && argument->kind == TyKind::Enum)
+    if (const Ty* u = declaredUnderlying(argument))
+    {
+      const bool ownA = types.unqualified(types.stripRef(a)) == u, ownB = types.unqualified(types.stripRef(b)) == u;
+      if (ownA != ownB)
+        return ownA ? -1 : 1;
+    }
+  // Of two conversions of one rank, one that makes a pointer (or a member pointer) a bool is
+  // the worse ([over.ics.rank] 4.1): pick(const void*) over pick(bool) given a Derived*.
+  if (rankA == 3 && argument &&
+      (argument->kind == TyKind::Pointer || argument->kind == TyKind::MemberPointer || argument->kind == TyKind::Array || argument->kind == TyKind::Function))
+  {
+    const bool boolA = types.unqualified(types.stripRef(a))->kind == TyKind::Bool, boolB = types.unqualified(types.stripRef(b))->kind == TyKind::Bool;
+    if (boolA != boolB)
+      return boolA ? 1 : -1;
+  }
+  // Two standard conversions of one rank to pointers (or to references) of related types: C++'s tie-breakers
+  // (relatedTargetsOrder). A nearer class, or a class before void, is asked before the references' kinds (4.4, by 3.2.2), const
+  // and volatile after them.
+  // A null pointer constant (nullptr, the literal 0) converts to every pointer alike: none of these
+  // compares two such conversions (`pick(nullptr)` with pick(Base*) and pick(const Base*) is ambiguous, as in C++).
+  if (rankA == rankB && (rankA >= 1 || (refA && refB)) && rankA <= 3 && !nullConstant && !(argument && argument->kind == TyKind::Nullptr))
+  {
+    bool qualifiersAlone = false;
+    if (const int order = relatedTargetsOrder(argument, a, b, &qualifiersAlone); order != 0 && !(twoKinds && qualifiersAlone))
+      return order;
+  }
+  if (!twoKinds)
+    return 0;
+  // An rvalue reference beside an lvalue one of the same rank: the `T&&` binds an rvalue,
+  // the argument or the temporary it converts to (it takes no lvalue), which C++ prefers
+  // ([over.ics.rank] 3.2.3): `Holder(Holder&& other) : UniquePtr<Entity>(move(other))` takes
+  // UniquePtr's move constructor, not its deleted copy; take(const T&) beside take(T&&) given
+  // an Item* for T = const Item*, or an int32 for T = int64, takes T&&.
+  // A function lvalue the other way round: the `T&` binds it better (3.2.4), c(int (&)(int))
+  // over c(int (&&)(int)) given fun; a `T&&` to the pointer that it is made is one to an rvalue.
+  const bool rvalueA = a->kind == TyKind::RRef;
+  auto toFunction = [](const Ty* reference) { return reference->inner && reference->inner->kind == TyKind::Function; };
+  if (!toFunction(rvalueA ? a : b))
+    return rvalueA ? -1 : 1;
+  return !toFunction(rvalueA ? b : a) ? 0 : rvalueA ? 1 : -1;
+}
+
 auto GlobalScope::Impl::compareUserDefined(const Ty* arg, const Ty* paramA, int rankA, const Ty* paramB, int rankB) -> int
 {
   if (rankA < 4 || rankA > 5 || rankB < 4 || rankB > 5 || !paramA || !paramB)
@@ -7212,22 +7323,22 @@ auto GlobalScope::Impl::compareUserDefined(const Ty* arg, const Ty* paramA, int 
         if (aBool != bBool)
           return aBool ? 1 : -1;
       }
+      const bool twoKinds = paramA->isReference() && paramB->isReference() && paramA->kind != paramB->kind;
+      bool qualifiersAlone = false;
       if (ra >= 1 && ra <= 3 && result->kind == TyKind::Pointer && pa->kind == TyKind::Pointer && pb->kind == TyKind::Pointer)
-        if (int order = relatedTargetsOrder(result, paramA, paramB); order != 0)
+        if (int order = relatedTargetsOrder(result, paramA, paramB, &qualifiersAlone); order != 0 && !(twoKinds && qualifiersAlone))
           return order;
       // Of one rank, an rvalue reference binding the converted value beats an lvalue reference
       // ([over.ics.rank] 3.2.3 in the second standard conversion, 3.3): `operator bool()` given
       // f(double&&) and f(const long&) calls f(double&&) (it was ambiguous: thread J's battery).
-      bool aRvalue = paramA->kind == TyKind::RRef, bRvalue = paramB->kind == TyKind::RRef;
-      bool aLvalue = paramA->kind == TyKind::LRef, bLvalue = paramB->kind == TyKind::LRef;
-      if ((aRvalue && bLvalue) || (aLvalue && bRvalue))
-        return aLvalue ? 1 : -1;
+      if (twoKinds)
+        return paramA->kind == TyKind::LRef ? 1 : -1;
     }
   }
   // Two user-defined conversions to different types (a `const char*` made a StringView by
   // one candidate, a String by the other) are indistinguishable (C++ compares only those
   // through one conversion function): the other arguments and the object decide.
-  if (pa != pb)
+  if (unqualifiedDeep(pa) != unqualifiedDeep(pb)) // (an array's qualifiers are its elements')
     return 0;
   // One user-defined conversion to one class, the object taken by value by one candidate and
   // bound to a `const T&` by the other: the same sequence (only two reference bindings
@@ -7268,7 +7379,8 @@ auto GlobalScope::Impl::compareUserDefined(const Ty* arg, const Ty* paramA, int 
       return best == named.function && !twoOperators ? (lvalueFirst ? -1 : 1) : 0;
     }
   }
-  return 2;
+  // One function to two references of one kind: to the less qualified type is the better (3.2.6 in the second standard conversion).
+  return paramA->isReference() && paramA->kind == paramB->kind ? relatedTargetsOrder(nullptr, paramA, paramB) : 2;
 }
 
 auto GlobalScope::Impl::compareOperandConversions(const Ty* operand, int rankA, const Ty* paramA, int rankB, const Ty* paramB) -> int
@@ -7336,7 +7448,7 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
     }
     if (argTypes.size() < required || (!variadic && textAt == SIZE_MAX && argTypes.size() > total))
       continue;
-    Candidate c{f, {}, 0, {}};
+    Candidate c{f, {}, 0};
     c.subst = classSubst;
     c.index = index;
     bool constMethod = (f->flags & DF_Const) != 0;
@@ -7435,7 +7547,6 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
         if (argTypes[i] && argTypes[i]->isBraceList())
           ok = false;
         c.ranks.push_back(6);
-        c.refs.push_back(false);
         c.params.push_back(nullptr);
         continue;
       }
@@ -7445,7 +7556,6 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
         // any standard or user-defined one ([over.ics.rank] 2), so `f(FromInt)` beats `f(...)`
         // given an int; a pack's element not known yet stays a conversion.
         c.ranks.push_back((f->flags & DF_Variadic) ? 6 : 3);
-        c.refs.push_back(false);
         c.params.push_back(nullptr);
         continue;
       }
@@ -7510,7 +7620,6 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
           if (r >= NotViable)
             ok = false;
           c.ranks.push_back(r);
-          c.refs.push_back(et && et->isReference());
           c.params.push_back(et);
         }
         break;
@@ -7538,7 +7647,6 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
       if (r >= NotViable)
         ok = false;
       c.ranks.push_back(r);
-      c.refs.push_back(pt->isReference());
       c.params.push_back(pt);
     }
     if (ok && !constraintsHold(f, deduced))
@@ -7613,128 +7721,11 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
     bool someBetter = false;
     for (size_t i = 0; i < a.ranks.size(); ++i)
     {
-      const Ty* given = i < argTypes.size() ? argTypes[i] : nullptr;
-      const FunctionSet* set = functionSetOf(given);
-      given = set && set->own ? set->own : given;
-      // A brace list made an InitializerList beats one made anything else, whatever the other
-      // rules say (C++ [over.ics.rank] 3.1): `FlatSet<ChunkPosition>({{-1, -1}, {0, -1}})` takes
-      // the InitializerList constructor, not the move constructor through a conversion by it.
-      if (given && types.stripRef(given)->isBraceList() && i < a.params.size() && i < b.params.size() && a.params[i] && b.params[i])
-      {
-        bool listA = isInitializerList(types.unqualified(types.stripRef(a.params[i])));
-        bool listB = isInitializerList(types.unqualified(types.stripRef(b.params[i])));
-        if (listA != listB)
-        {
-          if (listB)
-            return false;
-          someBetter = true;
-          continue;
-        }
-        if (int order = listTargetsOrder(types.stripRef(given), a.params[i], b.params[i]))
-        {
-          if (order > 0)
-            return false;
-          someBetter = true;
-          continue;
-        }
-        // (`{name}` where both parameters refer to name itself: as name given alone)
-        if (const Ty* element = boundListElement(types.stripRef(given), a.params[i]); element && boundListElement(types.stripRef(given), b.params[i]))
-          given = element;
-      }
-      // Exact and const-qualified-reference bindings differ only between two references
-      // (`T&` beats `const T&`); a reference binding is an identity against a by-value parameter,
-      // the same match as a by-value identity and better than a by-value qualification conversion
-      // (`const Entity*` given an Entity*, [over.ics.rank] 3.2.5): `f(const T&)` with T = Derived*
-      // beats `f(const T*)` with T = Derived given a Derived*. Between two by-value parameters
-      // the qualification conversion loses to the identity, below.
-      if (a.refs[i] != b.refs[i] && a.ranks[i] <= 1 && b.ranks[i] <= 1)
-      {
-        int ea = a.refs[i] ? 0 : a.ranks[i];
-        int eb = b.refs[i] ? 0 : b.ranks[i];
-        if (ea > eb)
-          return false;
-        if (ea < eb)
-          someBetter = true;
-        continue;
-      }
-      // Two user-defined conversions: the same conversion function's second standard conversions decide, or neither is
-      // better (compareUserDefined).
-      if (i < a.params.size() && i < b.params.size())
-        if (int order = compareUserDefined(given, a.params[i], a.ranks[i], b.params[i], b.ranks[i]); order != 2)
-        {
-          if (order > 0)
-            return false;
-          if (order < 0)
-            someBetter = true;
-          continue;
-        }
-      if (a.ranks[i] > b.ranks[i])
+      const int order = conversionOrder(i < argTypes.size() ? argTypes[i] : nullptr, a.params[i], a.ranks[i], b.params[i], b.ranks[i],
+                                        nullConstants && i < nullConstants->size() && (*nullConstants)[i], a.plainObject || b.plainObject);
+      if (order > 0)
         return false;
-      if (a.ranks[i] < b.ranks[i])
-        someBetter = true;
-      // Two promotions of an enumeration with a fixed underlying type: the one to that type is
-      // better than the one to the type it promotes to (C++ [over.ics.rank] 4.2): take(uint8)
-      // over take(int32) given an `enum Small : uint8_t`.
-      if (a.ranks[i] == 2 && b.ranks[i] == 2 && given && i < a.params.size() && i < b.params.size() && a.params[i] && b.params[i])
-        if (const Ty* e = types.unqualified(types.stripRef(given)); e->kind == TyKind::Enum)
-          if (const Ty* u = declaredUnderlying(e))
-          {
-            bool aU = types.unqualified(types.stripRef(a.params[i])) == u;
-            bool bU = types.unqualified(types.stripRef(b.params[i])) == u;
-            if (aU != bU)
-            {
-              if (bU)
-                return false;
-              someBetter = true;
-            }
-          }
-      // A null pointer constant (nullptr, the literal 0) converts to every pointer alike: none of
-      // the pointer tie-breakers below compares two such conversions (`pick(nullptr)` with
-      // pick(Base*) and pick(const Base*) is ambiguous, as in C++).
-      const Ty* argument = given ? types.unqualified(types.stripRef(given)) : nullptr;
-      bool nullArgument = (argument && argument->kind == TyKind::Nullptr) || (nullConstants && i < nullConstants->size() && (*nullConstants)[i]);
-      // Of two conversions of one rank, one that makes a pointer (or a member pointer) a bool is
-      // the worse ([over.ics.rank] 4.1): pick(const void*) over pick(bool) given a Derived*.
-      if (a.ranks[i] == b.ranks[i] && a.ranks[i] == 3 && argument &&
-          (argument->kind == TyKind::Pointer || argument->kind == TyKind::MemberPointer || argument->kind == TyKind::Array || argument->kind == TyKind::Function) &&
-          i < a.params.size() && i < b.params.size() && a.params[i] && b.params[i])
-      {
-        bool aBool = types.unqualified(types.stripRef(a.params[i]))->kind == TyKind::Bool;
-        bool bBool = types.unqualified(types.stripRef(b.params[i]))->kind == TyKind::Bool;
-        if (aBool != bBool)
-        {
-          if (aBool)
-            return false;
-          someBetter = true;
-          continue;
-        }
-      }
-      // Two standard conversions of one rank to pointers (or to references) of related types: C++'s tie-breakers
-      // (relatedTargetsOrder).
-      if (a.ranks[i] == b.ranks[i] && a.ranks[i] >= 1 && a.ranks[i] <= 3 && i < a.params.size() && i < b.params.size() &&
-          a.params[i] && b.params[i] && !nullArgument)
-      {
-        int order = relatedTargetsOrder(argument, a.params[i], b.params[i]);
-        if (order > 0)
-          return false;
-        if (order < 0)
-          someBetter = true;
-      }
-      // An rvalue reference beside an lvalue one of the same rank: the `T&&` binds an rvalue,
-      // the argument or the temporary it converts to (it takes no lvalue), which C++ prefers
-      // ([over.ics.rank] 3.2.3): `Holder(Holder&& other) : UniquePtr<Entity>(move(other))` takes
-      // UniquePtr's move constructor, not its deleted copy; take(const T&) beside take(T&&) given
-      // an Item* for T = const Item*, or an int32 for T = int64, takes T&&.
-      // A function lvalue the other way round: the `T&` binds it better (3.2.5), c(int (&)(int))
-      // over c(int (&&)(int)) given fun.
-      if (a.ranks[i] == b.ranks[i] && i < a.params.size() && i < b.params.size() && a.params[i] && b.params[i] && !a.plainObject && !b.plainObject &&
-          a.params[i]->kind != b.params[i]->kind && a.params[i]->isReference() && b.params[i]->isReference())
-      {
-        if ((a.params[i]->kind == TyKind::RRef) != ((argument && argument->kind == TyKind::Function) || (set && !set->address)))
-          someBetter = true;
-        else
-          return false;
-      }
+      someBetter = someBetter || order < 0;
     }
     // The implicit object parameters: an rvalue object binding `&&` over `const&` ([over.ics.rank]
     // 3.2.3), then their constness (3.2.6). One without a ref-qualifier is as good as either, and a static function takes the

@@ -265,14 +265,19 @@
   // Optional's converting constructor, whose requires clause asked isConstructible<MapPosition, X>
   // again, a recursion only the stack's end stopped, its error different at each run).
   int conversionRank(const Ty* arg, const Ty* param, int depth = 0, bool userDefined = true);
+  // Which of two parameters, a and b (null where no type is known, or for a C ellipsis), takes the argument better, by the ranks of
+  // its conversions to them ([over.ics.rank] 3, 4): -1 a, 1 b, 0 neither. nullConstant: the argument is a literal 0; plainObject: they
+  // are the objects of two conversion functions, one of them without a ref-qualifier. Calls (chooseAmong) and class template argument
+  // deduction (betterCandidate) both rank by it.
+  int conversionOrder(const Ty* given, const Ty* a, int rankA, const Ty* b, int rankB, bool nullConstant = false, bool plainObject = false);
   // Of two standard conversions of one rank (1 to 3) of an argument (its type unqualified, no null pointer constant, which
   // converts to every pointer alike) to pointers, or to references of one kind, of related types: C++'s tie-breakers
   // ([over.ics.rank] 3.2.5, 3.2.6, 4.4). The less qualified target of one type (`pick(spider)` with a Spider* takes
   // pick(Entity*) over pick(const Entity*), an object of a derived class binds `Base&` over `const Base&`), the nearer
   // base of two classes (pick(Unit*) over pick(Entity*) for Unit deriving from Entity), a class's pointer over void*.
-  // -1: paramA's conversion is the better, 1: paramB's, 0: neither. Calls (chooseAmong) and class template argument
-  // deduction (betterCandidate) both rank by it.
-  int relatedTargetsOrder(const Ty* argument, const Ty* paramA, const Ty* paramB);
+  // -1: paramA's conversion is the better, 1: paramB's, 0: neither. qualifiersAlone: whether const and volatile alone tell the two
+  // apart.
+  int relatedTargetsOrder(const Ty* argument, const Ty* paramA, const Ty* paramB, bool* qualifiersAlone = nullptr);
   // The same of a brace list and two parameters neither of which is a class or a reference to one: by the conversion of the
   // worst of its elements ([over.ics.list] 6), then, of two arrays of one element type, the shorter ([over.ics.rank] 3.1).
   int listTargetsOrder(const Ty* list, const Ty* paramA, const Ty* paramB);
@@ -280,7 +285,7 @@
   // paramA's is the better, 1 paramB's, 0 neither ([over.ics.rank] 3.3: two by one conversion function compare by their
   // second standard conversions; by two functions, or by one to a value beside a reference, they are alike), 2 where these
   // rules do not tell them (two of one type bound by two references, `T&&` and `const T&`: the ranks do). Calls
-  // (chooseAmong) and operators (compareOperandConversions) both rank by it.
+  // (conversionOrder) and operators (compareOperandConversions) both rank by it.
   int compareUserDefined(const Ty* arg, const Ty* paramA, int rankA, const Ty* paramB, int rankB);
   // How two operator candidates' conversions of an operand compare, as binaryOperatorRanks ranks them (rankA to paramA,
   // rankB to paramB; a member's object has no parameter): -1 the first is the better, 1 the second, 0 neither; two
@@ -421,7 +426,6 @@
     std::vector<int> ranks;
     int thisRank; // 0 exact constness, 1 const method on a non-const object, NotViable if const object/non-const method
     int refRank = 0; // an rvalue object: 1 for a member qualified &&, 2 for one qualified &, 0 for one that is neither ([over.ics.rank] 3.2.3)
-    std::vector<bool> refs; // per rank: the parameter is a reference
     std::vector<const Ty*> params; // per rank: the parameter's type (null for a variadic tail)
     bool emptyText = false; // its Text parameter takes no pieces (design.md 14)
     bool zeroAsPointer = false; // it takes a literal 0 as a pointer, which kpp's own sources never do (design.md, "The core language")
@@ -788,6 +792,9 @@
 
   // Whether type x is more cv-qualified than y.
   static bool moreQualified(const Ty* x, const Ty* y);
+  // Whether an object of type from is const or volatile and one of type to is not (an array's elements): what refers to the second
+  // binds none of the first.
+  static bool dropsQualifiers(const Ty* from, const Ty* to);
 
   // Of two types of which each deduces the other, both references: an lvalue reference is the more specialized, then the more
   // cv-qualified one ([temp.deduct.partial] 9). ofA, ofB: whether a, b is at least as specialized as the other.

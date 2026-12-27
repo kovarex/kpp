@@ -1,0 +1,92 @@
+// spec: [over.ics.rank] 3, 4: of two references that take an argument, the one without a conversion or to the nearer class is the better, then an rvalue reference for what an expression makes or moves, then the one with less const and volatile, an array's its elements'; `const volatile T&` takes a variable, never a value ([dcl.init.ref] 5.2)
+// factorio: none; until 2026-12-27 `number(const i32&)` was called for a const xvalue beside `number(const volatile i32&&)`, and `variable(const volatile i32&)` for 5, silently; `anyRow(volatile Row&)` beside `anyRow(const volatile Row&)`, or a nearer class beside an rvalue reference, was an ambiguous call
+struct Shelf
+{
+  i32 count = 3;
+};
+
+struct Crate : Shelf
+{
+  i32 size = 4;
+};
+
+struct Made
+{
+  implicit Made(const volatile Crate&) {}
+};
+
+enum Small : u8
+{
+  One = 1
+};
+
+using Row = i32[2];
+
+// the kind of the reference before const and volatile
+i32 number(const i32&) { return 1; }
+i32 number(const volatile i32&&) { return 2; }
+i32 row(const Row&) { return 1; }
+i32 row(const volatile Row&&) { return 2; }
+i32 pointer(i32* const&) { return 1; }
+i32 pointer(i32* const volatile&&) { return 2; }
+
+// const and volatile, an array's by its elements'
+i32 anyRow(volatile Row&) { return 1; }
+i32 anyRow(const volatile Row&) { return 2; }
+i32 anyPointer(i32* const&) { return 1; }
+i32 anyPointer(i32* const volatile&) { return 2; }
+i32 decayed(i32*&&) { return 1; }
+i32 decayed(i32* const&&) { return 2; }
+
+// a nearer class, and an enumeration's own type, before the kind
+i32 nearer(const Shelf&&) { return 1; }
+i32 nearer(const Crate&) { return 2; }
+i32 target(const void*&&) { return 1; }
+i32 target(const Shelf* const&) { return 2; }
+i32 promoted(i32&&) { return 1; }
+i32 promoted(const u8&) { return 2; }
+
+struct Pallet : Crate
+{
+  i32 weight = 5;
+};
+
+// `const volatile` takes no value
+i32 variable(const volatile i32&) { return 1; }
+i32 variable(f64) { return 2; }
+i32 wide(const volatile i64&) { return 1; }
+i32 wide(...) { return 2; }
+i32 object(const volatile Made&) { return 1; }
+i32 object(const volatile Shelf&) { return 2; }
+
+template<typename T>
+concept TakesValue = requires (void (*take)(const volatile T&)) { take(T()); };
+
+template<typename T>
+concept TakesVariable = requires (void (*take)(const volatile T&), T x) { take(x); };
+
+const i32 LIMIT = 7;
+const Row LIMITS = {7, 8};
+i32 numbers[2] = {1, 2};
+volatile i32 counters[2] = {3, 4};
+i32* const FIRST = numbers;
+Crate crate;
+Pallet pallet;
+
+const i32&& limit() { return static_cast<const i32&&>(LIMIT); }
+const Row&& limits() { return static_cast<const Row&&>(LIMITS); }
+i32* const&& first() { return static_cast<i32* const&&>(FIRST); }
+
+i32 main()
+{
+  std::println("kind: ", number(limit()), " ", row(limits()), " ", pointer(first()));
+  std::println("qualifiers: ", anyRow(numbers), " ", anyRow(counters), " ", anyRow(LIMITS), " ", anyPointer(numbers), " ",
+               decayed(numbers));
+  i32* begin = numbers;
+  std::println("a pointer: ", anyPointer(begin), " ", anyPointer(FIRST));
+  std::println("nearer: ", nearer(Pallet()), " ", nearer(pallet), " ", target(&crate), " ", promoted(One));
+  i32 count = 5;
+  std::println("variables: ", variable(count), " ", variable(LIMIT), " ", variable(5), " ", wide(count), " ", object(crate));
+  std::println("requirements: ", TakesValue<i32>, " ", TakesValue<Shelf>, " ", TakesVariable<i32>, " ", TakesVariable<Shelf>);
+  return 0;
+}

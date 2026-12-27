@@ -1,0 +1,64 @@
+// spec: [dcl.init.ref] 5.1.2, [over.ics.rank] 3.2.6: the object that a conversion function's reference names is bound as any other: of a class with `operator volatile Crate&` a `Crate&`, a `const Crate&` or a reference to Crate's base binds none, one to a const volatile class does
+// factorio: none; until 2026-12-27 `object(Crate&)` was called for it beside `object(const volatile Crate&)`, and requirements that give it to a `const Crate&` held, silently
+struct Shelf
+{
+  i32 count = 3;
+};
+
+struct Crate : Shelf
+{
+  i32 size = 4;
+};
+
+Crate kept;
+i32 numbers[2] = {1, 2};
+using Row = i32[2];
+
+template<typename T>
+T give()
+{
+  if constexpr (std::isSame<std::RemoveCvRef<T>, Row>)
+    return static_cast<T>(numbers);
+  else if constexpr (std::isSame<std::RemoveCvRef<T>, i32*>)
+    return numbers;
+  else
+    return static_cast<T>(kept);
+}
+
+template<typename T>
+struct Gives
+{
+  implicit operator T() const { return give<T>(); }
+};
+
+i32 object(Crate&) { return 1; }
+i32 object(const volatile Crate&) { return 2; }
+i32 base(Shelf&) { return 1; }
+i32 base(const volatile Shelf&) { return 2; }
+i32 moved(const Crate&) { return 1; }
+i32 moved(const volatile Crate&&) { return 2; }
+i32 row(const Row&) { return 1; }
+i32 row(volatile Row&) { return 2; }
+i32 pointer(i32* const&) { return 1; }
+i32 pointer(const i32*) { return 2; }
+
+template<typename T, typename To>
+concept Given = requires (T t, void (*take)(To)) { take(t); };
+
+i32 main()
+{
+  Gives<Crate&> plain;
+  Gives<volatile Crate&> changing;
+  Gives<const Crate&&> last;
+  std::println("object: ", object(plain), " ", object(changing), " ", base(plain), " ", base(changing));
+  std::println("moved: ", moved(plain), " ", moved(last));
+  Gives<volatile Row&> changingNumbers;
+  std::println("row: ", row(changingNumbers));
+  Gives<i32*> address;
+  std::println("pointer: ", pointer(address));
+  std::println("requirements: ", Given<Gives<volatile Crate&>, const Crate&>, " ", Given<Gives<volatile Crate&>, const Shelf&>,
+               " ", Given<Gives<volatile Crate&>, Crate>, " ", Given<Gives<Row&>, volatile Row&>,
+               " ", Given<Gives<const Row&>, Row&>,
+               " ", Given<Gives<i32*>, const i32* const&>, " ", Given<Gives<i32*>, const i32*&>);
+  return 0;
+}

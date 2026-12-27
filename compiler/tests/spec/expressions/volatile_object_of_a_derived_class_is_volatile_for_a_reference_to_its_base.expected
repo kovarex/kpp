@@ -1,0 +1,11 @@
+object 1 2 3 4
+pointer 1 2 3 4
+this 3 4
+Crate: true true true true
+const Crate: false true false false
+volatile Crate: false false false true
+const volatile Crate: false false false false
+volatile Shelf: false false false true
+i32[2]: true true true
+const i32[2]: false true false
+volatile i32[2]: false false true

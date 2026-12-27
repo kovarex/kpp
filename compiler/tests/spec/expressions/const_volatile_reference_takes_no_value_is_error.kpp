@@ -1,0 +1,59 @@
+// spec: [dcl.init.ref] 5.2: a reference to a volatile type is bound to an object alone: a `const volatile i32&` takes a variable, no number, result, converted value, array's pointer or list
+// factorio: none; until 2026-12-27 a parameter of such a type took each of them, a temporary's, silently (a variable of the type did not)
+// error: const_volatile_reference_takes_no_value_is_error.kpp:45: error: the argument for #1 (const volatile int32&) of number is no lvalue of its type (it is int32): a volatile reference binds an lvalue of its type, or of a class derived from it, never a temporary ([dcl.init.ref] 5)
+// error: const_volatile_reference_takes_no_value_is_error.kpp:46: error: the argument for #1 (const volatile int32&) of number is no lvalue of its type (it is int32): a volatile reference binds an lvalue of its type, or of a class derived from it, never a temporary ([dcl.init.ref] 5)
+// error: const_volatile_reference_takes_no_value_is_error.kpp:48: error: the argument for #1 (const volatile int64&) of wide is no lvalue of its type (it is int32): a volatile reference binds an lvalue of its type, or of a class derived from it, never a temporary ([dcl.init.ref] 5)
+// error: const_volatile_reference_takes_no_value_is_error.kpp:49: error: the argument for #1 (const volatile Shelf&) of shelf is no lvalue of its type (it is Shelf): a volatile reference binds an lvalue of its type, or of a class derived from it, never a temporary ([dcl.init.ref] 5)
+// error: const_volatile_reference_takes_no_value_is_error.kpp:50: error: the argument for #1 (const volatile Shelf&) of shelf is no lvalue of its type (it is Crate): a volatile reference binds an lvalue of its type, or of a class derived from it, never a temporary ([dcl.init.ref] 5)
+// error: const_volatile_reference_takes_no_value_is_error.kpp:51: error: the argument for #1 (const volatile Shelf&) of shelf is no lvalue of its type (it is Gives): a volatile reference binds an lvalue of its type, or of a class derived from it, never a temporary ([dcl.init.ref] 5)
+// error: const_volatile_reference_takes_no_value_is_error.kpp:53: error: the argument for #1 (const volatile Made&) of made is no lvalue of its type (it is Crate): a volatile reference binds an lvalue of its type, or of a class derived from it, never a temporary ([dcl.init.ref] 5)
+// error: const_volatile_reference_takes_no_value_is_error.kpp:55: error: the argument for #1 (const char* const volatile&) of text is no lvalue of its type (it is char[4]): a volatile reference binds an lvalue of its type, or of a class derived from it, never a temporary ([dcl.init.ref] 5)
+// error: const_volatile_reference_takes_no_value_is_error.kpp:56: error: the argument for #1 (const char* const volatile&) of text is no lvalue of its type (it is const char[4]): a volatile reference binds an lvalue of its type, or of a class derived from it, never a temporary ([dcl.init.ref] 5)
+// error: const_volatile_reference_takes_no_value_is_error.kpp:57: error: the argument for #1 (const volatile int32[2]&) of row is no lvalue of its type (it is a brace list): a volatile reference binds an lvalue of its type, or of a class derived from it, never a temporary ([dcl.init.ref] 5)
+struct Shelf
+{
+  i32 count = 3;
+};
+
+struct Crate : Shelf
+{
+  i32 size = 4;
+};
+
+struct Made
+{
+  implicit Made(const Crate&) {}
+};
+
+struct Gives
+{
+  implicit operator Shelf() const { return Shelf(); }
+};
+
+void number(const volatile i32&) {}
+void wide(const volatile i64&) {}
+void shelf(const volatile Shelf&) {}
+void made(const volatile Made&) {}
+void text(const char* const volatile&) {}
+void row(const volatile i32 (&)[2]) {}
+
+i32 give() { return 5; }
+Shelf giveShelf() { return Shelf(); }
+
+i32 main()
+{
+  number(5);
+  number(give());
+  i32 count = 6;
+  wide(count);
+  shelf(giveShelf());
+  shelf(Crate());
+  shelf(Gives());
+  Crate crate;
+  made(crate);
+  char name[4] = "abc";
+  text(name);
+  text("abc");
+  row({1, 2});
+  return 0;
+}

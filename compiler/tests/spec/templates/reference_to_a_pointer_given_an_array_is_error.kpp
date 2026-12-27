@@ -1,0 +1,49 @@
+// spec: [temp.deduct.call] 2: a template's parameter that is a reference to a pointer, `T* const&`, `T*&&`, `R (* const&)(A)`, a constructor's or a lambda's `auto* const&` too, deduces nothing from an array or a function: the call is an error where no other function takes it
+// factorio: none; until 2026-12-27 each was deduced from the pointer that the array becomes, silently
+// error: reference_to_a_pointer_given_an_array_is_error.kpp:40: error: no whole takes (int32[2]): argument 1 (int32[2]) deduces no T* const (line 27)
+// error: reference_to_a_pointer_given_an_array_is_error.kpp:41: error: no moved takes (int32[2]): argument 1 (int32[2]) deduces no T* (line 28)
+// error: reference_to_a_pointer_given_an_array_is_error.kpp:42: error: no fixed takes (int32[2]): argument 1 (int32[2]) deduces no const T* const (line 29)
+// error: reference_to_a_pointer_given_an_array_is_error.kpp:43: error: no held takes (Box<int32>[2]): argument 1 (Box<int32>[2]) deduces no Box<T>* const (line 30)
+// error: reference_to_a_pointer_given_an_array_is_error.kpp:44: error: no function takes (int32(int32)): argument 1 (int32(int32)) deduces no R(A)* const (line 31)
+// error: reference_to_a_pointer_given_an_array_is_error.kpp:45: error: no all takes (int32*, int32[2]): argument 2 (int32[2]) deduces no Ts* const (line 32)
+// error: reference_to_a_pointer_given_an_array_is_error.kpp:46: error: no constructor or deduction guide of Kept deduces its arguments from (int32[2]&)
+// error: reference_to_a_pointer_given_an_array_is_error.kpp:47: error: the lambda does not take (int32[2]): argument 1 (int32[2]) deduces no __auto_0* const (line 47)
+i32 numbers[2] = {1, 2};
+i32 twice(i32 n) { return n * 2; }
+
+template<typename T>
+struct Box
+{
+  T value;
+};
+
+template<typename T>
+struct Kept
+{
+  Kept(T* const&) {}
+  i32 size() const { return i32(sizeof(T)); }
+};
+
+template<typename T> i32 whole(T* const&) { return 1; }
+template<typename T> i32 moved(T*&&) { return 1; }
+template<typename T> i32 fixed(const T* const&) { return 1; }
+template<typename T> i32 held(Box<T>* const&) { return 1; }
+template<typename R, typename A> i32 function(R (* const&)(A)) { return 1; }
+template<typename... Ts> i32 all(Ts* const&...) { return 1; }
+
+i32 main()
+{
+  i32* first = numbers;
+  Box<i32> boxes[2] = {};
+  std::println("", whole(first), moved(&numbers[0]), fixed(first), held(&boxes[0]), function(&twice), all(first, first),
+               Kept(first).size());
+  std::println("", whole(numbers));
+  std::println("", moved(numbers));
+  std::println("", fixed(numbers));
+  std::println("", held(boxes));
+  std::println("", function(twice));
+  std::println("", all(first, numbers));
+  std::println("", Kept(numbers).size());
+  std::println("", [](auto* const& p) { return *p; }(numbers));
+  return 0;
+}
