@@ -1,0 +1,48 @@
+// spec: a member alias of a class template whose type does not form for an instance's arguments (`using Type = decltype(T::value);` of a T without value, `using Inner = typename T::Inner;`) is an error where the instance's alias is named ([temp.inst] 3: C++ makes the alias with the instance)
+// factorio: none; until 2026-12-26 a variable of such a type was an int, the type of its initializer, and a pointer to it a pointer, silently
+// error: alias_of_an_instance_that_forms_no_type_is_error.kpp:30: error: Of<Plain>::Type is no type: `using Type = decltype(T::value);` forms none there
+// error: alias_of_an_instance_that_forms_no_type_is_error.kpp:37: error: Of<Plain>::Inner is no type: `using Inner = typename T::Inner;` forms none there
+// error: alias_of_an_instance_that_forms_no_type_is_error.kpp:43: error: Of<Plain>::Pointer is no type: `using Pointer = typename T::Inner*;` forms none there
+// error: alias_of_an_instance_that_forms_no_type_is_error.kpp:47: error: Of<Plain>::Type is no type: `using Type = decltype(T::value);` forms none there
+struct Plain
+{
+  i8 first = 1;
+};
+
+struct Full
+{
+  using Inner = i64;
+
+  static constexpr i64 value = 7;
+};
+
+template<typename T>
+struct Of
+{
+  using Type = decltype(T::value);
+  using Inner = typename T::Inner;
+  using Pointer = typename T::Inner*;
+};
+
+i32 variable()
+{
+  Of<Full>::Type there = 5;
+  Of<Plain>::Type missing = 5;
+  return i32(there + missing);
+}
+
+i32 inner()
+{
+  Of<Full>::Inner there = 5;
+  Of<Plain>::Inner missing = 5;
+  return i32(there + missing);
+}
+
+i32 pointer(Of<Full>::Pointer there)
+{
+  Of<Plain>::Pointer missing = nullptr;
+  return i32(there == nullptr) + i32(missing == nullptr);
+}
+
+i32 cast() { return i32(Of<Full>::Type(3)) + i32(Of<Plain>::Type(3)); }
+i32 main() { return variable() + inner() + pointer(nullptr) + cast(); }

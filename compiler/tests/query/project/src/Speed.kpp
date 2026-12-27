@@ -1,0 +1,13 @@
+// An enumeration of a config constant, named in the conditions around declarations: a false `when`'s, an `if constexpr`'s.
+enum class Speed { Slow, Fast };
+config Speed speed = Speed::Slow;
+when (config::speed == Speed::Fast) i32 boost = 3;
+
+if constexpr (config::speed == Speed::Fast)
+{
+  i32 ticks() { return 2; }
+}
+else
+{
+  i32 ticks() { return 1; }
+}

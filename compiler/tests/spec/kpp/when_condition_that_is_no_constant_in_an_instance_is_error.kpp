@@ -1,0 +1,64 @@
+// spec: a data member's `when` condition that an instance of its class template makes no constant is an error, said once for that instance (design.md 19: "a constant condition"), and so is one that asks about the very instance it is a member of, whose members it decides
+// factorio: none; until 2026-12-26 the first was said by code generation alone, where the program made an object, and the questions about the own class were answered as if the member were there, silently
+// error: when_condition_that_is_no_constant_in_an_instance_is_error.kpp:18: error: the `when` condition of Read<1>'s member third is no constant the compiler could evaluate (design.md 19)
+// error: when_condition_that_is_no_constant_in_an_instance_is_error.kpp:34: error: the `when` condition of Counted<1>'s member second is no constant the compiler could evaluate (design.md 19)
+// error: when_condition_that_is_no_constant_in_an_instance_is_error.kpp:41: error: the `when` condition of Measured<2>'s member second is no constant the compiler could evaluate (design.md 19)
+i32 counter = 3;
+
+template<i32 N>
+i32 limit()
+{
+  return N > 3 ? N : counter;
+}
+
+template<i32 N>
+struct Read
+{
+  i8 first = 0;
+  when (N > limit<N>() - 1) i64 third = 7;
+};
+
+template<typename T>
+constexpr i32 countOf()
+{
+  i32 n = 0;
+  for constexpr (auto m : members(T))
+    ++n;
+  return n;
+}
+
+template<i32 N>
+struct Counted
+{
+  i8 first = 0;
+  when (countOf<Counted<N>>() == 1) i8 second = 0;
+};
+
+template<i32 N>
+struct Measured
+{
+  i8 first = 0;
+  when (sizeof(Measured<N>) > 1) i8 second = 0;
+};
+
+template<i32 N>
+struct Below // (another instance may be asked about)
+{
+  i8 first = 0;
+  when (countOf<Below<N - 1>>() == 1) i8 second = 0;
+};
+
+template<>
+struct Below<0>
+{
+  i8 first = 0;
+};
+
+i32 main()
+{
+  std::println(sizeof(Read<4>), sizeof(Below<1>), sizeof(Below<2>), sizeof(Below<3>));
+  std::println(std::isDefaultConstructible<Read<1>>);
+  std::println(sizeof(Counted<1>));
+  std::println(Measured<2>().first);
+  return 0;
+}

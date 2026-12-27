@@ -1,0 +1,13 @@
+// spec: an alias in a class that is no template whose type names something that is not declared (`using Function = decltype(&missing);`) is one error, where the alias is written: nothing more is said where the alias is named
+// factorio: src/API/OpenCLImpl.kpp's aliases of OpenCL's functions, `using Func_GetPlatformIDs = decltype(&clGetPlatformIDs);`
+// error: alias_of_an_undeclared_name_is_said_where_it_is_written_is_error.kpp:6: error: 'missing' is not declared
+struct Library
+{
+  using Function = decltype(&missing);
+  static Function function;
+
+  static bool loaded() { return Library::function != nullptr; }
+};
+
+Library::Function Library::function = nullptr;
+i32 main() { return Library::loaded() ? 1 : 0; }

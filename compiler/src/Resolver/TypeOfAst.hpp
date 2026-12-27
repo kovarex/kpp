@@ -342,6 +342,9 @@
   // The types of the non-static data members, with the class's template arguments substituted;
   // false when one is not known.
   bool fieldTypes(const Ty* t, ClassDecl* def, std::vector<const Ty*>& out);
+  // The conditions of class instance cls's `when` members on its template's parameters (design.md 19): each a constant under its arguments,
+  // or an error. (One that is none was said by its layout alone, and its traits counted the member.)
+  void checkInstanceConditions(const Ty* cls, ClassDecl* c);
   // What an object of class t holds beside its bases: its data members, a `when` one where its condition holds, an anonymous
   // struct or union, of its own type, and a typed union's alternatives. False where one is not known here.
   struct DataMember

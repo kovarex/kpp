@@ -1207,6 +1207,8 @@ bool GlobalScope::checkClassInstances(size_t& from)
       impl->checkInstanceDeclarations(cls, c, it->second);
     if (c->file && !c->file->isImported && Impl::isGivenTemplates(c))
       impl->checkGivenTemplates(cls, c);
+    if (c->file && !c->file->isImported)
+      impl->checkInstanceConditions(cls, c);
     if (c->file && !c->file->isImported && c->keyword == Kw::union_)
       impl->checkInstanceUnion(cls, c);
     if (c->file && !c->file->isImported)
@@ -1938,8 +1940,33 @@ void GlobalScope::resolveFile(ParsedFile& file, const std::vector<Token>& tokens
     for (const Diagnostic& d : file.structRule)
       impl->reportCheckerError(&file, d.token, d.message);
   walker.walkDecls(file.decls);
-  for (Decl* a : file.absentDecls) // (a false `when`'s dropped declarations: their condition's names resolve too)
-    walker.walkWhenCondition(a);
+}
+
+void GlobalScope::checkDeclarationConditions(const std::vector<std::unique_ptr<ParsedFile>>& files)
+{
+  Impl& impl = *this->impl;
+  impl.forgetErrorsOf({&impl.conditionUnit}); // (the last build's: what is still wrong is said again)
+  {
+    std::lock_guard lock(impl.conditionUnit.mutex);
+    impl.conditionUnit.putBackRewrites();
+    impl.conditionUnit.list = DependencyList{};
+  }
+  std::vector<ParsedFile*> with;
+  for (const std::unique_ptr<ParsedFile>& f : files)
+    if (f && !f->declarationConditions.empty() && f->tokens)
+      with.push_back(f.get());
+  parallelFor(with.size(), with.size() < 64 ? 1 : std::max(1u, std::thread::hardware_concurrency()), [&](size_t i)
+  {
+    ParsedFile& file = *with[i];
+    RecordInto into(&impl.conditionUnit);
+    ResolveStats stats;
+    Impl::Walker walker(impl, stats, LocalStack(&file), *file.tokens, file.text);
+    walker.file = &file;
+    if (file.libraryNamespace && file.libraryNamespace->ownScope)
+      walker.scope = file.libraryNamespace->ownScope;
+    for (const ParsedFile::DeclarationCondition& c : file.declarationConditions)
+      walker.checkDeclarationCondition(c);
+  });
 }
 
 TypeTable& GlobalScope::types() { return impl->types; }
@@ -3252,6 +3279,11 @@ CodeArguments::CodeArguments(GlobalScope& global, const Decl* d, const TemplateA
   own = global.argumentsThere(d, given);
   args = &own;
   lambdas.emplace(place);
+}
+
+std::optional<bool> GlobalScope::whenMemberHolds(Decl* m, const TemplateArgs& args)
+{
+  return m->when && m->whenKnown < 0 ? impl->whenMemberHolds(m, toSubst(args)) : std::optional<bool>(m->whenKnown != 0);
 }
 
 const Ty* GlobalScope::typeOfDeclIn(Decl* d, const TemplateArgs& args)

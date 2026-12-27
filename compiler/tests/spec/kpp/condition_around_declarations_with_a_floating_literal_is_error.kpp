@@ -1,0 +1,11 @@
+// spec: the numbers of a condition around declarations are integers (design.md 19): a floating literal there is an error, not the number before its point
+// factorio: none; until 2026-12-26 `if constexpr (config::level < 3.5)` of a level 3 compared 3 with 3 and took its else, silently
+// error: condition_around_declarations_with_a_floating_literal_is_error.kpp:6: error: a when at namespace scope or in a class that is no template needs a condition made of config constants, the enumerators they are compared with and integer literals (design.md 19) (at '>')
+// error: condition_around_declarations_with_a_floating_literal_is_error.kpp:8: error: an if constexpr around declarations needs a condition made of config constants, the enumerators they are compared with and integer literals (design.md 19) (at '<')
+config i32 level = 3;
+when (config::level > 25e-1) i32 high() { return 1; }
+i32 main() { return 0; }
+if constexpr (config::level < 3.5)
+{
+  i32 low() { return 1; }
+}

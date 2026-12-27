@@ -64,6 +64,8 @@ references Shelf
 references Registered Registered::at
 references Square::grown
 references Circle::label
+# An enumerator that the conditions around declarations name (Speed.kpp): of a `when` that does not hold, of an `if constexpr`.
+references Speed::Fast
 # Reads and writes (Stock.kpp): each use of a field or a global marked, one kind alone, a function's refused.
 references Stock::counts
 references Stock::boxes --access write
@@ -503,6 +505,7 @@ rename Ferry::load --line 11 --to put
 rename Harbour::inspect --to survey
 rename Ferry --to Barge
 rename Registered::at --to place
+rename Speed::Fast --to Quick
 rename Store::history --to countsAddedInTheirOrderUnderANameThatPushesTwoOfTheLinesNamingItPastTheStyleLimit
 check
 body Rack

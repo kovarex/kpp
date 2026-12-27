@@ -1,0 +1,2 @@
+requires config::platform != Platform::Windws;
+i32 other() { return 1; }

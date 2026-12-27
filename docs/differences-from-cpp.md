@@ -212,8 +212,10 @@ int main() { std::println(sqrt(2.0)); return 0; }
 ### `if constexpr` at every scope, its false branch unchecked (built)
 
 - **C++:** only inside functions, and outside a template a discarded statement is still checked.
-- **kpp:** also at namespace and class scope. In any function the branch a constant condition discards
-  is not checked, so it may name what only the other configuration declares. It must still parse.
+- **kpp:** also at namespace and class scope, where the condition is made of config constants, the
+  enumerators they are compared with and integer literals ([design 19][d19]). In any function the
+  branch a constant condition discards is not checked, so it may name what only the other
+  configuration declares. It must still parse.
 - **Why:** one source holds debug and release code, as a C++ program's `#ifdef DEBUG` does.
 - **See:** [design 7][d7]; specs `language/discarded_branch_in_plain_function`,
   `kpp/config_debug_branch_names_debug_only_members`.

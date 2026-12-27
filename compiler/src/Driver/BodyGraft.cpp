@@ -246,6 +246,7 @@ bool sameAudienceLists(const ParsedFile& old, const ParsedFile& now)
 }
 
 const char* const listsChanged = "the lists of functions and classes that audiences are changed (private(Inserter::update, Belt), design.md 15)";
+const char* const conditionsChanged = "a condition around declarations is added or removed (a when or an if constexpr, design.md 19)";
 
 bool bodiesOnly(Build& kept, size_t i, std::string text, ChangedFile& out, std::string& why)
 {
@@ -274,6 +275,8 @@ bool bodiesOnly(Build& kept, size_t i, std::string text, ChangedFile& out, std::
     return why = "the new text has lexical errors", false;
   if (!sameAudienceLists(old, *out.parsed))
     return why = listsChanged, false;
+  if (old.declarationConditions.size() != out.parsed->declarationConditions.size())
+    return why = conditionsChanged, false;
   if ((old.droppedWhen || out.parsed->droppedWhen) && !sameDropped(old, oldTokens, oldText, *out.parsed, out.tokens, out.text))
     return why = "a false when's dropped declarations changed (their names are kept in the index)", false;
   if (!collectBodies(old.decls, oldTokens, false, out.oldBodies))
@@ -788,6 +791,8 @@ bool remapKeptFile(Build& kept, ParsedFile& file, const std::vector<uint32_t>& m
   // move too (the names stay in the index; sameDropped made sure they are the same).
   for (Decl* d : file.absentDecls)
     forEachNode(d, remap);
+  for (const ParsedFile::DeclarationCondition& c : file.declarationConditions)
+    forEachNode(c.condition, remap); // (of a class taken out: its tokens are lost, and the build is one from scratch)
   forEachNode(file.decls, [&](Node* n)
   {
     if (n->kind == NodeKind::ClassDecl)
@@ -1632,6 +1637,8 @@ bool functionsOnly(Build& kept, size_t i, std::string text, FunctionChange& out,
     return why = "the new text has errors", false;
   if (!sameAudienceLists(old, *out.parsed))
     return why = listsChanged, false;
+  if (old.declarationConditions.size() != out.parsed->declarationConditions.size())
+    return why = conditionsChanged, false;
   if ((old.droppedWhen || out.parsed->droppedWhen) && !sameDropped(old, oldTokens, oldText, *out.parsed, out.tokens, out.text))
     return why = "a false when's dropped declarations changed (their names are kept in the index)", false;
   std::vector<DeclaredFunction> oldFunctions, newFunctions;
@@ -3896,6 +3903,8 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   // edit dropped an instance (whose copy of a body named fields).
   if (!declarationsSame || !droppedTemplates.empty() || !global.unusedFieldsStand())
     global.reportUnusedFields(kept.parsed); // (the walked files' units named the fields anew, the others' as before)
+  if (!declarationsSame)
+    global.checkDeclarationConditions(kept.parsed);
   kept.resolveTime = seconds(Clock::now() - start);
   // The reports a build from scratch prints. The lexer's counts come from lexing every file again
   // into a table of its own (the kept table holds the old texts' identifiers too); with --quiet

@@ -2710,8 +2710,9 @@ auto GlobalScope::Impl::classDeclaredEmpty(const Ty* cls, int depth) -> bool
   std::vector<const Ty*> bases = classBasesOf(cls, def, depth);
   if (!def || classDeclaredPolymorphic(cls, depth))
     return false;
+  const Subst s = substFor(types.unqualified(cls));
   for (Decl* m : membersRead(def))
-    if ((m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef | DF_Friend))) ||
+    if ((m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef | DF_Friend)) && !absentMember(m, s)) ||
         (m->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(m)->name.parts.empty() && static_cast<ClassDecl*>(m)->isDefinition))
       return false; // (a data member, or an anonymous struct's or union's)
   for (const Ty* b : bases)

@@ -3544,7 +3544,7 @@ auto GlobalScope::Impl::Walker::demandDefaultConstruction(const Ty* t) -> void
     return;
   Subst subst = instance ? impl.substFor(t) : Subst{};
   for (Decl* m : membersRead(def))
-    if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef | DF_Extern)) && !static_cast<VariableDecl*>(m)->init)
+    if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef | DF_Extern)) && !static_cast<VariableDecl*>(m)->init && !impl.absentMember(m, subst))
       demandDefaultConstruction(impl.declaredTypeOf(m, instance ? &subst : nullptr, 0));
   std::vector<const Ty*> bases;
   if (impl.directBases(t, def, bases))
@@ -3622,7 +3622,8 @@ auto GlobalScope::Impl::Walker::demandDefaultConstructed(FunctionDecl* f, const 
       if (ClassDecl* held = Impl::anonymousMember(m))
         made.push_back(held);
       else if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef | DF_Extern)) &&
-               !static_cast<VariableDecl*>(m)->init && std::find(namedMembers.begin(), namedMembers.end(), m) == namedMembers.end())
+               !static_cast<VariableDecl*>(m)->init && std::find(namedMembers.begin(), namedMembers.end(), m) == namedMembers.end() &&
+               !(activeSubst && impl.absentMember(m, *activeSubst)))
       {
         const Ty* t = impl.declaredTypeOf(m, activeSubst, 0);
         noteDefaultConstructor(f, t);
@@ -4319,6 +4320,23 @@ auto GlobalScope::Impl::Walker::checkUndecidedMember(NamedType* t, const Lookup&
         return;
       }
   }
+  // What the alias stands for forms no type for its class's arguments: `using Big = decltype(This::big);` of an instance that
+  // does not have the `when` member big, `using Type = decltype(T::value);` of a T without value. (One outside every template
+  // is judged where it is written.)
+  if ((named && named->isKnown() && !Impl::mentionsUnknown(named) && !impl.namesMissingMember(named)) || impl.outsideTemplates(l.decl))
+    return;
+  if (!l.decl->templateParams.empty() && !t->name.last().hasTemplateArgs)
+    return; // (`Asks<Outer<i64>::Size>`: the alias template itself)
+  NamedType qualifier{};
+  qualifier.kind = NodeKind::NamedType;
+  qualifier.token = t->token;
+  qualifier.name = t->name;
+  qualifier.name.parts.count -= 1;
+  const Ty* cls = typeOf(&qualifier);
+  const std::string of = cls && cls->isKnown() ? types.toString(types.unqualified(cls), &symbols) + "::" : std::string();
+  const std::string written = l.decl->file && l.decl->endToken > l.decl->token ? Impl::spelledTokens(l.decl->file, l.decl->token, l.decl->endToken - 1) : std::string();
+  reportCheck(t->token, of + std::string(symbols.name(t->name.last().symbol)) + " is no type" +
+                            (written.empty() || written.find('\n') != std::string::npos ? std::string() : ": `" + written + "` forms none there"));
 }
 
 auto GlobalScope::Impl::Walker::checkQualifierTies(const QualifiedName& name, uint32_t token) -> void
@@ -5611,9 +5629,10 @@ auto GlobalScope::Impl::Walker::noteBoundMembers(const VariableDecl* v, const Ty
   if (!cs || !cs->owner || cs->owner->kind != NodeKind::ClassDecl)
     return;
   const bool closes = impl.closesMembers(impl.classScopeOf(object));
+  const Subst s = impl.substFor(holder);
   size_t index = 0;
   for (Decl* m : membersRead(static_cast<ClassDecl*>(cs->owner)))
-    if (Impl::bindsMember(m) && index < v->structuredBindings.size())
+    if (Impl::bindsMember(m) && !impl.absentMember(m, s) && index < v->structuredBindings.size())
       if (const Node* name = v->structuredBindings[index++]; closes || m->access == Access::Private || m->access == Access::Protected)
         namingClasses.others[name].push_back({m, object, object});
 }
@@ -8324,29 +8343,27 @@ auto GlobalScope::Impl::Walker::memberOf(const Ty* objectTy, uint32_t symbol, co
     r.type = types.param(l.decl);
     return r;
   }
-  // Several `when` data members of the name in a class template (design.md 19, an #ifdef/#else pair: `when
-  // (isTriviallyCopyable<T>) T copy; when (!isTriviallyCopyable<T>) short copy;`): the instance's is the one whose
-  // condition holds under its arguments, as its layout has it (codegen's whenMemberHolds). None, or two, is an error.
-  if (l.decl->kind == NodeKind::VariableDecl && l.decl->when && l.decl->whenKnown < 0 && l.overloads && l.overloads->size() > 1 &&
-      !types.isDependent(owner) && !r.subst.empty())
+  // A `when` data member of a class template is the instance's where its condition holds under its arguments, as its layout has it (design.md
+  // 19, codegen's whenMemberHolds), and of several of the name (an #ifdef/#else pair: `when (isTriviallyCopyable<T>) T copy; when
+  // (!isTriviallyCopyable<T>) short copy;`) the one whose condition does. None, or two, is an error.
+  if (l.decl->kind == NodeKind::VariableDecl && l.decl->when && l.decl->whenKnown < 0 && !types.isDependent(owner) && !r.subst.empty())
   {
+    const bool several = l.overloads && l.overloads->size() > 1;
     int holding = 0;
     bool undecided = false;
     if (Decl* chosen = impl.whenMemberOf(l.decl, r.subst, holding, undecided))
     {
       r.decl = chosen;
-      r.overloads = nullptr;
+      if (several)
+        r.overloads = nullptr;
     }
     else if (!undecided)
     {
-      if (file && !file->isImported && !probing && token)
-        impl.reportCheckerError(file, token, "'" + std::string(symbols.name(symbol)) + "' " +
-                                                 (holding == 0 ? "does not exist in " + types.toString(owner, &symbols) + ": none of its `when` conditions holds there"
-                                                               : "is declared twice in " + types.toString(owner, &symbols) + ": the `when` conditions of " +
-                                                                   std::to_string(holding) + " of its declarations hold there") +
-                                                 " (design.md 19)");
-      r.type = types.unknown();
-      return r;
+      if (token)
+        reportWhenMember(symbol, token, "in " + types.toString(types.unqualified(owner), &symbols), holding, several);
+      MemberResult none;
+      none.why = Why::Member;
+      return none;
     }
   }
   const Ty* declared = impl.declaredTypeOf(r.decl, &r.subst, 0);
@@ -11125,7 +11142,7 @@ auto GlobalScope::Impl::Walker::missingDefaultConstructor(const Ty* t) -> std::s
         return why;
     // (not an unnamed bit-field, which is no member, [class.bit] 2: `unsigned : 4;`)
     if (m->kind != NodeKind::VariableDecl || (m->flags & (DF_Static | DF_Typedef | DF_Friend)) || static_cast<VariableDecl*>(m)->init ||
-        static_cast<VariableDecl*>(m)->name.parts.empty())
+        static_cast<VariableDecl*>(m)->name.parts.empty() || impl.absentMember(m, s))
       continue;
     const Ty* mt = impl.declaredTypeOf(m, s.pairs.empty() ? nullptr : &s, 0);
     if (!mt || !mt->isKnown() || types.isDependent(mt))
@@ -14080,7 +14097,7 @@ auto GlobalScope::Impl::Walker::checkAggregateClosures(const BraceInitExpr* b, c
   size_t i = 0;
   for (Decl* m : membersRead(def))
   {
-    if (m->kind != NodeKind::VariableDecl || (m->flags & (DF_Static | DF_Typedef)) || static_cast<VariableDecl*>(m)->name.empty())
+    if (m->kind != NodeKind::VariableDecl || (m->flags & (DF_Static | DF_Typedef)) || static_cast<VariableDecl*>(m)->name.empty() || impl.absentMember(m, s))
       continue;
     if (i >= b->args.size())
       break;
@@ -16116,8 +16133,8 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
         written.kind = NodeKind::NamedType;
         written.token = n->token;
         written.name = n->name;
-        if (const Ty* asType = typeOf(&written); asType && asType->isKnown())
-          t = asType;
+        if (const Ty* asType = typeOf(&written); asType && (asType->isKnown() || !inGenericTemplate()))
+          t = asType; // (none, `using Type = decltype(T::value);` of a T without value: checkNamedArguments said so)
       }
       if (impl.isUndeducedClassTemplate(t) && Impl::deducesClassArgs(l, n->name.last()))
         if (const Ty* deduced = deducedClass(t, argTypesOf(c->args), nullptr, n->token))
@@ -17147,7 +17164,7 @@ auto GlobalScope::Impl::Walker::comparedParts(const Ty* cls, ClassDecl* def, std
   else
     known = false;
   for (Decl* m : membersRead(def))
-    if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef)) && !static_cast<VariableDecl*>(m)->name.empty())
+    if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef)) && !static_cast<VariableDecl*>(m)->name.empty() && !impl.absentMember(m, s))
       add(m, m);
   return known;
 }
@@ -17675,7 +17692,7 @@ auto GlobalScope::Impl::Walker::deletedAssignment(const Ty* cls, bool move, int 
       if (ClassDecl* held = Impl::anonymousMember(m); held && held->keyword != Kw::union_)
         if (std::string why = deletedAssignment(types.classType(m, cls->args), move, level + 1, prefix, false, cls, false, unmade); !why.empty())
           return why;
-      if (m->kind != NodeKind::VariableDecl || (m->flags & (DF_Static | DF_Typedef)) || static_cast<VariableDecl*>(m)->name.empty())
+      if (m->kind != NodeKind::VariableDecl || (m->flags & (DF_Static | DF_Typedef)) || static_cast<VariableDecl*>(m)->name.empty() || (sp && impl.absentMember(m, *sp)))
         continue;
       const Ty* t = impl.declaredTypeOf(m, sp, 0);
       if (!t || !t->isKnown() || types.isDependent(t))
@@ -20697,7 +20714,7 @@ auto GlobalScope::Impl::Walker::defaultMembersThrow(const Ty* t, size_t given, s
   Subst subst = impl.substFor(t);
   for (Decl* m : membersRead(def))
   {
-    if (m->kind != NodeKind::VariableDecl || (m->flags & (DF_Static | DF_Typedef | DF_Friend)) || part++ < given)
+    if (m->kind != NodeKind::VariableDecl || (m->flags & (DF_Static | DF_Typedef | DF_Friend)) || impl.absentMember(m, subst) || part++ < given)
       continue;
     auto* v = static_cast<VariableDecl*>(m);
     if (v->init)
@@ -22029,14 +22046,64 @@ auto GlobalScope::Impl::Walker::walkDecls(Span<Decl*> decls) -> void
 
 auto GlobalScope::Impl::Walker::walkWhenCondition(Decl* d) -> void
 {
-  // A decided `when`'s condition (design.md 19: the parser's at namespace and class scope, the walk's
-  // for a local) is walked for its names alone, so that they resolve as any other expression's do
-  // (the language server's hover, definition, references on `config::debug` there; item 13 of the
-  // refactoring list): what it decided stays.
+  // The condition of a local `when` that the walk decided (design.md 19) is walked for its names alone, so that they resolve as
+  // any other expression's do (the language server's hover, definition, references on `config::debug` there): what it decided
+  // stays.
   if (!d || !d->when || d->whenKnown < 0 || probing || d->when->ty)
     return;
   CodeOf code(*this, d);
   walkExpr(d->when);
+}
+
+// A condition that the parser decided (ParsedFile::declarationConditions) is one of config constants, literals and enumerators, and
+// has the value it was given: an enumerator was told by its spelling, a number counted as a plain one. Until 2026-12-26 an `if
+// constexpr`'s and a `requires`' names were never looked up, nor a false `when`'s in a class, so that `if constexpr
+// (config::platform == Platform::Windws)` was false on every platform, silently.
+auto GlobalScope::Impl::Walker::checkDeclarationCondition(const ParsedFile::DeclarationCondition& c) -> void
+{
+  Decl* in = c.in;
+  for (const Decl* p = in; p; p = p->parent)
+    if (p->when && p->whenKnown == 0)
+      return; // (in what a false `when` dropped)
+  std::optional<CodeOf> code;
+  if (in)
+    code.emplace(*this, in);
+  const Restore keepScope(scope);
+  while (in && !in->ownScope)
+    in = in->parent;
+  if (in)
+    scope = in->ownScope;
+  walkExpr(c.condition);
+  uint32_t first = UINT32_MAX, last = 0;
+  forEachNode(c.condition, [&](const Node* n)
+  {
+    first = std::min(first, n->token);
+    last = std::max(last, n->token);
+  });
+  if (impl.checkerErrorBetween(file, first, last))
+    return; // (a name that nothing declares, a comparison of two types)
+  if (!configCondition(c.condition))
+  {
+    reportHere(c.condition->token, "a condition around declarations is made of config constants, the enumerators they are compared with and "
+                                   "integer literals (design.md 19): this names something else");
+    return;
+  }
+  const std::optional<bool> value = impl.constCondition(c.condition, ctx(), 0);
+  if (!value)
+  {
+    bool following = false; // (from a config constant's own error: its default names no enumerator)
+    forEachNode(c.condition, [&](const Node* n)
+    {
+      const Decl* named = n->kind == NodeKind::NameExpr ? static_cast<const NameExpr*>(n)->resolved : nullptr;
+      following = following || (named && named->file && impl.checkerErrorBetween(named->file, named->token, named->endToken));
+    });
+    if (!following)
+      reportHere(c.condition->token, "a condition around declarations is true or false (design.md 19)");
+  }
+  else if (*value != c.holds)
+    reportHere(c.condition->token, std::string("this condition is ") + (c.holds ? "false" : "true") + ", but was taken as " + (c.holds ? "true" : "false") +
+                                     ": around declarations an enumerator is told by the name that the config constant is set to, and a number "
+                                     "counted without its type (design.md 19)");
 }
 
 // In a class template (or a class in one) the implicit `super` is named from the class's scope, where the template's
@@ -22268,7 +22335,6 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
   if (!d)
     return;
   CodeOf code(*this, d);
-  walkWhenCondition(d);
   switch (d->kind) // (nothing in kpp code is named `This` or `super`, nor a number type but a member: design.md 23c, 23f, 13)
   {
     case NodeKind::ClassDecl: // (a class specialization's arguments: walkClass's inSpecializationPattern)
@@ -22562,6 +22628,11 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
       if (declaredInFunction(c))
         locals.enter(c);
       walkDecls(c->members);
+      if (!activeSubst && !probing && declaredInFunction(c))
+        for (const Span<Decl*>& declared : {c->members, c->absentMembers})
+          for (Decl* m : declared)
+            if (m->when && m->whenKnown >= 0)
+              checkDeclarationCondition({m->when, c, m->whenKnown != 0});
       locals.classFrames.resize(frames);
       scope = saved;
       thisType = savedThis;
@@ -22741,8 +22812,9 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
       std::vector<std::pair<const FunctionDecl::CtorInit*, Decl*>> namedBases;
       for (FunctionDecl::CtorInit& init : f->ctorInits)
       {
-        if (initialized && initialized->kind == NodeKind::ClassDecl && absentMemberInit(static_cast<ClassDecl*>(initialized), init))
-          continue; // a member a false `when` dropped: its initializer is not there either (design.md 19)
+        if (auto* of = initialized && initialized->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(initialized) : nullptr;
+            of && (absentMemberInit(of, init) || (activeSubst && impl.absentInstanceInit(of, init, *activeSubst))))
+          continue; // a member a false `when` dropped, in this instance too: its initializer is not there either (design.md 19)
         Lookup l = impl.lookupQualified(init.member, scope, &locals, 0);
         // A member may have a number type's name, which no bare name finds (design.md 13), but this one is looked up in the
         // class ([class.base.init] 2): OpenJPH's `i32(0)` of `union { si32* i32; ... }`, none of whose checks were made
@@ -22755,6 +22827,14 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
           impl.lookupMember(initialized->ownScope, init.member.parts[0].symbol, member, 0);
           if (member.found != Found::No)
             l = member;
+        }
+        if (activeSubst && l.decl && l.decl->kind == NodeKind::VariableDecl && l.decl->when && l.decl->whenKnown < 0)
+        {
+          // (of several `when` members of the name, the one that this instance has)
+          int holding = 0;
+          bool undecided = false;
+          if (Decl* there = impl.whenMemberOf(l.decl, *activeSubst, holding, undecided))
+            l.decl = there;
         }
         // (a typedef's declaration is a variable's: `: Parent()` of `typedef Base<T> Parent;` names a base too. Until 2026-12-24 its
         // access was checked as a member's object's, "Base::Base is protected, named in ..." of a base's protected constructor, as in
@@ -24197,7 +24277,7 @@ auto GlobalScope::Impl::Walker::whenUse(uint32_t symbol, uint32_t token, Decl* f
 auto GlobalScope::Impl::Walker::whenLookup(Lookup& l, NameExpr* n) -> bool
 {
   if (l.found == Found::Member && activeSubst && l.decl && l.decl->kind == NodeKind::VariableDecl && l.decl->when && l.decl->whenKnown < 0 &&
-      l.overloads && l.overloads->size() > 1 && n->name.parts.size() == 1)
+      !n->name.qualified())
     return whenMemberLookup(l, n);
   if (l.found != Found::Local || !l.decl || !l.decl->when || n->name.parts.size() != 1)
     return true;
@@ -24218,6 +24298,7 @@ auto GlobalScope::Impl::Walker::whenMemberLookup(Lookup& l, NameExpr* n) -> bool
   for (Decl* p : Impl::effectiveParams(c))
     if (!activeSubst->find(p))
       return true;
+  const bool several = l.overloads && l.overloads->size() > 1;
   int holding = 0;
   bool undecided = false;
   Decl* chosen = impl.whenMemberOf(l.decl, *activeSubst, holding, undecided);
@@ -24226,16 +24307,28 @@ auto GlobalScope::Impl::Walker::whenMemberLookup(Lookup& l, NameExpr* n) -> bool
   if (chosen)
   {
     l.decl = chosen;
-    l.overloads = nullptr;
+    if (several)
+      l.overloads = nullptr;
     n->resolved = chosen;
     return true;
   }
-  reportInInstance(n->token, "'" + std::string(symbols.name(n->name.parts[0].symbol)) + "' " +
-                               (holding == 0 ? std::string("does not exist in this instance: none of its `when` conditions holds there")
-                                             : "is declared twice in this instance: the `when` conditions of " + std::to_string(holding) +
-                                                 " of its declarations hold there") +
-                               " (design.md 19)");
+  reportWhenMember(n->name.parts[0].symbol, n->token, "in this instance", holding, several);
   return false;
+}
+
+auto GlobalScope::Impl::Walker::reportWhenMember(uint32_t symbol, uint32_t token, const std::string& where, int holding, bool several) -> void
+{
+  if (probing || !file || file->isImported)
+    return;
+  const std::string message = "'" + std::string(symbols.name(symbol)) + "' " +
+                              (holding > 0 ? "is declared twice " + where + ": the `when` conditions of " + std::to_string(holding) + " of its declarations hold there"
+                                           : "does not exist " + where + ": " +
+                                               (several ? "none of its `when` conditions holds there" : "its `when` condition does not hold there")) +
+                              " (design.md 19)";
+  if (activeSubst)
+    reportInInstance(token, message);
+  else
+    impl.reportCheckerError(file, token, message);
 }
 
 auto GlobalScope::Impl::Walker::configCondition(Node* n, int depth) -> bool

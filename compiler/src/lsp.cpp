@@ -1151,6 +1151,20 @@ namespace
       }
       addUse(file, global, scopes, n, out);
     });
+    // The conditions that no declaration in the tree holds: an `if constexpr`'s at namespace or class scope, a false `when`'s, a
+    // file's `requires`.
+    if (!file.declarationConditions.empty())
+    {
+      std::vector<bool> known(tokens.size());
+      for (const Occurrence& o : out)
+        known[o.token] = true;
+      std::vector<Occurrence> named;
+      for (const ParsedFile::DeclarationCondition& c : file.declarationConditions)
+        forEachNode(c.condition, [&](Node* n) { addUse(file, global, scopes, n, named); });
+      for (const Occurrence& o : named)
+        if (!known[o.token])
+          out.push_back(o);
+    }
     // A template's own body leaves unresolved the names that wait for its arguments (`Helper<S>::save(...)` in
     // a member template), which its instances' copies resolve: such a name means what every instance's copy
     // resolves it to, where they agree; where they call different overloads of one function, the first of them,

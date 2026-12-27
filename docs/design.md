@@ -726,7 +726,7 @@ values): "kpp has no macros". The C and C++ that a conversion or an import reads
    and type lists (`types<A, B, C>`, or `const` arrays of structs for lists with data). `--config name=value` (and
    `--release`) give the `config` namespace's constants; at namespace and class scope the parser evaluates conditions
    of config constants and literals, so that the other branch is never parsed. A file may start with `requires
-   <condition>;`.
+   <condition>;`. What such a condition may hold, and how it is checked, is section 19's.
    - **Discarded branches.** In a function body the branch a constant condition discards is not checked, in a
      function that is no template as in a template's instance: it may name what only the other configuration
      declares (a member, a function, a type), and nothing in it (a local class, a lambda, a static_assert, a call that
@@ -3140,6 +3140,16 @@ A declaration that exists in the current scope only when a constant condition ho
 ```
 - The condition is any constant expression, as `if constexpr`'s: a `config::` value, or a property of a template's
   types (decided per instance).
+- **At namespace scope and in a class** it is decided while the file is parsed, before any name is known, as an `if
+  constexpr`'s there and a file's `requires`: it consists of config constants, integer literals and the enumerators that
+  config constants are compared with (`when (config::platform == Platform::Linux)`), an enumerator told by its name.
+  Another constant there (`when (LIMIT == 3)`) is an error. In a class template a data member's condition may be any
+  constant expression too, which each instance decides: `when (N == 3) i64 third = 0;`, `when (T::KIND == Kind::Big)`,
+  `when (config::platform == T::PLATFORM)`.
+- What was decided so is checked once the names are known, in a branch not taken and for a declaration that does not
+  exist too: a name that nothing declares (`Platform::Windws`), an enumerator that is another name of the constant's
+  value, and a number that the constant's type counts otherwise (`config::count - 1 > 0` of an unsigned 0) are errors,
+  never a condition that is silently false.
 - When it is false, the declaration does not exist: no storage, no constructor, and its initializer is neither
   evaluated nor checked, as a discarded branch. A false `operator=` leaves the class its implicit assignment, as when
   it is not declared at all.
@@ -3152,9 +3162,17 @@ A declaration that exists in the current scope only when a constant condition ho
   (`if constexpr` on a false condition, or another `when` that does not exist) is not checked, as any discarded code.
 - `if constexpr` keeps C++'s scoping; kpp adds no exception to it.
 - It stands wherever a declaration may: in a block, at namespace scope, and as a class member (statistics and debug
-  members). A `when` member is part of the class's layout only where its condition holds, per configuration and per
-  class template instance. A constructor's member initializer for a `when` member exists exactly when the member does,
-  as part of that member's declaration.
+  members).
+- A `when` member is part of the class only where its condition holds, per configuration and per class template
+  instance. An instance without it is the class written without that member: in its layout, its construction (`S<1>{a,
+  b}`, `S<1>()`), its copies and comparison, the library's traits, requirements (`requires { x.third; }` is false),
+  substitution, structured bindings, reflection (`members(T)`) and the class's other declarations (`decltype(third)
+  copy;` is an error there, and `using Third = decltype(This::third);` where the program names `S<1>::Third`). A
+  constructor's member initializer for a `when` member exists exactly when the member does, as part of that member's
+  declaration: an instance without it does not check it.
+- A condition that is no constant in an instance is an error of that instance, said at the member. So is a condition
+  that asks about the instance it is a member of what the member itself decides (`when (sizeof(S<N>) > 4)`); it may ask
+  about another one (`S<N - 1>`).
 - Several `when` declarations may declare one name in one scope, as an `#ifdef`/`#else` pair did: `when
   (config::debug) DebugTimer timer("x"); when (!config::debug) NullTimer timer("x");`. It is decided at compile time:
   where two of them exist at once, in a configuration or a template instance, that is a clash and a compile error
@@ -4488,12 +4506,14 @@ argument of another instance, the class that std::Conditional did not choose, a 
 What is wrong in it for its arguments is no error, and a class whose declarations name further instances of itself
 (`typename Sized<List<List<T>>, 4>::Type` in List<T>) has an end. Nor is one made of a closure or of a class that a
 template's body declares, as the template is written (`Box<decltype(f)>` of a lambda f that holds a T): its instances'
-own are checked. The resolver marks the type where it reads a class's definition or takes the arguments that its
-declarations are read with (TypeTable::lookInto). What the declarations of an instance look into is checked after it,
-and so on, 1024 deep at most, as clang nests instantiations: "instances of class templates are nested more than 1024
-deep, each in what the one before declares: Row<Array<Array<...". Where a declaration alone has no end (`using Next =
-typename Chain<Chain<T>>::Next;` in Chain<T>, or a constant so), its instance's check meets a bound of the compile-time
-evaluation (below) and says so there; the thousands of instances it looked into on its way are not checked.
+own are checked. An alias that forms no type for the instance's arguments (`using Type = decltype(T::value);` of a T
+without value) is an error where the program names it. The resolver marks the type where it reads a class's definition
+or takes the arguments that its declarations are read with (TypeTable::lookInto). What the declarations of an instance
+look into is checked after it, and so on, 1024 deep at most, as clang nests instantiations: "instances of class
+templates are nested more than 1024 deep, each in what the one before declares: Row<Array<Array<...". Where a
+declaration alone has no end (`using Next = typename Chain<Chain<T>>::Next;` in Chain<T>, or a constant so), its
+instance's check meets a bound of the compile-time evaluation (below) and says so there; the thousands of instances it
+looked into on its way are not checked.
 
 **Codegen on all threads.** Codegen emits level by level (the program's functions, then each round of the
 instantiations they asked for), the emitters sharing layouts, closures, globals and the output under one lock and

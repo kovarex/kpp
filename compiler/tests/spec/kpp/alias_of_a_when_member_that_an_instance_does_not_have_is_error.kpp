@@ -1,0 +1,35 @@
+// spec: an alias of a class template that names one of its class's `when` members (`using Big = decltype(This::big);`) is no type in an instance that does not have the member (design.md 19): an error where the instance's alias is named, in a variable's type, a cast, a parameter's type, a template argument and sizeof
+// factorio: none; until 2026-12-26 it was the type of the template's member, in every instance, silently
+// error: alias_of_a_when_member_that_an_instance_does_not_have_is_error.kpp:27: error: Row<1>::Big is no type: `using Big = decltype(This::big);` forms none there
+// error: alias_of_a_when_member_that_an_instance_does_not_have_is_error.kpp:31: error: Row<1>::Big is no type: `using Big = decltype(This::big);` forms none there
+// error: alias_of_a_when_member_that_an_instance_does_not_have_is_error.kpp:32: error: Row<1>::Same is no type: `using Same = decltype(Row<N>::big);` forms none there
+// error: alias_of_a_when_member_that_an_instance_does_not_have_is_error.kpp:33: error: Row<1>::Big is no type: `using Big = decltype(This::big);` forms none there
+// error: alias_of_a_when_member_that_an_instance_does_not_have_is_error.kpp:34: error: Row<1>::Same is no type: `using Same = decltype(Row<N>::big);` forms none there
+template<i32 N>
+struct Row
+{
+  i8 first = 1;
+  when (N > 3) i64 big = 2;
+
+  using Big = decltype(This::big);
+  using Same = decltype(Row<N>::big);
+};
+
+template<typename T>
+struct Held
+{
+  T value = T();
+};
+
+i32 variable()
+{
+  Row<4>::Big there = 5;
+  Row<1>::Big missing = 5;
+  return i32(there + missing);
+}
+
+i32 cast() { return i32(Row<4>::Big(3)) + i32(Row<1>::Big(3)); }
+i32 parameter(Row<4>::Same* there, Row<1>::Same* missing) { return i32(there == nullptr) + i32(missing == nullptr); }
+i32 argument() { return i32(Held<Row<4>::Big>().value) + i32(Held<Row<1>::Big>().value); }
+i32 size() { return i32(sizeof(Row<4>::Same)) + i32(sizeof(Row<1>::Same)); }
+i32 main() { return variable() + cast() + parameter(nullptr, nullptr) + argument() + size(); }

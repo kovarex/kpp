@@ -1,0 +1,113 @@
+// spec: a class template's instance without its `when` member is the class written without that member (design.md 19), not in its layout alone: reflection, a requirement that names the member, the traits, what a list or a call in parentheses gives values to, structured bindings, the implicit ==, constants and what a range of `members` adds answer for S<1> what they answer for Plain, and for S<4> what they answer for Whole
+// factorio: none; until 2026-12-26 only the layout left the member out, silently: `members` listed it, the requirement held, `std::isConstructible<S<1>, i8, f64, i16>` was true, `auto [a, b] = S<1>();` gave b a number that is not there, and a constant that read `S<1>{i8(2), i16(9)}.last` was 3
+template<i32 N>
+struct S
+{
+  i8 first = 1;
+  when (N > 3) f64 third = 2.5;
+  i16 last = 3;
+};
+
+struct Plain
+{
+  i8 first = 1;
+  i16 last = 3;
+};
+
+struct Whole
+{
+  i8 first = 1;
+  f64 third = 2.5;
+  i16 last = 3;
+};
+
+template<typename T>
+std::String names()
+{
+  std::String out;
+  for constexpr (auto m : members(T))
+    out << m.name << " ";
+  return out;
+}
+
+template<typename T>
+i32 total(const T& t)
+{
+  i32 sum = 0;
+  for constexpr (auto m : members(T))
+    sum += i32(t.[m]);
+  return sum;
+}
+
+template<typename T>
+constexpr i32 countOf()
+{
+  i32 n = 0;
+  for constexpr (auto m : members(T))
+    ++n;
+  return n;
+}
+
+template<typename T>
+concept HasThird = requires (T t) { t.third; };
+
+template<typename T>
+constexpr bool TWO = std::isConstructible<T, i8, i16>;
+template<typename T>
+constexpr bool THREE = std::isConstructible<T, i8, f64, i16>;
+
+template<typename T>
+void show()
+{
+  std::println(names<T>(), HasThird<T>, " ", requires (T t) { t.third; }, " ", TWO<T>, " ", THREE<T>, " ",
+               requires { T{i8(1), i16(2)}; }, " ", requires { T(i8(1), 2.0, i16(2)); });
+  std::println(sizeof(T), " ", std::hasUniqueObjectRepresentations<T>, " ", std::isStandardLayout<T>, " ", total(T()));
+}
+
+// (whose member that S<1> does not have can neither be copied nor made without a value)
+struct Held
+{
+  Held(i32 value) : value(value) {}
+  Held(const Held&) = delete;
+  Held& operator=(const Held&) = delete;
+
+  i32 value;
+};
+
+template<bool HOLDS>
+struct Slot
+{
+  i32 key = 4;
+  when (HOLDS) Held held;
+};
+
+i32 main()
+{
+  show<S<1>>();
+  show<Plain>();
+  show<S<4>>();
+  show<Whole>();
+
+  auto [a, b] = S<1>();
+  auto [c, d, e] = S<4>();
+  std::println(a, " ", b, " ", c, " ", d, " ", e);
+
+  S<1> listed{i8(5), i16(6)};
+  S<1> made(i8(5), i16(7));
+  S<4> whole{i8(5), 7.5, i16(6)};
+  std::println(listed.last, " ", made.last, " ", whole.third, " ", listed == made, " ", listed == S<1>{i8(5), i16(6)});
+
+  constexpr S<1> CONSTANT{i8(2), i16(9)};
+  constexpr i32 SUM = i32(CONSTANT.last) * 1000 + i32(S<4>().third * 100.0) + countOf<S<1>>() * 10 + countOf<S<4>>();
+  static_assert(CONSTANT == S<1>(i8(2), i16(9)));
+  std::println(SUM);
+
+  Slot<false> slot;
+  Slot<false> copy = slot;
+  copy.key = 8;
+  slot = copy;
+  std::println(slot.key, " ", std::isDefaultConstructible<Slot<false>>, std::isCopyConstructible<Slot<false>>,
+               std::isCopyAssignable<Slot<false>>, std::isTriviallyCopyable<Slot<false>>, " ",
+               std::isDefaultConstructible<Slot<true>>, std::isCopyConstructible<Slot<true>>, std::isCopyAssignable<Slot<true>>);
+  return 0;
+}

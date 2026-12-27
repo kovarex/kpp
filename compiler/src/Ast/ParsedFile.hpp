@@ -52,6 +52,18 @@ struct ParsedFile
   // declarations of the program, but names a lookup stops at (the resolver's index, Scope::absent).
   std::vector<Decl*> absentDecls;
   bool droppedWhen = false; // a false `when` dropped a declaration in it, at namespace or class scope
+  // The conditions that the parser decided before any name was known, an enumerator by its spelling: a `when`'s and an `if
+  // constexpr`'s at namespace or class scope and the file's `requires`, each with the class or the namespace's block it stands in
+  // (null at the top level) and the answer. The resolver checks their names and their values
+  // (GlobalScope::checkDeclarationConditions). Not a `when`'s in a function's own class, which that class's walk checks: a compile
+  // server's edit of the function's body brings another.
+  struct DeclarationCondition
+  {
+    Expr* condition;
+    Decl* in;
+    bool holds;
+  };
+  std::vector<DeclarationCondition> declarationConditions;
   // The tokens [from, to) the parser dropped for this configuration: a false `when` at namespace or
   // class scope, `when` included, and a declaration-scope `if constexpr` branch not taken, braces
   // included (the language server shows them as inactive: docs/editors.md, "Inactive code"). In the

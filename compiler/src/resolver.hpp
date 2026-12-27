@@ -708,6 +708,10 @@ public:
   // --unused-field-checks: after a build's walks (a compile server's walk of an edit too), a private data member of a
   // class definition that no walk unit named (Walker::recordFieldNames) is an error; the last report's errors go first.
   void reportUnusedFields(const std::vector<std::unique_ptr<ParsedFile>>& files);
+
+  // Checks the conditions that the parser decided by their text (ParsedFile::declarationConditions): each build's, again after an
+  // edit that changed a declaration.
+  void checkDeclarationConditions(const std::vector<std::unique_ptr<ParsedFile>>& files);
   void beginRewalk();
   bool endRewalk(std::string& why, std::vector<const Decl*>& instancesOf, std::vector<const Ty*>& droppedClasses);
   void forgetWalks(const ParsedFile& file);
@@ -1310,6 +1314,9 @@ public:
   bool isTemplateContext(Decl* d);               // Inside a template (any enclosing declaration has parameters).
   // Instantiation queries, single-threaded (code generation):
   const Ty* typeOfDeclIn(Decl* d, const TemplateArgs& args);
+  // Whether the instance of a class template with these arguments has its data member m, which a `when` condition decides
+  // (design.md 19), or nothing where the condition is no constant there: the checker's own answer (design.md 24).
+  std::optional<bool> whenMemberHolds(Decl* m, const TemplateArgs& args);
   // d's type under the arguments of the instantiation's copy whose body declares the class `in` (a
   // closure), as that copy's walk typed it, or null when `in` is in no copy: what a closure
   // capturing a parameter pack lays out, whichever function needs the closure first.

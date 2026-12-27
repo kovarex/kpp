@@ -421,9 +421,9 @@
     // of its direct bases or data members.
     void checkInitializersNamed(const Ty* t, const StructInfo& info, Span<FunctionDecl::CtorInit> inits, Node* at);
 
-    // Whether a constructor initializer names a data member of the anonymous struct or union c (or
-    // of one nested in it).
-    static bool namesMemberOf(ClassDecl* c, Span<FunctionDecl::CtorInit> inits);
+    // Whether a constructor initializer names a data member of class c or of an anonymous struct or union in it; with
+    // an instance of c, one that the instance has (its `when` members, design.md 19).
+    bool namesMemberOf(ClassDecl* c, Span<FunctionDecl::CtorInit> inits, const Ty* instance, Node* at);
 
     // An anonymous struct or union member of a class being constructed, at addr, of type t (c its
     // declaration). A struct: its members as the class's own (initializeMembers). A union: zeroed

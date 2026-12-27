@@ -758,10 +758,11 @@ auto GlobalScope::Impl::bitFieldWidth(Expr* e, const Subst* subst, int depth) ->
     ClassDecl* def = bindingHolder ? classDefinition(bindingHolder) : nullptr;
     if (!def)
       return std::nullopt;
+    const Subst holder = substFor(bindingHolder);
     size_t seen = 0;
     for (Decl* m : membersRead(def))
       if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef)) && !static_cast<VariableDecl*>(m)->name.empty() &&
-          seen++ == index)
+          !absentMember(m, holder) && seen++ == index)
       {
         field = static_cast<VariableDecl*>(m)->bitfield ? static_cast<VariableDecl*>(m) : nullptr;
         break;
@@ -1902,7 +1903,7 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
       // taken, silently, as the threads' timing had it; spec templates/constant_asked_for_before_its_declaration_is_walked)
       const bool given = ctx.subst && !ctx.subst->empty();
       if (!t && s->operand &&
-          (!s->operand->ty || (given && (mentionsBound(s->operand, *ctx.subst) || namesElement(s->operand, ctx) ||
+          (!s->operand->ty || (given && (mentionsBound(s->operand, *ctx.subst) || namesElement(s->operand, ctx) || namesInstanceMember(s->operand) ||
                                          !s->operand->ty->isKnown() || types.isDependent(s->operand->ty)))))
       {
         const Ty* typed = typeOfSignatureExpression(s->operand, ctx, nullptr, nullptr, given);
@@ -3522,7 +3523,7 @@ auto GlobalScope::Impl::constOfInstance(Expr* e, const TypeContext& ctx) -> Expr
     depends = depends || untold(static_cast<BinaryExpr*>(e)->lhs) || untold(static_cast<BinaryExpr*>(e)->rhs);
   else if (e->kind == NodeKind::UnaryExpr)
     depends = depends || untold(static_cast<UnaryExpr*>(e)->operand);
-  return depends || mentionsBound(e, *ctx.subst) || namesElement(e, ctx) ? constTyped(e, ctx) : e;
+  return depends || mentionsBound(e, *ctx.subst) || namesElement(e, ctx) || namesInstanceMember(e) ? constTyped(e, ctx) : e;
 }
 
 auto GlobalScope::Impl::constWalked(Expr* e, const TypeContext& ctx) -> Expr*
@@ -6374,7 +6375,7 @@ auto GlobalScope::Impl::constLayoutOf(const Ty* t, int /*depth*/) -> const Const
         layout->fieldBits.push_back(0);
         continue;
       }
-      if (m->kind != NodeKind::VariableDecl || (m->flags & (DF_Static | DF_Typedef | DF_Friend)))
+      if (m->kind != NodeKind::VariableDecl || (m->flags & (DF_Static | DF_Typedef | DF_Friend)) || absentMember(m, layout->subst))
         continue;
       const Ty* ft = declaredTypeOf(m, sp, 1);
       if (!ft || !ft->isKnown() || types.isDependent(ft))
@@ -11778,9 +11779,10 @@ auto GlobalScope::Impl::constRunConstructor(FunctionDecl* ctor, const Ty* t, con
       }
     return false;
   };
+  auto absent = [&](const FunctionDecl::CtorInit& init) { return absentMemberInit(layout->decl, init) || absentInstanceInit(layout->decl, init, layout->subst); };
   for (const FunctionDecl::CtorInit& init : ctor->ctorInits)
   {
-    if (absentMemberInit(layout->decl, init))
+    if (absent(init))
       continue; // (design.md 19)
     if (init.member.empty() || init.isPack)
       return std::nullopt;
@@ -11942,7 +11944,7 @@ auto GlobalScope::Impl::constRunConstructor(FunctionDecl* ctor, const Ty* t, con
     return constConstructFrom(target, init.args, fctx, depth, standing);
   };
   for (const FunctionDecl::CtorInit& init : ctor->ctorInits)
-    if (!absentMemberInit(layout->decl, init) && std::find(written.begin(), written.end(), &init) == written.end() &&
+    if (!absent(init) && std::find(written.begin(), written.end(), &init) == written.end() &&
         std::none_of(innerInits.begin(), innerInits.end(), [&](const InnerInit& ii) { return ii.init == &init; }))
     {
       // `Frame(int x) : Frame(x, 0) {}`: the delegated-to constructor makes the object, this object ([class.base.init] 6):
@@ -17561,7 +17563,7 @@ auto GlobalScope::Impl::reflectedElementsOf(const Ty* cls, ReflectionList list, 
   }
   Subst s = substFor(cls);
   for (Decl* d : membersRead(def))
-    if (d->kind == NodeKind::VariableDecl && !(d->flags & (DF_Static | DF_Typedef)) && !static_cast<VariableDecl*>(d)->name.empty())
+    if (d->kind == NodeKind::VariableDecl && !(d->flags & (DF_Static | DF_Typedef)) && !static_cast<VariableDecl*>(d)->name.empty() && !absentMember(d, s))
       out.push_back(types.member(declaredTypeOf(d, s.pairs.empty() ? nullptr : &s, 0), d, cls));
   return true;
 }
@@ -18085,9 +18087,12 @@ auto GlobalScope::Impl::constBindNames(VariableDecl* v, std::vector<ConstBinding
   if (whole->kind == TyKind::Class)
     if (const Ty* holder = bindingMembersClass(whole))
       if (ClassDecl* def = classDefinition(holder))
+      {
+        const Subst s = substFor(holder);
         for (Decl* m : membersRead(def))
-          if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef)) && !static_cast<VariableDecl*>(m)->name.empty())
+          if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef)) && !static_cast<VariableDecl*>(m)->name.empty() && !absentMember(m, s))
             members.push_back(m); // (the named ones, as C++ numbers bindings: an unnamed bit field is no member)
+      }
   for (size_t i = 0; i < v->structuredBindings.size(); ++i)
   {
     auto* b = static_cast<NameExpr*>(v->structuredBindings[i]);

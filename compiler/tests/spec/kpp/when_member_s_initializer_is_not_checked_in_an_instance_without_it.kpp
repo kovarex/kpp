@@ -1,0 +1,38 @@
+// spec: a constructor's initializer of a `when` member exists exactly when the member does (design.md 19): an instance without the member neither runs nor checks it, in the program and in a constant, and of two members of one name each instance checks and runs it for its own
+// factorio: none; until 2026-12-26 it was checked in every instance (`a pointer (const char*) does not convert to int16 without a cast` for a T of i16), and a constant of an instance without the member was none
+struct Loud
+{
+  Loud(const char* text) { std::println("made of ", text); }
+};
+
+struct Position
+{
+  i32 x = 0;
+  i32 y = 0;
+};
+
+template<typename T>
+struct Slot
+{
+  static constexpr bool HOLDS = std::isSame<T, Loud>;
+  static constexpr bool WIDE = sizeof(T) == 8;
+
+  constexpr Slot(i32 key) : key(key), held("text"), value(3) {}
+
+  i32 key = 0;
+  when (This::HOLDS) T held;
+  when (This::WIDE) Position value;
+  when (!This::WIDE) i16 value;
+};
+
+i32 main()
+{
+  Slot<Loud> loud(1);
+  Slot<Position> wide(2);
+  Slot<i32> narrow(4);
+  constexpr Slot<Position> CONSTANT(5);
+  constexpr i32 SUM = CONSTANT.key * 10 + CONSTANT.value.x + Slot<i16>(6).value;
+  std::println(loud.key, loud.value, " ", wide.key, wide.value.x, wide.value.y, " ", narrow.key, narrow.value, " ", SUM);
+  std::println(sizeof(Slot<Position>), " ", sizeof(Slot<i32>), " ", sizeof(Slot<Loud>));
+  return 0;
+}

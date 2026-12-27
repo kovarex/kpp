@@ -1440,7 +1440,7 @@ auto codegen::Emitter::initializeMembers(const std::string& addr, const Ty* t, S
       if (d->kind == NodeKind::VariableDecl && !static_cast<VariableDecl*>(d)->name.empty() &&
           initFor(static_cast<VariableDecl*>(d)->name.last().symbol))
         ++namedMembers;
-      else if (d->kind == NodeKind::ClassDecl && namesMemberOf(static_cast<ClassDecl*>(d), inits))
+      else if (d->kind == NodeKind::ClassDecl && namesMemberOf(static_cast<ClassDecl*>(d), inits, unionMemberType(t, d, at), at))
       {
         ++namedMembers;
         namedAnonymous = static_cast<ClassDecl*>(d);
@@ -1630,7 +1630,7 @@ auto codegen::Emitter::checkInitializersNamed(const Ty* t, const StructInfo& inf
       continue;
     Span<FunctionDecl::CtorInit> one{inits.data + i, 1};
     // (a member a false `when` dropped: its initializer is dropped with it, design.md 19)
-    bool named = namesMemberOf(classDef(t->decl, at), one) || absentMemberInit(classDef(t->decl, at), init);
+    bool named = namesMemberOf(classDef(t->decl, at), one, nullptr, at) || absentMemberInit(classDef(t->decl, at), init);
     for (auto& [baseDef, index] : info.bases)
     {
       if (named)
@@ -1652,17 +1652,18 @@ auto codegen::Emitter::checkInitializersNamed(const Ty* t, const StructInfo& inf
   }
 }
 
-auto codegen::Emitter::namesMemberOf(ClassDecl* c, Span<FunctionDecl::CtorInit> inits) -> bool
+auto codegen::Emitter::namesMemberOf(ClassDecl* c, Span<FunctionDecl::CtorInit> inits, const Ty* instance, Node* at) -> bool
 {
   for (Decl* m : c->members)
   {
     if (m->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(m)->name.empty() && static_cast<ClassDecl*>(m)->isDefinition)
     {
-      if (namesMemberOf(static_cast<ClassDecl*>(m), inits))
+      if (namesMemberOf(static_cast<ClassDecl*>(m), inits, instance ? types.classType(m, instance->args) : nullptr, at))
         return true;
       continue;
     }
-    if (m->kind != NodeKind::VariableDecl || (m->flags & (DF_Static | DF_Typedef)) || static_cast<VariableDecl*>(m)->name.empty())
+    if (m->kind != NodeKind::VariableDecl || (m->flags & (DF_Static | DF_Typedef)) || static_cast<VariableDecl*>(m)->name.empty() ||
+        (instance && !whenMemberHolds(m, instance, at)))
       continue;
     for (const FunctionDecl::CtorInit& init : inits)
       if (!init.member.empty() && init.member.last().symbol == static_cast<VariableDecl*>(m)->name.last().symbol)
@@ -1682,11 +1683,11 @@ auto codegen::Emitter::initializeAnonymous(const std::string& addr, const Ty* t,
     storeZero(t, addr, at);
   Decl* chosen = nullptr;
   for (Decl* m : c->members)
-    if (((m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef))) ||
+    if (((m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef)) && whenMemberHolds(m, t, at)) ||
          (m->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(m)->name.empty() && static_cast<ClassDecl*>(m)->isDefinition)) &&
         !chosen)
     {
-      if (m->kind == NodeKind::ClassDecl ? namesMemberOf(static_cast<ClassDecl*>(m), inits) : false)
+      if (m->kind == NodeKind::ClassDecl ? namesMemberOf(static_cast<ClassDecl*>(m), inits, unionMemberType(t, m, at), at) : false)
         chosen = m;
       else if (m->kind == NodeKind::VariableDecl && !static_cast<VariableDecl*>(m)->name.empty())
         for (const FunctionDecl::CtorInit& init : inits)
@@ -1695,7 +1696,8 @@ auto codegen::Emitter::initializeAnonymous(const std::string& addr, const Ty* t,
     }
   if (!chosen)
     for (Decl* m : c->members)
-      if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef)) && static_cast<VariableDecl*>(m)->init && !chosen)
+      if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef)) && static_cast<VariableDecl*>(m)->init && !chosen &&
+          whenMemberHolds(m, t, at))
         chosen = m;
   if (!chosen)
     return;

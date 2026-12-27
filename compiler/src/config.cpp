@@ -1,7 +1,6 @@
 #include "config.hpp"
-#include <cerrno>
-#include <cstdlib>
-#include <cstring>
+#include "IntegerLiteral.hpp"
+#include <optional>
 
 namespace
 {
@@ -125,17 +124,10 @@ namespace
         v = at(++j);
       if (!v || v->getKind() != TokenKind::Number)
         return fail(j, "config " + d.type + " " + d.name + "'s default is an integer");
-      std::string digits;
-      for (char c : spelled(text, *v))
-        if (c != '\'')
-          digits += c;
-      while (!digits.empty() && strchr("uUlLzZ", digits.back()))
-        digits.pop_back();
       const IntegerType* t = integerType(d.type);
-      errno = 0;
-      char* stop = nullptr;
-      unsigned long long magnitude = strtoull(digits.c_str(), &stop, 0);
-      bool fits = errno == 0 && stop && *stop == 0 && !digits.empty();
+      const std::optional<uint64_t> value = integerLiteralValue(spelled(text, *v));
+      const uint64_t magnitude = value.value_or(0);
+      bool fits = value.has_value();
       if (fits && t->isSigned)
         fits = negative ? magnitude <= (1ull << (t->bits - 1)) : magnitude < (1ull << (t->bits - 1));
       else if (fits)

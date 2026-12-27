@@ -299,9 +299,10 @@
     // class around them names (`{.y = 2}`). Null where they have none.
     Decl* anonymousMember(const Ty* classTy, uint32_t nameSymbol, Node* at, int depth = 0);
 
-    // Whether data member m of class c exists in the instance key (args its arguments): a `when`
-    // member on a class template's parameters (design.md 19) is decided per instance, its condition
-    // folded under the instance's arguments as a bit field's width is. The parser decided every
-    // other `when` member (one it found false is no member of c).
-    bool whenMemberHolds(Decl* m, ClassDecl* c, const TemplateArgs& args, const Ty* key, Node* at);
+    // Whether data member m of a class exists in the instance key (args its arguments): a `when`
+    // member on a class template's parameters (design.md 19) is decided per instance, as the checker
+    // decided it (GlobalScope::whenMemberHolds). The parser decided every other `when` member (one it
+    // found false is no member of the class).
+    bool whenMemberHolds(Decl* m, const TemplateArgs& args, const Ty* key, Node* at);
+    bool whenMemberHolds(Decl* m, const Ty* classTy, Node* at); // (class type classTy's own member)
 

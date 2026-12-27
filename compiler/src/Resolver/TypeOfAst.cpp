@@ -1979,7 +1979,7 @@ auto GlobalScope::Impl::fieldTypes(const Ty* t, ClassDecl* def, std::vector<cons
   Subst s = substFor(t);
   for (Decl* m : membersRead(def))
   {
-    if (m->kind != NodeKind::VariableDecl || (m->flags & (DF_Static | DF_Typedef)))
+    if (m->kind != NodeKind::VariableDecl || (m->flags & (DF_Static | DF_Typedef)) || absentMember(m, s))
       continue;
     const Ty* ft = declaredTypeOf(m, s.pairs.empty() ? nullptr : &s, 0);
     if (!ft || !ft->isKnown() || types.isDependent(ft))
@@ -2779,9 +2779,22 @@ auto GlobalScope::Impl::checkInstanceUnion(const Ty* cls, ClassDecl* c) -> void
   while (named->parent && named->parent->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(named)->name.empty())
     named = named->parent;
   for (Decl* m : membersRead(c))
-    if (m->kind == NodeKind::VariableDecl && referenceInUnion(m, declaredTypeOf(m, nullptr, 0)).empty()) // (one of every instance: said once)
+    if (m->kind == NodeKind::VariableDecl && !absentMember(m, subst) && referenceInUnion(m, declaredTypeOf(m, nullptr, 0)).empty()) // (one of every instance: said once)
       if (const std::string wrong = referenceInUnion(m, declaredTypeOf(m, subst.empty() ? nullptr : &subst, 0)); !wrong.empty())
         reportCheckerError(c->file, m->token, wrong + " (in " + types.toString(types.classType(named, cls->args), &symbols) + ")");
+}
+
+auto GlobalScope::Impl::checkInstanceConditions(const Ty* cls, ClassDecl* c) -> void
+{
+  const Subst subst = substFor(cls);
+  for (Decl* m : membersRead(c))
+    if (m->when && m->whenKnown < 0 && !whenMemberHolds(m, subst))
+    {
+      const QualifiedName* name = m->kind == NodeKind::VariableDecl ? &static_cast<VariableDecl*>(m)->name : nullptr;
+      reportCheckerError(c->file, m->token, "the `when` condition of " + types.toString(cls, &symbols) + "'s member " +
+                                              (name && !name->empty() ? std::string(symbols.name(name->last().symbol)) : std::string("?")) +
+                                              " is no constant the compiler could evaluate (design.md 19)");
+    }
 }
 
 auto GlobalScope::Impl::classText(const Ty* t) -> std::string
@@ -3064,9 +3077,6 @@ auto GlobalScope::Impl::implicitEqualityOf(const Ty* t, int depth, const std::st
   }
   Subst s = substFor(t);
   const Subst* sp = s.pairs.empty() ? nullptr : &s;
-  DeclContext dc;
-  declContextFor(def, dc);
-  TypeContext ctx{dc.scope, &dc.params, sp, def->file ? def->file->tokens : nullptr, def->file ? def->file->text : std::string_view()};
   for (Decl* m : membersRead(def))
   {
     // An anonymous struct's or union's members are the class's own: none compares them (codegen's memberwiseEqual).
@@ -3075,17 +3085,8 @@ auto GlobalScope::Impl::implicitEqualityOf(const Ty* t, int depth, const std::st
       std::string what = static_cast<ClassDecl*>(m)->keyword == Kw::union_ ? "union" : "struct";
       return depth > 0 ? "its " + prefix + " has an anonymous " + what : "it has an anonymous " + what;
     }
-    if (m->kind != NodeKind::VariableDecl || (m->flags & (DF_Static | DF_Typedef | DF_Friend)))
+    if (m->kind != NodeKind::VariableDecl || (m->flags & (DF_Static | DF_Typedef | DF_Friend)) || absentMember(m, s))
       continue;
-    if (m->when)
-    {
-      // (design.md 19: a false `when`'s member is not there)
-      std::optional<int64_t> holds = m->whenKnown >= 0 ? std::optional<int64_t>(m->whenKnown) : constEval(m->when, ctx, 0);
-      if (!holds)
-        return std::nullopt;
-      if (!*holds)
-        continue;
-    }
     auto* v = static_cast<VariableDecl*>(m);
     if (v->name.empty())
       continue; // (an unnamed bit-field: padding)
@@ -3110,6 +3111,7 @@ auto GlobalScope::Impl::aggregateClass(const Ty* u) -> std::optional<bool>
   if (def->isTypedUnion || def->isClosure)
     return false;
   auto hidden = [&](Access access) { return access == Access::Private || access == Access::Protected || (access == Access::Default && def->keyword == Kw::class_); };
+  const Subst s = substFor(u);
   for (Decl* m : membersRead(def))
   {
     if ((m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor)) ||
@@ -3117,7 +3119,7 @@ auto GlobalScope::Impl::aggregateClass(const Ty* u) -> std::optional<bool>
       return false;
     bool data = (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef | DF_Friend))) ||
                 (m->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(m)->name.parts.empty() && static_cast<ClassDecl*>(m)->isDefinition);
-    if (data && hidden(m->access))
+    if (data && hidden(m->access) && !absentMember(m, s))
       return false;
   }
   for (const ClassDecl::Base& b : def->bases)
@@ -3129,8 +3131,9 @@ auto GlobalScope::Impl::aggregateClass(const Ty* u) -> std::optional<bool>
 
 auto GlobalScope::Impl::aggregateTakes(const Ty* t, ClassDecl* def, const std::vector<const Ty*>& args, bool besideConstructors) -> bool
 {
+  const Subst s = substFor(t);
   for (Decl* m : membersRead(def))
-    if (((m->flags & DF_Constructor) || (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef)))) &&
+    if (((m->flags & DF_Constructor) || (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef)) && !absentMember(m, s))) &&
         ((m->flags & DF_Constructor) || m->access == Access::Private || m->access == Access::Protected))
       if (!(besideConstructors && (m->flags & DF_Constructor)))
         return false; // no aggregate: it declares a constructor (a deleted one too), or hides a member
@@ -3744,7 +3747,7 @@ auto GlobalScope::Impl::uniqueObjectRepresentations(const Ty* t, int depth) -> s
   {
     const Ty* mt = nullptr;
     Expr* width = nullptr;
-    if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef | DF_Friend)))
+    if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef | DF_Friend)) && !absentMember(m, sub))
     {
       mt = declaredTypeOf(m, sub.pairs.empty() ? nullptr : &sub, 0);
       width = static_cast<VariableDecl*>(m)->bitfield;
@@ -3842,9 +3845,6 @@ auto GlobalScope::Impl::destructorPartsMayThrow(const Ty* t) -> std::optional<bo
     return std::nullopt;
   Subst subst = substFor(t);
   const Subst* sp = subst.pairs.empty() ? nullptr : &subst;
-  DeclContext dc;
-  declContextFor(def, dc);
-  TypeContext ctx{dc.scope, &dc.params, sp, def->file ? def->file->tokens : nullptr, def->file ? def->file->text : std::string_view()};
   for (Decl* m : membersRead(def))
   {
     // An anonymous struct's or union's: a part, as its members are the class's own.
@@ -3854,17 +3854,8 @@ auto GlobalScope::Impl::destructorPartsMayThrow(const Ty* t) -> std::optional<bo
       parts.push_back(anonymous && sp ? substitute(anonymous, *sp) : anonymous);
       continue;
     }
-    if (m->kind != NodeKind::VariableDecl || (m->flags & (DF_Static | DF_Typedef | DF_Friend)))
+    if (m->kind != NodeKind::VariableDecl || (m->flags & (DF_Static | DF_Typedef | DF_Friend)) || absentMember(m, subst))
       continue;
-    if (m->when)
-    {
-      // (design.md 19: a false `when`'s member is not there)
-      std::optional<int64_t> holds = m->whenKnown >= 0 ? std::optional<int64_t>(m->whenKnown) : constEval(m->when, ctx, 0);
-      if (!holds)
-        return std::nullopt;
-      if (!*holds)
-        continue;
-    }
     parts.push_back(declaredTypeOf(m, sp, 0));
   }
   if (def->isTypedUnion)
@@ -4086,7 +4077,7 @@ auto GlobalScope::Impl::defaultConstructible(const Ty* t, int depth, const Ty* c
     if (ClassDecl* held = anonymousMember(m); held && held->keyword != Kw::union_)
       if (std::optional<bool> r = defaultConstructible(types.classType(m, u->args), depth + 1, u); !r || !*r)
         return r;
-    if (m->kind != NodeKind::VariableDecl || (m->flags & (DF_Static | DF_Typedef)))
+    if (m->kind != NodeKind::VariableDecl || (m->flags & (DF_Static | DF_Typedef)) || absentMember(m, s))
       continue;
     auto* v = static_cast<VariableDecl*>(m);
     if (v->init)
@@ -4137,7 +4128,7 @@ auto GlobalScope::Impl::triviallyDefaultConstructible(const Ty* t, int depth) ->
   bool declared = false;
   for (Decl* m : membersRead(def))
   {
-    if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef)) && static_cast<VariableDecl*>(m)->init)
+    if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef)) && static_cast<VariableDecl*>(m)->init && !absentMember(m, args))
       return false; // `int count = 0;`: the implicit constructor runs it
     if (m->kind != NodeKind::FunctionDecl || !(m->flags & DF_Constructor))
       continue;
@@ -4206,7 +4197,7 @@ auto GlobalScope::Impl::standardLayout(const Ty* t, int depth) -> std::optional<
     for (Decl* m : membersRead(c))
     {
       const Ty* mt = nullptr;
-      if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef | DF_Friend)))
+      if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef | DF_Friend)) && !absentMember(m, sub))
         mt = declaredTypeOf(m, sub.pairs.empty() ? nullptr : &sub, 0);
       else if (ClassDecl* anonymous = m->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(m) : nullptr;
                anonymous && anonymous->name.empty() && anonymous->isDefinition)
@@ -4381,7 +4372,7 @@ auto GlobalScope::Impl::nothrowDefaultConstructionUncached(const Ty* t) -> std::
   std::optional<bool> answer = true;
   for (Decl* m : membersRead(def))
   {
-    if (m->kind != NodeKind::VariableDecl || (m->flags & (DF_Static | DF_Typedef | DF_Friend)))
+    if (m->kind != NodeKind::VariableDecl || (m->flags & (DF_Static | DF_Typedef | DF_Friend)) || absentMember(m, s))
       continue;
     auto* v = static_cast<VariableDecl*>(m);
     if (plainUnion && !v->init)
@@ -4813,7 +4804,7 @@ auto GlobalScope::Impl::aggregateInitializerNothrow(const Ty* part, Span<Expr*> 
         return std::nullopt;
       continue;
     }
-    if (m->kind != NodeKind::VariableDecl || (m->flags & (DF_Static | DF_Typedef | DF_Friend)))
+    if (m->kind != NodeKind::VariableDecl || (m->flags & (DF_Static | DF_Typedef | DF_Friend)) || absentMember(m, s))
       continue;
     auto* v = static_cast<VariableDecl*>(m);
     if (v->bitfield && v->name.empty())

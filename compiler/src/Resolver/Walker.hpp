@@ -2763,14 +2763,18 @@
     Decl* whenUse(uint32_t symbol, uint32_t token, Decl* found, bool& undecided);
 
     // A lookup that found a local a `when` declares (design.md 19): its declaration made the one the use
-    // names (whenUse); false after an error, or where this walk cannot tell which.
+    // names (whenUse); false after an error, or where this walk cannot tell which. Or one that found a class template's
+    // `when` data member: whenMemberLookup.
     bool whenLookup(Lookup& l, NameExpr* n);
 
-    // An unqualified use, in a member of a class template's instance, of a name that several `when` data members
-    // of the class declare (design.md 19): the instance's own, whose condition holds under its arguments, as memberOf
-    // takes it for `object.name`; none or two is an error there. As before where this walk does not bind the class's
-    // arguments or the name was found in a base.
+    // An unqualified use, in a member of a class template's instance, of a name that `when` data members of the class
+    // declare (design.md 19): the instance's own, whose condition holds under its arguments, as memberOf takes it for
+    // `object.name`; none or two is an error there. As before where this walk does not bind the class's arguments or
+    // the name was found in a base.
     bool whenMemberLookup(Lookup& l, NameExpr* n);
+
+    // The error of a use of `when` members of one name of which holding exist where it says (none, or several).
+    void reportWhenMember(uint32_t symbol, uint32_t token, const std::string& where, int holding, bool several);
 
     // A condition made of config constants and literals (names in the `config` namespace, already
     // resolved: a walked condition): the same in every instance of a template, so its own walk decides it
@@ -2785,6 +2789,7 @@
     bool whenHolds(Decl* d);
 
     void walkWhenCondition(Decl* d);
+    void checkDeclarationCondition(const ParsedFile::DeclarationCondition& c);
     void walkLocalDecl(Decl* d);
     void checkKeptType(Decl* d);
     void noteUnderlying(EnumDecl* e);

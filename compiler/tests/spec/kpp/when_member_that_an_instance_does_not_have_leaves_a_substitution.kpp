@@ -1,0 +1,66 @@
+// spec: a template whose signature names a `when` member that the argument's instance does not have is no candidate for it (design.md 19: the declaration does not exist there; [temp.deduct] 8), however the member is named: through an object, by its class, in sizeof and decltype, as an address, through a class that derives from the instance
+// factorio: none; until 2026-12-26 a parameter's type, a sizeof, a requires clause and a specialization took the instance without the member, silently; the member's address and the result type were errors in the code that called
+template<i32 N>
+struct S
+{
+  i8 first = 1;
+  when (N > 3) i64 third = 7;
+};
+
+template<i32 N>
+struct Derived : S<N>
+{
+};
+
+template<typename T>
+i32 byObject(const T&, decltype(std::declval<T&>().third)* = nullptr) { return 1; }
+i32 byObject(...) { return -1; }
+
+template<typename T>
+i32 byName(const T&, decltype(T::third)* = nullptr) { return 2; }
+i32 byName(...) { return -2; }
+
+template<typename T, usize SIZE = sizeof(T::third)>
+i32 bySize(const T&) { return i32(SIZE); }
+i32 bySize(...) { return -3; }
+
+template<typename T, auto MEMBER = &T::third>
+i32 byAddress(const T& t) { return i32(t.*MEMBER); }
+i32 byAddress(...) { return -4; }
+
+template<typename T>
+  requires requires { sizeof(T::third); }
+i32 byClause(const T&) { return 5; }
+i32 byClause(...) { return -5; }
+
+template<typename T>
+auto byResult(const T& t) -> decltype(t.third) { return t.third; }
+i32 byResult(...) { return -6; }
+
+template<typename T, typename = void>
+struct Kind
+{
+  static constexpr i32 VALUE = -7;
+};
+
+template<typename T>
+struct Kind<T, std::VoidT<decltype(T::third)>>
+{
+  static constexpr i32 VALUE = 7;
+};
+
+template<typename T>
+void show()
+{
+  std::println(byObject(T()), " ", byName(T()), " ", bySize(T()), " ", byAddress(T()), " ", byClause(T()), " ", byResult(T()), " ",
+               Kind<T>::VALUE);
+}
+
+i32 main()
+{
+  show<S<1>>();
+  show<S<4>>();
+  show<Derived<1>>();
+  show<Derived<4>>();
+  return 0;
+}

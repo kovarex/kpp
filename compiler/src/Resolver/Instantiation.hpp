@@ -683,6 +683,11 @@
   static Decl* parameterPackNamed(const Node* n, const LocalStack* locals);
   bool namesElement(Expr* e, const TypeContext& ctx);
 
+  // Whether an expression that a walk typed names a data member that each instance of its class has or has not
+  // (`decltype(big)` of a `when (N > 3) i64 big;`, design.md 19): what it says is each instance's own, though it names no
+  // parameter of a template.
+  static bool namesInstanceMember(Expr* e);
+
   // A function parameter pack's pattern (`const Box<Ts>&... boxes`) under ctx's substitution: a Pack of it typed once per
   // element of the packs it names; null when they are not bound to packs, its pattern is a bare pack, or an element is
   // not known.

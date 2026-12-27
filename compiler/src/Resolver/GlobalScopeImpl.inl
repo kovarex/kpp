@@ -1838,6 +1838,7 @@
       shard.map.emplace(unit, std::move(named));
   }
   Dependencies fieldCheckUnit;
+  Dependencies conditionUnit; // (what checkDeclarationConditions reads and reports, as fieldCheckUnit)
   // What the last report read (GlobalScope::unusedFieldsStand): whether a unit's record changed since (a walk again that named
   // other fields, a declaration taken out with its record), how many fields it reported, whether the checks were on.
   std::atomic<bool> fieldNamesChanged{true};

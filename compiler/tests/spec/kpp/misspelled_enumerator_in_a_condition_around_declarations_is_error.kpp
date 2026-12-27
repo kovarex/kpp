@@ -1,0 +1,51 @@
+// spec: the names in a condition around declarations are looked up and its types checked, whatever it decided: of an `if constexpr` and of a `when`, at namespace scope and in a class, in a class template and in a function's own class: an enumerator that its enumeration does not have, or of another enumeration, is an error
+// factorio: none; until 2026-12-26 `if constexpr (config::platform == Platform::Windws)` was false on every platform, silently, and so was a `when` in a class
+// error: misspelled_enumerator_in_a_condition_around_declarations_is_error.kpp:13: error: 'Platform::Windws' is not declared
+// error: misspelled_enumerator_in_a_condition_around_declarations_is_error.kpp:17: error: 'Platform::Arm64' is not declared
+// error: misspelled_enumerator_in_a_condition_around_declarations_is_error.kpp:21: error: 'Nothing' is not declared
+// error: misspelled_enumerator_in_a_condition_around_declarations_is_error.kpp:25: error: 'Platform::Linx' is not declared
+// error: misspelled_enumerator_in_a_condition_around_declarations_is_error.kpp:29: error: 'Platform::MacOs' is not declared
+// error: misspelled_enumerator_in_a_condition_around_declarations_is_error.kpp:30: error: 'Platform::Freebsd' is not declared
+// error: misspelled_enumerator_in_a_condition_around_declarations_is_error.kpp:39: error: 'Arch::Arm46' is not declared
+// error: misspelled_enumerator_in_a_condition_around_declarations_is_error.kpp:40: error: 'Arch::X86' is not declared
+// error: misspelled_enumerator_in_a_condition_around_declarations_is_error.kpp:47: error: 'Platform::Windos' is not declared
+// error: misspelled_enumerator_in_a_condition_around_declarations_is_error.kpp:48: error: 'Platform::Lunix' is not declared
+if constexpr (config::platform == Platform::Windws)
+{
+  i32 windows() { return 1; }
+}
+if constexpr (config::arch != Platform::Arm64)
+{
+  i32 other() { return 1; }
+}
+else if constexpr (config::debug && config::platform == Nothing::Linux)
+{
+  i32 linux() { return 1; }
+}
+when (config::platform == Platform::Linx) i32 counted = 1;
+struct Plain
+{
+  i8 first = 0;
+  when (config::platform == Platform::MacOs) i64 mac = 7;
+  if constexpr (config::platform == Platform::Freebsd)
+  {
+    i64 bsd = 1;
+  }
+};
+template<typename T>
+struct Held
+{
+  T value = T();
+  when (config::arch == Arch::Arm46) i64 wide = 7;
+  when (config::arch != Arch::X86) i64 narrow = 7;
+};
+i32 main()
+{
+  struct Local
+  {
+    i8 first = 0;
+    when (config::platform == Platform::Windos) i64 here = 7;
+    when (config::platform != Platform::Lunix) i64 there = 7;
+  };
+  return i32(sizeof(Local)) - i32(sizeof(Local)) + Held<i32>().value;
+}

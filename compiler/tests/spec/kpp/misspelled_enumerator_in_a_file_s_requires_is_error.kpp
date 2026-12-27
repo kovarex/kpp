@@ -1,0 +1,7 @@
+// spec: the names in the `requires` at the top of a file are looked up and its types checked, whether the file is in the build or not: a misspelled enumerator is an error, as is a constant that is no config constant
+// factorio: none; until 2026-12-26 a file under `requires config::platform == Platform::Windws;` was in no build, silently
+// error: not_windows.kpp:1: error: 'Platform::Windws' is not declared
+// error: wanted.kpp:1: error: a condition around declarations is made of config constants
+// error: windows_only.kpp:1: error: 'Platform::Windws' is not declared
+constexpr Platform WANTED = config::platform;
+i32 main() { return 0; }

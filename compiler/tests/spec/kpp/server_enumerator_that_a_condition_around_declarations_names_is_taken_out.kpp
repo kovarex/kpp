@@ -1,0 +1,111 @@
+// spec: a compile server's edit that takes out an enumerator which conditions around declarations name (a `when`'s at namespace scope and in a class, an `if constexpr`'s, true and false ones) says so at each, as a build from scratch, and builds again once it is back; one that gives the enumerator another value than the constant's says that the condition is taken for its opposite
+// factorio: none; until 2026-12-26 the server went on building with a `when` whose condition named nothing any more, and an `if constexpr`'s was never said
+// steps: any
+//--- step: the program
+config Mode mode = Mode::Fast;
+if constexpr (config::mode == Mode::Slow)
+{
+  i32 chosen() { return 1; }
+}
+else
+{
+  i32 chosen() { return 2; }
+}
+when (config::mode == Mode::Slow) i32 value() { return 1; }
+when (config::mode != Mode::Slow) i32 value() { return 2; }
+struct Row
+{
+  i8 first = 0;
+  when (config::mode == Mode::Slow) i64 slow = 7;
+  when (config::mode == Mode::Fast) i32 fast = 5;
+};
+i32 main()
+{
+  std::println(chosen(), " ", value(), " ", sizeof(Row));
+  return 0;
+}
+// expect: 2 2 8
+//--- file: mode.kpp
+enum class Mode { Fast, Slow, Other };
+//--- step: Slow is gone
+config Mode mode = Mode::Fast;
+if constexpr (config::mode == Mode::Slow)
+{
+  i32 chosen() { return 1; }
+}
+else
+{
+  i32 chosen() { return 2; }
+}
+when (config::mode == Mode::Slow) i32 value() { return 1; }
+when (config::mode != Mode::Slow) i32 value() { return 2; }
+struct Row
+{
+  i8 first = 0;
+  when (config::mode == Mode::Slow) i64 slow = 7;
+  when (config::mode == Mode::Fast) i32 fast = 5;
+};
+i32 main()
+{
+  std::println(chosen(), " ", value(), " ", sizeof(Row));
+  return 0;
+}
+// error: server_enumerator_that_a_condition_around_declarations_names_is_taken_out.kpp:2: error: 'Mode::Slow' is not declared
+// error: server_enumerator_that_a_condition_around_declarations_names_is_taken_out.kpp:10: error: 'Mode::Slow' is not declared
+// error: server_enumerator_that_a_condition_around_declarations_names_is_taken_out.kpp:11: error: 'Mode::Slow' is not declared
+// error: server_enumerator_that_a_condition_around_declarations_names_is_taken_out.kpp:15: error: 'Mode::Slow' is not declared
+//--- file: mode.kpp
+enum class Mode { Fast, Other };
+//--- step: Slow is back
+config Mode mode = Mode::Fast;
+if constexpr (config::mode == Mode::Slow)
+{
+  i32 chosen() { return 1; }
+}
+else
+{
+  i32 chosen() { return 2; }
+}
+when (config::mode == Mode::Slow) i32 value() { return 1; }
+when (config::mode != Mode::Slow) i32 value() { return 2; }
+struct Row
+{
+  i8 first = 0;
+  when (config::mode == Mode::Slow) i64 slow = 7;
+  when (config::mode == Mode::Fast) i32 fast = 5;
+};
+i32 main()
+{
+  std::println(chosen(), " ", value(), " ", sizeof(Row));
+  return 0;
+}
+// expect: 2 2 8
+//--- file: mode.kpp
+enum class Mode { Fast, Other, Slow };
+//--- step: Slow is the value of Fast
+config Mode mode = Mode::Fast;
+if constexpr (config::mode == Mode::Slow)
+{
+  i32 chosen() { return 1; }
+}
+else
+{
+  i32 chosen() { return 2; }
+}
+when (config::mode == Mode::Slow) i32 value() { return 1; }
+when (config::mode != Mode::Slow) i32 value() { return 2; }
+struct Row
+{
+  i8 first = 0;
+  when (config::mode == Mode::Slow) i64 slow = 7;
+  when (config::mode == Mode::Fast) i32 fast = 5;
+};
+i32 main()
+{
+  std::println(chosen(), " ", value(), " ", sizeof(Row));
+  return 0;
+}
+// error: server_enumerator_that_a_condition_around_declarations_names_is_taken_out.kpp:2: error: this condition is true, but was taken as false
+// error: server_enumerator_that_a_condition_around_declarations_names_is_taken_out.kpp:11: error: this condition is false, but was taken as true
+//--- file: mode.kpp
+enum class Mode { Fast, Other, Slow = 0 };

@@ -5,13 +5,13 @@
 
     static bool zeroText(const std::string& s) { return s == "0" || s == "false" || s == "null" || s == "zeroinitializer" || s == "0x0000000000000000"; }
 
-    // The data members of class c as the interpreter's Object parts list them (after the bases).
-    static std::vector<Decl*> valueMembers(ClassDecl* c);
+    // The data members of class type t as the interpreter's Object parts list them (after the bases).
+    std::vector<Decl*> valueMembers(const Ty* t, Node* at);
 
     // The members whose values the interpreter's Object parts are, after the bases, in declaration
     // order (GlobalScope::Impl::constLayoutOf): the data members and the anonymous struct and union
     // members, one part each (the anonymous class's object).
-    static std::vector<Decl*> partMembers(ClassDecl* c);
+    std::vector<Decl*> partMembers(const Ty* t, Node* at);
 
     // The field of member m (a data member, or an anonymous member: info.anonymous) in t's layout.
     static bool partField(const StructInfo& info, Decl* m, uint32_t& index);

@@ -4200,6 +4200,27 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
                    (current ? current != step.foundIn && closesMembers(current) : !inCodeOf(context, step.foundIn));
     if (last)
     {
+      // A `when` data member of a class template's instance (design.md 19): the instance's own, of several of the name too, and none
+      // where it has none.
+      if (step.decl && step.decl->when && step.decl->whenKnown < 0 && currentTy && currentTy->kind == TyKind::Class && !types.isDependent(currentTy) &&
+          step.foundIn && step.foundIn->kind == ScopeKind::Class)
+      {
+        int holding = 0;
+        bool undecided = false;
+        Decl* const there = whenMemberOf(step.decl, memberSubst(currentTy, step.foundIn, depth), holding, undecided, depth + 1);
+        if (!there && !undecided)
+        {
+          out = Lookup{};
+          out.absent = step.decl;
+          out.foundIn = step.foundIn;
+          return out;
+        }
+        if (there && there != step.decl)
+        {
+          step.decl = there;
+          step.overloads = nullptr;
+        }
+      }
       step.namedIn = current;
       step.closedPart = closedPart;
       if (qualifierTwiceIn && !step.twiceIn)

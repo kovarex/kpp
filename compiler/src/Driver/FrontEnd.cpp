@@ -532,6 +532,7 @@ void runResolve(Build& build)
   // What the reports count is the resolve's: codegen instantiates more afterwards.
   global.resolveDone();
   global.reportUnusedFields(parsed); // (after the walks: the fields their units named)
+  global.checkDeclarationConditions(parsed);
   build.instantiation = global.instantiationStats();
   build.instanceStats = global.instanceStats();
   reportResolve(build);

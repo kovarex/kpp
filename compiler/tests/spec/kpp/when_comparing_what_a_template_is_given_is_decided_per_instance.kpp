@@ -1,0 +1,79 @@
+// spec: a `when` member of a class template whose condition compares with `==` or `!=` a constant that each instance gives (a parameter `N == 3`, an enumerator `K == Kind::Big`, a member of the argument `T::KIND == Kind::Big`, the class's own constant, a config constant beside any of them) is there in the instances where it holds and in no other (design.md 19): each line prints the sizes of the instances and the members' values
+// factorio: none; until 2026-12-26 the condition compared the two spellings, `N` with `3`: a member with `==` was in no instance and one with `!=` in all of them, silently in each size here (a use by its name was an error)
+enum class Kind { Big, Small };
+
+struct Item
+{
+  static constexpr Kind KIND = Kind::Big;
+  static constexpr Platform HOME = Platform::Windows;
+  static constexpr bool HOME_HERE = config::platform == Platform::Windows;
+};
+
+struct Tool
+{
+  static constexpr Kind KIND = Kind::Small;
+  static constexpr Platform HOME = config::platform;
+  static constexpr bool HOME_HERE = true;
+};
+
+template<i32 N>
+struct Row
+{
+  i8 first = 0;
+  when (N == 3) i64 third = 7;
+  when (N != 3) i32 other = 5;
+};
+
+template<i32 N>
+struct Turned
+{
+  i8 first = 0;
+  when (3 == N) i64 third = 7;
+  when (!(N == 3) && N != 4) i32 other = 5;
+  when ((N) == (4) || config::debug == config::tests && N == 5) i16 more = 6;
+};
+
+template<Kind K, bool SHOWN = true>
+struct Box
+{
+  i8 first = 0;
+  when (K == Kind::Big) i64 big = 1;
+  when (K == Kind::Small && SHOWN == false) i32 hidden = 2;
+};
+
+template<typename T>
+struct Of
+{
+  static constexpr Kind OWN = T::KIND;
+  i8 first = 0;
+  when (T::KIND == Kind::Big) i64 big = 3;
+  when (This::OWN == Kind::Small) i16 small = 4;
+};
+
+template<typename T>
+struct Home
+{
+  i8 first = 0;
+  when (config::platform == T::HOME) i64 here = 5;
+};
+
+template<i32 N>
+struct Named
+{
+  when (N == 1) i64 value = 10;
+  when (N == 2) i8 value = 20;
+  when (N != 1 && N != 2) const char* value = "neither";
+};
+
+i32 main()
+{
+  std::println(sizeof(Row<3>), " ", sizeof(Row<4>), " ", Row<3>().third, " ", Row<4>().other);
+  std::println(sizeof(Turned<3>), " ", sizeof(Turned<4>), " ", sizeof(Turned<6>), " ", Turned<3>().third, " ", Turned<4>().more,
+               " ", Turned<6>().other);
+  std::println(sizeof(Box<Kind::Big>), " ", sizeof(Box<Kind::Small>), " ", sizeof(Box<Kind::Small, false>), " ",
+               Box<Kind::Big>().big, " ", Box<Kind::Small, false>().hidden);
+  std::println(sizeof(Of<Item>), " ", sizeof(Of<Tool>), " ", Of<Item>().big, " ", Of<Tool>().small);
+  std::println(sizeof(Home<Item>) == (Item::HOME_HERE ? 16 : 1), " ", sizeof(Home<Tool>), " ", Home<Tool>().here);
+  std::println(Named<1>().value, " ", Named<2>().value, " ", Named<3>().value, " ", sizeof(Named<1>), " ", sizeof(Named<2>));
+  return 0;
+}

@@ -375,6 +375,12 @@
   // instance whose arguments subst binds: its condition folded there, in the class's scope, as the layout folds it
   // (codegen's whenMemberHolds). Nothing when the condition is no constant here.
   std::optional<bool> whenMemberHolds(Decl* m, const Subst& subst, int depth = 0);
+  // Whether that instance is without data member m, whose condition does not hold there: then nothing of the class counts it, its
+  // construction, comparison, traits, bindings and reflection no more than its layout. (One whose condition is no constant counts as there:
+  // checkInstanceConditions says it.)
+  bool absentMember(Decl* m, const Subst& subst);
+  // Whether a constructor's initializer is that of such a member, and so not there either (the instance's absentMemberInit).
+  bool absentInstanceInit(ClassDecl* cls, const FunctionDecl::CtorInit& init, const Subst& subst);
   // The data member that a designator names in class c, of arguments s (`{.x = 1}`): one of c's own, or of an anonymous
   // struct or union of c's, at any depth, whose members' names are c's ([class.union.anon] 1). One whose `when` condition
   // does not hold is none (design.md 19).

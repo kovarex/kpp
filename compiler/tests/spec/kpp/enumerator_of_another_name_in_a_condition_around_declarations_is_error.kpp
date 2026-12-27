@@ -1,0 +1,15 @@
+// spec: around declarations an enumeration's config constant is told by its enumerator's name (design.md 19): another enumerator of the same value, and a comparison that the constant's type decides otherwise than plain numbers do, are errors, where the condition would be taken for its opposite
+// factorio: none; until 2026-12-26 `if constexpr (config::mode == Mode::Quick)` of a constant that is `Mode::Fast`, two names of one value, was false, silently, and `config::level < 3.5` of a level 3 too
+// error: enumerator_of_another_name_in_a_condition_around_declarations_is_error.kpp:9: error: this condition is true, but was taken as false: around declarations an enumerator is told by the name that the config constant is set to, and a number counted without its type (design.md 19)
+// error: enumerator_of_another_name_in_a_condition_around_declarations_is_error.kpp:13: error: this condition is false, but was taken as true: around declarations an enumerator is told by the name that the config constant is set to, and a number counted without its type (design.md 19)
+// error: enumerator_of_another_name_in_a_condition_around_declarations_is_error.kpp:14: error: this condition is true, but was taken as false: around declarations an enumerator is told by the name that the config constant is set to, and a number counted without its type (design.md 19)
+enum class Mode { Fast, Slow, Quick = 0 };
+config Mode mode = Mode::Fast;
+config u32 rounds = 0;
+if constexpr (config::mode == Mode::Quick)
+{
+  i32 quick() { return 1; }
+}
+when (config::mode != Mode::Quick) i32 slow() { return 1; }
+when (config::rounds - 1 > 5) i32 many() { return 1; }
+i32 main() { return config::mode == Mode::Quick && config::rounds - 1 > 5 ? 0 : 1; }

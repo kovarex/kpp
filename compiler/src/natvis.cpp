@@ -1684,7 +1684,8 @@ namespace
     Decl* defined = v.global.definitionOf(cls->decl);
     if (defined && defined->kind == NodeKind::ClassDecl)
       for (Decl* m : static_cast<ClassDecl*>(defined)->members)
-        if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef)) && static_cast<VariableDecl*>(m)->init)
+        if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef)) && static_cast<VariableDecl*>(m)->init &&
+            v.global.whenMemberHolds(m, classArgs).value_or(false))
         {
           std::string member = nameOf(static_cast<VariableDecl*>(m)->name, v.symbols);
           if (std::find(set.begin(), set.end(), member) != set.end())
@@ -1833,6 +1834,8 @@ namespace
             return fail(v, b, "a comparison of a class with an anonymous struct or union");
           continue;
         }
+        if (!v.global.whenMemberHolds(m, args).value_or(false)) // (a `when` member that the instance does not have, design.md 19)
+          continue;
         const Ty* type = v.global.typeOfDeclIn(m, args);
         type = type ? types.unqualified(type) : nullptr;
         std::string name(v.symbols.name(static_cast<VariableDecl*>(m)->name.last().symbol));

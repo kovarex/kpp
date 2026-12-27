@@ -4,6 +4,7 @@
 // resolver later checks the guesses. Unknown macros are recognised by their ALL_CAPS spelling.
 #include "parser.hpp"
 #include "config.hpp"
+#include "IntegerLiteral.hpp"
 #include "tests.hpp"
 #include "Restore.hpp"
 #include "Ast/AstWalk.hpp"
@@ -122,15 +123,20 @@ namespace
         std::optional<ConfigValue> value = configValue(cond);
         if (!roles && (!value || !value->isNumber)) // (format mode reads the whole file)
         {
-          if (const char* undeclared = undeclaredConfig(cond))
-            out.diagnostics.push_back({cond->token, undeclared}); // (at the name, as a when's)
-          else
-            error("a file's requires condition needs config constants and literals");
+          const char* undeclared = undeclaredConfig(cond);
+          if (!inRecovery) // (what is wrong in the condition itself is said)
+            out.diagnostics.push_back({cond->token, undeclared ? undeclared // (at the name, as a when's)
+                                                               : "a file's requires needs a condition made of config constants, the enumerators they "
+                                                                 "are compared with and integer literals (design.md 19)"});
         }
-        else if (!roles && value->number == 0)
+        else if (!roles)
         {
-          out.decls = makeSpan<Decl*>(mark);
-          return;
+          out.declarationConditions.push_back({cond, nullptr, value->number != 0});
+          if (value->number == 0)
+          {
+            out.decls = makeSpan<Decl*>(mark);
+            return;
+          }
         }
       }
       while (!at(TokenKind::End))
@@ -2690,6 +2696,29 @@ namespace
       }
     }
 
+    // The name of the enumerator that e writes beside a config constant (`config::platform == Platform::Windows`), which its spelling
+    // alone compares. That it names one the resolver checks (GlobalScope::checkDeclarationConditions). UINT32_MAX for another
+    // expression, and in a class template for a name that each instance may give another value: of a template's parameter, with
+    // template arguments, a bare one.
+    uint32_t spelledEnumerator(const Expr* e) const
+    {
+      while (e && e->kind == NodeKind::ParenExpr)
+        e = static_cast<const ParenExpr*>(e)->inner;
+      if (!e || e->kind != NodeKind::NameExpr)
+        return UINT32_MAX;
+      const QualifiedName& name = static_cast<const NameExpr*>(e)->name;
+      if (name.parts.empty() || (name.parts.size() < 2 && inClassTemplate()) || name.typeQualifier || name.parts[0].symbol == kwThisType)
+        return UINT32_MAX;
+      for (const NamePart& part : name.parts)
+        if (part.hasTemplateArgs || part.symbol == UINT32_MAX)
+          return UINT32_MAX;
+      for (const Decl* p = name.global ? nullptr : currentParent; p; p = p->parent)
+        for (const Decl* t : p->templateParams)
+          if (t->kind == NodeKind::TemplateParamDecl && static_cast<const TemplateParamDecl*>(t)->name == name.parts[0].symbol)
+            return UINT32_MAX;
+      return name.last().symbol;
+    }
+
     std::optional<ConfigValue> configValue(Expr* e, int depth = 0)
     {
       if (!e || depth > 32)
@@ -2709,20 +2738,11 @@ namespace
           if (l->literalKind != TokenKind::Number)
             return std::nullopt;
           const Token& t = toks[l->token];
-          std::string digits;
-          for (char c : std::string_view(text + t.offset, t.length))
-            if (c != '\'')
-              digits += c;
-          while (!digits.empty() && strchr("uUlLzZ", digits.back()))
-            digits.pop_back();
-          try
-          {
-            v.number = std::stoll(digits, nullptr, 0);
-          }
-          catch (...)
-          {
+          // (no floating literal: until 2026-12-26 `config::level < 3.5` compared with 3)
+          const std::optional<uint64_t> number = integerLiteralValue(std::string_view(text + t.offset, t.length));
+          if (!number || *number > uint64_t(INT64_MAX))
             return std::nullopt;
-          }
+          v.number = int64_t(*number);
           return v;
         }
         case NodeKind::NameExpr:
@@ -2739,10 +2759,7 @@ namespace
             auto it = config->find(name);
             return it == config->end() ? std::nullopt : std::optional<ConfigValue>(it->second);
           }
-          ConfigValue v;
-          v.isNumber = false;
-          v.text = std::string(symbols.name(n->name.last().symbol));
-          return v;
+          return std::nullopt; // (an enumerator is one only beside a config constant: spelledEnumerator)
         }
         case NodeKind::UnaryExpr:
         {
@@ -2761,19 +2778,23 @@ namespace
         case NodeKind::BinaryExpr:
         {
           auto* b = static_cast<BinaryExpr*>(e);
-          auto l = configValue(b->lhs, depth + 1), r = configValue(b->rhs, depth + 1);
-          if (!l || !r || b->isKeyword)
+          if (b->isKeyword)
             return std::nullopt;
+          auto l = configValue(b->lhs, depth + 1), r = configValue(b->rhs, depth + 1);
           ConfigValue v;
           P op = P(b->op);
-          if (!l->isNumber || !r->isNumber)
+          if ((l && !l->isNumber) || (r && !r->isNumber))
           {
-            if (op != P::EqEq && op != P::NotEq)
+            // An enumeration's constant beside an enumerator, or two constants.
+            const uint32_t named = !l ? spelledEnumerator(b->lhs) : !r ? spelledEnumerator(b->rhs) : UINT32_MAX;
+            if ((op != P::EqEq && op != P::NotEq) || ((!l || !r) && named == UINT32_MAX) || (l && r && l->isNumber != r->isNumber))
               return std::nullopt;
-            bool equal = l->isNumber == r->isNumber && (l->isNumber ? l->number == r->number : l->text == r->text);
+            const bool equal = l && r ? l->text == r->text : symbols.name(named) == (l ? l : r)->text;
             v.number = op == P::EqEq ? equal : !equal;
             return v;
           }
+          if (!l || !r)
+            return std::nullopt;
           switch (op)
           {
             case P::AndAnd: v.number = l->number && r->number; break;
@@ -2801,9 +2822,9 @@ namespace
     // constexpr is: true, the declarations are kept (whenKnown 1); false, they are dropped from the
     // program but kept as names a lookup stops at (ClassDecl::absentMembers, ParsedFile::absentDecls),
     // so a misplaced use is an error, never a use of an outer name; a dropped data member's constructor
-    // initializers are dropped with it. In a class template, a data member's condition on its
-    // parameters is decided per instance: kept undecided (whenKnown -1), the instance's layout has the
-    // member where it holds (codegen's whenMemberHolds); another declaration's is not supported yet.
+    // initializers are dropped with it. In a class template, a data member's condition that is not made of
+    // these is decided per instance: kept undecided (whenKnown -1), the instance has the member where it
+    // holds (GlobalScope::Impl::whenMemberHolds); another declaration's is not supported yet.
     void parseWhen(Scope scope)
     {
       uint32_t start = pos;
@@ -2839,7 +2860,7 @@ namespace
           const char* undeclared = undeclaredConfig(cond);
           out.diagnostics.push_back({cond->token, undeclared ? undeclared
                                                              : "a when at namespace scope or in a class that is no template needs a condition made of config "
-                                                               "constants and literals (design.md 19)"});
+                                                               "constants, the enumerators they are compared with and integer literals (design.md 19)"});
           inRecovery = true;
           return;
         }
@@ -2867,13 +2888,22 @@ namespace
         }
         if (perInstance && (d->kind != NodeKind::VariableDecl || (d->flags & (DF_Static | DF_Typedef | DF_Friend))))
         {
-          out.diagnostics.push_back({d->token, "a when on a class template's parameters declares a data member, decided per instance (design.md 19): "
-                                               "a member function, static member or type is not supported yet"});
+          out.diagnostics.push_back({d->token, "a when that each instance of a class template decides (its condition is not made of config constants, the "
+                                               "enumerators they are compared with and integer literals) declares a data member (design.md 19): a "
+                                               "member function, static member or type is not supported yet"});
           continue;
         }
         d->when = cond;
         if (holds)
           d->whenKnown = *holds ? 1 : 0;
+      }
+      if (holds)
+      {
+        const Decl* function = currentParent;
+        while (function && function->kind != NodeKind::FunctionDecl)
+          function = function->parent;
+        if (!function)
+          out.declarationConditions.push_back({cond, currentParent, *holds});
       }
       if (holds && !*holds)
       {
@@ -3080,11 +3110,14 @@ namespace
       std::optional<ConfigValue> value = configValue(cond);
       if (!roles && (!value || !value->isNumber)) // (format mode reads every branch)
       {
-        if (const char* undeclared = undeclaredConfig(cond))
-          out.diagnostics.push_back({cond->token, undeclared}); // (at the name, as a when's)
-        else
-          error("if constexpr at declaration scope needs a condition made of config constants and literals");
+        const char* undeclared = undeclaredConfig(cond);
+        if (!inRecovery) // (what is wrong in the condition itself is said)
+          out.diagnostics.push_back({cond->token, undeclared ? undeclared // (at the name, as a when's)
+                                                             : "an if constexpr around declarations needs a condition made of config constants, the "
+                                                               "enumerators they are compared with and integer literals (design.md 19)"});
       }
+      else if (!roles)
+        out.declarationConditions.push_back({cond, currentParent, value->number != 0});
       bool take = !alreadyTaken && value && value->isNumber && value->number != 0;
       parseStaticIfBranch(scope, take || roles);
       if (accept(Kw::else_))

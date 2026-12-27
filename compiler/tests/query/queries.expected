@@ -373,6 +373,12 @@ src/geometry/Shape.kpp
 > references Circle::label
 0 uses of geometry::Labelled::label in 0 files
 
+> references Speed::Fast
+2 uses of Speed::Fast in 1 file
+src/Speed.kpp
+  4 (file scope): when (config::speed == Speed::Fast) i32 boost = 3;
+  6 (file scope): if constexpr (config::speed == Speed::Fast)
+
 > references Stock::counts
 5 uses of Stock::counts in 1 file (2 writes)
 src/Stock.kpp
@@ -3379,6 +3385,10 @@ note: src/Ferry.kpp is named after it and keeps its name: rename the file too
 renamed Registered::at to place: 3 places in 1 file, at its lines:
 src/Registered.kpp: 6, 9, 11
 
+> rename Speed::Fast --to Quick
+renamed Speed::Fast to Quick: 3 places in 1 file, at its lines:
+src/Speed.kpp: 2, 4, 6
+
 > rename Store::history --to countsAddedInTheirOrderUnderANameThatPushesTwoOfTheLinesNamingItPastTheStyleLimit
 renamed Store::history to countsAddedInTheirOrderUnderANameThatPushesTwoOfTheLinesNamingItPastTheStyleLimit: 9 places in 1 file, at its lines:
 src/Stock.kpp: 12, 16, 21, 23, 24, 42, 48, 52
@@ -3544,7 +3554,7 @@ function Ledger::add  src/Ledger.kpp:80-84
   }
 
 > changed --stamp stamp.txt
-note: the stamp of 384 functions and classes is written to <project>/stamp.txt
+note: the stamp of 386 functions and classes is written to <project>/stamp.txt
 
 > changed --since stamp.txt
 functions whose code changed (0)

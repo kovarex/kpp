@@ -1,0 +1,2 @@
+requires config::platform == WANTED;
+i32 wanted() { return 1; }

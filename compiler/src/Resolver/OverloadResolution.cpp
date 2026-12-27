@@ -2028,7 +2028,7 @@ auto GlobalScope::Impl::listInitRank(const Ty* list, const Ty* p, int depth) -> 
   size_t bases = members.size();
   std::vector<VariableDecl*> fields; // (beside members, from its bases' count on)
   for (Decl* m : membersRead(def))
-    if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef)))
+    if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef)) && !absentMember(m, s))
     {
       members.push_back(declaredTypeOf(m, s.pairs.empty() ? nullptr : &s, 0));
       fields.push_back(static_cast<VariableDecl*>(m));
@@ -2095,7 +2095,7 @@ auto GlobalScope::Impl::designatedListRank(const std::vector<const Ty*>& elems, 
   const Subst* subst = s.pairs.empty() ? nullptr : &s;
   std::vector<Decl*> parts; // its members in order, an anonymous struct or union one of them
   for (Decl* m : membersRead(def))
-    if (m->kind == NodeKind::VariableDecl ? !(m->flags & (DF_Static | DF_Typedef)) && !static_cast<VariableDecl*>(m)->name.empty()
+    if (m->kind == NodeKind::VariableDecl ? !(m->flags & (DF_Static | DF_Typedef)) && !static_cast<VariableDecl*>(m)->name.empty() && !absentMember(m, s)
                                           : m->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(m)->name.empty() && static_cast<ClassDecl*>(m)->isDefinition)
       parts.push_back(m);
   std::vector<bool> whole(parts.size(), false);
@@ -3445,12 +3445,61 @@ auto GlobalScope::Impl::whenMemberHolds(Decl* m, const Subst& subst, int depth) 
   Decl* c = m ? m->parent : nullptr;
   if (!m || !m->when || !c || c->kind != NodeKind::ClassDecl)
     return std::nullopt;
-  LocalStack params(m);
-  for (Decl* p : effectiveParams(c))
-    params.push(static_cast<TemplateParamDecl*>(p)->name, p);
-  TypeContext wctx{c->ownScope ? c->ownScope : lexicalScopeOf(m), &params, &subst, m->file ? m->file->tokens : nullptr,
-                   m->file ? m->file->text : std::string_view()};
-  return constCondition(m->when, wctx, depth + 1);
+  // A condition that asks about the very instance that it is a member of (`when (std::isEmpty<S<N>>)`) asks for itself: it is no
+  // constant, whatever it would make of an answer, and neither is one that asks about an instance with such a member.
+  struct Deciding
+  {
+    const Decl* member;
+    const Subst* subst;
+    Deciding* outer;
+    bool asked = false;
+  };
+  static thread_local Deciding* deciding = nullptr;
+  auto undecided = [&]() -> std::optional<bool>
+  {
+    for (Deciding* d = deciding; d; d = d->outer)
+      d->asked = true;
+    cycleCutAt = std::min(cycleCutAt, 0); // (an answer that counts such a member is none to keep: the condition would read it later)
+    return std::nullopt;
+  };
+  for (const Deciding* d = deciding; d; d = d->outer)
+    if (d->member == m && sameArguments(d->subst, &subst))
+      return undecided();
+  // Read in its class's own scope, as the walk resolves it (classByteLayout's bit widths and alignas).
+  DeclContext dc;
+  declContextFor(c, dc);
+  if (c->ownScope)
+    enterOwnScope(c, dc);
+  TypeContext wctx{dc.scope, &dc.params, &subst, m->file ? m->file->tokens : nullptr, m->file ? m->file->text : std::string_view()};
+  Deciding own{m, &subst, deciding};
+  std::optional<bool> holds;
+  {
+    const Restore outer(deciding);
+    deciding = &own;
+    holds = constCondition(m->when, wctx, depth + 1);
+  }
+  return holds && !own.asked ? holds : undecided();
+}
+
+auto GlobalScope::Impl::absentMember(Decl* m, const Subst& subst) -> bool
+{
+  return m->when && m->whenKnown < 0 && whenMemberHolds(m, subst) == std::optional<bool>(false);
+}
+
+auto GlobalScope::Impl::absentInstanceInit(ClassDecl* cls, const FunctionDecl::CtorInit& init, const Subst& subst) -> bool
+{
+  if (init.member.parts.size() != 1 || init.member.global)
+    return false;
+  bool absent = false;
+  for (Decl* m : membersRead(cls))
+    if (m->kind == NodeKind::VariableDecl && !static_cast<VariableDecl*>(m)->name.empty() &&
+        static_cast<VariableDecl*>(m)->name.last().symbol == init.member.parts[0].symbol)
+    {
+      if (!absentMember(m, subst))
+        return false; // (of several of the name, the one that is there)
+      absent = true;
+    }
+  return absent;
 }
 
 auto GlobalScope::Impl::whenMemberOf(Decl* m, const Subst& subst, int& holding, bool& undecided, int depth) -> Decl*
@@ -6822,9 +6871,10 @@ auto GlobalScope::Impl::memberwiseByType(const Ty* t, ClassDecl* def, const std:
   for (const Ty* a : argTypes)
     if (!a || !a->isKnown() || types.isDependent(a) || mentionsUnknown(a) || types.stripRef(a)->isBraceList())
       return std::nullopt;
+  const Subst s = substFor(t);
   std::vector<VariableDecl*> members;
   for (Decl* m : membersRead(def))
-    if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef)))
+    if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef)) && !absentMember(m, s))
     {
       auto* v = static_cast<VariableDecl*>(m);
       if (v->bitfield || v->name.empty())

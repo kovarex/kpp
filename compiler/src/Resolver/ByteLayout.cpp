@@ -356,10 +356,7 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
   {
     if (!m->when || m->whenKnown >= 0)
       return m->whenKnown != 0;
-    std::optional<int64_t> holds = constEval(m->when, memberCtx, 0);
-    if (!holds)
-      return std::nullopt;
-    return *holds != 0;
+    return whenMemberHolds(m, subst);
   };
   // An alignas, under the class's arguments: a power of two (1 for none and for alignas(0)), else none.
   auto alignmentOf = [&](Expr* alignment, Scope* in = nullptr) -> std::optional<int64_t>
@@ -389,7 +386,7 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
   auto lastDataMember = [&](Decl* m)
   {
     auto after = std::find(members.begin(), members.end(), m) + 1;
-    return std::none_of(after, members.end(), [&](Decl* d) { return isDataMember(d) || isAnonymous(d); });
+    return std::none_of(after, members.end(), [&](Decl* d) { return (isDataMember(d) && whenHolds(d) != std::optional<bool>(false)) || isAnonymous(d); });
   };
   ByteLayout out;
   if (c->keyword == Kw::union_)

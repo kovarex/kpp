@@ -1,0 +1,63 @@
+// spec: in a template's code a use of a `when` member that the argument's instance does not have (design.md 19) is an error of that instance, in sizeof, decltype, an address and offsetof as in a value
+// factorio: none; until 2026-12-26 sizeof and decltype took the member of the template, silently
+// error: use_of_a_when_member_in_code_of_an_instance_without_it_is_error.kpp:19: error: 'third' does not exist in S<1>: its `when` condition does not hold there (design.md 19) (in T = S<1>)
+// error: use_of_a_when_member_in_code_of_an_instance_without_it_is_error.kpp:25: error: 'third' does not exist in S<1>: its `when` condition does not hold there (design.md 19) (in T = S<1>)
+// error: use_of_a_when_member_in_code_of_an_instance_without_it_is_error.kpp:32: error: 'third' does not exist in S<1>: its `when` condition does not hold there (design.md 19) (in T = S<1>)
+// error: use_of_a_when_member_in_code_of_an_instance_without_it_is_error.kpp:39: error: 'third' does not exist in S<1>: its `when` condition does not hold there (design.md 19) (in T = S<1>)
+// error: use_of_a_when_member_in_code_of_an_instance_without_it_is_error.kpp:45: error: 'third' does not exist in S<1>: its `when` condition does not hold there (design.md 19) (in T = S<1>)
+// error: use_of_a_when_member_in_code_of_an_instance_without_it_is_error.kpp:51: error: 'third' does not exist in S<1>: its `when` condition does not hold there (design.md 19) (in T = S<1>)
+template<i32 N>
+struct S
+{
+  i8 first = 1;
+  when (N > 3) i64 third = 7;
+};
+
+template<typename T>
+i32 bySize(T t)
+{
+  return i32(sizeof(t.third));
+}
+
+template<typename T>
+i32 byType(T)
+{
+  decltype(T::third) copy = 5;
+  return i32(copy);
+}
+
+template<typename T>
+i32 byAddress(T t)
+{
+  auto at = &T::third;
+  return i32(t.*at);
+}
+
+template<typename T>
+i32 byOffset(T)
+{
+  return i32(offsetof(T, third));
+}
+
+template<typename T>
+i32 byValue(T t)
+{
+  return i32(t.third);
+}
+
+template<typename T>
+i32 byLambda(T t)
+{
+  return [&](auto x) { return i32(t.third) + x; }(1);
+}
+
+template<typename T>
+i32 run()
+{
+  return bySize(T()) + byType(T()) + byAddress(T()) + byOffset(T()) + byValue(T()) + byLambda(T());
+}
+
+i32 main()
+{
+  return run<S<4>>() + run<S<1>>();
+}

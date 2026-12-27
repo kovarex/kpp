@@ -1,0 +1,302 @@
+// spec: a compile server's edit of a constant that the condition of a class template's `when` member reads (design.md 19) gives and takes the member in everything that asks about an instance: its members, its size, a trait, a requirement, a constant, its comparison and a use of the member
+// factorio: none; until 2026-12-26 only the layout left the member out
+// steps: any
+//--- step: the program
+template<i32 N>
+struct S
+{
+  i8 first = 1;
+  when (N > LIMIT) i64 third = 7;
+
+  bool operator==(const S&) const = default;
+};
+
+template<typename T>
+std::String names()
+{
+  std::String out;
+  for constexpr (auto m : members(T))
+    out << m.name << " ";
+  return out;
+}
+
+template<typename T>
+concept HasThird = requires (T t) { t.third; };
+
+template<typename T>
+i64 thirdOf(const T& t)
+{
+  if constexpr (HasThird<T>)
+    return t.third;
+  else
+    return -1;
+}
+
+constexpr i64 SUM = thirdOf(S<4>()) + sizeof(S<5>);
+
+i32 main()
+{
+  std::println(names<S<4>>(), sizeof(S<4>), " ", std::isConstructible<S<4>, i8, i64>, " ", thirdOf(S<4>()), " ", SUM, " ",
+               S<4>() == S<4>());
+  return 0;
+}
+// expect: first third 16 true 7 23 true
+//--- file: limits.kpp
+constexpr i32 LIMIT = 3;
+//--- step: S<4> loses its member
+template<i32 N>
+struct S
+{
+  i8 first = 1;
+  when (N > LIMIT) i64 third = 7;
+
+  bool operator==(const S&) const = default;
+};
+
+template<typename T>
+std::String names()
+{
+  std::String out;
+  for constexpr (auto m : members(T))
+    out << m.name << " ";
+  return out;
+}
+
+template<typename T>
+concept HasThird = requires (T t) { t.third; };
+
+template<typename T>
+i64 thirdOf(const T& t)
+{
+  if constexpr (HasThird<T>)
+    return t.third;
+  else
+    return -1;
+}
+
+constexpr i64 SUM = thirdOf(S<4>()) + sizeof(S<5>);
+
+i32 main()
+{
+  std::println(names<S<4>>(), sizeof(S<4>), " ", std::isConstructible<S<4>, i8, i64>, " ", thirdOf(S<4>()), " ", SUM, " ",
+               S<4>() == S<4>());
+  return 0;
+}
+// expect: first 1 false -1 15 true
+//--- file: limits.kpp
+constexpr i32 LIMIT = 4;
+//--- step: S<5> too
+template<i32 N>
+struct S
+{
+  i8 first = 1;
+  when (N > LIMIT) i64 third = 7;
+
+  bool operator==(const S&) const = default;
+};
+
+template<typename T>
+std::String names()
+{
+  std::String out;
+  for constexpr (auto m : members(T))
+    out << m.name << " ";
+  return out;
+}
+
+template<typename T>
+concept HasThird = requires (T t) { t.third; };
+
+template<typename T>
+i64 thirdOf(const T& t)
+{
+  if constexpr (HasThird<T>)
+    return t.third;
+  else
+    return -1;
+}
+
+constexpr i64 SUM = thirdOf(S<4>()) + sizeof(S<5>);
+
+i32 main()
+{
+  std::println(names<S<4>>(), sizeof(S<4>), " ", std::isConstructible<S<4>, i8, i64>, " ", thirdOf(S<4>()), " ", SUM, " ",
+               S<4>() == S<4>());
+  return 0;
+}
+// expect: first 1 false -1 0 true
+//--- file: limits.kpp
+constexpr i32 LIMIT = 5;
+//--- step: S<4> has it again
+template<i32 N>
+struct S
+{
+  i8 first = 1;
+  when (N > LIMIT) i64 third = 7;
+
+  bool operator==(const S&) const = default;
+};
+
+template<typename T>
+std::String names()
+{
+  std::String out;
+  for constexpr (auto m : members(T))
+    out << m.name << " ";
+  return out;
+}
+
+template<typename T>
+concept HasThird = requires (T t) { t.third; };
+
+template<typename T>
+i64 thirdOf(const T& t)
+{
+  if constexpr (HasThird<T>)
+    return t.third;
+  else
+    return -1;
+}
+
+constexpr i64 SUM = thirdOf(S<4>()) + sizeof(S<5>);
+
+i32 main()
+{
+  std::println(names<S<4>>(), sizeof(S<4>), " ", std::isConstructible<S<4>, i8, i64>, " ", thirdOf(S<4>()), " ", SUM, " ",
+               S<4>() == S<4>());
+  return 0;
+}
+// expect: first third 16 true 7 23 true
+//--- file: limits.kpp
+constexpr i32 LIMIT = 3;
+//--- step: and it is read
+template<i32 N>
+struct S
+{
+  i8 first = 1;
+  when (N > LIMIT) i64 third = 7;
+
+  bool operator==(const S&) const = default;
+};
+
+template<typename T>
+std::String names()
+{
+  std::String out;
+  for constexpr (auto m : members(T))
+    out << m.name << " ";
+  return out;
+}
+
+template<typename T>
+concept HasThird = requires (T t) { t.third; };
+
+template<typename T>
+i64 thirdOf(const T& t)
+{
+  if constexpr (HasThird<T>)
+    return t.third;
+  else
+    return -1;
+}
+
+constexpr i64 SUM = thirdOf(S<4>()) + sizeof(S<5>);
+
+i32 main()
+{
+  std::println(names<S<4>>(), sizeof(S<4>), " ", std::isConstructible<S<4>, i8, i64>, " ", thirdOf(S<4>()), " ", SUM, " ",
+               S<4>() == S<4>());
+  std::println(S<4>().third);
+  return 0;
+}
+// expect: first third 16 true 7 23 true
+// expect: 7
+//--- file: limits.kpp
+constexpr i32 LIMIT = 3;
+//--- step: without it
+template<i32 N>
+struct S
+{
+  i8 first = 1;
+  when (N > LIMIT) i64 third = 7;
+
+  bool operator==(const S&) const = default;
+};
+
+template<typename T>
+std::String names()
+{
+  std::String out;
+  for constexpr (auto m : members(T))
+    out << m.name << " ";
+  return out;
+}
+
+template<typename T>
+concept HasThird = requires (T t) { t.third; };
+
+template<typename T>
+i64 thirdOf(const T& t)
+{
+  if constexpr (HasThird<T>)
+    return t.third;
+  else
+    return -1;
+}
+
+constexpr i64 SUM = thirdOf(S<4>()) + sizeof(S<5>);
+
+i32 main()
+{
+  std::println(names<S<4>>(), sizeof(S<4>), " ", std::isConstructible<S<4>, i8, i64>, " ", thirdOf(S<4>()), " ", SUM, " ",
+               S<4>() == S<4>());
+  std::println(S<4>().third);
+  return 0;
+}
+// error: server_constant_that_a_when_member_s_condition_reads_is_edited.kpp:37: error: 'third' does not exist in S<4>: its `when` condition does not hold there (design.md 19)
+//--- file: limits.kpp
+constexpr i32 LIMIT = 6;
+//--- step: and with it
+template<i32 N>
+struct S
+{
+  i8 first = 1;
+  when (N > LIMIT) i64 third = 7;
+
+  bool operator==(const S&) const = default;
+};
+
+template<typename T>
+std::String names()
+{
+  std::String out;
+  for constexpr (auto m : members(T))
+    out << m.name << " ";
+  return out;
+}
+
+template<typename T>
+concept HasThird = requires (T t) { t.third; };
+
+template<typename T>
+i64 thirdOf(const T& t)
+{
+  if constexpr (HasThird<T>)
+    return t.third;
+  else
+    return -1;
+}
+
+constexpr i64 SUM = thirdOf(S<4>()) + sizeof(S<5>);
+
+i32 main()
+{
+  std::println(names<S<4>>(), sizeof(S<4>), " ", std::isConstructible<S<4>, i8, i64>, " ", thirdOf(S<4>()), " ", SUM, " ",
+               S<4>() == S<4>());
+  std::println(S<4>().third);
+  return 0;
+}
+// expect: first third 16 true 7 23 true
+// expect: 7
+//--- file: limits.kpp
+constexpr i32 LIMIT = 2;

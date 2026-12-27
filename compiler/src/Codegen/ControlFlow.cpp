@@ -52,7 +52,7 @@ auto codegen::Emitter::collectMembers(const Ty* cls, std::vector<const Ty*>& out
     if (d->kind != NodeKind::VariableDecl || (d->flags & (DF_Static | DF_Typedef)))
       continue;
     auto* v = static_cast<VariableDecl*>(d);
-    if (v->name.empty())
+    if (v->name.empty() || !whenMemberHolds(v, classArgs, cls, at))
       continue;
     const Ty* t = global.typeOfDeclIn(v, classArgs);
     if (!t || !t->isKnown())

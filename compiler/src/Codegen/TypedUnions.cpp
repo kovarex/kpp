@@ -966,7 +966,7 @@ auto codegen::Emitter::plainKeyBits(const Ty* t, bool order, Node* at, int depth
   const Ty* only = nullptr;
   for (Decl* d : def->members)
   {
-    if (d->kind != NodeKind::VariableDecl || (d->flags & (DF_Static | DF_Typedef)))
+    if (d->kind != NodeKind::VariableDecl || (d->flags & (DF_Static | DF_Typedef)) || !whenMemberHolds(d, classArgs, t, at))
       continue;
     if (only || static_cast<VariableDecl*>(d)->bitfield)
       return 0;

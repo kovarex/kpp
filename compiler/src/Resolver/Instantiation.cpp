@@ -670,10 +670,10 @@ auto GlobalScope::Impl::bindingMembersClass(const Ty* t, int depth) -> const Ty*
   Scope* cs = classScopeOf(t);
   if (!cs || !cs->owner || cs->owner->kind != NodeKind::ClassDecl || depth > maxNestedLevels)
     return nullptr;
-  for (Decl* m : membersRead(static_cast<ClassDecl*>(cs->owner)))
-    if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef)))
-      return t;
   Subst own = substFor(t);
+  for (Decl* m : membersRead(static_cast<ClassDecl*>(cs->owner)))
+    if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef)) && !absentMember(m, own))
+      return t;
   LocalStack params = baseClauseLocals(cs);
   ParsedFile* file = cs->owner->file;
   TypeContext ctx{cs->parent, &params, own.pairs.empty() ? nullptr : &own, file ? file->tokens : nullptr, file ? file->text : std::string_view()};
@@ -717,12 +717,12 @@ auto GlobalScope::Impl::bindingType(const VariableDecl* v, uint32_t symbol, cons
   Scope* cs = holder ? classScopeOf(holder) : nullptr;
   if (!cs || !cs->owner || cs->owner->kind != NodeKind::ClassDecl)
     return types.unknown();
+  const Subst s = substFor(holder); // (a function's class: its instance's arguments)
   size_t seen = 0;
   for (Decl* m : membersRead(static_cast<ClassDecl*>(cs->owner)))
   {
-    if (bindsMember(m) && seen++ == index)
+    if (bindsMember(m) && !absentMember(m, s) && seen++ == index)
     {
-      const Subst s = substFor(holder); // (a function's class: its instance's arguments)
       const Ty* mt = declaredTypeOf(m, s.pairs.empty() ? subst : &s, 0);
       return mt && isConst ? types.qualified(mt, true, false) : mt;
     }
@@ -3492,9 +3492,19 @@ auto GlobalScope::Impl::sizeofOperandDecl(NamedType* n, const TypeContext& ctx, 
     return member.decl;
   };
   // (a member that n names through its class, `sizeof(Held<T>::value)`: of that class's instance; and one of the class around
-  // the code, in an expansion's pattern: of the instance with its packs whole)
+  // the code, in an expansion's pattern: of the instance with its packs whole. One of a `when`, `sizeof(third)` in the type of
+  // another member: that instance's own of the name, none where it has none, design.md 19.)
   auto declared = [&](Decl* r) -> Decl*
   {
+    if (r && r->when && r->whenKnown < 0 && r->kind == NodeKind::VariableDecl && under && !n->name.qualified())
+    {
+      int holding = 0;
+      bool undecided = false;
+      Decl* const there = whenMemberOf(r, *ctx.subst, holding, undecided, depth + 1);
+      if (!there && !undecided)
+        return nullptr;
+      r = there ? there : r;
+    }
     if (!of || !r || (r->kind != NodeKind::VariableDecl && r->kind != NodeKind::EnumeratorDecl) || (r->flags & DF_Typedef))
       return r;
     if (n->name.qualified())
@@ -4141,8 +4151,10 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
       // (and one that names a function's parameter pack in the pattern of an expansion, `List<Wrap<decltype(values)>...>` of
       // `Ts&&... values`: the walk of the function's instance typed it with the pack whole. Until 2026-12-22 that was the type
       // for each element, `Wrap<A, B>` twice of an A and a B, silently.)
+      // (and one that names a data member which its instance has or has not, `decltype(big) copy;` beside a `when (N > 3) i64 big;`)
       bool dependentExpr = d->expr && own.subst && !own.subst->empty() &&
-                           (mentionsBound(d->expr, *own.subst) || (genericParts && dependentPart(genericParts)) || namesElement(d->expr, own));
+                           (mentionsBound(d->expr, *own.subst) || (genericParts && dependentPart(genericParts)) || namesElement(d->expr, own) ||
+                            namesInstanceMember(genericParts));
       // (and one whose generic type holds a value that no walk without the arguments knows, `Num<sizeof...(Ts)>`)
       if ((own.function || own.tokens) && own.subst && !own.subst->empty() && d->expr &&
           (!generic->isKnown() || types.isDependent(generic) || mentionsUnknown(generic) || dependentExpr))
@@ -5540,6 +5552,21 @@ auto GlobalScope::Impl::namesElement(Expr* e, const TypeContext& ctx) -> bool
   if (e && ctx.subst)
     forEachNodeExcept(e, look, expandsItsOwn);
   return element;
+}
+
+auto GlobalScope::Impl::namesInstanceMember(Expr* e) -> bool
+{
+  bool found = false;
+  auto look = [&](Node* n)
+  {
+    const Decl* named = n->kind == NodeKind::NameExpr   ? static_cast<NameExpr*>(n)->resolved
+                        : n->kind == NodeKind::MemberExpr ? static_cast<MemberExpr*>(n)->resolved
+                                                          : nullptr;
+    found = found || (named && named->when && named->whenKnown < 0);
+  };
+  if (e)
+    forEachNode(e, look);
+  return found;
 }
 
 auto GlobalScope::Impl::isBarePack(const Type* pattern) -> bool

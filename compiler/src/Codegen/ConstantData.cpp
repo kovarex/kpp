@@ -3,20 +3,20 @@
 // (codegen.cpp split, stage 2), moved without a change.
 #include "Emitter.hpp"
 
-auto codegen::Emitter::valueMembers(ClassDecl* c) -> std::vector<Decl*>
+auto codegen::Emitter::valueMembers(const Ty* t, Node* at) -> std::vector<Decl*>
 {
   std::vector<Decl*> members;
-  for (Decl* m : c->members)
-    if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef | DF_Friend)))
+  for (Decl* m : classDef(t->decl, at)->members)
+    if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef | DF_Friend)) && whenMemberHolds(m, t, at))
       members.push_back(m);
   return members;
 }
 
-auto codegen::Emitter::partMembers(ClassDecl* c) -> std::vector<Decl*>
+auto codegen::Emitter::partMembers(const Ty* t, Node* at) -> std::vector<Decl*>
 {
   std::vector<Decl*> members;
-  for (Decl* m : c->members)
-    if ((m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef | DF_Friend))) ||
+  for (Decl* m : classDef(t->decl, at)->members)
+    if ((m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef | DF_Friend)) && whenMemberHolds(m, t, at)) ||
         (m->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(m)->name.empty() && static_cast<ClassDecl*>(m)->isDefinition))
       members.push_back(m);
   return members;
@@ -135,10 +135,9 @@ auto codegen::Emitter::constantBytes(const ConstValue& v, const Ty* t, std::vect
       if (v.kind != ConstValue::Kind::Object || !v.parts)
         return false;
       StructInfo& info = structFor(t, at);
-      ClassDecl* c = classDef(t->decl, at);
       if (info.polymorphic)
         return false; // its vtable pointer: an address
-      std::vector<Decl*> members = partMembers(c);
+      std::vector<Decl*> members = partMembers(t, at);
       const Ty* canonical = canonicalClass(t, at);
       if (info.isUnion)
       {
@@ -474,7 +473,6 @@ auto codegen::Emitter::zeroImage(const Ty* t, Node* at) -> std::string
 auto codegen::Emitter::classConstant(const ConstValue& v, const Ty* t, Node* at, int depth) -> std::optional<std::string>
 {
   StructInfo& info = structFor(t, at);
-  ClassDecl* c = classDef(t->decl, at);
   if (info.polymorphic)
   {
     constantHasVptr = true;
@@ -489,7 +487,7 @@ auto codegen::Emitter::classConstant(const ConstValue& v, const Ty* t, Node* at,
   bool unset = v.kind == ConstValue::Kind::Unset;
   if (unset && !holdsDataMemberPointer(t, at))
     return std::string("zeroinitializer");
-  std::vector<Decl*> members = partMembers(c); // (an anonymous member: one part, its class's object)
+  std::vector<Decl*> members = partMembers(t, at); // (an anonymous member: one part, its class's object)
   if (!unset && (v.kind != ConstValue::Kind::Object || !v.parts || v.parts->size() != info.bases.size() + members.size()))
     return std::nullopt;
   std::vector<const Ty*> fieldTypes = info.fieldTypes;
@@ -650,7 +648,7 @@ auto codegen::Emitter::addressConstant(const ConstTarget& target, Node* at) -> s
       index = info.bases[step].second;
     else
     {
-      std::vector<Decl*> members = valueMembers(classDef(type->decl, at));
+      std::vector<Decl*> members = valueMembers(type, at);
       size_t k = step - info.bases.size();
       if (k >= members.size() || !info.fieldIndex.count(members[k]) || info.bitfields.count(members[k]))
         return std::nullopt;

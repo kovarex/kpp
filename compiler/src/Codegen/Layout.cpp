@@ -726,7 +726,8 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
   auto lastDataMember = [&](Decl* m)
   {
     for (auto after = std::find(c->members.begin(), c->members.end(), m) + 1; after != c->members.end(); ++after)
-      if (((*after)->kind == NodeKind::VariableDecl && !((*after)->flags & (DF_Static | DF_Typedef | DF_Friend))) ||
+      if (((*after)->kind == NodeKind::VariableDecl && !((*after)->flags & (DF_Static | DF_Typedef | DF_Friend)) &&
+           whenMemberHolds(*after, args, key, at)) ||
           ((*after)->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(*after)->name.empty() && static_cast<ClassDecl*>(*after)->isDefinition))
         return false;
     return true;
@@ -748,7 +749,7 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
       const Ty* ft = nullptr;
       if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef | DF_Friend)))
       {
-        if (!whenMemberHolds(m, c, args, key, at))
+        if (!whenMemberHolds(m, args, key, at))
           continue; // (a `when` member this instance does not have)
         ft = global.typeOfDeclIn(m, args);
         // An alternative of an `inline(N)` typed union larger than N: its address (design.md 8.5).
@@ -1049,7 +1050,7 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
       continue;
     // A `when` member on the template's parameters is in this instance's layout only where its
     // condition holds (design.md 19); two of one name that both hold are a clash.
-    if (!whenMemberHolds(m, c, args, key, at))
+    if (!whenMemberHolds(m, args, key, at))
       continue;
     if (!static_cast<VariableDecl*>(m)->name.empty())
       for (Decl* f : info.fieldDecls)
@@ -1398,7 +1399,7 @@ auto codegen::Emitter::overlappingMembers(ClassDecl* c, const Ty* key, const Tem
   if (!any)
     return overlapping;
   auto known = [&](const Ty* t) { return t && t->isKnown() && !types.isDependent(t); };
-  std::erase_if(members, [&](Decl* m) { return !whenMemberHolds(m, c, args, key, at) || !known(global.typeOfDeclIn(m, args)); });
+  std::erase_if(members, [&](Decl* m) { return !whenMemberHolds(m, args, key, at) || !known(global.typeOfDeclIn(m, args)); });
   for (Decl* m : members)
   {
     const Ty* held = types.unqualified(global.typeOfDeclIn(m, args));
@@ -2355,7 +2356,7 @@ auto codegen::Emitter::anonymousMember(const Ty* classTy, uint32_t nameSymbol, N
       if (!vd->name.empty() && vd->name.last().symbol == nameSymbol)
       {
         // (several `when` members may declare one name: the one this instance has)
-        if (!whenMemberHolds(m, c, args, classTy, at))
+        if (!whenMemberHolds(m, args, classTy, at))
         {
           absent = m;
           continue;
@@ -2374,19 +2375,16 @@ auto codegen::Emitter::anonymousMember(const Ty* classTy, uint32_t nameSymbol, N
   return nullptr;
 }
 
-auto codegen::Emitter::whenMemberHolds(Decl* m, ClassDecl* c, const TemplateArgs& args, const Ty* key, Node* at) -> bool
+auto codegen::Emitter::whenMemberHolds(Decl* m, const Ty* classTy, Node* at) -> bool
 {
   if (!m->when || m->whenKnown >= 0)
     return m->whenKnown != 0;
-  ParsedFile* savedFile = currentFile;
-  currentFile = c->file ? c->file : currentFile;
-  std::optional<bool> holds;
-  {
-    ArgsScope whenArgs(*this, &args);
-    ConstContextScope whenContext(*this, c);
-    holds = evalCondition(m->when);
-  }
-  currentFile = savedFile;
+  return whenMemberHolds(m, global.classArgsOf(classTy), classTy, at);
+}
+
+auto codegen::Emitter::whenMemberHolds(Decl* m, const TemplateArgs& args, const Ty* key, Node* at) -> bool
+{
+  const std::optional<bool> holds = global.whenMemberHolds(m, args);
   if (!holds)
     fail(at, "the `when` condition of " + types.toString(key, &symbols) + "'s member " +
                  (static_cast<VariableDecl*>(m)->name.empty() ? std::string("?") : sym(static_cast<VariableDecl*>(m)->name.last().symbol)) +

@@ -1,0 +1,58 @@
+// spec: a condition around declarations, of a `when` at namespace scope or in a class that is no template and of an `if constexpr` there, is one of config constants, the enumerators they are compared with and literals (design.md 3 and 19): one that compares another constant is an error, not a comparison of its spelling
+// factorio: none; until 2026-12-26 `if constexpr (LIMIT == 3)` compared the two spellings and took its else for every LIMIT, silently, as `when (KIND == Kind::Big)` was false and `KIND != Kind::Big` true
+// error: condition_around_declarations_of_no_config_constant_is_error.kpp:19: error: a when at namespace scope or in a class that is no template needs a condition made of config constants, the enumerators they are compared with and integer literals (design.md 19) (at '==')
+// error: condition_around_declarations_of_no_config_constant_is_error.kpp:20: error: a when at namespace scope or in a class that is no template needs a condition made of config constants, the enumerators they are compared with and integer literals (design.md 19) (at '==')
+// error: condition_around_declarations_of_no_config_constant_is_error.kpp:21: error: a when at namespace scope or in a class that is no template needs a condition made of config constants, the enumerators they are compared with and integer literals (design.md 19) (at '!=')
+// error: condition_around_declarations_of_no_config_constant_is_error.kpp:22: error: a when at namespace scope or in a class that is no template needs a condition made of config constants, the enumerators they are compared with and integer literals (design.md 19) (at '==')
+// error: condition_around_declarations_of_no_config_constant_is_error.kpp:23: error: a when at namespace scope or in a class that is no template needs a condition made of config constants, the enumerators they are compared with and integer literals (design.md 19) (at '<')
+// error: condition_around_declarations_of_no_config_constant_is_error.kpp:24: error: a when at namespace scope or in a class that is no template needs a condition made of config constants, the enumerators they are compared with and integer literals (design.md 19) (at '==')
+// error: condition_around_declarations_of_no_config_constant_is_error.kpp:28: error: a when at namespace scope or in a class that is no template needs a condition made of config constants, the enumerators they are compared with and integer literals (design.md 19) (at '==')
+// error: condition_around_declarations_of_no_config_constant_is_error.kpp:29: error: an if constexpr around declarations needs a condition made of config constants, the enumerators they are compared with and integer literals (design.md 19) (at '==')
+// error: condition_around_declarations_of_no_config_constant_is_error.kpp:39: error: a when that each instance of a class template decides (its condition is not made of config constants, the enumerators they are compared with and integer literals) declares a data member (design.md 19): a member function, static member or type is not supported yet (at 'i32')
+// error: condition_around_declarations_of_no_config_constant_is_error.kpp:40: error: a when that each instance of a class template decides (its condition is not made of config constants, the enumerators they are compared with and integer literals) declares a data member (design.md 19): a member function, static member or type is not supported yet (at 'static')
+// error: condition_around_declarations_of_no_config_constant_is_error.kpp:41: error: an if constexpr around declarations needs a condition made of config constants, the enumerators they are compared with and integer literals (design.md 19) (at '==')
+// error: condition_around_declarations_of_no_config_constant_is_error.kpp:47: error: an if constexpr around declarations needs a condition made of config constants, the enumerators they are compared with and integer literals (design.md 19) (at '==')
+// error: condition_around_declarations_of_no_config_constant_is_error.kpp:55: error: an if constexpr around declarations needs a condition made of config constants, the enumerators they are compared with and integer literals (design.md 19) (at '||')
+enum class Kind { Big, Small };
+constexpr i32 LIMIT = 3;
+constexpr Kind KIND = Kind::Big;
+when (3 == LIMIT) i32 limited = 1;
+when (KIND == Kind::Big) i32 big() { return 1; }
+when (KIND != Kind::Big) i32 small() { return 1; }
+when (config::platform == 3) i32 numbered = 1;
+when (config::platform < Platform::Linux) i32 before = 1;
+when (config::debug == LIMIT) i32 mixed = 1;
+struct Plain
+{
+  i8 first = 0;
+  when (LIMIT == 3) i64 third = 7;
+  if constexpr (KIND == Kind::Big)
+  {
+    i64 big = 1;
+  }
+};
+template<i32 N>
+struct Sized
+{
+  i8 first = 0;
+  when (N == 3) i64 third = 7; // (a data member's is each instance's own)
+  when (N == 3) i32 give() const { return 1; }
+  when (LIMIT == 3) static constexpr i32 VALUE = 1;
+  if constexpr (N == 3)
+  {
+    i64 big = 1;
+  }
+};
+i32 main() { return 0; }
+if constexpr (LIMIT == 3)
+{
+  i32 chosen() { return 1; }
+}
+else
+{
+  i32 chosen() { return 2; }
+}
+if constexpr (config::debug || LIMIT != 3)
+{
+  i32 either() { return 1; }
+}

@@ -1,0 +1,33 @@
+// spec: a declaration of a class template that names one of its class's `when` members (`decltype(big) copy;`) means the member that the instance has: of two declarations of one name the one whose condition holds there, in the types of members, parameters, results and aliases, an array's bound, a constant and another member's condition (design.md 19)
+// factorio: none; until 2026-12-26 the types (of copy, of Big, of give's result, of Derived's member) were the first one's in every instance, silently: `24 40 88 18` for the first line
+template<i32 N>
+struct S
+{
+  i8 first = 1;
+  when (N > 3) i64 big = 7;
+  when (N <= 3) i8 big = 3;
+  decltype(big) copy = 5;
+  i8 bytes[sizeof(big)] = {};
+  when (sizeof(This::big) == 8) i32 more = 4;
+
+  using Big = decltype(This::big);
+  static constexpr i32 SIZE = i32(sizeof(This::big));
+
+  i32 take(decltype(big) x) const { return i32(sizeof(x)) * 10 + i32(x); }
+  decltype(big) give() const { return this.big; }
+};
+
+template<i32 N>
+struct Derived : S<N>
+{
+  decltype(S<N>::big) own = 2;
+};
+
+i32 main()
+{
+  std::println(sizeof(S<1>), " ", sizeof(S<4>), " ", sizeof(S<1>().copy), sizeof(S<4>().copy), " ", sizeof(S<1>().bytes),
+               sizeof(S<4>().bytes));
+  std::println(sizeof(S<1>::Big), sizeof(S<4>::Big), " ", S<1>::SIZE, S<4>::SIZE, " ", S<1>().take(6), " ", S<4>().take(6));
+  std::println(sizeof(S<1>().give()), sizeof(S<4>().give()), " ", sizeof(Derived<1>().own), sizeof(Derived<4>().own));
+  return 0;
+}
