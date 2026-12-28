@@ -526,10 +526,13 @@ auto GlobalScope::Impl::enumValueRange(const Ty* t) -> std::optional<std::pair<i
   if (!e->isDefinition)
     return std::nullopt;
   // Its enumerators are being evaluated on this thread (`B = A | 4` converts to the enumeration
-  // while its range is unknown): no range yet, and none kept.
+  // while its range is unknown): no range yet, and none kept, nor what is computed from that.
   for (const EnumeratorValues* f = enumeratorValues; f; f = f->outer)
     if (f->e == e)
+    {
+      cycleCutAt = std::min(cycleCutAt, f->level);
       return std::nullopt;
+    }
   int64_t low = 0, high = 0;
   LocalStack ofEnumeration(e);
   TypeContext ctx = enumeratorsContext(e, ofEnumeration);
@@ -630,6 +633,7 @@ auto GlobalScope::Impl::declaredUnderlying(const Ty* t, const Subst* local, bool
     for (const EnumeratorValues* f = enumeratorValues; f; f = f->outer)
       if (f->e == e && (f->type == t || types.isDependent(t)))
       {
+        cycleCutAt = std::min(cycleCutAt, f->level);
         if (notKnown)
           *notKnown = true;
         return nullptr;

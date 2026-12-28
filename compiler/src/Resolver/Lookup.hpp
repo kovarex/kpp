@@ -710,7 +710,21 @@
   // (`<T, T, R...>`) as types, its own parameters standing for themselves. False when one does not convert.
   // valueDependent, when given, takes the positions of those that are or hold a value the parameters decide, unknown in the pattern
   // (`Kind<T, Num<i32(sizeof(T))>>`: no type holds it yet).
+  // They are the same whatever is matched with them: made once (makePatterns) and kept, as a declared type is (DeclaredAnswer).
   bool specializationPatterns(Decl* c, Decl* primary, std::vector<const Ty*>& out, int depth, std::vector<size_t>* valueDependent = nullptr);
+  bool makePatterns(Decl* c, Decl* primary, std::vector<const Ty*>& out, int depth, std::vector<size_t>& valueDependent);
+  struct PatternsAnswer
+  {
+    const Decl* c;
+    const Decl* primary;
+    bool exact; // a static_assert's (exactLayoutOnly)
+    size_t hash;
+    std::vector<const Ty*> patterns;
+    std::vector<size_t> valueDependent;
+    std::vector<CollectedUse> uses;
+    Nesting needed;
+  };
+  KeptShard<PatternsAnswer> patternShards[16];
 
   // A specialisation written with fewer arguments than its primary has parameters
   // (`is_optional<Optional<T>>` of `template<typename T, typename Enable = void>`): the rest are

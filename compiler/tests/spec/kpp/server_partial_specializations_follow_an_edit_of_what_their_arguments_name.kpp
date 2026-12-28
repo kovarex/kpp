@@ -1,0 +1,489 @@
+// spec: a compile server's builds after edits of what the partial specializations of class templates name in their arguments (a constant, an alias, a class's size, a member of a class, and a constant in the primary's default) match what a build from scratch matches
+// factorio: none
+// steps: any
+//--- step: the program
+i32 main()
+{
+  std::println("rows ", rows(), "; filled ", filled(), "; pairs ", pairs(), "; held ", held(), "; scaled ", scaled(), "; of ", of());
+  std::println("in an instance ", Uses<i32>().sum(), " ", Uses<i64>().sum());
+  return 0;
+}
+// expect: rows 21; filled 21; pairs 21; held 21; scaled 21; of 31
+// expect: in an instance 21212 21111
+//--- file: names.kpp
+constexpr i32 WIDTH = 4;
+using Whole = i32;
+struct Item
+{
+  i32 x = 1;
+};
+struct Traits
+{
+  using Kind = u16;
+  static constexpr i32 SCALE = 2;
+};
+//--- file: special.kpp
+template<typename T, i32 N>
+struct Row { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct Row<T, WIDTH> { static constexpr i32 VALUE = 2; };
+
+template<typename T, i32 N = WIDTH>
+struct Filled { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct Filled<T*> { static constexpr i32 VALUE = 2; };
+
+template<typename T>
+struct Of { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct Of<std::Pair<Whole, T>> { static constexpr i32 VALUE = 2; };
+template<typename T>
+struct Of<std::Pair<T, Traits::Kind>> { static constexpr i32 VALUE = 3; };
+
+template<typename T, i32 N>
+struct Held { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct Held<T*, i32(sizeof(Item))> { static constexpr i32 VALUE = 2; };
+
+template<typename T, i32 N>
+struct Scaled { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct Scaled<T, i32(sizeof(T)) * Traits::SCALE> { static constexpr i32 VALUE = 2; };
+//--- file: user.kpp
+i32 rows() { return Row<i32, 4>::VALUE * 10 + Row<i32, 8>::VALUE; }
+i32 filled() { return Filled<i32*, 4>::VALUE * 10 + Filled<i32*, 8>::VALUE; }
+i32 pairs() { return Of<std::Pair<i32, u8>>::VALUE * 10 + Of<std::Pair<i64, u8>>::VALUE; }
+i32 of() { return Of<std::Pair<f32, u16>>::VALUE * 10 + Of<std::Pair<f32, i16>>::VALUE; }
+i32 held() { return Held<u8*, 4>::VALUE * 10 + Held<u8*, 8>::VALUE; }
+i32 scaled() { return Scaled<i32, 8>::VALUE * 10 + Scaled<i32, 12>::VALUE; }
+
+template<typename T>
+struct Uses
+{
+  Row<T, 4> row;
+  Held<T*, 8> held;
+  Scaled<T, 8> scaled;
+
+  i32 sum() const
+  {
+    Filled<T*, 8> filled;
+    return this.row.VALUE * 10000 + this.held.VALUE * 1000 + this.scaled.VALUE * 100 + filled.VALUE * 10 + Of<std::Pair<T, u8>>::VALUE;
+  }
+};
+//--- step: the constant of another value
+i32 main()
+{
+  std::println("rows ", rows(), "; filled ", filled(), "; pairs ", pairs(), "; held ", held(), "; scaled ", scaled(), "; of ", of());
+  std::println("in an instance ", Uses<i32>().sum(), " ", Uses<i64>().sum());
+  return 0;
+}
+// expect: rows 12; filled 12; pairs 21; held 21; scaled 21; of 31
+// expect: in an instance 11222 11121
+//--- file: names.kpp
+constexpr i32 WIDTH = 8;
+using Whole = i32;
+struct Item
+{
+  i32 x = 1;
+};
+struct Traits
+{
+  using Kind = u16;
+  static constexpr i32 SCALE = 2;
+};
+//--- file: special.kpp
+template<typename T, i32 N>
+struct Row { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct Row<T, WIDTH> { static constexpr i32 VALUE = 2; };
+
+template<typename T, i32 N = WIDTH>
+struct Filled { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct Filled<T*> { static constexpr i32 VALUE = 2; };
+
+template<typename T>
+struct Of { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct Of<std::Pair<Whole, T>> { static constexpr i32 VALUE = 2; };
+template<typename T>
+struct Of<std::Pair<T, Traits::Kind>> { static constexpr i32 VALUE = 3; };
+
+template<typename T, i32 N>
+struct Held { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct Held<T*, i32(sizeof(Item))> { static constexpr i32 VALUE = 2; };
+
+template<typename T, i32 N>
+struct Scaled { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct Scaled<T, i32(sizeof(T)) * Traits::SCALE> { static constexpr i32 VALUE = 2; };
+//--- file: user.kpp
+i32 rows() { return Row<i32, 4>::VALUE * 10 + Row<i32, 8>::VALUE; }
+i32 filled() { return Filled<i32*, 4>::VALUE * 10 + Filled<i32*, 8>::VALUE; }
+i32 pairs() { return Of<std::Pair<i32, u8>>::VALUE * 10 + Of<std::Pair<i64, u8>>::VALUE; }
+i32 of() { return Of<std::Pair<f32, u16>>::VALUE * 10 + Of<std::Pair<f32, i16>>::VALUE; }
+i32 held() { return Held<u8*, 4>::VALUE * 10 + Held<u8*, 8>::VALUE; }
+i32 scaled() { return Scaled<i32, 8>::VALUE * 10 + Scaled<i32, 12>::VALUE; }
+
+template<typename T>
+struct Uses
+{
+  Row<T, 4> row;
+  Held<T*, 8> held;
+  Scaled<T, 8> scaled;
+
+  i32 sum() const
+  {
+    Filled<T*, 8> filled;
+    return this.row.VALUE * 10000 + this.held.VALUE * 1000 + this.scaled.VALUE * 100 + filled.VALUE * 10 + Of<std::Pair<T, u8>>::VALUE;
+  }
+};
+//--- step: the alias of another type
+i32 main()
+{
+  std::println("rows ", rows(), "; filled ", filled(), "; pairs ", pairs(), "; held ", held(), "; scaled ", scaled(), "; of ", of());
+  std::println("in an instance ", Uses<i32>().sum(), " ", Uses<i64>().sum());
+  return 0;
+}
+// expect: rows 12; filled 12; pairs 12; held 21; scaled 21; of 31
+// expect: in an instance 11221 11122
+//--- file: names.kpp
+constexpr i32 WIDTH = 8;
+using Whole = i64;
+struct Item
+{
+  i32 x = 1;
+};
+struct Traits
+{
+  using Kind = u16;
+  static constexpr i32 SCALE = 2;
+};
+//--- file: special.kpp
+template<typename T, i32 N>
+struct Row { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct Row<T, WIDTH> { static constexpr i32 VALUE = 2; };
+
+template<typename T, i32 N = WIDTH>
+struct Filled { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct Filled<T*> { static constexpr i32 VALUE = 2; };
+
+template<typename T>
+struct Of { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct Of<std::Pair<Whole, T>> { static constexpr i32 VALUE = 2; };
+template<typename T>
+struct Of<std::Pair<T, Traits::Kind>> { static constexpr i32 VALUE = 3; };
+
+template<typename T, i32 N>
+struct Held { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct Held<T*, i32(sizeof(Item))> { static constexpr i32 VALUE = 2; };
+
+template<typename T, i32 N>
+struct Scaled { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct Scaled<T, i32(sizeof(T)) * Traits::SCALE> { static constexpr i32 VALUE = 2; };
+//--- file: user.kpp
+i32 rows() { return Row<i32, 4>::VALUE * 10 + Row<i32, 8>::VALUE; }
+i32 filled() { return Filled<i32*, 4>::VALUE * 10 + Filled<i32*, 8>::VALUE; }
+i32 pairs() { return Of<std::Pair<i32, u8>>::VALUE * 10 + Of<std::Pair<i64, u8>>::VALUE; }
+i32 of() { return Of<std::Pair<f32, u16>>::VALUE * 10 + Of<std::Pair<f32, i16>>::VALUE; }
+i32 held() { return Held<u8*, 4>::VALUE * 10 + Held<u8*, 8>::VALUE; }
+i32 scaled() { return Scaled<i32, 8>::VALUE * 10 + Scaled<i32, 12>::VALUE; }
+
+template<typename T>
+struct Uses
+{
+  Row<T, 4> row;
+  Held<T*, 8> held;
+  Scaled<T, 8> scaled;
+
+  i32 sum() const
+  {
+    Filled<T*, 8> filled;
+    return this.row.VALUE * 10000 + this.held.VALUE * 1000 + this.scaled.VALUE * 100 + filled.VALUE * 10 + Of<std::Pair<T, u8>>::VALUE;
+  }
+};
+//--- step: a member added to the class
+i32 main()
+{
+  std::println("rows ", rows(), "; filled ", filled(), "; pairs ", pairs(), "; held ", held(), "; scaled ", scaled(), "; of ", of());
+  std::println("in an instance ", Uses<i32>().sum(), " ", Uses<i64>().sum());
+  return 0;
+}
+// expect: rows 12; filled 12; pairs 12; held 12; scaled 21; of 31
+// expect: in an instance 12221 12122
+//--- file: names.kpp
+constexpr i32 WIDTH = 8;
+using Whole = i64;
+struct Item
+{
+  i32 x = 1;
+  i32 y = 2;
+};
+struct Traits
+{
+  using Kind = u16;
+  static constexpr i32 SCALE = 2;
+};
+//--- file: special.kpp
+template<typename T, i32 N>
+struct Row { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct Row<T, WIDTH> { static constexpr i32 VALUE = 2; };
+
+template<typename T, i32 N = WIDTH>
+struct Filled { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct Filled<T*> { static constexpr i32 VALUE = 2; };
+
+template<typename T>
+struct Of { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct Of<std::Pair<Whole, T>> { static constexpr i32 VALUE = 2; };
+template<typename T>
+struct Of<std::Pair<T, Traits::Kind>> { static constexpr i32 VALUE = 3; };
+
+template<typename T, i32 N>
+struct Held { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct Held<T*, i32(sizeof(Item))> { static constexpr i32 VALUE = 2; };
+
+template<typename T, i32 N>
+struct Scaled { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct Scaled<T, i32(sizeof(T)) * Traits::SCALE> { static constexpr i32 VALUE = 2; };
+//--- file: user.kpp
+i32 rows() { return Row<i32, 4>::VALUE * 10 + Row<i32, 8>::VALUE; }
+i32 filled() { return Filled<i32*, 4>::VALUE * 10 + Filled<i32*, 8>::VALUE; }
+i32 pairs() { return Of<std::Pair<i32, u8>>::VALUE * 10 + Of<std::Pair<i64, u8>>::VALUE; }
+i32 of() { return Of<std::Pair<f32, u16>>::VALUE * 10 + Of<std::Pair<f32, i16>>::VALUE; }
+i32 held() { return Held<u8*, 4>::VALUE * 10 + Held<u8*, 8>::VALUE; }
+i32 scaled() { return Scaled<i32, 8>::VALUE * 10 + Scaled<i32, 12>::VALUE; }
+
+template<typename T>
+struct Uses
+{
+  Row<T, 4> row;
+  Held<T*, 8> held;
+  Scaled<T, 8> scaled;
+
+  i32 sum() const
+  {
+    Filled<T*, 8> filled;
+    return this.row.VALUE * 10000 + this.held.VALUE * 1000 + this.scaled.VALUE * 100 + filled.VALUE * 10 + Of<std::Pair<T, u8>>::VALUE;
+  }
+};
+//--- step: the class's constant of another value
+i32 main()
+{
+  std::println("rows ", rows(), "; filled ", filled(), "; pairs ", pairs(), "; held ", held(), "; scaled ", scaled(), "; of ", of());
+  std::println("in an instance ", Uses<i32>().sum(), " ", Uses<i64>().sum());
+  return 0;
+}
+// expect: rows 12; filled 12; pairs 12; held 12; scaled 12; of 31
+// expect: in an instance 12121 12122
+//--- file: names.kpp
+constexpr i32 WIDTH = 8;
+using Whole = i64;
+struct Item
+{
+  i32 x = 1;
+  i32 y = 2;
+};
+struct Traits
+{
+  using Kind = u16;
+  static constexpr i32 SCALE = 3;
+};
+//--- file: special.kpp
+template<typename T, i32 N>
+struct Row { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct Row<T, WIDTH> { static constexpr i32 VALUE = 2; };
+
+template<typename T, i32 N = WIDTH>
+struct Filled { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct Filled<T*> { static constexpr i32 VALUE = 2; };
+
+template<typename T>
+struct Of { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct Of<std::Pair<Whole, T>> { static constexpr i32 VALUE = 2; };
+template<typename T>
+struct Of<std::Pair<T, Traits::Kind>> { static constexpr i32 VALUE = 3; };
+
+template<typename T, i32 N>
+struct Held { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct Held<T*, i32(sizeof(Item))> { static constexpr i32 VALUE = 2; };
+
+template<typename T, i32 N>
+struct Scaled { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct Scaled<T, i32(sizeof(T)) * Traits::SCALE> { static constexpr i32 VALUE = 2; };
+//--- file: user.kpp
+i32 rows() { return Row<i32, 4>::VALUE * 10 + Row<i32, 8>::VALUE; }
+i32 filled() { return Filled<i32*, 4>::VALUE * 10 + Filled<i32*, 8>::VALUE; }
+i32 pairs() { return Of<std::Pair<i32, u8>>::VALUE * 10 + Of<std::Pair<i64, u8>>::VALUE; }
+i32 of() { return Of<std::Pair<f32, u16>>::VALUE * 10 + Of<std::Pair<f32, i16>>::VALUE; }
+i32 held() { return Held<u8*, 4>::VALUE * 10 + Held<u8*, 8>::VALUE; }
+i32 scaled() { return Scaled<i32, 8>::VALUE * 10 + Scaled<i32, 12>::VALUE; }
+
+template<typename T>
+struct Uses
+{
+  Row<T, 4> row;
+  Held<T*, 8> held;
+  Scaled<T, 8> scaled;
+
+  i32 sum() const
+  {
+    Filled<T*, 8> filled;
+    return this.row.VALUE * 10000 + this.held.VALUE * 1000 + this.scaled.VALUE * 100 + filled.VALUE * 10 + Of<std::Pair<T, u8>>::VALUE;
+  }
+};
+//--- step: the class's alias of another type
+i32 main()
+{
+  std::println("rows ", rows(), "; filled ", filled(), "; pairs ", pairs(), "; held ", held(), "; scaled ", scaled(), "; of ", of());
+  std::println("in an instance ", Uses<i32>().sum(), " ", Uses<i64>().sum());
+  return 0;
+}
+// expect: rows 12; filled 12; pairs 12; held 12; scaled 12; of 13
+// expect: in an instance 12121 12122
+//--- file: names.kpp
+constexpr i32 WIDTH = 8;
+using Whole = i64;
+struct Item
+{
+  i32 x = 1;
+  i32 y = 2;
+};
+struct Traits
+{
+  using Kind = i16;
+  static constexpr i32 SCALE = 3;
+};
+//--- file: special.kpp
+template<typename T, i32 N>
+struct Row { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct Row<T, WIDTH> { static constexpr i32 VALUE = 2; };
+
+template<typename T, i32 N = WIDTH>
+struct Filled { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct Filled<T*> { static constexpr i32 VALUE = 2; };
+
+template<typename T>
+struct Of { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct Of<std::Pair<Whole, T>> { static constexpr i32 VALUE = 2; };
+template<typename T>
+struct Of<std::Pair<T, Traits::Kind>> { static constexpr i32 VALUE = 3; };
+
+template<typename T, i32 N>
+struct Held { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct Held<T*, i32(sizeof(Item))> { static constexpr i32 VALUE = 2; };
+
+template<typename T, i32 N>
+struct Scaled { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct Scaled<T, i32(sizeof(T)) * Traits::SCALE> { static constexpr i32 VALUE = 2; };
+//--- file: user.kpp
+i32 rows() { return Row<i32, 4>::VALUE * 10 + Row<i32, 8>::VALUE; }
+i32 filled() { return Filled<i32*, 4>::VALUE * 10 + Filled<i32*, 8>::VALUE; }
+i32 pairs() { return Of<std::Pair<i32, u8>>::VALUE * 10 + Of<std::Pair<i64, u8>>::VALUE; }
+i32 of() { return Of<std::Pair<f32, u16>>::VALUE * 10 + Of<std::Pair<f32, i16>>::VALUE; }
+i32 held() { return Held<u8*, 4>::VALUE * 10 + Held<u8*, 8>::VALUE; }
+i32 scaled() { return Scaled<i32, 8>::VALUE * 10 + Scaled<i32, 12>::VALUE; }
+
+template<typename T>
+struct Uses
+{
+  Row<T, 4> row;
+  Held<T*, 8> held;
+  Scaled<T, 8> scaled;
+
+  i32 sum() const
+  {
+    Filled<T*, 8> filled;
+    return this.row.VALUE * 10000 + this.held.VALUE * 1000 + this.scaled.VALUE * 100 + filled.VALUE * 10 + Of<std::Pair<T, u8>>::VALUE;
+  }
+};
+//--- step: as it was
+i32 main()
+{
+  std::println("rows ", rows(), "; filled ", filled(), "; pairs ", pairs(), "; held ", held(), "; scaled ", scaled(), "; of ", of());
+  std::println("in an instance ", Uses<i32>().sum(), " ", Uses<i64>().sum());
+  return 0;
+}
+// expect: rows 21; filled 21; pairs 21; held 21; scaled 21; of 31
+// expect: in an instance 21212 21111
+//--- file: names.kpp
+constexpr i32 WIDTH = 4;
+using Whole = i32;
+struct Item
+{
+  i32 x = 1;
+};
+struct Traits
+{
+  using Kind = u16;
+  static constexpr i32 SCALE = 2;
+};
+//--- file: special.kpp
+template<typename T, i32 N>
+struct Row { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct Row<T, WIDTH> { static constexpr i32 VALUE = 2; };
+
+template<typename T, i32 N = WIDTH>
+struct Filled { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct Filled<T*> { static constexpr i32 VALUE = 2; };
+
+template<typename T>
+struct Of { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct Of<std::Pair<Whole, T>> { static constexpr i32 VALUE = 2; };
+template<typename T>
+struct Of<std::Pair<T, Traits::Kind>> { static constexpr i32 VALUE = 3; };
+
+template<typename T, i32 N>
+struct Held { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct Held<T*, i32(sizeof(Item))> { static constexpr i32 VALUE = 2; };
+
+template<typename T, i32 N>
+struct Scaled { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct Scaled<T, i32(sizeof(T)) * Traits::SCALE> { static constexpr i32 VALUE = 2; };
+//--- file: user.kpp
+i32 rows() { return Row<i32, 4>::VALUE * 10 + Row<i32, 8>::VALUE; }
+i32 filled() { return Filled<i32*, 4>::VALUE * 10 + Filled<i32*, 8>::VALUE; }
+i32 pairs() { return Of<std::Pair<i32, u8>>::VALUE * 10 + Of<std::Pair<i64, u8>>::VALUE; }
+i32 of() { return Of<std::Pair<f32, u16>>::VALUE * 10 + Of<std::Pair<f32, i16>>::VALUE; }
+i32 held() { return Held<u8*, 4>::VALUE * 10 + Held<u8*, 8>::VALUE; }
+i32 scaled() { return Scaled<i32, 8>::VALUE * 10 + Scaled<i32, 12>::VALUE; }
+
+template<typename T>
+struct Uses
+{
+  Row<T, 4> row;
+  Held<T*, 8> held;
+  Scaled<T, 8> scaled;
+
+  i32 sum() const
+  {
+    Filled<T*, 8> filled;
+    return this.row.VALUE * 10000 + this.held.VALUE * 1000 + this.scaled.VALUE * 100 + filled.VALUE * 10 + Of<std::Pair<T, u8>>::VALUE;
+  }
+};

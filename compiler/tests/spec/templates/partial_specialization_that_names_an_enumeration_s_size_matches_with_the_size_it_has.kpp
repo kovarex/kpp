@@ -1,0 +1,30 @@
+// spec: a partial specialization whose arguments name the size of an enumeration without a fixed type is matched with the size that the enumeration has, also where a value of one of its own enumerators is the first to ask for the specialization, before that size is known
+// factorio: none; a guard: what the specializations of a template are matched with is kept, and what is made before the size is known must not be
+template<typename T, i32 N>
+struct Row
+{
+  T cells[N];
+};
+template<typename T>
+struct Pick
+{
+  static constexpr i32 VALUE = 1;
+};
+enum Kind
+{
+  Small = 2,
+  Eight = Pick<Row<i32, 8>>::VALUE,
+  Four = Pick<Row<i32, 4>>::VALUE,
+  Big = 0x1'0000'0000
+};
+template<typename T>
+struct Pick<Row<T, i32(sizeof(Kind))>>
+{
+  static constexpr i32 VALUE = 5;
+};
+i32 main()
+{
+  constexpr i32 SIZE = i32(sizeof(Kind)); // (8, and 4 on Windows, where such an enumeration is an int)
+  std::println("", Pick<Row<i8, SIZE>>::VALUE, " ", Pick<Row<i8, 12 - SIZE>>::VALUE, " ", Pick<Row<i64, SIZE>>::VALUE, " ", Pick<Row<i64, 12 - SIZE>>::VALUE);
+  return 0;
+}

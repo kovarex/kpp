@@ -92,6 +92,10 @@ kept, nor is the type of a declaration in a function (a local's, a local class's
 static_assert's condition is evaluated (where the code generator's exact layout decides a class's size) none is kept
 or used. A change of the index forgets every kept type, and so does a compile server's edit before it walks again.
 
+What the arguments that a partial specialization writes convert to is kept in the same way, by the specialization: each
+match of a name of its template asks for them. An answer that was computed from the size of an enumeration while the
+values of its own enumerators are still being found, before the size is known, is not kept.
+
 ### Inlining trivial functions
 
 A debug build compiles at -O0, where LLVM inlines nothing across modules, so calls of small accessors (`move`,

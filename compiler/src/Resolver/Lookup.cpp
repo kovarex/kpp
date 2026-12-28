@@ -2244,6 +2244,8 @@ auto GlobalScope::Impl::forgetDeclaredAnswers() -> void
     shard.forget();
   for (KeptShard<AskedAnswer>& shard : askedShards)
     shard.forget();
+  for (KeptShard<PatternsAnswer>& shard : patternShards)
+    shard.forget();
   std::vector<KeptShard<DeclaredAnswer>::Held> held;
   std::vector<KeptShard<SpecialAnswer>::Held> special;
   size_t count = 0;
@@ -3263,6 +3265,50 @@ static auto specializedName(const Decl* c) -> const NamePart&
 
 auto GlobalScope::Impl::specializationPatterns(Decl* c, Decl* primary, std::vector<const Ty*>& out, int depth, std::vector<size_t>* valueDependent) -> bool
 {
+  // Until 2026-12-29 every match converted them anew, for each name of the template in the declarations of each class instance too:
+  // 44% of the time that a program which solves one linear system with Eigen took.
+  std::vector<size_t> ofValues;
+  const auto told = [&](bool formed)
+  {
+    if (valueDependent)
+      *valueDependent = std::move(ofValues);
+    else // (a value that the parameters decide does not convert for an asker that takes none)
+      formed = formed && std::all_of(ofValues.begin(), ofValues.end(), [&](size_t i) { return out[i]->isKnown(); });
+    return formed;
+  };
+  const bool exact = exactLayoutOnly;
+  if ((exact && constHooks()) || !answersKept.load(std::memory_order_relaxed) || declaredInFunction(c))
+    return told(makePatterns(c, primary, out, depth, ofValues));
+  uint64_t h = reinterpret_cast<uintptr_t>(c) * 0x9E3779B97F4A7C15ull;
+  h = (h ^ (reinterpret_cast<uintptr_t>(primary) + uint64_t(exact))) * 0xC4CEB9FE1A85EC53ull;
+  const size_t hash = size_t(h ^ (h >> 29));
+  KeptShard<PatternsAnswer>& shard = patternShards[(hash >> 52) % std::size(patternShards)];
+  const auto same = [&](const PatternsAnswer& a) { return a.c == c && a.primary == primary && a.exact == exact; };
+  if (const PatternsAnswer* hit = shard.find(hash, same); hit && cachedNestingFits(hit->needed))
+  {
+    replayUses(hit->uses);
+    out = hit->patterns;
+    ofValues = hit->valueDependent;
+    return told(true);
+  }
+  if (!usesCollector && initializerChecked()) // (the errors of an instance's initializer are its own: askedOnce)
+    return told(makePatterns(c, primary, out, depth, ofValues));
+  SignaturesOfItsOwn signatures;
+  LayoutOfItsOwn layout;
+  CollectUses collected;
+  CachedEvaluation level;
+  if (!level.ok)
+    return false;
+  const uint64_t cuts = lookupCuts;
+  const uint64_t cycles = valueCycles;
+  const bool formed = makePatterns(c, primary, out, 0, ofValues);
+  if (formed && !level.tripped() && !level.cutFromOutside() && lookupCuts == cuts && valueCycles == cycles && !(exact && layoutNeeded))
+    shard.keep(std::make_unique<PatternsAnswer>(PatternsAnswer{c, primary, exact, hash, out, ofValues, collected.uses, level.needed()}), same);
+  return told(formed);
+}
+
+auto GlobalScope::Impl::makePatterns(Decl* c, Decl* primary, std::vector<const Ty*>& out, int depth, std::vector<size_t>& valueDependent) -> bool
+{
   const NamePart& part = specializedName(c);
   LocalStack own(c);
   Subst params; // (each parameter as itself, those of a class template around c too: what a written argument names of them, mentionsBound)
@@ -3285,8 +3331,8 @@ auto GlobalScope::Impl::specializationPatterns(Decl* c, Decl* primary, std::vect
     // template's own holds; matchPatterns, which asks for these, converts it once they are deduced (a non-deduced context).
     // Until 2026-11-10 such a specialization matched nothing, silently (the primary was taken), and until 2026-12-26 one that has
     // the value inside an argument.
-    if (valueDependent && a && (!known || mentionsUnknown(t)) && mentionsBound(a, params))
-      valueDependent->push_back(i);
+    if (a && (!known || mentionsUnknown(t)) && mentionsBound(a, params))
+      valueDependent.push_back(i);
     else if (!known)
       return false;
     out.push_back(t ? t : types.unknown());

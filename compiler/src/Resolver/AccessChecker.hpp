@@ -481,6 +481,7 @@
     const Ty* type;
     std::vector<std::pair<const Decl*, ConstValue>> values;
     const EnumeratorValues* outer;
+    int level; // (cachedLevels as they began: what asks for the range or the size meanwhile is kept by nothing inside, cycleCutAt)
   };
   static thread_local const EnumeratorValues* enumeratorValues;
   // The values of an enumeration's enumerators (not an instance's), all of them, by its type: computed
