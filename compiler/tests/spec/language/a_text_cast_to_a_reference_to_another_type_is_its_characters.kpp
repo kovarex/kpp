@@ -1,0 +1,41 @@
+// spec: a cast of a text to a reference to another type, which nothing converts it to, is bound to the text's characters: the text is an array of them, an lvalue ([lex.string] 9, [expr.reinterpret.cast] 11, [expr.cast] 4)
+// factorio: none; until 2026-12-29 it was bound to the place that held their address, silently, and `return (const Two&)"ab";` was an error, "returns a reference to a temporary"
+extern "C" i32 printf(const char* format, ...);
+struct Two
+{
+  char first;
+  char second;
+};
+class Made // (whose constructor takes no text)
+{
+public:
+  implicit Made(i64 number) : first(char(number)), second('-') {}
+  char first;
+  char second;
+};
+struct Holder
+{
+  const Two& two;
+};
+const Two& GLOBAL = (const Two&)"ab";
+const Two& AGAIN = reinterpret_cast<const Two&>("cd");
+const char* const& POINTER = (const char* const&)"abc";
+const Two& given() { return (const Two&)"ef"; }
+const Two& named() { return reinterpret_cast<const Two&>("gh"); }
+char second(const Two& two) { return two.second; }
+template<typename T> char ofInstance() { return ((const T&)"ij").second; }
+i32 main()
+{
+  static const Two& inside = (const Two&)"kl";
+  const Two& local = (const Two&)("mn");
+  const Made& made = (const Made&)"op";
+  Holder holder{(const Two&)"qr"};
+  Two copy = (const Two&)"st";
+  printf("%c%c %c%c %c%c %c%c %c%c %c%c %c%c %c%c %c%c\n", GLOBAL.first, GLOBAL.second, AGAIN.first, AGAIN.second, given().first, given().second, named().first, named().second, inside.first,
+         inside.second, local.first, local.second, made.first, made.second, holder.two.first, holder.two.second, copy.first, copy.second);
+  printf("%c %c %c %c %d %d\n", second((const Two&)"uv"), second(reinterpret_cast<const Two&>("wx")), ofInstance<Two>(), ofInstance<Made>(), i32((const u8&)"A"), i32(reinterpret_cast<const u8&>("B")));
+  // the pointer or the bool that a text becomes is a temporary of its own, and a reference to its array is bound to it
+  printf("%c %c %d %d\n", POINTER[1], ((const char* const&)"def")[1], i32((const bool&)"ghi"), i32(sizeof((const Two&)"abcdef")));
+  printf("%c %c\n", ((const char (&)[2])"yz")[1], ((const char (&)[4])"jkl")[1]);
+  return 0;
+}

@@ -324,6 +324,8 @@ private:
         auto* c = static_cast<const NamedCastExpr*>(e);
         if (!e->ty->isReference())
           return this->temporary(e->ty);
+        if (c->castKind != Kw::static_cast_ && c->operand && stringLiteralArray(c->operand, c->operand->ty, types))
+          return {};
         // (a static_cast may make a temporary, or go down to a derived class; the others name the operand's object)
         bool converts = c->castKind == Kw::static_cast_ && this->known(strip(c->operand)) && !this->direct(e->ty, strip(c->operand)->ty);
         return converts ? this->bound(c->operand, e->ty, depth + 1) : this->object(c->operand, depth + 1);
@@ -373,6 +375,9 @@ private:
     operand = strip(operand);
     if (!this->known(operand))
       return {};
+    const Ty* text = stringLiteralArray(operand, operand->ty, types);
+    if (text && this->w.impl.castNamesBytes(e->ty, types.lref(text)))
+      return {}; // (`(const Header&)"abcd"`: the text's characters)
     // (a T&, or a class no conversion gives: another view of the operand's object)
     const bool view = (e->ty->kind == TyKind::LRef && !Impl::isConstObject(e->ty->inner)) || !this->castConverts(operand->ty, e->ty);
     return view ? this->object(operand, depth + 1) : this->bound(operand, e->ty, depth + 1);

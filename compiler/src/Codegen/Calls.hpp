@@ -411,6 +411,9 @@
     // bytes as another type; and the value of what it names, always.
     std::optional<std::string> namedByCast(Expr* cast, Expr* operand);
     Value valueByCast(Expr* cast, Expr* operand);
+    // The address of the bytes that such a cast reads: e's own, of a text those of its characters. (Until 2026-12-29 the place
+    // that held the characters' address, silently: `(const Header&)"abcd"`.)
+    std::string bytesOf(Expr* e);
     // The address of what `T{x}` names, T a reference type (listByName).
     std::string namedByList(Expr* cast, Expr* list);
     // Whether the cast of operand, an object of no class, to the reference type `to` makes a temporary of the class referred to.

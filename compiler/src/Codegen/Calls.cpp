@@ -2685,7 +2685,8 @@ auto codegen::Emitter::boundByConversion(const Ty* t, Expr* e, bool direct, Node
 auto codegen::Emitter::castToReference(Expr* cast, Expr* operand) -> std::optional<std::string>
 {
   const Ty* t = cast->ty && cast->ty->isReference() ? types.unqualified(types.stripRef(cast->ty)) : nullptr;
-  const Ty* from = operand->ty ? withCurrentArgs(types.unqualified(types.stripRef(operand->ty))) : nullptr;
+  const Ty* given = operand->ty ? argumentType(operand, withCurrentArgs(operand->ty), types) : nullptr;
+  const Ty* from = given ? types.unqualified(types.stripRef(given)) : nullptr;
   if (!t || !from || !t->isKnown() || !from->isKnown() || types.isDependent(t) || types.isDependent(from) || isLambda(t))
     return std::nullopt;
   requireBinding(cast->ty, operand, true, "the cast", cast, cast);
@@ -2743,7 +2744,12 @@ auto codegen::Emitter::namedByCast(Expr* cast, Expr* operand) -> std::optional<s
   if (referenceCast(cast->ty, operand, cast) == ReferenceCast::Converts)
     return castToReference(cast, operand);
   requireBinding(cast->ty, operand, true, "the cast", cast, cast);
-  return lvalue(operand);
+  return bytesOf(operand);
+}
+
+auto codegen::Emitter::bytesOf(Expr* e) -> std::string
+{
+  return e->ty && e->ty->kind == TyKind::Pointer && stringLiteralArray(e, e->ty, types) ? rvalue(e).text : lvalue(e);
 }
 
 auto codegen::Emitter::valueByCast(Expr* cast, Expr* operand) -> Value
@@ -2766,7 +2772,7 @@ auto codegen::Emitter::valueByCast(Expr* cast, Expr* operand) -> Value
     // `(u32&)f`: f's bytes read as a u32, as reinterpret_cast<u32&>(f), where no static_cast makes the reference
     // ([expr.cast] 4); `((Item&)storage).~Item()`: the Item in raw bytes. The operand's value converted was 1 for a float's
     // 1065353216, silently, and raw bytes were "a conversion from TAlignedBytes<104, 8> to ...", until 2026-11-30.
-    std::string addr = lvalue(operand);
+    std::string addr = bytesOf(operand);
     return isAggregate(t) ? Value{addr, t} : load(addr, t, cast);
   }
   if (std::optional<std::string> address = castToReference(cast, operand))

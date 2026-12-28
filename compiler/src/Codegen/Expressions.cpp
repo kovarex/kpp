@@ -1083,7 +1083,7 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
       {
         // `reinterpret_cast<unsigned&>(f)`: f's bytes read as an unsigned, no conversion of its value.
         const Ty* t = types.stripRef(e->ty);
-        std::string addr = lvalue(c->operand);
+        std::string addr = bytesOf(c->operand);
         return isAggregate(t) ? Value{addr, t} : load(addr, t, e);
       }
       if (c->castKind == Kw::reinterpret_cast_ && e->ty && e->ty->kind == TyKind::Pointer)

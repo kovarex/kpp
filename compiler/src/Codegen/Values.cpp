@@ -694,7 +694,8 @@ auto codegen::Emitter::referenceCast(const Ty* to, Expr* operand, Node* at) -> R
     return ReferenceCast::Same;
   const Ty* target = types.stripRef(to);
   const Ty* t = withCurrentArgs(types.unqualified(target));
-  const Ty* u = withCurrentArgs(types.unqualified(types.stripRef(operand->ty)));
+  const Ty* given = argumentType(operand, withCurrentArgs(operand->ty), types);
+  const Ty* u = types.unqualified(types.stripRef(given)); // (a text's array, not the pointer that it is typed as)
   if (!t || !u || t == u || !t->isKnown() || !u->isKnown() || types.isDependent(t) || types.isDependent(u) || t->kind == TyKind::Function)
     return ReferenceCast::Same;
   // `u32& r(f)` binds no value converted from f: a static_cast to a reference to a non-const T is x's own object or a part
@@ -711,10 +712,9 @@ auto codegen::Emitter::referenceCast(const Ty* to, Expr* operand, Node* at) -> R
         return ReferenceCast::Converts; // a base's part, or the derived object around a base's: the address moves
     }
     // `operator TrainStop&()` (a reference to non-const T must be one of it, [dcl.init.ref] 5.1.2), `operator u32()`
-    const GlobalScope::ObjectFrom from = referenceFromOf(to, argumentType(operand, withCurrentArgs(operand->ty), types), true, at);
+    const GlobalScope::ObjectFrom from = referenceFromOf(to, given, true, at);
     return from.by == GlobalScope::ObjectFrom::By::Nothing ? ReferenceCast::Reinterprets : ReferenceCast::Converts;
   }
-  const Ty* given = argumentType(operand, withCurrentArgs(operand->ty), types);
   if (isClass(t)) // (`(const Name&)5`: the temporary that a converting constructor of T makes of x, castToReference)
     return castConstructs(to, operand, at)                                                   ? ReferenceCast::Converts
            : bindsNoTemporary || u->kind == TyKind::Array || given->isReference() ? ReferenceCast::Reinterprets
@@ -1788,7 +1788,7 @@ auto codegen::Emitter::lvalueOf(Expr* e) -> std::string
       if (e->ty && e->ty->isReference() && c->castKind != Kw::dynamic_cast_ &&
           (c->castKind == Kw::reinterpret_cast_ || c->castKind == Kw::const_cast_ || !from || !to || !isAggregate(from) || !isAggregate(to) ||
            classKey(from) == classKey(to)))
-        return lvalue(c->operand);
+        return bytesOf(c->operand);
       break;
     }
     case NodeKind::FoldExpr: // `int& r = (x += ... += a);`: x, once
