@@ -1,0 +1,36 @@
+// spec: a default argument that calls a lambda with a `for constexpr` is made anew for each function that takes it, whichever file calls, and what the loop declares for an element is one thing for all of them
+// found 2026-12-24: "codegen does not support a call that did not resolve yet" or "the layout of Row: the member first (`X first = 1`) names 'X', which is not declared", as the threads came; with the loop's variable found, the functions that took the argument named each other's variables: "all, a local of __lambda_..., is used outside its function"
+constexpr i32 pick(i64) { return 4; }
+constexpr i32 pick(i8) { return 1; }
+constexpr i32 pick(i16) { return 2; }
+constexpr i32 pick(i32) { return 3; }
+template<i32 N>
+i64 rows(i64 n = []
+         {
+           i64 all = N;
+           for constexpr (typename X : types<i8, i32, i16>)
+           {
+             struct Row
+             {
+               X first = 1;
+               X second = 2;
+               X sum() const { X made = X(this.first + this.second); return made; }
+             };
+             static i32 count = 0;
+             ++count;
+             Row row;
+             all = all * 1000 + count * 100 + i64(sizeof(row)) * 10 + pick(row.sum());
+           }
+           return all;
+         }())
+{
+  return n;
+}
+i32 main()
+{
+  first();
+  second();
+  third();
+  std::println(rows<1>(), " ", rows<1>(5));
+  return 0;
+}
