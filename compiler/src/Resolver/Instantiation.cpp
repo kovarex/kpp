@@ -821,7 +821,7 @@ auto GlobalScope::Impl::basesOfBareNames(const Ty* t, Scope* cls, int depth) -> 
   std::vector<const Ty*> bases;
   for (Type* b : cls->baseTypes)
   {
-    if (const Ty* written = convertType(b, TypeContext{cls->parent, &params, nullptr}, depth); written && types.isDependent(written))
+    if (isDependentBase(convertType(b, TypeContext{cls->parent, &params, nullptr}, depth)))
       continue;
     const std::vector<const Ty*> made = baseInstances(b, ctx, depth);
     bases.insert(bases.end(), made.begin(), made.end());

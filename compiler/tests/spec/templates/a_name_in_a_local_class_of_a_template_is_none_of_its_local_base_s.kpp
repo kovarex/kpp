@@ -1,0 +1,114 @@
+// spec: a class that the code of a template declares depends on the template's parameters as a base (`struct Own : Base` in a function template, a member function of a class template, a generic lambda), so that an unqualified name in the derived class is none of that base's ([temp.dep] 3): the enumerator and the type are the ones of the code around it, which are the base's own only through `This::` or `Base::`; a base that no template declares (`struct Own : Plain`, two classes of a plain function) is searched as everywhere
+// found 2026-12-28 with a table of names that a loop's body hides: "31 31 31 98 31", "31 31 31 31 31 31" and "3918 4556": Base's n and X where C++ takes the program's and the function's, silently, in a converted program too
+enum { n = 9 };
+using X = i64;
+struct Plain { enum { n = 3 }; using X = i8; };
+template<typename T>
+i32 inTemplate()
+{
+  struct Base { enum { n = 3 }; using X = i8; };
+  struct Own : Base { static constexpr i32 at() { return i32(n) * 10 + i32(sizeof(X)); } };
+  return Own::at();
+}
+template<typename T>
+i32 onePlain()
+{
+  struct Own : Plain { static constexpr i32 at() { return i32(n) * 10 + i32(sizeof(X)); } };
+  return Own::at();
+}
+template<typename T>
+struct Holder
+{
+  static i32 of()
+  {
+    struct Base { enum { n = 3 }; using X = i8; };
+    struct Own : Base { static constexpr i32 at() { return i32(n) * 10 + i32(sizeof(X)); } };
+    return Own::at();
+  }
+  struct Inner { enum { n = 3 }; using X = i8; };
+  static i32 member()
+  {
+    struct Own : Inner { static constexpr i32 at() { return i32(n) * 10 + i32(sizeof(X)); } };
+    return Own::at();
+  }
+};
+i32 inPlain()
+{
+  struct Base { enum { n = 3 }; using X = i8; };
+  struct Own : Base { static constexpr i32 at() { return i32(n) * 10 + i32(sizeof(X)); } };
+  return Own::at();
+}
+i32 inGeneric()
+{
+  auto l = [](auto x)
+  {
+    (void)x;
+    struct Base { enum { n = 3 }; using X = i8; };
+    struct Own : Base { static constexpr i32 at() { return i32(n) * 10 + i32(sizeof(X)); } };
+    return Own::at();
+  };
+  return l(1);
+}
+i32 inGenericOfPlain()
+{
+  struct Base { enum { n = 3 }; using X = i8; };
+  auto l = [](auto x)
+  {
+    (void)x;
+    struct Own : Base { static constexpr i32 at() { return i32(n) * 10 + i32(sizeof(X)); } };
+    return Own::at();
+  };
+  return l(1);
+}
+template<typename T>
+i32 lambdaInTemplate()
+{
+  struct Base { enum { n = 3 }; using X = i8; };
+  auto l = []
+  {
+    struct Own : Base { static constexpr i32 at() { return i32(n) * 10 + i32(sizeof(X)); } };
+    return Own::at();
+  };
+  return l();
+}
+template<typename T>
+i32 twoLevels()
+{
+  struct Base { enum { n = 3 }; using X = i8; };
+  struct Middle : Base { };
+  struct Own : Middle { static constexpr i32 at() { return i32(n) * 10 + i32(sizeof(X)); } };
+  return Own::at();
+}
+template<typename T>
+i32 throughAlias()
+{
+  struct Base { enum { n = 3 }; using X = i8; };
+  using Other = Base;
+  struct Own : Other { static constexpr i32 at() { return i32(n) * 10 + i32(sizeof(X)); } };
+  return Own::at();
+}
+template<typename T>
+i32 ofPlainOfBase()
+{
+  struct Base : Plain { };
+  struct Own : Base { static constexpr i32 at() { return i32(n) * 10 + i32(sizeof(X)); } };
+  return Own::at();
+}
+// The names of the function itself, and a base's own ones said to be its.
+template<typename T>
+i32 ofTheFunction()
+{
+  enum { n = 7 };
+  using X = T;
+  struct Base { enum { n = 3 }; using X = i8; X kept[5]; };
+  struct Own : Base { X own[6]; static constexpr i32 at() { return i32(n) * 10 + i32(sizeof(X)) + i32(Own::n) + i32(Base::n) + i32(sizeof(Base::X)); } };
+  constexpr i32 constant = Own::at();
+  return constant * 100 + i32(sizeof(Own));
+}
+i32 main()
+{
+  std::println(inTemplate<i32>(), ' ', onePlain<i32>(), ' ', Holder<i32>::of(), ' ', Holder<i32>::member(), ' ', inPlain());
+  std::println(inGeneric(), ' ', inGenericOfPlain(), ' ', lambdaInTemplate<i32>(), ' ', twoLevels<i32>(), ' ', throughAlias<i32>(), ' ', ofPlainOfBase<i32>());
+  std::println(ofTheFunction<i16>(), ' ', ofTheFunction<i64>());
+  return 0;
+}
