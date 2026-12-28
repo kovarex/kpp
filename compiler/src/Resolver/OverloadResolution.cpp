@@ -6041,15 +6041,17 @@ auto GlobalScope::Impl::argumentFormsFit(Span<Decl*> own, Span<Decl*> params, Sp
     bool pack = static_cast<ParamDecl*>(params[i])->isPack;
     if (pack && i + 1 < params.size())
       return true; // (the parameters after it take other arguments than their places': deduceParams)
-    // Where every parameter it names is given its argument may convert, but for what a non-const lvalue reference binds: the
-    // class itself, one derived from it or what a conversion operator returns ([dcl.init.ref] 5.1): `swap<Big>(a, b)` made the
-    // Opt<Big> of `swap(Opt<T>&, T*&)` too.
-    const Ty* p = patterns[i];
-    bool bindsAlone = p && p->kind == TyKind::LRef && p->inner && !p->inner->isConst;
-    bool deduces = namesDeducedParam(p, own, given, given.pairs.size());
-    if (!deduces && !bindsAlone)
-      continue;
     for (size_t j = i; j < (pack ? argTypes.size() : i + 1); ++j)
+    {
+      // (a pattern for each element of the class's pack, one for all of the function's own)
+      const Ty* p = patterns[std::min(j, patterns.size() - 1)];
+      // Where every parameter it names is given its argument may convert, but for what a non-const lvalue reference binds: the
+      // class itself, one derived from it or what a conversion operator returns ([dcl.init.ref] 5.1): `swap<Big>(a, b)` made the
+      // Opt<Big> of `swap(Opt<T>&, T*&)` too.
+      bool bindsAlone = p && p->kind == TyKind::LRef && p->inner && !p->inner->isConst;
+      bool deduces = namesDeducedParam(p, own, given, given.pairs.size());
+      if (!deduces && !bindsAlone)
+        continue;
       if (const Ty* at = argTypes[j]; at && at->isKnown() && !types.isDependent(at) && !mentionsUnknown(at) &&
                                       (deduces || !hasConversionOperator(types.unqualified(types.stripRef(at)))) && !patternFits(p, at, false))
       {
@@ -6057,6 +6059,7 @@ auto GlobalScope::Impl::argumentFormsFit(Span<Decl*> own, Span<Decl*> params, Sp
           *failure = {noDeductionText(p, at, j), false};
         return false;
       }
+    }
   }
   return true;
 }
@@ -6107,24 +6110,22 @@ auto GlobalScope::Impl::requiresHolds(FunctionDecl* f, const Subst& deduced) -> 
   return false;
 }
 
-auto GlobalScope::Impl::orderingParam(FunctionDecl* f, const Ty* ft, size_t i, bool& fromPack) -> const Ty*
+auto GlobalScope::Impl::orderingParam(FunctionDecl* f, const Ty* ft, const Subst* ofClass, size_t i) -> OrderedParameter
 {
-  fromPack = false;
+  size_t at = 0; // ft's parameter that the written one is, the first of them where it expands a pack of the class
   const Span<Decl*> params = calledParams(f);
-  size_t n = std::min<size_t>(params.size(), ft->args.size());
-  for (size_t k = 0; k < n; ++k)
-    if (static_cast<ParamDecl*>(params[k])->isPack)
-    {
-      if (k + 1 != params.size())
-        return nullptr;
-      if (i >= k)
-      {
-        fromPack = true;
-        return ft->args[k];
-      }
-      break;
-    }
-  return i < n ? ft->args[i] : nullptr;
+  for (Decl* p : params)
+  {
+    auto* written = static_cast<ParamDecl*>(p);
+    const std::optional<size_t> elements = written->isPack ? parametersOfPack(written, ofClass) : 1;
+    const bool last = p == params[params.size() - 1];
+    if ((!elements && !last) || at >= ft->args.size())
+      return {};
+    if (!elements || i < at + *elements)
+      return {i < ft->args.size() || !elements ? ft->args[elements ? i : at] : nullptr, written, !elements};
+    at += *elements;
+  }
+  return {};
 }
 
 auto GlobalScope::Impl::expansionForOne(const Ty* p, const Ty* a, int depth) -> bool
@@ -6263,37 +6264,31 @@ auto GlobalScope::Impl::moreSpecialized(FunctionDecl* a, const Subst* ofA, const
   const Ty* bt = declaredTypeOf(b, ofB, 0);
   if (!at || !bt || at->kind != TyKind::Function || bt->kind != TyKind::Function)
     return false;
-  // (the object's, `X&` of a member without a ref-qualifier, `X&&` beside an rvalue reference)
-  auto parameter = [&](FunctionDecl* f, const Ty* ft, const OperandConversion* object, FunctionDecl* other, const Ty* otherType,
-                       size_t i, bool& pack) -> const Ty*
+  // (the object's, `X&` of a member without a ref-qualifier, `X&&` beside an rvalue reference: written nowhere)
+  auto parameter = [&](FunctionDecl* f, const Ty* ft, const Subst* of, const OperandConversion* object, FunctionDecl* other, const Ty* otherType,
+                       const Subst* ofOther, size_t i) -> OrderedParameter
   {
     if (!object)
-      return orderingParam(f, ft, i, pack);
+      return orderingParam(f, ft, of, i);
     if (i > 0)
-      return orderingParam(f, ft, i - 1, pack);
-    bool otherPack = false;
-    const Ty* beside = object->plainObject ? orderingParam(other, otherType, 0, otherPack) : nullptr;
-    return beside && beside->kind == TyKind::RRef ? types.rref(types.stripRef(object->param)) : object->param;
+      return orderingParam(f, ft, of, i - 1);
+    const Ty* beside = object->plainObject ? orderingParam(other, otherType, ofOther, 0).type : nullptr;
+    return {beside && beside->kind == TyKind::RRef ? types.rref(types.stripRef(object->param)) : object->param};
   };
+  auto ofFirst = [&](size_t i) { return parameter(a, at, ofA, aObject, b, bt, ofB, i); };
+  auto ofSecond = [&](size_t i) { return parameter(b, bt, ofB, bObject, a, at, ofA, i); };
+  auto written = [](const OrderedParameter& p) -> Node* { return p.written ? p.written->type : nullptr; };
   Subst fromA, fromB; // b's parameters deduced from a's types, a's from b's
   bool aAtLeast = true, bAtLeast = true;
-  // (as it is written: nothing of an object's)
-  auto written = [&](FunctionDecl* f, const OperandConversion* object, size_t i) -> Node*
-  {
-    const Span<Decl*> params = calledParams(f);
-    const size_t at = std::min<size_t>(i - (object ? 1 : 0), params.size() - 1);
-    return object && i == 0 ? nullptr : static_cast<ParamDecl*>(params[at])->type;
-  };
   for (size_t i = 0; i < count; ++i)
   {
-    bool aPack = false, bPack = false;
-    const Ty* ta = parameter(a, at, aObject, b, bt, i, aPack);
-    const Ty* tb = parameter(b, bt, bObject, a, at, i, bPack);
-    if (!ta || !tb)
+    const OrderedParameter forA = ofFirst(i);
+    const OrderedParameter forB = ofSecond(i);
+    if (!forA.type || !forB.type)
       return false;
-    bool aOk = aAtLeast && orderingDeduces(tb, bPack, typeForOrdering(a, ta, written(a, aObject, i), ofA), aPack, fromA);
-    bool bOk = bAtLeast && orderingDeduces(ta, aPack, typeForOrdering(b, tb, written(b, bObject, i), ofB), bPack, fromB);
-    orderReferences(ta, tb, aOk, bOk);
+    bool aOk = aAtLeast && orderingDeduces(forB.type, forB.ofPack, typeForOrdering(a, forA.type, written(forA), ofA), forA.ofPack, fromA);
+    bool bOk = bAtLeast && orderingDeduces(forA.type, forA.ofPack, typeForOrdering(b, forB.type, written(forB), ofB), forB.ofPack, fromB);
+    orderReferences(forA.type, forB.type, aOk, bOk);
     aAtLeast = aOk;
     bAtLeast = bOk;
     if (!aAtLeast)
@@ -6301,20 +6296,22 @@ auto GlobalScope::Impl::moreSpecialized(FunctionDecl* a, const Subst* ofA, const
   }
   for (size_t i = 0; i < count; ++i)
   {
-    aAtLeast = aAtLeast && namesOnlyDeduced(b, written(b, bObject, i), fromA);
-    bAtLeast = bAtLeast && namesOnlyDeduced(a, written(a, aObject, i), fromB);
+    aAtLeast = aAtLeast && namesOnlyDeduced(b, written(ofSecond(i)), fromA);
+    bAtLeast = bAtLeast && namesOnlyDeduced(a, written(ofFirst(i)), fromB);
   }
   if (!aAtLeast)
     return false;
   if (aAtLeast && bAtLeast)
   {
-    // [temp.func.order]/5: b's trailing pack has no parameter of a's to match (it takes no argument here).
-    bool aPack = false, bPack = false;
-    const auto endsInPack = [&](Span<Decl*> params) { return !params.empty() && static_cast<ParamDecl*>(params[params.size() - 1])->isPack; };
-    bool aHasPack = endsInPack(calledParams(a));
-    bool bHasPack = endsInPack(calledParams(b));
-    return !aHasPack && bHasPack && !parameter(a, at, aObject, b, bt, count, aPack) &&
-           parameter(b, bt, bObject, a, at, count, bPack) && bPack;
+    // [temp.func.order]/5: b's trailing pack has no parameter of a's to match (it takes no argument here). One that expands a pack of the class
+    // alone is none in the instance.
+    auto hasPack = [&](FunctionDecl* f, const Subst* of)
+    {
+      const Span<Decl*> params = calledParams(f);
+      auto* last = params.empty() ? nullptr : static_cast<ParamDecl*>(params[params.size() - 1]);
+      return last && last->isPack && !(expandsEnclosingPack(last) && parametersOfPack(last, of));
+    };
+    return !hasPack(a, ofA) && hasPack(b, ofB) && !ofFirst(count).type && ofSecond(count).ofPack;
   }
   return !bAtLeast;
 }
