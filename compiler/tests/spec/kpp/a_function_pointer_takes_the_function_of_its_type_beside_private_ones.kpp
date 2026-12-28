@@ -1,0 +1,58 @@
+// spec: a function pointer, a reference to a function, a parameter, a cast and a template argument that a name of functions gives a value take the one of their type among those that a call of the name has (design.md 15, [over.over]): the file's private one, its package's, its lists', the program's or one that a using-directive finds, a function before a template's instance, in a constant expression too; where nothing gives a type, `auto p = &twice;`, the name is the file's private function
+// factorio: none; until 2026-12-28 it was the private one alone: `i32 (*p)(i32) = twice;` beside a private template twice took its instance, silently, and beside a `private i32 twice(f64)` it was an error
+constexpr i32 twice(i32 v) { return v * 2; }
+private template <typename T> constexpr T twice(T v) { return v * 2 + 1; }
+
+namespace lib
+{
+  constexpr i32 half(i32 v) { return v / 2; }
+}
+using namespace lib;
+private constexpr i32 half(f64 v) { return i32(v) / 2 + 100; }
+
+constexpr i32 call(i32 (*f)(i32), i32 v) { return f(v); }
+i32 callOther(i32 (&f)(i32), i32 v) { return f(v); }
+template <i32 (*F)(i32)> constexpr i32 called(i32 v) { return F(v); }
+struct Belt
+{
+  i32 (*speed)(i32) = &twice;
+};
+i32 (*chosen(bool twofold))(i32)
+{
+  if (twofold)
+    return twice;
+  return &half;
+}
+
+i32 values()
+{
+  i32 (*p)(i32) = twice;
+  i32 (*q)(i32) = &half;
+  i64 (*r)(i64) = twice;
+  i32 (*s)(f64) = half;
+  i32 (&t)(i32) = twice;
+  std::print(p(4), " ", q(4), " ", r(4), " ", s(4.0), " ", t(4), " | ");
+  std::print(call(twice, 4), " ", call(&half, 4), " ", callOther(half, 4), " ", called<twice>(4), " ", called<&half>(4), " | ");
+  constexpr i32 both = call(twice, 4) * 1000 + call(&half, 4) * 100 + called<twice>(4) * 10 + called<half>(4);
+  std::print(both, " ", static_cast<i32 (*)(i32)>(twice)(4), " ", static_cast<i64 (*)(i64)>(&twice)(4), " ", Belt().speed(4), " ", chosen(true)(4), " ", chosen(false)(4), " | ");
+  auto held = &half;
+  std::println(held(4.0));
+  return 0;
+}
+
+// A list's function is one of the name's for the code of the list.
+private(listed) i32 half(i8 v) { return v / 2 + 200; }
+i32 listed()
+{
+  i32 (*p)(i8) = half;
+  i32 (*q)(i32) = half;
+  i32 (*r)(f64) = half;
+  return p(4) + q(4) * 1000 + r(4.0) * 10000;
+}
+
+int main()
+{
+  values();
+  std::println(listed(), " ", beltLoad(), " ", gripLoad());
+  return 0;
+}
