@@ -1156,6 +1156,11 @@
   // reference that an argument may bring.)
   bool mayCoincide(const Ty* a, const Ty* b, Subst& bound, int depth = 0);
   bool mayCoincide(Span<const Ty*> a, Span<const Ty*> b, Subst& bound, int depth);
+  // Whether types a and b, or lists of them, differ whatever each template parameter in them stands for (`const Row<T>&` beside
+  // `const Item<U>&`, two arguments beside three): told without binding any, as most of a set of overloads differ. False where it
+  // cannot tell.
+  bool differAnyway(const Ty* a, const Ty* b, int depth);
+  bool differAnyway(Span<const Ty*> a, Span<const Ty*> b, int depth);
   // Whether function templates f and g of one name, whose types differ, may have instances of the same arguments and the same
   // types of parameters: `f(T, i32)` and `f(i32, T)`, `f(T, T)` and `f(T, typename Id<T>::Type)`, two that differ in their
   // results alone. (Two of one type choose by their constraints, for the same arguments always the same one.)

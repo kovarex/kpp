@@ -3547,6 +3547,8 @@ CodegenResult rebuildLLVM(CodegenSession& session, const std::vector<FunctionDec
 bool namesStand(CodegenSession& session, const std::vector<const Decl*>& functions, std::string& changed)
 {
   std::unordered_set<const Decl*> asked(functions.begin(), functions.end());
+  for (Shared::SignatureMarkShard& shard : session.shared->signatureMarkShards)
+    shard.marks.clear(); // (an edit may have added a template beside one of them, GlobalScope::signatureMark, or taken it out)
   for (auto& em : session.emitters)
   {
     // A conversion operator's own name holds the type it converts to (`operator Held<Bytes<4>>`), and each emitter keeps the names it
@@ -3555,7 +3557,6 @@ bool namesStand(CodegenSession& session, const std::vector<const Decl*>& functio
     // one, and its old code stayed (spec kpp/server_conversion_operator_is_named_by_the_type_an_edit_gave_it).
     for (const Decl* f : functions)
       em->qualifiedNames.erase(const_cast<Decl*>(f));
-    em->signatureMarks.clear(); // (an edit may have added a template beside one of them, GlobalScope::signatureMark, or taken it out)
     for (auto& [key, name] : em->functionNames)
       if (asked.count(key.f))
       {

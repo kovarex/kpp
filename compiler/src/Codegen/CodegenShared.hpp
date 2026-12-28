@@ -31,6 +31,7 @@
 #include <numeric>
 #include <optional>
 #include <queue>
+#include <shared_mutex>
 #include <thread>
 #include <unordered_map>
 #ifdef _WIN32
@@ -1093,6 +1094,19 @@ namespace codegen
     // with the one it had: their home modules are assembled again (rebuildModules), whose texts name the metadata by key alone.
     std::vector<std::pair<std::string, std::string>> debugGlobalsRemade;
     uint32_t debugGeneration = 0;
+    // The marks of the function templates that the emitters name instances of (Emitter::signatureMark), by the template: one for all
+    // of them, as telling it compares the template with every other one of its name.
+    struct SignatureMark
+    {
+      uint32_t of = UINT32_MAX; // the debugGeneration it is of: an edit may add another template of the name
+      std::string text;         // `#8c5e1f03`, or nothing
+    };
+    struct SignatureMarkShard
+    {
+      std::shared_mutex mutex;
+      std::unordered_map<const FunctionDecl*, SignatureMark> marks;
+    };
+    SignatureMarkShard signatureMarkShards[16];
     std::vector<std::vector<uint64_t>> debugHomes; // per module, the classes it defines (their keys, in order)
     std::shared_ptr<const std::vector<DebugClass>> debugClasses; // those classes with their names (CodegenResult's), made with debugHomes
     std::atomic<bool> debugClassRetyped{false}; // a class's name leads to another type than when debugClasses was made

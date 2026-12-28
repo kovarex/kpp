@@ -8403,6 +8403,60 @@ auto GlobalScope::Impl::mayCoincide(Span<const Ty*> a, Span<const Ty*> b, Subst&
   return true;
 }
 
+auto GlobalScope::Impl::differAnyway(const Ty* a, const Ty* b, int depth) -> bool
+{
+  // (the kinds that a type keeps, whatever is bound in it)
+  auto plain = [](const Ty* t)
+  {
+    switch (t && t->isKnown() ? t->kind : TyKind::Param)
+    {
+      case TyKind::Void:
+      case TyKind::Bool:
+      case TyKind::Char:
+      case TyKind::Int:
+      case TyKind::Float:
+      case TyKind::Nullptr:
+      case TyKind::Pointer:
+      case TyKind::LRef:
+      case TyKind::RRef:
+      case TyKind::Enum: return true;
+      // (but a specialization, which other types name as an instance of its template, and std::Function<T>: mayCoincide)
+      case TyKind::Class: return t->decl && !(t->decl->flags & DF_Specialization);
+      default: return false;
+    }
+  };
+  if (a == b || depth > 32 || !plain(a) || !plain(b))
+    return false;
+  if (a->kind != b->kind)
+    return !a->isReference() || !b->isReference();
+  if (a->isConst != b->isConst || a->isVolatile != b->isVolatile)
+    return true;
+  switch (a->kind)
+  {
+    case TyKind::Class:
+    case TyKind::Enum:
+      return a->decl != b->decl ? !isLibraryFunction(a->decl, false) && !isLibraryFunction(b->decl, false) : differAnyway(a->args, b->args, depth + 1);
+    case TyKind::Pointer:
+    case TyKind::LRef:
+    case TyKind::RRef: return differAnyway(a->inner, b->inner, depth + 1);
+    default: return true;
+  }
+}
+
+auto GlobalScope::Impl::differAnyway(Span<const Ty*> a, Span<const Ty*> b, int depth) -> bool
+{
+  for (size_t i = 0; i < a.size() || i < b.size(); ++i)
+  {
+    const Ty* x = i < a.size() ? a[i] : nullptr;
+    const Ty* y = i < b.size() ? b[i] : nullptr;
+    if ((x && x->isExpansion) || (y && y->isExpansion))
+      return false; // (of any number from here on)
+    if (!x || !y || differAnyway(x, y, depth))
+      return true;
+  }
+  return false;
+}
+
 auto GlobalScope::Impl::signaturesMayCoincide(FunctionDecl* f, FunctionDecl* g) -> bool
 {
   auto qualifiers = [](const FunctionDecl* x) { return x->flags & DF_Static ? 0 : x->flags & (DF_Const | DF_Volatile); };
@@ -8416,6 +8470,11 @@ auto GlobalScope::Impl::signaturesMayCoincide(FunctionDecl* f, FunctionDecl* g) 
   const bool packF = ofF < f->templateParams.size(), packG = ofG < g->templateParams.size();
   if ((packF && ofF + 1 < f->templateParams.size()) || (packG && ofG + 1 < g->templateParams.size()))
     return true; // (a pack before another parameter: which of the arguments are its own, only a call tells)
+  // (Until 2026-12-28 the types of g were made anew in f's parameters for every two of a name: 400 templates of one name, each used
+  // once, took the code generator 0.7 s of 0.9.)
+  if (const Ty *a = declaredTypeOf(f, nullptr, 0), *b = declaredTypeOf(g, nullptr, 0);
+      a && b && a->kind == TyKind::Function && b->kind == TyKind::Function && differAnyway(a->args, b->args, 0))
+    return false;
   // g's parameters are told by f's: a pack of g's stands for all that f has from its place on.
   if (packF && (!packG || ofF < ofG))
     std::swap(f, g), std::swap(ofF, ofG);

@@ -214,20 +214,20 @@ auto codegen::Emitter::computeFunctionName(FunctionDecl* f, const TemplateArgs& 
 
 auto codegen::Emitter::signatureMark(FunctionDecl* f) -> const std::string&
 {
-  if (signatureMarksOf != sh.debugGeneration)
+  Shared::SignatureMarkShard& shard = sh.signatureMarkShards[(reinterpret_cast<uintptr_t>(f) * 0x9E3779B97F4A7C15ull) >> 60];
   {
-    signatureMarks.clear();
-    signatureMarksOf = sh.debugGeneration;
+    std::shared_lock lock(shard.mutex);
+    if (auto it = shard.marks.find(f); it != shard.marks.end() && it->second.of == sh.debugGeneration)
+      return it->second.text;
   }
-  auto [it, isNew] = signatureMarks.try_emplace(f);
-  if (isNew)
-    if (const uint64_t mark = global.signatureMark(f))
-    {
-      char buf[24];
-      snprintf(buf, sizeof buf, "#%llx", (unsigned long long)mark);
-      it->second = buf;
-    }
-  return it->second;
+  char buf[24] = "";
+  if (const uint64_t mark = global.signatureMark(f))
+    snprintf(buf, sizeof buf, "#%llx", (unsigned long long)mark);
+  std::unique_lock lock(shard.mutex);
+  Shared::SignatureMark& kept = shard.marks[f];
+  if (kept.of != sh.debugGeneration) // (else another emitter told it meanwhile: the same)
+    kept = {sh.debugGeneration, buf};
+  return kept.text;
 }
 
 auto codegen::Emitter::qualifiersOf(const FunctionDecl* f) -> std::string
