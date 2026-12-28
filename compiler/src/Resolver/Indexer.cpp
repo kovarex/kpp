@@ -639,8 +639,65 @@ auto GlobalScope::Impl::indexCopy(const InstanceCopier& copier, Node* copy, Scop
       own->instanceMark = instanceMarkOf(*instance);
       recordInstanceSubst(own, *instance);
     }
-  if (copier.declaresTypes)
-    indexLocalTypes(copy, scope, f);
+  if (!copier.declaresTypes)
+    return;
+  if (!f && !copier.keepClosures)
+    ownLambdaFunctions(copy);
+  indexLocalTypes(copy, scope, f);
+}
+
+auto GlobalScope::Impl::ownLambdaFunctions(Node* copy, Decl* in) -> void
+{
+  // Until 2026-12-28 what they declare was the function's around, whose body has the lambda that the copy is made of: a name in
+  // the copy found that one's class, another type, so that `requires { [] { struct Row {}; Row row = Row(); }(); }` never held.
+  auto own = [&](Node* n)
+  {
+    if (n->kind != NodeKind::LambdaExpr)
+      return;
+    auto* l = static_cast<LambdaExpr*>(n);
+    for (const LambdaCapture& capture : l->captures)
+      ownLambdaFunctions(capture.init, in);
+    Decl* const writer = l->closure ? l->closure->parent : nullptr;
+    Decl* const around = l->instanceFunction ? l->instanceFunction : writer;
+    if (l->ownFunction || !around || around->kind != NodeKind::FunctionDecl)
+      return;
+    auto* f = instanceArena().make<FunctionDecl>();
+    f->kind = NodeKind::FunctionDecl;
+    f->token = l->token;
+    f->file = l->closure->file;
+    f->parent = in ? in : around;
+    f->elementMark = l->closure->elementMark;
+    f->name = static_cast<ClassDecl*>(l->closure)->name;
+    f->templateParams = l->templateParams;
+    f->lambda = l;
+    f->params = l->params;
+    f->body = l->body;
+    f->lambdaInstance = true;
+    auto take = [&](Node* part)
+    {
+      forEachNode(part, [&](Node* inner)
+      {
+        if (inner->kind == NodeKind::LambdaExpr)
+        {
+          auto* nested = static_cast<LambdaExpr*>(inner);
+          if (!nested->ownFunction && nested->closure && nested->closure->parent == writer)
+            nested->instanceFunction = f;
+        }
+        else if (inner->kind > NodeKind::PackType && inner->kind <= NodeKind::ImportDecl)
+          if (auto* d = static_cast<Decl*>(inner); d->parent == around && !(d->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(d)->isClosure))
+            d->parent = f;
+      });
+    };
+    for (Decl* p : l->params)
+      take(p);
+    take(l->requiresClause);
+    take(l->returnType);
+    take(l->body);
+    l->instanceFunction = f;
+    for (Decl* p : l->params) // (a default argument's lambda is not in the body)
+      ownLambdaFunctions(p, f);
+  };
+  forEachNodeExcept(copy, own, [](Node* n) { return n->kind == NodeKind::LambdaExpr; });
 }
 
 auto GlobalScope::Impl::takeElementCopy(LambdaExpr* l, int64_t mark, const Subst& element, Scope* scope, PatternPlace place) -> LambdaExpr*
