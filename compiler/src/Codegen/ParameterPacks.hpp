@@ -221,6 +221,9 @@
         // The pattern's mentions of the packs name element i; the rest of the body keeps them whole,
         // and so does an expansion inside the pattern (elementPattern).
         TemplateArgs elementArgs = argsOfElement(original, packs, i, pattern);
+        ElementRewrites rewrites;
+        Restore rewritesRestore(elementRewrites);
+        elementRewrites = &rewrites;
         retypeForElement(elementArgs, true, &path);
         elementInEffect = &elementArgs;
         elementPathInEffect = &path;
@@ -278,8 +281,11 @@
       {
         // `Leaf<A>(A())...`: the type pack's element k, its arguments in effect (forEachTypePackElement).
         elementArgs.elementPacks = {typePack};
-        retypeForElement(elementArgs, true);
         {
+          ElementRewrites rewrites;
+          Restore rewritesRestore(elementRewrites);
+          elementRewrites = &rewrites;
+          retypeForElement(elementArgs, true);
           ArgsScope scope(*this, &elementArgs);
           Restore typingRestore(elementTyping);
           elementTyping = {&elementArgs, true, nullptr};
@@ -302,10 +308,13 @@
       for (Expr* a : args)
         addNamedPacks(a, packs, packLocals[params[0]].size());
       elementArgs.elementPacks = packs;
-      retypeForElement(elementArgs, true);
-      for (Decl* p : params)
-        locals[p] = packLocals[p][k];
       {
+        ElementRewrites rewrites;
+        Restore rewritesRestore(elementRewrites);
+        elementRewrites = &rewrites;
+        retypeForElement(elementArgs, true);
+        for (Decl* p : params)
+          locals[p] = packLocals[p][k];
         ArgsScope scope(*this, &elementArgs); // (as forEachPackElement's)
         Restore typingRestore(elementTyping);
         elementTyping = {&elementArgs, true, nullptr};
@@ -354,6 +363,9 @@
         // and its members keep the whole pack (`lists` an `Array<Entry, sizeof...(Ts)>&`).
         TemplateArgs elementArgs = argsOfElement(original, {pack}, i, pattern);
         addNamedPacks(pattern, elementArgs.elementPacks, bound->args.size());
+        ElementRewrites rewrites;
+        Restore rewritesRestore(elementRewrites);
+        elementRewrites = &rewrites;
         retypeForElement(elementArgs, true, &path);
         ArgsScope scope(*this, &elementArgs);
         Restore pathRestore(elementPathInEffect);
