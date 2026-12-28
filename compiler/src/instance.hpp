@@ -174,6 +174,7 @@ private:
   Arena& arena;
   std::unordered_map<Decl*, Decl*> decls; // declaration inside the copied part -> its copy
   std::unordered_map<const ParenExpr*, ParenExpr*> holders; // ParenExpr::holds -> its copy, for the copied HeldExprs
+  std::unordered_map<const ForConstexprStmt*, ForConstexprStmt*> loops; // with keepClosures: a `for constexpr` -> its copy
   const Decl* root = nullptr;             // the function being copied
   const Decl* bodiless = nullptr;         // it too, where its body is left out (declaration)
   size_t nodes = 0;
