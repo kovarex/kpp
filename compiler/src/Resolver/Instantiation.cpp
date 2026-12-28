@@ -4427,11 +4427,13 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
       // `decltype(++x)` are int&), an xvalue or prvalue its type (references the walk keeps).
       // (walked: the node the walk typed, d->expr or a copy typed anew, whose objectQualifiers say what a member access's
       // object added: `decltype(c.key)` of a const c is the member's type, until 2026-11-22 const too, silently, and
-      // Unreal's TTuple Get of a const tuple named a base TTupleBaseElement<const int32> it does not have)
+      // Unreal's TTuple Get of a const tuple named a base TTupleBaseElement<const int32> it does not have. Whether it is an
+      // lvalue it alone knows too, what a template's own walk leaves open: until 2026-12-28 d->expr was asked, and
+      // `decltype((h.x))` in a template's declaration was no reference, silently)
       auto decltypeOfExpr = [&](const Ty* typed, const Expr* walked) -> const Ty* {
-        const Expr* e = d->expr;
-        if (!d->isAuto && e && e->kind == NodeKind::MemberExpr && walked && walked->kind == NodeKind::MemberExpr && typed)
-          return declaredMemberType(static_cast<const MemberExpr*>(walked), typed, types);
+        const Expr* e = walked ? walked : d->expr;
+        if (!d->isAuto && e && e->kind == NodeKind::MemberExpr && typed)
+          return declaredMemberType(static_cast<const MemberExpr*>(e), typed, types);
         // A string literal is an lvalue of its array, which the walk types as a pointer to its characters: `decltype("abc")`
         // is const char(&)[4] (until 2026-11-22 const char*, silently: Unreal's `TIsArrayOrRefOfTypeByPredicate<decltype(L"..."),
         // ...>` was false, "Formatting string must be a TCHAR array.").
