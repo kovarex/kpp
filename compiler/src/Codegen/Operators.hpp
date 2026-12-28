@@ -106,6 +106,9 @@
 
     private:
       static std::string placeOf(Emitter& e, Expr* rhs, Node* at, bool readValue);
+      // Its type: a text's is its array, an lvalue, as any argument presents it.
+      static const Ty* typeOf(Emitter& e, Expr* rhs);
+      static bool isText(Emitter& e, Expr* rhs);
     };
 
     // The operator function the checker chose for e (design.md 24), when codegen calls the recorded

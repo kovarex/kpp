@@ -3020,7 +3020,7 @@ codegen::Emitter::PlaceName::PlaceName(Emitter& emitter, const std::string& at, 
 codegen::Emitter::PlaceName::~PlaceName() { e.locals.erase(&variable); }
 
 codegen::Emitter::EvaluatedOperand::EvaluatedOperand(Emitter& e, Expr* rhs, Node* at, bool readValue)
-  : place(e, placeOf(e, rhs, at, readValue), rhs->ty ? e.types.stripRef(rhs->ty) : nullptr, rhs->token)
+  : place(e, placeOf(e, rhs, at, readValue), typeOf(e, rhs), rhs->token)
 {
   // An lvalue stands as a variable at its place; a temporary of a class, or an xvalue, as
   // `static_cast<T&&>` of one (still an rvalue, for operator=(T&&)); a scalar prvalue as the
@@ -3031,7 +3031,22 @@ codegen::Emitter::EvaluatedOperand::EvaluatedOperand(Emitter& e, Expr* rhs, Node
   rvalueCast.castKind = Kw::static_cast_;
   rvalueCast.operand = &place.name;
   rvalueCast.ty = e.isClass(rty) || e.isLambda(rty) ? e.types.rref(rty) : rty; // (a closure too: `fn = [q = move(p)]() {...}`)
-  standIn = isLvalueExpression(rhs) || (rhs->ty && rhs->ty->kind == TyKind::LRef) ? static_cast<Expr*>(&place.name) : &rvalueCast; // (`sourceRef()` returning T&)
+  const bool named = isText(e, rhs) || (rty && rty->kind == TyKind::Function); // (a function's name is an lvalue)
+  // (`sourceRef()` returning T& too)
+  const bool lvalue = named || isLvalueExpression(rhs) || (rhs->ty && rhs->ty->kind == TyKind::LRef);
+  standIn = lvalue ? static_cast<Expr*>(&place.name) : &rvalueCast;
+}
+
+auto codegen::Emitter::EvaluatedOperand::isText(Emitter& e, Expr* rhs) -> bool
+{
+  return rhs->ty && rhs->ty->kind == TyKind::Pointer && stringLiteralArray(rhs, rhs->ty, e.types);
+}
+
+auto codegen::Emitter::EvaluatedOperand::typeOf(Emitter& e, Expr* rhs) -> const Ty*
+{
+  // (until 2026-12-29 a pointer: `list[next()] = "abc"` gave a `template<typename T> operator=(const T&)` a `const char*`,
+  // silently)
+  return rhs->ty ? e.types.stripRef(isText(e, rhs) ? argumentType(rhs, rhs->ty, e.types) : rhs->ty) : nullptr;
 }
 
 auto codegen::Emitter::EvaluatedOperand::placeOf(Emitter& e, Expr* rhs, Node* at, bool readValue) -> std::string
@@ -3039,6 +3054,9 @@ auto codegen::Emitter::EvaluatedOperand::placeOf(Emitter& e, Expr* rhs, Node* at
   const Ty* rty = rhs->ty ? e.types.stripRef(rhs->ty) : nullptr;
   if (!rty || !rty->isKnown())
     e.unsupported(at, "an assignment whose right operand, evaluated first (C++17), has no known type");
+  // (until 2026-12-29 a function's was a slot that held its address, called as the function)
+  if (isText(e, rhs) || rty->kind == TyKind::Function)
+    return e.rvalue(rhs).text;
   if ((isLvalueExpression(rhs) || (rhs->ty && rhs->ty->kind == TyKind::LRef) || isXvalue(rhs)) && !(readValue && !e.isClass(rty) && !e.isLambda(rty)))
     return e.lvalue(rhs);
   if (e.isClass(rty) || e.isLambda(rty))

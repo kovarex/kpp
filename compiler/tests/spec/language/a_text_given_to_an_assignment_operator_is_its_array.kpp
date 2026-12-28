@@ -1,0 +1,98 @@
+// spec: a text given to an operator= or a compound assignment is an array of its characters, an lvalue, and a function's name is that function, as they are for every function, also where the left operand may write, so that the right one is evaluated before it
+// factorio: none; until 2026-12-29 `cells[next()] = "abc"` gave a `template<typename T> operator=(const T&)` a `const char*`, silently, and `calls[next()] = twice` called what the function's first bytes say
+extern "C" i32 printf(const char* format, ...);
+struct Cell
+{
+  template<typename T> Cell& operator=(const T& given)
+  {
+    (void)given;
+    this.value = i32(sizeof(T));
+    return this;
+  }
+  template<typename T> Cell& operator+=(T&& given)
+  {
+    (void)given;
+    this.value = i32(sizeof(given)) * 10 + i32(std::isLvalueReference<T>);
+    return this;
+  }
+
+  i32 value = 0;
+};
+struct Shift
+{
+  i32 value = 0;
+};
+template<typename T> Shift& operator<<=(Shift& shift, const T& given)
+{
+  (void)given;
+  shift.value = i32(sizeof(T));
+  return shift;
+}
+struct Made
+{
+  template<typename T> implicit Made(const T& given) : value(i32(sizeof(T))) { (void)given; }
+
+  i32 value;
+};
+struct Text
+{
+  Text& operator=(const char* given)
+  {
+    this.first = given[0];
+    return this;
+  }
+
+  char first = '-';
+};
+struct Call
+{
+  template<typename T> Call& operator=(const T& given)
+  {
+    this.value = given(1);
+    return this;
+  }
+  template<typename T> Call& operator+=(T&& given)
+  {
+    this.value += given(10);
+    return this;
+  }
+  Call& operator-=(i32 (*given)(i32))
+  {
+    this.value -= given(3);
+    return this;
+  }
+
+  i32 value = 0;
+};
+i32 twice(i32 number) { return number * 2; }
+i32 count = 0;
+i32 next() { return count++ % 2; }
+i32 main()
+{
+  Cell cells[2];
+  Shift shifts[2];
+  Made made[2] = {Made(1), Made(1)};
+  Text texts[2];
+  cells[0] = "abc";
+  cells[next()] = "abcde";
+  printf("%d ", cells[0].value);
+  cells[next()] = ("abcdefg");
+  cells[0] += "abc";
+  printf("%d %d ", cells[1].value, cells[0].value);
+  cells[next()] += "abcde";
+  printf("%d ", cells[0].value);
+  shifts[next()] <<= "abc";
+  made[next()] = "abc";
+  texts[next()] = "xyz";
+  printf("%d %d %c%c\n", shifts[1].value, made[0].value, texts[0].first, texts[1].first);
+  Call calls[2];
+  calls[next()] = twice;
+  printf("%d ", calls[0].value);
+  calls[next()] = (twice);
+  calls[next()] += twice;
+  calls[next()] -= twice;
+  calls[next()] += twice;
+  calls[next()] -= &twice;
+  printf("%d %d\n", calls[0].value, calls[1].value);
+  return 0;
+}
