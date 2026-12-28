@@ -1,0 +1,120 @@
+// spec: a class that the body of a generic lambda declares has one name in the code, whichever walk types the lambda's instance first: one of a file before the lambda's own, which types a copy of its global's initializer for itself, or, in a compile server's later build, one that finds the lambda's file walked. Until 2026-12-30 the lambda's name stood once or twice in it, by that order: two builds of one program could differ in it, and an edit's build from one from scratch (--verify-incremental: "what it wrote differs")
+// kpp: -j 1
+// steps: incremental
+//--- step: 1 the lambda is not called
+i32 main()
+{
+  std::println("", use());
+  return 0;
+}
+// expect: 1
+//--- file: a_use.kpp
+i32 use()
+{
+  return 1;
+}
+//--- file: board.kpp
+struct Board
+{
+  i16 size = 5;
+};
+
+struct Plank
+{
+  i64 size = 3;
+};
+//--- file: z_holder.kpp
+inline constexpr auto HOLDER = [](const auto& t)
+{
+  struct Local
+  {
+    i32 n = 4;
+    i32 get() const
+    {
+      i32 sum = 0;
+      for (i32 i = 0; i < 3; ++i)
+        sum += this.n;
+      return sum;
+    }
+  };
+  Local local;
+  return local.get() + i32(sizeof(t));
+};
+//--- step: 2 a file before its own calls it, whose walk comes first in a build from scratch
+i32 main()
+{
+  std::println("", use());
+  return 0;
+}
+// expect: 14
+//--- file: a_use.kpp
+i32 use()
+{
+  return HOLDER(Board());
+}
+//--- file: board.kpp
+struct Board
+{
+  i16 size = 5;
+};
+
+struct Plank
+{
+  i64 size = 3;
+};
+//--- file: z_holder.kpp
+inline constexpr auto HOLDER = [](const auto& t)
+{
+  struct Local
+  {
+    i32 n = 4;
+    i32 get() const
+    {
+      i32 sum = 0;
+      for (i32 i = 0; i < 3; ++i)
+        sum += this.n;
+      return sum;
+    }
+  };
+  Local local;
+  return local.get() + i32(sizeof(t));
+};
+//--- step: 3 with an object of another class
+i32 main()
+{
+  std::println("", use());
+  return 0;
+}
+// expect: 34
+//--- file: a_use.kpp
+i32 use()
+{
+  return HOLDER(Board()) + HOLDER(Plank());
+}
+//--- file: board.kpp
+struct Board
+{
+  i16 size = 5;
+};
+
+struct Plank
+{
+  i64 size = 3;
+};
+//--- file: z_holder.kpp
+inline constexpr auto HOLDER = [](const auto& t)
+{
+  struct Local
+  {
+    i32 n = 4;
+    i32 get() const
+    {
+      i32 sum = 0;
+      for (i32 i = 0; i < 3; ++i)
+        sum += this.n;
+      return sum;
+    }
+  };
+  Local local;
+  return local.get() + i32(sizeof(t));
+};

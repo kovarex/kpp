@@ -705,10 +705,14 @@ auto GlobalScope::Impl::indexLambdaCopy(LambdaExpr* l, const LambdaExpr* copied,
   // code generation reads as the one whose code writes them.
   Decl* const around = copied->instanceFunction ? copied->instanceFunction : copied->ownFunction ? copied->ownFunction : copied->closure->parent;
   Decl* const writer = copied->ownFunction ? copied->ownFunction : copied->closure->parent;
-  // (it stands for the lambda copied: one written outside any function, or an instance that a private copy is made of)
-  auto* const replaced = around && around->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(around)->body == copied->body
-                           ? static_cast<FunctionDecl*>(around)
-                           : nullptr;
+  // (it stands for the lambda copied: one written outside any function, or an instance that a private copy is made of. Told by the closure:
+  // a copy of a global's initializer that a walk in another file types for itself has the lambda's closure and function, and a body of its
+  // own. Until 2026-12-30 that one's function counted as a function around it, so that what an instance's code declares was
+  // `__lambda_1::Local` or `__lambda_1::__lambda_1::Local` as either walk came first: spec
+  // kpp/server_class_in_a_generic_lambda_has_one_name_whichever_walk_types_it)
+  FunctionDecl* replaced = around && around->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(around) : nullptr;
+  if (replaced && !(replaced->lambda && replaced->lambda->closure == copied->closure))
+    replaced = nullptr;
   auto* own = instanceArena().make<FunctionDecl>();
   own->kind = NodeKind::FunctionDecl;
   own->token = l->token;
