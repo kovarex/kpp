@@ -1,0 +1,76 @@
+// spec: what the body of a `for constexpr` declares or brings in with the name of the loop's variable hides it in a constant, as at run time: a using-declaration, a class's enumerator, a lambda's capture
+// found 2026-12-25: with a table of 30,000 small programs: the constants were 323262325323262326 388538863887 105106107 538363837383 531163117311: a lambda with an `auto` parameter had the loop's variable for what a using-declaration brings in, a class's member function had it for the class's enumerator, silently
+// design.md 8.2
+namespace lib { inline constexpr i16 n = 3; }
+constexpr i32 kind(i8) { return 1; }
+constexpr i32 kind(i16) { return 2; }
+constexpr i32 kind(i64) { return 3; }
+template<typename T> constexpr i32 deduced(T v) { return i32(v) * 10 + i32(sizeof(T)); }
+
+// (each round: what hides n, then n)
+constexpr i64 usings()
+{
+  i64 r = 0;
+  for constexpr (i64 n : {5, 6})
+  {
+    {
+      using lib::n;
+      r = r * 100 + [&] { return n * 10 + kind(n); }();
+      r = r * 100 + [=] { return n * 10 + kind(n); }();
+      r = r * 100 + [&](auto) { return n * 10 + kind(n); }(0);
+      auto named = [&] { return n * 10 + i32(sizeof(n)); };
+      r = r * 100 + named();
+    }
+    r = r * 10 + n;
+  }
+  return r;
+}
+constexpr i64 enumerators()
+{
+  i64 r = 0;
+  for constexpr (i64 n : {5, 6, 7})
+  {
+    struct Own
+    {
+      enum : i16 { n = 3 };
+      static constexpr i32 value() { return deduced(n); }
+      static constexpr i32 type() { return i32(sizeof(decltype(n))); }
+    };
+    r = r * 1000 + Own::value() * 10 + Own::type();
+    r = r * 10 + n;
+  }
+  return r;
+}
+constexpr i64 captures()
+{
+  i64 r = 0;
+  for constexpr (i64 n : {5, 6, 7})
+  {
+    r = r * 100 + [&, n = i16(3)] { return i32(sizeof(decltype(n + i64(0)))) + kind(n); }();
+    r = r * 10 + n;
+  }
+  return r;
+}
+template<typename T> constexpr i64 inTemplate()
+{
+  i64 r = 0;
+  for constexpr (T n : {5, 6, 7})
+  {
+    {
+      using lib::n;
+      r = r * 10 + [&] { return n; }();
+    }
+    struct Own { enum : i16 { n = 3 }; static constexpr i32 at() { return deduced(n); } };
+    r = r * 100 + Own::at();
+    r = r * 10 + kind(n);
+  }
+  return r;
+}
+
+i32 main()
+{
+  constexpr i64 a = usings(), b = enumerators(), c = captures(), d = inTemplate<i64>(), e = inTemplate<i8>();
+  std::println("constant ", a, " ", b, " ", c, " ", d, " ", e);
+  std::println("run      ", usings(), " ", enumerators(), " ", captures(), " ", inTemplate<i64>(), " ", inTemplate<i8>());
+  return 0;
+}
