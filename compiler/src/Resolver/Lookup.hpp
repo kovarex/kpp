@@ -399,7 +399,8 @@
   // ([basic.scope.pdecl] 3), but what its class's bases, its namespace's using-directives or the scopes around have: `using
   // Option = Option<DataType>;` in a class deriving the template, `using Node = Node::Child;`, `typedef struct Pool<Titem>
   // Pool;` in a class nested in Pool. (And one that its class qualifies, `using Context = typename Decoder<T>::Context;` in
-  // Decoder, is what the class's bases have: lookupWritten.)
+  // Decoder, is what the class's bases have: lookupWritten.) A variable's is its other declaration (`extern T queue;` and
+  // `decltype(queue) queue;`), or that of a scope around (`decltype(count) count = 0;` in a namespace beside ::count).
   Lookup lookupUnqualified(uint32_t symbol, Scope* context, const LocalStack* locals, int depth, bool qualifierOnly = false,
                            bool namespaceOnly = false);
   // The type a NamedType names: an elaborated `struct stat s` passes over a variable or a function

@@ -187,13 +187,20 @@ struct LocalStack
   // its parameters or its result that neither the function's class nor what is around that one has is looked up here
   // ([basic.lookup.unqual] 10). Null: the code is of no such declaration.
   Scope* befriending = nullptr;
-  // The alias or the typedef of a class or a namespace whose type the code is, or a part of it: declared after its type
-  // ([basic.scope.pdecl] 3), so that its name there is what the scopes around it have (Impl::lookupUnqualified). Null: none.
+  // The alias or the typedef of a class or a namespace whose type the code is, or a part of it, and while its type alone is
+  // read the variable of one: declared after its type ([basic.scope.pdecl] 1, 3), so that its name there is another declaration
+  // of the variable, or what the scopes around it have (Impl::lookupUnqualified). Null: none.
   const Decl* typeOf = nullptr;
   // d if it is an alias or a typedef.
   static const Decl* aliasOf(const Decl* d)
   {
     return d && (d->kind == NodeKind::UsingAliasDecl || (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))) ? d : nullptr;
+  }
+  // What d's code n is the type of, or a part of it: d if it is an alias or a typedef, or a variable whose type n is.
+  static const Decl* typedBy(const Decl* d, const Node* n)
+  {
+    const auto* v = d && d->kind == NodeKind::VariableDecl ? static_cast<const VariableDecl*>(d) : nullptr;
+    return v && n && n == v->type && !v->name.empty() ? d : aliasOf(d);
   }
   // The file whose lists' names are all seen: a list's own names are looked up so (resolveListedName), as `private(step)
   // struct State` beside `private(Belt) void step(State& state)` names a function private to another list of its file.

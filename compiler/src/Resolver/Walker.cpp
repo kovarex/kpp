@@ -5404,7 +5404,11 @@ auto GlobalScope::Impl::refusedInUse(const TemplateUse& use) -> std::string
       within(def, use.subst, [&](Walker& w) { w.checkNamesIn(static_cast<UsingAliasDecl*>(def)->type); });
   }
   else if (use.source && use.source->type && (writes(use.source) & WRITES_Judged))
-    within(use.source, use.chosen, [&](Walker& w) { w.checkNamesIn(use.source->type); });
+    within(use.source, use.chosen, [&](Walker& w)
+    {
+      w.locals.typeOf = LocalStack::typedBy(use.source, use.source->type);
+      w.checkNamesIn(use.source->type);
+    });
   const Span<Decl*> params = parametersOfUse(use);
   for (size_t i = use.written; i < params.size() && wrong.empty(); ++i)
     if (auto* p = static_cast<TemplateParamDecl*>(params[i]); p->defaultArg && (writes(p, def) & WRITES_Judged))
@@ -25027,6 +25031,7 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
       declaredTypes += member;
       {
         const Restore restoreSaid(boundsSaid, std::exchange(boundsSaid, (v->flags & DF_Typedef) ? nullptr : v->type));
+        const Restore restoreOwn(locals.typeOf, std::exchange(locals.typeOf, v->name.empty() ? locals.typeOf : v)); // (`decltype(queue) queue;`)
         walkType(v->type, Impl::typePlaceOf(v));
       }
       declaredTypes -= member;
@@ -25569,7 +25574,7 @@ auto GlobalScope::Impl::writtenThroughArguments(Decl* c) -> std::vector<WrittenP
     return parts;
   auto add = [&](Decl* code, Node* n, Scope* scope, const TypePlace& place, bool held = false, bool pack = false)
   {
-    own.typeOf = LocalStack::aliasOf(code);
+    own.typeOf = LocalStack::typedBy(code, n);
     if (!n)
       return;
     // (a member of another class is named with a qualifier, or through an object, by an operator too, and used without a name where an
@@ -25875,8 +25880,8 @@ auto GlobalScope::Impl::enterWrittenPart(Walker& w, const Ty* cls, Decl* c, cons
     w.thisType = thisOf(f, w.thisType);
   // (`This` in an enumerator's value: the class around)
   w.locals.enumeratorValuesOf = part.code->kind == NodeKind::EnumDecl && part.scope == part.code->ownScope ? part.scope : nullptr;
-  // (`using Row = Row<T, N>;`: the template around the class)
-  w.locals.typeOf = LocalStack::aliasOf(part.code);
+  // (`using Row = Row<T, N>;`, `Row<T, N> Row;`: the template around the class)
+  w.locals.typeOf = LocalStack::typedBy(part.code, part.node);
   return mark;
 }
 
