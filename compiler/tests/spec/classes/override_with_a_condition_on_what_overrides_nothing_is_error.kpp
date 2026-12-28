@@ -1,0 +1,33 @@
+// spec: `override(condition)` goes on a member function where its class declares it: on a free function, a static one, a constructor, a destructor (virtual wherever its class is polymorphic), a member function template, a definition outside the class and a function's type it is an error; so is a second `override`
+// found 2026-12-23, written with `override(condition)`
+// error: override_with_a_condition_on_what_overrides_nothing_is_error.kpp:25: error: override is written twice: keep one of the two (at 'override')
+// error: override_with_a_condition_on_what_overrides_nothing_is_error.kpp:17: error: override(condition) goes on a member function, where its class declares it, and on no function template, static function, constructor or destructor (at 'override')
+// error: override_with_a_condition_on_what_overrides_nothing_is_error.kpp:21: error: override(condition) goes on a member function, where its class declares it, and on no function template, static function, constructor or destructor (at 'override')
+// error: override_with_a_condition_on_what_overrides_nothing_is_error.kpp:22: error: override(condition) goes on a member function, where its class declares it, and on no function template, static function, constructor or destructor (at 'override')
+// error: override_with_a_condition_on_what_overrides_nothing_is_error.kpp:23: error: override(condition) goes on a member function, where its class declares it, and on no function template, static function, constructor or destructor (at 'override')
+// error: override_with_a_condition_on_what_overrides_nothing_is_error.kpp:24: error: override(condition) goes on a member function, where its class declares it, and on no function template, static function, constructor or destructor (at 'override')
+// error: override_with_a_condition_on_what_overrides_nothing_is_error.kpp:28: error: override(condition) goes on a member function, where its class declares it, and on no function template, static function, constructor or destructor (at 'override')
+// error: override_with_a_condition_on_what_overrides_nothing_is_error.kpp:29: error: override(condition) goes on a member function, where its class declares it, and on no function template, static function, constructor or destructor (at 'override')
+class Base
+{
+public:
+  virtual i32 f() const { return 1; }
+  virtual i32 g() const { return 2; }
+};
+i32 free() override(true) { return 1; }
+class Derived : public Base
+{
+public:
+  Derived() override(true) {}
+  ~Derived() override(true) {}
+  static i32 one() override(true) { return 1; }
+  template<typename T> i32 of(T) override(true) { return 1; }
+  i32 f() const override override(true) { return 3; }
+  i32 g() const override(true);
+};
+i32 Derived::g() const override(true) { return 4; }
+using Function = i32() override(true);
+i32 main()
+{
+  return 0;
+}

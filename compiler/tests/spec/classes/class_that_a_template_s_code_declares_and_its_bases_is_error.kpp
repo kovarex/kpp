@@ -4,7 +4,7 @@
 // error: class_that_a_template_s_code_declares_and_its_bases_is_error.kpp:50: error: Local derives from Closed, which is final
 // error: class_that_a_template_s_code_declares_and_its_bases_is_error.kpp:60: error: last in Local overrides Base's, which is final
 // error: class_that_a_template_s_code_declares_and_its_bases_is_error.kpp:71: error: last in Local overrides Base's, which is final
-// error: class_that_a_template_s_code_declares_and_its_bases_is_error.kpp:82: error: other says override and overrides no virtual function in Local: remove `override` (in T = int32)
+// error: class_that_a_template_s_code_declares_and_its_bases_is_error.kpp:82: error: other says override and overrides no virtual function in Local (one that overrides in some instances alone says `override(condition)`): remove `override` (in T = int32)
 // error: class_that_a_template_s_code_declares_and_its_bases_is_error.kpp:93: error: id in Local returns int64 and overrides Base::id, which returns int32
 // error: class_that_a_template_s_code_declares_and_its_bases_is_error.kpp:104: error: id overrides a virtual function in Local: write `i32 id() const override`, not `i32 id() const` (in T = Base)
 // error: class_that_a_template_s_code_declares_and_its_bases_is_error.kpp:112: error: Local derives from ClosedDestructor, whose destructor is final

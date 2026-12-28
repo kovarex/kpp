@@ -301,7 +301,7 @@ i32 main()
   std::println(small.value, " ", square.sides(), " ", named.value, " ", use());
   return 0;
 }
-// error: .kpp:25: error: sides says override and overrides no virtual function in Square<Plain>: remove `override`
+// error: .kpp:25: error: sides says override and overrides no virtual function in Square<Plain> (one that overrides in some instances alone says `override(condition)`): remove `override`
 //--- step: corrected too
 struct Plain
 {
@@ -407,7 +407,7 @@ i32 main()
   return 0;
 }
 // error: .kpp:18: error: static assertion failed: sizeof(T) <= 4 (8 <= 4) (in Small<int64>)
-// error: .kpp:26: error: sides says override and overrides no virtual function in Square<Plain>: remove `override`
+// error: .kpp:26: error: sides says override and overrides no virtual function in Square<Plain> (one that overrides in some instances alone says `override(condition)`): remove `override`
 //--- step: one of them
 // (a line above)
 struct Plain
@@ -459,7 +459,7 @@ i32 main()
   std::println(small.value, " ", square.sides(), " ", named.value, " ", use());
   return 0;
 }
-// error: .kpp:26: error: sides says override and overrides no virtual function in Square<Plain>: remove `override`
+// error: .kpp:26: error: sides says override and overrides no virtual function in Square<Plain> (one that overrides in some instances alone says `override(condition)`): remove `override`
 //--- step: none again
 // (a line above)
 struct Plain

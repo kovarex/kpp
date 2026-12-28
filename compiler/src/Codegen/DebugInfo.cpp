@@ -601,6 +601,7 @@ auto codegen::Emitter::debugMethodText(const Ty* cls, ClassDecl* c, FunctionDecl
   bool isStatic = (m->flags & DF_Static) != 0;
   bool isVirtual = !isStatic && (m->flags & (DF_Virtual | DF_Override)) != 0;
   int slot = isVirtual ? slotOf(cls, m, m) : -1;
+  isVirtual = isVirtual && (slot >= 0 || saysVirtual(m)); // (`override(condition)` alone: where it overrides)
   if (isVirtual && slot < 0)
     return {}; // (a virtual function without a slot in the primary vtable: no call the debugger could make right)
   // As clang describes one: the class that introduced the function (the deepest base whose primary
@@ -854,7 +855,7 @@ auto codegen::Emitter::debugComposite(const Ty* ct, const StructInfo& info, uint
       if (c->members[i]->kind == NodeKind::FunctionDecl)
       {
         auto* m = static_cast<FunctionDecl*>(c->members[i]);
-        bool always = (m->flags & (DF_Static | DF_Virtual | DF_Override)) != 0;
+        bool always = (m->flags & DF_Static) || saysVirtual(m);
         std::string method = always ? std::string() : debugMethodWithCode(*spelling, i);
         // (one with code in a class that an edit changed: its declaration made again, though its code may be what it was)
         if (always || (!method.empty() && sh.classesDescribedAgain.count(c)))

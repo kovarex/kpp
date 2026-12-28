@@ -1,0 +1,52 @@
+// spec: `override(condition)` that says otherwise than the function does is an error in a class that a function declares too, for each instance of what is around it: of a function template, of a lambda with an `auto` parameter, and for each element of a `for constexpr`
+// found 2026-12-25, written with `override(condition)`
+// error: override_with_a_condition_in_a_class_that_a_function_declares_tells_otherwise_is_error.kpp:22: error: `override(!std::isBaseOf<Shown, T>)` is false in Own, where shown overrides a virtual function (in T = Shown)
+// error: override_with_a_condition_in_a_class_that_a_function_declares_tells_otherwise_is_error.kpp:22: error: `override(!std::isBaseOf<Shown, T>)` is true in Own, where shown overrides no virtual function (in T = Plain)
+// error: override_with_a_condition_in_a_class_that_a_function_declares_tells_otherwise_is_error.kpp:34: error: `override(!std::isBaseOf<Shown, T>)` is false in Own, where shown overrides a virtual function (in T = Shown)
+// error: override_with_a_condition_in_a_class_that_a_function_declares_tells_otherwise_is_error.kpp:34: error: `override(!std::isBaseOf<Shown, T>)` is true in Own, where shown overrides no virtual function (in T = Plain)
+// error: override_with_a_condition_in_a_class_that_a_function_declares_tells_otherwise_is_error.kpp:47: error: `override(!std::isBaseOf<Shown, decltype(k)>)` is false in Own, where shown overrides a virtual function (in T = Shown, __auto_0 = Shown)
+// error: override_with_a_condition_in_a_class_that_a_function_declares_tells_otherwise_is_error.kpp:47: error: `override(!std::isBaseOf<Shown, decltype(k)>)` is true in Own, where shown overrides no virtual function (in T = Plain, __auto_0 = Plain)
+class Shown
+{
+public:
+  virtual i32 shown() const { return 1; }
+};
+class Plain
+{
+};
+template<typename T> i32 declared()
+{
+  class Own : public T
+  {
+  public:
+    i32 shown() const override(!std::isBaseOf<Shown, T>) { return 2; }
+  };
+  return Own().shown();
+}
+i32 inLoop()
+{
+  i32 all = 0;
+  for constexpr (typename T : types<Shown, Plain>)
+  {
+    class Own : public T
+    {
+    public:
+      i32 shown() const override(!std::isBaseOf<Shown, T>) { return 4; }
+    };
+    all += Own().shown();
+  }
+  return all;
+}
+template<typename T> i32 generic(T)
+{
+  return [](auto k)
+  {
+    class Own : public decltype(k)
+    {
+    public:
+      i32 shown() const override(!std::isBaseOf<Shown, decltype(k)>) { return 5; }
+    };
+    return Own().shown();
+  }(T());
+}
+i32 main() { return declared<Shown>() + declared<Plain>() + inLoop() + generic(Shown()) + generic(Plain()); }
