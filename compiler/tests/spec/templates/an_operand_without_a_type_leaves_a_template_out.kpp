@@ -1,0 +1,181 @@
+// spec: a template whose type, constant or default argument measures an expression with a part that is none, `decltype(second(1, h[1]))` of an h without an operator[], is left out ([temp.deduct.general] 8), whatever stands around the part
+// factorio: none; until 2026-12-28 thirteen of these templates took Bare and fifteen took i32, silently: argument, subscript, made, bytes, parameter, defaulted, asked, counted, bound, aliased, Chosen, Fixed, Sized, for i32 flag and Counted too, and the packs' packed and listed; clause and negated were an error, "the requires clause of clause cannot be evaluated for T = Bare" (clang 19 and g++ 13 print what is expected here)
+struct Part
+{
+  i32 y = 0;
+
+  i32 operator[](i32 i) const { return i; }
+};
+
+struct Full
+{
+  Part x;
+
+  i32 operator[](i32 i) const { return i; }
+  i32 operator()(i32 i) const { return i; }
+  const Full* operator->() const { return &this; }
+  i32 operator*() const { return 1; }
+  i32 operator-() const { return 1; }
+  i32 operator+(i32 i) const { return i; }
+  i32 size() const { return 1; }
+};
+
+struct Bare { i32 v = 0; };
+
+template<typename T> T twice(T n) { return n; }
+i32 plain(i32 n) { return n; }
+template<typename T> i32 second(i32, T) { return 1; }
+template<typename... Ts> i32 all(Ts...) { return 1; }
+template<typename T> struct Take { i32 v = 0; };
+template<typename T> struct Same { using Type = T; };
+i32 row[3] = {1, 2, 3};
+
+// each kind of expression
+template<typename T, usize N = sizeof(twice(std::declval<T&>()[1]))> i32 index(i32) { return 1; }
+template<typename T> i32 index(i64) { return 2; }
+template<typename T, usize N = sizeof(twice(std::declval<T&>()(1)))> i32 call(i32) { return 1; }
+template<typename T> i32 call(i64) { return 2; }
+template<typename T, usize N = sizeof(twice(std::declval<T&>()->x))> i32 arrow(i32) { return 1; }
+template<typename T> i32 arrow(i64) { return 2; }
+template<typename T, usize N = sizeof(twice(std::declval<T&>().x))> i32 member(i32) { return 1; }
+template<typename T> i32 member(i64) { return 2; }
+template<typename T, usize N = sizeof(twice(std::declval<T&>().size()))> i32 method(i32) { return 1; }
+template<typename T> i32 method(i64) { return 2; }
+template<typename T, usize N = sizeof(twice(std::declval<T&>().x.y))> i32 chain(i32) { return 1; }
+template<typename T> i32 chain(i64) { return 2; }
+template<typename T, usize N = sizeof(twice(*std::declval<T&>()))> i32 star(i32) { return 1; }
+template<typename T> i32 star(i64) { return 2; }
+template<typename T, usize N = sizeof(twice(-std::declval<T&>()))> i32 minus(i32) { return 1; }
+template<typename T> i32 minus(i64) { return 2; }
+template<typename T, usize N = sizeof(twice(std::declval<T&>() + 1))> i32 plus(i32) { return 1; }
+template<typename T> i32 plus(i64) { return 2; }
+
+// what stands around it
+template<typename T> i32 deep(T h, i32, Take<decltype(twice(twice(h[1])))>* = nullptr) { return 1; }
+template<typename T> i32 deep(T, i64) { return 2; }
+template<typename T> i32 sum(T h, i32, Take<decltype(1 + twice(h[1]))>* = nullptr) { return 1; }
+template<typename T> i32 sum(T, i64) { return 2; }
+template<typename T> i32 comma(T h, i32, Take<decltype(h[1], 1)>* = nullptr) { return 1; }
+template<typename T> i32 comma(T, i64) { return 2; }
+template<typename T> i32 cast(T h, i32, Take<decltype(static_cast<i64>(h[1]))>* = nullptr) { return 1; }
+template<typename T> i32 cast(T, i64) { return 2; }
+template<typename T> i32 argument(T h, i32, Take<decltype(second(1, h[1]))>* = nullptr) { return 1; }
+template<typename T> i32 argument(T, i64) { return 2; }
+template<typename T> i32 choice(T h, i32, Take<decltype(true ? twice(h[1]) : 1)>* = nullptr) { return 1; }
+template<typename T> i32 choice(T, i64) { return 2; }
+template<typename T> i32 subscript(T h, i32, Take<decltype(row[twice(h[1])])>* = nullptr) { return 1; }
+template<typename T> i32 subscript(T, i64) { return 2; }
+template<typename T> i32 made(T h, i32, Take<decltype(new i32(twice(h[1])))>* = nullptr) { return 1; }
+template<typename T> i32 made(T, i64) { return 2; }
+template<typename T> i32 measured(T h, i32, Take<decltype(sizeof(twice(h[1])))>* = nullptr) { return 1; }
+template<typename T> i32 measured(T, i64) { return 2; }
+
+// where it is written
+template<typename T> auto result(T h, i32) -> Take<decltype(twice(h[1]))> { return {}; }
+template<typename T> i64 result(T, i64) { return 2; }
+template<typename T, bool N = noexcept(twice(std::declval<T&>()[1]))> i32 flag(T, i32) { return 1; }
+template<typename T> i32 flag(T, i64) { return 2; }
+template<typename T, typename U = decltype(twice(std::declval<T&>()[1]))> i32 type(T, i32) { return 1; }
+template<typename T> i32 type(T, i64) { return 2; }
+template<typename T> i32 clause(T) requires (sizeof(twice(std::declval<T&>()[1])) > 0) { return 1; }
+template<typename T> i32 clause(T) { return 2; }
+template<typename T, typename = void> struct Partial { static constexpr i32 VALUE = 2; };
+template<typename T> struct Partial<T, std::VoidT<decltype(twice(std::declval<T&>()[1]))>> { static constexpr i32 VALUE = 1; };
+template<typename T> using Twice = decltype(twice(std::declval<T&>()[1]));
+template<typename T> i32 alias(Twice<T>*) { return 1; }
+template<typename T> i32 alias(...) { return 2; }
+
+// in a call of a plain function, which has a type whatever it is given
+template<typename T, usize N = sizeof(plain(std::declval<T&>()[1]))> i32 bytes(T, i32) { return 1; }
+template<typename T> i32 bytes(T, i64) { return 2; }
+template<typename T, bool N = noexcept(plain(std::declval<T&>()[1]))> i32 throwing(T, i32) { return 1; }
+template<typename T> i32 throwing(T, i64) { return 2; }
+template<typename T> i32 bound(i8 (*)[sizeof(plain(std::declval<T&>()[1]))]) { return 1; }
+template<typename T> i32 bound(...) { return 2; }
+template<typename T> i32 asked(T) requires (sizeof(plain(std::declval<T&>()[1])) == 4) { return 1; }
+template<typename T> i32 asked(T) { return 2; }
+template<typename T> i32 negated(T) requires (!noexcept(plain(std::declval<T&>()[1]))) { return 1; }
+template<typename T> i32 negated(T) { return 2; }
+template<typename T> concept Sized = sizeof(plain(std::declval<T&>()[1])) == 4;
+template<typename T, typename = void> struct Chosen { static constexpr i32 VALUE = 2; };
+template<typename T> struct Chosen<T, std::VoidT<i8[sizeof(plain(std::declval<T&>()[1]))]>> { static constexpr i32 VALUE = 1; };
+
+// in a constant that a declaration writes
+template<usize N> struct Count { i32 v = 0; };
+template<typename T> i32 parameter([[maybe_unused]] T h, i32, Count<sizeof(plain(h[1]))>* = nullptr) { return 1; }
+template<typename T> i32 parameter(T, i64) { return 2; }
+template<typename T> Count<sizeof(plain(std::declval<T&>()->x.y))> counted(T, i32) { return {}; }
+template<typename T> i64 counted(T, i64) { return 2; }
+template<typename T> using Bytes = Count<sizeof(plain(std::declval<T&>()[1]))>;
+template<typename T> i32 aliased(Bytes<T>*) { return 1; }
+template<typename T> i32 aliased(...) { return 2; }
+template<typename T, typename U = Bytes<T>> i32 defaulted(T, i32) { return 1; }
+template<typename T> i32 defaulted(T, i64) { return 2; }
+template<typename T, usize N> struct Fixed { static constexpr i32 VALUE = 2; };
+template<typename T> struct Fixed<T, sizeof(plain(std::declval<T&>()[1]))> { static constexpr i32 VALUE = 1; };
+template<typename T> concept Counted = requires (T h) { typename Count<sizeof(plain(h.x.y))>; };
+
+// each element of a pack
+template<typename... Ts, typename = decltype(all(std::declval<Ts&>()[1]...))> i32 packed(i32) { return 1; }
+template<typename... Ts> i32 packed(i64) { return 2; }
+template<typename... Ts, typename = decltype(1 + (std::declval<Ts&>()[1] + ... + 0))> i32 folded(i32) { return 1; }
+template<typename... Ts> i32 folded(i64) { return 2; }
+template<typename... Ts, typename = decltype((twice(std::declval<Ts&>()[1]), ..., 1))> i32 listed(i32) { return 1; }
+template<typename... Ts> i32 listed(i64) { return 2; }
+
+template<typename T> void kinds()
+{
+  std::println("kinds ", index<T>(1), call<T>(1), arrow<T>(1), member<T>(1), method<T>(1), chain<T>(1), star<T>(1), minus<T>(1),
+               plus<T>(1));
+}
+
+template<typename T> void around(T h)
+{
+  std::println("around ", deep(h, 1), sum(h, 1), comma(h, 1), cast(h, 1), argument(h, 1), choice(h, 1), subscript(h, 1),
+               made(h, 1), measured(h, 1));
+}
+
+template<typename T> void places(T h)
+{
+  std::println("places ", sizeof(result(h, 1)) == 8 ? 2 : 1, flag(h, 1), type(h, 1), clause(h), Partial<T>::VALUE,
+               alias<T>(nullptr));
+}
+
+template<typename T> void plainly(T h)
+{
+  std::println("plainly ", bytes(h, 1), throwing(h, 1), bound<T>(nullptr), asked(h), negated(h), Sized<T> ? 1 : 2,
+               Chosen<T>::VALUE);
+}
+
+template<typename T> void constants(T h)
+{
+  std::println("constants ", parameter(h, 1), sizeof(counted(h, 1)) == 8 ? 2 : 1, aliased<T>(nullptr), defaulted(h, 1),
+               Fixed<T, 4>::VALUE, Counted<T> ? 1 : 2);
+}
+
+i32 main()
+{
+  kinds<Full>();
+  kinds<Bare>();
+  kinds<i32>();
+  kinds<Bare*>();
+  around(Full());
+  around(Bare());
+  around(1);
+  places(Full());
+  places(Bare());
+  places(1);
+  plainly(Full());
+  plainly(Bare());
+  plainly(1);
+  constants(Full());
+  constants(Bare());
+  constants(1);
+  std::println("packed ", packed<>(1), packed<Full>(1), packed<Full, Bare>(1), packed<Bare, Full>(1), packed<Full, i32, Full>(1),
+               packed<Full, Full>(1));
+  std::println("folded ", folded<>(1), folded<Full>(1), folded<Full, Bare>(1), folded<Bare, Full>(1), folded<Full, i32, Full>(1),
+               folded<Full, Full>(1));
+  std::println("listed ", listed<>(1), listed<Full>(1), listed<Full, Bare>(1), listed<Bare, Full>(1), listed<Full, i32, Full>(1),
+               listed<Full, Full>(1));
+  return 0;
+}

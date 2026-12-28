@@ -213,6 +213,11 @@
   void constantTaken(Node* value, NamedType* of, size_t part, size_t index, Decl* code, const Subst* naming, const TypeContext& ctx, int depth,
                      FormingNote* note, Formed& all);
   Formed constantForms(Node* value, Decl* code, NamedType* of, size_t part, size_t index, const TypeContext& ctx, int depth, FormingNote* note);
+  // Whether value names a parameter that naming binds, or one of the function code whose type does (`Num<sizeof(h[1])>` beside a `T h`).
+  bool namesArguments(Node* value, const Subst& naming, const Decl* code);
+  // Whether the evaluator may give value's constant without a look at a part of it that only a walk judges: a call, a member or an
+  // element of an object behind `&&`, `||` or `?` (`N > 0 || sizeof(h[1]) > 4`).
+  static bool leavesPartsOut(Node* value);
   // The same of the template that the parts of named up to `part` name, for the arguments that they give it (usedForms).
   void templateTaken(NamedType* named, size_t part, const TypeContext& ctx, int depth, FormingNote* note, Formed& all);
   // What a template writes that does not form for the arguments of a use, its default argument, the type of its constant parameter, or its
@@ -1018,9 +1023,10 @@
   }
   // The same for a caller that holds checkerErrorsMutex, and whether one is in the text of n, of file, or of what tells its value: a
   // constant that it names (`width + 1`), a constexpr function, the types of a class's members (`sizeof(Data)`), at any depth.
-  // instances: errors of instances to look at too. causedByIt: one whose cause is n itself (CheckerError::because) counts.
+  // instances: errors of instances to look at too. causedByIt: one whose cause is n itself (CheckerError::because) counts. followers:
+  // one that only follows from another does.
   bool errorBetween(const ParsedFile* file, uint32_t from, uint32_t to);
-  bool errorOn(const ParsedFile* file, Node* n, const ErrorLists& instances = {}, bool causedByIt = true);
+  bool errorOn(const ParsedFile* file, Node* n, const ErrorLists& instances = {}, bool causedByIt = true, bool followers = true);
   // The errors of the checks of the copy f of a function's body for an instance, and of the copy of a generic lambda for a call
   // (either null: none; under checkerErrorsMutex).
   ErrorLists errorsOfInstance(const FunctionDecl* f, const LambdaExpr* lambda = nullptr) const;

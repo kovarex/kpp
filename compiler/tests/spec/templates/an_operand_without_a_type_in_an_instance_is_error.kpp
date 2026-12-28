@@ -1,0 +1,103 @@
+// spec: in an instance too a part that is no expression is an error in the operand of decltype, sizeof, noexcept or typeid, which nothing evaluates: in a function's body, a class's declarations, a lambda and for each element of a pack
+// factorio: none; until 2026-12-28 all but flag compiled for a type without an operator[], silently: `decltype(h[1])* pointer = nullptr;` made a pointer to nothing known
+// error: an_operand_without_a_type_in_an_instance_is_error.kpp:41: error: Bare has no operator[] that takes (int32) (in T = Bare)
+// error: an_operand_without_a_type_in_an_instance_is_error.kpp:41: error: int32 has no elements (in T = int32)
+// error: an_operand_without_a_type_in_an_instance_is_error.kpp:45: error: Bare has no operator[] that takes (int32) (in T = Bare)
+// error: an_operand_without_a_type_in_an_instance_is_error.kpp:45: error: int32 has no elements (in T = int32)
+// error: an_operand_without_a_type_in_an_instance_is_error.kpp:46: error: Bare has no operator[] that takes (int32) (in T = Bare)
+// error: an_operand_without_a_type_in_an_instance_is_error.kpp:46: error: int32 has no elements (in T = int32)
+// error: an_operand_without_a_type_in_an_instance_is_error.kpp:47: error: Bare has no operator[] that takes (int32) (in T = Bare)
+// error: an_operand_without_a_type_in_an_instance_is_error.kpp:47: error: int32 has no elements (in T = int32)
+// error: an_operand_without_a_type_in_an_instance_is_error.kpp:51: error: Bare has no operator[] that takes (int32) (in T = Bare)
+// error: an_operand_without_a_type_in_an_instance_is_error.kpp:51: error: int32 has no elements (in T = int32)
+// error: an_operand_without_a_type_in_an_instance_is_error.kpp:55: error: Bare has no operator[] that takes (int32) (in Ts = Full, Bare, Full)
+// error: an_operand_without_a_type_in_an_instance_is_error.kpp:58: error: the built-in subscript takes an integer ([expr.sub] 1), and Bare converts to none (in Ts = const int32*, const int32*)
+// error: an_operand_without_a_type_in_an_instance_is_error.kpp:62: error: Bare has no operator[] that takes (int32) (in T = Bare)
+// error: an_operand_without_a_type_in_an_instance_is_error.kpp:62: error: int32 has no elements (in T = int32)
+// error: an_operand_without_a_type_in_an_instance_is_error.kpp:63: error: Bare has no operator[] that takes (int32) (in T = Bare)
+// error: an_operand_without_a_type_in_an_instance_is_error.kpp:63: error: int32 has no elements (in T = int32)
+// error: an_operand_without_a_type_in_an_instance_is_error.kpp:76: error: Counted<Bare>: the argument for N of Num is a constant the compiler could not evaluate (in T = Bare)
+// error: an_operand_without_a_type_in_an_instance_is_error.kpp:76: error: Counted<int32>: the argument for N of Num is a constant the compiler could not evaluate (in T = int32)
+// error: an_operand_without_a_type_in_an_instance_is_error.kpp:78: error: Bare has no operator[] that takes (int32) (in T = Bare)
+// error: an_operand_without_a_type_in_an_instance_is_error.kpp:78: error: int32 has no elements (in T = int32)
+// error: an_operand_without_a_type_in_an_instance_is_error.kpp:94: error: Limited<Bare>: the requires clause of Limited is not satisfied
+// error: an_operand_without_a_type_in_an_instance_is_error.kpp:94: error: Limited<int32>: the requires clause of Limited is not satisfied
+// error: an_operand_without_a_type_in_an_instance_is_error.kpp:81: error: the enumerator First of Kind<Bare> is no constant the compiler could evaluate: Bare has no operator[] that takes (int32) (in declared<Bare>(), requested by main())
+// error: an_operand_without_a_type_in_an_instance_is_error.kpp:81: error: the enumerator First of Kind<int32> is no constant the compiler could evaluate: int32 has no elements (in declared<int32>(), requested by main())
+struct Full
+{
+  i32 x = 0;
+
+  i32 operator[](i32 i) const { return i; }
+};
+
+struct Bare { i32 v = 0; };
+
+i32 twice(i32 n) { return n * 2; }
+template<typename... Ts> i32 all(Ts...) { return 1; }
+
+template<typename T> i32 local([[maybe_unused]] T h)
+{
+  decltype(h[1])* pointer = nullptr;
+  return pointer == nullptr ? 1 : 2;
+}
+
+template<typename T> i32 measured([[maybe_unused]] T h) { return i32(sizeof(twice(h[1]))); }
+template<typename T> i32 flag([[maybe_unused]] T h) { return noexcept(twice(h[1])) ? 1 : 2; }
+template<typename T> bool typed([[maybe_unused]] T h) { return typeid(twice(h[1])) == typeid(i32); }
+
+template<typename T> i32 inLambda([[maybe_unused]] T h)
+{
+  auto f = [&h] { (void)h; return i32(sizeof(twice(h[1]))); };
+  return f();
+}
+
+template<typename... Ts> i32 packed([[maybe_unused]] Ts... hs) { return i32(sizeof(all(hs[1]...))); }
+
+const i32 ROW[3] = {1, 2, 3};
+template<typename... Ts> i32 indexed([[maybe_unused]] Ts... rows) { return (i32(sizeof(rows[Bare()])) + ...); }
+
+template<typename T> struct Holder
+{
+  using Type = decltype(std::declval<T&>()[1]);
+  static constexpr usize SIZE = sizeof(twice(std::declval<T&>()[1]));
+
+  Type* pointer = nullptr;
+};
+
+template<typename T> i32 held()
+{
+  Holder<T> holder;
+  return holder.pointer == nullptr ? i32(Holder<T>::SIZE) : 2;
+}
+
+template<i32 N> struct Num { static constexpr i32 VALUE = N; };
+template<typename T> using Counted = Num<i32(sizeof(twice(std::declval<T&>()[1])))>;
+template<typename T> i32 counted() { return Counted<T>::VALUE; }
+
+template<typename T> struct Shortened { i32 values[true ? 2 : sizeof(twice(std::declval<T&>()[1]))]; };
+template<typename T> i32 shortened() { return i32(sizeof(Shortened<T>)); }
+
+template<typename T> struct Listed { enum class Kind : u8 { First = u8(sizeof(twice(std::declval<T&>()[1]))) }; };
+template<typename T> i32 listed() { return i32(Listed<T>::Kind::First); }
+
+template<typename T> struct Conditional
+{
+  when (true || sizeof(twice(std::declval<T&>()[1])) == 4) i32 more = 0;
+
+  i32 x = 0;
+};
+
+template<typename T> i32 whenever() { return i32(sizeof(Conditional<T>)); }
+
+template<typename T> requires (sizeof(twice(std::declval<T&>()[1])) == 4) struct Limited { i32 x = 0; };
+template<typename T> i32 limited() { return i32(sizeof(Limited<T>)); }
+
+template<typename T> i32 each(T h) { return local(h) + measured(h) + flag(h) + i32(typed(h)) + inLambda(h) + held<T>(); }
+template<typename T> i32 declared() { return counted<T>() + shortened<T>() + listed<T>() + whenever<T>() + limited<T>(); }
+
+i32 main()
+{
+  const i32 sum = each(Full()) + each(Bare()) + each(1) + packed() + packed(Full(), Full()) + packed(Full(), Bare(), Full());
+  return sum + indexed(ROW, ROW) + declared<Full>() + declared<Bare>() + declared<i32>();
+}

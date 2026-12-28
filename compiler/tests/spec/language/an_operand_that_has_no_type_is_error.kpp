@@ -1,0 +1,76 @@
+// spec: a part that is no expression is an error in the operand of decltype, sizeof, alignof, noexcept or typeid too, which nothing evaluates, and says what the type lacks
+// factorio: none; until 2026-12-28 the functions compiled, silently, but for call, callOfNumber, star, minus, plus and missing: `decltype(host[1])* pointer = nullptr;` made a pointer to nothing known, and `sizeof(twice(host[1]))` was 4
+// error: an_operand_that_has_no_type_is_error.kpp:38: error: Host has no operator[] that takes (int32)
+// error: an_operand_that_has_no_type_is_error.kpp:39: error: Host has no operator() that takes (int32)
+// error: an_operand_that_has_no_type_is_error.kpp:43: error: Host has no operator->
+// error: an_operand_that_has_no_type_is_error.kpp:44: error: int32 has no member 'x'
+// error: an_operand_that_has_no_type_is_error.kpp:47: error: Host has no operator[] that takes (int32)
+// error: an_operand_that_has_no_type_is_error.kpp:48: error: Host has no operator[] that takes (int32)
+// error: an_operand_that_has_no_type_is_error.kpp:49: error: Host has no operator() that takes (int32)
+// error: an_operand_that_has_no_type_is_error.kpp:50: error: int32 is called, and is no function
+// error: an_operand_that_has_no_type_is_error.kpp:51: error: Host has no operator->
+// error: an_operand_that_has_no_type_is_error.kpp:52: error: int32 is no pointer, and no object with an operator->
+// error: an_operand_that_has_no_type_is_error.kpp:53: error: int32 has no member 'x'
+// error: an_operand_that_has_no_type_is_error.kpp:54: error: Host*, a pointer, has no member 'x'
+// error: an_operand_that_has_no_type_is_error.kpp:55: error: int32 has no member 'size'
+// error: an_operand_that_has_no_type_is_error.kpp:56: error: int32 has no elements
+// error: an_operand_that_has_no_type_is_error.kpp:57: error: Host has no operator[] that takes (int32)
+// error: an_operand_that_has_no_type_is_error.kpp:58: error: the built-in subscript takes an integer ([expr.sub] 1), and Host converts to none
+// error: an_operand_that_has_no_type_is_error.kpp:59: error: no operator* takes Host
+// error: an_operand_that_has_no_type_is_error.kpp:60: error: no operator- takes Host
+// error: an_operand_that_has_no_type_is_error.kpp:61: error: no operator+ between Host and int32
+// error: an_operand_that_has_no_type_is_error.kpp:62: error: a class (Host) does not convert to bool: it has no conversion operator that gives one
+// error: an_operand_that_has_no_type_is_error.kpp:63: error: a class (Host) does not convert to bool: it has no conversion operator that gives one
+// error: an_operand_that_has_no_type_is_error.kpp:64: error: Host has no operator[] that takes (int32)
+// error: an_operand_that_has_no_type_is_error.kpp:65: error: Host has no operator[] that takes (int32)
+// error: an_operand_that_has_no_type_is_error.kpp:66: error: Host has no operator[] that takes (int32)
+// error: an_operand_that_has_no_type_is_error.kpp:67: error: Host has no member 'y'
+// error: an_operand_that_has_no_type_is_error.kpp:68: error: Host has no operator[] that takes (int32)
+// error: an_operand_that_has_no_type_is_error.kpp:69: error: Host has no operator[] that takes (int32)
+struct Host { i32 x = 0; };
+
+i32 twice(i32 n) { return n * 2; }
+Host host;
+i32 number = 1;
+const i32 table[3] = {1, 2, 3};
+Host* pointer = &host;
+
+using Element = decltype(host[1]);
+decltype(host(1)) result = 5;
+
+struct Holder
+{
+  decltype(host->x) member;
+  static constexpr usize SIZE = sizeof(twice(number.x));
+};
+
+i32 subscript() { decltype(host[1])* p = nullptr; return p == nullptr ? 1 : 2; }
+i32 nested() { return i32(sizeof(twice(host[1]))); }
+i32 call() { return noexcept(host(1)) ? 1 : 2; }
+i32 callOfNumber() { return noexcept(number(1)) ? 1 : 2; }
+i32 arrow() { return i32(sizeof(twice(host->x))); }
+i32 arrowOfNumber() { return i32(sizeof(twice(number->x))); }
+i32 memberOfNumber() { return i32(sizeof(twice(number.x))); }
+i32 memberOfPointer() { return i32(sizeof(twice(pointer.x))); }
+i32 method() { return i32(sizeof(twice(number.size()))); }
+i32 elementOfNumber() { return noexcept(number[0]) ? 1 : 2; }
+i32 inside() { return i32(sizeof(1 + twice(twice(host[1])))); }
+i32 index() { return i32(sizeof(table[host])); }
+i32 star() { return noexcept(twice(*host)) ? 1 : 2; }
+i32 minus() { return noexcept(twice(-host)) ? 1 : 2; }
+i32 plus() { return noexcept(twice(host + 1)) ? 1 : 2; }
+i32 no() { return i32(sizeof(!host)); }
+i32 condition() { return i32(sizeof(host ? 1 : 2)); }
+i32 notComputed() { return i32(sizeof(true ? 1 : twice(host[1]))); }
+i32 aligned() { return i32(alignof(decltype(twice(host[1])))); }
+bool typed() { return typeid(twice(host[1])) == typeid(i32); }
+i32 missing() { return i32(sizeof(twice(host.y))); }
+i32 deep() { return noexcept(sizeof(host[1])) ? 1 : 2; }
+i32 lambda() { auto f = [] { return sizeof(twice(host[1])); }; return i32(f()); }
+
+i32 main()
+{
+  i32 sum = subscript() + nested() + call() + callOfNumber() + arrow() + arrowOfNumber() + memberOfNumber() + memberOfPointer();
+  sum += method() + elementOfNumber() + inside() + index() + star() + minus() + plus() + aligned() + i32(typed()) + missing();
+  return sum + deep() + lambda() + no() + condition() + notComputed() + i32(Holder::SIZE) + result;
+}

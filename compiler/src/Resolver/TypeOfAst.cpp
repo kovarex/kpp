@@ -837,10 +837,41 @@ auto GlobalScope::Impl::templateUse(NamedType* t, Decl* def, const TypeContext& 
   return use;
 }
 
+auto GlobalScope::Impl::namesArguments(Node* value, const Subst& naming, const Decl* code) -> bool
+{
+  bool named = mentionsBound(value, naming);
+  if (named || !code || code->kind != NodeKind::FunctionDecl)
+    return named;
+  forEachNode(value, [&](Node* n)
+  {
+    // (`sizeof(h)`: a type to the parser)
+    const QualifiedName* name = n->kind == NodeKind::NameExpr ? &static_cast<NameExpr*>(n)->name
+                              : n->kind == NodeKind::NamedType && static_cast<NamedType*>(n)->sizeofOperand ? &static_cast<NamedType*>(n)->name : nullptr;
+    if (named || !name || !name->alone())
+      return;
+    for (const Decl* p : static_cast<const FunctionDecl*>(code)->params)
+      if (const auto* param = p && p->kind == NodeKind::ParamDecl ? static_cast<const ParamDecl*>(p) : nullptr; param && param->name == name->parts[0].symbol)
+        named = named || mentionsBound(param->type, naming);
+  });
+  return named;
+}
+
+auto GlobalScope::Impl::leavesPartsOut(Node* value) -> bool
+{
+  bool shortens = false, judged = false;
+  forEachNode(value, [&](Node* n)
+  {
+    const auto* b = n->kind == NodeKind::BinaryExpr ? static_cast<const BinaryExpr*>(n) : nullptr;
+    shortens = shortens || n->kind == NodeKind::ConditionalExpr || (b && !b->isKeyword && (P(b->op) == P::AndAnd || P(b->op) == P::OrOr));
+    judged = judged || n->kind == NodeKind::CallExpr || n->kind == NodeKind::MemberExpr || n->kind == NodeKind::IndexExpr;
+  });
+  return shortens && judged;
+}
+
 auto GlobalScope::Impl::constantTaken(Node* value, NamedType* of, size_t part, size_t index, Decl* code, const Subst* naming, const TypeContext& ctx,
                                       int depth, FormingNote* note, Formed& all) -> void
 {
-  if (all == Formed::No || (naming && !mentionsBound(value, *naming)))
+  if (all == Formed::No || (naming && !namesArguments(value, *naming, code)))
     return;
   Formed one = constantForms(value, code, of, part, index, ctx, depth, note);
   if (one == Formed::Undecided && all == Formed::Yes && note)
@@ -1040,7 +1071,7 @@ auto GlobalScope::Impl::constantForms(Node* value, Decl* code, NamedType* of, si
     std::string why = constWhy();
     formed = std::min(formed, expressionTypesForm(value, code, nullptr, ctx, depth, note));
     constWhy() = why;
-    return formed;
+    return formed == Formed::Yes && leavesPartsOut(value) && refusedUnder(value, ctx) ? Formed::No : formed;
   };
   constWhy().clear();
   // A variable template's value read while it is computed is no constant (valuesInProgress), so what reads it does not form.
@@ -1072,6 +1103,8 @@ auto GlobalScope::Impl::constantForms(Node* value, Decl* code, NamedType* of, si
   auto* param = static_cast<TemplateParamDecl*>(parameterFor(primary, index));
   if (param ? param->isType || !param->innerParams.empty() : uint8_t(value->kind) <= uint8_t(NodeKind::PackType))
     return Formed::Yes; // (given to a type's parameter: qualifiedNameForms tells)
+  if (Expr* read = expressionReading(value, ctx)) // (`Num<TABLE[N]>`, `Num<twice(N || h.bad)>`)
+    value = read;
   EarlierArguments earlier;
   NamedType outer{};
   if (Type* q = part > 0 && primary && enclosingParamCount(primary) > 0 ? writtenQualifier(name, of->token, outer) : nullptr)
@@ -6181,11 +6214,11 @@ bool CheckerError::missesName() const
   // private State was two errors, the second "'x' of ? is no data member")
   const std::string_view said = std::string_view(this->message).substr(0, this->message.find(" (in "));
   auto holds = [&](std::string_view text) { return said.find(text) != std::string_view::npos; };
-  return !this->follows && (said.ends_with("' is not declared") || holds("' is private to ") || holds(" has no member '") ||
-                            holds("' names no class, enumeration or namespace") || holds(", not a type") || holds(", not a value") ||
-                            holds("([temp.arg.type] 1)") || holds(", a constant parameter, is ") || holds(" names no function: ") ||
-                            holds(", and nothing here gives the type that chooses ") || said.starts_with("`this` in ") ||
-                            holds(", and this call gives it none") || said.starts_with("there is no ") ||
+  return !this->follows && (this->alone || said.ends_with("' is not declared") || holds("' is private to ") || holds(" has no member '") ||
+                            holds("' names no class, enumeration or namespace") || holds("' does not exist ") || holds(", not a type") ||
+                            holds(", not a value") || holds("([temp.arg.type] 1)") || holds(", a constant parameter, is ") ||
+                            holds(" names no function: ") || holds(", and nothing here gives the type that chooses ") ||
+                            said.starts_with("`this` in ") || holds(", and this call gives it none") || said.starts_with("there is no ") ||
                             said.starts_with("a function cannot return ") || said.starts_with("new makes no object of "));
 }
 
@@ -6247,7 +6280,7 @@ auto GlobalScope::Impl::errorsOfInstance(const FunctionDecl* f, const LambdaExpr
   return lists;
 }
 
-auto GlobalScope::Impl::errorOn(const ParsedFile* file, Node* n, const ErrorLists& instances, bool causedByIt) -> bool
+auto GlobalScope::Impl::errorOn(const ParsedFile* file, Node* n, const ErrorLists& instances, bool causedByIt, bool followers) -> bool
 {
   if (!n)
     return false;
@@ -6330,7 +6363,7 @@ auto GlobalScope::Impl::errorOn(const ParsedFile* file, Node* n, const ErrorList
   auto here = [&](const CheckerError& e)
   {
     auto of = places.find(e.file);
-    return (causedByIt || e.because != n) && of != places.end() &&
+    return (causedByIt || e.because != n) && (followers || !e.follows) && of != places.end() &&
            std::any_of(of->second.begin(), of->second.end(), [&](const auto& place) { return e.token >= place.first && e.token <= place.second; });
   };
   return std::any_of(checkerErrorSet.begin(), checkerErrorSet.end(), [&](const auto& entry) { return here(entry.first); }) ||

@@ -33,6 +33,144 @@ auto GlobalScope::Impl::Walker::formedOnly(const Ty* t, const Expr* a, const Exp
   return t;
 }
 
+auto GlobalScope::Impl::Walker::checkUnevaluated(Expr* operand) -> bool
+{
+  if (!operand || (!activeSubst && inGenericTemplate()) || undecidedBranches > 0)
+    return true;
+  Expr* const part = untypedPart(operand);
+  if (!part)
+    return true;
+  if ((probing || substituting) && !usedError)
+    ++probeErrors; // (nobody asks for its words)
+  else
+    reportCheck(part->token, untypedText(part), part, false, true);
+  return false;
+}
+
+auto GlobalScope::Impl::Walker::untypedPart(Expr* e) const -> Expr*
+{
+  // Not looked into: types, and the types and constants that are a name's template arguments; a lambda's body and what is not evaluated
+  // within e, which have their own errors; the pattern of an expansion that has no element.
+  std::vector<const Node*> arguments; // (a member's)
+  const auto apart = [&](Node* n)
+  {
+    if (isTypeNode(n) || n->kind == NodeKind::NameExpr || n->kind == NodeKind::LambdaExpr || n->kind == NodeKind::RequiresExpr || n->kind == NodeKind::SizeofExpr ||
+        n->kind == NodeKind::NoexceptExpr || n->kind == NodeKind::TypeidExpr || n->kind == NodeKind::NameofExpr)
+      return true;
+    const Ty* t = n->kind > NodeKind::NameExpr ? static_cast<Expr*>(n)->ty : nullptr;
+    return (t && t->kind == TyKind::Pack && t->args.empty()) || std::find(arguments.begin(), arguments.end(), n) != arguments.end();
+  };
+  Expr* found = nullptr;
+  for (Expr* in = e; in;)
+  {
+    Expr* inner = nullptr;
+    std::vector<const Node*> others; // (a called function's name: whether one takes the call, the call tells; a list: what it is given to)
+    forEachNodeExcept(in, [&](Node* n)
+    {
+      if (n->kind == NodeKind::MemberExpr)
+        for (const NamePart& part : static_cast<MemberExpr*>(n)->member.parts)
+          arguments.insert(arguments.end(), part.templateArgs.begin(), part.templateArgs.end());
+      if (n->kind == NodeKind::CallExpr)
+        for (const Expr* callee = static_cast<CallExpr*>(n)->callee; callee; callee = callee->kind == NodeKind::ParenExpr ? static_cast<const ParenExpr*>(callee)->inner : nullptr)
+          others.push_back(callee);
+      if (inner || n == found || n->kind < NodeKind::NameExpr || n->kind == NodeKind::BraceInitExpr || std::find(others.begin(), others.end(), n) != others.end() ||
+          std::find(arguments.begin(), arguments.end(), n) != arguments.end())
+        return;
+      auto* x = static_cast<Expr*>(n);
+      const bool function = n->kind == NodeKind::NameExpr && static_cast<NameExpr*>(n)->resolved && static_cast<NameExpr*>(n)->resolved->kind == NodeKind::FunctionDecl;
+      if (x->ty && !x->ty->isKnown() && !x->ty->isFunctionSet() && !function)
+        inner = x;
+    }, apart);
+    found = inner ? inner : found;
+    in = inner;
+  }
+  if (!found)
+    return nullptr;
+  bool told = true;
+  const TypeContext here = ctx();
+  forEachNodeExcept(found, [&](Node* n)
+  {
+    if (!told)
+      return;
+    const Ty* t = n != found && n->kind >= NodeKind::NameExpr ? static_cast<Expr*>(n)->ty : nullptr;
+    told = !(t && t->kind != TyKind::Function && types.isDependent(t)); // (a called function template's name keeps its own type)
+    // (nor are the types that it writes: `m.type(2)`)
+    if (told && isTypeNode(n))
+      told = !impl.namesOpen(n, here);
+    if (told && n->kind == NodeKind::NameExpr)
+      for (const NamePart& part : static_cast<NameExpr*>(n)->name.parts)
+        told = told && std::none_of(part.templateArgs.begin(), part.templateArgs.end(), [&](Node* a) { return impl.namesOpen(a, here); });
+  }, apart);
+  return told ? found : nullptr;
+}
+
+auto GlobalScope::Impl::Walker::untypedText(const Expr* e) const -> std::string
+{
+  const auto made = [&](const Expr* x) { return x && x->ty ? types.unqualified(types.stripRef(x->ty)) : types.unknown(); };
+  const auto text = [&](const Expr* x) { return types.toString(made(x), &symbols); };
+  const auto given = [&](Span<Expr*> args)
+  {
+    std::string all;
+    for (const Expr* a : args)
+      all += (all.empty() ? "" : ", ") + text(a);
+    return "(" + all + ")";
+  };
+  switch (e->kind)
+  {
+    case NodeKind::MemberExpr:
+    {
+      const auto* m = static_cast<const MemberExpr*>(e);
+      const Ty* object = made(m->base);
+      const bool arrow = m->op == P::Arrow || m->op == P::SafeArrow;
+      const bool pointer = object->kind == TyKind::Pointer || object->kind == TyKind::Array;
+      if (arrow && !pointer)
+        return text(m->base) + (object->kind == TyKind::Class ? " has no operator->" : " is no pointer, and no object with an operator->");
+      const bool conversion = !m->member.empty() && m->member.last().special == 3;
+      const std::string member = conversion ? " has no such conversion operator" : " has no member '" + (m->member.empty() ? "?" : impl.namePartText(m->member.last())) + "'";
+      return arrow ? types.toString(types.unqualified(object->inner), &symbols) + member : text(m->base) + (pointer ? ", a pointer," : "") + member;
+    }
+    case NodeKind::IndexExpr:
+    {
+      const auto* i = static_cast<const IndexExpr*>(e);
+      const Ty* base = made(i->base);
+      if (base->kind == TyKind::Class)
+        return text(i->base) + " has no operator[] that takes " + given(i->args);
+      return text(i->base) + (base->kind == TyKind::Pointer || base->kind == TyKind::Array ? " has no element " + given(i->args) : " has no elements");
+    }
+    case NodeKind::CallExpr:
+    {
+      const auto* c = static_cast<const CallExpr*>(e);
+      const Ty* callee = made(c->callee);
+      const Expr* called = c->callee;
+      while (called && called->kind == NodeKind::ParenExpr)
+        called = static_cast<const ParenExpr*>(called)->inner;
+      if (called && called->kind == NodeKind::MemberExpr && !callee->isKnown() && !static_cast<const MemberExpr*>(called)->resolved)
+        return untypedText(called); // (`n.size()` of a number)
+      if (!callee->isKnown() || callee->kind == TyKind::Function)
+        break;
+      return callee->kind == TyKind::Class ? text(c->callee) + " has no operator() that takes " + given(c->args) : text(c->callee) + " is called, and is no function";
+    }
+    case NodeKind::UnaryExpr:
+      if (const auto* u = static_cast<const UnaryExpr*>(e); !u->isKeyword)
+        return "no operator" + std::string(punctuatorSpelling(P(u->op))) + " takes " + text(u->operand);
+      break;
+    case NodeKind::BinaryExpr:
+      if (const auto* b = static_cast<const BinaryExpr*>(e); !b->isKeyword)
+      {
+        const std::string name = "operator" + std::string(punctuatorSpelling(P(b->op)));
+        return isAssignmentOp(P(b->op)) && made(b->lhs)->kind == TyKind::Class ? text(b->lhs) + " has no " + name + " that takes (" + text(b->rhs) + ")" :
+                                                                                 "no " + name + " between " + text(b->lhs) + " and " + text(b->rhs);
+      }
+      break;
+    case NodeKind::ConditionalExpr:
+      if (const auto* c = static_cast<const ConditionalExpr*>(e); c->then)
+        return "the two results of a conditional, " + text(c->then) + " and " + text(c->else_) + ", have no type in common";
+      break;
+    default: break;
+  }
+  return "an expression here has no type";
+}
+
 auto GlobalScope::Impl::Walker::hasNoSize(const Ty* t, bool alignment) -> bool
 {
   t = types.unqualified(types.stripRef(t));
@@ -1046,7 +1184,7 @@ auto GlobalScope::Impl::Walker::countedBy() const -> FunctionDecl*
   return initializerOf ? nullptr : bodyOf ? bodyOf : initializedBy;
 }
 
-auto GlobalScope::Impl::Walker::reportInInstance(uint32_t token, std::string message, Node* because, bool codegenSays) -> void
+auto GlobalScope::Impl::Walker::reportInInstance(uint32_t token, std::string message, Node* because, bool codegenSays, bool alone) -> void
 {
   FunctionDecl* owner = countedBy();
   if ((!owner && !initializerOf && !lambdaCopy && !defaultArgumentOf && !instanceDeclarations) || undecidedBranches > 0)
@@ -1057,6 +1195,7 @@ auto GlobalScope::Impl::Walker::reportInInstance(uint32_t token, std::string mes
   if (!instance.empty())
     message += " (in " + instance + ")";
   CheckerError error{file, token, message, false, codegenSays, false, because};
+  error.alone = alone;
   if (activeSubst)
     for (const Subst::Pair& p : activeSubst->pairs)
       error.madeFor.push_back(p.type);
@@ -2367,7 +2506,7 @@ auto GlobalScope::Impl::Walker::checkCastConst(NamedCastExpr* c, const Ty* from,
                             ": only const_cast does ([expr.static.cast] 1, [expr.reinterpret.cast] 2, [expr.dynamic.cast] 2)");
 }
 
-auto GlobalScope::Impl::Walker::reportCheck(uint32_t token, const std::string& message, Node* because, bool codegenSays) -> void
+auto GlobalScope::Impl::Walker::reportCheck(uint32_t token, const std::string& message, Node* because, bool codegenSays, bool alone) -> void
 {
   if ((probing || substituting) && (activeSubst || !inGenericTemplate()))
   {
@@ -2378,9 +2517,13 @@ auto GlobalScope::Impl::Walker::reportCheck(uint32_t token, const std::string& m
   if (!file || file->isImported || probing || substituting)
     return;
   if (activeSubst)
-    reportInInstance(token, message, because, codegenSays);
+    reportInInstance(token, message, because, codegenSays, alone);
   else if (!inGenericTemplate())
-    impl.reportCheckerError(CheckerError{file, token, message, false, false, message.find("<unknown>") != std::string::npos, because});
+  {
+    CheckerError error{file, token, message, false, false, message.find("<unknown>") != std::string::npos, because};
+    error.alone = alone;
+    impl.reportCheckerError(error);
+  }
 }
 
 auto GlobalScope::Impl::Walker::checkDestroyedType(const NamePart& destructor, const Ty* object, uint32_t token) -> void
@@ -3069,7 +3212,7 @@ auto GlobalScope::Impl::Walker::checkWrittenBound(ArrayType* a) -> void
     checkConstantConverts(a->size, types.sizeType());
   else
     reportName(a->size->token, n ? "the bound of an array is negative (" + std::to_string(*n) + ")"
-                                 : "the bound of an array is no constant ([dcl.array] 1)" + (why.empty() ? std::string() : ": " + why));
+                                 : "the bound of an array is no constant ([dcl.array] 1)" + (why.empty() ? std::string() : ": " + why), n ? nullptr : a->size);
 }
 
 auto GlobalScope::Impl::Walker::checkElidedBound(VariableDecl* v, const Ty* declared) -> void
@@ -14772,41 +14915,6 @@ auto GlobalScope::Impl::Walker::ownsNodes() const -> bool
   return true;
 }
 
-// The parser read `sizeof(view[0])` as the array type `view[0]` and as the expression (ArrayType::asIndex); convertType
-// takes a variable's name under subscripts as the variable's element, through arrays and pointers only. A class's
-// operator[] needs the expression, which C++ reads there: Unreal's `sizeof(VersionText[0])` of an FAnsiStringView was
-// "codegen does not support this sizeof yet". Only in nodes this walk owns: a template's own keep both readings, and each
-// instance's walk chooses for its copy.
-auto GlobalScope::Impl::Walker::subscriptsThroughOperator(Type* t) -> Expr*
-{
-  auto* array = t && t->kind == NodeKind::ArrayType ? static_cast<ArrayType*>(t) : nullptr;
-  if (!array || !array->asIndex || !ownsNodes())
-    return nullptr;
-  size_t levels = 0;
-  Type* inner = t;
-  for (; inner && inner->kind == NodeKind::ArrayType; inner = static_cast<ArrayType*>(inner)->element)
-    ++levels;
-  auto* named = inner && inner->kind == NodeKind::NamedType ? static_cast<NamedType*>(inner) : nullptr;
-  if (!named || !named->sizeofOperand)
-    return nullptr;
-  Lookup l = impl.lookupTypeName(named, scope, &locals, 0, activeSubst, elementPacks, elementIndex);
-  Decl* d = l.ambiguousWith ? nullptr : l.decl;
-  if (!d || d->when || !((d->kind == NodeKind::ParamDecl && !static_cast<ParamDecl*>(d)->isPack) || (d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef))))
-    return nullptr;
-  const Ty* element = impl.sizeofOperandType(d, named, locals.substOf(d, activeSubst), ctx(), 0);
-  for (size_t k = 0; k < levels && element && element->isKnown(); ++k)
-  {
-    element = types.unqualified(types.stripRef(element));
-    // (a class whatever its arguments: a `std::Vector<Local>` of a class that the body of a `for constexpr` declares, as written)
-    if (element->kind == TyKind::Class)
-      return array->asIndex;
-    if (element->kind != TyKind::Array && element->kind != TyKind::Pointer)
-      return nullptr;
-    element = element->inner;
-  }
-  return nullptr;
-}
-
 auto GlobalScope::Impl::Walker::markTextCapture(LambdaExpr* l, size_t mark) -> void
 {
   if (!impl.textDecl() || !l->closure)
@@ -19987,7 +20095,7 @@ auto GlobalScope::Impl::Walker::typeOfExpansion(UnaryExpr* u) -> const Ty*
     probe.thisType = thisType;
     const Restore classes(TypeTable::patternWhole(), std::exchange(TypeTable::patternWhole(), true));
     probe.walkExpr(u->operand);
-    return types.pack({});
+    return record(u->operand, types.pack({}));
   }
   const Subst* outer = activeSubst;
   // The packs the pattern expands, each bound to its element in a walk of it, every other pack whole: the packs it names
@@ -20008,18 +20116,30 @@ auto GlobalScope::Impl::Walker::typeOfExpansion(UnaryExpr* u) -> const Ty*
   std::erase_if(captured, [&](const auto& pack) { return pack.second->args.size() != n; });
   std::vector<const Ty*> elements, lists;
   const bool ofLists = packPattern(u)->kind == NodeKind::BraceInitExpr;
-  forEachElement(expanded, n, caller, [&]
+  const auto walkElement = [&](size_t i)
   {
     size_t mark = locals.mark();
-    pushCapturedElements(captured, elements.size());
+    pushCapturedElements(captured, i);
     const Ty* e = walkExpr(u->operand);
     locals.pop(mark);
-    elements.push_back(e ? e : types.unknown());
+    return e ? e : types.unknown();
+  };
+  forEachElement(expanded, n, caller, [&]
+  {
+    elements.push_back(walkElement(elements.size()));
     if (ofLists)
       lists.push_back(braceListType(packPattern(u), impl.braceListDecl(), types));
   });
   if (ofLists)
     expandedLists.push_back({u, std::move(lists)});
+  // (an element without a type once more, last: what its walk leaves in the nodes tells why it has none, untypedPart)
+  const size_t none = size_t(std::find_if(elements.begin(), elements.end(), [](const Ty* e) { return !e->isKnown() && !e->isFunctionSet(); }) - elements.begin());
+  if (size_t i = 0; none + 1 < n)
+    forEachElement(expanded, n, caller, [&]
+    {
+      if (i++ == none)
+        walkElement(none);
+    });
   return types.pack(Span<const Ty*>{elements.data(), uint32_t(elements.size())});
 }
 
@@ -22769,6 +22889,7 @@ auto GlobalScope::Impl::Walker::walkType(Type* t, const TypePlace& place) -> voi
         unmade = madeLast(static_cast<DecltypeType*>(t)->expr);
         walkExpr(static_cast<DecltypeType*>(t)->expr);
       }
+      checkUnevaluated(static_cast<DecltypeType*>(t)->expr);
       walkingTemplateArgument = outer;
       break;
     }
@@ -25050,12 +25171,12 @@ auto GlobalScope::Impl::refusedName(Decl* code, Node* written, const TypeContext
   w.activeSubst = ctx.subst;
   w.usedError = &refused;
   w.checkNamesIn(written);
-  if (!refused.empty() || !writesMember(written, ctx))
+  if (!refused.empty() || !mayMeanNothing(written, ctx))
     return refused;
   const Restore why(constWhy());
   Node* copy = nullptr;
   bool fails = false;
-  walkInSignature(written, ctx, copy, nullptr, true, nullptr, false, fails, &refused);
+  walkInSignature(written, ctx, copy, nullptr, true, nullptr, OperandOf::None, fails, &refused);
   return refused;
 }
 
@@ -26362,6 +26483,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
     {
       auto* n = static_cast<NoexceptExpr*>(e);
       walkExpr(n->operand);
+      const bool formed = checkUnevaluated(n->operand);
       if (!inGenericTemplate())
       {
         std::string unsupported;
@@ -26371,7 +26493,8 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         else if (file && !probing)
         {
           n->value = -1; // (what a walk before an edit decided: the code generator went on by it, to an error that a build from scratch does not get to)
-          impl.reportCheckerError(CheckerError{file, e->token, "the noexcept operator does not decide " + unsupported + " yet", false, false, false, n->operand});
+          if (formed)
+            impl.reportCheckerError(CheckerError{file, e->token, "the noexcept operator does not decide " + unsupported + " yet", false, false, false, n->operand});
         }
       }
       return record(e, formedOnly(types.boolType(), n->operand));
@@ -27015,15 +27138,18 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
     {
       auto* z = static_cast<SizeofExpr*>(e);
       PatternScope pattern(*this, z->isPack); // (`sizeof...(args)` counts the pack)
-      if (Expr* subscripts = z->isPack ? nullptr : subscriptsThroughOperator(z->type))
+      // (only in nodes this walk owns: a template's own keep both readings, and each instance's walk chooses for its copy)
+      if (Expr* subscript = z->isPack || !ownsNodes() ? nullptr : impl.expressionReading(z->type, ctx()))
       {
         noteRewrite(z->operand);
         noteRewrite(z->type);
-        z->operand = subscripts; // `sizeof(VersionText[0])` of an FAnsiStringView: the expression it is
+        z->operand = subscript; // `sizeof(VersionText[0])` of an FAnsiStringView: the expression it is
         z->type = nullptr;
       }
       walkType(z->type, TypePlace{z->isPack ? TypePlace::Any : TypePlace::Operand}); // (`sizeof(limit)`, `sizeof...(args)`)
       walkExpr(z->operand);
+      if (!z->isPack)
+        checkUnevaluated(z->operand);
       // What the measured type is made of is this walk's reading too: of `sizeof(This::shared)`, where a member's name is read as a
       // type's, the walk reads the name alone, and the type it has under the instance's arguments codegen makes, which records
       // nothing. (Until 2026-12-23 the function kept the size: spec
@@ -27679,6 +27805,8 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       auto* t = static_cast<TypeidExpr*>(e);
       size_t uses = functionNameUses.size();
       walkNode(t->operand, TypePlace{t->qualifiedName ? TypePlace::Any : TypePlace::Operand});
+      if (t->operand && !t->qualifiedName && t->operand->kind >= NodeKind::NameExpr)
+        checkUnevaluated(static_cast<Expr*>(t->operand));
       if (t->qualifiedName)
         bindFunctionNameUsesFrom(uses); // (`qualifiednameof(f)` of several functions f: their name)
       if (t->operand && uint8_t(t->operand->kind) <= uint8_t(NodeKind::PackType))

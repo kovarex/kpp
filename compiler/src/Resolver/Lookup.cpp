@@ -3602,7 +3602,7 @@ auto GlobalScope::Impl::matchPatterns(Decl* c, Decl* primary, const std::vector<
       locals.push(static_cast<TemplateParamDecl*>(p)->name, p);
     const TypeContext named = contextOf(c, locals, &s);
     for (Node* a : part.templateArgs)
-      if (!namesForm(a, c, named, depth + 1))
+      if (!namesForm(a, c, named, depth + 1) || (holdsOperand(a) && refusedUnder(a, named)))
         return false;
     // So must a constant they give a template or an array (`Has<T, VoidT<char[sizeof(T::field)]>>`, `Has<T, typename
     // Voider<Helper<Data (*)(), &T::info>>::type>`): until 2026-12-22 one that did not form was looked at only where the

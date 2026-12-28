@@ -1,6 +1,6 @@
-// spec: sizeof of a subscript the parser reads as an array type of a variable's name (`sizeof(count[0])`) whose element has no type there is an error that names the expression to write instead: a type without a subscript (codegen said "codegen does not support this sizeof yet"); a class's operator[] makes it the expression it is (`sizeof(row[0])`, master's reading of Unreal's `sizeof(VersionText[0])`), typed as any subscript is: a const object's operator[] that is not const is the call's error, and one that is a template deduces its result (`sizeof(keyed[0])`)
-// error: sizeof_of_a_subscript_without_a_type_is_error.kpp:21: error: the member function operator[
-// error: sizeof_of_a_subscript_without_a_type_is_error.kpp:23: error: the subscript of count under this alignof, read as a type, has no type here (its operator[] is a template, deduces its result or is not const for a const object, or its type has no subscript): write it without the parentheses, `alignof count[...]`, an expression
+// spec: sizeof and alignof of a subscript that the parser reads as an array type of a variable's name (`sizeof(count[0])`) take the expression that it is: a type without elements is an error, and a class's operator[] (`sizeof(row[0])`, master's reading of Unreal's `sizeof(VersionText[0])`) is called as in any subscript: a const object's operator[] that is not const is the call's error, and one that is a template deduces its result (`sizeof(keyed[0])`)
+// error: sizeof_of_a_subscript_without_a_type_is_error.kpp:21: error: the member function operator[] is not const, and its object is a const Row
+// error: sizeof_of_a_subscript_without_a_type_is_error.kpp:23: error: int32 has no elements
 struct Row
 {
   i64 count = 0;

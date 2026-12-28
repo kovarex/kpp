@@ -1897,9 +1897,9 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
       int8_t value = static_cast<NoexceptExpr*>(e)->value;
       if (value < 0 && (ctx.subst || !e->ty))
       {
-        Expr* typed = nullptr;
-        typeOfSignatureExpression(e, ctx, &typed);
-        value = typed ? static_cast<NoexceptExpr*>(typed)->value : int8_t(-1);
+        Node* typed = nullptr;
+        const Ty* t = typeUnder(e, ctx, OperandOf::None, &typed);
+        value = t && t->isKnown() ? static_cast<NoexceptExpr*>(typed)->value : int8_t(-1);
       }
       if (value < 0)
         return std::nullopt;
@@ -1965,12 +1965,15 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
             return std::nullopt;
         }
       }
+      Expr* measured = s->operand;
       if (named && (((named->kind == NodeKind::VariableDecl || named->kind == NodeKind::ParamDecl) && !(named->flags & DF_Typedef)) ||
                     named->kind == NodeKind::EnumeratorDecl))
         t = sizeofOperandType(named, static_cast<NamedType*>(s->type), qualifier.pairs.empty() ? substOf(named, ctx) : &qualifier, ctx, depth + 1);
+      else if (Expr* const subscript = expressionReading(s->type, ctx))
+        measured = subscript;
       else if (s->type)
         t = convertType(s->type, ctx, depth + 1);
-      Expr* operand = s->operand;
+      Expr* operand = measured;
       while (operand && operand->kind == NodeKind::ParenExpr)
         operand = static_cast<ParenExpr*>(operand)->inner;
       if (!t && operand && operand->kind == NodeKind::LiteralExpr && static_cast<LiteralExpr*>(operand)->literalKind == TokenKind::String &&
@@ -1995,17 +1998,16 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
       // another file's walk or a function above it. Until 2026-12-23 it was no constant: an error, or the specialization not
       // taken, silently, as the threads' timing had it; spec templates/constant_asked_for_before_its_declaration_is_walked)
       const bool given = ctx.subst && !ctx.subst->empty();
-      if (!t && s->operand &&
-          (!s->operand->ty || (given && (mentionsBound(s->operand, *ctx.subst) || namesElement(s->operand, ctx) || namesInstanceMember(s->operand) ||
-                                         !s->operand->ty->isKnown() || types.isDependent(s->operand->ty)))))
+      if (!t && measured &&
+          (!measured->ty || (given && (mentionsBound(measured, *ctx.subst) || namesElement(measured, ctx) || namesInstanceMember(measured) ||
+                                       !measured->ty->isKnown() || dependentPart(measured)))))
       {
-        const Ty* typed = typeOfSignatureExpression(s->operand, ctx, nullptr, nullptr, given);
-        if (!typed || !typed->isKnown() || types.isDependent(typed))
+        t = typeUnder(measured, ctx, OperandOf::Sizeof);
+        if (!t || !t->isKnown() || types.isDependent(t))
           return std::nullopt; // (no constant, never the generic type)
-        t = typed;
       }
-      if (!t && s->operand && s->operand->ty)
-        t = s->operand->ty;
+      if (!t && measured && measured->ty)
+        t = measured->ty;
       // `sizeof(V)` of a value template parameter (the name read as a type, bound to a value): its type's (until
       // 2026-11-08 no constant: `int arr[sizeof(C) + 1]` in a class template was "no constant").
       if (t && types.stripRef(t)->kind == TyKind::Value && types.stripRef(t)->inner && types.stripRef(t)->inner->kind != TyKind::Value)
@@ -3638,6 +3640,22 @@ auto GlobalScope::Impl::constOfInstance(Expr* e, const TypeContext& ctx) -> Expr
   else if (e->kind == NodeKind::UnaryExpr)
     depends = depends || untold(static_cast<UnaryExpr*>(e)->operand);
   return depends || mentionsBound(e, *ctx.subst) || namesElement(e, ctx) || namesInstanceMember(e) ? constTyped(e, ctx) : e;
+}
+
+auto GlobalScope::Impl::typeUnder(Expr* e, const TypeContext& ctx, OperandOf of, Node** typed) -> const Ty*
+{
+  const bool given = ctx.subst && !ctx.subst->empty();
+  Node* copy = nullptr;
+  bool refused = false;
+  std::string words;
+  const Ty* t = walkInSignature(e, ctx, copy, nullptr, given, nullptr, of, refused, given ? &words : nullptr);
+  if (typed)
+    *typed = copy;
+  if (!refused && words.empty())
+    return t;
+  if (constWhy().empty())
+    constWhy() = words;
+  return nullptr;
 }
 
 auto GlobalScope::Impl::constWalked(Expr* e, const TypeContext& ctx) -> Expr*

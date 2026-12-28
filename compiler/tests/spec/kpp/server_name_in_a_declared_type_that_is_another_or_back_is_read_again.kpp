@@ -197,9 +197,7 @@ i32 main()
   return 0;
 }
 // error: declared.kpp:5: error: 'counted' is not declared; did you mean std::counted?
-// error: declared.kpp:5: error: the bound of the array all is no constant
 // error: declared.kpp:6: error: 'counted' is not declared; did you mean std::counted?
-// error: declared.kpp:6: error: the bound of the array all is no constant
 //--- file: names.kpp
 i32 used() { return 4; }
 i32 converted() { return 4; }

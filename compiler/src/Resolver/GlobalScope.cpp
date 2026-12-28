@@ -1473,6 +1473,8 @@ std::vector<std::string> GlobalScope::checkerErrors(size_t instancesChecked, con
   auto hidden = [&](const CheckerError& e, const ErrorLists& beside)
   {
     auto misses = [](const auto* errors) { return std::any_of(errors->begin(), errors->end(), [](const CheckerError& other) { return other.missesName(); }); };
+    if (e.alone && impl->errorOn(e.file, e.because, beside, false, false)) // (one that follows is not shown beside this one)
+      return true;
     if ((e.follows || e.because) && (missing || std::any_of(beside.begin(), beside.end(), misses)) &&
         (e.follows || impl->errorOn(e.file, e.because, beside, false)))
       return true;

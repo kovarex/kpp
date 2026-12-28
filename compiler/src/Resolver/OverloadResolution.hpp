@@ -526,9 +526,12 @@
   bool undecidedArgument(const Ty* a);
   // Whether n names a parameter that s gives an argument which does not form: what n is part of does not form either.
   bool namesRefused(Node* n, const Subst& s);
-  // Whether n writes a name that the arguments of the code around it may leave without a meaning: a member of what they decide (`T::Own`,
-  // `Traits<T>::size`, `decltype(v)::Own`, `this.size`), or an alias template's instance, whose type may be one.
-  bool writesMember(Node* n, const TypeContext& ctx);
+  // Whether n writes what the arguments of the code around it may leave without a meaning: a member of what they decide (`T::Own`,
+  // `Traits<T>::size`, `decltype(v)::Own`, `this.size`), an alias template's instance, whose type may be one, or an expression that
+  // nothing evaluates (`sizeof(h[1])`), which only a walk of it says to be none.
+  bool mayMeanNothing(Node* n, const TypeContext& ctx);
+  // Whether n holds such an expression that nothing evaluates.
+  static bool holdsOperand(Node* n);
   // Whether what is written, an expression, a type or a template argument, is wrong for the arguments that ctx binds, all of them known, as
   // it names what a type does not have: `sizeof(Take<typename T::Own>)` of a T without an Own. Walked as typeOfSignatureExpression does.
   bool refusedUnder(Node* written, const TypeContext& ctx);
@@ -663,13 +666,14 @@
   // expansion's pattern (constExpand's). objectType: the object `this` is there, if any.
   // substituting: typed under a substitution deduction made, where what does not form is a substitution failure (Walker::formedOnly).
   // through: set to the classes the typed copy's names name members through and to what it uses unnamed, for their access
-  // (Walker::asksAccess, namesOnlyAccessible). ofDecltype: e is a decltype's operand.
+  // (Walker::asksAccess, namesOnlyAccessible). operandOf: what e is the operand of, whose parts must all have types
+  // (Walker::checkUnevaluated).
   const Ty* typeOfSignatureExpression(Expr* e, const TypeContext& ctx, Expr** typed = nullptr, const Ty* objectType = nullptr, bool substituting = false,
-                                      NamingClasses* through = nullptr, bool ofDecltype = false);
+                                      NamingClasses* through = nullptr, OperandOf operandOf = OperandOf::None);
   // The walk of the two above: written, an expression or a type, copied and walked under ctx; copy is the copy (null where nested too
   // deep), refused whether it does not form. words: set to what is wrong in it, where the first error says it.
   const Ty* walkInSignature(Node* written, const TypeContext& ctx, Node*& copy, const Ty* objectType, bool substituting, NamingClasses* through,
-                            bool ofDecltype, bool& refused, std::string* words = nullptr);
+                            OperandOf operandOf, bool& refused, std::string* words = nullptr);
   // How many typeOfSignatureExpression calls this thread is inside of (more than 8: no type), and the level (cachedLevels)
   // the outermost of them was entered at: that bound reached, a cached computation inside the outermost keeps nothing it
   // computed (cycleCutAt). A variable template's value and which specialization a class's arguments pick count their own from

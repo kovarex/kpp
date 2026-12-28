@@ -1,0 +1,85 @@
+// spec: the operand of decltype, sizeof, noexcept and typeid may hold names of several functions, lists, closures, alternatives of a typed union, conversions, members and expansions of no element, whose own types the expression around them tells
+// factorio: none; until 2026-12-28 an error for `sizeof(all(h[Ns]...))` with an empty pack Ns, "the layout of List<<unknown>>: the argument for Ts is a type the compiler could not resolve", and for `(sizeof(hs[0]) + ...)` with an element whose operator[] is a template; the rest is a guard, taken before too (clang 19 and g++ 13 print the same where C++ has it: all but the typed union's line)
+struct Host
+{
+  i32 x = 3;
+  i16 row[3] = {1, 2, 3};
+
+  static i8 shared() { return 1; }
+  i64 size() const { return 1; }
+  u16 operator[](i32 i) const { return u16(i); }
+  Host* operator->() { return &this; }
+  implicit operator i32() const { return 5; }
+};
+
+struct Derived : Host
+{
+  using Host::size;
+};
+
+struct Keyed
+{
+  i64 value = 0;
+
+  template<typename K> i64& operator[](K) { return this.value; }
+};
+
+i32 over(i32 n) { return n; }
+f64 over(f64 n) { return n; }
+template<typename T> T twice(T n) { return n; }
+template<typename T> T called(T (*f)(T), T n) { return f(n); }
+i64 listed(std::InitializerList<i32> list) { return i64(list.size()); }
+i16 ellipsis(...) { return 1; }
+
+template<typename... Ts> struct List { i8 bytes[sizeof...(Ts) + 1]; };
+template<typename... Ts> List<Ts...> all(Ts...) { return {}; }
+
+template<typename... Ts> void packs([[maybe_unused]] Ts... hs)
+{
+  std::println("packs ", sizeof(all(hs[1]...)), " ", sizeof(all(hs->x...)), " ", sizeof((hs[1] + ... + 0)), " ",
+               sizeof((twice(hs.x), ..., i64(1))), " ", sizeof(all(twice(hs)[0]..., 1)), " ",
+               std::isSame<decltype((hs.x + ... + i64(0))), i64>);
+}
+
+template<typename... Ts> usize elements([[maybe_unused]] Ts&... hs) { return (sizeof(hs[0]) + ... + 0); }
+
+template<typename T, i32... Ns> void numbers([[maybe_unused]] T h)
+{
+  std::println("numbers ", sizeof(all(h[Ns]...)), " ", sizeof((h.row[Ns] + ... + i64(0))), " ",
+               std::isSame<decltype(all(twice(h.row[Ns])..., h.size())), List<i64>>);
+}
+
+union enum class Value : u8
+{
+  { {Integer, i32}, {Text, std::String}, {Nothing, void} }
+};
+
+i32 main()
+{
+  Host host;
+  Derived derived;
+  Host* pointer = &host;
+  [[maybe_unused]] auto closure = [](auto n) { return n; };
+  Value value = Value::Integer(3);
+  std::println("functions ", sizeof(called(over, 1)), " ", sizeof(called(&over, 1.5)), " ", sizeof(called(twice, i8(1))), " ",
+               sizeof(called(&twice<i16>, i16(1))), " ", sizeof(static_cast<f64 (*)(f64)>(over)(1.0)), " ",
+               noexcept(called(over, 1)));
+  std::println("lists ", sizeof(listed({1, 2})), " ", sizeof(Host{1, {1, 2, 3}}), " ", sizeof(listed({})), " ",
+               typeid(listed({1})) == typeid(i64));
+  std::println("closures ", sizeof(closure(i8(1))), " ", sizeof(closure(1.5)), " ", sizeof([](i32 n) { return i64(n); }(1)), " ",
+               sizeof(called<i16>([](i16 n) { return n; }, 1)));
+  std::println("members ", sizeof(host->x), " ", sizeof(pointer->row[1]), " ", sizeof(derived.size()), " ",
+               sizeof(derived.Host::row), " ", sizeof(host.shared()), " ", sizeof(host.*&Host::row), " ",
+               sizeof((pointer->*&Host::size)()));
+  std::println("converted ", sizeof(host + i64(1)), " ", sizeof(-host), " ", sizeof(ellipsis(host, over(1))), " ",
+               sizeof(host ? i8(1) : i8(2)), " ", noexcept(!host));
+  std::println("typed union ", sizeof(value[Integer]), " ", std::isSame<decltype(value[Value::Tag::Integer]), i32&>, " ",
+               value == Value::Tag::Integer);
+  packs();
+  packs(host);
+  packs(host, derived);
+  numbers(host);
+  numbers<Host, 1, 2>(host);
+  Keyed keyed;
+  std::println("elements ", elements(), " ", elements(host, host.row), " ", elements(keyed, derived));
+}

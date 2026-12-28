@@ -1,0 +1,12 @@
+functions 4 8 1 2 8 false
+lists 8 12 8 true
+closures 1 8 8 2
+members 4 2 8 6 1 6 8
+converted 8 4 2 1 false
+typed union 4 true true
+packs 1 1 4 8 2 true
+packs 2 2 4 8 3 true
+packs 3 3 4 8 4 true
+numbers 1 8 true
+numbers 3 8 false
+elements 0 4 10

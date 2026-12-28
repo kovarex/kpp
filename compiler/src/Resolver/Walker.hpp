@@ -243,6 +243,16 @@
     // noexcept and the operators kept their own type, so a template stayed a candidate and a requirement
     // held where C++ has a substitution failure. A body's walk keeps an operand's error to the operand.
     const Ty* formedOnly(const Ty* t, const Expr* a, const Expr* b = nullptr, const Expr* c = nullptr);
+    // Code generation says what it cannot make, and makes nothing of what is not evaluated, the operand of decltype, noexcept, sizeof or
+    // typeid: a part of it that is no expression, `h[1]` in `sizeof(twice(h[1]))` of an h without an operator[], is said here where
+    // nothing else is said of it. In a probe it counts as an error. Whether there is none.
+    bool checkUnevaluated(Expr* operand);
+    // The first part of e that has no type while each of its own parts has one; null where there is none, or where one of its own is
+    // not told yet (the variable of a `for constexpr` in a lambda). Of an expansion, in an instance, what its walk left of the first
+    // element that has one (typeOfExpansion).
+    Expr* untypedPart(Expr* e) const;
+    // Why e has none: "int32 has no member 'x'".
+    std::string untypedText(const Expr* e) const;
     // Whether sizeof (alignof, with alignment) of a t, or of an expression of that type, is ill-formed ([expr.sizeof] 1,
     // [expr.alignof] 1): of a class that the program only declares, of void, of a function, of arrays of those, and sizeof
     // of an array without a length. Not of a t that the parameters of an enclosing template decide.
@@ -392,8 +402,8 @@
     // An error in an instance's body: counts once its function is emitted (an `if constexpr` branch
     // the walk could not decide may be the discarded one, and a member of a class template's
     // instance that nothing calls is never instantiated in C++: Array<const char, N>::fill).
-    // because, codegenSays: CheckerError's.
-    void reportInInstance(uint32_t token, std::string message, Node* because = nullptr, bool codegenSays = false);
+    // because, codegenSays, alone: CheckerError's.
+    void reportInInstance(uint32_t token, std::string message, Node* because = nullptr, bool codegenSays = false, bool alone = false);
     // Where an instance's copy a constant evaluation of the checker runs for this walk counts (ranInChecker), as an error
     // reported here would (reportInInstance): plain code's (plain, counting), with what an instance's walk's errors belong to
     // (in: its function, a generic lambda's copy for a call, its parameter for a default argument), or nowhere (neither: an
@@ -448,8 +458,8 @@
     void checkConstModification(uint32_t token, const Ty* object, const char* what, const Expr* operand = nullptr);
 
     // A checker error at token: in a template's instance once its function is emitted, never in the
-    // template's own walk (its instances say), nowhere while probing or in imported C. because, codegenSays: CheckerError's.
-    void reportCheck(uint32_t token, const std::string& message, Node* because = nullptr, bool codegenSays = false);
+    // template's own walk (its instances say), nowhere while probing or in imported C. because, codegenSays, alone: CheckerError's.
+    void reportCheck(uint32_t token, const std::string& message, Node* because = nullptr, bool codegenSays = false, bool alone = false);
     // A reference of type declared bound to an object that it does not bind (GlobalScope::bindingFault): an error naming what is
     // bound (what: `r`, `the result of get`). given: the initializer as an argument presents it (argumentType), an lvalue's a T&,
     // a brace list's own type; direct: of `T& r(x)`, `T& r{x}`, a constructor's initializer. (An object whose class converts it by
@@ -2120,10 +2130,6 @@
       noteRewrite(i->args[0]);
       noteRewrite(i->indexFirst);
     }
-
-    // `sizeof(view[0])` of a variable whose element through the subscripts a class's operator[] gives: the parser's
-    // reading of them as an expression (ArrayType::asIndex), to take in place of the array type, or none.
-    Expr* subscriptsThroughOperator(Type* t);
 
     // A lambda whose body names a Text (or a closure capturing one) of the function around it: its
     // closure holds the Text, so it is valid during the call only (holdsText).

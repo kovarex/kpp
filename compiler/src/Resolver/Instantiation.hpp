@@ -903,6 +903,10 @@
   // a template argument or a type written in it); true for a node it cannot look into.
   bool mentionsBound(Node* n, const Subst& s, int depth = 0);
 
+  // Whether a part of e depends on a template parameter, as the walk of the template's own code typed it: `twice(h.x)` of a `T h`,
+  // an i32 whatever T is.
+  bool dependentPart(Expr* e) const;
+
   // Whether expression n has a lambda in it (true for a node it cannot look into).
   static bool hasLambda(Node* n, int depth = 0);
   // Whether e, what a `decltype` in code has, holds a lambda and is typed for the arguments s by the walk of that code: the copy

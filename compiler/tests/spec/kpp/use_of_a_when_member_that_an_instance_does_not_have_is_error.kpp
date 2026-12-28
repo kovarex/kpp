@@ -1,13 +1,12 @@
 // spec: a use of a `when` member that the instance does not have is an error wherever it stands (design.md 19: "where the declaration does not exist there, the use is a compile error"): its size, its type, its address, its offset and a constant that reads it, as `object.member` and as `Class::member`, in a template's instance too
 // factorio: none; until 2026-12-26 sizeof, decltype and a constant took the member of the template, silently
+// error: use_of_a_when_member_that_an_instance_does_not_have_is_error.kpp:20: error: 'third' does not exist in S<1>: its `when` condition does not hold there (design.md 19)
 // error: use_of_a_when_member_that_an_instance_does_not_have_is_error.kpp:21: error: 'third' does not exist in S<1>: its `when` condition does not hold there (design.md 19)
 // error: use_of_a_when_member_that_an_instance_does_not_have_is_error.kpp:22: error: 'third' does not exist in S<1>: its `when` condition does not hold there (design.md 19)
 // error: use_of_a_when_member_that_an_instance_does_not_have_is_error.kpp:23: error: 'third' does not exist in S<1>: its `when` condition does not hold there (design.md 19)
 // error: use_of_a_when_member_that_an_instance_does_not_have_is_error.kpp:24: error: 'third' does not exist in S<1>: its `when` condition does not hold there (design.md 19)
-// error: use_of_a_when_member_that_an_instance_does_not_have_is_error.kpp:24: error: the constexpr variable CONSTANT is no constant: the compiler cannot evaluate `.third` (
 // error: use_of_a_when_member_that_an_instance_does_not_have_is_error.kpp:25: error: 'third' does not exist in S<1>: its `when` condition does not hold there (design.md 19)
 // error: use_of_a_when_member_that_an_instance_does_not_have_is_error.kpp:26: error: 'third' does not exist in S<1>: its `when` condition does not hold there (design.md 19)
-// error: use_of_a_when_member_that_an_instance_does_not_have_is_error.kpp:27: error: 'third' does not exist in S<1>: its `when` condition does not hold there (design.md 19)
 template<i32 N>
 struct S
 {

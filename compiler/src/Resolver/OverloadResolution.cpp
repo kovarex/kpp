@@ -3743,7 +3743,7 @@ auto GlobalScope::Impl::whenMemberHolds(Decl* m, const Subst& subst, int depth) 
     const Restore outer(deciding);
     deciding = &own;
     // (`when (Small<N>::value == 44)` of a `template<u8 N> struct Small`, for an N of 300)
-    const bool judged = typeWrites(m->when, effectiveParams(c), dc.scope, &dc.params, 0) & WRITES_Judged;
+    const bool judged = (typeWrites(m->when, effectiveParams(c), dc.scope, &dc.params, 0) & WRITES_Judged) || leavesPartsOut(m->when);
     if (std::string refused = judged ? refusedName(m, m->when, wctx) : std::string(); !refused.empty())
       constWhy() = refused;
     else
@@ -4066,14 +4066,30 @@ auto GlobalScope::Impl::namesRefused(Node* n, const Subst& s) -> bool
   return !without.pairs.empty() && mentionsBound(n, without);
 }
 
-auto GlobalScope::Impl::writesMember(Node* n, const TypeContext& ctx) -> bool
+// Whether x has an operand that nothing evaluates: `sizeof(h[1])`, `noexcept(h(1))`, `typeid(h.x)`.
+static bool measuresExpression(const Node* x)
+{
+  if (x->kind == NodeKind::NoexceptExpr || x->kind == NodeKind::TypeidExpr)
+    return true;
+  const auto* z = x->kind == NodeKind::SizeofExpr ? static_cast<const SizeofExpr*>(x) : nullptr;
+  return z && !z->isPack && (z->operand || (z->type && z->type->kind == NodeKind::ArrayType)); // (`sizeof(h[1])`: a type to the parser)
+}
+
+auto GlobalScope::Impl::holdsOperand(Node* n) -> bool
+{
+  bool found = false;
+  forEachNode(n, [&](Node* x) { found = found || measuresExpression(x); });
+  return found;
+}
+
+auto GlobalScope::Impl::mayMeanNothing(Node* n, const TypeContext& ctx) -> bool
 {
   bool writes = false;
   std::vector<const Node*> called; // (the names of the functions that calls name: whether one takes the call, the call tells)
   forEachNode(n, [&](Node* x) {
     const QualifiedName* name = x->kind == NodeKind::NamedType ? &static_cast<NamedType*>(x)->name
                                 : x->kind == NodeKind::NameExpr ? &static_cast<NameExpr*>(x)->name : nullptr;
-    writes = writes || x->kind == NodeKind::MemberExpr;
+    writes = writes || x->kind == NodeKind::MemberExpr || measuresExpression(x);
     if (x->kind == NodeKind::CallExpr)
       called.push_back(static_cast<CallExpr*>(x)->callee);
     if (writes || !name || name->parts.empty())
@@ -4094,12 +4110,12 @@ auto GlobalScope::Impl::writesMember(Node* n, const TypeContext& ctx) -> bool
 
 auto GlobalScope::Impl::refusedUnder(Node* written, const TypeContext& ctx) -> bool
 {
-  if (!written || !writesMember(written, ctx))
+  if (!written || !mayMeanNothing(written, ctx))
     return false;
   const Restore why(constWhy());
   Node* copy = nullptr;
   bool refused = false;
-  walkInSignature(written, ctx, copy, nullptr, true, nullptr, false, refused);
+  walkInSignature(written, ctx, copy, nullptr, true, nullptr, OperandOf::None, refused);
   return refused;
 }
 
@@ -4979,19 +4995,20 @@ auto GlobalScope::Impl::signatureNesting() -> SignatureNesting&
 }
 
 auto GlobalScope::Impl::typeOfSignatureExpression(Expr* e, const TypeContext& ctx, Expr** typed, const Ty* objectType, bool substituting,
-                                                  NamingClasses* through, bool ofDecltype) -> const Ty*
+                                                  NamingClasses* through, OperandOf operandOf) -> const Ty*
 {
   Node* copy = nullptr;
   bool refused = false;
-  const Ty* t = walkInSignature(e, ctx, copy, objectType, substituting, through, ofDecltype, refused);
+  const Ty* t = walkInSignature(e, ctx, copy, objectType, substituting, through, operandOf, refused);
   if (typed && copy)
     *typed = static_cast<Expr*>(copy);
   return refused ? types.unknown() : t;
 }
 
 auto GlobalScope::Impl::walkInSignature(Node* written, const TypeContext& ctx, Node*& copy, const Ty* objectType, bool substituting,
-                                        NamingClasses* through, bool ofDecltype, bool& refused, std::string* words) -> const Ty*
+                                        NamingClasses* through, OperandOf operandOf, bool& refused, std::string* words) -> const Ty*
 {
+  const bool ofDecltype = operandOf == OperandOf::Decltype;
   Expr* const e = isTypeNode(written) ? nullptr : static_cast<Expr*>(written);
   SignatureNesting& nesting = signatureNesting();
   FunctionDecl* f = ctx.function;
@@ -5080,6 +5097,8 @@ auto GlobalScope::Impl::walkInSignature(Node* written, const TypeContext& ctx, N
   const Ty* t = typed ? probe.walkExpr(typed) : nullptr;
   if (!typed)
     probe.walkTemplateArgument(copy);
+  else if (substituting && operandOf != OperandOf::None)
+    probe.checkUnevaluated(typed);
   // A name of several functions of which nothing in e chooses one, `decltype(f(over))` of an `f(...)`, is no valid expression either.
   // (Where e is the name itself, or a list, the target is the asker's: a template argument's parameter, a constant's type.)
   if (Expr* address = nullptr; substituting && typed && typed->kind != NodeKind::BraceInitExpr && (ofDecltype || !functionNamed(typed, address)))

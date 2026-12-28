@@ -134,6 +134,8 @@ struct CheckerError
   // The types of the instance it is in: it follows if one of them holds a type that is not known, which is asked when the errors
   // are shown, as most are of instances that no code uses and are none.
   std::vector<const Ty*> madeFor;
+  // Shown only where no other error stands in the text of because: what nobody else says of it (Walker::checkUnevaluated).
+  bool alone = false;
 };
 
 using ErrorLists = std::vector<const std::vector<CheckerError>*>;

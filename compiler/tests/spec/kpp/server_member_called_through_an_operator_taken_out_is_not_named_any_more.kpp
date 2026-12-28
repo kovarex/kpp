@@ -27,7 +27,7 @@ i32 main()
   std::println(noexcept(fixed->get()));
   return 0;
 }
-// error: .kpp:10: error: the noexcept operator does not decide a call through a pointer or a closure yet
+// error: .kpp:10: error: Table has no operator->
 //--- step: and put back
 struct Table
 {

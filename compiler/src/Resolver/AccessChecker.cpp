@@ -1162,7 +1162,7 @@ auto GlobalScope::Impl::expressionAccessible(Expr* e, Decl* code, const TypeCont
   std::string why = constWhy();
   Expr* typed = nullptr;
   NamingClasses through;
-  const Ty* t = typeOfSignatureExpression(e, ctx, &typed, nullptr, true, &through, type != nullptr);
+  const Ty* t = typeOfSignatureExpression(e, ctx, &typed, nullptr, true, &through, type ? OperandOf::Decltype : OperandOf::None);
   if (type)
     *type = t;
   constWhy() = why;
@@ -2632,7 +2632,7 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
       if (!plain)
         readEnumerator(cur);
       // (`enum class Size { Of = Small<N>::size };` of a `template<u8 N>` for an N of 300; an unscoped one's: checkInstanceNames)
-      if (!plain && e->isClass && ((writes(cur) & WRITES_Judged) || writesMember(cur->value, ectx)))
+      if (!plain && e->isClass && ((writes(cur) & WRITES_Judged) || mayMeanNothing(cur->value, ectx)))
         if (const std::string refused = refusedName(cur, cur->value, ectx); !refused.empty())
         {
           constWhy() = refused;

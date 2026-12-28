@@ -4716,14 +4716,6 @@ auto GlobalScope::Impl::convertTypeNow(Type* t, const TypeContext& ctx, int dept
       }
       // (and one with a part the template's own walk typed dependent: `decltype(t.size(), 1)` of a `T t`, whose int the
       // comma gives hides the call's dependence; until 2026-11-10 never typed anew, so it held for an int, silently)
-      auto dependentPart = [&](Expr* x)
-      {
-        bool found = false;
-        forEachNode(x, [&](Node* n) {
-          found = found || (uint8_t(n->kind) >= uint8_t(NodeKind::NameExpr) && static_cast<Expr*>(n)->ty && types.isDependent(static_cast<Expr*>(n)->ty));
-        });
-        return found;
-      };
       // (and one that names a function's parameter pack in the pattern of an expansion, `List<Wrap<decltype(values)>...>` of
       // `Ts&&... values`: the walk of the function's instance typed it with the pack whole. Until 2026-12-22 that was the type
       // for each element, `Wrap<A, B>` twice of an A and a B, silently.)
@@ -4741,7 +4733,7 @@ auto GlobalScope::Impl::convertTypeNow(Type* t, const TypeContext& ctx, int dept
         Expr* typedCopy = nullptr;
         NamingClasses through;
         const bool asksAccess = concrete && own.function;
-        const Ty* typed = typeOfSignatureExpression(d->expr, own, &typedCopy, nullptr, true, asksAccess ? &through : nullptr, true);
+        const Ty* typed = typeOfSignatureExpression(d->expr, own, &typedCopy, nullptr, true, asksAccess ? &through : nullptr, OperandOf::Decltype);
         if (typed && typed->isKnown() && !types.isDependent(typed))
         {
           // What it names must be accessible from the template's declaration, access checking being part of the
@@ -6241,6 +6233,16 @@ auto GlobalScope::Impl::astMentionsDecltype(Node* n, int depth) -> bool
       return false;
     default: return false;
   }
+}
+
+auto GlobalScope::Impl::dependentPart(Expr* e) const -> bool
+{
+  bool found = false;
+  forEachNode(e, [&](Node* n)
+  {
+    found = found || (n->kind >= NodeKind::NameExpr && static_cast<Expr*>(n)->ty && types.isDependent(static_cast<Expr*>(n)->ty));
+  });
+  return found;
 }
 
 auto GlobalScope::Impl::mentionsBound(Node* n, const Subst& s, int depth) -> bool
