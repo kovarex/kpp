@@ -1475,8 +1475,10 @@
   // arguments (or none) takes the others deduced from want, as the walk's bindTemplateAddress does, and is
   // that type's instance or none ([temp.deduct.funcaddr], [over.over]). An instance is held by its template and all of its
   // arguments, whatever explicit specialization gives it its body. No constant for a function that the name's written arguments do not
-  // fit (one that is no template has none).
-  std::optional<ConstValue> constFunctionAddress(FunctionDecl* f, const QualifiedName& name, const TypeContext& ctx, int depth, const Ty* want = nullptr);
+  // fit (one that is no template has none). in: the instance of its class whose f it is, where the asker knows it. Else, of a name that
+  // is the function of two bases (namedInstances), the one of want's type, and none where both are (several) or nothing is wanted.
+  std::optional<ConstValue> constFunctionAddress(FunctionDecl* f, const QualifiedName& name, const TypeContext& ctx, int depth, const Ty* want = nullptr,
+                                                 bool* several = nullptr, const Ty* in = nullptr);
   // The type of a function that the walk gave n: the one that a parameter or another target wants, which gives a template's arguments. Null
   // where it is not known.
   const Ty* recordedFunctionType(const NameExpr* n);

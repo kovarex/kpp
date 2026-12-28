@@ -2115,7 +2115,7 @@ const Ty* GlobalScope::memberInstance(const Ty* t, FunctionDecl* f, const std::v
   return impl->memberInstance(t, f, argTypes, object);
 }
 
-const Ty* GlobalScope::memberInstance(const Ty* t, const Decl* member) { return impl->memberInstance(t, member); }
+const Ty* GlobalScope::memberInstance(const Ty* t, const Decl* member, const Ty* type) { return impl->memberInstance(t, member, type); }
 
 GlobalScope::Deallocation GlobalScope::usualDeallocation(const Ty* t, bool overAligned)
 {

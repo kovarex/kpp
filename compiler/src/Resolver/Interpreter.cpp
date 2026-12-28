@@ -2542,6 +2542,9 @@ auto GlobalScope::Impl::constName(NameExpr* n, const TypeContext& ctx) -> std::o
                 n->resolved->parent->kind == NodeKind::FunctionDecl ? n->resolved : nullptr;
   if (local && l.found != Found::Local)
     return constValueOfDecl(local, ctx, 0);
+  std::vector<Entry> brought; // (`T::made` of a class that has it by `using Base::made;`)
+  if (!n->resolved)
+    l = namedThroughUsings(n->name, l, ctx, 1, brought);
   // `thrice` where a pointer is wanted (`Fn ops[] = {&twice, thrice}`): the function's address,
   // the overload the walk chose when the name has several.
   if (Decl* f = n->resolved && n->resolved->kind == NodeKind::FunctionDecl ? n->resolved : l.decl; f && f->kind == NodeKind::FunctionDecl)
@@ -4379,7 +4382,10 @@ auto GlobalScope::Impl::constMemberCall(CallExpr* c, const TypeContext& ctx, int
   const Ty* instance = !qualifierTy && c->calleeClass && !types.isDependent(c->calleeClass) ? c->calleeClass : nullptr;
   if (instance)
     qualifierTy = instance;
-  Subst bound = memberSubst(qualifierTy ? qualifierTy : object, qualified || instance ? (f->parent ? f->parent->ownScope : nullptr) : l.foundIn, depth + 1);
+  // (one that the object's class has by `using Base<i8>::get;`: its class's arguments, as a qualifier's)
+  auto isUsing = [](const Decl* d) { return d && d->kind == NodeKind::UsingNameDecl; };
+  const bool brought = isUsing(l.decl) || (l.overloads && std::any_of(l.overloads->begin(), l.overloads->end(), [&](const Entry& e) { return isUsing(e.decl); }));
+  Subst bound = memberSubst(qualifierTy ? qualifierTy : object, qualified || instance || brought ? (f->parent ? f->parent->ownScope : nullptr) : l.foundIn, depth + 1);
   const ConstParameters parameters = constParametersOf(c, f, bound, depth);
   std::vector<ConstValue> values;
   std::vector<std::optional<ConstPlace>> places; // what reference parameters refer to
@@ -9939,9 +9945,13 @@ auto GlobalScope::Impl::constInstanceOf(Decl* d, const QualifiedName& name, cons
   const Subst* own = withPacksWhole(ctx, whole, &params);
   const Ty* qualifier = nullptr;
   Subst s = name.qualified() ? qualifierSubst(name, ctx, depth + 1, lexicalScopeOf(d), &qualifier) : own ? *own : Subst{};
-  if (qualifier && qualifier->kind == TyKind::Class && d->kind == NodeKind::VariableDecl && !types.isDependent(qualifier))
+  if (qualifier && qualifier->kind == TyKind::Class && (d->kind == NodeKind::VariableDecl || d->kind == NodeKind::FunctionDecl) && !types.isDependent(qualifier))
+  {
     if (const Ty* in = memberInstance(qualifier, d)) // (of two bases that have it, the one that a using-declaration names)
       return in;
+    if (declaringClasses(qualifier, d).size() > 1)
+      return nullptr; // (a function that they name in both)
+  }
   for (Decl* p : params)
     if (!s.find(p))
       return nullptr;
@@ -10365,8 +10375,8 @@ auto GlobalScope::Impl::constArrayPlace(const ConstValue& v, const Ty* array, in
                        : constStaticTargetPlace(whole, type, depth);
 }
 
-auto GlobalScope::Impl::constFunctionAddress(FunctionDecl* f, const QualifiedName& name, const TypeContext& ctx, int depth, const Ty* want)
-  -> std::optional<ConstValue>
+auto GlobalScope::Impl::constFunctionAddress(FunctionDecl* f, const QualifiedName& name, const TypeContext& ctx, int depth, const Ty* want, bool* several,
+                                             const Ty* in) -> std::optional<ConstValue>
 {
   const NamePart& written = name.last();
   const bool member = calledOnObject(f);
@@ -10379,9 +10389,28 @@ auto GlobalScope::Impl::constFunctionAddress(FunctionDecl* f, const QualifiedNam
     want = nullptr;
   if (!f->templateParams.empty() && !want && !written.hasTemplateArgs)
     return std::nullopt; // (nothing gives its arguments)
+  if (!in)
+    if (const std::vector<const Ty*> instances = namedInstances(f, name, ctx, depth); instances.size() > 1)
+    {
+      std::optional<ConstValue> chosen;
+      for (size_t i = 0; want && i < instances.size(); ++i)
+      {
+        std::optional<ConstValue> one = constFunctionAddress(f, name, ctx, depth, want, nullptr, instances[i]);
+        if (!one || (one->type->inner != want && !losesNoexcept(one->type->inner, want)))
+          continue;
+        if (chosen)
+        {
+          if (several)
+            *several = true;
+          return std::nullopt; // ([over.over] 5: `using Base<i32>::count; using Base<i64>::count;`, both an `i32 (*)()`)
+        }
+        chosen = std::move(one);
+      }
+      return chosen;
+    }
   ConstTarget target;
   target.decl = f;
-  target.owner = constInstanceOf(f, name, ctx, depth);
+  target.owner = in ? in : constInstanceOf(f, name, ctx, depth);
   if (f->parent && f->parent->kind == NodeKind::ClassDecl && !effectiveParams(f->parent).empty() &&
       (!target.owner || !target.owner->isKnown() || types.isDependent(target.owner) || mentionsUnknown(target.owner)))
     return std::nullopt; // (a class template's member whose instance is not known here)
@@ -10440,13 +10469,14 @@ auto GlobalScope::Impl::constFunctionOf(const std::vector<FunctionDecl*>& functi
     return std::nullopt; // (several functions: a target's to choose)
   std::vector<FunctionOfTarget> matching;
   std::vector<ConstValue> addresses;
+  bool twice = false; // (one that is two bases' functions of the type)
   for (FunctionDecl* f : functions)
   {
     // (a function that is called on an object is a pointer to a member's alone, which its address is, never its name: [over.over] 3)
     const bool ofObjects = calledOnObject(f);
     if ((ofObjects && !address) || (want && ofObjects != toMember))
       continue;
-    std::optional<ConstValue> a = constFunctionAddress(f, name, ctx, depth + 1, want);
+    std::optional<ConstValue> a = constFunctionAddress(f, name, ctx, depth + 1, want, &twice);
     if (!a || (want && a->type->inner != want && !losesNoexcept(a->type->inner, want)))
       continue;
     Subst s = a->target->owner ? substFor(a->target->owner) : Subst{};
@@ -10462,6 +10492,7 @@ auto GlobalScope::Impl::constFunctionOf(const std::vector<FunctionDecl*>& functi
     best = chooseForTarget(matching, want->args.size(), resolved, several);
   else
     several = std::any_of(matching.begin(), matching.end(), [&](const FunctionOfTarget& m) { return m.function != matching[0].function && !sameFunction(matching[0].function, m.function); });
+  several = several || twice;
   return best < matching.size() && !several ? std::optional<ConstValue>(std::move(addresses[best])) : std::nullopt;
 }
 
@@ -10473,7 +10504,8 @@ auto GlobalScope::Impl::constOverloadOfType(NameExpr* n, const Ty* want, const T
   want = want && want->kind != TyKind::Function ? want->inner : want;
   if (!n || n->name.empty() || !want || want->kind != TyKind::Function || types.isDependent(want) || constLocal(n, ctx))
     return std::nullopt;
-  const Lookup l = throughNamespaceUsing(lookupQualified(n->name, ctx, depth + 1), depth);
+  std::vector<Entry> brought; // (by a class's using-declaration)
+  const Lookup l = namedThroughUsings(n->name, throughNamespaceUsing(lookupQualified(n->name, ctx, depth + 1), depth), ctx, depth + 1, brought);
   if (!l.decl || l.decl->kind != NodeKind::FunctionDecl)
     return std::nullopt;
   const std::vector<FunctionDecl*> functions = functionsNamed(l);
@@ -10498,10 +10530,11 @@ auto GlobalScope::Impl::constAddressOf(Expr* operand, const TypeContext& ctx, in
     auto* n = static_cast<NameExpr*>(x);
     Decl* d = n->resolved;
     Lookup l;
+    std::vector<Entry> brought; // (`&T::made` of a class that has it by `using Base::made;`)
     const bool lookedUp = !d || d->kind == NodeKind::TemplateParamDecl;
     if (lookedUp)
     {
-      l = throughNamespaceUsing(lookupQualified(n->name, ctx, depth + 1), depth);
+      l = namedThroughUsings(n->name, throughNamespaceUsing(lookupQualified(n->name, ctx, depth + 1), depth), ctx, depth + 1, brought);
       d = l.decl;
     }
     if (d && d->kind == NodeKind::FunctionDecl && want) // `&thrice`: of the name's functions the one of want's type

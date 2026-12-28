@@ -1,0 +1,189 @@
+// spec: a function that a class has by a using-declaration, named for its value through the class (`&Opened::made`, `Opened::made`), is that function: a static one and a member function, an overloaded one by its target, a function template by its arguments, and of two bases that are instances of one class template the one that the using-declaration names; in a variable, an argument, a template argument, a comparison, sizeof and decltype, in plain code and in a template's instance
+// factorio: none; until 2026-12-28 the template argument `&Second::made` was the first base's function, whichever the using-declaration names, without a word (the line `template argument` was 4 4 8 42 64 108), and a variable, a target and a comparison of most of the others were code generation's errors ("codegen does not support taking the address of made yet")
+i32 main()
+{
+  auto address = &Opened::made;
+  auto name = Opened::made;
+  auto again = &Again::made;
+  auto member = &Opened::get;
+  auto many = &Opened::many<i16>;
+  Opened opened;
+  std::println("variable ", address(), " ", name(), " ", again(), " ", (opened.*member)(), " ", many(1));
+
+  i32 (*kind)(i32) = &Opened::kind;
+  i32 (*real)(f64) = Again::kind;
+  i32 (Base::*over)(i32) const = &Opened::over;
+  i32 (Opened::*ownOver)(f64) const = &Opened::over;
+  std::println("target ", kind(1), " ", real(1.0), " ", (opened.*over)(1), " ", (opened.*ownOver)(1.0));
+  std::println("argument ", call(&Opened::made), " ", call(Again::made), " ", callKind(&Opened::kind), " ",
+               callMember(&Opened::get), " ", later());
+
+  auto second = &Second::made;
+  auto further = Further::made;
+  auto late = &Late<i8>::made;
+  std::println("second ", second(), " ", further(), " ", late(), " ", call(&Second::made), " ", call(Late<i16>::made));
+  auto manySecond = &Second::many<i16>;
+  auto manyLate = &Late<i8>::many<i64>;
+  std::println("many ", manySecond(), " ", manyLate());
+  i32 (*kindSecond)(i8) = &Second::kind;
+  i32 (*kindLate)(i16) = Late<i16>::kind;
+  std::println("kind ", kindSecond(1), " ", kindLate(1));
+
+  Second object;
+  Further furtherObject;
+  Late<i8> lateObject;
+  auto get = &Second::get;
+  auto getLate = &Late<i8>::get;
+  i32 (Further::*getFurther)() const = &Further::get;
+  auto turn = &Second::turn;
+  i32 (Further::*turnFurther)() const = &Further::turn;
+  std::println("member ", (object.*get)(), " ", (lateObject.*getLate)(), " ", (furtherObject.*getFurther)(), " ",
+               (object.*turn)(), " ", (furtherObject.*turnFurther)());
+
+  std::println("template argument ", Call<&Second::made>::run(), " ", Call<Further::made>::run(), " ",
+               Call<&Late<i8>::made>::run(), " ", Call<&Second::many<i16>>::run(), " ", CallOn<&Second::get>::run(object), " ",
+               CallOn<&Late<i8>::get>::run(lateObject));
+  std::println("equal ", &Second::made == &Some<i8>::made, " ", &Second::made == &Some<i32>::made, " ",
+               &Late<i8>::made == &Some<i8>::made, " ", &Opened::made == &Base::made);
+  std::println("type ", std::isSame<decltype(&Second::get), i32 (Some<i8>::*)() const>, " ",
+               std::isSame<decltype(&Second::kind), i32 (*)(i8)>, " ",
+               std::isSame<decltype(&Late<i16>::kind), i32 (*)(i16)>, " ",
+               std::isSame<decltype(&Opened::get), i32 (Base::*)() const>, " ",
+               sizeof(Second::value()), sizeof(Late<i16>::value()));
+  constexpr i32 (*FIXED)() = &Second::fixed;
+  constexpr i32 VALUE = FIXED();
+  static_assert(VALUE == 41 && &Second::fixed == &Some<i8>::fixed);
+  std::println("constant ", FIXED(), " ", VALUE);
+
+  std::println("instance ", inInstance<Opened>(), " ", inInstance<Again>(), " ", inInstance<Base>());
+  std::println("of two ", ofTwo<Second>(), " ", ofTwo<Further>(), " ", ofTwo<Late<i8>>(), " ", ofTwo<Some<i8>>());
+  std::println("inside ", Late<i8>().inside(), " ", Late<i32>().inside());
+  return 0;
+}
+
+struct Base
+{
+  static i32 made() { return 5; }
+  static i32 kind(i32) { return 14; }
+  static i32 kind(f64) { return 15; }
+  template<typename U>
+  static i32 many(U) { return 20 + i32(sizeof(U)); }
+  i32 get() const { return 6; }
+  i32 over(i32) const { return 7; }
+  i32 over(f64) const { return 8; }
+};
+
+struct Opened : Base
+{
+  using Base::made;
+  using Base::kind;
+  using Base::many;
+  using Base::get;
+  using Base::over;
+};
+
+struct Again : Opened
+{
+};
+
+template<typename T>
+class Some
+{
+public:
+  T held = T(2 + sizeof(T));
+
+  static i32 made() { return sizeof(T); }
+  static i32 kind(T) { return 10 + sizeof(T); }
+  static T value() { return T(1); }
+  static constexpr i32 fixed() { return 40 + sizeof(T); }
+  template<typename U>
+  static i32 many() { return sizeof(T) * 10 + sizeof(U); }
+  i32 get() const { return i32(this.held) * 10 + sizeof(T); }
+  virtual i32 turn() const { return 60 + sizeof(T) + i32(this.held); }
+};
+
+// Two instances of one class template: each has a function of the name.
+class Second : public Some<i32>, public Some<i8>
+{
+public:
+  using Some<i8>::made;
+  using Some<i8>::kind;
+  using Some<i8>::value;
+  using Some<i8>::fixed;
+  using Some<i8>::many;
+  using Some<i8>::get;
+  using Some<i8>::turn;
+};
+
+class Further : public Second
+{
+public:
+  using Second::made;
+  using Second::kind;
+  using Second::get;
+  using Second::turn;
+};
+
+template<typename T>
+class Late : public Some<i64>, public Some<T>
+{
+public:
+  using Some<T>::made;
+  using Some<T>::kind;
+  using Some<T>::value;
+  using Some<T>::many;
+  using Some<T>::get;
+
+  i32 inside() const
+  {
+    auto made = &This::made;
+    auto get = &Late::get;
+    i32 (*kind)(T) = &This::kind;
+    return made() * 1000 + (this.*get)() * 10 + kind(1);
+  }
+};
+
+i32 call(i32 (*f)()) { return f(); }
+i32 callKind(i32 (*f)(i32)) { return f(1); }
+
+i32 callMember(i32 (Base::*f)() const)
+{
+  Base base;
+  return (base.*f)();
+}
+
+i32 later(i32 (*f)() = &Second::made) { return f(); }
+
+template<auto F>
+struct Call
+{
+  static i32 run() { return F(); }
+};
+
+template<auto F>
+struct CallOn
+{
+  template<typename O>
+  static i32 run(const O& object) { return (object.*F)(); }
+};
+
+template<typename T>
+i32 inInstance()
+{
+  auto made = &T::made;
+  auto get = &T::get;
+  i32 (*kind)(i32) = &T::kind;
+  T object;
+  return made() * 1000 + (object.*get)() * 100 + kind(1) + callKind(T::kind) - 14;
+}
+
+template<typename T>
+i32 ofTwo()
+{
+  auto made = &T::made;
+  auto name = T::made;
+  auto get = &T::get;
+  i32 (*kind)(i8) = &T::kind;
+  T object;
+  return made() * 10000 + name() * 1000 + kind(1) * 10 + (object.*get)() + call(&T::made);
+}

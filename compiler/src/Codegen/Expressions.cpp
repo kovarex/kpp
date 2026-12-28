@@ -678,7 +678,7 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
           // whose arguments are the code's. (Until 2026-12-25 named after the class: a second function, with static locals of its
           // own, beside the one that `Local::next()` calls.)
           if (classTy)
-            if (const Ty* declaring = instantiationIn(classTy, global.owningClass(f), e);
+            if (const Ty* declaring = memberInstance(classTy, f, e);
                 declaring && (!declaring->args.empty() || !global.classArgsOf(declaring).empty()))
               classTy = declaring;
           if (!classTy)
@@ -2490,7 +2490,7 @@ auto codegen::Emitter::memberFunctionPointer(FunctionDecl* f, const Ty* cls, con
   const Ty* key = canonicalClass(cls, at);
   const Ty* owner = key;
   if (Decl* ownerDecl = global.owningClass(f); ownerDecl && ownerDecl->kind == NodeKind::ClassDecl && classDef(ownerDecl, at) != classDef(key->decl, at))
-    if (const Ty* base = baseInstantiation(key, ownerDecl, at))
+    if (const Ty* base = memberInstance(key, f, at))
       owner = base;
   std::vector<std::pair<std::string, uint32_t>> path;
   if (owner != key)

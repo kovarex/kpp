@@ -1668,6 +1668,9 @@
 
     // The functions that n names, as Impl::functionsNamed gives them.
     std::vector<FunctionDecl*> functionsFound(NameExpr* n);
+    // Whether one of them is two functions by the name n, those of two bases (Impl::namedInstances): n then names several, however few
+    // declarations they have.
+    bool namesInstances(const NameExpr* n, const std::vector<FunctionDecl*>& functions);
 
     // Whether the argument a of a call is the name of several functions, alone or under `&` (`Expression::computeConstant` with an
     // overload for one constant and one for a Vector of them), or of a function template whose arguments are not all written: out is then

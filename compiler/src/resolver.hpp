@@ -1691,9 +1691,10 @@ public:
   // each one's operator==) the one whose function the arguments' types and the object choose, as the walk ranked them. Null
   // where t has none, or they choose neither.
   const Ty* memberInstance(const Ty* t, FunctionDecl* f, const std::vector<const Ty*>& argTypes, const Ty* object);
-  // The class whose member, a data member or an enumerator, its name in class t is: t or one of its bases. Of two instances of
-  // one class template among them the one that a using-declaration names (`using Base<i64>::value;`), else the first.
-  const Ty* memberInstance(const Ty* t, const Decl* member);
+  // The class whose member its name in class t is: t or one of its bases. Of two instances of one class template among them the
+  // one that a using-declaration names (`using Base<i64>::value;`), else the first; of a function that they name in both the one where
+  // its type is type, none without one.
+  const Ty* memberInstance(const Ty* t, const Decl* member, const Ty* type = nullptr);
   // The usual deallocation function that a delete of an object of class t calls ([expr.delete] 10): of its class's own operator
   // delete, or the bases' that its lookup finds, a using-declaration's among them. overAligned: whether t is aligned to more than
   // new gives by itself, so that the forms with a std::align_val_t go first.

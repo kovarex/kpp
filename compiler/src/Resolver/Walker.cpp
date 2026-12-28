@@ -6131,9 +6131,12 @@ auto GlobalScope::Impl::Walker::argumentsForm(const QualifiedName& name) -> bool
       auto* param = static_cast<TemplateParamDecl*>(parameterFor(primary, i));
       if (param && (param->isType || !param->innerParams.empty()))
       {
+        const Ty* given = impl.templateArgument(args[i], param, ctx(), 0);
+        if (given && given->isKnown() && !param->innerParams.empty())
+          continue; // (an alias template, whose name alone is a type nowhere: `Detected<WithChar, T>::value`)
         // (`Pair<i32, typename T::Own>::COUNT == 1` for a T whose Own is a constant: an operator has a type whatever its operands
         // are, so what the name is written in would form without it)
-        if (const Ty* given = impl.templateArgument(args[i], param, ctx(), 0); given && given->isRefused() && (activeSubst || !inGenericTemplate()))
+        if (given && given->isRefused() && (activeSubst || !inGenericTemplate()))
           ++probeErrors;
         return false;
       }
@@ -6314,6 +6317,11 @@ auto GlobalScope::Impl::Walker::resolveName(NameExpr* e) -> const Ty*
       usingNames = named;
     }
   }
+  // The functions that a class's using-declaration brings in, named for their value: `&Opened::made`, with `using Base::made;` in Opened.
+  std::vector<Entry> brought;
+  if (l.found == Found::Member && !l.ambiguousWith)
+    if (Lookup functions = impl.namedThroughUsings(e->name, l, ctx(), 0, brought); functions.decl && functions.decl->kind == NodeKind::FunctionDecl)
+      l = functions;
   // A name of several functions without template arguments is typed as its first plain function, not as a template declared
   // before it, whose type no argument deduces here: an operator's candidates are chosen by its operands' types, so `out << hex`
   // beside a `template<typename T> DigitsText hex(T, i32)` found no operator<< taking a pointer to hex(Ios&), and the name was
@@ -6344,6 +6352,8 @@ auto GlobalScope::Impl::Walker::resolveName(NameExpr* e) -> const Ty*
       l.decl = f;
       l.overloads = nullptr;
     }
+  if (!brought.empty() && l.decl && l.decl->parent && l.decl->parent->ownScope)
+    l.foundIn = l.decl->parent->ownScope; // (each of them is a member of its own class)
   // A variable template's specialization declared before the template, in a file read earlier (Blender's
   // is_trivial_extended_v<GVArrayImpl_For_GSpan_final> of BLI_generic_virtual_array.kpp, its template in
   // BLI_memory_utils.kpp): the name is the template's (until 2026-12-22 "is a variable, not a template").
@@ -6424,7 +6434,7 @@ auto GlobalScope::Impl::Walker::resolveName(NameExpr* e) -> const Ty*
     // `IsSmall::value` with `struct IsSmall : Constant<bool, true> {}`: a member of a template
     // base takes that base instantiation's arguments.
     if (q->kind == TyKind::Class && (!q->args.empty() || (q->decl && q->decl->ownScope != l.foundIn)))
-      if (Subst s = impl.memberSubst(q, l.foundIn, 0); !s.pairs.empty())
+      if (Subst s = l.decl->kind == NodeKind::FunctionDecl ? impl.memberSubst(q, l.decl, l.foundIn, 0) : impl.memberSubst(q, l.foundIn, 0); !s.pairs.empty())
       {
         // `&Direct<i32>::check<No>` of a member function template: under its explicit arguments too, as a class's that is no
         // template (typeOfResolvedName). Until 2026-11-30 they were dropped, so its signature formed for any of them: Unreal's
@@ -8442,9 +8452,44 @@ auto GlobalScope::Impl::memberInstance(const Ty* t, FunctionDecl* f, const std::
   return declaringClass(t, f, in);
 }
 
-auto GlobalScope::Impl::memberInstance(const Ty* t, const Decl* member) -> const Ty*
+auto GlobalScope::Impl::namedInstances(const Ty* t, const FunctionDecl* f) -> std::vector<const Ty*>
+{
+  std::vector<const Ty*> named;
+  if (declaringClasses(t, f).size() < 2)
+    return named;
+  const MemberFunctions set = memberFunctions(t, functionSymbol(f->name));
+  for (size_t i = 0; i < set.functions.size(); ++i)
+    if (set.functions[i] == f)
+    {
+      const int32_t instance = i < set.instances.entry.size() ? set.instances.entry[i] : -1;
+      const Ty* in = declaringClass(t, f, instance >= 0 && size_t(instance) < set.instances.classes.size() ? set.instances.classes[instance] : nullptr);
+      if (in && std::find(named.begin(), named.end(), in) == named.end())
+        named.push_back(in);
+    }
+  return named;
+}
+
+auto GlobalScope::Impl::memberInstance(const Ty* t, const Decl* member, const Ty* type) -> const Ty*
 {
   const std::vector<const Ty*> declaring = declaringClasses(t, member);
+  if (declaring.size() > 1 && member->kind == NodeKind::FunctionDecl)
+    if (const std::vector<const Ty*> named = namedInstances(t, static_cast<const FunctionDecl*>(member)); !named.empty())
+    {
+      if (named.size() == 1)
+        return named[0];
+      const Ty* chosen = nullptr;
+      for (const Ty* in : named)
+      {
+        const Subst s = substFor(in);
+        const Ty* own = type ? namedType(const_cast<Decl*>(member), &s) : nullptr;
+        if (!own || (own != type && !losesNoexcept(own, type)))
+          continue;
+        if (chosen)
+          return nullptr;
+        chosen = in;
+      }
+      return chosen;
+    }
   const uint32_t symbol = member->kind == NodeKind::EnumeratorDecl ? static_cast<const EnumeratorDecl*>(member)->name
                         : member->kind == NodeKind::VariableDecl && !static_cast<const VariableDecl*>(member)->name.empty()
                             ? static_cast<const VariableDecl*>(member)->name.last().symbol : UINT32_MAX;
@@ -10876,6 +10921,8 @@ auto GlobalScope::Impl::Walker::namesFunctionsWithoutTarget(Expr* e) -> bool
   if (NameExpr* n = functionNamed(e, address))
   {
     const std::vector<FunctionDecl*> functions = functionsFound(n);
+    if (namesInstances(n, functions))
+      return true;
     if (n->name.last().hasTemplateArgs && namesSeveralTemplates(n, functions))
       return !identifiedBy(functions, n->name.last());
     if (n->name.last().hasTemplateArgs)
@@ -10914,9 +10961,17 @@ auto GlobalScope::Impl::Walker::functionsFound(NameExpr* n) -> std::vector<Funct
   Lookup l = lookupHere(n->name);
   if (l.found == Found::No && n->name.parts.size() > 1)
     l = memberOfQualifierInstance(n, ofInstance);
+  std::vector<Entry> brought;
   if (l.found == Found::Global)
     l = impl.withNamespaceUsings(l, 0);
+  else if (l.found == Found::Member && !l.ambiguousWith)
+    l = impl.namedThroughUsings(n->name, l, ctx(), 0, brought);
   return impl.functionsNamed(l);
+}
+
+auto GlobalScope::Impl::Walker::namesInstances(const NameExpr* n, const std::vector<FunctionDecl*>& functions) -> bool
+{
+  return std::any_of(functions.begin(), functions.end(), [&](const FunctionDecl* f) { return impl.namedInstances(f, n->name, ctx(), 0).size() > 1; });
 }
 
 auto GlobalScope::Impl::Walker::namesSeveralTemplates(const NameExpr* n, const std::vector<FunctionDecl*>& functions) -> bool
@@ -11027,8 +11082,15 @@ auto GlobalScope::Impl::Walker::checkFunctionNamesBound(size_t from) -> void
         if (std::none_of(functions.begin(), functions.end(), [&](FunctionDecl* o) { return impl.sameFunction(o, f); }))
         {
           functions.push_back(f);
-          const Ty* ft = impl.settledFunctionType(f, nullptr);
-          places.push_back((ft ? types.toString(ft, &symbols) + " at " : std::string()) + Impl::placeFrom(file, f->file, f->token));
+          auto add = [&](const Ty* ft) { places.push_back((ft ? types.toString(ft, &symbols) + " at " : std::string()) + Impl::placeFrom(file, f->file, f->token)); };
+          const std::vector<const Ty*> instances = impl.namedInstances(f, use.name->name, ctx(), 0);
+          for (const Ty* in : instances)
+          {
+            const Subst s = impl.substFor(in);
+            add(impl.settledFunctionType(f, &s));
+          }
+          if (instances.empty())
+            add(impl.settledFunctionType(f, nullptr));
         }
     std::sort(places.begin(), places.end());
     constexpr size_t SHOWN = 6;
@@ -11180,7 +11242,8 @@ auto GlobalScope::Impl::Walker::functionSetArgument(Expr* a, FunctionSet& out) -
   // (each function once: until 2026-12-23 `apply(::toupper)` was a set, for glibc declares its toupper and defines it inline, and a
   // template's `F f` deduced nothing)
   FunctionDecl* only = impl.onlyFunction(functions);
-  if (functions.empty() || (only && only->templateParams.empty()))
+  const bool instances = namesInstances(n, functions);
+  if (functions.empty() || (only && only->templateParams.empty() && !instances))
     return false;
   const NamePart& written = n->name.last();
   if (written.hasTemplateArgs)
@@ -11191,7 +11254,7 @@ auto GlobalScope::Impl::Walker::functionSetArgument(Expr* a, FunctionSet& out) -
     std::copy_if(functions.begin(), functions.end(), std::back_inserter(templates), [](FunctionDecl* f) { return !f->templateParams.empty(); });
     if (templates.empty())
       return false;
-    if (FunctionDecl* f = impl.onlyFunction(templates))
+    if (FunctionDecl* f = instances ? nullptr : impl.onlyFunction(templates))
     {
       Subst s;
       bindExplicitArgs(f, written, Span<Expr*>{}, s, false);
@@ -11224,7 +11287,7 @@ auto GlobalScope::Impl::Walker::bindTemplateAddress(Expr* a, const Ty* target) -
   std::vector<FunctionDecl*> functions = functionsFound(n);
   if (functions.empty())
     functions.push_back(static_cast<FunctionDecl*>(n->resolved)); // (a name that its own lookup does not find again)
-  if (const FunctionDecl* only = impl.onlyFunction(functions); only && only->templateParams.empty())
+  if (const FunctionDecl* only = impl.onlyFunction(functions); only && only->templateParams.empty() && !namesInstances(n, functions))
     return;
   const Ty* t = types.unqualified(types.stripRef(target));
   if (t->kind == TyKind::Class)
@@ -11421,7 +11484,7 @@ auto GlobalScope::Impl::Walker::memberPointerClass(NameExpr* n, Decl* d) -> cons
     q = q ? types.unqualified(types.stripRef(q)) : nullptr;
     if (q && q->kind == TyKind::Class && q->isKnown() && !types.isDependent(q))
     {
-      const Ty* declaring = d->kind == NodeKind::VariableDecl ? impl.memberInstance(q, d) : impl.instantiationOfBase(q, impl.classScopeOf(q), d->parent->ownScope, 0);
+      const Ty* declaring = impl.memberInstance(q, d);
       if (declaring && !types.isDependent(declaring))
         owner = declaring;
     }

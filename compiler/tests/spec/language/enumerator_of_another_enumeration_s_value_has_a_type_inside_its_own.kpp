@@ -1,0 +1,94 @@
+// spec: an enumerator whose value is another enumeration's has the type that holds that one's values inside its own enumeration already ([dcl.enum] 5): the enumerators after it use it in a call of an overloaded function, in sizeof, decltype, a condition and an operator, in a program's enumeration, a class's and a function's, and in those of a class template's and a function template's instance
+// factorio: none; until 2026-12-28 the call, sizeof and decltype were "codegen does not support the enumerator CALLED, no constant the compiler could evaluate yet"
+i32 main()
+{
+  std::println("program ", i32(NOT), i32(OR), i32(CHOICE), i32(SUM), " ", i32(CALLED), i32(BYTES), i32(SAME), i32(MASKED));
+  std::println("class ", i32(Plain::NOT), i32(Plain::OR), i32(Plain::CHOICE), i32(Plain::SUM), " ", i32(Plain::CALLED),
+               i32(Plain::BYTES), i32(Plain::SAME), i32(Plain::MASKED));
+  enum
+  {
+    FIRST = Row::STRIDE,
+    LOCAL_NOT = !FIRST,
+    LOCAL_CALLED = kind(FIRST),
+    LOCAL_BYTES = sizeof(FIRST)
+  };
+  std::println("function ", i32(LOCAL_NOT), " ", i32(LOCAL_CALLED), i32(LOCAL_BYTES));
+  std::println("class template ", i32(Of<Row>::NOT), i32(Of<Row>::OR), i32(Of<Row>::CHOICE), i32(Of<Row>::SUM), " ",
+               i32(Of<Row>::CALLED), i32(Of<Row>::BYTES), i32(Of<Row>::SAME), " ", i32(Of<Wide>::CALLED), i32(Of<Wide>::SAME));
+  std::println("function template ", inFunction<Row>(), " ", inFunction<Wide>());
+  return 0;
+}
+
+struct Row
+{
+  enum { STRIDE = 2, SIZE = -1 };
+};
+
+struct Wide
+{
+  enum : u32 { STRIDE = 4000000000 };
+};
+
+constexpr i32 kind(i32) { return 1; }
+constexpr i32 kind(u32) { return 2; }
+constexpr i32 kind(f64) { return 3; }
+
+enum
+{
+  FIRST = Row::STRIDE,
+  NOT = !FIRST,
+  OR = FIRST || false,
+  CHOICE = FIRST ? 7 : 8,
+  SUM = FIRST + 1,
+  CALLED = kind(FIRST),
+  BYTES = sizeof(FIRST),
+  SAME = std::isSame<decltype(+FIRST), i32> ? 5 : 6,
+  WIDE = Wide::STRIDE,
+  MASKED = kind(WIDE)
+};
+
+struct Plain
+{
+  enum
+  {
+    FIRST = Row::STRIDE,
+    NOT = !FIRST,
+    OR = FIRST || false,
+    CHOICE = FIRST ? 7 : 8,
+    SUM = FIRST + 1,
+    CALLED = kind(FIRST),
+    BYTES = sizeof(FIRST),
+    SAME = std::isSame<decltype(+FIRST), i32> ? 5 : 6,
+    WIDE = Wide::STRIDE,
+    MASKED = kind(WIDE)
+  };
+};
+
+template<typename T>
+struct Of
+{
+  enum
+  {
+    FIRST = T::STRIDE,
+    NOT = !FIRST,
+    OR = FIRST || false,
+    CHOICE = FIRST ? 7 : 8,
+    SUM = (FIRST & 1) + 3,
+    CALLED = kind(FIRST),
+    BYTES = sizeof(FIRST),
+    SAME = std::isSame<decltype(+FIRST), i32> ? 5 : 6
+  };
+};
+
+template<typename T>
+i32 inFunction()
+{
+  enum
+  {
+    FIRST = T::STRIDE,
+    SECOND = !FIRST,
+    CALLED = kind(FIRST),
+    SAME = std::isSame<decltype(+FIRST), i32> ? 5 : 6
+  };
+  return i32(SECOND) * 100 + i32(CALLED) * 10 + i32(SAME);
+}
