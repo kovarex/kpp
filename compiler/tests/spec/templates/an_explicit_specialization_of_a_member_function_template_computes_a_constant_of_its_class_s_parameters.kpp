@@ -1,0 +1,37 @@
+// spec: an explicit specialization of a member function template that is written in its class template may compute a constant of the class's parameters, `template<> i32 value<i32(sizeof(T))>()` in Outer<T>, also inside a type that it writes or that its parameters give: it is each instance's, for that one's arguments ([temp.expl.spec] 3)
+// found 2026-12-28: beside Unreal's Lyra; such a specialization was never taken, and the template's own body ran, silently
+template<typename A, typename B> struct Pair { };
+template<i32 N> struct Num { };
+template<typename T> struct Outer
+{
+  template<i32 N> static i32 value() { return 1; }
+  template<> i32 value<i32(sizeof(T))>() { return i32(sizeof(T)) + 10; }
+  template<typename U> static constexpr i32 typed() { return 2; }
+  template<> constexpr i32 typed<Pair<T, Num<i32(sizeof(T))>>>() { return i32(sizeof(T)) + 20; }
+  template<typename U> static i32 given(U) { return 3; }
+  template<> i32 given(Num<i32(sizeof(T))>) { return i32(sizeof(T)) + 30; }
+  template<typename U, i32 N = i32(sizeof(T))> i32 left(U) const { return 4; }
+  template<> i32 left<T*>(T*) const { return i32(sizeof(T)) + 40; }
+  template<typename U> static i32 named() { return 5; }
+  template<> i32 named<Pair<T, i8>>() { return i32(sizeof(T)) + 50; }
+};
+template<i32 K, typename... Ts> struct Packed
+{
+  template<i32 N> static i32 next() { return 1; }
+  template<> i32 next<K + 1>() { return K * 10; }
+  template<i32 N> static i32 many() { return 2; }
+  template<> i32 many<i32(sizeof...(Ts))>() { return i32(sizeof...(Ts)) * 10; }
+};
+i32 main()
+{
+  constexpr i32 a = Outer<i16>::typed<Pair<i16, Num<2>>>(), b = Outer<i16>::typed<Pair<i16, Num<8>>>();
+  std::println(Outer<i16>::value<2>(), " ", Outer<i16>::value<8>(), " ", Outer<i64>::value<8>(), " ", Outer<i64>::value<2>());
+  std::println(a, " ", b, " ", Outer<i16>::typed<Pair<i16, Num<2>>>(), " ", Outer<i64>::typed<Pair<i64, Num<2>>>(), " ", Outer<i64>::typed<Pair<i64, Num<8>>>());
+  std::println(Outer<i16>::given(Num<2>()), " ", Outer<i16>::given(Num<8>()), " ", Outer<i64>::given(Num<8>()));
+  i16 one = 1;
+  i64 two = 2;
+  std::println(Outer<i16>().left(&one), " ", Outer<i16>().left(&two), " ", Outer<i64>().left(&two), " ", Outer<i64>().left<i64*, 7>(&two));
+  std::println(Outer<i16>::named<Pair<i16, i8>>(), " ", Outer<i16>::named<Pair<i8, i8>>(), " ", Outer<i64>::named<Pair<i64, i8>>());
+  std::println(Packed<3>::next<4>(), " ", Packed<3>::next<3>(), " ", Packed<5>::next<6>(), " ", Packed<5, i8, i8>::many<2>(), " ", Packed<5, i8, i8>::many<3>(), " ", Packed<5>::many<0>());
+  return 0;
+}
