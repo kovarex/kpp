@@ -1,0 +1,54 @@
+// spec: a `<` after the name of a constant that the block around it declares, a `constexpr` or `const` local, a constant parameter of a generic lambda or the variable of a `for constexpr`, compares also inside template arguments, where the list around it could close as the constant's own: `Helper<NEXT < Count ? NEXT : 0, Count, T>::sum(v)`; after the block the name is a template's again
+// found 2026-12-28: in a large converted program, 7 places whose helper class calls itself with the next index while there is one: "'Helper' is a type, not a value", because the constant took the list's arguments and its `>`. A constant parameter of a template was known not to be a template since 2026-12-22
+template<i32 At, i32 Count, typename T> struct Helper
+{
+  static i32 sum(T v)
+  {
+    constexpr i32 NEXT = At + 1;
+    if (NEXT < Count)
+      return v + Helper<NEXT < Count ? NEXT : 0, Count, T>::sum(v);
+    return v;
+  }
+  template<typename V> static i32 sum2(T v, V w)
+  {
+    const i32 next = At + 1;
+    if (next < Count)
+      return v + w + Helper<next < Count ? next : 0, Count, T>::sum2(v, w);
+    return v;
+  }
+};
+template<bool B> struct Truth { static constexpr i32 VALUE = B ? 1 : 2; };
+template<typename T, typename U> struct Two { static constexpr i32 VALUE = i32(sizeof(T) * 10 + sizeof(U)); };
+template<typename T> struct Box { T v; };
+i32 locals(i32 count)
+{
+  constexpr i32 SIZE = 3;
+  i32 sum = Truth<SIZE < 4>::VALUE;
+  sum = sum * 10 + Truth<SIZE < 3>::VALUE;
+  sum = sum * 100 + Two<std::Conditional<SIZE < 4, i8, i64>, std::Conditional<SIZE < 2, i8, i16>>::VALUE;
+  if (SIZE < count && count > (1))
+    ++sum;
+  bool less = SIZE < count, more = count > (1);
+  {
+    constexpr i32 LEVEL = 5;
+    sum = sum * 10 + Truth<LEVEL < SIZE>::VALUE + (less ? 1 : 0) + (more ? 1 : 0);
+  }
+  auto generic = []<i32 N>() { return Truth<N < 7 ? true : false>::VALUE; };
+  sum = sum * 10 + generic.operator()<6>();
+  sum = sum * 10 + generic.operator()<7>();
+  for constexpr (i32 k : {1, 5})
+    sum = sum * 10 + Truth<k < SIZE ? true : false>::VALUE;
+  struct Inner
+  {
+    static i32 of() { return Truth<SIZE < 9 ? true : false>::VALUE; }
+  };
+  return sum * 10 + Inner::of();
+}
+template<typename T> i32 LEVEL() { return i32(sizeof(T)); } // a template of the name that a block above gave a constant
+i32 after() { return LEVEL<i64>(); }
+i32 main()
+{
+  std::println(Helper<0, 4, i32>::sum(5), " ", Helper<1, 4, i32>::sum2(5, i64(1)));
+  std::println(locals(4), " ", after());
+  return 0;
+}
