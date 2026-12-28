@@ -1,0 +1,111 @@
+// spec: [namespace.udecl] 1: a using-declaration of what the base has by a using-declaration of its own names what that one names, a member of any kind, also where only the base's arguments tell which (`using T::Item;`, a base that is a specialization): in code, in a constant, as a type. A bare name of a type or an enumerator is that member (design.md 23c), one of a variable the global.
+// found 2026-12-28: "codegen does not support taking the address of count yet" for each bare name, `This::Item()` and `This::SECOND`, "this sizeof" for sizeof(Item), and "no constant the compiler could evaluate" for `Num<This::SIZE>::value` (Unreal has them in its joint constraints, a class of a handle that derives from another handle).
+
+i32 count = 5;
+i32 made = 6;
+
+template<i32 N> struct Num { static constexpr i32 value = N; };
+template<typename M> i32 heldBy() { return M().v; }
+
+class Root
+{
+public:
+  i32 count = 41;
+  inline static i32 made = 42;
+  static constexpr i32 SIZE = 43;
+  struct Item { i32 v = 46; };
+  using Other = Item;
+  enum Which { SECOND = 47 };
+};
+
+template<typename T>
+class Mixin : public T
+{
+public:
+  using T::count;
+  using T::made;
+  using T::SIZE;
+  using T::Item;
+  using T::Other;
+  using T::SECOND;
+};
+
+class OfMixin : public Mixin<Root>
+{
+public:
+  using Low = Mixin<Root>;
+  using Low::count;
+  using Low::made;
+  using Low::SIZE;
+  using Low::Item;
+  using Low::Other;
+  using Low::SECOND;
+  void show() const;
+};
+
+void OfMixin::show() const
+{
+  std::println(count, ' ', made, "  ", this.count, ' ', This::made, ' ', This::SIZE);
+  std::println(Item().v, ' ', This::Item().v, ' ', Other{}.v, ' ', heldBy<Item>(), ' ', heldBy<This::Other>(), ' ', sizeof(Item), ' ', i32(SECOND), ' ', i32(This::SECOND));
+  std::println(Num<This::SIZE>::value, ' ', Num<SECOND>::value, ' ', Num<This::SECOND>::value);
+}
+
+// The base's base is a specialization: the primary template has none of the names.
+template<typename T> class Held { public: i64 other = 0; };
+template<> class Held<i16>
+{
+public:
+  i32 count = 51;
+  inline static i32 made = 52;
+  static constexpr i32 SIZE = 53;
+  struct Item { i32 v = 56; };
+  enum Which { SECOND = 57 };
+};
+
+template<typename T>
+class Holder : public Held<T>
+{
+public:
+  using Base = Held<T>;
+  using Base::count;
+  using Base::made;
+  using Base::SIZE;
+  using Base::Item;
+  using Base::SECOND;
+};
+
+template<typename T>
+class OfHolder : public Holder<T>
+{
+public:
+  using Low = Holder<T>;
+  using Low::count;
+  using Low::made;
+  using Low::SIZE;
+  using Low::Item;
+  using Low::SECOND;
+  void show() const
+  {
+    std::println(count, ' ', made, "  ", this.count, ' ', This::made, ' ', This::SIZE);
+    std::println(Item().v, ' ', This::Item().v, ' ', heldBy<Item>(), ' ', sizeof(Item), ' ', i32(SECOND), ' ', i32(This::SECOND));
+    std::println(Num<This::SIZE>::value, ' ', Num<SECOND>::value, ' ', Num<This::SECOND>::value);
+  }
+};
+
+// In a class derived from it, which has them through its base.
+class Last : public OfMixin
+{
+public:
+  void own() const { std::println(count, ' ', made, "  ", this.count, ' ', This::made, ' ', Item().v, ' ', i32(SECOND), ' ', Num<This::SIZE>::value); }
+};
+
+i32 main()
+{
+  OfMixin of;
+  of.show();
+  OfHolder<i16> held;
+  held.show();
+  Last last;
+  last.own();
+  return 0;
+}

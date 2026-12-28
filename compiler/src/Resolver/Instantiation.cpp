@@ -1459,6 +1459,23 @@ auto GlobalScope::Impl::namedInstances(const FunctionDecl* f, const QualifiedNam
   return through ? namedInstances(through, f) : std::vector<const Ty*>{};
 }
 
+auto GlobalScope::Impl::namedThroughUsing(const QualifiedName& name, const Lookup& l, const TypeContext& ctx) -> Decl*
+{
+  bool dependent = false;
+  Decl* const d = throughUsing(l.decl, 0, &dependent);
+  if (!dependent && (!d || d->kind != NodeKind::UsingNameDecl || static_cast<UsingNameDecl*>(d)->isEnum))
+    return d;
+  // (`using T::index;` of a base Mixin<Root>: what only the base's arguments say. Not while it is looked up: usingTarget)
+  static thread_local std::vector<const Decl*> underWay;
+  if (std::find(underWay.begin(), underWay.end(), l.decl) != underWay.end())
+    return ++lookupCuts, l.decl;
+  underWay.push_back(l.decl);
+  const Ty* named = nullptr;
+  const Lookup member = usingDeclaredMember(name, l, ctx, 0, named);
+  underWay.pop_back();
+  return named && member.decl ? member.decl : l.decl;
+}
+
 auto GlobalScope::Impl::namedThroughUsings(const QualifiedName& name, const Lookup& l, const TypeContext& ctx, int depth, std::vector<Entry>& functions)
   -> Lookup
 {
@@ -4078,10 +4095,13 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
         // base's member alias under the arguments the class gives that base, in the instance it is named in. The member's
         // own declaration alone was its base's parameters unsubstituted (Unreal Engine's TDelegate names its
         // FReadAccessScope so: "codegen does not support a local of unknown type (ReadScope)", until 2026-11-30).
-        Decl* target = throughUsing(inner.decl, depth + 1); // (`using Super::Scope;` of a base's own `using Base::Scope;`)
+        // (`using Super::Scope;` of a base's own `using Base::Scope;`, and of one that only the base's arguments tell, `using T::Scope;`
+        // of a base Mixin<Root>: that one until 2026-12-28 a type unknown to every instance)
+        bool dependent = false;
+        Decl* target = throughUsing(inner.decl, depth + 1, &dependent);
         bool namesType = target->kind == NodeKind::ClassDecl || target->kind == NodeKind::EnumDecl || target->kind == NodeKind::UsingAliasDecl ||
                          (target->kind == NodeKind::VariableDecl && (target->flags & DF_Typedef));
-        if (namesType && ofClass)
+        if ((namesType || dependent || target->kind == NodeKind::UsingNameDecl) && ofClass)
           return asWritten();
         return typeOfTypeDecl(inner.decl, inner, u->name.last(), TypeContext{lexicalScopeOf(d), &ofDeclaration, nullptr}, depth + 1);
       }
