@@ -5564,35 +5564,7 @@ auto GlobalScope::Impl::computeDeclaredType(Decl* d, const Subst* subst, int dep
     case NodeKind::FunctionDecl:
     {
       auto* f = static_cast<FunctionDecl*>(d);
-      const Ty* result;
-      if (f->flags & (DF_Constructor | DF_Destructor))
-        result = types.voidType();
-      else if (f->flags & DF_Conversion)
-        result = asPattern(partType(f->name.last().convType, ctx, depth + 1));
-      else
-      {
-        TypeContext rctx = ctx;
-        rctx.function = f; // a decltype in the return type is typed anew under an instantiation's arguments
-        // An out-of-line member definition's leading return type is written before its class's name, and is looked up
-        // where the definition is, not in the class (only what follows the name is: [basic.lookup.unqual]; the walk
-        // reads it there too): `B A<B>::first()` returns the parameter B where A has a member B, which hides the
-        // parameter in the definition's parameters and body ([temp.local] 7). An instance's copy of such a definition
-        // too, which outOfLineScope does not hold (its class found from its name, declContextFor): the copy's result was
-        // A's B, a struct, where the instance returns its argument, so the check of each instance's return statements
-        // took `return 7;` for a conversion of 7 to A<u8>::B.
-        bool outOfLine = outOfLineScope.count(f) || ((f->attributes & ATTR_InstanceCopy) && f->name.parts.size() > 1 && dc.scope &&
-                                                     dc.scope->kind == ScopeKind::Class);
-        if (!f->trailingReturn && outOfLine)
-          rctx.scope = lexicalScopeOf(f);
-        result = inRole(TypeRole::Result, partType(f->trailingReturn ? f->trailingReturn : f->returnType, rctx, depth + 1));
-        // A class's defaulted `auto operator<=>` (a member or friend defaulted in it, or a member defaulted after it) returns
-        // the common comparison category of its bases' and members' `<=>` ([class.spaceship] 2), and has no body to deduce it
-        // from: kpp's three orderings are one type, std::strong_ordering (orderingType). Until 2026-12-15 it stayed `auto`, so
-        // `auto r = a <=> b;` was code generation's "a local of unknown type", a function returning `a <=> b` its "the type
-        // auto of FunctionDecl", and a constant of it no constant.
-        if (defaultedAutoThreeWay(f))
-          result = orderingType();
-      }
+      const Ty* result = declaredResult(f, ctx, depth);
       // A decltype in a parameter's type is typed anew too, naming the parameters before it ([basic.scope.param]:
       // `decltype(alloc.capacity()) n` after `A& alloc`). Until 2026-11-30 none was in scope there, so under the deduced
       // arguments the expression did not form and the template was no candidate: "a call that did not resolve yet" (spec
@@ -5621,6 +5593,61 @@ auto GlobalScope::Impl::computeDeclaredType(Decl* d, const Subst* subst, int dep
     default:
       return types.unknown();
   }
+}
+
+auto GlobalScope::Impl::declaredResult(FunctionDecl* f, const TypeContext& ctx, int depth) -> const Ty*
+{
+  if (f->flags & (DF_Constructor | DF_Destructor))
+    return types.voidType();
+  if (f->flags & DF_Conversion)
+    return asPattern(partType(f->name.last().convType, ctx, depth + 1));
+  // A class's defaulted `auto operator<=>` (a member or friend defaulted in it, or a member defaulted after it) returns
+  // the common comparison category of its bases' and members' `<=>` ([class.spaceship] 2), and has no body to deduce it
+  // from: kpp's three orderings are one type, std::strong_ordering (orderingType). Until 2026-12-15 it stayed `auto`, so
+  // `auto r = a <=> b;` was code generation's "a local of unknown type", a function returning `a <=> b` its "the type
+  // auto of FunctionDecl", and a constant of it no constant.
+  if (defaultedAutoThreeWay(f))
+    return orderingType();
+  TypeContext rctx = ctx;
+  rctx.function = f; // a decltype in the return type is typed anew under an instantiation's arguments
+  // An out-of-line member definition's leading return type is written before its class's name, and is looked up
+  // where the definition is, not in the class (only what follows the name is: [basic.lookup.unqual]; the walk
+  // reads it there too): `B A<B>::first()` returns the parameter B where A has a member B, which hides the
+  // parameter in the definition's parameters and body ([temp.local] 7). An instance's copy of such a definition
+  // too, which outOfLineScope does not hold (its class found from its name, declContextFor): the copy's result was
+  // A's B, a struct, where the instance returns its argument, so the check of each instance's return statements
+  // took `return 7;` for a conversion of 7 to A<u8>::B.
+  const bool copy = (f->attributes & ATTR_InstanceCopy) && f->name.parts.size() > 1;
+  const bool outOfLine = outOfLineScope.count(f) || (copy && ctx.scope && ctx.scope->kind == ScopeKind::Class);
+  if (!f->trailingReturn && outOfLine)
+    rctx.scope = lexicalScopeOf(f);
+  return inRole(TypeRole::Result, partType(f->trailingReturn ? f->trailingReturn : f->returnType, rctx, depth + 1));
+}
+
+auto GlobalScope::Impl::resultForms(FunctionDecl* f, const Subst& s) -> bool
+{
+  if (!f->returnType || f->trailingReturn || (f->flags & (DF_Constructor | DF_Destructor | DF_Conversion)))
+    return true; // (a closure's call operator writes none before its parameters)
+  recordUse(USE_DeclaredType, f);
+  for (const TypeInProgress& p : typesInProgress)
+    if (p.decl == f && sameArguments(p.subst, &s))
+    {
+      cycleCutAt = std::min(cycleCutAt, p.level);
+      return true; // (asked in computing it: nothing tells)
+    }
+  CachedEvaluation level;
+  if (!level.ok)
+    return true;
+  DeclContext dc;
+  declContextFor(f, dc);
+  const Subst subst = instanceSubstOf(f) ? withInstanceSubst(f, &s) : s;
+  TypeContext ctx{dc.scope, &dc.params, &subst, f->file ? f->file->tokens : nullptr,
+                  f->file ? f->file->text : std::string_view()};
+  ctx.matched = true;
+  typesInProgress.push_back({f, &s, cachedLevels});
+  const Ty* result = declaredResult(f, ctx, 0);
+  typesInProgress.pop_back();
+  return level.tripped() || (result && !mentionsUnknown(result) && !namesMissingMember(result));
 }
 
 auto GlobalScope::Impl::parameterTypes(Span<Decl*> params, const TypeContext& ctx, int depth, std::vector<const Ty*>& out) -> bool

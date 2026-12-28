@@ -1480,6 +1480,8 @@ auto GlobalScope::Impl::usedUnnamed(const Ty* given, const Ty* to, bool direct, 
     return; // (numbers and enumerations alone)
   if (mentionsUnknown(given) || mentionsUnknown(to))
     return;
+  if (from == target && (to->isReference() || !given->isReference()))
+    return; // (bound to the object, or the object itself, [dcl.init] 17.6.1: its class is not looked into)
   const Ty* pointer = types.decay(from); // (an array: the pointer to its first element)
   if (pointer->kind == TyKind::Pointer && target->kind == TyKind::Pointer && pointer->inner && target->inner)
   {
@@ -1496,8 +1498,8 @@ auto GlobalScope::Impl::usedUnnamed(const Ty* given, const Ty* to, bool direct, 
   if (!made && !converted)
     return;
   const bool related = made && converted && (from == target || addUnnamedBase(from, target, out));
-  if (related && (to->isReference() || (from == target && !given->isReference())))
-    return; // (bound to the object, or the object itself, [dcl.init] 17.6.1)
+  if (related && to->isReference())
+    return; // (bound to the base's part of the object)
   const bool closed = made && closesObject(target) && (closesConstruction(target, made) || closesEnd(target));
   if (related && !closed)
     return;

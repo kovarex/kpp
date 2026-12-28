@@ -5535,6 +5535,7 @@ auto GlobalScope::Impl::Walker::noteConversion(const Node* at, const Ty* given, 
 {
   if (!at || !given || !to || !notesAccess())
     return;
+  const Restore check(TypeTable::checkAlone(), std::exchange(TypeTable::checkAlone(), true));
   // An array made of another one, element by element: a closure's capture, the object that `auto [a, b] = pair;` makes.
   for (; to->kind == TyKind::Array && to->inner; to = to->inner)
   {
@@ -5683,6 +5684,9 @@ auto GlobalScope::Impl::Walker::noteCast(const Expr* operand, const Ty* to, Kw k
 {
   if (!operand || !operand->ty || !operand->ty->isKnown() || !to || !to->isKnown() || !notesAccess())
     return;
+  if (kind == Kw::reinterpret_cast_ || kind == Kw::const_cast_)
+    return; // (neither converts by a base, a constructor or a conversion function)
+  const Restore check(TypeTable::checkAlone(), std::exchange(TypeTable::checkAlone(), true));
   const Ty* given = argumentType(const_cast<Expr*>(operand), operand->ty, types);
   const bool refers = to->isReference() || to->kind == TyKind::Pointer || to->kind == TyKind::MemberPointer;
   // Of the pointers' and references' classes, a base of the other: of the class of a member's pointer, the other way round.
@@ -5997,6 +6001,7 @@ auto GlobalScope::Impl::Walker::noteDeducedArguments(const FunctionDecl* f, cons
 {
   if (!notesAccess() || !fnTy || fnTy->kind != TyKind::Function || args.empty())
     return;
+  const Restore check(TypeTable::checkAlone(), std::exchange(TypeTable::checkAlone(), true));
   const Ty* made = impl.parametersFor(const_cast<FunctionDecl*>(f), f->templateParams, fnTy->args, s); // `store(text)` of a `store(T value)`
   if (made && impl.closesArguments(made->args, argTypesOf(args)))
     noteArguments(made->args, args);

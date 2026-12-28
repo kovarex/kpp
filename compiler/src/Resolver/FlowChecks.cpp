@@ -303,12 +303,12 @@ private:
   {
     if (!slipChecksOn() || !flow.reachable || !value)
       return;
+    BinaryExpr* d = this->integerDivision(value);
     bool taker = !floating(target);
     if (taker)
-      target = this->floatingTaker(target);
+      target = d ? this->floatingTaker(target) : nullptr;
     if (!floating(target))
       return;
-    BinaryExpr* d = this->integerDivision(value);
     std::optional<int64_t> dividend = d ? this->valueOf(d->lhs) : std::nullopt, divisor = d ? this->valueOf(d->rhs) : std::nullopt;
     if (d && dividend && divisor && *divisor != 0 && *dividend % *divisor == 0)
       d = nullptr; // (`3600 / 2`: nothing truncated)
@@ -1780,6 +1780,7 @@ auto GlobalScope::Impl::Walker::checkFlow(FunctionDecl* f) -> void
   // checkUnusedNames does.
   if (!f || !f->body || probing || activeSubst || retypingElements || !file || file->isImported)
     return;
+  const Restore check(TypeTable::checkAlone(), std::exchange(TypeTable::checkAlone(), true));
   if (f->flags & DF_Constructor)
   {
     FlowChecks initializers(*this);

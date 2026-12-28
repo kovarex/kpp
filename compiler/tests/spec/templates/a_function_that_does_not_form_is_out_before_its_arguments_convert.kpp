@@ -1,0 +1,147 @@
+// spec: a function template whose type does not form for its arguments, or whose constraints they do not satisfy, is no candidate before anything asks how the arguments convert to its parameters: a class that only such a conversion would look into may have declarations that are wrong
+// found by toml11 (Blender): `toml::find<bool>(value, "name")`, beside a find whose result is an EnableIf; until 2026-12-28 "bool has no member 'KeyType'"
+struct Config
+{
+  using KeyType = i32;
+};
+
+// (no Basic<bool>: its declarations are wrong)
+template<typename C>
+class Basic
+{
+public:
+  using Key = typename C::KeyType;
+  implicit Basic(i32 n) : n(n) {}
+  template<typename Other>
+  implicit Basic(const Basic<Other>& other) : n(other.n + 1) {}
+  i32 n;
+};
+
+template<typename C>
+constexpr bool Never = sizeof(C) == 99;
+template<typename C>
+struct Tag {};
+template<typename T>
+struct Id
+{
+  using type = T;
+};
+template<bool holds, typename T>
+struct Only {};
+template<typename T>
+struct Only<true, T>
+{
+  using type = T;
+};
+template<bool holds, typename T>
+using OnlyOf = typename Only<holds, T>::type;
+
+// Each beside one that takes the arguments as they are.
+template<typename C>
+std::EnableIf<Never<C>, i32> trait(const Basic<C>&) { return 1; }
+template<typename T, typename C>
+i32 trait(const Basic<C>& b) { return b.n + 10; }
+
+template<typename C>
+OnlyOf<Never<C>, i32> alias(const Basic<C>&) { return 1; }
+template<typename T, typename C>
+i32 alias(const Basic<C>& b) { return b.n + 20; }
+
+template<typename C>
+auto trailing(const Basic<C>&) -> decltype(C().none()) { return 1; }
+template<typename T, typename C>
+i32 trailing(const Basic<C>& b) { return b.n + 30; }
+
+template<typename C>
+i32 later(const Basic<C>&, typename C::KeyType* = nullptr) { return 1; }
+template<typename T, typename C>
+i32 later(const Basic<C>& b) { return b.n + 40; }
+
+template<typename C, typename = std::EnableIf<Never<C>>>
+i32 inDefault(const Basic<C>&) { return 1; }
+template<typename T, typename C>
+i32 inDefault(const Basic<C>& b) { return b.n + 50; }
+
+template<typename C>
+i32 constrained(const Basic<C>&) requires(Never<C>) { return 1; }
+template<typename T, typename C>
+i32 constrained(const Basic<C>& b) { return b.n + 60; }
+
+template<typename C>
+std::EnableIf<Never<C>, i32> pointed(const Basic<C>*) { return 1; }
+template<typename T, typename C>
+i32 pointed(const Basic<C>* b) { return b->n + 70; }
+
+template<typename C, typename... More>
+std::EnableIf<Never<C>, i32> several(const More&..., const Basic<C>&) { return 1; }
+template<typename T, typename C>
+i32 several(const Basic<C>& b) { return b.n + 80; }
+
+// A parameter whose type is a member of that class, or an expression's, is formed after the result.
+template<typename C>
+std::EnableIf<Never<C>, i32> keyed(const Basic<C>&, const typename Basic<C>::Key&) { return 1; }
+template<typename T, typename C>
+i32 keyed(const Basic<C>& b, i32 key) { return b.n + key; }
+
+template<typename C>
+OnlyOf<Never<C>, i32> counted(const Basic<C>&, decltype(Basic<C>(1).n)) { return 1; }
+template<typename T, typename C>
+i32 counted(const Basic<C>& b, i32 count) { return b.n * count; }
+
+struct Host
+{
+  template<typename C>
+  std::EnableIf<Never<C>, i32> member(Tag<C>, typename Id<Basic<C>>::type) { return 1; }
+  template<typename A, typename B>
+  i32 member(const A&, const B&) { return 2; }
+
+  template<typename C>
+  std::EnableIf<Never<C>, i32> operator()(Tag<C>, const typename Id<Basic<C>>::type&) const { return 1; }
+  template<typename A, typename B>
+  i32 operator()(const A&, const B&) const { return 3; }
+};
+
+template<typename C>
+std::EnableIf<Never<C>, i32> operator+(Tag<C>, const typename Id<Basic<C>>::type&) { return 1; }
+template<typename A, typename B>
+i32 operator+(const Tag<A>&, const B&) { return 4; }
+
+class Made
+{
+public:
+  template<typename C>
+  Made(Tag<C>, const typename Id<Basic<C>>::type&, std::EnableIf<Never<C>, i32>* = nullptr) : by(1) {}
+  template<typename A, typename B>
+  Made(const A&, const B&) : by(5) {}
+  i32 by;
+};
+
+// Closures, each with an operator of its own.
+template<typename... Fs>
+struct All : Fs...
+{
+  using Fs::operator()...;
+};
+template<typename... Fs>
+All(Fs...) -> All<Fs...>;
+
+// A requirement, a signature and a template's call ask the same.
+template<typename T>
+bool found(const Basic<Config>& b) { return requires { trait<T>(b); }; }
+template<typename T>
+auto inSignature(const Basic<Config>& b) -> decltype(trait<T>(b)) { return trait<T>(b); }
+template<typename T>
+i32 inTemplate(const Basic<Config>& b) { return keyed<T>(b, 7) + counted<T>(b, 2) + later<T>(b); }
+
+i32 main()
+{
+  Basic<Config> b(5);
+  std::println(trait<bool>(b), " ", alias<bool>(b), " ", trailing<bool>(b), " ", later<bool>(b), " ", inDefault<bool>(b), " ", constrained<bool>(b), " ",
+               pointed<bool>(&b), " ", several<bool>(b));
+  std::println(Host().member(Tag<bool>(), b), " ", Host()(Tag<bool>(), b), " ", Tag<bool>() + b, " ", Made(Tag<bool>(), b).by, " ", Made(Tag<bool>(), 7).by);
+  const auto all = All{[]<typename C>(Tag<C>, const typename Id<Basic<C>>::type& given) { return given.n; }, []<typename A, typename B>(const A&, const B&) { return 6; },
+                       []<typename C>(Tag<C>, const typename Id<Basic<C>>::type&, i32) requires(Never<C>) { return 1; }, [](const auto&, const auto&, auto) { return 7; }};
+  std::println(keyed<bool>(b, 100), " ", counted<bool>(b, 100), " ", all(Tag<Config>(), b), " ", all(Tag<bool>(), 5, 5));
+  std::println(found<bool>(b), " ", inSignature<bool>(b), " ", inTemplate<bool>(b));
+  return 0;
+}

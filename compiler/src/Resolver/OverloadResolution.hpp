@@ -271,6 +271,16 @@
   // Optional's converting constructor, whose requires clause asked isConstructible<MapPosition, X>
   // again, a recursion only the stack's end stopped, its error different at each run).
   int conversionRank(const Ty* arg, const Ty* param, int depth = 0, bool userDefined = true);
+  // Whether to rank that conversion makes instances: it asks a class for its constructors or its conversion functions, each with
+  // constraints and parameters of its own, a function for the type that its body gives, or an instance that nothing has looked
+  // into yet for its bases.
+  bool mayInstantiate(const Ty* arg, const Ty* param);
+  // Whether that conversion of an argument of f's is asked last, once f's constraints are known to hold and its type to form for
+  // the arguments, as one that makes instances is: a function that these rule out is no candidate, whatever its conversions would
+  // find ([temp.deduct] 5, 7, [over.match.viable] 2, 3). declared: the parameter's type before deduction; one that names none of
+  // f's template parameters takes its argument before f's type is formed, unless the call writes template arguments (written):
+  // f's type is formed with those first ([temp.deduct] 2).
+  bool convertsLast(const FunctionDecl* f, const Ty* declared, const Ty* arg, const Ty* param, bool written);
   // Which of two parameters, a and b (null where no type is known, or for a C ellipsis), takes the argument better, by the ranks of
   // its conversions to them ([over.ics.rank] 3, 4): -1 a, 1 b, 0 neither. nullConstant: the argument is a literal 0; plainObject: they
   // are the objects of two conversion functions, one of them without a ref-qualifier. Calls (chooseAmong) and class template argument
@@ -365,11 +375,18 @@
   // The first qualified name that function template f's result and parameter types write in a template argument list,
   // with a qualifier that names one of f's template parameters (`VoidT<T::type>*`, `typename AlwaysVoid<typename
   // T::type>::type`), that names nothing under the deduced arguments s (qualifiedNameForms), though the type it is written
-  // in drops it ([temp.deduct] 8, CWG 1558): f is then no candidate. Null when each names something.
-  NamedType* writtenNameNotFormed(FunctionDecl* f, const Subst& s);
+  // in drops it ([temp.deduct] 8, CWG 1558): f is then no candidate. Null when each names something. resultAlone: as
+  // signatureForms'.
+  NamedType* writtenNameNotFormed(FunctionDecl* f, const Subst& s, bool resultAlone = false);
   // Whether what function template f's result and parameter types write and that names one of its template parameters forms
-  // (writtenForms) under the deduced arguments s: where it does not, f is no candidate.
-  Formed signatureForms(FunctionDecl* f, const Subst& s, FormingNote* note = nullptr);
+  // (writtenForms) under the deduced arguments s: where it does not, f is no candidate. resultAlone: of its result alone, unless
+  // that is a trailing one.
+  Formed signatureForms(FunctionDecl* f, const Subst& s, FormingNote* note = nullptr, bool resultAlone = false);
+  // Whether f, a function template declared as declared, stands under the deduced arguments s by what comes before the types of
+  // its parameters: its constraints, then its result ([temp.deduct] 5, 7: a type is formed in the order it is written, up to what
+  // does not form). Asked before a parameter whose type is a class's member, `const typename Value<C>::Key&`, for which that
+  // class is looked into: none where no parameter has such a type. throughBases: as chooseAmong's membersThroughBases.
+  std::optional<bool> standsBeforeParameters(FunctionDecl* f, const Ty* declared, const Subst& s, bool throughBases);
   // Whether the type of f, a template that a call or a conversion may take, or a constructor or guide that deduces its class's
   // arguments, forms under the arguments s, all of them known ([temp.deduct] 7, 8): where it does not, f is no candidate.
   // declared: f's type before them.
@@ -696,8 +713,8 @@
   // An array bound computed in f's signature as written (its result or a parameter's type: `char (*)[B]`, `-> int32
   // (&)[!!(TModels_V<C, Args...>) * 2 - 1]`, Unreal's Refines) that is zero or negative under the deduced arguments, as
   // the constant it is: forming that array is a substitution failure ([temp.deduct.general] 11.2), so f is no candidate.
-  // A bound that is a literal (kpp's zero-length arrays) or that does not evaluate yet is none.
-  std::optional<int64_t> nonPositiveArrayBound(FunctionDecl* f, const Subst& deduced);
+  // A bound that is a literal (kpp's zero-length arrays) or that does not evaluate yet is none. resultAlone: as signatureForms'.
+  std::optional<int64_t> nonPositiveArrayBound(FunctionDecl* f, const Subst& deduced, bool resultAlone = false);
 
   // Whether each argument has the form of its parameter (patternFits) where that names one of own, the parameters
   // deduction binds: what fails a deduction (deducesCall) before the deduced arguments are put into the function's type. given: the

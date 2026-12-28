@@ -733,6 +733,11 @@
 
   // (ofPattern: d is declared by a lambda in the pattern of the expansion whose element subst binds, boundToElement)
   const Ty* computeDeclaredType(Decl* d, const Subst* subst, int depth, bool ofPattern = false);
+  // The type of f's result as f declares it, read in ctx, f's own context.
+  const Ty* declaredResult(FunctionDecl* f, const TypeContext& ctx, int depth);
+  // Whether the type of f's result, unless it is a trailing one, forms under s. Only it is typed: a parameter's type may look
+  // into a class that a candidate ruled out by its result does not (standsBeforeParameters).
+  bool resultForms(FunctionDecl* f, const Subst& s);
   // `auto operator<=>(...)` as written: its return type a plain `auto` (no constraint, not decltype(auto)).
   static bool autoThreeWay(const FunctionDecl* f);
   // A class's defaulted `auto operator<=>` (a member or friend defaulted in it, or a member defaulted after it), whose type

@@ -5321,7 +5321,10 @@ auto GlobalScope::Impl::initializes(const Ty* to, const Ty* given, bool copyInit
     return std::nullopt;
   const Ty* t = types.unqualified(types.stripRef(to));
   const Ty* own = types.unqualified(types.stripRef(given));
-  ClassDecl* def = t->kind == TyKind::Class && !t->isBraceList() && !own->isBraceList() && !isText(t) ? classDefinition(t) : nullptr;
+  // (a reference to the class's own object is bound to it, or to nothing: the class is not looked into for it)
+  const bool same = own == t && to->isReference();
+  const bool ofClass = t->kind == TyKind::Class && !t->isBraceList() && !own->isBraceList() && !isText(t);
+  ClassDecl* def = ofClass && !same ? classDefinition(t) : nullptr;
   if (def && !(def->attributes & ATTR_Draft))
   {
     // An object of the class itself or of one derived from it is what a reference refers to; for any other value it refers to

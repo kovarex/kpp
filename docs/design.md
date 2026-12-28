@@ -119,6 +119,11 @@ Clang's model, one file at a time with every name declared before its use, canno
     `T::info()` of a private member) removes the candidate, as a name that the class does not have does. It forms where
     the class befriends the template or a class around it. A name that an alias template writes is the alias's own use,
     whoever names the alias.
+  - What rules a candidate out is asked in C++'s order, and nothing is asked after it ([temp.deduct] 5, 7,
+    [over.match.viable]): its constraints, its type as it is written (the result, the parameters, a trailing result),
+    and last the arguments' conversions that look into a class. `template<typename C> EnableIf<isText<C>, Value<C>>
+    find(const Value<C>&, const typename Value<C>::Key&)` is out of `find<bool>(value, "name")` by its result, so
+    nothing looks into Value<bool>, whose declarations may be wrong for a bool.
   - A constructor template converts a value, or takes the elements of a list, only where its type forms for them. A
     deduction guide, and a constructor that deduces its class's arguments, takes a call's arguments only so too.
   - One that has a type, but that the compiler cannot evaluate, tells nothing. It is an error where the choice depends
@@ -4702,14 +4707,16 @@ the names in its declarations, their arguments and their access, its overrides, 
 once something looks into it: a name in it, its bases, its layout. That is where C++ instantiates the class, which has
 to be complete there ([temp.inst] 2). One that is only named is not checked: a pointer's or a reference's (`Node<T>*
 next;`), an argument of another instance, the class that std::Conditional did not choose, a member function's parameter
-or result. What is wrong in it for its arguments is no error, and a class whose declarations name further instances of
-itself (`typename Sized<List<List<T>>, 4>::Type` in List<T>) has an end. Nor is one made of a closure or of a class that
-a template's body declares, as the template is written (`Box<decltype(f)>` of a lambda f that holds a T): its instances'
-own are checked. An alias that forms no type for the instance's arguments (`using Type = decltype(T::value);` of a T
-without value) is an error where the program names it. The resolver marks the type where it reads a class's definition
-or takes the arguments that its declarations are read with (TypeTable::lookInto). What the declarations of an instance
-look into is checked after it, and so on, 1024 deep at most, as clang nests instantiations: "instances of class
-templates are nested more than 1024 deep, each in what the one before declares: Row<Array<Array<...". Where a
+or result. A reference given on as one to the same class looks into nothing either, nor does one that a reinterpret_cast
+or a const_cast makes. What is wrong in such a class for its arguments is no error, and a class whose declarations name
+further instances of itself (`typename Sized<List<List<T>>, 4>::Type` in List<T>) has an end. Nor is one made of a
+closure or of a class that a template's body declares, as the template is written (`Box<decltype(f)>` of a lambda f that
+holds a T): its instances' own are checked. An alias that forms no type for the instance's arguments (`using Type =
+decltype(T::value);` of a T without value) is an error where the program names it. The resolver marks the type where it
+reads a class's definition or takes the arguments that its declarations are read with (TypeTable::lookInto), but not
+where a check of the compiler's own asks what C++ does not ask there (TypeTable::checkAlone). What the declarations of
+an instance look into is checked after it, and so on, 1024 deep at most, as clang nests instantiations: "instances of
+class templates are nested more than 1024 deep, each in what the one before declares: Row<Array<Array<...". Where a
 declaration alone has no end (`using Next = typename Chain<Chain<T>>::Next;` in Chain<T>, or a constant so), its
 instance's check meets a bound of the compile-time evaluation (below) and says so there; the thousands of instances it
 looked into on its way are not checked.

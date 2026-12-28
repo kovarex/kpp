@@ -2612,6 +2612,51 @@ auto GlobalScope::Impl::listTargetsOrder(const Ty* list, const Ty* paramA, const
   return countA != countB ? (countA < countB ? -1 : 1) : a->count ? -1 : 1;
 }
 
+auto GlobalScope::Impl::mayInstantiate(const Ty* arg, const Ty* param) -> bool
+{
+  if (!arg || !param)
+    return false;
+  if (functionSetOf(arg))
+    return true;
+  const Ty* from = types.unqualified(types.stripRef(arg));
+  const Ty* to = types.unqualified(types.stripRef(param));
+  // (what a pointer points to, the class of a member's pointer)
+  const auto pointed = [](const Ty* t) -> const Ty*
+  {
+    if (t->kind == TyKind::Pointer)
+      return t->inner;
+    return t->kind == TyKind::MemberPointer && !t->args.empty() ? t->args[0] : nullptr;
+  };
+  const bool pointers = from->kind == to->kind && pointed(from) && pointed(to);
+  if (pointers)
+  {
+    from = types.unqualified(pointed(from));
+    to = types.unqualified(pointed(to));
+  }
+  const auto unseen = [](const Ty* t)
+  {
+    const bool instance = (t->kind == TyKind::Class || t->kind == TyKind::Enum) && !t->args.empty() && !t->isBraceList();
+    return instance && !TypeTable::isLookedInto(t);
+  };
+  if (from == to)
+    return false;
+  if (unseen(from) || unseen(to))
+    return true;
+  if (pointers || (from->kind == TyKind::Class && !from->isBraceList() && classOrClosure(to) && isBaseClass(to, from)))
+    return false;
+  return from->kind == TyKind::Class || from->kind == TyKind::Lambda || to->kind == TyKind::Class;
+}
+
+auto GlobalScope::Impl::convertsLast(const FunctionDecl* f, const Ty* declared, const Ty* arg, const Ty* param, bool written)
+    -> bool
+{
+  if (!mayInstantiate(arg, param))
+    return false;
+  if (constrained(f))
+    return true;
+  return !f->templateParams.empty() && (written || !declared || dependsOn(declared, f->templateParams));
+}
+
 auto GlobalScope::Impl::conversionRank(const Ty* arg, const Ty* param, int depth, bool userDefined) -> int
 {
   if (const FunctionSet* set = param ? functionSetOf(arg) : nullptr)
@@ -5125,11 +5170,12 @@ auto GlobalScope::Impl::constrained(const FunctionDecl* f) -> bool
   return false;
 }
 
-auto GlobalScope::Impl::nonPositiveArrayBound(FunctionDecl* f, const Subst& deduced) -> std::optional<int64_t>
+auto GlobalScope::Impl::nonPositiveArrayBound(FunctionDecl* f, const Subst& deduced, bool resultAlone) -> std::optional<int64_t>
 {
-  std::vector<Node*> written{f->returnType, f->trailingReturn};
-  for (Decl* p : f->params)
-    written.push_back(p && p->kind == NodeKind::ParamDecl ? static_cast<ParamDecl*>(p)->type : nullptr);
+  std::vector<Node*> written{f->returnType, resultAlone ? nullptr : f->trailingReturn};
+  if (!resultAlone)
+    for (Decl* p : f->params)
+      written.push_back(p && p->kind == NodeKind::ParamDecl ? static_cast<ParamDecl*>(p)->type : nullptr);
   auto boundOf = [](Node* n) -> Expr* {
     Expr* size = n->kind == NodeKind::ArrayType ? static_cast<ArrayType*>(n)->size : nullptr;
     return size && size->kind != NodeKind::LiteralExpr ? size : nullptr;
@@ -6906,7 +6952,7 @@ static bool signatureNamesTrait(const FunctionDecl* f, IsTrait isTrait)
   return found;
 }
 
-auto GlobalScope::Impl::writtenNameNotFormed(FunctionDecl* f, const Subst& s) -> NamedType*
+auto GlobalScope::Impl::writtenNameNotFormed(FunctionDecl* f, const Subst& s, bool resultAlone) -> NamedType*
 {
   if (!(writes(f) & WRITES_Forming)) // (each name that a parameter qualifies is one)
     return nullptr;
@@ -6915,6 +6961,8 @@ auto GlobalScope::Impl::writtenNameNotFormed(FunctionDecl* f, const Subst& s) ->
     own.push(static_cast<TemplateParamDecl*>(p)->name, p);
   const TypeContext ctx = contextOf(f, own, &s);
   NamedType* found = nameNotFormed(f->returnType, f->templateParams, ctx);
+  if (resultAlone)
+    return found;
   if (!found)
     found = nameNotFormed(f->trailingReturn, f->templateParams, ctx);
   for (size_t i = 0; i < f->params.size() && !found; ++i)
@@ -6922,7 +6970,7 @@ auto GlobalScope::Impl::writtenNameNotFormed(FunctionDecl* f, const Subst& s) ->
   return found;
 }
 
-auto GlobalScope::Impl::signatureForms(FunctionDecl* f, const Subst& s, FormingNote* note) -> Formed
+auto GlobalScope::Impl::signatureForms(FunctionDecl* f, const Subst& s, FormingNote* note, bool resultAlone) -> Formed
 {
   if (!mayNotForm(writes(f), &s))
     return Formed::Yes;
@@ -6945,6 +6993,8 @@ auto GlobalScope::Impl::signatureForms(FunctionDecl* f, const Subst& s, FormingN
       all = Formed::No;
   };
   look(f->trailingReturn ? TypeRole::Alone : TypeRole::Result, f->returnType, ctx);
+  if (resultAlone)
+    return all;
   look(TypeRole::Result, f->trailingReturn, ctx);
   for (Decl* p : f->params)
     if (auto* param = p && p->kind == NodeKind::ParamDecl ? static_cast<ParamDecl*>(p) : nullptr)
@@ -6955,6 +7005,26 @@ auto GlobalScope::Impl::signatureForms(FunctionDecl* f, const Subst& s, FormingN
         return Formed::No;
     }
   return all;
+}
+
+auto GlobalScope::Impl::standsBeforeParameters(FunctionDecl* f, const Ty* declared, const Subst& s, bool throughBases)
+    -> std::optional<bool>
+{
+  if (!declared || declared->kind != TyKind::Function)
+    return std::nullopt;
+  const auto asksClass = [&](const Ty* t) { return namesDependentMember(t) || mentionsUnknown(t); };
+  // (`decltype(Value<C>().count)`: an i32 whatever C is, for which the expression is typed)
+  const auto asksExpression = [](const Decl* p)
+  {
+    return p->kind == NodeKind::ParamDecl && writesDecltype(static_cast<const ParamDecl*>(p)->type);
+  };
+  if (std::none_of(declared->args.begin(), declared->args.end(), asksClass) &&
+      std::none_of(f->params.begin(), f->params.end(), asksExpression))
+    return std::nullopt;
+  if (!constraintsHold(f, s) || nonPositiveArrayBound(f, s, true) || !resultForms(f, s) || writtenNameNotFormed(f, s, true))
+    return false;
+  FormingNote note;
+  return signatureForms(f, s, &note, true) != Formed::No || (note.unreached && throughBases);
 }
 
 auto GlobalScope::Impl::typeForms(FunctionDecl* f, const Ty* declared, const Subst& s, FormingNote* note) -> Formed
@@ -7154,6 +7224,16 @@ auto GlobalScope::Impl::candidateRejection(FunctionDecl* f, const std::vector<co
   const std::optional<std::string> with = argumentsText(f, deduced);
   if (!with)
     return {};
+  const auto unconverted = [&](size_t i, const Ty* pt) -> std::string
+  {
+    if (conversionRank(argTypes[i], pt) < NotViable)
+      return {};
+    const std::string given = types.toString(types.stripRef(argTypes[i]), &symbols);
+    return "with " + *with + ", argument " + std::to_string(i + 1) + " (" + given + ") does not convert to " +
+           types.toString(pt, &symbols);
+  };
+  std::vector<std::pair<size_t, const Ty*>> waiting; // (as chooseAmong's)
+  const bool explicitArguments = written && written->pairs.size() > (classSubst ? classSubst->pairs.size() : 0);
   const Ty* typed = nullptr; // (f's type for these arguments, where they decide a part of a parameter's)
   for (size_t i = 0; i < argTypes.size() && i < ft->args.size() && i < packAt; ++i)
   {
@@ -7167,11 +7247,15 @@ auto GlobalScope::Impl::candidateRejection(FunctionDecl* f, const std::vector<co
       continue; // (one that does not form: told below)
     if (dependsOn(pt, f->templateParams) || types.isDependent(pt))
       return {};
-    if (conversionRank(argTypes[i], pt) >= NotViable)
-      return "with " + *with + ", argument " + std::to_string(i + 1) + " (" + types.toString(types.stripRef(argTypes[i]), &symbols) + ") does not convert to " +
-             types.toString(pt, &symbols);
+    if (convertsLast(f, ft->args[i], argTypes[i], pt, explicitArguments))
+      waiting.push_back({i, pt});
+    else if (const std::string why = unconverted(i, pt); !why.empty())
+      return why;
   }
-  return signatureRejection(f, deduced);
+  std::string why = signatureRejection(f, deduced);
+  for (size_t k = 0; k < waiting.size() && why.empty(); ++k)
+    why = unconverted(waiting[k].first, waiting[k].second);
+  return why;
 }
 
 auto GlobalScope::Impl::argumentsText(const FunctionDecl* f, const Subst& s) const -> std::optional<std::string>
@@ -7878,6 +7962,10 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
       if (afterDeduction && !(*afterDeduction)(index, deduced))
         continue;
     }
+    const std::optional<bool> stands =
+      argsConcrete && !f->templateParams.empty() ? standsBeforeParameters(f, ft, deduced, membersThroughBases) : std::nullopt;
+    if (stands == std::optional<bool>(false))
+      continue;
     // A function parameter pack before other parameters (`template<typename... A> g(A... a, i32 x)`) has the elements the
     // explicit arguments give it, else none (deduceParams): the arguments match the parameters of f's type under the
     // deduced arguments one by one, as many as it has. Until 2026-11-30 the pack took every argument left, each past its
@@ -7913,6 +8001,44 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
     }
     bool ok = true, hidden = false; // (hidden: its type names a member through a base that is not accessible)
     const Ty* retyped = nullptr; // (f's type under the deduced arguments, typed once when a parameter needs it)
+    const auto rankOf = [&](size_t i, const Ty* pt) -> int
+    {
+      int r = conversionRank(argTypes[i], pt, 0, userDefined);
+      // (a bit-field's conversion to the type it promotes to by its width is a promotion; to its
+      // declared type it stays an exact match)
+      if (bitFieldPromotions && i < bitFieldPromotions->size() && (*bitFieldPromotions)[i] && r < NotViable && r > 2 &&
+          (!pt->isReference() || (pt->kind == TyKind::LRef && types.stripRef(pt)->isConst)) &&
+          types.unqualified(types.stripRef(pt)) == (*bitFieldPromotions)[i])
+        r = 2;
+      if (r >= NotViable && nullConstants && i < nullConstants->size() && (*nullConstants)[i])
+      {
+        // `CoInitializeEx(0, ...)`, `f(0)` with `f(Entity*)`: the literal 0 is a null pointer, a
+        // conversion as int's to another arithmetic type is.
+        // It reaches a class by a converting constructor taking a pointer (`f(FromText)` with
+        // `FromText(const char*)`, a user-defined conversion), as nullptr does.
+        const Ty* target = types.unqualified(types.stripRef(pt));
+        if (target->kind == TyKind::Pointer || target->kind == TyKind::MemberPointer || target->kind == TyKind::Nullptr)
+          r = 3; // (a std::nullptr_t too, [conv.ptr] 1: until 2026-12-22 none, so that a constructor's `(0)` was "ambiguous")
+        else if (target->kind == TyKind::Class && userDefined)
+          r = std::max(conversionRank(types.nullptrType(), pt), 4);
+        c.zeroAsPointer = c.zeroAsPointer || r < NotViable;
+      }
+      return r;
+    };
+    // The conversions asked last: `EnableIf<isText<C>, Value<C>> find(const Value<C>&, const Key<C>&)` beside
+    // `T find(const Value<C>&, const char*)`, called as `find<bool>(value, "name")`, is no candidate with C = bool, and nothing
+    // looks into a Value<bool>, whose declarations are wrong. The others are asked at once, as they rule most candidates out.
+    std::vector<size_t> waiting;
+    const auto rank = [&](size_t i, const Ty* pt)
+    {
+      const Ty* declared = expanded || !ft || ft->args.empty() ? nullptr : ft->args[std::min<size_t>(i, ft->args.size() - 1)];
+      const bool waits = convertsLast(f, declared, argTypes[i], pt, givenCount > (classSubst ? classSubst->pairs.size() : 0));
+      if (waits)
+        waiting.push_back(i);
+      c.ranks.push_back(waits ? 0 : rankOf(i, pt));
+      c.params.push_back(pt);
+      ok = ok && c.ranks.back() < NotViable;
+    };
     for (size_t i = 0; i < argTypes.size() && ok; ++i)
     {
       const Ty* pt = expanded ? expanded->args[i] : ft && ft->kind == TyKind::Function && i < ft->args.size() ? ft->args[i] : nullptr;
@@ -7993,41 +8119,19 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
         // A deduced parameter pack: the remaining arguments match its elements one by one.
         for (size_t j = i; j < argTypes.size() && ok; ++j)
         {
-          const Ty* et = j - i < pt->args.size() ? pt->args[j - i] : nullptr;
-          int r = et ? conversionRank(argTypes[j], et, 0, userDefined) : 3;
-          if (r >= NotViable)
-            ok = false;
-          c.ranks.push_back(r);
-          c.params.push_back(et);
+          if (j - i < pt->args.size() && pt->args[j - i])
+          {
+            rank(j, pt->args[j - i]);
+            continue;
+          }
+          c.ranks.push_back(3);
+          c.params.push_back(nullptr);
         }
         break;
       }
-      int r = conversionRank(argTypes[i], pt, 0, userDefined);
-      // (a bit-field's conversion to the type it promotes to by its width is a promotion; to its
-      // declared type it stays an exact match)
-      if (bitFieldPromotions && i < bitFieldPromotions->size() && (*bitFieldPromotions)[i] && r < NotViable && r > 2 &&
-          (!pt->isReference() || (pt->kind == TyKind::LRef && types.stripRef(pt)->isConst)) &&
-          types.unqualified(types.stripRef(pt)) == (*bitFieldPromotions)[i])
-        r = 2;
-      if (r >= NotViable && nullConstants && i < nullConstants->size() && (*nullConstants)[i])
-      {
-        // `CoInitializeEx(0, ...)`, `f(0)` with `f(Entity*)`: the literal 0 is a null pointer, a
-        // conversion as int's to another arithmetic type is.
-        // It reaches a class by a converting constructor taking a pointer (`f(FromText)` with
-        // `FromText(const char*)`, a user-defined conversion), as nullptr does.
-        const Ty* target = types.unqualified(types.stripRef(pt));
-        if (target->kind == TyKind::Pointer || target->kind == TyKind::MemberPointer || target->kind == TyKind::Nullptr)
-          r = 3; // (a std::nullptr_t too, [conv.ptr] 1: until 2026-12-22 none, so that a constructor's `(0)` was "ambiguous")
-        else if (target->kind == TyKind::Class && userDefined)
-          r = std::max(conversionRank(types.nullptrType(), pt), 4);
-        c.zeroAsPointer = c.zeroAsPointer || r < NotViable;
-      }
-      if (r >= NotViable)
-        ok = false;
-      c.ranks.push_back(r);
-      c.params.push_back(pt);
+      rank(i, pt);
     }
-    if (ok && !constraintsHold(f, deduced))
+    if (ok && !stands && !constraintsHold(f, deduced))
       ok = false; // `requires isIntegral<T>`: the constraint fails for these arguments
     if (ok && argsConcrete && !f->templateParams.empty())
     {
@@ -8045,6 +8149,20 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
       {
         c.undecided = note.undecided;
         c.undecidedWhy = undecidedConstant(f, deduced);
+      }
+    }
+    if (ok && !waiting.empty())
+    {
+      // (`find<T>(value)` in a template's own walk is chosen anew in each instance: C++ looks into no class for it before that,
+      // [temp.dep.expr] 3, [temp.point])
+      const auto given = deduced.pairs.begin() + (classSubst ? classSubst->pairs.size() : 0);
+      const auto dependent = [&](const Subst::Pair& q) { return q.type && types.isDependent(q.type); };
+      const bool open = std::any_of(given, deduced.pairs.begin() + givenCount, dependent);
+      const Restore check(TypeTable::checkAlone(), std::exchange(TypeTable::checkAlone(), TypeTable::checkAlone() || open));
+      for (size_t i = 0; i < waiting.size() && ok; ++i)
+      {
+        c.ranks[waiting[i]] = rankOf(waiting[i], c.params[waiting[i]]);
+        ok = c.ranks[waiting[i]] < NotViable;
       }
     }
     c.emptyText = textAt != SIZE_MAX && argTypes.size() <= textAt;

@@ -274,6 +274,7 @@ public:
         !std::atomic_ref<uint8_t>(t->lookedInto).load(std::memory_order_relaxed))
       lookIntoFirst(t);
   }
+  static bool isLookedInto(const Ty* t) { return std::atomic_ref<uint8_t>(t->lookedInto).load(std::memory_order_relaxed); }
   // Those looked into so far, without qualifiers, from the from-th on, in the order they first were.
   std::vector<const Ty*> instancesLookedInto(size_t from = 0);
   // The instance's enumeration that this thread describes for a debugger (Emitter::debugTypeNodes), without qualifiers. That is no use
@@ -283,6 +284,11 @@ public:
   // (Walker::walkExpansionPattern): the classes it makes are none that the program names, neither the View<A, B> of `View<Ts>...` nor,
   // where the packs are empty, any class of the pattern. lookInto leaves them.
   static bool& patternWhole();
+  // Whether this thread asks for a check of the compiler's own, which C++ does not make: what a value's conversion uses that the
+  // code does not name (Walker::noteConversion), whether a division truncates (Walker::checkFlow). The walk has looked into each
+  // class that C++ needs complete there by then, and the class of a reference that is only given on is none: lookInto leaves what
+  // the check asks.
+  static bool& checkAlone();
 private:
   const Ty* intern(const Ty& t);
   void lookIntoFirst(const Ty* t);

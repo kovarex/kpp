@@ -244,10 +244,16 @@ bool& TypeTable::patternWhole()
   return whole;
 }
 
+bool& TypeTable::checkAlone()
+{
+  static thread_local bool alone = false;
+  return alone;
+}
+
 void TypeTable::lookIntoFirst(const Ty* t)
 {
   const Ty* bare = unqualified(t);
-  if (bare == described() || patternWhole())
+  if (bare == described() || patternWhole() || checkAlone())
     return;
   if (t != bare)
     std::atomic_ref<uint8_t>(t->lookedInto).store(1, std::memory_order_relaxed);

@@ -1,0 +1,32 @@
+// spec: a reference to a class template's instance, given on as one to the same class or cast by a reinterpret_cast or a const_cast, looks into nothing of the instance: its declarations may be wrong for its arguments, as with a pointer
+// factorio: none; until 2026-12-28 such a reference was bound with a look at the class's constructors and conversion functions, and "bool has no member 'Key'" was an error of the instance
+struct Good
+{
+  using Key = i32;
+};
+
+// (no Named<bool>: its declarations are wrong)
+template<typename C>
+struct Named
+{
+  using Key = typename C::Key;
+  Key key = 7;
+};
+
+i32 last(const Named<bool>&, i32 number) { return number; }
+i32 changed(Named<bool>&, i32 number) { return number + 100; }
+
+i32 given(Named<bool>& named, i32 number)
+{
+  Named<bool>& same = named;
+  const Named<bool>& constant = same;
+  return ::last(constant, number) + ::last(same, number) + ::changed(named, number) + ::changed(const_cast<Named<bool>&>(constant), number);
+}
+
+i32 main()
+{
+  Named<Good> good;
+  Named<bool>& wrong = reinterpret_cast<Named<bool>&>(good);
+  std::println(::given(wrong, 5));
+  return 0;
+}
