@@ -1,0 +1,65 @@
+// spec: design.md 8.2: the body of a `for constexpr` is instantiated once per element, with the variable replaced: a lambda in it is each element's own
+// found 2026-12-24 by a table of loops in constants, whose run-time side was the wrong one: in a function whose result type is deduced the typing of the body for one element left the lambda with the variable of another, so that `apply([](auto) { return i32(sizeof(X)); }, X(1))` called the wrong element's: sized gave 80808 for 10408, and mixed 183848 for 113448
+constexpr i32 pick(i8) { return 1; }
+constexpr i32 pick(i32) { return 3; }
+constexpr i32 pick(i64) { return 4; }
+template<i32 N> struct Num { static constexpr i32 value = N; };
+template<typename F, typename T> constexpr i32 apply(F f, T t) { return f(t); }
+
+constexpr auto sized()
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i8, i32, i64>)
+    sum = sum * 100 + apply([](auto) { return i32(sizeof(X)); }, X(1));
+  return sum;
+}
+constexpr auto mixed()
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i8, i32, i64>)
+    sum = sum * 100 + apply([&](auto k) { return i32(sizeof(X)) + pick(k) * 10; }, X(1));
+  return sum;
+}
+constexpr auto local()
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i8, i32, i64>)
+    sum = sum * 10 + apply([](auto) { X x = 1; return pick(x); }, 1);
+  return sum;
+}
+constexpr auto named()
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i64, i8, i32>)
+  {
+    auto f = [&](auto k) { return i32(sizeof(X)) + pick(k) * 10; };
+    sum = sum * 100 + apply(f, X(1));
+  }
+  return sum;
+}
+constexpr auto twice()
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i8, i64>)
+    for constexpr (typename Y : types<i32, X>)
+      sum = sum * 100 + apply([](auto) { return i32(sizeof(X)) * 10 + i32(sizeof(Y)); }, Y(1));
+  return sum;
+}
+template<typename T> constexpr auto instance()
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i8, T, i64>)
+    sum = sum * 100 + apply([](auto) { return i32(sizeof(X)) * 10 + pick(X(1)); }, X(1));
+  return sum;
+}
+
+i32 main()
+{
+  std::println("sized ", sized(), " ", Num<sized()>::value);
+  std::println("mixed ", mixed(), " ", Num<mixed()>::value);
+  std::println("local ", local(), " ", Num<local()>::value);
+  std::println("named ", named(), " ", Num<named()>::value);
+  std::println("twice ", twice(), " ", Num<twice()>::value);
+  std::println("instance ", instance<i32>(), " ", Num<instance<i32>()>::value);
+  return 0;
+}
