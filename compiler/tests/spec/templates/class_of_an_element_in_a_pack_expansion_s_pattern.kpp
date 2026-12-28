@@ -1,0 +1,99 @@
+// spec: [temp.variadic] 8, [temp.inst] 2: `One<Ts>` in the pattern of a pack expansion names a class for each element of the pack, and none for an empty one: the static assertions and the types that the class template declares are checked for those alone, in a type's arguments, a constant's, a fold, a function's result, parameters, requires clause and noexcept, a base, a member, an alias template and a lambda
+// factorio: none; until 2026-12-28 the class of all the elements together was checked too, and for an empty pack that of the arguments beside it: "static assertion failed: sizeof...(Ts) == 1 (2 == 1) (in One<int32&, double&>)" for `List<typename One<Ts>::Own...>`, "(0 == 1) (in Some<int32&>)" for `Some<Ts, i32&>`, errors of a right program
+template<i32... Ns> struct Numbers { static constexpr i32 total = (0 + ... + Ns); };
+template<typename... Ts> struct List { static constexpr i32 count = i32(sizeof...(Ts)); };
+template<typename... Ts> struct One
+{
+  static_assert(sizeof...(Ts) == 1);
+  using Own = i32;
+  static constexpr i32 VALUE = 1;
+};
+
+// (a pointer to a reference is no type: one reference is First<T&>'s, two together would be First<T, Us...>'s)
+template<typename T, typename... Us> struct First
+{
+  using Pointer = T*;
+  using Own = i8;
+  static constexpr i32 VALUE = 10;
+};
+template<typename T> struct First<T&>
+{
+  using Own = i32;
+  static constexpr i32 VALUE = 1;
+};
+
+// (Two<Ts, i32&> of an empty pack is no Two<i32&>, nor is Some<Ts, i32&> Some<i32&>)
+template<typename T, typename U> struct Two
+{
+  using Pointer = T*;
+  using Own = i32;
+  static constexpr i32 VALUE = 1;
+};
+template<typename T, typename... Us> struct Some
+{
+  static_assert(sizeof...(Us) == 1);
+  using Pointer = T*;
+  using Own = i32;
+  static constexpr i32 VALUE = 1;
+};
+
+template<typename... Ts> i32 types(Ts&&...)
+{
+  return List<typename One<Ts>::Own...>::count * 10 + List<typename First<Ts>::Own...>::count;
+}
+template<typename... Ts> i32 sizes(Ts&&...)
+{
+  return Numbers<i32(sizeof(One<Ts>))...>::total * 10 + Numbers<i32(sizeof(typename First<Ts>::Own))...>::total;
+}
+template<typename... Ts> i32 values(Ts&&...)
+{
+  return Numbers<One<Ts>::VALUE...>::total * 10 + Numbers<First<Ts>::VALUE...>::total;
+}
+template<typename... Ts> i32 folded(Ts&&...) { return (One<Ts>::VALUE + ... + 0) * 10 + (First<Ts>::VALUE + ... + 0); }
+template<typename... Ts> i32 asked(Ts&&...) requires (Numbers<One<Ts>::VALUE..., First<Ts>::VALUE...>::total == 4) { return 1; }
+template<typename... Ts> i32 asked(Ts&&...) { return 2; }
+template<typename... Ts> auto made(Ts&&...) -> List<typename One<Ts>::Own..., typename First<Ts>::Own...> { return {}; }
+template<typename... Ts> i32 given(typename One<Ts>::Own... ones, typename First<Ts>::Own... firsts)
+{
+  return (ones + ... + 0) * 10 + (firsts + ... + 0);
+}
+template<typename... Ts> i32 quiet(Ts&&...) noexcept(Numbers<First<Ts>::VALUE...>::total == 2) { return 1; }
+template<typename... Ts> i32 none(Ts&&...)
+{
+  const i32 types = List<typename Two<Ts, i32&>::Own...>::count;
+  const i32 values = Numbers<Two<Ts, i32&>::VALUE...>::total;
+  const i32 sizes = Numbers<i32(sizeof(typename Two<Ts, i32&>::Own))...>::total;
+  return types * 1000 + values * 100 + sizes * 10 + (Two<Ts, i32&>::VALUE + ... + 0);
+}
+template<typename... Ts> i32 some(Ts&&...)
+{
+  const i32 types = List<typename Some<Ts, i32&>::Own...>::count;
+  return types * 100 + Numbers<Some<Ts, i32&>::VALUE...>::total * 10 + (Some<Ts, i32&>::VALUE + ... + 0);
+}
+template<typename U, typename... Ts> i32 beside(Ts&&...) // (Two<U, U> is made for each element alone)
+{
+  const i32 types = List<typename Some<typename Two<U, U>::Own, Ts>::Own...>::count;
+  return types * 100 + Numbers<Some<typename Two<U, U>::Own, Ts>::VALUE...>::total * 10 + (Two<U, Ts>::VALUE + ... + 0);
+}
+template<typename... Ts> using Lists = List<typename One<Ts>::Own..., typename First<Ts>::Own...>;
+template<typename... Ts> struct Row : First<Ts>...
+{
+  static constexpr i32 VALUE = Numbers<One<Ts>::VALUE..., First<Ts>::VALUE...>::total;
+  List<typename One<Ts>::Own..., typename First<Ts>::Own...> list;
+};
+
+i32 main()
+{
+  i32 n = 3;
+  f64 x = 2.5;
+  auto lambda = []<typename... Ts>(Ts&&...)
+  {
+    return List<typename One<Ts>::Own...>::count + Numbers<First<Ts>::VALUE...>::total;
+  };
+  std::println("types ", types(n, x), ", sizes ", sizes(n, x), ", values ", values(n, x), ", folded ", folded(n, x));
+  std::println("asked ", asked(n, x), " ", asked(n), ", made ", made(n, x).count, ", given ", given<i32&, f64&>(1, 2, 3, 4));
+  std::println("quiet ", noexcept(quiet(n, x)), " ", noexcept(quiet(n)), ", none ", none(), " ", none(1, 2.5));
+  Row<i32&, f64&> row;
+  std::println("some ", some(), " ", some(1, 2.5), ", beside ", beside<i32&>(), " ", beside<i32>(1, 2.5));
+  std::println("alias ", Lists<i32&, f64&>::count, ", row ", row.VALUE, " ", row.list.count, ", lambda ", lambda(n, x));
+}

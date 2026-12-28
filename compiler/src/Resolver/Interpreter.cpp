@@ -10396,6 +10396,9 @@ auto GlobalScope::Impl::constFunctionAddress(FunctionDecl* f, const QualifiedNam
         return std::nullopt;
       target.args.push_back({p, a});
     }
+    // (`&owned<Bare>` of an `owned(typename T::Own)`: with them it is no function, [temp.deduct.general] 8)
+    if (!signatureStands(f, s))
+      return std::nullopt;
   }
   const Ty* ft = constTargetType(target, depth);
   if (!ft || ft->kind != TyKind::Function)

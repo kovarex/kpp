@@ -243,7 +243,9 @@ Clang's model, one file at a time with every name declared before its use, canno
   of its own in the pattern is whole there and may be of another length: `Row<Shape<Ts(Us...)>...>` has as many elements
   as Ts, each a function's type with every one of Us, and `Args<T(T...)>::COUNT...` gives each T with the whole pack.
   The type of a pack of parameters is a pattern as well: `[](decltype(args)... more)`. An element may be of any type,
-  and a constant of any: an object, a pointer, a function (`template<i32 (*... FS)(i32)>`).
+  and a constant of any: an object, a pointer, a function (`template<i32 (*... FS)(i32)>`). `Opt<Ts>` in a pattern is a
+  class for each element, and none for an empty pack: those are the ones whose declarations and static assertions are
+  checked.
 - **An expansion of more than the pack's name** inside an argument (`Row<Opt<Ts>...>`, `Row<Two<K, Ts>...>`,
   `R (*)(Opt<As>...)`, `Row<T[NS]...>`) matches any number of arguments, none too, in a partial specialization, a call,
   a deduction guide, a conversion function's type and a generic lambda's pointer alike. Each argument has the form
@@ -299,6 +301,15 @@ Clang's model, one file at a time with every name declared before its use, canno
   function (`whole(only<i64>)`). It is so in a constant, in a declaration whose class arguments are deduced (`Plain
   p{only, i64(1)};`), in a function's signature, and in a requirement, which is not met where nothing chooses the
   function.
+- **The name of a function template whose template arguments make no function of it** names none ([temp.deduct.general]
+  8): where its type or one of its default template arguments does not form with them, where its requires clause is not
+  satisfied, and where nothing gives one of its parameters. `&owned<Bare>` of
+  `template<typename T> i32 owned(typename T::Own x)` is an error, "no function template `owned` is a function with the
+  template argument given to it: with T = Bare, the type of its parameter 1 does not form", and
+  `requires { &owned<T>; }` is not met for that T. The name is judged together with what its target gives: a parameter
+  that the arguments leave open, one with a default argument, more elements of a pack
+  (`i32 (*two)(i8, i32) = &counted<i8>;`). Of several function templates of the name it is the one that the arguments
+  make a function.
 - **A variable template's partial specializations** are chosen among as a class template's, a member variable template's
   too: the primary's default arguments stand for those that a specialization leaves out, the most specialized one is
   taken, and two that match, neither more specialized than the other, are an error where the variable is named.
@@ -399,6 +410,17 @@ Clang's model, one file at a time with every name declared before its use, canno
   enumeration or variable template without its arguments. It leaves a function out of the choice in a signature, and a
   requirement that writes one is not met: `requires { T::Own + 1; }`, and `requires { T::Own; }`, which asks for a
   value: `requires { typename T::Own; }` asks for a type.
+- **A type that cannot be made of the arguments does not form**, as in C++ ([temp.deduct.general] 11). There is no
+  pointer to a reference nor to a function type with `const` or `&` behind it, no reference to void nor to such a
+  function type, no array of void, of references, of functions or of arrays without a length, no function that returns
+  an array or a function, no member pointer to void or to a reference and none to a member of what is no class, no
+  object of type void or of a function's type, and `new` makes no reference; a parameter may be void (8.5). `T*` of a T
+  that is a reference, `T&` of void and `i32 T::*` of an i32 leave a function out of the choice, written in its type, in
+  a default template argument or in a constant (`i32 N = sizeof(Take<T&>)`), match no partial specialization, and leave
+  a requirement not met and an atomic constraint not satisfied. In an instance's code and declarations such a type is
+  that instance's error, "there is no reference to void (in T = void)", and written plainly it is an error.
+  `std::AddLvalueReference<void>` is void. A function is declared by the name of its type with `extern` alone:
+  `extern "C" Unary abs;` of `using Unary = i32(i32);`.
 - The template arguments that a call writes, and those of its class, are put into the parameters' types before the call
   deduces the others ([temp.arg.explicit] 3): `take<Host>(with)` of a `take(typename T::template With<U>*)` takes a
   `Host::With<i32>*` and makes U an i32.

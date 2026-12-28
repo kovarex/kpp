@@ -195,6 +195,8 @@
     FormingNote* asked(const FormingNote* note) { throughBases = note && note->throughBases; return this; }
   };
   Formed writtenForms(Node* n, Decl* code, const Subst* naming, const TypeContext& ctx, int depth, FormingNote* note = nullptr);
+  // Whether the type t may be that part of a compound type (`T*` of a T that is no reference).
+  bool roleForms(TypeRole of, Type* t, const Subst* naming, const TypeContext& ctx, int depth, FormingNote* note);
   // The same of the types that expression e writes (`static_cast<InfoOf<T>*>(nullptr)`, `sizeof(InfoOf<T>)`, the qualifier of
   // `InfoOf<T>::value`), for each element where it expands a pack; a lambda and a requires-expression in it are none of its
   // parts ([temp.deduct] 9, [expr.prim.req] 5).
@@ -319,8 +321,15 @@
   // another (`Pres<A, U>*` with `using Pres = std::EnableIf<...>`), typed again under the deduced arguments as EnableIf
   // written in the signature is; a name whose template may refuse its arguments, which only an instance knows (`Four<T>`,
   // `Small<N>`, `Pick<T, U>` of several partial specializations: Walker::checkNamesIn), or that writes itself what may not form (`S<T>` with
-  // `typename U = typename T::Own`). Of a variable template, this of its type.
-  static constexpr uint8_t WRITES_Forming = 1, WRITES_Trait = 2, WRITES_AliasOfTrait = 4, WRITES_Judged = 8;
+  // `typename U = typename T::Own`); a compound type of what a template's argument is or an alias template makes of one (`T*`, `Same<T>&`), and
+  // a member pointer whose class is that (`i32 T::*`), which form for most arguments and for some not (mayNotForm). Of a variable template,
+  // this of its type.
+  static constexpr uint8_t WRITES_Forming = 1, WRITES_Trait = 2, WRITES_AliasOfTrait = 4, WRITES_Judged = 8, WRITES_Compound = 16, WRITES_MemberOf = 32;
+  // Whether a type that writes this may form none under s: whatever the arguments are, or because one of them is void, a reference, a function or
+  // an array, of which not every compound type is made (fitsRole).
+  static bool mayNotForm(uint8_t writes, const Subst* s);
+  // What a type written as that part of a compound type adds to it.
+  uint8_t roleWrites(TypeRole of, const Type* part, Scope* scope, const LocalStack* own);
   struct WrittenAnswer
   {
     const Decl* decl;

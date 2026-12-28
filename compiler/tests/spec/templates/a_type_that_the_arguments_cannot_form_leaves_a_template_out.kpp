@@ -1,0 +1,48 @@
+// spec: [temp.deduct.general] 11: a type that the arguments cannot form leaves a function template out of the choice: a pointer to a reference or to a const function type, a reference to void or to such a type, an array of void, of references, of functions or of arrays without a length, a function that returns an array or a function, a pointer to a member that is void or a reference, or to a member of what is no class; a parameter may be void
+// factorio: none; until 2026-12-28 each of these types formed, and the function was called, silently
+struct Host { i32 x = 0; };
+enum class Direction : u8 { North, South };
+template<typename T> struct Id {};
+
+template<typename T, typename = Id<T*>> i32 pointer(i32) { return 1; }
+template<typename T> i32 pointer(...) { return 2; }
+template<typename T, typename = Id<T&>> i32 reference(i32) { return 1; }
+template<typename T> i32 reference(...) { return 2; }
+template<typename T, typename = Id<T&&>> i32 rvalue(i32) { return 1; }
+template<typename T> i32 rvalue(...) { return 2; }
+template<typename T, typename = Id<T[3]>> i32 array(i32) { return 1; }
+template<typename T> i32 array(...) { return 2; }
+template<typename T, typename = Id<T()>> i32 returning(i32) { return 1; }
+template<typename T> i32 returning(...) { return 2; }
+template<typename T, typename = Id<i32(i32, T)>> i32 taking(i32) { return 1; }
+template<typename T> i32 taking(...) { return 2; }
+template<typename T, typename = Id<T Host::*>> i32 member(i32) { return 1; }
+template<typename T> i32 member(...) { return 2; }
+template<typename T, typename = Id<i32 T::*>> i32 memberOf(i32) { return 1; }
+template<typename T> i32 memberOf(...) { return 2; }
+
+i32 main()
+{
+  // no pointer points to a reference, nor to a function that is const
+  std::println("pointer ", pointer<i32>(0), pointer<void>(0), pointer<i32()>(0), pointer<i32[2]>(0), " ", pointer<i32&>(0),
+               pointer<i32&&>(0), pointer<i32() const>(0));
+  // no reference refers to void, nor to a function that is const
+  std::println("reference ", reference<i32>(0), reference<i32&>(0), reference<i32()>(0), reference<i32[]>(0), " ",
+               reference<void>(0), reference<const void>(0), reference<i32() const>(0));
+  std::println("rvalue ", rvalue<i32>(0), rvalue<i32&>(0), rvalue<i32()>(0), " ", rvalue<void>(0), rvalue<i32() const>(0));
+  // no array has elements that are references, functions, void or arrays without a length
+  std::println("array ", array<i32>(0), array<i32[2]>(0), array<Host>(0), " ", array<void>(0), array<i32&>(0), array<i32()>(0),
+               array<i32[]>(0));
+  // a function gives no array and no function
+  std::println("returning ", returning<i32>(0), returning<void>(0), returning<i32&>(0), returning<i32 (&)[2]>(0), " ",
+               returning<i32[2]>(0), returning<i32()>(0));
+  // (it may take a void beside others, docs/design.md 8.5)
+  std::println("taking ", taking<i32>(0), taking<i32&>(0), taking<i32[2]>(0), taking<i32()>(0), taking<void>(0));
+  // a class has no members that are void or references
+  std::println("member ", member<i32>(0), member<i32()>(0), member<i32() const>(0), member<i32[2]>(0), " ", member<void>(0),
+               member<i32&>(0));
+  // and only a class has members that a pointer points to
+  std::println("memberOf ", memberOf<Host>(0), memberOf<const Host>(0), " ", memberOf<i32>(0), memberOf<Direction>(0),
+               memberOf<Host&>(0), memberOf<void>(0), memberOf<Host*>(0));
+  return 0;
+}

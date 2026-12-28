@@ -238,10 +238,16 @@ const Ty*& TypeTable::described()
   return enumeration;
 }
 
+bool& TypeTable::patternWhole()
+{
+  static thread_local bool whole = false;
+  return whole;
+}
+
 void TypeTable::lookIntoFirst(const Ty* t)
 {
   const Ty* bare = unqualified(t);
-  if (bare == described())
+  if (bare == described() || patternWhole())
     return;
   if (t != bare)
     std::atomic_ref<uint8_t>(t->lookedInto).store(1, std::memory_order_relaxed);

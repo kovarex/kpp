@@ -1,0 +1,62 @@
+// spec: [temp.deduct.general] 8: a constant in a signature that writes a type which the arguments cannot form leaves the function out: sizeof, a cast, alignof, a static member, a trait, a variable template, a call, noexcept, new and decltype; as the parameter of a requires-expression it makes the requirement false instead
+// factorio: none; until 2026-12-28 each of these functions was called, silently
+template<typename T> struct Id { static constexpr i32 VALUE = 1; };
+template<typename T> constexpr i32 ONE = 1;
+template<typename T> constexpr i32 one() { return 1; }
+template<i32 N> struct Num { static constexpr i32 VALUE = N; };
+
+// a default constant that is made of a type that cannot be made of T: the function is left out
+template<typename T, i32 N = sizeof(Id<T&>)> i32 size(i32) { return 1; }
+template<typename T> i32 size(...) { return 2; }
+template<typename T, i32 N = i32(sizeof(T*))> i32 cast(i32) { return 1; }
+template<typename T> i32 cast(...) { return 2; }
+template<typename T, i32 N = alignof(T*)> i32 alignment(i32) { return 1; }
+template<typename T> i32 alignment(...) { return 2; }
+template<typename T, i32 N = Id<T&>::VALUE> i32 member(i32) { return 1; }
+template<typename T> i32 member(...) { return 2; }
+template<typename T, bool B = std::isSame<T&, i8>> i32 trait(i32) { return 1; }
+template<typename T> i32 trait(...) { return 2; }
+template<typename T, i32 N = ONE<T&>> i32 variable(i32) { return 1; }
+template<typename T> i32 variable(...) { return 2; }
+template<typename T, i32 N = one<T&>()> i32 call(i32) { return 1; }
+template<typename T> i32 call(...) { return 2; }
+template<typename T, bool B = static_cast<T*>(nullptr) == nullptr> i32 pointer(i32) { return 1; }
+template<typename T> i32 pointer(...) { return 2; }
+template<typename T, bool B = noexcept(static_cast<T*>(nullptr))> i32 unthrown(i32) { return 1; }
+template<typename T> i32 unthrown(...) { return 2; }
+template<typename T, i32 N = sizeof(new T*(nullptr))> i32 made(i32) { return 1; }
+template<typename T> i32 made(...) { return 2; }
+template<typename T, typename = decltype(static_cast<T*>(nullptr))> i32 typed(i32) { return 1; }
+template<typename T> i32 typed(...) { return 2; }
+
+// a constant in an argument, a bound and a parameter's type
+template<typename T, typename = Num<sizeof(Id<T&>)>> i32 argument(i32) { return 1; }
+template<typename T> i32 argument(...) { return 2; }
+template<typename T> i32 parameter(Num<sizeof(Id<T&>)>*) { return 1; }
+template<typename T> i32 parameter(...) { return 2; }
+template<typename T> i32 bound(i32 (*)[sizeof(Id<T&>)]) { return 1; }
+template<typename T> i32 bound(...) { return 2; }
+
+// the parameter of a requirement is the requirement's: it is not met, and the constant is false
+template<typename T, bool B = requires (T* x) { sizeof(i32); }> i32 required(i32) { return B ? 1 : 3; }
+template<typename T> i32 required(...) { return 2; }
+
+i32 main()
+{
+  std::println("size ", size<i32>(0), " ", size<void>(0));
+  std::println("cast ", cast<i32>(0), cast<void>(0), " ", cast<i32&>(0));
+  std::println("alignment ", alignment<i32>(0), alignment<void>(0), " ", alignment<i32&>(0));
+  std::println("member ", member<i32>(0), " ", member<void>(0));
+  std::println("trait ", trait<i32>(0), " ", trait<void>(0));
+  std::println("variable ", variable<i32>(0), " ", variable<void>(0));
+  std::println("call ", call<i32>(0), " ", call<void>(0));
+  std::println("pointer ", pointer<i32>(0), pointer<void>(0), " ", pointer<i32&>(0));
+  std::println("unthrown ", unthrown<i32>(0), unthrown<void>(0), " ", unthrown<i32&>(0));
+  std::println("made ", made<i32>(0), made<void>(0), " ", made<i32&>(0));
+  std::println("typed ", typed<i32>(0), typed<void>(0), " ", typed<i32&>(0));
+  std::println("argument ", argument<i32>(0), " ", argument<void>(0));
+  std::println("parameter ", parameter<i32>(nullptr), " ", parameter<void>(nullptr));
+  std::println("bound ", bound<i32>(nullptr), " ", bound<void>(nullptr));
+  std::println("required ", required<i32>(0), required<void>(0), " ", required<i32&>(0));
+  return 0;
+}

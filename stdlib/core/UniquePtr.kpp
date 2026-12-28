@@ -71,7 +71,7 @@ public:
   T* get() const noexcept { return this.held; }
   // A deleter, by value (std returns a reference to the stored one; this one stores none).
   D get_deleter() const { return D(); }
-  T& operator*() const { return *this.held; }
+  AddLvalueReference<T> operator*() const { return *this.held; }
   T* operator->() const noexcept { return this.held; }
   operator bool() const noexcept { return this.held != nullptr; }
   bool operator!() const { return this.held == nullptr; }
@@ -171,7 +171,7 @@ public:
   T* get() const noexcept { return this.held; }
   RemoveReference<D>& get_deleter() { return this.deleter; }
   const RemoveReference<D>& get_deleter() const { return this.deleter; }
-  T& operator*() const { return *this.held; }
+  AddLvalueReference<T> operator*() const { return *this.held; }
   T* operator->() const noexcept { return this.held; }
   operator bool() const noexcept { return this.held != nullptr; }
   bool operator!() const { return this.held == nullptr; }

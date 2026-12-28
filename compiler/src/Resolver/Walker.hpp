@@ -673,8 +673,7 @@
       ParsedFile* file = templ->file;
       if (!file || !file->tokens)
         return;
-      Impl::OwnBudget budget; // (an evaluation that needs the instance first may be who asks)
-      Impl::OrdinaryLayout ordinary;
+      Impl::KeptWalk kept;
       const Impl::ArgumentsOfCode of(impl, templ, subst);
       ResolveStats local;
       // The places it records are the template's file's tokens (a statistic's "first at" names them):
@@ -1373,6 +1372,9 @@
     int64_t elementMark = 0;
     // Walks the pattern of an expansion in a type (`Tuple<View<Ts>...>`), in an instance for each element of its packs.
     void walkExpansionPattern(Node* pattern, const TypePlace& place = TypePlace{TypePlace::Any});
+    // The type t, that part of a compound type written in place, and an error where it may not be one: `T*` in the instance of a template
+    // whose T is a reference, `Ref*` of `using Ref = i32&;`.
+    void checkRole(TypeRole role, const Type* t);
     // Whether a pattern names a pack to expand, a function's (`args`) or a template's (`sizeof(Ts)`), in this instance.
     bool namesExpandedPack(Expr* pattern);
     // The parameter pack a lambda's capture names without `...` (`[&args]`, `[args]`): one element of it, the lambda a part
@@ -1643,6 +1645,9 @@
     // The error of a function's name n written with template arguments that no template of the name takes ([temp.arg.explicit] 3),
     // as too many or of another kind; whether it is one.
     bool checkTakenArguments(NameExpr* n);
+    // Why none of the function templates named so that take the template arguments which use's name writes is a function with them
+    // (Impl::noFunctionWith); empty where one is, or where nothing tells.
+    std::string noneIsFunction(const FunctionNameUse& use, const std::vector<FunctionDecl*>& named);
     void bindFunctionNameUse(NameExpr* n);
     // Whether a is such a name, alone or under `&`, that nothing has bound so far: what is wrong with it is told of the name, not of
     // what its first function's type converts to.
@@ -2936,8 +2941,7 @@
   {
     LambdaExpr* original = env.lambda;
     tellEnvironment(env);
-    OwnBudget budget;
-    OrdinaryLayout ordinary; // (whoever asks first: subCheck)
+    KeptWalk kept;
     const ArgumentsOfCode of(env, own);
     InstanceCopier copier(instanceArena());
     LambdaExpr* l = copier.lambdaInstance(original);
@@ -2974,7 +2978,7 @@
       if (!(static_cast<ParamDecl*>(p)->isPack && spliceIfPack(pt, params)))
         params.push_back(pt);
     }
-    sub.walkType(l->returnType, TypePlace{TypePlace::Type, "a function's result is a type"});
+    sub.walkType(l->returnType, TypePlace{TypePlace::Type, "a function's result is a type", TypeRole::Result});
     const Ty* result = nullptr;
     if (l->returnType)
       result = sub.typeOf(l->returnType);
@@ -3050,7 +3054,7 @@
     sub.pushTemplateParams(l->templateParams);
     for (Decl* p : l->params)
       sub.walkParam(static_cast<ParamDecl*>(p));
-    sub.walkType(l->returnType, TypePlace{TypePlace::Type, "a function's result is a type"});
+    sub.walkType(l->returnType, TypePlace{TypePlace::Type, "a function's result is a type", TypeRole::Result});
     sub.returnFrames.push_back(nullptr);
     sub.walkStmt(l->body);
     sub.returnFrames.pop_back();
@@ -3355,12 +3359,11 @@
     }
     record->constant = true;
     RecordInto into(&record->deps); // what typing the copy reads is its own
-    OwnBudget budget;
     // Whoever asks first, a static_assert too: the copy is everyone's. (One typed as a static_assert measures, which leaves a class's size
     // to the code generator, had `u8 bytes[sizeof(Data)]` of the constant's lambda "an array without a length": spec
     // language/static_assert_on_a_constant_that_measures_a_class_in_its_lambda; and the code generator's own layouts, which it lends its
     // evaluations, are in no record: spec kpp/server_constant_that_measures_a_class_in_its_lambda_follows_an_edit.)
-    OrdinaryLayout ordinary;
+    KeptWalk kept;
     if (key->kind == NodeKind::VariableDecl && !s.empty())
     {
       typeInitializerCopy(static_cast<VariableDecl*>(paramsOf), s, record);

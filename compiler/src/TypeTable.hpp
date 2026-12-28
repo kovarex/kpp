@@ -279,6 +279,10 @@ public:
   // The instance's enumeration that this thread describes for a debugger (Emitter::debugTypeNodes), without qualifiers. That is no use
   // of it, as one that only pointers name is described too: lookInto leaves it.
   static const Ty*& described();
+  // Whether this thread walks an expansion's pattern with its packs whole, for what that leaves in the nodes
+  // (Walker::walkExpansionPattern): the classes it makes are none that the program names, neither the View<A, B> of `View<Ts>...` nor,
+  // where the packs are empty, any class of the pattern. lookInto leaves them.
+  static bool& patternWhole();
 private:
   const Ty* intern(const Ty& t);
   void lookIntoFirst(const Ty* t);

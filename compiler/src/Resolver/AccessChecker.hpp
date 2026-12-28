@@ -389,6 +389,7 @@
     bool pack;    // the pattern of a pack of parameters or bases (`Held<Ts>... held`), each element's
     bool walked = false; // names a member of a class or of an object that they decide, which may have none of the name
     TypePlace place = TypePlace{TypePlace::Any}; // what a type written there may name
+    uint8_t compound = 0; // the types it writes in roles that what they decide may not have (WRITES_Compound, WRITES_MemberOf)
   };
   std::vector<WrittenPart> writtenThroughArguments(Decl* c);
   static TypePlace typePlaceOf(const VariableDecl* v); // the place of v's written type
@@ -759,6 +760,15 @@
     uint64_t made;
     uint64_t globalReads;
     std::optional<std::map<std::pair<Decl*, std::vector<const Ty*>>, ConstValue>> globals; // the asker's, none when it had none
+  };
+  // Around a walk that is kept for whoever asks next (a function's, a class's or a lambda's instance, a constant's initializer), whoever
+  // asks first: an evaluation, whose budget is its own; a static_assert, which leaves a class's size to the code generator; or the walk
+  // of an expansion's pattern with its packs whole, whose classes are not the program's (TypeTable::patternWhole).
+  struct KeptWalk
+  {
+    OwnBudget budget;
+    OrdinaryLayout ordinary;
+    Restore<bool> whole{TypeTable::patternWhole(), std::exchange(TypeTable::patternWhole(), false)};
   };
   // A cached answer's computation (memberConstant, byteLayoutOf, resolveSpecialization,
   // traitValue, declaredTypeOf, variableTemplateValue, an alias template's type): how much deeper it nested (needed),

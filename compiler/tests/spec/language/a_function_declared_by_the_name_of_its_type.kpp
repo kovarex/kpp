@@ -1,0 +1,13 @@
+// spec: [dcl.fct] 13: with `extern` a declaration whose type is an alias of a function's type declares a function, `extern "C" Unary abs;`
+// factorio: none; a guard: master takes this too
+using Unary = i32(i32);
+typedef i32 Same(i32);
+extern "C" Unary abs;
+extern "C" Same toupper;
+
+i32 main()
+{
+  i32 (*pointer)(i32) = abs;
+  std::println("", abs(-3), " ", pointer(-4), " ", toupper('k'));
+  return 0;
+}

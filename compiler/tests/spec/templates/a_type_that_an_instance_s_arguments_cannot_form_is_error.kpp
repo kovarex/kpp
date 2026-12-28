@@ -1,0 +1,65 @@
+// spec: [temp.deduct.general] 11, [temp.inst] 3: a type that an instance's arguments cannot form is an error of that instance, in a function's code (a variable, an argument, a local class, an alias, a lambda, a cast, sizeof) and in a class's declarations
+// factorio: none; until 2026-12-28 all of it compiled, silently
+// error: a_type_that_an_instance_s_arguments_cannot_form_is_error.kpp:28: error: there is no pointer to a reference, int32& (in T = int32&)
+// error: a_type_that_an_instance_s_arguments_cannot_form_is_error.kpp:29: error: there is no pointer to a reference, int32& (in T = int32&)
+// error: a_type_that_an_instance_s_arguments_cannot_form_is_error.kpp:30: error: there is no pointer to a reference, int32& (in T = int32&)
+// error: a_type_that_an_instance_s_arguments_cannot_form_is_error.kpp:31: error: there is no array of void (in T = void)
+// error: a_type_that_an_instance_s_arguments_cannot_form_is_error.kpp:32: error: there is no array of a function, int32() (in T = int32())
+// error: a_type_that_an_instance_s_arguments_cannot_form_is_error.kpp:33: error: there is no pointer to a reference, int32& (in T = int32&)
+// error: a_type_that_an_instance_s_arguments_cannot_form_is_error.kpp:34: error: there is no pointer to a reference, int32& (in T = int32&)
+// error: a_type_that_an_instance_s_arguments_cannot_form_is_error.kpp:35: error: there is no pointer to a reference, int32& (in T = int32&)
+// error: a_type_that_an_instance_s_arguments_cannot_form_is_error.kpp:36: error: there is no pointer to a reference, int32& (in T = int32&)
+// error: a_type_that_an_instance_s_arguments_cannot_form_is_error.kpp:37: error: there is no pointer to a reference, int32& (in T = int32&)
+// error: a_type_that_an_instance_s_arguments_cannot_form_is_error.kpp:38: error: there is no reference to void (in T = void)
+// error: a_type_that_an_instance_s_arguments_cannot_form_is_error.kpp:39: error: there is no pointer to a member of int32, which is no class (in T = int32)
+// error: a_type_that_an_instance_s_arguments_cannot_form_is_error.kpp:40: error: a function cannot return an array, int32[3] (in T = int32[3])
+// error: a_type_that_an_instance_s_arguments_cannot_form_is_error.kpp:43: error: there is no pointer to a reference, int32& (in T = int32&)
+// error: a_type_that_an_instance_s_arguments_cannot_form_is_error.kpp:44: error: there is no pointer to a reference, int32& (in T = int32&)
+// error: a_type_that_an_instance_s_arguments_cannot_form_is_error.kpp:45: error: there is no pointer to a reference, int32& (in T = int32&)
+// error: a_type_that_an_instance_s_arguments_cannot_form_is_error.kpp:46: error: there is no pointer to a reference, int32& (in T = int32&)
+// error: a_type_that_an_instance_s_arguments_cannot_form_is_error.kpp:47: error: there is no pointer to a reference, int32& (in T = int32&)
+// error: a_type_that_an_instance_s_arguments_cannot_form_is_error.kpp:62: error: Pointer<int32&> is no type: `using Pointer = T*;` forms none there
+// error: a_type_that_an_instance_s_arguments_cannot_form_is_error.kpp:63: error: Reference<void> is no type: `using Reference = T&;` forms none there
+template<typename T> struct Id {};
+template<typename T> using Reference = T&;
+template<typename T> using Pointer = T*;
+
+// in a function's code: its variables, their arguments, a local class, an alias, a lambda, a cast, sizeof
+template<typename T> i32 pointer() { T* p = nullptr; return p == nullptr; }
+template<typename T> i32 toPointer() { T** p = nullptr; return p == nullptr; }
+template<typename T> i32 argument() { Id<T*> p; return sizeof(p); }
+template<typename T> i32 bound() { Id<T[3]> p; return sizeof(p); }
+template<typename T> i32 row() { T p[3]; return sizeof(p); }
+template<typename T> i32 local() { struct Local { Id<T*> p; }; return sizeof(Local); }
+template<typename T> i32 alias() { using P = T*; return sizeof(P); }
+template<typename T> i32 closure() { auto l = [](Id<T*> p) { return i32(sizeof(p)); }; return sizeof(l); }
+template<typename T> i32 cast() { return static_cast<T*>(nullptr) == nullptr; }
+template<typename T> i32 size() { return sizeof(T*); }
+template<typename T> i32 reference() { Id<T&> p; return sizeof(p); }
+template<typename T> i32 member() { i32 T::* p = nullptr; return p == nullptr; }
+template<typename T> i32 result() { T (*p)() = nullptr; return p == nullptr; }
+
+// in a class's declarations
+template<typename T> struct Field { T* p = nullptr; };
+template<typename T> struct Method { i32 of(T* p) { return p == nullptr; } };
+template<typename T> struct Alias { using P = T*; };
+template<typename T> struct Statics { static constexpr T* P = nullptr; };
+template<typename T> struct Based : Id<T*> {};
+
+i32 inFunctions()
+{
+  return pointer<i32&>() + toPointer<i32&>() + argument<i32&>() + bound<void>() + row<i32()>() + local<i32&>() + alias<i32&>() +
+         closure<i32&>() + cast<i32&>() + size<i32&>() + reference<void>() + member<i32>() + result<i32[3]>();
+}
+
+i32 inClasses()
+{
+  return sizeof(Field<i32&>) + sizeof(Method<i32&>) + sizeof(Alias<i32&>) + sizeof(Statics<i32&>) + sizeof(Based<i32&>);
+}
+
+i32 main()
+{
+  Pointer<i32&> p;
+  Id<Reference<void>> r;
+  return inFunctions() + inClasses() + sizeof(p) + sizeof(r);
+}

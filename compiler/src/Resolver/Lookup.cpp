@@ -3502,7 +3502,7 @@ auto GlobalScope::Impl::matchPatterns(Decl* c, Decl* primary, const std::vector<
     // template's type (`VoidT<InfoOf<T>>` with `using InfoOf = Helper<Data (*)(), &T::info>`), and a member any of them names
     // be accessible to the specialization ([temp.deduct] 8): until 2026-12-22 `VoidT<decltype(T::info())>` matched a class
     // whose info is private, silently.
-    if (writes(c) & WRITES_Forming)
+    if (mayNotForm(writes(c), &s))
     {
       LocalStack own(c);
       Subst names;
@@ -3516,7 +3516,8 @@ auto GlobalScope::Impl::matchPatterns(Decl* c, Decl* primary, const std::vector<
       Formed formed = Formed::Yes;
       for (Node* a : part.templateArgs)
         if (formed != Formed::No)
-          formed = std::min(formed, writtenForms(a, c, &names, sctx, depth + 1, &note));
+          formed = std::min(formed, isTypeNode(a) ? writtenForms(a, c, &names, sctx, depth + 1, &note)
+                                                  : expressionTypesForm(a, c, &names, sctx, depth + 1, &note));
       if (formed == Formed::Undecided)
         reportCheckerError(c->file, note.undecided->token, "this constant of a partial specialization of " + debugName(part.symbol) + " cannot be evaluated for its arguments" +
                                                  (constWhy().empty() ? std::string() : " (" + constWhy() + ")"));

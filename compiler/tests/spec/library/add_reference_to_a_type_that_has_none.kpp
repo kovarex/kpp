@@ -1,0 +1,32 @@
+// spec: [meta.trans.ref], [meta.trans.ptr], [declval]: std::AddLvalueReference and std::AddRvalueReference of void and of a function type with const behind it are that type, as std::AddPointer and std::Decay of such a function type are, and std::declval<void>() is void
+// factorio: none; until 2026-12-28 AddLvalueReference<void> was a reference to void, AddPointer<i32() const> a pointer, and isAssignable<void, i32> held, silently
+// 1 void, 2 a reference, 3 a function, 4 a pointer, 5 another type
+template<typename T> i32 kind()
+{
+  return std::isVoid<T> ? 1 : std::isReference<T> ? 2 : std::isFunction<T> ? 3 : std::isPointer<T> ? 4 : 5;
+}
+
+i32 main()
+{
+  // no reference refers to void nor to a function that is const: the type itself ([meta.trans.ref])
+  std::println("lvalue ", kind<std::AddLvalueReference<i32>>(), kind<std::AddLvalueReference<i32()>>(), " ",
+               kind<std::AddLvalueReference<void>>(), kind<std::AddLvalueReference<const void>>(), " ",
+               kind<std::AddLvalueReference<i32() const>>());
+  std::println("rvalue ", kind<std::AddRvalueReference<i32>>(), kind<std::AddRvalueReference<i32()>>(), " ",
+               kind<std::AddRvalueReference<void>>(), kind<std::AddRvalueReference<const void>>(), " ",
+               kind<std::AddRvalueReference<i32() const>>());
+  // no pointer points to such a function ([meta.trans.ptr]); of a reference, one to what it refers to
+  std::println("pointer ", kind<std::AddPointer<i32&>>(), kind<std::AddPointer<void>>(), kind<std::AddPointer<i32()>>(), " ",
+               kind<std::AddPointer<i32() const>>());
+  std::println("decay ", kind<std::Decay<i32()>>(), " ", kind<std::Decay<i32() const>>());
+  // a reference to a reference is one ([dcl.ref] 6)
+  std::println("lvalue of rvalue ", std::isSame<std::AddLvalueReference<i32&&>, i32&>);
+  std::println("rvalue of lvalue ", std::isSame<std::AddRvalueReference<i32&>, i32&>);
+  std::println("rvalue of value ", std::isSame<std::AddRvalueReference<i32>, i32&&>);
+  // declval of void is no value
+  std::println("declval ", std::isSame<decltype(std::declval<void>()), void>, " ",
+               std::isSame<decltype(std::declval<i32>()), i32&&>, " ", std::isSame<decltype(std::declval<i32&>()), i32&>);
+  std::println("assignable ", std::isAssignable<i32&, i32>, " ", std::isAssignable<void, i32>, " ",
+               std::isAssignable<i32&, void>);
+  return 0;
+}

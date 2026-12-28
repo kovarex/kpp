@@ -105,7 +105,8 @@ struct CheckerError
   bool operator==(const CheckerError&) const = default;
   std::string text() const; // (TypeOfAst.cpp)
   // Whether it says that a name is none for the code that writes it: not declared, private to other code, a member that a type does not
-  // have, no type where one is written, or no value where one is wanted. What cannot be told for want of it follows from it.
+  // have, no type where one is written, or no value where one is wanted; or that a type is none (`T&` of void). What cannot be told for
+  // want of it follows from it.
   bool missesName() const;
   struct Hash
   {

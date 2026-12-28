@@ -1,0 +1,85 @@
+// spec: [temp.deduct.general] 8, 11: a type that the arguments cannot form counts in every part of a declaration: a parameter's type, the result, a constant parameter's type and default argument, an alias, a requires clause, a concept's argument, a requirement and the parameters of one, a partial specialization's arguments, and each element of an expansion
+// factorio: none; until 2026-12-28 every line here said that the type forms, silently
+struct Host { i32 x = 0; };
+template<typename T> struct Id {};
+template<typename T> using Pointer = T*;
+template<typename T> using Reference = T&;
+template<i32 N, typename...> using Number = i32;
+template<typename T> concept NoByte = !std::isSame<T, i8>;
+
+// a type that cannot be made of T in each part of a function template: the function is left out
+template<typename T> i32 parameter(Id<T&>*) { return 1; }
+template<typename T> i32 parameter(...) { return 2; }
+template<typename T> auto result(i32) -> Number<1, T&> { return 1; }
+template<typename T> i32 result(...) { return 2; }
+template<typename T> Number<1, Id<T&>*> leading(i32) { return 1; }
+template<typename T> i32 leading(...) { return 2; }
+template<typename T, i32 N = sizeof(Id<T&>)> i32 constant(i32) { return N; }
+template<typename T> i32 constant(...) { return 2; }
+template<typename T, T* P = nullptr> i32 constantOf(i32) { return P == nullptr; }
+template<typename T> i32 constantOf(...) { return 2; }
+template<typename T, typename = Reference<T>> i32 alias(i32) { return 1; }
+template<typename T> i32 alias(...) { return 2; }
+template<typename T, typename = Id<Pointer<T>*>> i32 aliasWithin(i32) { return 1; }
+template<typename T> i32 aliasWithin(...) { return 2; }
+
+// in what a function requires: it is not satisfied
+template<typename T> requires requires { typename Id<T&>; } i32 required(i32) { return 1; }
+template<typename T> i32 required(...) { return 2; }
+template<typename T> requires requires (T& x) { sizeof(i32); } i32 requiredParameter(i32) { return 1; }
+template<typename T> i32 requiredParameter(...) { return 2; }
+template<typename T> requires requires { sizeof(Id<T&>); } i32 requiredValue(i32) { return 1; }
+template<typename T> i32 requiredValue(...) { return 2; }
+template<typename T> requires (!std::isSame<T&, i8>) i32 clause(i32) { return 1; }
+template<typename T> i32 clause(...) { return 2; }
+template<typename T> requires NoByte<T&> i32 concepted(i32) { return 1; }
+template<typename T> i32 concepted(...) { return 2; }
+template<NoByte T> i32 constrained(i32) requires NoByte<Id<T&>> { return 1; }
+template<typename T> i32 constrained(...) { return 2; }
+
+// in a requirement of a function's body: it is not met
+template<typename T> i32 body() { return requires { typename Id<T&>; } ? 1 : 2; }
+template<typename T> i32 bodyParameter() { return requires (T& x) { sizeof(i32); } ? 1 : 2; }
+template<typename T> i32 branch()
+{
+  if constexpr (requires (T* x) { sizeof(i32); })
+    return 1;
+  return 2;
+}
+
+// in the arguments of a partial specialization: it does not match
+template<typename T, typename = void> struct Kind { static constexpr i32 VALUE = 2; };
+template<typename T> struct Kind<T, std::VoidT<T&>> { static constexpr i32 VALUE = 1; };
+template<typename T, typename = i32*> struct Sort { static constexpr i32 VALUE = 2; };
+template<typename T> struct Sort<T, Number<1, T*>*> { static constexpr i32 VALUE = 1; };
+template<typename T, typename = i32> constexpr i32 SORT = 2;
+template<typename T> constexpr i32 SORT<T, Number<1, T Host::*>> = 1;
+
+// for each element of a pack
+template<typename... Ts, typename = Id<void(Ts*...)>> i32 pointers(i32) { return 1; }
+template<typename... Ts> i32 pointers(...) { return 2; }
+template<typename... Ts, typename = Id<void(Ts&...)>> i32 references(i32) { return 1; }
+template<typename... Ts> i32 references(...) { return 2; }
+
+i32 main()
+{
+  std::println("parameter ", parameter<i32>(nullptr), parameter<i32&>(nullptr), " ", parameter<void>(nullptr));
+  std::println("result ", result<i32>(0), " ", result<void>(0), " leading ", leading<i32>(0), " ", leading<void>(0));
+  std::println("constant ", constant<i32>(0), " ", constant<void>(0));
+  std::println("constantOf ", constantOf<i32>(0), constantOf<void>(0), " ", constantOf<i32&>(0));
+  std::println("alias ", alias<i32>(0), " ", alias<void>(0));
+  std::println("aliasWithin ", aliasWithin<i32>(0), aliasWithin<void>(0), " ", aliasWithin<i32&>(0));
+  std::println("required ", required<i32>(0), " ", required<void>(0));
+  std::println("requiredParameter ", requiredParameter<i32>(0), " ", requiredParameter<void>(0));
+  std::println("requiredValue ", requiredValue<i32>(0), " ", requiredValue<void>(0));
+  std::println("clause ", clause<i32>(0), " ", clause<void>(0));
+  std::println("concepted ", concepted<i32>(0), " ", concepted<void>(0));
+  std::println("constrained ", constrained<i32>(0), " ", constrained<void>(0));
+  std::println("body ", body<i32>(), " ", body<void>(), " parameter ", bodyParameter<i32>(), " ", bodyParameter<void>());
+  std::println("branch ", branch<i32>(), branch<void>(), " ", branch<i32&>());
+  std::println("Kind ", Kind<i32>::VALUE, Kind<i32()>::VALUE, " ", Kind<void>::VALUE, Kind<i32() const>::VALUE);
+  std::println("Sort ", Sort<i32>::VALUE, " ", Sort<i32&>::VALUE, " SORT ", SORT<i32>, " ", SORT<void>, SORT<i32&>);
+  std::println("pointers ", pointers<i32, void>(0), pointers<>(0), " ", pointers<i32, i32&>(0));
+  std::println("references ", references<i32, i32&>(0), references<>(0), " ", references<i32, void>(0));
+  return 0;
+}

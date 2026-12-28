@@ -1,0 +1,10 @@
+result true false alone false whole true false
+held true false pointed true false
+defaulted true true alone true false
+counted true false alone false whole true
+rest true false alone true false
+elements true false
+either truetrue false alone truetrue false
+kind true false alone true false
+calls 2 6 7 5 13 18 15
+places 5 3 4 3 5 true

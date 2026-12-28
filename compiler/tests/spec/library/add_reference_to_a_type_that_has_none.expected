@@ -1,0 +1,9 @@
+lvalue 22 11 3
+rvalue 22 11 3
+pointer 444 3
+decay 4 3
+lvalue of rvalue true
+rvalue of lvalue true
+rvalue of value true
+declval true true true
+assignable true false false

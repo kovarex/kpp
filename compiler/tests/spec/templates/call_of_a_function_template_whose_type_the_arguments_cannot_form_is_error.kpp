@@ -1,0 +1,44 @@
+// spec: [temp.deduct.general] 8, 11: a call of a function template with arguments that make no function of it is an error that says why, and so is its name with such template arguments
+// factorio: none; until 2026-12-28 four of these twelve uses were errors, in other words; `pointed<i32&>(nullptr)`, `defaulted<void>(1)` and six more compiled, silently
+// error: call_of_a_function_template_whose_type_the_arguments_cannot_form_is_error.kpp:24: error: no owned takes (int32): with T = Bare, the type of its parameter 1 does not form
+// error: call_of_a_function_template_whose_type_the_arguments_cannot_form_is_error.kpp:25: error: no pointed takes (nullptr_t): with T = int32&, its type does not form, as there is no pointer to a reference, int32&
+// error: call_of_a_function_template_whose_type_the_arguments_cannot_form_is_error.kpp:26: error: no referred takes (nullptr_t): with T = void, its type does not form, as there is no reference to void
+// error: call_of_a_function_template_whose_type_the_arguments_cannot_form_is_error.kpp:27: error: no given takes (): with T = int32[3], its type does not form, as a function cannot return an array, int32[3]
+// error: call_of_a_function_template_whose_type_the_arguments_cannot_form_is_error.kpp:28: error: no defaulted takes (int32): with T = void, a template parameter's default argument or type does not form, as there is no reference to void
+// error: call_of_a_function_template_whose_type_the_arguments_cannot_form_is_error.kpp:29: error: the lambda does not take (nullptr_t): with T = void, its type does not form, as there is no reference to void
+// error: call_of_a_function_template_whose_type_the_arguments_cannot_form_is_error.kpp:32: error: no function template `owned` is a function with the template argument given to it: with T = Bare, the type of its parameter 1 does not form
+// error: call_of_a_function_template_whose_type_the_arguments_cannot_form_is_error.kpp:33: error: no function template `pointed` is a function with the template argument given to it: with T = int32&, its type does not form, as there is no pointer to a reference, int32&
+// error: call_of_a_function_template_whose_type_the_arguments_cannot_form_is_error.kpp:34: error: no function template `pointed` is a function with the template argument given to it: with T = int32&, its type does not form, as there is no pointer to a reference, int32&
+// error: call_of_a_function_template_whose_type_the_arguments_cannot_form_is_error.kpp:35: error: no function template `defaulted` is a function with the template argument given to it: with T = void, a template parameter's default argument or type does not form, as there is no reference to void
+// error: call_of_a_function_template_whose_type_the_arguments_cannot_form_is_error.kpp:36: error: the argument for F of Take names no function: with T = Bare, the type of its parameter 1 does not form
+// error: call_of_a_function_template_whose_type_the_arguments_cannot_form_is_error.kpp:37: error: the argument for F of Take names no function: with T = Bare, the type of its parameter 1 does not form
+struct Bare {};
+template<typename T> struct Id {};
+template<auto F> struct Take { static constexpr i32 VALUE = 1; };
+template<typename T> i32 owned(typename T::Own x) { return x; }
+template<typename T> i32 pointed(T* x) { return x == nullptr; }
+template<typename T> i32 referred(Id<T&>* x) { return x == nullptr; }
+template<typename T> T given() { return T(); }
+template<typename T, typename U = Id<T&>> i32 defaulted(i32 x) { return x; }
+
+i32 callOwned() { return owned<Bare>(1); }
+i32 callPointed() { return pointed<i32&>(nullptr); }
+i32 callReferred() { return referred<void>(nullptr); }
+void callGiven() { given<i32[3]>(); }
+i32 callDefaulted() { return defaulted<void>(1); }
+i32 callLambda() { return []<typename T>(Id<T&>*) { return 1; }.template operator()<void>(nullptr); }
+
+// and the name of one, which names no function
+bool nameOwned() { auto p = owned<Bare>; return p == nullptr; }
+bool addressPointed() { auto p = &pointed<i32&>; return p == nullptr; }
+bool addressTyped() { i32 (*p)(i32*) = &pointed<i32&>; return p == nullptr; }
+bool addressDefaulted() { auto p = &defaulted<void>; return p == nullptr; }
+i32 argumentAddress() { return Take<&owned<Bare>>::VALUE; }
+i32 argumentName() { return Take<owned<Bare>>::VALUE; }
+
+i32 main()
+{
+  callGiven();
+  return callOwned() + callPointed() + callReferred() + callDefaulted() + callLambda() + nameOwned() + addressPointed() +
+         addressTyped() + addressDefaulted() + argumentAddress() + argumentName();
+}

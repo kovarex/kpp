@@ -1,0 +1,18 @@
+parameter 11 2
+result 1 2 leading 1 2
+constant 1 2
+constantOf 11 2
+alias 1 2
+aliasWithin 11 2
+required 1 2
+requiredParameter 1 2
+requiredValue 1 2
+clause 1 2
+concepted 1 2
+constrained 1 2
+body 1 2 parameter 1 2
+branch 11 2
+Kind 11 22
+Sort 1 2 SORT 1 22
+pointers 11 2
+references 11 2

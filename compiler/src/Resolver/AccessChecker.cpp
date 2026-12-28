@@ -1254,16 +1254,17 @@ auto GlobalScope::Impl::constantAccessible(Node* value, const Ty* made, Decl* co
     return true; // (a name read as a type: writtenForms looks at it as at one)
   // The names of constants and types alone (`Traits<T>::small == 1 && std::isSame<T, U>`) are looked up; what else there is
   // needs the expression's types: which function a call or a name takes, an object's members, operators and conversions, and
-  // each element of an expansion.
+  // each element of an expansion (`Numbers<Limit<Ts>::value...>`: with the pack whole, Limit<Ts> is no element's class).
   bool typed = false;
   std::vector<Node*> names;
   forEachNode(e, [&](Node* x) {
     const QualifiedName* name = x->kind == NodeKind::NameExpr ? &static_cast<NameExpr*>(x)->name : x->kind == NodeKind::NamedType ? &static_cast<NamedType*>(x)->name : nullptr;
     if (name && (name->parts.size() > 1 || name->typeQualifier))
       names.push_back(x);
-    typed = typed || !(name || isTypeNode(x) || x->kind == NodeKind::ParenExpr || x->kind == NodeKind::LiteralExpr || x->kind == NodeKind::SizeofExpr ||
-                       x->kind == NodeKind::BinaryExpr || x->kind == NodeKind::ConditionalExpr ||
-                       (x->kind == NodeKind::UnaryExpr && (static_cast<UnaryExpr*>(x)->isKeyword || P(static_cast<UnaryExpr*>(x)->op) != P::Ellipsis)));
+    typed = typed || x->kind == NodeKind::PackType ||
+            !(name || isTypeNode(x) || x->kind == NodeKind::ParenExpr || x->kind == NodeKind::LiteralExpr || x->kind == NodeKind::SizeofExpr ||
+              x->kind == NodeKind::BinaryExpr || x->kind == NodeKind::ConditionalExpr ||
+              (x->kind == NodeKind::UnaryExpr && (static_cast<UnaryExpr*>(x)->isKeyword || P(static_cast<UnaryExpr*>(x)->op) != P::Ellipsis)));
   });
   for (Node* x : names)
   {

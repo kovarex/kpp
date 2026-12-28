@@ -1,0 +1,77 @@
+// spec: [temp.deduct.general] 8, [temp.arg.explicit] 4: the name of a function template with template arguments that make no function of it (its type, a default argument or its clause) names nothing: a requirement that writes it is not met, and a signature, a default argument, a clause or a partial specialization that does leaves its template out
+// factorio: none; until 2026-12-28 sixteen of these twenty-one lines said that it names one, silently, and four were errors
+struct Host { using Own = i32; };
+struct Bare {};
+template<typename T> struct Id {};
+template<auto F> struct Take { static constexpr i32 VALUE = 1; };
+template<i32 (*F)(i32)> struct Fixed { static constexpr i32 VALUE = 1; };
+
+template<typename T> i32 owned(typename T::Own x) { return x; }
+template<typename T> i32 pointed(T* x) { return x == nullptr; }
+template<typename T> T* given() { return nullptr; }
+template<typename T, typename U = typename T::Own> i32 defaulted(T*) { return 1; }
+template<typename T> requires (sizeof(T) > 4) i32 wide(i32 x) { return x; }
+template<typename... Ts> i32 several(typename Ts::Own... x) { return (0 + ... + x); }
+struct Group
+{
+  template<typename T> static i32 owned(typename T::Own x) { return x; }
+  template<typename T> i32 called(typename T::Own x) const { return x; }
+};
+
+// a requirement that names a function template with arguments that make no function of it is not met
+template<typename T> i32 names() { return requires { owned<T>; } ? 1 : 2; }
+template<typename T> i32 address() { return requires { &owned<T>; } ? 1 : 2; }
+template<typename T> i32 pointer() { return requires { &pointed<T>; } ? 1 : 2; }
+template<typename T> i32 result() { return requires { &given<T>; } ? 1 : 2; }
+template<typename T> i32 standard() { return requires { &defaulted<T>; } ? 1 : 2; }
+template<typename T> i32 clause() { return requires { &wide<T>; } ? 1 : 2; }
+template<typename T> i32 pack() { return requires { &several<Host, T>; } ? 1 : 2; }
+template<typename T> i32 member() { return requires { &Group::owned<T>; } ? 1 : 2; }
+template<typename T> i32 method() { return requires { &Group::called<T>; } ? 1 : 2; }
+template<typename T> i32 converted() { return requires { static_cast<i32 (*)(i32)>(&owned<T>); } ? 1 : 2; }
+template<typename T> i32 argument() { return requires { typename Take<&owned<T>>; } ? 1 : 2; }
+template<typename T> i32 named() { return requires { typename Take<owned<T>>; } ? 1 : 2; }
+template<typename T> i32 fixed() { return requires { typename Fixed<owned<T>>; } ? 1 : 2; }
+template<typename T> concept Owned = requires { &owned<T>; };
+
+// a signature, a default argument, a requires clause and a specialization that name it
+template<typename T> auto trailing(i32) -> decltype(owned<T>, i32()) { return 1; }
+template<typename T> i32 trailing(...) { return 2; }
+template<typename T, auto F = &owned<T>> i32 constant(i32) { return 1; }
+template<typename T> i32 constant(...) { return 2; }
+template<typename T, i32 N = sizeof(&owned<T>)> i32 size(i32) { return 1; }
+template<typename T> i32 size(...) { return 2; }
+template<typename T> requires (&owned<T> != nullptr) i32 compared(i32) { return 1; }
+template<typename T> i32 compared(...) { return 2; }
+template<typename T> requires (noexcept(&owned<T>)) i32 unthrown(i32) { return 1; }
+template<typename T> i32 unthrown(...) { return 2; }
+template<typename T> requires (Take<&owned<T>>::VALUE == 1) i32 taken(i32) { return 1; }
+template<typename T> i32 taken(...) { return 2; }
+template<typename T, typename = void> struct Kind { static constexpr i32 VALUE = 2; };
+template<typename T> struct Kind<T, std::VoidT<Take<&owned<T>>>> { static constexpr i32 VALUE = 1; };
+
+i32 main()
+{
+  std::println("names ", names<Host>(), " ", names<Bare>(), names<i32>());
+  std::println("address ", address<Host>(), " ", address<Bare>());
+  std::println("pointer ", pointer<i32>(), pointer<void>(), " ", pointer<i32&>());
+  std::println("result ", result<i32>(), result<void>(), " ", result<i32&>());
+  std::println("standard ", standard<Host>(), " ", standard<Bare>());
+  std::println("clause ", clause<i64>(), " ", clause<i32>());
+  std::println("pack ", pack<Host>(), " ", pack<Bare>());
+  std::println("member ", member<Host>(), " ", member<Bare>());
+  std::println("method ", method<Host>(), " ", method<Bare>());
+  std::println("converted ", converted<Host>(), " ", converted<Bare>());
+  std::println("argument ", argument<Host>(), " ", argument<Bare>());
+  std::println("named ", named<Host>(), " ", named<Bare>());
+  std::println("fixed ", fixed<Host>(), " ", fixed<Bare>());
+  std::println("Owned ", Owned<Host>, " ", Owned<Bare>);
+  std::println("trailing ", trailing<Host>(0), " ", trailing<Bare>(0));
+  std::println("constant ", constant<Host>(0), " ", constant<Bare>(0));
+  std::println("size ", size<Host>(0), " ", size<Bare>(0));
+  std::println("compared ", compared<Host>(0), " ", compared<Bare>(0));
+  std::println("unthrown ", unthrown<Host>(0), " ", unthrown<Bare>(0));
+  std::println("taken ", taken<Host>(0), " ", taken<Bare>(0));
+  std::println("Kind ", Kind<Host>::VALUE, " ", Kind<Bare>::VALUE);
+  return 0;
+}

@@ -191,10 +191,44 @@ auto GlobalScope::Impl::constantMayNotFit(const Node* a, Scope* scope, const Loc
 // Whether written template argument a is an expansion (`Ts...`).
 static bool isExpansionNode(const Node* a) { return a && a->kind == NodeKind::PackType; }
 
+auto GlobalScope::Impl::mayNotForm(uint8_t writes, const Subst* s) -> bool
+{
+  if (writes & WRITES_Forming)
+    return true;
+  if (!s || !(writes & (WRITES_Compound | WRITES_MemberOf)))
+    return false;
+  std::function<bool(const Ty*)> unusual = [&](const Ty* t)
+  {
+    if (!t || !t->isKnown())
+      return false;
+    if (t->kind == TyKind::Pack)
+      return std::any_of(t->args.begin(), t->args.end(), unusual);
+    return ((writes & WRITES_Compound) &&
+            (t->kind == TyKind::Void || t->isReference() || t->kind == TyKind::Function || t->kind == TyKind::Array)) ||
+           ((writes & WRITES_MemberOf) && !fitsRole(TypeRole::MemberClass, t));
+  };
+  return std::any_of(s->pairs.begin(), s->pairs.end(), [&](const Subst::Pair& p) { return unusual(p.type); });
+}
+
+auto GlobalScope::Impl::roleWrites(TypeRole of, const Type* part, Scope* scope, const LocalStack* own) -> uint8_t
+{
+  while (part && part->kind == NodeKind::ConstType)
+    part = static_cast<const ConstType*>(part)->inner;
+  const auto* named = part && part->kind == NodeKind::NamedType ? static_cast<const NamedType*>(part) : nullptr;
+  if (!named || named->name.empty() || named->name.last().symbol == UINT32_MAX)
+    return 0;
+  const Decl* d = throughUsing(lookupQualified(named->name, scope, own, 0).decl, 0);
+  if (d ? d->kind != NodeKind::TemplateParamDecl && !((d->kind == NodeKind::UsingAliasDecl || (d->flags & DF_Typedef)) && (named->name.last().hasTemplateArgs || ofTemplate(d, nullptr)))
+        : !named->name.last().hasTemplateArgs || !isTypeTraitName(named->name.last().symbol))
+    return 0;
+  return of == TypeRole::MemberClass ? WRITES_MemberOf : WRITES_Compound;
+}
+
 auto GlobalScope::Impl::typeWrites(Node* n, Span<Decl*> params, Scope* scope, const LocalStack* own, int depth) -> uint8_t
 {
   uint8_t found = 0;
   auto look = [&](Node* x) {
+    forEachPart(x, [&](TypeRole of, const Type* part) { found |= roleWrites(of, part, scope, own); });
     if (x->kind == NodeKind::DecltypeType) // (the names in its operand are judged, and are none of the type's own)
       found |= WRITES_Forming | (typeWrites(static_cast<DecltypeType*>(x)->expr, params, scope, own, depth) & WRITES_Judged);
     else if (Expr* size = x->kind == NodeKind::ArrayType ? static_cast<ArrayType*>(x)->size : nullptr; size && size->kind != NodeKind::LiteralExpr)
@@ -260,6 +294,12 @@ auto GlobalScope::Impl::typeWrites(Node* n, Span<Decl*> params, Scope* scope, co
         found |= of & WRITES_Judged;
       else if (of & (WRITES_Forming | WRITES_Judged))
         found |= WRITES_Forming | WRITES_Judged;
+      else if (const uint8_t compound = of & (WRITES_Compound | WRITES_MemberOf))
+      {
+        // (an argument of another form may be what no compound type is made of, whatever the parameters are: `Pointer<T&>`)
+        const bool alone = std::all_of(part.templateArgs.begin(), part.templateArgs.end(), [](const Node* a) { return aloneNamed(a) != UINT32_MAX; });
+        found |= alone ? compound : compound | WRITES_Forming | WRITES_Judged;
+      }
     }
   };
   if (n)
@@ -291,12 +331,16 @@ auto GlobalScope::Impl::writes(Decl* d, Decl* of, int depth) -> uint8_t
   switch (d->kind)
   {
     case NodeKind::FunctionDecl:
-      look(static_cast<FunctionDecl*>(d)->returnType);
-      look(static_cast<FunctionDecl*>(d)->trailingReturn);
-      for (Decl* p : static_cast<FunctionDecl*>(d)->params)
+    {
+      auto* f = static_cast<FunctionDecl*>(d);
+      look(f->returnType);
+      look(f->trailingReturn);
+      found |= roleWrites(TypeRole::Result, f->trailingReturn ? f->trailingReturn : f->returnType, scope, &own);
+      for (Decl* p : f->params)
         if (p && p->kind == NodeKind::ParamDecl)
           look(static_cast<ParamDecl*>(p)->type);
       break;
+    }
     case NodeKind::UsingAliasDecl:
       look(static_cast<UsingAliasDecl*>(d)->type);
       for (Decl* p : d->templateParams)
@@ -329,7 +373,8 @@ auto GlobalScope::Impl::writes(Decl* d, Decl* of, int depth) -> uint8_t
       for (Node* a : static_cast<VariableDecl*>(d)->name.last().templateArgs)
         look(a);
       found = uint8_t(found & ~WRITES_Judged) |
-              (typeWrites(static_cast<VariableDecl*>(d)->type, params, scope, &own, depth) & (WRITES_Forming | WRITES_Judged) ? WRITES_Judged : 0);
+              (typeWrites(static_cast<VariableDecl*>(d)->type, params, scope, &own, depth) &
+                       (WRITES_Forming | WRITES_Judged | WRITES_Compound | WRITES_MemberOf) ? WRITES_Judged : 0);
       break;
     default: break;
   }
@@ -579,7 +624,7 @@ auto GlobalScope::Impl::templateTaken(NamedType* named, size_t part, const TypeC
   const size_t given = size_t(std::find_if(written.begin(), written.end(), isExpansionNode) - written.begin());
   // (A class template's member alias may be another one in a specialization, which the conversion finds.)
   const bool alias = def->kind == NodeKind::UsingAliasDecl;
-  if (!(templateWrites(def, declarations, given) & (WRITES_Forming | WRITES_Judged)) &&
+  if (!(templateWrites(def, declarations, given) & (WRITES_Forming | WRITES_Judged | WRITES_Compound | WRITES_MemberOf)) &&
       !(alias && def->parent && def->parent->kind == NodeKind::ClassDecl))
     return;
   NamedType upTo{};
@@ -711,7 +756,7 @@ auto GlobalScope::Impl::computeUsedForms(const TemplateUse& use, FormingNote& no
       break; // (a pack at the end, or too few arguments: checkTemplateArgumentCount)
     auto* p = static_cast<TemplateParamDecl*>(holder->templateParams[i - enclosing]);
     const bool constant = isConstantParameter(p) && p->valueType && !p->isPack;
-    if ((given && !constant) || !(writes(p, holder) & (WRITES_Forming | WRITES_Judged)))
+    if ((given && !constant) || !(writes(p, holder) & (WRITES_Forming | WRITES_Judged | WRITES_Compound | WRITES_MemberOf)))
       continue;
     Subst bound; // (the arguments of the parameters before it)
     for (size_t k = 0; k < i; ++k)
@@ -753,7 +798,7 @@ auto GlobalScope::Impl::computeUsedForms(const TemplateUse& use, FormingNote& no
   }
   if (all == Formed::No || use.arguments != TemplateUse::Arguments::Known)
     return all;
-  const bool alias = use.of->kind == NodeKind::UsingAliasDecl && (writes(use.of) & (WRITES_Forming | WRITES_Judged));
+  const bool alias = use.of->kind == NodeKind::UsingAliasDecl && (writes(use.of) & (WRITES_Forming | WRITES_Judged | WRITES_Compound | WRITES_MemberOf));
   const bool variable = !alias && use.source && use.source->type && (writes(use.source) & WRITES_Judged);
   Type* const own = alias ? static_cast<UsingAliasDecl*>(use.of)->type : variable ? use.source->type : nullptr;
   if (own)
@@ -835,6 +880,11 @@ auto GlobalScope::Impl::writtenForms(Node* n, Decl* code, const Subst* naming, c
     if (all != Formed::No)
       all = std::min(all, writtenForms(x, code, naming, ctx, depth, note));
   };
+  const auto part = [&](TypeRole of, Type* t) {
+    in(t);
+    if (all != Formed::No && !roleForms(of, t, naming, ctx, depth, note))
+      all = Formed::No;
+  };
   const auto eachElement = [&](Type* pattern) {
     if (!isBarePack(pattern) && !forEachElement(pattern, ctx, [&](const TypeContext& c) {
           if (all != Formed::No)
@@ -885,17 +935,17 @@ auto GlobalScope::Impl::writtenForms(Node* n, Decl* code, const Subst* naming, c
       // (`isMemberFunctionPointer<decltype(&T::parse)>` of a T without the member: the expression has no type)
       return type && !type->isKnown() ? Formed::No : all;
     }
-    case NodeKind::PointerType: in(static_cast<PointerType*>(n)->pointee); return all;
-    case NodeKind::LRefType: in(static_cast<LRefType*>(n)->referenced); return all;
-    case NodeKind::RRefType: in(static_cast<RRefType*>(n)->referenced); return all;
+    case NodeKind::PointerType: part(TypeRole::Pointee, static_cast<PointerType*>(n)->pointee); return all;
+    case NodeKind::LRefType: part(TypeRole::Referenced, static_cast<LRefType*>(n)->referenced); return all;
+    case NodeKind::RRefType: part(TypeRole::Referenced, static_cast<RRefType*>(n)->referenced); return all;
     case NodeKind::ConstType: in(static_cast<ConstType*>(n)->inner); return all;
     case NodeKind::ArrayType:
-      in(static_cast<ArrayType*>(n)->element);
+      part(TypeRole::Element, static_cast<ArrayType*>(n)->element);
       if (Expr* size = static_cast<ArrayType*>(n)->size; size && size->kind != NodeKind::LiteralExpr)
         constantTaken(size, nullptr, 0, 0, code, naming, ctx, depth, note, all);
       return all;
     case NodeKind::FunctionType:
-      in(static_cast<FunctionType*>(n)->result);
+      part(TypeRole::Result, static_cast<FunctionType*>(n)->result);
       for (Decl* p : static_cast<FunctionType*>(n)->params)
         if (auto* param = p && p->kind == NodeKind::ParamDecl ? static_cast<ParamDecl*>(p) : nullptr; param && param->isPack)
           eachElement(param->type); // (`i32 (*)(Small<sizeof(Ts)>...)`)
@@ -903,12 +953,22 @@ auto GlobalScope::Impl::writtenForms(Node* n, Decl* code, const Subst* naming, c
           in(param->type);
       return all;
     case NodeKind::MemberPointerType:
-      in(static_cast<MemberPointerType*>(n)->classType);
-      in(static_cast<MemberPointerType*>(n)->pointee);
+      part(TypeRole::MemberClass, static_cast<MemberPointerType*>(n)->classType);
+      part(TypeRole::Member, static_cast<MemberPointerType*>(n)->pointee);
       return all;
     case NodeKind::PackType: eachElement(static_cast<PackType*>(n)->pattern); return all;
     default: return all;
   }
+}
+
+auto GlobalScope::Impl::roleForms(TypeRole of, Type* t, const Subst* naming, const TypeContext& ctx, int depth, FormingNote* note) -> bool
+{
+  if (naming && !mentionsBound(t, *naming))
+    return true; // (what the code around it tells)
+  const std::string fault = roleFault(of, convertType(t, ctx, depth));
+  if (note && !fault.empty())
+    note->why = fault;
+  return fault.empty();
 }
 
 auto GlobalScope::Impl::expressionTypesForm(Node* e, Decl* code, const Subst* naming, const TypeContext& ctx, int depth, FormingNote* note) -> Formed
@@ -1036,6 +1096,8 @@ auto GlobalScope::Impl::argumentForms(Node* value, const Ty* made, Decl* param, 
   bool known = made && made->isKnown();
   if (known && types.isDependent(made))
     return Formed::Yes; // (nothing tells yet)
+  if (made && made->isRefused())
+    return Formed::No;
   if (known && made->kind != TyKind::Value)
     return param ? Formed::No : Formed::Yes; // (a type, where a constant is asked for)
   std::string why = constWhy(); // (templateArgument's)
@@ -1098,8 +1160,9 @@ auto GlobalScope::Impl::expressionForms(Node* value, const Ty* target, bool know
     bool functions = false;
     if (!target && operand && operand->kind == NodeKind::NameExpr)
     {
-      Lookup l = lookupQualified(static_cast<NameExpr*>(operand)->name, ctx, depth);
-      functions = l.decl && l.decl->kind == NodeKind::FunctionDecl;
+      const QualifiedName& name = static_cast<NameExpr*>(operand)->name;
+      Lookup l = lookupQualified(name, ctx, depth);
+      functions = l.decl && l.decl->kind == NodeKind::FunctionDecl && noFunctionOf(l, name, ctx, depth + 1, types.unknown()).empty();
     }
     return functions ? Formed::Undecided : Formed::No;
   }
@@ -1382,7 +1445,8 @@ auto GlobalScope::Impl::isTypeTraitName(uint32_t symbol) -> bool
   std::string_view name = symbols.name(symbol);
   return name == "RemoveConst" || name == "RemoveCv" || name == "RemoveReference" || name == "RemoveExtent" || name == "RemoveAllExtents" ||
          name == "RemovePointer" ||
-         name == "Decay" || name == "UnderlyingType" || name == "AddConst" || name == "AddPointer" || name == "RemoveCvRef" ||
+         name == "Decay" || name == "UnderlyingType" || name == "AddConst" || name == "AddPointer" || name == "AddLvalueReference" ||
+         name == "AddRvalueReference" || name == "RemoveCvRef" ||
          name == "Conditional" || name == "EnableIf" || name == "VariantAlternative";
 }
 
@@ -1539,10 +1603,15 @@ auto GlobalScope::Impl::applyTypeTrait(uint32_t symbol, const Ty* t, const TypeC
     return t->kind == TyKind::Pointer ? t->inner : t;
   if (name == "AddConst")
     return types.qualified(t, true, false);
+  // (what no pointer or reference is made of is itself: void of a reference, a member function's type of both, [meta.trans.ref])
   if (name == "AddPointer")
-    return types.pointer(types.stripRef(t));
+    return fitsRole(TypeRole::Pointee, types.stripRef(t)) ? types.pointer(types.stripRef(t)) : t;
+  if (name == "AddLvalueReference")
+    return fitsRole(TypeRole::Referenced, t) ? types.lref(t) : t;
+  if (name == "AddRvalueReference")
+    return fitsRole(TypeRole::Referenced, t) ? types.rref(t) : t;
   if (name == "Decay")
-    return types.decay(t);
+    return fitsRole(TypeRole::Pointee, types.stripRef(t)) ? types.decay(t) : types.stripRef(t);
   if (name == "UnderlyingType")
     return t->kind == TyKind::Enum ? enumUnderlyingType(t, ctx, depth) : t;
   return nullptr;
@@ -6036,7 +6105,8 @@ bool CheckerError::missesName() const
   return !this->follows && (said.ends_with("' is not declared") || holds("' is private to ") || holds(" has no member '") ||
                             holds("' names no class, enumeration or namespace") || holds(", not a type") || holds(", not a value") ||
                             holds("([temp.arg.type] 1)") || holds(", a constant parameter, is ") || said.starts_with("`this` in ") ||
-                            holds(", and this call gives it none"));
+                            holds(", and this call gives it none") || said.starts_with("there is no ") ||
+                            said.starts_with("a function cannot return ") || said.starts_with("new makes no object of "));
 }
 
 auto GlobalScope::Impl::reportCheckerError(const ParsedFile* file, uint32_t token, const std::string& message, bool unused, bool follows) -> void

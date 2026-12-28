@@ -972,6 +972,25 @@
   // any other reason, or one not known (a pack, a Text or C ellipsis, an argument whose type is not known or a brace
   // list). written: the class's arguments with the explicit ones after them, where the call has some.
   std::string candidateRejection(FunctionDecl* f, const std::vector<const Ty*>& argTypes, const Subst* classSubst, const Subst* written = nullptr);
+  // The template parameters of f with their arguments of s, `T = int32, N = 3`; nothing where one is not known.
+  std::optional<std::string> argumentsText(const FunctionDecl* f, const Subst& s) const;
+  // Why f takes no call with the arguments s, a default one of which does not form (note: fillDefaultTemplateArgs).
+  std::string defaultRejection(const FunctionDecl* f, const Subst& s, const FormingNote& note) const;
+  // Why the function template f is no function with the arguments s, all of its parameters' ([temp.deduct.general] 5, 8): "with T = void,
+  // its type does not form, as there is no reference to void"; empty where it is one.
+  std::string signatureRejection(FunctionDecl* f, const Subst& s);
+  // Whether the function template f is a function with the arguments s, all of its parameters'.
+  bool signatureStands(FunctionDecl* f, const Subst& s);
+  // `T::Own` of T's arguments s that a type of f's writes and that names nothing: "T::Own in its type names nothing"; else empty.
+  std::string unformedName(FunctionDecl* f, const Subst& s);
+  // Why the function template f is no function with the template arguments that `name` writes in ctx, the others and the further elements
+  // of its pack those that a target of the function type want gives ([temp.arg.explicit] 9), else the defaults: want is null where the
+  // name has no target, types.unknown() where nothing tells it. Empty where f is one, where it does not take the arguments, where no
+  // instance has want's type, and where nothing tells yet.
+  std::string noFunctionWith(FunctionDecl* f, const QualifiedName& name, const TypeContext& ctx, int depth, const Ty* want);
+  // Why none of the function templates that `name` names, looked up in ctx (l), is a function with the template arguments it writes, for
+  // the target want: what noFunctionWith says of each, and where it stands. Empty where one may be.
+  std::string noFunctionOf(const Lookup& l, const QualifiedName& name, const TypeContext& ctx, int depth, const Ty* want);
   // How many arguments a function of these parameters takes, least and most, where each of its parameter packs has the
   // elements its class's arguments give (`static bool Post(StringID err_message, Targs... args)` of CommandHelper<...,
   // StationID>, `Box(Ts... ts)` of Box<i32, i32>): ft, its type under them, has a parameter per element and is no variadic

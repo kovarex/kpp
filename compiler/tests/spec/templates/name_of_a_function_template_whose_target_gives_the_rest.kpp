@@ -1,0 +1,80 @@
+// spec: [over.over] 1, 2, [temp.arg.explicit] 4: the name of a function template whose template arguments leave a parameter open, or one with a default argument, or more elements of a pack, is judged with what its target gives; without a target the default arguments count and nothing more; of several templates it is the one that the arguments make a function
+// factorio: none; until 2026-12-28 `requires { static_cast<i32 (*)(i32)>(&result<T>); }` held for a T without an Own, and `requires { &result<T>; }`, whose other parameter nothing gives, for every T, silently
+struct Host { using Own = i32; };
+struct Other { using Else = i32; };
+struct Bare {};
+template<typename T> struct Held {};
+template<auto F> struct Take { static constexpr i32 VALUE = F(3); };
+template<i32 (*F)(i32)> struct TakeOne { static constexpr i32 VALUE = F(4); };
+
+template<typename U, typename T> typename U::Own result(T x) { return x + 1; }
+template<typename U, typename T> i32 held(T x, Held<typename U::Own>*) { return x + 2; }
+template<typename U, typename T> i32 pointed(T x, U*) { return x + 3; }
+template<typename U, typename T = typename U::Own> i32 defaulted(T x) { return i32(x) + 4; }
+template<typename... Ts> requires (sizeof...(Ts) == 2) i32 counted(Ts... x) { return (0 + ... + i32(x)); }
+template<typename U, typename... Ts> i32 rest(typename U::Own x, Ts...) { return x + i32(sizeof...(Ts)); }
+template<typename... Ts> i32 elements(typename Ts::Own... x) { return (0 + ... + x); }
+
+// two templates of one name: the one that the arguments make a function
+template<typename T, typename... Ts> i32 either(typename T::Own x, Ts...) { return x + 5; }
+template<typename T> i32 either(typename T::Else x) { return x + 10; }
+template<typename T> i32 kind(typename T::Own x) { return x + 6; }
+template<i32 N> i32 kind(i32 x) { return x + N; }
+
+// what the arguments written leave open, the target gives: a parameter, one with a default argument, more elements of a pack
+template<typename T> bool resultTo() { return requires { static_cast<i32 (*)(i32)>(&result<T>); }; }
+template<typename T> bool heldTo() { return requires { static_cast<i32 (*)(i32, Held<i32>*)>(&held<T>); }; }
+template<typename T> bool pointedTo() { return requires { static_cast<i32 (*)(i32, i32*)>(&pointed<T>); }; }
+template<typename T> bool defaultedTo() { return requires { static_cast<i32 (*)(i8)>(&defaulted<T>); }; }
+template<typename T> bool countedTo() { return requires { static_cast<i32 (*)(i8, T)>(&counted<i8>); }; }
+template<typename T> bool countedToOne() { return requires { static_cast<i32 (*)(T)>(&counted<T>); }; }
+template<typename T> bool restTo() { return requires { static_cast<i32 (*)(i32, i8, i64)>(&rest<T>); }; }
+template<typename T> bool eitherTo() { return requires { static_cast<i32 (*)(i32)>(&either<T>); }; }
+template<typename T> bool kindTo() { return requires { static_cast<i32 (*)(i32)>(&kind<T>); }; }
+
+// without a target nothing gives it, a default argument aside
+template<typename T> bool resultAlone() { return requires { &result<T>; }; }
+template<typename T> bool resultWhole() { return requires { &result<T, i32>; }; }
+template<typename T> bool defaultedAlone() { return requires { &defaulted<T>; }; }
+template<typename T> bool countedAlone() { return requires { &counted<T>; }; }
+template<typename T> bool countedWhole() { return requires { &counted<T, i32>; }; }
+template<typename T> bool restAlone() { return requires { &rest<T>; }; }
+template<typename T> bool elementsAlone() { return requires { &elements<Host, T>; }; }
+template<typename T> bool eitherAlone() { return requires { either<T>; }; }
+template<typename T> bool kindAlone() { return requires { kind<T>; }; }
+
+i32 called(i32 (*f)(i32), i32 x) { return f(x); }
+i32 (*given())(i32) { return &result<Host>; }
+
+i32 main()
+{
+  std::println("result ", resultTo<Host>(), " ", resultTo<Bare>(), " alone ", resultAlone<Host>(), " whole ", resultWhole<Host>(),
+               " ",
+               resultWhole<Bare>());
+  std::println("held ", heldTo<Host>(), " ", heldTo<Bare>(), " pointed ", pointedTo<i32>(), " ", pointedTo<i32&>());
+  std::println("defaulted ", defaultedTo<Host>(), " ", defaultedTo<Bare>(), " alone ", defaultedAlone<Host>(), " ",
+               defaultedAlone<Bare>());
+  std::println("counted ", countedTo<i32>(), " ", countedToOne<i32>(), " alone ", countedAlone<i32>(), " whole ",
+               countedWhole<i32>());
+  std::println("rest ", restTo<Host>(), " ", restTo<Bare>(), " alone ", restAlone<Host>(), " ", restAlone<Bare>());
+  std::println("elements ", elementsAlone<Host>(), " ", elementsAlone<Bare>());
+  std::println("either ", eitherTo<Host>(), eitherTo<Other>(), " ", eitherTo<Bare>(), " alone ", eitherAlone<Host>(),
+               eitherAlone<Other>(),
+               " ", eitherAlone<Bare>());
+  std::println("kind ", kindTo<Host>(), " ", kindTo<Bare>(), " alone ", kindAlone<Host>(), " ", kindAlone<Bare>());
+
+  // each place that gives a target, and the functions called
+  i32 (*one)(i32) = &result<Host>;
+  i32 (*small)(i8) = &defaulted<Bare>;
+  i32 (*two)(i8, i32) = &counted<i8>;
+  auto three = &rest<Host>;
+  auto four = &elements<Host, Host>;
+  auto five = &either<Other>;
+  auto six = kind<Host>;
+  std::println("calls ", one(1), " ", small(2), " ", two(3, 4), " ", three(5), " ", four(6, 7), " ", five(8), " ", six(9));
+  one = &defaulted<Host>;
+  std::println("places ", one(1), " ", called(&result<Host>, 2), " ", given()(3), " ", Take<&rest<Host>>::VALUE, " ",
+               TakeOne<result<Host>>::VALUE, " ",
+               one == &defaulted<Host>);
+  return 0;
+}

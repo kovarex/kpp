@@ -5,7 +5,7 @@
 // error: call_whose_template_argument_names_no_one_function_is_error.kpp:29: error: codegen does not support emitting the function template pointer without its argument F yet (in noTemplate())
 // error: call_whose_template_argument_names_no_one_function_is_error.kpp:30: error: codegen does not support emitting the function template any without its argument F yet (in anyOfTwo())
 // error: call_whose_template_argument_names_no_one_function_is_error.kpp:31: error: codegen does not support emitting the function template any without its argument F yet (in anyInParentheses())
-// error: call_whose_template_argument_names_no_one_function_is_error.kpp:32: error: codegen does not support emitting the function template any without its argument F yet (in anyOfTheTemplates())
+// error: call_whose_template_argument_names_no_one_function_is_error.kpp:32: error: no any takes (): a template argument for its F, a constant parameter, names no function: nothing here gives its parameter T (line 13) (line 24)
 // error: call_whose_template_argument_names_no_one_function_is_error.kpp:33: error: codegen does not support emitting the function template any without its argument F yet (in anyTemplate())
 // error: call_whose_template_argument_names_no_one_function_is_error.kpp:34: error: codegen does not support emitting the function template any without its argument F yet (in anyMember())
 // error: call_whose_template_argument_names_no_one_function_is_error.kpp:35: error: codegen does not support emitting the function template anyPointer without its argument F yet (in anyPointerToMember())

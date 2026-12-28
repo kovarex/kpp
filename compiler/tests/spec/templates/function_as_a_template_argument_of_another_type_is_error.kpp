@@ -4,7 +4,7 @@
 // error: function_as_a_template_argument_of_another_type_is_error.kpp:51: error: a template argument of type int32(int8)* does not convert to int32(int64)*, the type of Take's F
 // error: function_as_a_template_argument_of_another_type_is_error.kpp:52: error: the argument for F of Take is a constant the compiler could not evaluate
 // error: function_as_a_template_argument_of_another_type_is_error.kpp:53: error: the argument for F of Any is a constant the compiler could not evaluate
-// error: function_as_a_template_argument_of_another_type_is_error.kpp:54: error: the argument for F of Any is a constant the compiler could not evaluate
+// error: function_as_a_template_argument_of_another_type_is_error.kpp:54: error: the argument for F of Any names no function: nothing here gives its parameter T (line 28) ([temp.deduct.general] 8)
 // error: function_as_a_template_argument_of_another_type_is_error.kpp:55: error: the argument for F of Any is a constant the compiler could not evaluate
 // error: function_as_a_template_argument_of_another_type_is_error.kpp:56: error: the argument for F of Any is a constant the compiler could not evaluate
 // error: function_as_a_template_argument_of_another_type_is_error.kpp:57: error: a template argument of type int32(int64) const Reader::* does not convert to int32(int64)*, the type of pointer's F

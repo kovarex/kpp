@@ -1,0 +1,93 @@
+// spec: [temp.deduct.general] 11: a type that a call's deduced arguments cannot form leaves out a constructor, a deduction guide, a member, a static member, a call operator, a friend, an operator function and a generic lambda
+// factorio: none; until 2026-12-28 twelve of these thirteen lines chose the function that does not form, silently
+struct Host { i32 x = 0; };
+template<typename T> struct Id {};
+i32 value = 5;
+void* nowhere = nullptr;
+i32 number() { return 1; }
+i32& referred() { return value; }
+void nothing() {}
+
+// T is what the function given returns: a constructor
+struct Maker
+{
+  i32 kind = 0;
+  template<typename T, typename = T&> Maker(T (*)()) : kind(1) {}
+  Maker(...) : kind(2) {}
+};
+struct Pointed
+{
+  i32 kind = 0;
+  template<typename T> Pointed(T (*)(), Id<T*>* = nullptr) : kind(1) {}
+  Pointed(...) : kind(2) {}
+};
+struct Listed
+{
+  i32 kind = 0;
+  template<typename T, i32 N = sizeof(Id<T[2]>)> Listed(T (*)()) : kind(N) {}
+  Listed(...) : kind(2) {}
+};
+struct Clause
+{
+  i32 kind = 0;
+  template<typename T> requires requires { typename Id<T&>; } Clause(T (*)()) : kind(1) {}
+  Clause(...) : kind(2) {}
+};
+
+// a deduction guide
+template<typename T> struct Box
+{
+  i32 size = sizeof(T);
+  Box(...) {}
+};
+template<typename T, typename = T&> Box(T (*)()) -> Box<i64>;
+template<typename F> Box(F) -> Box<i8>;
+template<typename T> struct Crate
+{
+  i32 size = sizeof(T);
+  Crate(...) {}
+};
+template<typename T> Crate(T (*)(), std::RemoveReference<T*>) -> Crate<i64>;
+template<typename F, typename P> Crate(F, P) -> Crate<i8>;
+
+// a member, a static member, a call operator, a friend, an operator
+struct Machine
+{
+  template<typename T> i32 method(T (*)(), Id<T&>* = nullptr) const { return 1; }
+  i32 method(...) const { return 2; }
+  template<typename T> static i32 shared(T (*)(), Id<T&>* = nullptr) { return 1; }
+  static i32 shared(...) { return 2; }
+  template<typename T> auto operator()(T (*)()) const -> decltype(Id<T&>(), i32()) { return 1; }
+  i32 operator()(...) const { return 2; }
+  template<typename T, typename = T&> friend i32 found(const Machine&, T (*)()) { return 1; }
+  friend i32 found(const Machine&, ...) { return 2; }
+};
+template<typename T> struct Of { T (*f)() = nullptr; };
+template<typename T, typename = T&> i32 operator+(Of<T>, i32) { return 1; }
+i32 operator+(Of<void>, i64) { return 2; }
+template<typename T> struct Holder
+{
+  template<typename U> i32 of(U (*)(), Id<U T::*>* = nullptr) const { return 1; }
+  i32 of(...) const { return 2; }
+};
+template<typename F, typename G> i32 takes(F f, G g) { return requires { f(g); } ? 1 : 2; }
+
+i32 main()
+{
+  auto closure = []<typename T>(T (*)(), Id<T&>* = nullptr) { return 1; };
+  Machine m;
+  std::println("Maker ", Maker(&number).kind, Maker(&referred).kind, " ", Maker(&nothing).kind);
+  std::println("Pointed ", Pointed(&number).kind, Pointed(&nothing).kind, " ", Pointed(&referred).kind);
+  std::println("Listed ", Listed(&number).kind, " ", Listed(&nothing).kind, Listed(&referred).kind);
+  std::println("Clause ", Clause(&number).kind, Clause(&referred).kind, " ", Clause(&nothing).kind);
+  std::println("Box ", Box(&number).size, Box(&referred).size, " ", Box(&nothing).size);
+  std::println("Crate ", Crate(&number, &value).size, Crate(&nothing, nowhere).size, " ", Crate(&referred, &value).size);
+  std::println("method ", m.method(&number), m.method(&referred), " ", m.method(&nothing));
+  std::println("shared ", Machine::shared(&number), Machine::shared(&referred), " ", Machine::shared(&nothing));
+  std::println("operator() ", m(&number), m(&referred), " ", m(&nothing));
+  std::println("found ", found(m, &number), found(m, &referred), " ", found(m, &nothing));
+  std::println("operator+ ", Of<i32>() + 1, Of<i32&>() + 1, " ", Of<void>() + 1);
+  std::println("Holder ", Holder<Host>().of(&number), " ", Holder<Host>().of(&nothing), Holder<Host>().of(&referred));
+  std::println("closure ", takes(closure, &number), takes(closure, &referred), " ", takes(closure, &nothing));
+  return 0;
+}

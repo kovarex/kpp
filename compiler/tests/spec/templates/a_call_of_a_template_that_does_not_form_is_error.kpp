@@ -1,9 +1,9 @@
 // spec: a call whose one candidate does not form for the arguments ([temp.deduct] 8) is an error that names them and what does not form: a constant or an alias template in a parameter's type, the result type, a template parameter's default argument or type; or the member that the template may not use, `&T::info`, `T::Id` or `T::field` of a private one
-// error: a_call_of_a_template_that_does_not_form_is_error.kpp:67: error: no byAlias takes (const None): with T = None, a constant or an alias template in its type does not form (line 44)
+// error: a_call_of_a_template_that_does_not_form_is_error.kpp:67: error: no byAlias takes (const None): with T = None, the type of its parameter 2 does not form (line 44)
 // error: a_call_of_a_template_that_does_not_form_is_error.kpp:68: error: no byAlias takes (const Secret): with T = Secret, its type does not form, as Secret::info is private (line 44)
-// error: a_call_of_a_template_that_does_not_form_is_error.kpp:69: error: no byAddress takes (const None): with T = None, a constant or an alias template in its type does not form (line 47)
+// error: a_call_of_a_template_that_does_not_form_is_error.kpp:69: error: no byAddress takes (const None): with T = None, the type of its parameter 2 does not form (line 47)
 // error: a_call_of_a_template_that_does_not_form_is_error.kpp:70: error: no byAddress takes (const Secret): with T = Secret, its type does not form, as Secret::info is private (line 47)
-// error: a_call_of_a_template_that_does_not_form_is_error.kpp:71: error: no bySize takes (const None): with T = None, a constant or an alias template in its type does not form (line 50)
+// error: a_call_of_a_template_that_does_not_form_is_error.kpp:71: error: no bySize takes (const None): with T = None, the type of its parameter 2 does not form (line 50)
 // error: a_call_of_a_template_that_does_not_form_is_error.kpp:72: error: no bySize takes (const Secret): with T = Secret, its type does not form, as Secret::field is private (line 50)
 // error: a_call_of_a_template_that_does_not_form_is_error.kpp:73: error: no byCall takes (const None): with T = None, its result type does not form (line 53)
 // error: a_call_of_a_template_that_does_not_form_is_error.kpp:74: error: no byCall takes (const Secret): with T = Secret, its result type does not form (line 53)

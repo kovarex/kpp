@@ -3791,10 +3791,13 @@ auto GlobalScope::Impl::namesRefused(Node* n, const Subst& s) -> bool
 auto GlobalScope::Impl::writesMember(Node* n, const TypeContext& ctx) -> bool
 {
   bool writes = false;
+  std::vector<const Node*> called; // (the names of the functions that calls name: whether one takes the call, the call tells)
   forEachNode(n, [&](Node* x) {
     const QualifiedName* name = x->kind == NodeKind::NamedType ? &static_cast<NamedType*>(x)->name
                                 : x->kind == NodeKind::NameExpr ? &static_cast<NameExpr*>(x)->name : nullptr;
     writes = writes || x->kind == NodeKind::MemberExpr;
+    if (x->kind == NodeKind::CallExpr)
+      called.push_back(static_cast<CallExpr*>(x)->callee);
     if (writes || !name || name->parts.empty())
       return;
     writes = name->typeQualifier != nullptr;
@@ -3804,7 +3807,8 @@ auto GlobalScope::Impl::writesMember(Node* n, const TypeContext& ctx) -> bool
       upTo.parts.count = uint32_t(p + 1);
       const Decl* d = throughUsing(lookupQualified(upTo, ctx.scope, ctx.locals, 0).decl, 0);
       writes = p + 1 < name->parts.size() ? !d || !(d->kind == NodeKind::NamespaceDecl || isNamespaceAlias(d))
-                                          : d && d->kind == NodeKind::UsingAliasDecl && !d->templateParams.empty();
+             : d && d->kind == NodeKind::FunctionDecl ? std::find(called.begin(), called.end(), x) == called.end()
+                                                      : d && d->kind == NodeKind::UsingAliasDecl && !d->templateParams.empty();
     }
   });
   return writes;
@@ -4469,9 +4473,8 @@ auto GlobalScope::Impl::requirementForms(Node* written, const TypeContext& ctx) 
 {
   if (!isTypeNode(written))
     return expressionTypesForm(written, nullptr, nullptr, ctx, 1, nullptr);
-  if (!(typeWrites(written, {}, ctx.scope, ctx.locals, 0) & (WRITES_Forming | WRITES_Judged)))
-    return Formed::Yes;
-  return writtenForms(written, nullptr, nullptr, ctx, 1);
+  const uint8_t writes = typeWrites(written, {}, ctx.scope, ctx.locals, 0);
+  return (writes & WRITES_Judged) || mayNotForm(writes, ctx.subst) ? writtenForms(written, nullptr, nullptr, ctx, 1) : Formed::Yes;
 }
 
 auto GlobalScope::Impl::requirementsHold(RequiresExpr* r, Decl* owner, const Subst& s) -> std::optional<bool>
@@ -4550,7 +4553,7 @@ auto GlobalScope::Impl::requirementsHold(RequiresExpr* r, Decl* owner, const Sub
       probe.walkType(copy); // (its names resolved, for their access)
     }
     const Ty* ty = probe.requiredType(copy, errorsBefore);
-    if (!ty)
+    if (!ty || mentionsRefused(ty))
       return false;
     undecided = undecided || mentionsUnknown(ty); // (a part of it that nothing tells: never taken for one that is there)
     if (types.isDependent(ty))
@@ -5134,18 +5137,21 @@ auto GlobalScope::Impl::closureForms(ClosureCall& call, const Subst& s, FormingN
   LocalStack own = constraintLocals(&call.decl, true);
   const TypeContext ctx = contextOf(&call.decl, own, &s);
   Formed all = Formed::Yes;
-  const auto look = [&](Type* t, const TypeContext& c)
+  const auto look = [&](TypeRole of, Type* t, const TypeContext& c)
   {
-    if (t && all != Formed::No && (typeWrites(t, {}, c.scope, c.locals, 0) & (WRITES_Forming | WRITES_Judged)))
-      all = std::min(all, writtenForms(t, nullptr, nullptr, c, 1, note));
+    if (!t || all == Formed::No)
+      return;
+    const uint8_t writes = typeWrites(t, {}, c.scope, c.locals, 0) | roleWrites(of, t, c.scope, c.locals);
+    if ((writes & WRITES_Judged) || mayNotForm(writes, c.subst))
+      all = roleForms(of, t, nullptr, c, 1, note) ? std::min(all, writtenForms(t, nullptr, nullptr, c, 1, note)) : Formed::No;
   };
-  look(l->returnType, ctx);
+  look(TypeRole::Result, l->returnType, ctx);
   for (Decl* p : l->params)
     if (auto* param = p->kind == NodeKind::ParamDecl ? static_cast<ParamDecl*>(p) : nullptr)
     {
       if (!param->isPack)
-        look(param->type, ctx);
-      else if (!forEachElement(param->type, ctx, [&](const TypeContext& c) { look(param->type, c); }))
+        look(TypeRole::Alone, param->type, ctx);
+      else if (!forEachElement(param->type, ctx, [&](const TypeContext& c) { look(TypeRole::Alone, param->type, c); }))
         return Formed::No;
     }
   return all;
@@ -6685,7 +6691,7 @@ auto GlobalScope::Impl::writtenNameNotFormed(FunctionDecl* f, const Subst& s) ->
 
 auto GlobalScope::Impl::signatureForms(FunctionDecl* f, const Subst& s, FormingNote* note) -> Formed
 {
-  if (!(writes(f) & WRITES_Forming))
+  if (!mayNotForm(writes(f), &s))
     return Formed::Yes;
   Subst own;
   for (Decl* p : f->templateParams)
@@ -6699,18 +6705,20 @@ auto GlobalScope::Impl::signatureForms(FunctionDecl* f, const Subst& s, FormingN
   TypeContext ctx{dc.scope, &dc.params, &s, f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view()};
   ctx.function = f; // (its parameters, which a trailing return type names)
   Formed all = Formed::Yes;
-  auto look = [&](Type* t, const TypeContext& c) {
+  auto look = [&](TypeRole of, Type* t, const TypeContext& c) {
     if (all != Formed::No)
       all = std::min(all, writtenForms(t, f, &own, c, 1, note));
+    if (all != Formed::No && t && !roleForms(of, t, &own, c, 1, note))
+      all = Formed::No;
   };
-  look(f->returnType, ctx);
-  look(f->trailingReturn, ctx);
+  look(f->trailingReturn ? TypeRole::Alone : TypeRole::Result, f->returnType, ctx);
+  look(TypeRole::Result, f->trailingReturn, ctx);
   for (Decl* p : f->params)
     if (auto* param = p && p->kind == NodeKind::ParamDecl ? static_cast<ParamDecl*>(p) : nullptr)
     {
       if (!param->isPack)
-        look(param->type, ctx);
-      else if (!forEachElement(param->type, ctx, [&](const TypeContext& c) { look(param->type, c); }))
+        look(TypeRole::Alone, param->type, ctx);
+      else if (!forEachElement(param->type, ctx, [&](const TypeContext& c) { look(TypeRole::Alone, param->type, c); }))
         return Formed::No;
     }
   return all;
@@ -6864,34 +6872,123 @@ auto GlobalScope::Impl::candidateRejection(FunctionDecl* f, const std::vector<co
     return failure.why;
   FormingNote inDefault;
   const bool filled = fillDefaultTemplateArgs(f, deduced, &inDefault);
-  std::string with;
-  for (Decl* tp : f->templateParams)
-  {
-    const Ty* t = deduced.find(tp);
-    if (!t || !t->isKnown() || types.isDependent(t) || mentionsUnknown(t))
-    {
-      if (filled || !static_cast<TemplateParamDecl*>(tp)->defaultArg)
-        return {};
-      continue;
-    }
-    uint32_t name = static_cast<TemplateParamDecl*>(tp)->name;
-    with += (with.empty() ? "" : ", ") + std::string(name == UINT32_MAX ? "?" : symbols.name(name)) + " = " + types.toString(t, &symbols);
-  }
   // (`typename U = typename T::Id` of a T without an Id, or with a private one; `EnableIf<(sizeof(T) > 8), i32>::type = 0`:
   // until 2026-12-22 only "codegen does not support a call that did not resolve yet")
   if (!filled || !inDefault.why.empty())
-    return (with.empty() ? "" : "with " + with + ", ") + "a template parameter's default argument or type does not form" +
-           (inDefault.why.empty() ? "" : ", as " + inDefault.why);
+    return defaultRejection(f, deduced, inDefault);
+  const std::optional<std::string> with = argumentsText(f, deduced);
+  if (!with)
+    return {};
   for (size_t i = 0; i < argTypes.size() && i < ft->args.size() && i < packAt; ++i)
   {
     const Ty* pt = parameterType(substitute(ft->args[i], deduced));
-    if (!pt || !pt->isKnown() || dependsOn(pt, f->templateParams) || types.isDependent(pt) || mentionsUnknown(pt))
+    if (!pt || !pt->isKnown() || mentionsUnknown(pt) || namesMissingMember(pt))
+      continue; // (one that does not form: told below)
+    if (dependsOn(pt, f->templateParams) || types.isDependent(pt))
       return {};
     if (conversionRank(argTypes[i], pt) >= NotViable)
-      return "with " + with + ", argument " + std::to_string(i + 1) + " (" + types.toString(types.stripRef(argTypes[i]), &symbols) + ") does not convert to " +
+      return "with " + *with + ", argument " + std::to_string(i + 1) + " (" + types.toString(types.stripRef(argTypes[i]), &symbols) + ") does not convert to " +
              types.toString(pt, &symbols);
   }
-  if (!constraintsHold(f, deduced))
+  return signatureRejection(f, deduced);
+}
+
+auto GlobalScope::Impl::argumentsText(const FunctionDecl* f, const Subst& s) const -> std::optional<std::string>
+{
+  std::string text;
+  for (Decl* p : f->templateParams)
+  {
+    const Ty* t = s.find(p);
+    if (!t || !t->isKnown() || types.isDependent(t) || mentionsUnknown(t))
+      return std::nullopt;
+    const uint32_t name = static_cast<TemplateParamDecl*>(p)->name;
+    text += (text.empty() ? "" : ", ") + std::string(name == UINT32_MAX ? "?" : symbols.name(name)) + " = " + types.toString(t, &symbols);
+  }
+  return text;
+}
+
+auto GlobalScope::Impl::defaultRejection(const FunctionDecl* f, const Subst& s, const FormingNote& note) const -> std::string
+{
+  std::string with;
+  for (Decl* p : f->templateParams)
+    if (const Ty* t = s.find(p); t && t->isKnown() && !types.isDependent(t) && !mentionsUnknown(t))
+    {
+      const uint32_t name = static_cast<TemplateParamDecl*>(p)->name;
+      with += (with.empty() ? "" : ", ") + std::string(name == UINT32_MAX ? "?" : symbols.name(name)) + " = " + types.toString(t, &symbols);
+    }
+    else if (!static_cast<TemplateParamDecl*>(p)->defaultArg)
+      return {};
+  return (with.empty() ? "" : "with " + with + ", ") + "a template parameter's default argument or type does not form" + (note.why.empty() ? "" : ", as " + note.why);
+}
+
+auto GlobalScope::Impl::unformedName(FunctionDecl* f, const Subst& s) -> std::string
+{
+  const NamedType* n = writtenNameNotFormed(f, s);
+  std::string name;
+  if (n)
+    for (const NamePart& part : n->name.parts)
+      name += (name.empty() ? "" : "::") + namePartText(part);
+  return n ? name + " in its type names nothing" : std::string();
+}
+
+auto GlobalScope::Impl::noFunctionWith(FunctionDecl* f, const QualifiedName& name, const TypeContext& ctx, int depth, const Ty* want) -> std::string
+{
+  Subst s;
+  if (name.qualified())
+  {
+    const Subst named = qualifierSubst(name, ctx, depth, lexicalScopeOf(f));
+    s.addAround(&named, f->templateParams);
+  }
+  s.addAround(ctx.subst, f->templateParams);
+  bool refused = false;
+  if (f->templateParams.empty() || !bindWritten(f, name.last(), ctx, depth, s, &refused))
+    return refused ? std::string("it does not take ") + (name.last().templateArgs.size() == 1 ? "the template argument" : "the template arguments") + " given to it" : std::string();
+  const auto open = [&](Decl* p) { return !s.find(p) || static_cast<TemplateParamDecl*>(p)->isPack; };
+  if (want && std::any_of(f->templateParams.begin(), f->templateParams.end(), open) && (want->kind != TyKind::Function || !deduceFromType(f, want, s, depth + 1)))
+    return {};
+  for (size_t i = 0; i < f->templateParams.size(); ++i)
+  {
+    auto* p = static_cast<TemplateParamDecl*>(f->templateParams[i]);
+    if (s.find(p) || p->defaultArg)
+      continue;
+    if (!p->isPack)
+      return want ? std::string() : "nothing here gives its parameter " + (p->name == UINT32_MAX ? std::to_string(i + 1) : std::string(symbols.name(p->name)));
+    s.pairs.push_back({p, types.pack({})}); // (a pack that nothing gives is empty, [temp.arg.explicit] 4)
+  }
+  FormingNote note;
+  if (!fillDefaultTemplateArgs(f, s, &note) || !note.why.empty())
+    return defaultRejection(f, s, note);
+  return argumentsText(f, s) ? signatureRejection(f, s) : std::string();
+}
+
+auto GlobalScope::Impl::noFunctionOf(const Lookup& l, const QualifiedName& name, const TypeContext& ctx, int depth, const Ty* want) -> std::string
+{
+  std::string why;
+  if (!l.decl || l.decl->kind != NodeKind::FunctionDecl || !name.last().hasTemplateArgs)
+    return why;
+  for (FunctionDecl* f : functionsNamed(l))
+    if (!f->templateParams.empty())
+    {
+      const std::string one = noFunctionWith(f, name, ctx, depth, want);
+      if (one.empty())
+        return {};
+      why += (why.empty() ? "" : "; ") + one + " (" + placeFrom(f->file && f->file->tokens == ctx.tokens ? f->file : nullptr, f->file, f->token) + ")";
+    }
+  return why;
+}
+
+auto GlobalScope::Impl::signatureStands(FunctionDecl* f, const Subst& s) -> bool
+{
+  if (!constraintsHold(f, s) || signatureForms(f, s) == Formed::No || writtenNameNotFormed(f, s) || nonPositiveArrayBound(f, s))
+    return false;
+  const Ty* typed = declaredTypeOf(f, &s, 0);
+  return !typed || typed->kind != TyKind::Function || !(mentionsUnknown(typed) || namesMissingMember(typed));
+}
+
+auto GlobalScope::Impl::signatureRejection(FunctionDecl* f, const Subst& s) -> std::string
+{
+  const std::string with = "with " + argumentsText(f, s).value_or("its arguments") + ", ";
+  if (!constraintsHold(f, s))
   {
     // A union enum class's creator (design.md 8.5, its constraint the parser's): the alternative it builds named.
     if (auto* u = f->parent && f->parent->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(f->parent) : nullptr;
@@ -6901,36 +6998,35 @@ auto GlobalScope::Impl::candidateRejection(FunctionDecl* f, const std::vector<co
       auto* tags = static_cast<EnumDecl*>(u->tagEnum);
       for (size_t k = 0; k < tags->enumerators.size() && k < u->alternatives.size(); ++k)
         if (static_cast<EnumeratorDecl*>(tags->enumerators[k])->name == f->name.last().symbol)
-          if (const Ty* at = declaredTypeOf(u->alternatives[k], classSubst, 0))
+          if (const Ty* at = declaredTypeOf(u->alternatives[k], &s, 0))
             return "the creator builds the alternative " + std::string(symbols.name(f->name.last().symbol)) + " of type " + types.toString(at, &symbols) +
                    ", and no constructor of it takes them";
     }
-    return "with " + with + ", its constraints are not satisfied";
+    return with + "its constraints are not satisfied";
   }
-  if (std::optional<int64_t> bound = nonPositiveArrayBound(f, deduced))
-    return "with " + with + ", an array bound in its type is " + std::to_string(*bound) + ", which no array has";
-  if (namesDependentMember(ft) || signatureHasDecltype(f) || signatureNamesTrait(f, [&](uint32_t t) { return t != UINT32_MAX && isTypeTraitName(t); }) ||
-      (writes(f) & WRITES_AliasOfTrait))
-    if (const Ty* typed = declaredTypeOf(f, &deduced, 0); typed && typed->kind == TyKind::Function)
-    {
-      if (!typed->inner || mentionsUnknown(typed->inner) || namesMissingMember(typed->inner))
-        return "with " + with + ", its result type does not form";
-      for (size_t i = 0; i < typed->args.size(); ++i)
-        if (mentionsUnknown(typed->args[i]) || namesMissingMember(typed->args[i]))
-          return "with " + with + ", the type of its parameter " + std::to_string(i + 1) + " does not form";
-      if (mentionsUnknown(typed) || namesMissingMember(typed))
-        return "with " + with + ", its type does not form";
-    }
-  if (FormingNote note; signatureForms(f, deduced, &note) == Formed::No)
-    return "with " + with + ", " + (note.why.empty() ? "a constant or an alias template in its type does not form" : "its type does not form, as " + note.why);
-  if (NamedType* n = writtenNameNotFormed(f, deduced))
+  if (std::optional<int64_t> bound = nonPositiveArrayBound(f, s))
+    return with + "an array bound in its type is " + std::to_string(*bound) + ", which no array has";
+  // (what a type that is not made is made of first: "as there is no reference to void")
+  FormingNote note;
+  const Formed formed = signatureForms(f, s, &note);
+  if (formed == Formed::No && !note.why.empty())
+    return with + "its type does not form, as " + note.why;
+  if (const Ty* typed = declaredTypeOf(f, &s, 0); typed && typed->kind == TyKind::Function)
   {
-    std::string name;
-    for (const NamePart& part : n->name.parts)
-      name += (name.empty() ? "" : "::") + std::string(part.symbol == UINT32_MAX ? "?" : symbols.name(part.symbol)) + (part.hasTemplateArgs ? "<...>" : "");
-    return "with " + with + ", " + name + " in its type names nothing";
+    if (!typed->inner || mentionsUnknown(typed->inner) || namesMissingMember(typed->inner))
+      return with + "its result type does not form";
+    if (const std::string unformed = unformedName(f, s); !unformed.empty())
+      return with + unformed;
+    for (size_t i = 0; i < typed->args.size(); ++i)
+      if (mentionsUnknown(typed->args[i]) || namesMissingMember(typed->args[i]))
+        return with + "the type of its parameter " + std::to_string(i + 1) + " does not form";
+    if (mentionsUnknown(typed) || namesMissingMember(typed))
+      return with + "its type does not form";
   }
-  return {};
+  if (formed == Formed::No)
+    return with + "a constant or an alias template in its type does not form";
+  const std::string unformed = unformedName(f, s);
+  return unformed.empty() ? unformed : with + unformed;
 }
 
 auto GlobalScope::Impl::argumentsByType(FunctionDecl* f, const Ty* ft, const std::vector<const Ty*>& argTypes, std::string* why)

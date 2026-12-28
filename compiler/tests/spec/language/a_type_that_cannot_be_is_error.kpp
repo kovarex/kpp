@@ -1,0 +1,64 @@
+// spec: [dcl.ptr] 4, [dcl.ref] 5, [dcl.array] 4, [dcl.fct] 11, [dcl.mptr] 3, [expr.new] 1, [basic.types.general] 5: a pointer to a reference, a reference to void, an array of references, of void or of functions, a function that returns an array or a function, a member pointer to void, to a reference or of no class, an object of void or of a function's type, and `new` of a reference, void or a function, written plainly
+// factorio: none; until 2026-12-28 sixteen of these twenty-two compiled, silently
+// error: a_type_that_cannot_be_is_error.kpp:33: error: there is no object of type void, which holds no value
+// error: a_type_that_cannot_be_is_error.kpp:34: error: there is no object of type void(), a function's
+// error: a_type_that_cannot_be_is_error.kpp:35: error: there is no object of type void, which holds no value
+// error: a_type_that_cannot_be_is_error.kpp:36: error: there is no object of type void, which holds no value
+// error: a_type_that_cannot_be_is_error.kpp:39: error: a function cannot return an array, int32[3]
+// error: a_type_that_cannot_be_is_error.kpp:40: error: a function cannot return a function, void()
+// error: a_type_that_cannot_be_is_error.kpp:41: error: a function cannot return an array, int32[3]
+// error: a_type_that_cannot_be_is_error.kpp:44: error: there is no pointer to a reference, int32&
+// error: a_type_that_cannot_be_is_error.kpp:45: error: there is no pointer to a reference, int32&
+// error: a_type_that_cannot_be_is_error.kpp:46: error: there is no reference to void
+// error: a_type_that_cannot_be_is_error.kpp:47: error: there is no array of a reference, int32&
+// error: a_type_that_cannot_be_is_error.kpp:48: error: there is no array of void
+// error: a_type_that_cannot_be_is_error.kpp:49: error: there is no array of a function, void()
+// error: a_type_that_cannot_be_is_error.kpp:50: error: there is no member pointer to a reference, int32&
+// error: a_type_that_cannot_be_is_error.kpp:51: error: there is no member pointer to void
+// error: a_type_that_cannot_be_is_error.kpp:52: error: there is no pointer to a member of int32, which is no class
+// error: a_type_that_cannot_be_is_error.kpp:53: error: there is no pointer to a member of Direction, which is no class
+// error: a_type_that_cannot_be_is_error.kpp:57: error: there is no object of type void, which holds no value
+// error: a_type_that_cannot_be_is_error.kpp:58: error: a function cannot return an array, int32[3]
+// error: a_type_that_cannot_be_is_error.kpp:59: error: new makes no object of type void
+// error: a_type_that_cannot_be_is_error.kpp:61: error: new makes no object of a reference, int32&
+// error: a_type_that_cannot_be_is_error.kpp:62: error: new makes no object of a function, void()
+struct Shelf { i32 count = 0; };
+enum class Direction : u8 { North, South };
+using Reference = i32&;
+using Row = i32[3];
+using Function = void();
+using Number = i32;
+
+// objects of void and of functions, which hold no value
+void nothing;
+Function declared;
+struct Holder { void nothing; };
+struct Shared { static void nothing; };
+
+// results
+Row row() { return Row{1, 2, 3}; }
+Function function() { }
+struct Convertible { implicit operator Row() const { return Row{1, 2, 3}; } };
+
+// pointers, references, arrays and member pointers
+i32&* toReference;
+Reference* toAlias;
+void toVoid(void& x) { (void)&x; }
+extern Reference references[3];
+void nothings[3];
+Function functions[3];
+i32& Shelf::* toMember = nullptr;
+void Shelf::* toNothing = nullptr;
+i32 Number::* ofNumber = nullptr;
+i32 Direction::* ofEnumeration = nullptr;
+
+i32 main()
+{
+  [[maybe_unused]] void local;
+  [[maybe_unused]] auto closure = [](i32 (&row)[3]) -> Row { return row; };
+  [[maybe_unused]] auto* made = new void;
+  i32 n = 0;
+  [[maybe_unused]] auto* reference = new i32&(n);
+  [[maybe_unused]] auto* function = new Function;
+  return 0;
+}

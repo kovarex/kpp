@@ -397,6 +397,15 @@ int main()
 }
 ```
 
+### A type's name declares a function only with `extern` (built)
+
+- **C++:** `using Unary = i32(i32); Unary twice;` declares the function `twice`, a member function or a friend too.
+- **kpp:** `Unary twice;` is an object, and there is none of a function's type: an error. With `extern`,
+  `extern "C" Unary abs;`, it declares a function of C.
+- **Why:** kpp has no forward declarations: a function that kpp code calls has its body where it is declared.
+- **See:** [design 3][d3]; specs `language/a_type_that_cannot_be_is_error`,
+  `language/a_function_declared_by_the_name_of_its_type`.
+
 ### No chained comparisons (built)
 
 - **C++:** `a < b < c` is `(a < b) < c`.
@@ -545,8 +554,9 @@ Container::value_type first(const Container& container) { return container[0]; }
   is no argument.
 - **kpp:** `void()` is the one void value. A function may take a parameter of type void beside others
   (`Out& operator<<(Out&, void)`), and a void expression is passed to it (`out << f()` for a `void f()`); a lone
-  `(void)` still means no parameters. A typed union's alternative of type void reads as the void value
-  (`out << u[a]`), so code over every alternative needs no `if constexpr` for those without data.
+  `(void)` still means no parameters. A function's type has such a parameter too: `i32(i32, T)` with T = void is a
+  type, where C++ makes none. A typed union's alternative of type void reads as the void value (`out << u[a]`), so code
+  over every alternative needs no `if constexpr` for those without data.
 - **Why:** generic code over a typed union's alternatives handles those without data as it handles the rest.
 - **See:** [design 8.5][d8]; specs `kpp/void_value`, `kpp/typed_union_void_alternative`.
 

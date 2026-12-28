@@ -273,12 +273,6 @@ template<typename T>
 using AddConst = const T;
 
 template<typename T>
-using AddLvalueReference = T&;
-
-template<typename T>
-using AddRvalueReference = T&&;
-
-template<typename T>
 using AddVolatile = volatile T;
 
 // std::conjunction_v and std::disjunction_v: whether every (any) B::value holds; true (false) for none. Every

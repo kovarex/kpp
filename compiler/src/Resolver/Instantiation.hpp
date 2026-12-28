@@ -562,6 +562,32 @@
   // The same of a part of a written type (a pointee, an element, a parameter), of a type argument, of a function's result or parameter
   // (TypeContext::ofPart): `Box` for a class template Box is none there, types.refused(), and so is the name of a constant or a function.
   const Ty* partType(Type* t, const TypeContext& ctx, int depth);
+  // Whether the type t may have that role: true where a template's parameters decide it.
+  static bool fitsRole(TypeRole role, const Ty* t);
+  // Calls each(role, part) for each part of n that is a type, where n is a compound type written.
+  template<typename Each>
+  static void forEachPart(Node* n, Each each)
+  {
+    switch (n->kind)
+    {
+      case NodeKind::PointerType: each(TypeRole::Pointee, static_cast<PointerType*>(n)->pointee); break;
+      case NodeKind::LRefType: each(TypeRole::Referenced, static_cast<LRefType*>(n)->referenced); break;
+      case NodeKind::RRefType: each(TypeRole::Referenced, static_cast<RRefType*>(n)->referenced); break;
+      case NodeKind::ArrayType: each(TypeRole::Element, static_cast<ArrayType*>(n)->element); break;
+      case NodeKind::FunctionType: each(TypeRole::Result, static_cast<FunctionType*>(n)->result); break;
+      case NodeKind::MemberPointerType:
+        each(TypeRole::MemberClass, static_cast<MemberPointerType*>(n)->classType);
+        each(TypeRole::Member, static_cast<MemberPointerType*>(n)->pointee);
+        break;
+      default: break;
+    }
+  }
+  // Why t has not that role, `there is no pointer to a reference, int32&`: nothing where it may have it or where the arguments of a template
+  // tell.
+  std::string roleFault(TypeRole role, const Ty* t) const;
+  // t in that role, types.refused() where it may not have it: `T*` for a T that is a reference is no type ([temp.deduct.general] 11). Each
+  // type of a pack by itself.
+  const Ty* inRole(TypeRole role, const Ty* t);
   // Whether d is a variable, a constant, a function or an enumerator: what a name of it stands for is no type.
   static bool namesValue(const Decl* d);
   // What a sizeof operand's name is (NamedType::sizeofOperand: `sizeof(t)`, the name under `sizeof(t[0])`'s subscripts),
@@ -713,6 +739,10 @@
   // Whether an unknown type or a draft (an unresolved name's placeholder class) is anywhere in t
   // (`Map<?, int>`: an argument a declaration's context could not resolve). drafts false: an unknown type alone.
   static bool mentionsUnknown(const Ty* t, int depth = 0, bool drafts = true);
+
+  // Whether a type that does not form (TypeTable::refused) is anywhere in t, `Take<typename T::Own>` for a T whose Own is a constant:
+  // then t does not form either, where another unknown part says that nothing tells.
+  static bool mentionsRefused(const Ty* t, int depth = 0);
 
   // Replaces the Auto placeholder in `pattern` with the type deduced from an initializer.
   // `auto names = {"pipe", "pipe-to-ground"}`: the InitializerList<T> a brace list copy-initializing
@@ -995,8 +1025,8 @@
   FunctionDecl* onlyFunction(const std::vector<FunctionDecl*>& functions);
   // The template arguments written for function template f, in ctx, bound to its parameters in s, which holds its class's: a pack takes
   // the rest of them. False where f does not take them ([temp.arg.explicit] 3): more than it has parameters, one of another kind, or a
-  // constant that its parameter's type does not hold; and where one is not known.
-  bool bindWritten(FunctionDecl* f, const NamePart& written, const TypeContext& ctx, int depth, Subst& s);
+  // constant that its parameter's type does not hold (refused is set); and where one is not known.
+  bool bindWritten(FunctionDecl* f, const NamePart& written, const TypeContext& ctx, int depth, Subst& s, bool* refused = nullptr);
 
   // An argument of the call whose function is being chosen that names several functions, or a function template whose arguments are not
   // all written, alone or under `&`: which function it is, is the chosen parameter's to say ([over.over] 1). Its type meanwhile is

@@ -259,8 +259,10 @@ AddVolatile, conjunction and disjunction (std::conjunction_v, disjunction_v), Co
 true, or from the last B, as C++'s are, the B after it not instantiated) and CommonType (std::common_type_t: `c ?
 a : b`'s type, decayed) with its class CommonTypeOf (std::common_type), which has no Type where there is none and which a
 program specializes for its own classes, `struct std::CommonTypeOf<Angle, f64> { using Type = Angle; };`;
-AddRvalueReference; rank and extent, with their classes Rank and Extent (std::rank_v, std::extent_v<T, I>: the number of
-an array type's dimensions, and the length of its dimension I, 0 for one without a length); isSwappable<T>,
+AddLvalueReference and AddRvalueReference (std::add_lvalue_reference_t, std::add_rvalue_reference_t: of void, and of a
+function type with `const` or `&` behind it, that type itself); rank and extent, with their classes Rank and Extent
+(std::rank_v, std::extent_v<T, I>: the number of an array type's dimensions, and the length of its dimension I, 0 for
+one without a length); isSwappable<T>,
 isSwappableWith<T, U>, isNothrowSwappable and isNothrowSwappableWith, with their classes (std::is_swappable_v and its kin:
 whether `swap(a, b)` compiles, the swap being the library's or one of the types' namespaces, and whether it may throw);
 core/UtilityExt.kpp addressOf (std::addressof: past a class's unary operator&), launder, moveIfNoexcept

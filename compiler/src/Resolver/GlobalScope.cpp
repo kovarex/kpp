@@ -1188,6 +1188,9 @@ bool GlobalScope::checkClassInstances(size_t& from)
     if (!cls->decl || (cls->decl->kind != NodeKind::ClassDecl && cls->decl->kind != NodeKind::EnumDecl) || !cls->isKnown() || impl->types.isDependent(cls) ||
         Impl::mentionsUnknown(cls) || (!takenOut.empty() && Impl::madeOf(cls, takenOut)))
       return;
+    // (`total({a, b})`: the list as given, `InitializerList<Point&>` of two variables, is no class's instance)
+    if (cls->isBraceList())
+      return;
     // (`Box<decltype(f)>` of a lambda f in a function template, as the template is written: a capture of T has no type there.
     // Until 2026-12-24 a static_assert on the size of what Box<T> holds was asked of it too: "the closure ... could not be laid
     // out" of a right program; spec templates/static_assert_on_a_size_is_not_asked_of_a_template_s_own_types.)
@@ -6018,8 +6021,7 @@ void GlobalScope::Impl::checkAgain(InstanceRecord* r)
 {
   r->again = false;
   r->owner = std::this_thread::get_id(); // (its own body asking for its result finds it being built, as in a build from scratch)
-  OwnBudget budget;                      // (an evaluation that needs the instance first may be who asks)
-  OrdinaryLayout ordinary;
+  KeptWalk kept;                         // (an evaluation that needs the instance first may be who asks)
   const FunctionDecl* bodyBefore = r->body;
   const LambdaExpr* lambdaBefore = r->lambda;
   auto failed = [&](const char* why) // (the edit is given up: what the walks still ask of it is the old copy's)

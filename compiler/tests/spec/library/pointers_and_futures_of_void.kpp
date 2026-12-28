@@ -1,0 +1,34 @@
+// spec: [unique.ptr.single], [util.smartptr.shared], [futures.shared.future]: a UniquePtr, a SharedPtr, a WeakPtr and a SharedFuture of void hold, share and wait as those of any type, and have no reference to give
+// factorio: none; until 2026-12-28 a SharedFuture<void> made of a Future<void> was an error in the library, "Future::state is private"
+struct Close
+{
+  void operator()(void* p) const { std::println("closed ", p != nullptr); }
+};
+
+i32 number = 6;
+
+i32 main()
+{
+  {
+    std::UniquePtr<void, Close> handle(&number);
+    std::println("handle ", bool(handle), " ", handle.get() == &number);
+  }
+  std::SharedPtr<void> shared = std::makeShared<i32>(5);
+  std::WeakPtr<void> weak = shared;
+  std::println("shared ", weak.lock() == shared, " ", *static_cast<i32*>(shared.get()));
+  std::SharedPtr<const void> fixed = shared;
+  std::println("fixed ", fixed.get() == shared.get());
+  std::Promise<void> promise;
+  std::SharedFuture<void> done(promise.get_future());
+  std::SharedFuture<void> other = done;
+  promise.set_value();
+  done.get();
+  other.get();
+  std::println("done ", done.valid(), " ", other.valid());
+  std::SharedFuture<void> later = std::async(std::Launch::deferred, []() { number = 7; });
+  later.get();
+  std::println("later ", number);
+  std::SharedFuture<i32> value = std::async(std::Launch::deferred, []() { return 8; });
+  std::println("value ", value.get());
+  return 0;
+}

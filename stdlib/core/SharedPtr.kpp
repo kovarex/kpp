@@ -266,10 +266,10 @@ public:
   }
 
   element_type* get() const noexcept { return this.pointer; }
-  element_type& operator*() const noexcept { return *this.pointer; }
+  AddLvalueReference<element_type> operator*() const noexcept { return *this.pointer; }
   element_type* operator->() const noexcept { return this.pointer; }
   // An array's element.
-  element_type& operator[](ptrdiff_t index) const noexcept requires (isArray<T>) { return this.pointer[index]; }
+  AddLvalueReference<element_type> operator[](ptrdiff_t index) const noexcept requires (isArray<T>) { return this.pointer[index]; }
   operator bool() const { return this.pointer != nullptr; }
   bool operator!() const { return this.pointer == nullptr; }
   bool operator==(const SharedPtr<T>& other) const { return this.pointer == other.pointer; }
