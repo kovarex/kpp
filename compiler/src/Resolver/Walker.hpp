@@ -204,6 +204,21 @@
     // to deduce): its returns give no type that frame waits for, so a `for constexpr` in it walks no element's body to
     // find one. SIZE_MAX outside such a body. (A lambda's body pushes a frame of its own: deducing again.)
     size_t declaredReturnFrames = SIZE_MAX;
+    // The instance whose code this walks: what its code returns is said from the first `return` on, for the calls that the rest of
+    // the code makes of the same instance ([dcl.spec.auto.general]: "the return type deduced from that statement can be used in the
+    // rest of the function").
+    struct OwnResult
+    {
+      const Ty** said = nullptr;                      // InstanceRecord::deducedReturn; null where no call asks there
+      const Node* code = nullptr;                     // its copy of the function or of the lambda
+      std::vector<const Ty*>* params = nullptr;       // a lambda's, whose call operator's type is said
+      size_t frames = SIZE_MAX;                       // returnFrames' size in that code itself
+    };
+    OwnResult ownResult;
+    void sayOwnResult(const Ty* returned);
+    // Walks code, an instance's copy of a function. result: the type that an `auto` result has by what the code returns, null
+    // until the first `return` and where none gives it one (InstanceRecord::deducedReturn).
+    void walkInstance(FunctionDecl* code, const Ty*& result);
     // The lambdas whose bodies are being walked, the innermost last: returnFrames' size once the frame of each was pushed,
     // and the return type written for it (`[]() -> Number { ... }`), null where it is deduced. A return in its body
     // copy-initialises that type, checked as a function's result is.
@@ -3036,7 +3051,7 @@
       if (inst->state.load(std::memory_order_acquire) != 2)
       {
         if (!waitForInstance(inst))
-          return nullptr; // the lambda calling itself through a capture
+          return inst->deducedReturn; // the lambda calling itself: known from its first `return` on (Walker::OwnResult)
         ++instWaits;
       }
       if (body)
@@ -3051,6 +3066,15 @@
       inst->recheck->subst = own;
     }
     return runLambdaInstance(inst, env, own, statsInto, body);
+  }
+
+  // The type of a lambda's call operator, null where a part of it is not known.
+  const Ty* callOperatorType(const Ty* result, std::vector<const Ty*>& params)
+  {
+    bool known = result->isKnown() && !types.isDependent(result);
+    for (const Ty* pt : params)
+      known = known && pt && pt->isKnown();
+    return known ? types.function(result, Span<const Ty*>{params.data(), uint32_t(params.size())}, false) : nullptr;
   }
 
   // The arguments that code generation emits the code of env's lambda under.
@@ -3101,6 +3125,8 @@
     sub.constCopyCaptures = env.constCopies;
     std::vector<const Ty*> params;
     const Ty* result = nullptr;
+    inst->deducedReturn = nullptr; // (of a lambda that is typed again)
+    sub.ownResult = {&inst->deducedReturn, l, &params};
     const Ty* deduced = walkCallOperator(sub, l, copier, of.args, params, result);
     if (Decl* code = const_cast<Decl*>(sub.locals.code); code && (accessWarnings || accessErrors)) // (the code it is written in)
     {
@@ -3115,12 +3141,7 @@
     local.instExprsDependent += local.exprsDependent;
     local.instExprsUnknown += local.exprsUnknown;
     addInstanceStats(local, inst); // counted once, whoever asked (instanceStatsTotal)
-    const Ty* callTy = nullptr;
-    bool known = result->isKnown() && !types.isDependent(result);
-    for (const Ty* pt : params)
-      known = known && pt && pt->isKnown();
-    if (known)
-      callTy = types.function(result, Span<const Ty*>{params.data(), uint32_t(params.size())}, false);
+    const Ty* callTy = callOperatorType(result, params);
     inst->deducedReturn = callTy;
     markBuilt(inst->state);
     if (body)
@@ -3166,6 +3187,12 @@
     sub.returnFrames.push_back(nullptr);
     sub.lambdaReturns.push_back({sub.returnFrames.size(), result && !containsAuto(result) ? result : nullptr, result, ownLocals});
     sub.decltypeReturns.push_back(l->returnType && l->returnType->kind == NodeKind::AutoType && static_cast<AutoType*>(l->returnType)->isDecltypeAuto);
+    if (sub.ownResult.code == l)
+    {
+      sub.ownResult.frames = sub.returnFrames.size();
+      if (sub.lambdaReturns.back().declared)
+        sub.sayOwnResult(result);
+    }
     sub.walkStmt(l->body);
     const Ty* deduced = sub.returnFrames.back();
     sub.returnFrames.pop_back();
