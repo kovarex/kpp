@@ -2672,7 +2672,7 @@ auto GlobalScope::Impl::conversionRank(const Ty* arg, const Ty* param, int depth
       if (a->kind == TyKind::Enum)
       {
         if (static_cast<EnumDecl*>(a->decl)->isClass)
-          return NotViable;
+          break;
         // An unscoped enumeration promotes to int (C++ [conv.prom] 3), one with a fixed
         // underlying type to that type and to the type that one promotes to ([conv.prom] 4):
         // `enum LuaEventType : uint32_t` to uint32, `enum Small : uint8_t` to uint8 and to int.
@@ -2823,6 +2823,10 @@ auto GlobalScope::Impl::conversionRank(const Ty* arg, const Ty* param, int depth
   // Conversion operator of the argument's class, or one it inherits (the object as it is, an lvalue
   // or an rvalue: `operator int() &` converts no temporary).
   if (userDefined && a->kind == TyKind::Class && convertsByOperator(conversionObject(arg), param, depth))
+    return 4;
+  // An enumeration's own `implicit operator i32()` (design.md 8.4). Until 2026-12-25 only a function that nothing else was named
+  // as took it: `pick(shade)` called pick(...) beside pick(i32), silently, and `requires { take(shade); }` was false.
+  if (userDefined && a->kind == TyKind::Enum && enumConversion(a, p, false))
     return 4;
   return NotViable;
 }

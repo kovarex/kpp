@@ -345,13 +345,13 @@ auto GlobalScope::Impl::Walker::conditionRefused(const Ty* t) -> bool
 {
   if ((!probing && !substituting) || !told(t))
     return false;
-  // A value converted to bool as `bool b(value);` converts it ([conv.general] 4): no scoped enumeration's, no explicit type's
-  // (design.md 33), and a class's by its conversion function.
+  // A value converted to bool as `bool b(value);` converts it ([conv.general] 4): a scoped enumeration's by its own conversion
+  // operator alone (design.md 8.4), an explicit type's where it is one of bool (33), and a class's by its conversion function.
   const Ty* v = types.unqualified(types.stripRef(t));
   if (v->kind == TyKind::Void)
     return true;
   if (v->kind == TyKind::Enum)
-    return v->decl && v->decl->kind == NodeKind::EnumDecl && (static_cast<EnumDecl*>(v->decl)->isClass || static_cast<EnumDecl*>(v->decl)->isExplicitType);
+    return !impl.castNeeded(v, types.boolType(), true).empty();
   return v->kind == TyKind::Class && !v->isBraceList() && impl.classDefinition(v) && !hasUnknownBase(impl.classScopeOf(v), 0) &&
          !impl.convertsByOperator(t, types.boolType(), 0, 0, true);
 }

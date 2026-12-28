@@ -466,12 +466,19 @@ auto codegen::Emitter::typePacksIn(Node* n, std::vector<Decl*>& out, int depth) 
     // asCall and asIndex): `args.get<twice(Is)>()...`, `args.get<sizes[Is]>()...` name Is too. Until 2026-11-30 the
     // pattern was emitted with Is whole, its argument no value: "emitting the function template get without its
     // argument I" (Unreal's TVariant VisitApplyEncoded, `GetValueAsIndexedType<DecodeIndex(EncodedIndex, VariantIndices,
-    // VariantSizes)>()...`).
+    // VariantSizes)>()...`). A type written as a type names it in its parts (`kind<void (*)(Ts)>()...`, `kind<const Ts[2]>()...`:
+    // until 2026-12-25 "a pack expansion that does not name a parameter pack").
     case NodeKind::FunctionType:
       visit(static_cast<FunctionType*>(n)->asCall);
+      visit(static_cast<FunctionType*>(n)->result);
+      for (Decl* p : static_cast<FunctionType*>(n)->params)
+        if (p && p->kind == NodeKind::ParamDecl)
+          visit(static_cast<ParamDecl*>(p)->type);
       return;
     case NodeKind::ArrayType:
       visit(static_cast<ArrayType*>(n)->asIndex);
+      visit(static_cast<ArrayType*>(n)->element);
+      visit(static_cast<ArrayType*>(n)->size);
       return;
     case NodeKind::LiteralExpr: case NodeKind::ThisExpr: case NodeKind::BuiltinType: case NodeKind::AutoType: return;
     // A lambda (a closure per element: `([&] { count += sizeof(Ts); }(), ...)`), and whatever else names one in what it holds

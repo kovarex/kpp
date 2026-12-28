@@ -1,0 +1,33 @@
+// spec: an expansion's pattern may name its pack in the type of a function or of an array alone: in a parameter's type or the result's (`kind<void (*)(Ts)>()...`), in an element's type or the length (`kind<const Ts[2]>()...`, `kind<i8[Ns]>()...`)
+// found 2026-12-25 by a commit about packs in patterns: every one was an error of code generation, "a pack expansion that does not name a parameter pack"
+template<typename T> struct Kind { static constexpr i32 value = 0; };
+template<typename T> struct Kind<void (*)(T)> { static constexpr i32 value = i32(sizeof(T)); };
+template<typename T> struct Kind<T (*)()> { static constexpr i32 value = 10 * i32(sizeof(T)); };
+template<typename T> struct Kind<const T[2]> { static constexpr i32 value = 100 * i32(sizeof(T)); };
+template<typename T> struct Kind<const T (*)[3]> { static constexpr i32 value = 1000 * i32(sizeof(T)); };
+template<i32 N> struct Kind<i8[N]> { static constexpr i32 value = N; };
+
+template<typename T> i32 kind() { return Kind<T>::value; }
+i32 digits() { return 0; }
+template<typename T, typename... Us> i32 digits(T x, Us... xs) { return i32(x) + 7 * digits(xs...); }
+
+template<typename... Ts> i32 parameters() { return digits(kind<void (*)(Ts)>()...); }
+template<typename... Ts> i32 results() { return digits(kind<Ts (*)()>()...); }
+template<typename... Ts> i32 arrays() { return digits(kind<const Ts[2]>()...); }
+template<typename... Ts> i32 rows() { return digits(kind<const Ts (*)[3]>()...); }
+template<i32... Ns> i32 lengths() { return digits(kind<i8[Ns]>()...); }
+template<typename... Ts> i32 folded() { return (kind<void (*)(Ts)>() + ... + 0) * 1000 + (kind<const Ts[2]>() + ... + 0); }
+template<typename... Ts> i32 casts() { return digits(i32(sizeof(static_cast<void (*)(Ts)>(nullptr)))...); }
+template<typename... Ts> i32 inLambda()
+{
+  return [] { return digits(kind<void (*)(Ts)>()...) + (kind<Ts (*)()>() + ...); }();
+}
+
+i32 main()
+{
+  std::println(parameters<i8, i32, i64>(), " ", results<i8, i32, i64>());
+  std::println(arrays<i8, i32, i64>(), " ", rows<i8, i32, i64>(), " ", lengths<3, 1, 2>());
+  std::println(folded<i8, i32, i64>(), " ", casts<i8, i32, i64>(), " ", inLambda<i8, i32, i64>());
+  std::println(folded<>(), " ", parameters<>());
+  return 0;
+}
