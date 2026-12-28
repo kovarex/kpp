@@ -925,11 +925,6 @@
   };
   size_t chooseForTarget(const std::vector<FunctionOfTarget>& matching, size_t parameters, const Decl* resolved, bool& several);
 
-  // The parameter type of f that a call's argument i binds, for partial ordering: a trailing
-  // pack's pattern for each argument it takes (fromPack set); null when there is none, or f has
-  // a pack before its last parameter (not ordered here).
-  const Ty* orderingParam(FunctionDecl* f, const Ty* ft, size_t i, bool& fromPack);
-
   // Whether an argument of a, or of a type in it, that is the expansion of a pack (`Row<Ts...>`, `Row<Opt<Ts>...>`) stands where p
   // has an argument that is none: partial ordering deduces nothing there ([temp.deduct.type] 9), so that `Row<T, Ts...>` is
   // more specialized than `Row<Ts...>`. The same of two lists of arguments.
@@ -978,8 +973,10 @@
     bool fromPack = false;   // of a trailing pack
     Node* written = nullptr; // its type as the declaration has it, null for the object of a member
   };
-  // The parameter of f, whose type is ft, that a call's argument i binds (orderingParam), its type null where there is none.
-  OrderingParam orderingParameter(FunctionDecl* f, const Ty* ft, size_t i);
+  // The parameter that a call's argument i binds, for partial ordering, of f with the type ft under the arguments of its class: a trailing
+  // pack's pattern for each argument it takes (fromPack), an element's of a pack of the class for its own. No type where there is none, or f
+  // has a pack before its last parameter (not ordered here).
+  OrderingParam orderingParam(FunctionDecl* f, const Ty* ft, const Subst* ofClass, size_t i);
   // The step of moreSpecialized over all the parameters of two templates: whether a is at least as specialised as b, and b as a.
   // ofA, ofB: their classes' arguments.
   std::pair<bool, bool> atLeastAsSpecialized(FunctionDecl* a, const Subst* ofA, const std::vector<OrderingParam>& paramsOfA, FunctionDecl* b,

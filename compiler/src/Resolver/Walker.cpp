@@ -23873,8 +23873,9 @@ auto GlobalScope::Impl::Walker::signatureFromWalk(FunctionDecl* f) -> bool
 auto GlobalScope::Impl::Walker::unboundParameter() const -> const Decl*
 {
   for (const LocalStack::Item& item : locals.items)
-    if (item.decl && item.decl->kind == NodeKind::TemplateParamDecl && (!activeSubst || !activeSubst->find(item.decl)))
-      return item.decl;
+    if (item.decl && item.decl->kind == NodeKind::TemplateParamDecl)
+      if (const Ty* t = activeSubst ? activeSubst->find(item.decl) : nullptr; !t || t->isElement())
+        return item.decl;
   return nullptr;
 }
 

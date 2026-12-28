@@ -1,0 +1,49 @@
+// spec: a parameter whose type holds an expansion of a class, a pointer, a function or a constant, `List<Box<Ts>...>`, deduces each element of the packs from the argument ([temp.deduct.type] 9)
+// found 2026-12-23 in a large converted program: `List<Box<Ts>...>` and `List<Box<Ts...>>` were one type to kpp, so that the call took another function or none
+template<typename... Ts> struct List { };
+template<typename T> struct Box { };
+template<typename A, typename B> struct Both { };
+template<i32 N> struct Num { };
+template<typename... Ts> i32 sizes() { i32 n = 0; ((n = n * 10 + i32(sizeof(Ts))), ...); return n; }
+
+template<typename... Us> i32 boxes(List<Box<Us>...>) { return sizes<Us...>(); }
+template<typename T> i32 boxes(T) { return -1; }
+template<typename T, typename... Us> i32 first(List<char, Both<T, Us>...>) { return i32(sizeof(T)) * 1000 + sizes<Us...>(); }
+i32 first(...) { return -1; }
+template<typename... Us> i32 beside(List<Us...>, List<Box<Us>...>) { return sizes<Us...>(); }
+i32 beside(...) { return -1; }
+template<typename... Ts, typename... Us> i32 pairs(List<Both<Ts, Us>...>*) { return sizes<Ts...>() * 1000 + sizes<Us...>(); }
+i32 pairs(...) { return -1; }
+template<i32... Is> i32 numbers(List<Num<Is>...>) { return (0 + ... + Is); }
+template<typename... Us> i32 pointers(List<Us*...>) { return sizes<Us...>(); }
+i32 pointers(...) { return -1; }
+template<typename... Us> i32 arrays(List<Us[2]...>) { return sizes<Us...>(); }
+template<typename... Us> i32 functions(List<void (*)(Us)...>) { return sizes<Us...>(); }
+template<typename... Us> i32 parameters(void (*)(Box<Us>...)) { return sizes<Us...>(); }
+template<typename... Us> i32 nested(Box<List<Box<Box<Us>>...>>) { return sizes<Us...>(); }
+template<typename... Us> i32 whole(List<Both<Us, List<Us...>>...>) { return sizes<Us...>(); }
+i32 whole(...) { return -1; }
+template<template<typename> class C, typename... Us> i32 templates(List<C<Us>...>) { return sizes<Us...>(); }
+void taking(Box<i8>, Box<i64>) { }
+
+template<typename... Ts> struct Holder
+{
+  template<typename... Us> static i32 pairs(List<Both<Ts, Us>...>) { return sizes<Us...>(); }
+  static i32 pairs(...) { return -1; }
+};
+
+i32 main()
+{
+  std::println(boxes(List<Box<i8>, Box<i32>>()), " ", boxes(List<>()), " ", boxes(List<Box<i8>, i32>()), " ", boxes(List<Box<List<i8, i32>>>()));
+  std::println(first(List<char, Both<i16, i8>, Both<i16, i64>>()), " ", first(List<char, Both<i16, i8>, Both<i8, i64>>()), " ", first(List<i8, Both<i16, i8>>()));
+  std::println(beside(List<i8, i32>(), List<Box<i8>, Box<i32>>()), " ", beside(List<i8, i32>(), List<Box<i8>, Box<i64>>()), " ", beside(List<>(), List<>()));
+  std::println(pairs(static_cast<List<Both<i8, i16>, Both<i32, i64>>*>(nullptr)), " ", pairs(static_cast<List<Both<i8, i16>, i32>*>(nullptr)));
+  std::println(numbers(List<Num<3>, Num<40>>()), " ", numbers(List<>()));
+  std::println(pointers(List<i8*, i64*>()), " ", pointers(List<i8*, i64>()), " ", arrays(List<i8[2], i64[2]>()), " ", functions(List<void (*)(i32), void (*)(i8)>()));
+  std::println(parameters(&taking), " ", nested(Box<List<Box<Box<i8>>, Box<Box<i32>>>>()));
+  std::println(whole(List<Both<i8, List<i8, i64>>, Both<i64, List<i8, i64>>>()), " ", whole(List<Both<i8, List<i8>>, Both<i64, List<i64>>>()));
+  std::println(templates(List<Box<i8>, Box<i32>>()));
+  std::println(Holder<i8, i32>::pairs(List<Both<i8, i64>, Both<i32, i16>>()), " ", Holder<i8, i32>::pairs(List<Both<i8, i64>, Both<i8, i16>>()), " ",
+               Holder<i8, i32>::pairs(List<Both<i8, i64>>()));
+  return 0;
+}
