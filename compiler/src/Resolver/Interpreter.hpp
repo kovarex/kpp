@@ -385,8 +385,10 @@
   // Required `this.` (design.md 23c, Q10) of a bare name lookup found as l, from scope: l unless the name carries the mark
   // (QualifiedName::requiresThis) and l is a data member, a member function or a static member of a class around the code;
   // then what the name finds outside every class around it, or l with *onlyMember set to the member when that is nothing
-  // (the walk's error). The walk and the evaluator both read it.
-  Lookup bareNameOutside(const QualifiedName& name, const Lookup& l, Scope* scope, const LocalStack* locals, Decl** onlyMember = nullptr);
+  // (the walk's error). The walk and the evaluator both read it. subst: the arguments of the instance that the code is in, which tell
+  // what a using-declaration names in it (`using T::item;`).
+  Lookup bareNameOutside(const QualifiedName& name, const Lookup& l, Scope* scope, const LocalStack* locals, const Subst* subst,
+                         Decl** onlyMember = nullptr);
   // What a bare name of C++ (--this-pointer) means where a class around it declares its member of that name only further down
   // (QualifiedName::laterMembers), which lookup found as l from scope: what the class's bases and the scopes around it have.
   Lookup withoutLaterMembers(const QualifiedName& name, Lookup l, Scope* scope, const LocalStack* locals);

@@ -12,7 +12,7 @@ requires-expression) goes the same way, its output given to fix.py. Prints how m
 import os, re, sys
 
 LINE = re.compile(r'^(?P<path>.+?):(?P<line>\d+):(?P<col>\d+): (?:warning|error): (?P<msg>.*)$')
-FIX = re.compile(r'write `(?P<new>.*?)`, not `(?P<old>.*?)`(?: \(design\.md [^)]*\))?$')
+FIX = re.compile(r'write `(?P<new>.*?)`, not `(?P<old>.*?)`(?: \(design\.md [^)]*\))?(?: \(in .*\))?$')
 
 def main():
     if len(sys.argv) < 3:
