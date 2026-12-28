@@ -9,6 +9,11 @@ auto codegen::Emitter::error(Node* at, const std::string& message, bool shown) -
     errors.push_back(locationOf(at, fileOf(at), true) + ": error: " + message + instantiationNotes()); // every codegen error is labelled, the gaps too
   else
     ++hiddenErrors;
+  attributeError(shown);
+}
+
+auto codegen::Emitter::attributeError(bool shown) -> void
+{
   // A program function's own emission (not an instance's, a lambda's operator on demand, a
   // global's constructor or a shared text it happens to emit first): the function emitted again
   // gives the error again, at its place then.
@@ -23,7 +28,9 @@ auto codegen::Emitter::error(Node* at, const std::string& message, bool shown) -
     if (shown)
       shownInstances.insert(owner);
   }
-  else
+  else if (definingNow)
+    erroredGlobals.push_back(*definingNow);
+  else if (!startingUp)
     unattributedErrors = true;
   if (failingAtLayout)
     layoutErrors.insert(owner);
@@ -151,6 +158,7 @@ auto codegen::Emitter::takeErrorsBack(const ErrorsSoFar& before) -> void
     shownInstances.erase(owner);
   if (layoutErrors.size() != before.layoutErrors)
     layoutErrors.erase(owner);
+  erroredGlobals.resize(std::min(erroredGlobals.size(), before.erroredGlobals));
 }
 
 auto codegen::Emitter::failAndGoOn(Node* at, const std::string& message, bool shown) -> void

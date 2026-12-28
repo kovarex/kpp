@@ -790,6 +790,14 @@ auto codegen::Emitter::takePreEvaluated(PreEvaluated& pre) -> void
     return;
   pre.used = true;
   errors.insert(errors.end(), pre.errors.begin(), pre.errors.end());
+  hiddenErrors += pre.hiddenErrors;
+  if (!pre.errors.empty() || pre.hiddenErrors)
+  {
+    if (definingNow)
+      erroredGlobals.push_back(*definingNow);
+    else
+      unattributedErrors = true;
+  }
   if (!pre.captured)
     return;
   inlinedNow.insert(inlinedNow.end(), pre.inlined.begin(), pre.inlined.end());
@@ -1136,7 +1144,7 @@ auto codegen::Emitter::globalFor(VariableDecl* v, Node* at, const Ty* classTy) -
     }
     if (!known)
     {
-      size_t errorsBefore = errors.size();
+      const ErrorsSoFar before = errorsSoFar();
       uint32_t tempBefore = temp;
       size_t fnBefore = fn.size(), allocasBefore = allocas.size();
       try
@@ -1148,8 +1156,11 @@ auto codegen::Emitter::globalFor(VariableDecl* v, Node* at, const Ty* classTy) -
         pre = PreEvaluated{}; // globalForOnce evaluates (and fails) as before
       }
       if (pre.value || pre.evaluated)
-        pre.errors.assign(errors.begin() + errorsBefore, errors.end()); // (reported if globalForOnce takes the values)
-      errors.resize(errorsBefore);
+      {
+        pre.errors.assign(errors.begin() + before.errors, errors.end()); // (reported if globalForOnce takes the values)
+        pre.hiddenErrors = hiddenErrors - before.hidden;
+      }
+      takeErrorsBack(before);
       if (fn.size() == fnBefore && allocas.size() == allocasBefore)
         temp = tempBefore;
       if (pre.evaluated && pre.data && !pre.text && !sh.startupKeys.empty())
@@ -1174,7 +1185,11 @@ auto codegen::Emitter::globalFor(VariableDecl* v, Node* at, const Ty* classTy) -
   {
     auto lock = sharedLock();
     if (auto failed = sh.failedGlobals.find(key); failed != sh.failedGlobals.end())
+    {
+      Restore<bool> goesRestore(failingAtLayout); // (the global goes with this build)
+      failingAtLayout = true;
       fail(at, failed->second.first, failed->second.second);
+    }
     if (claimed == GlobalClaimed::Held)
     {
       // Being defined (a use inside its own definition, or of two globals that name each other): its name, which its
@@ -1194,7 +1209,7 @@ auto codegen::Emitter::globalFor(VariableDecl* v, Node* at, const Ty* classTy) -
   }
   if (claimed != GlobalClaimed::Held)
   {
-    size_t errorsBefore = errors.size();
+    const ErrorsSoFar before = errorsSoFar();
     // Defined by whichever function uses it first, which depends on the threads' timing: the
     // temporaries it numbers (building a constant initializer) are not that function's, or its
     // IR would differ from run to run.
@@ -1223,14 +1238,23 @@ auto codegen::Emitter::globalFor(VariableDecl* v, Node* at, const Ty* classTy) -
       std::string why = isAutomaticLocal(v) ? lastFailure : "a use of the global " + shownVariable(v, classTy) + ", whose definition failed (" + lastFailure + ")";
       const VariableDecl* text = variableDefinition(v, classTy);
       const bool shown = lastFailureAsked && !(text->file && text->endToken > text->token && global.checkerErrorWithin(text->file, text->token, text->endToken - 1));
+      // The failure, what it left and the global's name go with this build, which a compile server keeps its session of (Shared::erroredGlobals).
+      // Until 2026-12-30 the program's code was generated in full for the error, for each edit while it stood and for its correction
+      // (2.2 s each in a program of 4,600 files; spec kpp/server_error_in_a_global_s_initializer_keeps_the_rest_of_the_program).
+      const std::vector<Shared::ErroredGlobal> inside(erroredGlobals.begin() + before.erroredGlobals, erroredGlobals.end());
+      takeErrorsBack(before);
       {
+        const std::string member = classTy ? "@\"" + irString(classTy) + "::" + sym(v->name.last().symbol) + "\"" : std::string();
         auto lock = sharedLock();
+        sh.erroredGlobals.insert(inside.begin(), inside.end()); // (one that it defined with an error, which stands)
         sh.failedGlobals[key] = {why, shown};
+        const auto named = classTy ? globals.end() : globals.find(v);
+        sh.erroredGlobals.insert({v, classTy, named != globals.end() ? named->second : classTy && instanceGlobals.count(member) ? member : std::string()});
       }
-      ++sh.failuresRemembered;
-      errors.resize(errorsBefore);
       if ((!pre.used || pre.captured) && inlinedNow.size() > inlinedBefore)
         inlinedNow.resize(inlinedBefore);
+      Restore<bool> goesRestore(failingAtLayout);
+      failingAtLayout = true;
       fail(at, why, shown);
     }
   }
@@ -1410,6 +1434,9 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
     else if (auto [it, added] = globals.emplace(v, name); !added)
       return it->second;
   }
+  const Shared::ErroredGlobal self{v, classTy, name};
+  Restore<const Shared::ErroredGlobal*> definingRestore(definingNow);
+  definingNow = &self;
   // Where its startup function runs, from the global alone: an explicit instantiation's static member where that is written,
   // any other global where it is defined, whichever function or global's definition (and so whichever thread) defines it.
   Restore<std::optional<Shared::Startup>> placeRestore(startupAt);
@@ -1637,12 +1664,14 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
   // Defined in every module, merged by the linker (one instance per program). Two entries: the
   // shared text is sorted, and the definition (an `@` line) has to come after the struct types
   // (`%` lines) a constant initializer names; the comdat line (`$`) would sort first.
-  append(decls, "$", name.substr(1), " = comdat any\n");
   // (A destructor may write: `const Lock lock;`'s, a const object's as any other's.)
   bool destroyed = !threadLocal && needsDestruction(st, at);
-  decls += name + " = linkonce_odr " + (threadLocal ? "thread_local " : "") +
-           (t->isConst && !constructed && !destroyed && !hasMutableMember(st, at) ? "constant " : "global ") + llType(st, at) + " " +
-           (init == "zeroinitializer" ? zeroImage(st, at) : init) + ", comdat" + aligned + debugGlobal(name, def, t) + "\n";
+  const std::string definition = name + " = linkonce_odr " + (threadLocal ? "thread_local " : "") +
+                                 (t->isConst && !constructed && !destroyed && !hasMutableMember(st, at) ? "constant " : "global ") + llType(st, at) + " " +
+                                 (init == "zeroinitializer" ? zeroImage(st, at) : init) + ", comdat" + aligned + debugGlobal(name, def, t) + "\n";
+  // (whole before either is written: a type with an error, `const std::Numbr LIMIT = 4;`, leaves neither behind)
+  append(decls, "$", name.substr(1), " = comdat any\n");
+  decls += definition;
   if (constructed)
   {
     if (!classTy && !isStaticLocal(v))

@@ -1445,6 +1445,9 @@ auto codegen::Emitter::emitStartupGlobal(VariableDecl* v, const Ty* classTy) -> 
   currentChain.reset();
   currentFile = v->file; // its errors point at its declaration
   requestsNow.clear();
+  const ErrorsSoFar before = errorsSoFar();
+  Restore<bool> startupRestore(startingUp);
+  startingUp = true;
   try
   {
     if (specializesVariableTemplate(v))
@@ -1456,6 +1459,8 @@ auto codegen::Emitter::emitStartupGlobal(VariableDecl* v, const Ty* classTy) -> 
   {
     noteFailedRequests(currentFunctionName);
   }
+  if (errors.size() != before.errors || hiddenErrors != before.hidden)
+    erroredGlobals.push_back({v, classTy, std::string()});
   currentFunctionName.clear();
   currentFile = nullptr;
 }

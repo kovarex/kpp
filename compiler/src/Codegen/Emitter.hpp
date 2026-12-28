@@ -205,8 +205,13 @@ namespace codegen
     NameKeyMap<FunctionDecl*> erroring;
     NameKeyMap<Instantiation> erroringInstances;
     NameKeySet shownInstances; // (those of erroringInstances with an error that is shown)
-    NameKeySet layoutErrors;   // (those of both whose error is a layout or a closure that could not be made)
+    NameKeySet layoutErrors;   // (those of both whose error is a layout, a closure or a global that could not be made)
     bool failingAtLayout = false;
+    // The global whose definition is under way, the innermost (globalForOnce, emitGlobalConstructor): an error in it is its own,
+    // whichever function or global names it first, and goes with it (Shared::erroredGlobals).
+    const Shared::ErroredGlobal* definingNow = nullptr;
+    std::vector<Shared::ErroredGlobal> erroredGlobals;
+    bool startingUp = false; // (emitStartupGlobal, which notes itself what fails in it)
     bool unattributedErrors = false;
     // An error's note named a statement that an edit since replaced (instantiationNotes: a kept instance's chain):
     // rebuildLLVM leaves the build to codegen in full.

@@ -3345,6 +3345,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
       sh.erroring.insert(em->erroring.begin(), em->erroring.end());
       sh.erroringInstances.insert(em->erroringInstances.begin(), em->erroringInstances.end());
       sh.layoutErrors.insert(em->layoutErrors.begin(), em->layoutErrors.end());
+      sh.erroredGlobals.insert(em->erroredGlobals.begin(), em->erroredGlobals.end());
     }
     forgetFailures(sh, emitters, session->heldByFailed);
   }
@@ -3851,7 +3852,7 @@ static bool keptConstantGlobal(Shared& sh, Emitter& e, const Decl* g, std::map<s
   std::vector<Shared::GlobalInit> wanted;
   Restore<std::vector<Shared::GlobalInit>*> wantedRestore(e.constructorsWanted);
   e.constructorsWanted = &wanted;
-  bool same = false;
+  bool same = false, failed = false;
   std::string another; // (its definition now, where its value alone changed)
   std::vector<std::string> beside;
   sh.globals.erase(named);
@@ -3904,17 +3905,24 @@ static bool keptConstantGlobal(Shared& sh, Emitter& e, const Decl* g, std::map<s
           another = now;
       }
     }
-    if (goes && !same && another.empty() && again == name && e.errors.size() == before.errors && e.hiddenErrors == before.hidden &&
-        std::all_of(wanted.begin(), wanted.end(), [&](const Shared::GlobalInit& init) { return init.v == v; }))
-    {
-      *goes = true;
-      for (size_t i = entriesBefore; i < sh.decls.entries.size(); ++i)
-        if (!sh.decls.entries[i].starts_with("%") && globalOfEntry(sh.decls.entries[i]) != name)
-          beside.push_back(std::move(sh.decls.entries[i]));
-    }
+    failed = again != name;
   }
   catch (Emitter::Unsupported&)
   {
+    failed = true;
+    for (size_t i = entriesBefore; i < sh.decls.entries.size(); ++i)
+      if (sh.decls.entries[i].starts_with("%"))
+        beside.push_back(sh.decls.entries[i]);
+  }
+  // (One with an error now too, `static const i32 SIZE = value();` where value got one: Shared::erroredGlobals. Until 2026-12-30 codegen in
+  // full.)
+  if (goes && !same && another.empty() && (!failed || e.errors.size() != before.errors || e.hiddenErrors != before.hidden) &&
+      std::all_of(wanted.begin(), wanted.end(), [&](const Shared::GlobalInit& init) { return init.v == v; }))
+  {
+    *goes = true;
+    for (size_t i = entriesBefore; i < sh.decls.entries.size(); ++i)
+      if (!sh.decls.entries[i].starts_with("%") && globalOfEntry(sh.decls.entries[i]) != name)
+        beside.push_back(std::move(sh.decls.entries[i]));
   }
   sh.decls.entries.resize(std::min(sh.decls.entries.size(), entriesBefore));
   for (std::string& entry : beside)
@@ -3951,10 +3959,11 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
                                     const std::vector<std::string>& unreached, std::vector<std::string>& unreachedNow,
                                     const std::vector<const Ty*>& unusedBefore, std::vector<const Ty*>& unusedNow);
 
-// Which of these functions a text that the session keeps names, otherwise than in a declaration: a definition or a static local that
-// stays, a module's own declarations, the shared ones, a class's table (onParts(n, part) calls part(0) ... part(n - 1) on the threads).
+// Which of these functions and globals a text that the session keeps names, otherwise than in a declaration: a definition or a static
+// local that stays, a module's own declarations, the shared ones, a class's table (onParts(n, part) calls part(0) ... part(n - 1) on the
+// threads). going: the globals that go, whose definition lines name nothing.
 template<typename F>
-static NameKeySet namedByKept(const Shared& sh, const NameKeySet& asked, F&& onParts)
+static NameKeySet namedByKept(const Shared& sh, const NameKeySet& asked, const std::set<std::string, std::less<>>& going, F&& onParts)
 {
   size_t shortest = SIZE_MAX, longest = 0;
   for (const std::string& name : asked)
@@ -3994,7 +4003,9 @@ static NameKeySet namedByKept(const Shared& sh, const NameKeySet& asked, F&& onP
       {
         size_t end = text.find('\n', from);
         end = end == std::string_view::npos ? text.size() : end + 1;
-        if (std::string_view line = text.substr(from, end - from); !line.starts_with("declare "))
+        std::string_view line = text.substr(from, end - from);
+        const size_t is = line.starts_with("@") ? line.find(" = ") : std::string_view::npos;
+        if (!line.starts_with("declare ") && (is == std::string_view::npos || going.find(line.substr(0, is)) == going.end()))
           irNamesIn(line, [&](size_t at, size_t length) { look(line.substr(at, length)); });
         from = end;
       }
@@ -4783,6 +4794,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // kpp/server_global_takes_an_edited_initializer_of_another_kind).
   std::set<std::string, std::less<>> globalsGoing;
   std::vector<VariableDecl*> globalsAnew, startupGlobals;
+  auto memberName = [&](const VariableDecl* v, const Ty* classTy) { return "@\"" + e.irString(classTy) + "::" + e.sym(v->name.last().symbol) + "\""; };
   for (const Decl* d : removedGlobals)
     if (auto named = sh.globals.find(const_cast<Decl*>(d)); named != sh.globals.end())
       globalsGoing.insert(named->second);
@@ -4796,6 +4808,25 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   for (const Decl* d : addedGlobals)
     if (d->kind == NodeKind::VariableDecl)
       e.considerStartupGlobal(static_cast<VariableDecl*>(const_cast<Decl*>(d)), startupGlobals);
+  // And the globals whose definitions had an error in the last build (Shared::erroredGlobals): made again by the list of the globals
+  // built at startup where they are on it, else by their first use, or at once where a text that stays names one (below).
+  std::vector<Shared::ErroredGlobal> globalsErrored;
+  {
+    const std::unordered_set<const Decl*> taken(removedGlobals.begin(), removedGlobals.end());
+    for (const Shared::ErroredGlobal& g : std::exchange(sh.erroredGlobals, {}))
+    {
+      if (!g.name.empty())
+        globalsGoing.insert(g.name);
+      if (!taken.count(g.v) && !Emitter::isStaticLocal(g.v))
+        globalsErrored.push_back(g);
+    }
+    sh.failedGlobals.clear();
+    std::sort(globalsErrored.begin(), globalsErrored.end(), [](const Shared::ErroredGlobal& a, const Shared::ErroredGlobal& b)
+    { return std::tie(a.name, a.v->token) < std::tie(b.name, b.v->token); });
+    for (const Shared::ErroredGlobal& g : globalsErrored)
+      if (!g.classTy)
+        e.considerStartupGlobal(g.v, startupGlobals);
+  }
   // Whether it is one of those: a variable of the program defined with another initializer than it has now. One defined nowhere,
   // its value folded into the code or named by none, is only asked whether it is built now.
   auto madeAnew = [&](const Decl* g)
@@ -5163,6 +5194,10 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // startup. Until 2026-12-23 the first was codegen in full, and the second kept its value, silently: `static inline i32 size =
   // sizeof(T::Count);` after an edit of T's Count (spec kpp/server_static_member_of_an_instance_that_reads_a_change_is_made_again).
   std::vector<std::pair<VariableDecl*, const Ty*>> membersAnew;
+  // (one of an explicit instantiation or of an explicit specialization is built whether anything names it or not)
+  for (const Shared::ErroredGlobal& g : globalsErrored)
+    if (g.classTy && (sh.instanceStartupPlaces.count(memberName(g.v, g.classTy)) || (e.variableDefinition(g.v, g.classTy)->flags & DF_Specialization)))
+      membersAnew.push_back({g.v, g.classTy});
   auto memberGoes = [&](const std::string& name, VariableDecl* v, const Ty* classTy)
   {
     if (globalsGoing.insert(name).second)
@@ -6734,12 +6769,28 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // error is in the template, made `helper(right)` (2.2 s in a program of 4,600 files); and the resolver kept the instance that codegen had
   // made, with its error, so that the same mistake made again was a build from scratch (3.3 s; spec
   // kpp/server_error_in_an_instance_goes_when_its_call_is_corrected).
-  if (!erroredHeld.empty())
+  if (!erroredHeld.empty() || !globalsErrored.empty())
   {
     NameKeySet asked;
     for (const ErroredHeld& held : erroredHeld)
       asked.insert(*held.name);
-    const NameKeySet named = namedByKept(sh, asked, onParts);
+    for (const Shared::ErroredGlobal& g : globalsErrored)
+      if (!g.name.empty())
+        asked.insert(g.name);
+    const NameKeySet named = namedByKept(sh, asked, globalsGoing, onParts);
+    for (const Shared::ErroredGlobal& g : globalsErrored)
+      if (named.count(g.name))
+      {
+        if (g.v->isTemplate) // (a variable template's object, which a text of the program names although its definition failed)
+        {
+          out.declined = "the variable template's object with an error " + g.name + " is named by a text that stays";
+          return out;
+        }
+        if (g.classTy)
+          membersAnew.push_back({g.v, g.classTy});
+        else
+          constantsAnew.push_back({g.v, g.name});
+      }
     for (const ErroredHeld& held : erroredHeld)
     {
       if (!held.instance->args.empty())
@@ -7106,7 +7157,16 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       for (const Ty* t : droppedClosures)
         em.forgetClosure(t);
     });
+    // (Where a constant's lambda is written stays known: a caller of a generic one may ask for its instance before the constant is made again,
+    // and an error in it names the place. Until 2026-12-30 "in a lambda, line 36" and "in a lambda in the initializer of told, line 36" from
+    // one build to the next.)
+    std::vector<std::pair<const Ty*, std::string>> written;
+    for (const Ty* t : droppedClosures)
+      if (auto writer = sh.closureWriters.find(t); writer != sh.closureWriters.end() && !goneLambda(t) && writer->second.writtenIn.starts_with("@\"kpp.init."))
+        written.push_back({t, std::move(writer->second.writtenInContext)});
     forgetClosures(sh, droppedClosures);
+    for (auto& [t, context] : written)
+      sh.closureWriters[t].writtenInContext = std::move(context);
   }
   // So do the class instances the resolver took out (no one asks for them now: `Boxed<int>` after an
   // edit made it `Boxed<long long>`): their layouts and names go (a build from scratch has neither).
@@ -7466,6 +7526,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     em->erroringInstances.clear();
     em->shownInstances.clear();
     em->layoutErrors.clear();
+    em->erroredGlobals.clear();
     em->unattributedErrors = false;
     em->judged = {};
     em->hiddenErrors = 0;
@@ -7666,21 +7727,34 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         for (const auto& [name, request] : em->levelRequests)
           askedByProgram.insert(name);
     if (depth == 0)
+    {
+      std::unordered_set<const VariableDecl*> started; // (one that the edit changed and that had an error is on the list twice)
       for (VariableDecl* v : startupGlobals)
-        emitters[0]->emitStartupGlobal(v);
-    // (the kept code names them, or none any more: asked about once all is emitted)
+        if (started.insert(v).second)
+          emitters[0]->emitStartupGlobal(v);
+    }
+    // (the kept code names them, or none any more: asked about once all is emitted). One whose definition fails now with an error that each
+    // function naming it tells ("a use of the global ..., whose definition failed"): codegen in full where one of them stays.
+    auto madeNow = [&](VariableDecl* v, const Ty* classTy, const std::string& name)
+    {
+      const size_t errorsBefore = emitters[0]->errors.size();
+      emitters[0]->emitStartupGlobal(v, classTy);
+      sh.globalsUnchecked.insert(name);
+      if (emitters[0]->errors.size() == errorsBefore || namedByKept(sh, NameKeySet{name}, globalsGoing, onParts).empty())
+        return true;
+      out.declined = "the definition of " + name + ", which a text that stays names, has an error now";
+      return false;
+    };
     if (depth == 0)
+    {
+      NameKeySet made; // (one with an error before is on the list twice where a text names it)
       for (const auto& [v, classTy] : membersAnew)
-      {
-        emitters[0]->emitStartupGlobal(v, classTy);
-        sh.globalsUnchecked.insert("@\"" + e.irString(classTy) + "::" + e.sym(v->name.last().symbol) + "\"");
-      }
-    if (depth == 0)
+        if (const std::string name = memberName(v, classTy); made.insert(name).second && !madeNow(v, classTy, name))
+          return out;
       for (const auto& [v, name] : constantsAnew)
-      {
-        emitters[0]->emitStartupGlobal(v);
-        sh.globalsUnchecked.insert(name);
-      }
+        if (made.insert(name).second && !madeNow(v, nullptr, name))
+          return out;
+    }
     if (depth == 0)
       for (const Shared::GlobalInit& g : globalsAgain)
       {
@@ -7715,6 +7789,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         Emitter::ArgsScope argsScope(em, instance ? &args : nullptr);
         Restore<const Ty*> classRestore(em.currentClassTy);
         em.currentClassTy = g.classTy;
+        const Emitter::ErrorsSoFar before = em.errorsSoFar();
         try
         {
           em.startupAt = g.startupAt;
@@ -7724,8 +7799,19 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         catch (Emitter::Unsupported&)
         {
           em.startupAt.reset();
-          out.declined = "the constructor of " + g.name + " could not be emitted";
-          return out;
+          // For an error that the checker reported (`const Counter counter{doubled(4)};`, doubled renamed) those that read it say nothing more
+          // (globalFor), and the next build makes it again. Until 2026-12-30 codegen in full (spec
+          // kpp/server_error_in_a_global_s_initializer_keeps_the_rest_of_the_program).
+          if (!g.args.empty() || (em.lastFailureAsked && !(def->file && def->endToken > def->token && em.global.checkerErrorWithin(def->file, def->token, def->endToken - 1))))
+          {
+            out.declined = "the constructor of " + g.name + " could not be emitted";
+            return out;
+          }
+          em.takeErrorsBack(before);
+          ++em.hiddenErrors;
+          sh.failedGlobals[{g.v, g.classTy}] = {"a use of the global " + em.shownVariable(g.v, g.classTy) + ", whose definition failed (" + em.lastFailure + ")", false};
+          sh.erroredGlobals.insert({g.v, g.classTy, g.name});
+          continue;
         }
         ++out.emittedAgain;
       }
@@ -8502,7 +8588,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       const std::vector<const void*> countingHere = unreachedBeside.empty() ? std::vector<const void*>() : usesGone(sh, emitters, unreachedBeside);
       const bool alone = !failedReleased.empty() && std::none_of(emitters.begin(), emitters.end(), [&](const std::unique_ptr<Emitter>& em)
       {
-        return em->unattributedErrors || !em->erroring.empty() ||
+        return em->unattributedErrors || !em->erroring.empty() || !em->erroredGlobals.empty() ||
                std::any_of(em->erroringInstances.begin(), em->erroringInstances.end(), [&](const auto& entry) { return !failedReleased.count(entry.first); });
       });
       if (alone)
@@ -9096,6 +9182,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       erroring.insert(em->erroring.begin(), em->erroring.end());
       erroringInstances.insert(em->erroringInstances.begin(), em->erroringInstances.end());
       sh.layoutErrors.insert(em->layoutErrors.begin(), em->layoutErrors.end());
+      sh.erroredGlobals.insert(em->erroredGlobals.begin(), em->erroredGlobals.end());
     }
   for (const std::string& name : erroredBefore)
     if (!erroring.count(name) && !erroringInstances.count(name))

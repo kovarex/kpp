@@ -662,6 +662,19 @@ namespace codegen
     NameKeySet sharedStaticsDefined;
     // The globals whose definition failed: what their uses report, and whether they report it (not what follows from a checker error).
     std::map<std::pair<Decl*, const Ty*>, std::pair<std::string, bool>> failedGlobals;
+    // Those, and the globals whose definition had an error and stands: the variable, the instance of a class template whose static
+    // member it is, or null, and its name, empty for one that failed before it had one and for one whose definition the program's own
+    // list of startup globals asked for (Emitter::emitStartupGlobal). They go with the build whose errors they are, so that a compile
+    // server's session is kept: the next build makes them again as a build from scratch does, by their first use or by the list.
+    struct ErroredGlobal
+    {
+      VariableDecl* v;
+      const Ty* classTy;
+      std::string name;
+
+      bool operator<(const ErroredGlobal& other) const { return std::tie(v, classTy, name) < std::tie(other.v, other.classTy, other.name); }
+    };
+    std::set<ErroredGlobal> erroredGlobals;
     // Globals an emitter is defining (Emitter::claimGlobal), by the emitter: another emitter that needs one waits for that
     // definition (or failure) alone, not for the shared lock, which no definition holds. What each waiting emitter waits for,
     // so that a wait that would close a cycle (two globals whose initializers name each other, defined by two emitters) is
@@ -681,7 +694,7 @@ namespace codegen
     // The globals built at startup (level 0's first items), while a build from scratch emits its levels: a global's value that
     // names one has its initializer evaluated before the global's lock (Emitter::preEvaluateNamed). Read only meanwhile.
     std::unordered_set<std::pair<Decl*, const Ty*>, GlobalKeyHash> startupKeys;
-    std::atomic<size_t> failuresRemembered{0}; // failed globals, and shared functions marked emitted though they failed (no session kept)
+    std::atomic<size_t> failuresRemembered{0}; // shared functions marked emitted though they failed (no session kept)
     std::atomic<size_t> failedLayouts{0};      // failed layouts and closures, whose uses fail with them: they go with the build (forgetFailures)
     bool dyncastEmitted = false;                        // the @kpp.dyncast helper is in `decls`
     NameKeyMap<std::string> instanceGlobals; // static members of class template instantiations, by name

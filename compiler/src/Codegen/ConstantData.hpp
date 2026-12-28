@@ -125,6 +125,7 @@
       // catches the throw, the error stays): reported when globalForOnce takes a value, as if it
       // had evaluated it there, else dropped with the values.
       std::vector<std::string> errors;
+      size_t hiddenErrors = 0; // (and those that are not shown)
       // One of namedPre's, evaluated before another global's lock: what its evaluation noted, kept here, not in the emitter's
       // lists, and added to them when globalForOnce takes the values, where its evaluation under the lock notes them.
       bool captured = false;

@@ -19,6 +19,7 @@
     // shown: false for a failure that follows from an error the checker reported (fail): the
     // checker's error is the build's, and the function fails as it would with this one.
     void error(Node* at, const std::string& message, bool shown = true);
+    void attributeError(bool shown); // whose the error just noted is, for a compile server's next build
     // What follows an error in an instantiation: a note for each step of the chain that asked for it
     // (currentChain), innermost first, at the line of the requester that asked (`path:line: note: in
     // instantiation of sum<int32>(const Vector<int32>&) requested here`), as C++ compilers give their
@@ -80,12 +81,13 @@
     // kpp/server_program_whose_two_errors_go_one_after_the_other_is_built).
     struct ErrorsSoFar
     {
-      size_t errors = 0, hidden = 0, erroring = 0, erroringInstances = 0, shownInstances = 0, layoutErrors = 0;
+      size_t errors = 0, hidden = 0, erroring = 0, erroringInstances = 0, shownInstances = 0, layoutErrors = 0, erroredGlobals = 0;
       bool unattributed = false;
     };
     ErrorsSoFar errorsSoFar() const
     {
-      return {errors.size(), hiddenErrors, erroring.size(), erroringInstances.size(), shownInstances.size(), layoutErrors.size(), unattributedErrors};
+      return {errors.size(), hiddenErrors, erroring.size(), erroringInstances.size(), shownInstances.size(), layoutErrors.size(), erroredGlobals.size(),
+              unattributedErrors};
     }
     void takeErrorsBack(const ErrorsSoFar& before);
     // Whether node at is an expression that holds an error the checker reported: one at a token from

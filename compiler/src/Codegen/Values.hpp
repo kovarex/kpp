@@ -202,6 +202,7 @@
       bool pointer = false; // a reference bound at startup: the global holds the address
     };
     VariableGlobal variableInstanceGlobal(VariableDecl* v, const VariableInstance& of, const Ty* t, Node* at);
+    VariableGlobal defineVariableInstance(VariableDecl* v, const VariableInstance& of, const Ty* t, Node* at);
     std::string shownArguments(const TemplateArgs& args); // for messages: `int32, const char*`
     // Those whose definitions are under way here, the innermost last: one that its own value or initializer names (a node that
     // points at itself) is its name.

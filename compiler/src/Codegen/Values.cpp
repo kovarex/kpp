@@ -1208,6 +1208,27 @@ auto codegen::Emitter::variableInstanceObject(VariableDecl* v, const VariableIns
 
 auto codegen::Emitter::variableInstanceGlobal(VariableDecl* v, const VariableInstance& of, const Ty* t, Node* at) -> VariableGlobal
 {
+  const ErrorsSoFar before = errorsSoFar();
+  try
+  {
+    return defineVariableInstance(v, of, t, at);
+  }
+  catch (Unsupported&)
+  {
+    // No object stands, or one that goes with this build (Shared::erroredGlobals): the error is who asked for it's, who asks again once it
+    // is emitted again. Until 2026-12-30 it was nobody's, and a compile server's next build wrote all code again (spec
+    // kpp/server_error_in_a_global_s_initializer_keeps_the_rest_of_the_program).
+    if (unattributedErrors && !before.unattributed)
+    {
+      unattributedErrors = false;
+      attributeError(errors.size() > before.errors);
+    }
+    throw;
+  }
+}
+
+auto codegen::Emitter::defineVariableInstance(VariableDecl* v, const VariableInstance& of, const Ty* t, Node* at) -> VariableGlobal
+{
   if (!t || !t->isKnown() || types.isDependent(t))
     unsupported(at, "a variable template whose type the checker could not tell (" + writtenName(v) + ")");
   const TemplateArgs* args = of.args.empty() ? nullptr : &of.args; // (a full specialization's: none)
@@ -1272,6 +1293,7 @@ auto codegen::Emitter::variableInstanceGlobal(VariableDecl* v, const VariableIns
 
     std::vector<InstanceDefining>& list;
   } defined{instancesDefining};
+  const Shared::ErroredGlobal self{of.source, of.holder, name};
   // Its literals too (`template<typename T> constexpr Named named{"name"};`): until 2026-12-22 they were the declarations' of
   // the module that names it first, and LLVM's back end rejected the others that carry the object, "use of undefined value".
   Restore sharedRestore(emittingShared);
@@ -1307,6 +1329,8 @@ auto codegen::Emitter::variableInstanceGlobal(VariableDecl* v, const VariableIns
   if (nesting.tooDeep)
   {
     // (an error, so nothing runs: its object is zero, and names no further one)
+    Restore<const Shared::ErroredGlobal*> definingRestore(definingNow);
+    definingNow = &self;
     error(of.source, "variable templates' instances nested more than " + std::to_string(maxNestedInstanceGlobals) + " deep (each one's initializer naming "
                      "the next one's, as a template recursion with no end does): " + writtenName(v) + "<" + shownArguments(of.own) + "> is not built");
     define(held, false, zero(), 0, nullptr);
@@ -1406,9 +1430,13 @@ auto codegen::Emitter::variableInstanceGlobal(VariableDecl* v, const VariableIns
   {
     auto lock = sharedLock();
     if (auto failed = sh.failedGlobals.find(instance); failed != sh.failedGlobals.end())
+    {
+      Restore<bool> goesRestore(failingAtLayout); // (the object goes with this build: globalFor)
+      failingAtLayout = true;
       fail(at, failed->second.first, failed->second.second);
+    }
   }
-  const size_t errorsBefore = errors.size();
+  const ErrorsSoFar before = errorsSoFar();
   try
   {
     if (claim && define(held, false, zero(), reference ? 0 : alignment, nullptr))
@@ -1443,12 +1471,16 @@ auto codegen::Emitter::variableInstanceGlobal(VariableDecl* v, const VariableIns
     std::string why = "a use of the variable template " + writtenName(v) + "<" + shownArguments(of.own) + ">, whose definition failed (" + lastFailure + ")";
     const VariableDecl* text = of.source; // (an error that the checker reported in its text is one error: globalFor)
     const bool shown = lastFailureAsked && !(text->file && text->endToken > text->token && global.checkerErrorWithin(text->file, text->token, text->endToken - 1));
+    const std::vector<Shared::ErroredGlobal> inside(erroredGlobals.begin() + before.erroredGlobals, erroredGlobals.end());
+    takeErrorsBack(before);
     {
       auto lock = sharedLock();
+      sh.erroredGlobals.insert(inside.begin(), inside.end());
       sh.failedGlobals[instance] = {why, shown};
+      sh.erroredGlobals.insert({of.source, nullptr, name});
     }
-    ++sh.failuresRemembered;
-    errors.resize(errorsBefore);
+    Restore<bool> goesRestore(failingAtLayout);
+    failingAtLayout = true;
     fail(at, why, shown);
   }
   if (fn.size() == fnBefore && allocas.size() == allocasBefore)
@@ -1969,6 +2001,9 @@ auto codegen::Emitter::emitGlobalConstructor(VariableDecl* v, const std::string&
   currentRequestedByContext.clear();
   Restore chainRestore(currentChain);
   currentChain.reset();
+  const Shared::ErroredGlobal self{v, currentClassTy, name};
+  Restore<const Shared::ErroredGlobal*> definingRestore(definingNow);
+  definingNow = &self;
   try
   {
     staticTemporaries.clear();
@@ -2033,6 +2068,7 @@ auto codegen::Emitter::emitGlobalConstructor(VariableDecl* v, const std::string&
   }
   catch (Unsupported&)
   {
+    noteFailedRequests(fnName, {&allocas, &fn});
     restoreState(saved);
     funcletOverride = savedOverride;
     currentFunction = savedFunction;
