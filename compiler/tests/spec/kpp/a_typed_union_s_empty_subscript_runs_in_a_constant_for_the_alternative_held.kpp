@@ -1,0 +1,77 @@
+// spec: design.md 8.5: `u[]` runs its statement for the alternative that the union holds, as that alternative's type; a constant runs it as the program does (design.md 8.2)
+// found 2026-12-24 beside the loops of a constant (a_switch_whose_cases_a_for_constexpr_writes_runs_in_a_constant): a constant found none of the cases that `u[]` has for the alternatives, so `result = pick(e[]);` left result as it was, silently (assigned gave 100, given and byHand 0), and a function that returns `pick(e[])` was "a constant the compiler could not evaluate"
+constexpr i32 pick(i8) { return 1; }
+constexpr i32 pick(i32) { return 3; }
+constexpr i32 pick(i64) { return 4; }
+template<i32 N> struct Num { static constexpr i32 value = N; };
+union enum class Either : u8 { { {Item, i32}, {Fluid, i64}, {Tiny, i8} } };
+
+constexpr i32 returned(Either e) { return pick(e[]); }
+constexpr i32 assigned(Either e)
+{
+  i32 result = 100;
+  result = pick(e[]) * 10 + i32(e[]);
+  return result;
+}
+constexpr i32 initialized(Either e)
+{
+  i32 result = pick(e[]) * 10;
+  const i64 held = i64(e[]);
+  return result + i32(held);
+}
+constexpr i32 conditions(Either e)
+{
+  if (pick(e[]) > 2)
+    return e[] == 5 ? 1 : 2;
+  return 3;
+}
+constexpr i32 written(Either e)
+{
+  e[] = 9;
+  return i32(e[]) + pick(e[]) * 10;
+}
+constexpr i32 given(Either e)
+{
+  i32 result = 0;
+  [&](auto value) { result = pick(value) * 10 + i32(value); }(e[]);
+  return result;
+}
+template<typename U> constexpr i32 inTemplate(const U& u) { return pick(u[]) * 100 + i32(u[]); }
+constexpr i32 byHand(Either e)
+{
+  i32 result = 0;
+  switch (e.tag())
+  {
+    for constexpr (auto a : alternatives(Either))
+    {
+      case a.tag:
+        if constexpr (a.tag == Either::Tag::Fluid)
+          result = 1000;
+        else
+          result = pick(e[a]) * 100;
+        result += i32(sizeof(a.type)) * 10 + i32(e[a]);
+    }
+  }
+  return result;
+}
+
+i32 main()
+{
+  std::println("returned    ", Num<returned(Either::Item(5))>::value, " ", Num<returned(Either::Fluid(6))>::value, " ", Num<returned(Either::Tiny(7))>::value);
+  std::println("            ", returned(Either::Item(5)), " ", returned(Either::Fluid(6)), " ", returned(Either::Tiny(7)));
+  std::println("assigned    ", Num<assigned(Either::Item(5))>::value, " ", Num<assigned(Either::Fluid(6))>::value, " ", Num<assigned(Either::Tiny(7))>::value);
+  std::println("            ", assigned(Either::Item(5)), " ", assigned(Either::Fluid(6)), " ", assigned(Either::Tiny(7)));
+  std::println("initialized ", Num<initialized(Either::Item(5))>::value, " ", Num<initialized(Either::Fluid(6))>::value, " ", Num<initialized(Either::Tiny(7))>::value);
+  std::println("            ", initialized(Either::Item(5)), " ", initialized(Either::Fluid(6)), " ", initialized(Either::Tiny(7)));
+  std::println("conditions  ", Num<conditions(Either::Item(5))>::value, " ", Num<conditions(Either::Fluid(6))>::value, " ", Num<conditions(Either::Tiny(7))>::value);
+  std::println("            ", conditions(Either::Item(5)), " ", conditions(Either::Fluid(6)), " ", conditions(Either::Tiny(7)));
+  std::println("written     ", Num<written(Either::Item(5))>::value, " ", Num<written(Either::Fluid(6))>::value, " ", Num<written(Either::Tiny(7))>::value);
+  std::println("            ", written(Either::Item(5)), " ", written(Either::Fluid(6)), " ", written(Either::Tiny(7)));
+  std::println("given       ", Num<given(Either::Item(5))>::value, " ", Num<given(Either::Fluid(6))>::value, " ", Num<given(Either::Tiny(7))>::value);
+  std::println("            ", given(Either::Item(5)), " ", given(Either::Fluid(6)), " ", given(Either::Tiny(7)));
+  std::println("inTemplate  ", Num<inTemplate(Either::Item(5))>::value, " ", Num<inTemplate(Either::Fluid(6))>::value, " ", Num<inTemplate(Either::Tiny(7))>::value);
+  std::println("            ", inTemplate(Either::Item(5)), " ", inTemplate(Either::Fluid(6)), " ", inTemplate(Either::Tiny(7)));
+  std::println("byHand      ", Num<byHand(Either::Item(5))>::value, " ", Num<byHand(Either::Fluid(6))>::value, " ", Num<byHand(Either::Tiny(7))>::value);
+  std::println("            ", byHand(Either::Item(5)), " ", byHand(Either::Fluid(6)), " ", byHand(Either::Tiny(7)));
+  return 0;
+}
