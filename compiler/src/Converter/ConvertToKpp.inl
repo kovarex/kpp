@@ -4883,8 +4883,9 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   }
   // The names of the program's functions that an argument may find (FileConverter::argumentFunctionNames): those that a
   // namespace declares, or a class as a friend, with a parameter of a class or an enumeration of the program's, or of a
-  // class template of std's, whose arguments' namespaces C++ looks in too.
-  std::set<std::string> argumentFunctionNames;
+  // class template of std's, whose arguments' namespaces C++ looks in too. With each where: the namespaces' ScopeNames keys,
+  // `::` the global one, and "" for a class.
+  std::map<std::string, std::set<std::string>> argumentFunctionNames;
   {
     auto takesClass = [&](const FunctionDecl* f)
     {
@@ -4918,18 +4919,24 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         return false;
       });
     };
+    auto add = [&](const std::string& qualified)
+    {
+      const std::string name = lastComponent(qualified);
+      const std::string space = qualified.substr(0, qualified.size() - name.size());
+      argumentFunctionNames[name].insert(space.empty() ? "::" : space);
+    };
     for (const auto& [name, declarations] : namespaceFunctionDecls)
       if (std::any_of(declarations.begin(), declarations.end(), takesClass))
-        argumentFunctionNames.insert(lastComponent(name));
+        add(name);
     for (const std::string& name : macroNamespaceFunctions)
-      argumentFunctionNames.insert(lastComponent(name));
+      add(name);
     for (const auto& [name, declarations] : classesByName)
       for (const Decl* c : declarations)
         if (c->kind == NodeKind::ClassDecl)
           for (const Decl* m : static_cast<const ClassDecl*>(c)->members)
             if (auto* f = static_cast<const FunctionDecl*>(m); m && m->kind == NodeKind::FunctionDecl && (m->flags & DF_Friend) && !f->name.empty() &&
                                                                f->name.last().special == 0 && f->name.last().symbol != UINT32_MAX && takesClass(f))
-              argumentFunctionNames.insert(std::string(symbols.name(f->name.last().symbol)));
+              argumentFunctionNames[std::string(symbols.name(f->name.last().symbol))].insert("");
   }
   // The program's functions that have the name of one of the library's which C++'s std has none of: those with a capital
   // in the name, and a few more (FileConverter::libraryNamesakes).

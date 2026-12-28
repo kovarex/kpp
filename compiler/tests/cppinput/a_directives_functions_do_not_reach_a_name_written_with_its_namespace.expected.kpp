@@ -1,0 +1,28 @@
+// cppinput: where a using-directive's functions are one overload set with the global ones, private using-declarations name them for the whole file, but not where the file writes the name with the global namespace too, which has its own functions alone, `::pick(1.0f)`: the blocks of the bare uses have the using-declarations then
+namespace lib
+{
+struct Item
+{
+  i32 v = 0;
+};
+inline i32 pick(f32) { return 2; }
+inline i32 pick(Item) { return 3; }
+}
+inline i32 pick(f64) { return 1; }
+
+template<typename T>
+i32 chosen(T v)
+{
+  using ::pick;
+  using lib::pick;
+  return pick(v);
+}
+
+i32 main()
+{
+  using ::pick;
+  using lib::pick;
+  if (chosen(1.0f) != 2 || chosen(1.0) != 1 || chosen(lib::Item()) != 3 || pick(2.0f) != 2)
+    return 1;
+  return ::pick(1.0f) == 1 && ::pick(1.0) == 1 ? 0 : 2;
+}
