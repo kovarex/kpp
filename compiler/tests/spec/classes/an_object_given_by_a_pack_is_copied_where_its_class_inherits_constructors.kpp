@@ -1,0 +1,121 @@
+// spec: a construction from a pack's expansion of one element, `T made(static_cast<A &&>(a)...)`, makes what that element alone makes: an object of a class that inherits constructors (`using Base::Base;`) is copied or moved whole, in parentheses, in braces, by a cast, by new, for a base and for a member, and by emplace_back, makeUnique and their like
+// found by trying each construction with a pack beside the plain one: the base alone was made of the object, and the class's own members got their default member initializers again, silently
+class Base
+{
+public:
+  constexpr implicit Base(i32 n) : v(n) {}
+  i32 v;
+};
+class Heir : public Base
+{
+public:
+  using Base::Base;
+  i32 own = 7;
+};
+class Grand : public Heir
+{
+public:
+  using Heir::Heir;
+  i32 more = 8;
+};
+class Named : public Base
+{
+public:
+  using Base::Base;
+  std::String name = "none";
+};
+class Start
+{
+public:
+  Start() : v(3) {}
+  Start(i32 n) : v(n) {}
+  i32 v;
+};
+class Later : public Start
+{
+public:
+  using Start::Start;
+  i32 own = 7;
+};
+
+template<typename T, typename... A> constexpr T parentheses(A &&... a)
+{
+  T made(static_cast<A &&>(a)...);
+  return made;
+}
+template<typename T, typename... A> T braces(A &&... a)
+{
+  T made{static_cast<A &&>(a)...};
+  return made;
+}
+template<typename T, typename... A> T list(A &&... a)
+{
+  T made = {static_cast<A &&>(a)...};
+  return made;
+}
+template<typename T, typename... A> T cast(A &&... a) { return T(static_cast<A &&>(a)...); }
+template<typename T, typename... A> T byNew(A &&... a)
+{
+  T *made = new T(static_cast<A &&>(a)...);
+  T value = *made;
+  delete made;
+  return value;
+}
+template<typename T> struct Member
+{
+  T held;
+  template<typename... A> Member(i32, A &&... a) : held(static_cast<A &&>(a)...) {}
+};
+template<typename T> struct Derived : T
+{
+  template<typename... A> Derived(i32, A &&... a) : T(static_cast<A &&>(a)...) {}
+};
+
+template<typename T> constexpr i32 shown(const T &made) { return made.v * 10 + made.own; }
+template<typename T, typename... A> void show(A &&... a)
+{
+  std::println(shown(parentheses<T>(a...)), " ", shown(braces<T>(a...)), " ", shown(cast<T>(a...)), " ", shown(byNew<T>(a...)), " ",
+               shown(Member<T>(0, a...).held), " ", shown(Derived<T>(0, a...)));
+}
+constexpr i32 constant()
+{
+  Heir heir(1);
+  heir.own = 5;
+  return shown(parentheses<Heir>(heir));
+}
+
+i32 main()
+{
+  Heir heir(1);
+  heir.own = 5;
+  show<Heir>(heir);
+  std::println(shown(list<Heir>(heir)), " ", shown(list<Heir>(2)));
+  show<Heir>(2);
+  // an object of a class derived from it gives its part
+  Grand grand(4);
+  grand.own = 6;
+  grand.more = 9;
+  show<Heir>(grand);
+  show<Grand>(grand);
+  std::println(parentheses<Grand>(grand).more, " ", braces<Grand>(grand).more, " ", parentheses<Grand>(2).more);
+  // no element at all
+  show<Later>();
+  show<Later>(9);
+  // a move is one
+  Named named(1);
+  named.name = "a text of more letters than a short one has";
+  Named moved = parentheses<Named>(std::move(named));
+  std::println(moved.name, ", ", named.name.size());
+  // the library makes its objects so
+  std::Vector<Heir> vector;
+  vector.emplace_back(heir);
+  vector.emplace_back(2);
+  std::UniquePtr<Heir> unique = std::makeUnique<Heir>(heir);
+  std::SharedPtr<Heir> shared = std::makeShared<Heir>(heir);
+  std::Optional<Heir> optional;
+  optional.emplace(heir);
+  std::println(shown(vector[0]), " ", shown(vector[1]), " ", shown(*unique), " ", shown(*shared), " ", shown(*optional));
+  static_assert(constant() == 15);
+  std::println(constant());
+  return 0;
+}

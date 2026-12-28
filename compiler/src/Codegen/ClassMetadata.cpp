@@ -2029,7 +2029,33 @@ auto codegen::Emitter::constructInto(const std::string& addr, const Ty* t, Span<
         kept.push_back(a);
     if (kept.size() < args.size())
     {
+      pendingList = fromList;
       constructInto(addr, t, Span<Expr*>{kept.data(), uint32_t(kept.size())}, at, listElements, copyInit);
+      return;
+    }
+  }
+  // `T(forward<Args>(args)...)`: the elements are the arguments. One is as if it stood there alone: what is made of it (a
+  // copy or a move of the class's own object, what a conversion or a constructor of the class or a base makes) goes by its type.
+  if (args.size() == 1 && isPackExpansion(args[0]))
+  {
+    Expr* pattern = static_cast<UnaryExpr*>(args[0])->operand;
+    const size_t count = packElementCount(pattern, at);
+    if (count == 0)
+    {
+      if (fromList)
+        constructEmpty(addr, t, at);
+      else
+        defaultConstruct(addr, t, at);
+      return;
+    }
+    if (count == 1)
+    {
+      forEachPackElement(pattern, at, [&](size_t)
+      {
+        Expr* one = pattern;
+        pendingList = fromList;
+        constructInto(addr, t, Span<Expr*>{&one, 1}, at, listElements, copyInit);
+      });
       return;
     }
   }
@@ -2069,39 +2095,13 @@ auto codegen::Emitter::constructInto(const std::string& addr, const Ty* t, Span<
       constructInherited(addr, t, base, args, at);
       return;
     }
-  if (args.size() == 1 && isPackExpansion(args[0]))
+  if (args.size() == 1 && isPackExpansion(args[0]) && !constructorsTake(c, t, args, at, copyInit))
   {
-    // `T(forward<Args>(args)...)`: the elements are the arguments. With one element the
-    // constructor choice (copy, move, converting) sees that element's type; several elements
-    // of a class without constructors fill its fields in order; otherwise the constructor
-    // call below expands the pack itself.
-    Expr* pattern = static_cast<UnaryExpr*>(args[0])->operand;
-    size_t count = packElementCount(pattern, at);
-    if (count == 0)
-    {
-      if (fromList)
-        constructEmpty(addr, t, at);
-      else
-        defaultConstruct(addr, t, at);
-      return;
-    }
-    if (count == 1)
-    {
-      forEachPackElement(pattern, at, [&](size_t)
-      {
-        Expr* one = pattern;
-        constructInto(addr, t, Span<Expr*>{&one, 1}, at);
-      });
-      return;
-    }
-    if (!constructorsTake(c, t, args, at, copyInit))
-    {
-      // An aggregate (or a struct no constructor of which takes them, design.md 30): the elements go to its parts as a
-      // brace list's values do.
-      storeZero(t, addr, at);
-      initializeFromExpansion(addr, t, args, at);
-      return;
-    }
+    // Several elements of a pack for an aggregate (or a struct no constructor of which takes them, design.md 30): they go to
+    // its parts as a brace list's values do. (A constructor's call, below, expands the pack itself.)
+    storeZero(t, addr, at);
+    initializeFromExpansion(addr, t, args, at);
+    return;
   }
   // (A copy-initialization's: no explicit one, `B4 x = 11LL;` takes `implicit B4(int)` over `B4(bool)`;
   // until 2026-11-08 it took the best of all, which the checker had refused.)
