@@ -1542,7 +1542,7 @@ auto GlobalScope::Impl::variableSpecialization(VariableDecl* primary, const std:
                 { return !d || d == primary || d->kind != NodeKind::VariableDecl || static_cast<VariableDecl*>(d)->name.empty() ||
                          !static_cast<VariableDecl*>(d)->name.last().hasTemplateArgs; });
   for (Decl* d : beside)
-    if (d->templateParams.empty() && specializedFor(d, primary, args, 0))
+    if (d->templateParams.empty() && specializedFor(d, primary, args, 0, enclosing))
     {
       out = {}; // (an explicit specialization is that instance: no partial one is asked, matchSpecialization)
       return static_cast<VariableDecl*>(d);

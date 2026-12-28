@@ -3560,8 +3560,11 @@ auto GlobalScope::Impl::makePatterns(Decl* c, Decl* primary, std::vector<const T
 {
   const NamePart& part = specializedName(c);
   LocalStack own(c);
-  Subst params; // (each parameter as itself, those of a class template around c too: what a written argument names of them, mentionsBound)
-  for (Decl* p : effectiveParams(c))
+  // Each parameter as itself, those of a class template around c too: what a written argument names of them, mentionsBound.
+  // (Until 2026-12-28 without the class's where c is a variable template's: `v<U, i32(sizeof(T))>` in Holder<T> matched nothing,
+  // silently.)
+  Subst params;
+  for (Decl* p : c->kind == NodeKind::VariableDecl ? classParamsOf(c) : effectiveParams(c))
     params.pairs.push_back({p, types.param(p)});
   for (Decl* p : c->templateParams)
   {
@@ -4055,11 +4058,13 @@ auto GlobalScope::Impl::undecidedClass(const Lookup& l, const NamePart& part, co
   return argsUndecided(args) ? types.classType(primary, Span<const Ty*>{args.data(), uint32_t(args.size())}) : nullptr;
 }
 
-auto GlobalScope::Impl::specializedArguments(Decl* c, Decl* primary, int depth) -> std::vector<const Ty*>
+auto GlobalScope::Impl::specializedArguments(Decl* c, Decl* primary, int depth, const Subst* enclosing) -> std::vector<const Ty*>
 {
   const NamePart& part = specializedName(c);
   LocalStack own(c);
-  TypeContext sctx = contextOf(c, own, nullptr);
+  // (Until 2026-12-28 without the enclosing instance's arguments: `template<> struct In<Pair<T, i8>>` in Outer<T>, and one that
+  // leaves out a default which names T, were never taken, silently.)
+  TypeContext sctx = contextOf(c, own, enclosing);
   std::vector<const Ty*> full;
   EarlierArguments earlier; // (`template<> struct S<int, special>` of `template<class T, void (*F)(T)>`)
   for (size_t i = 0; i < part.templateArgs.size(); ++i)
@@ -4067,14 +4072,14 @@ auto GlobalScope::Impl::specializedArguments(Decl* c, Decl* primary, int depth) 
     full.push_back(templateArgument(part.templateArgs[i], parameterFor(primary, i), sctx, depth, earlier.get()));
     earlier.add(parameterFor(primary, i), full.back());
   }
-  appendDefaultPatterns(primary, full, depth);
+  appendDefaultPatterns(primary, full, depth, enclosing);
   return full;
 }
 
-auto GlobalScope::Impl::specializedFor(Decl* c, Decl* primary, const std::vector<const Ty*>& args, int depth) -> bool
+auto GlobalScope::Impl::specializedFor(Decl* c, Decl* primary, const std::vector<const Ty*>& args, int depth, const Subst* enclosing) -> bool
 {
   const uint32_t asked = ownSizeAsked.times;
-  const std::vector<const Ty*> full = specializedArguments(c, primary, depth);
+  const std::vector<const Ty*> full = specializedArguments(c, primary, depth, enclosing);
   if (full.size() != args.size())
     return false;
   bool sizeLeft = false; // (matchPatterns')
@@ -4199,6 +4204,20 @@ auto GlobalScope::Impl::matchSpecialization(const Lookup& l, const std::vector<c
       --matchesUnderWay;
     }
   } done;
+  // The instance of specialization c: the enclosing instance's arguments where this is a member template, then those of c's own
+  // parameters (ClassDecl::instanceParams).
+  auto instanceOf = [&](Decl* c, const std::vector<const Ty*>& own) -> const Ty*
+  {
+    const Span<Decl*> params = effectiveParams(c);
+    std::vector<const Ty*> all;
+    for (size_t i = 0, outer = enclosingParamCount(c); i < outer && i < params.size(); ++i)
+    {
+      const Ty* a = enclosing ? enclosing->find(params[i]) : nullptr;
+      all.push_back(a ? a : types.param(params[i]));
+    }
+    all.insert(all.end(), own.begin(), own.end());
+    return types.classType(c, Span<const Ty*>{all.data(), uint32_t(all.size())});
+  };
   auto specialization = [](const Entry& e) -> ClassDecl*
   {
     auto* c = e.decl && e.decl->kind == NodeKind::ClassDecl && (e.decl->flags & DF_Specialization) ? static_cast<ClassDecl*>(e.decl) : nullptr;
@@ -4207,8 +4226,8 @@ auto GlobalScope::Impl::matchSpecialization(const Lookup& l, const std::vector<c
   // `template<> struct is_optional<int>`: the written arguments, then the primary's defaults. No partial one is asked whether it matches
   // then: the constraint of one may ask what is an error to ask there, about a class in its own base clause.
   for (const Entry& e : *l.overloads)
-    if (ClassDecl* c = specialization(e); c && c->templateParams.empty() && specializedFor(c, primary, args, depth))
-      return types.classType(c, {});
+    if (ClassDecl* c = specialization(e); c && c->templateParams.empty() && specializedFor(c, primary, args, depth, enclosing))
+      return instanceOf(c, {});
   std::vector<Decl*> partials;
   std::vector<std::vector<const Ty*>> arguments; // (the arguments deduced for the parameters of each)
   for (const Entry& e : *l.overloads)
@@ -4281,22 +4300,7 @@ auto GlobalScope::Impl::matchSpecialization(const Lookup& l, const std::vector<c
     reportCheckerError(among[0]->file, among[0]->token, "the partial specializations of " + types.toString(named, &symbols) +
                                                            " are ambiguous: " + tiedSpecializationsText(among, primary, depth));
   }
-  Decl* chosen = partials[best];
-  std::vector<const Ty*>& deduced = arguments[best];
-  // A member template's specialization: the enclosing instance's arguments, then its own (ClassDecl::instanceParams).
-  if (size_t outer = enclosingParamCount(chosen))
-  {
-    Span<Decl*> params = effectiveParams(chosen);
-    std::vector<const Ty*> all;
-    for (size_t i = 0; i < outer && i < params.size(); ++i)
-    {
-      const Ty* a = enclosing ? enclosing->find(params[i]) : nullptr;
-      all.push_back(a ? a : types.param(params[i]));
-    }
-    all.insert(all.end(), deduced.begin(), deduced.end());
-    return types.classType(chosen, Span<const Ty*>{all.data(), uint32_t(all.size())});
-  }
-  return types.classType(chosen, Span<const Ty*>{deduced.data(), uint32_t(deduced.size())});
+  return instanceOf(partials[best], arguments[best]);
 }
 
 auto GlobalScope::Impl::tiedSpecializationsText(const std::vector<Decl*>& tied, Decl* primary, int depth) -> std::string

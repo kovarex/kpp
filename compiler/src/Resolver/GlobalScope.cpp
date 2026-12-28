@@ -4066,7 +4066,7 @@ bool GlobalScope::definedWithout(Decl* spec)
     std::vector<Entry> others = *l.overloads;
     std::erase_if(others, [&](const Entry& e) { return e.decl == spec; });
     l.overloads = &others;
-    const std::vector<const Ty*> args = impl->specializedArguments(c, primary, 0);
+    const std::vector<const Ty*> args = impl->specializedArguments(c, primary, 0, nullptr);
     if (const Ty* other = impl->matchSpecialization(l, args, 1))
       return defined(other->decl);
     // (or one that a trait of the C++ library decides, which a conversion does not know, `Name<T, typename

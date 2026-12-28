@@ -9480,6 +9480,12 @@ auto GlobalScope::Impl::specializationMatches(FunctionDecl* f, FunctionDecl* spe
       if (const Ty* t = written.find(p); !t || (args && args->find(p) && args->find(p) != t))
         return false;
   }
+  // One written in the class template is each instance's, for that one's arguments: `template<> i32 value<i32(sizeof(T))>()`.
+  // (Until 2026-12-28 T had none here, and such a specialization was never taken, silently.)
+  if (!cls && args)
+    for (Decl* p : classParamsOf(f))
+      if (const Ty* t = args->find(p))
+        written.pairs.push_back({p, t});
   const Subst instance = written;
   const Subst* of = instance.empty() ? nullptr : &instance;
   const Ty* primary = declaredTypeOf(f, of, 0);
