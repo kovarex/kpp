@@ -1,0 +1,51 @@
+// spec: `template<> struct In<Pair<T, i8>>` in the body of `Outer<T>` is a specialization for each instance of Outer: its arguments, the defaults it leaves out and its members may name T ([temp.expl.spec] 2)
+// found 2026-12-23: beside Unreal's Lyra; one whose arguments name T was never taken, silently, and a member that names it was an error
+template<typename A, typename B> struct Pair { };
+template<typename T> struct Outer
+{
+  template<typename U, typename V = T> struct In { static constexpr i32 v = 1; };
+  template<> struct In<i8> { static constexpr i32 v = 2; };
+  template<> struct In<Pair<T, i8>> { static constexpr i32 v = i32(sizeof(T)) * 10; };
+  template<typename U> struct In<U*> { static constexpr i32 v = 4; };
+
+  template<i32 N, typename U = T> struct Sized { static constexpr i32 v = 1; };
+  template<> struct Sized<i32(sizeof(T))>
+  {
+    static constexpr i32 v = 2;
+    T value;
+    T again;
+    static i32 give() { return i32(sizeof(T)) + 100; }
+    i32 size() const { return i32(sizeof(this.value)); }
+  };
+  template<typename U, i32 N> struct Other { static constexpr i32 v = 1; };
+  template<typename U> struct Other<U, i32(sizeof(T))> { static constexpr i32 v = 2; };
+
+  static i32 inside() { return i32(Outer::Other<i8, 2>::v) * 100 + i32(Outer::Sized<2>::v) * 10 + i32(Outer::Sized<2, i8>::v); }
+};
+template<typename... Ts> struct Packs
+{
+  template<typename U> struct In { static constexpr i32 v = i32(sizeof...(Ts)); };
+  template<> struct In<i8>
+  {
+    static constexpr i32 v = i32(sizeof...(Ts)) * 10;
+    static i32 sum() { return (0 + ... + i32(sizeof(Ts))); }
+  };
+  template<typename U> struct In<U*> { static constexpr i32 v = i32(sizeof...(Ts)) * 100; };
+};
+struct Plain
+{
+  template<typename U> struct In { static constexpr i32 v = 1; };
+  template<> struct In<i8> { static constexpr i32 v = 2; };
+};
+
+i32 main()
+{
+  std::println(+Outer<i16>::In<i8>::v, " ", +Outer<i16>::In<i8, i16>::v, " ", +Outer<i16>::In<i8, i8>::v, " ", +Outer<i16>::In<i16>::v);
+  std::println(+Outer<i16>::In<Pair<i16, i8>>::v, " ", +Outer<i64>::In<Pair<i64, i8>>::v, " ", +Outer<i16>::In<Pair<i8, i8>>::v, " ", +Outer<i16>::In<i8*>::v, " ", +Outer<i16>::In<i8*, i8>::v);
+  std::println(+Outer<i8>::Sized<1>::v, " ", +Outer<i8>::Sized<2>::v, " ", +Outer<i16>::Sized<2>::v, " ", +Outer<i16>::Sized<2, i8>::v);
+  std::println(Outer<i8>::Sized<1>::give(), " ", Outer<i64>::Sized<8>::give(), " ", Outer<i64>::Sized<8>().size(), " ", i32(sizeof(Outer<i8>::Sized<1>)), " ", i32(sizeof(Outer<i64>::Sized<8>)));
+  std::println(+Outer<i8>::Other<i8, 1>::v, " ", +Outer<i8>::Other<i8, 2>::v, " ", +Outer<i16>::Other<i8, 2>::v, " ", Outer<i8>::inside(), " ", Outer<i16>::inside());
+  std::println(+Packs<i8, i16>::In<i8>::v, " ", +Packs<>::In<i8>::v, " ", Packs<i8, i16, i32>::In<i8>::sum(), " ", Packs<>::In<i8>::sum(), " ", +Packs<i8>::In<i8*>::v, " ", +Packs<i8, i16>::In<i16>::v);
+  std::println(+Plain::In<i8>::v, " ", +Plain::In<i16>::v);
+  return 0;
+}

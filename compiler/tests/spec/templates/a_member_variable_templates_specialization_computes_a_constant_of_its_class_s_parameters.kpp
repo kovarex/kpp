@@ -1,0 +1,48 @@
+// spec: a partial or explicit specialization of a variable template that is a member of a class template may compute a constant argument of the class's parameters alone, `v<U, i32(sizeof(T))>` in Holder<T>, also inside a type, `v<U, Num<i32(sizeof(T))>>`: it is compared with the instance's arguments, as a member class template's is ([temp.spec.partial.match] 2)
+// found 2026-12-28: beside Unreal's Lyra; such a specialization was never taken, and the primary's value was, silently
+template<typename A, typename B> struct Pair { };
+template<i32 N> struct Num { };
+template<typename T> struct Holder
+{
+  template<typename U, i32 N> static constexpr i32 sized = 1;
+  template<typename U> static constexpr i32 sized<U, i32(sizeof(T))> = i32(sizeof(T)) * 10;
+  template<i32 N> static constexpr i32 only = 1;
+  template<> static constexpr i32 only<i32(sizeof(T))> = i32(sizeof(T)) * 10 + 3;
+  template<typename U, typename V> static constexpr i32 typed = 1;
+  template<typename U> static constexpr i32 typed<U, Num<i32(sizeof(T))>> = i32(sizeof(T)) * 10 + 1;
+  template<typename U> static constexpr i32 typed<U*, Num<i32(sizeof(T))>> = i32(sizeof(T)) * 10 + 2;
+  template<typename U, bool B = (sizeof(U) > 2)> static constexpr i32 beside = 1;
+  template<typename U> static constexpr i32 beside<U*, (sizeof(T) > 2)> = 2;
+  template<typename U, i32 N> static constexpr auto calls = [](i32 x) { return x; };
+  template<typename U> static constexpr auto calls<U, i32(sizeof(T))> = [](i32 x) { return x * 10 + i32(sizeof(U)); };
+  template<typename U, i32 N> static inline i32 counted = 0;
+  template<typename U> static inline i32 counted<U, i32(sizeof(T))> = i32(sizeof(T)) * 100;
+};
+template<i32 K, typename... Ts> struct Packed
+{
+  template<typename U, i32 N> static constexpr i32 next = 1;
+  template<typename U> static constexpr i32 next<U, K + 1> = K * 10;
+  template<typename U, i32 N> static constexpr i32 many = 1;
+  template<typename U> static constexpr i32 many<U, i32(sizeof...(Ts))> = i32(sizeof...(Ts)) * 10;
+  struct In
+  {
+    template<typename U, i32 N> static constexpr i32 deep = 1;
+    template<typename U> static constexpr i32 deep<U*, K * 2> = K * 10 + 5;
+  };
+};
+template<typename T> i32 run() { return Holder<T>::template sized<i8, 2> + Holder<T>::template sized<i8, 4> * 100; }
+i32 main()
+{
+  constexpr i32 a = Holder<i8>::sized<i8, 1>, b = Holder<i8>::sized<i8, 2>, c = Holder<i16>::sized<i8, 2>;
+  std::println(a, " ", b, " ", c, " ", i32(Holder<i8>::sized<i8, 1>), " ", i32(Holder<i8>::sized<i8, 2>), " ", i32(Holder<i16>::sized<i8, 2>), " ", run<i16>(), " ", run<i32>());
+  std::println(i32(Holder<i8>::only<1>), " ", i32(Holder<i8>::only<2>), " ", i32(Holder<i64>::only<8>));
+  std::println(i32(Holder<i8>::typed<i8, Num<1>>), " ", i32(Holder<i8>::typed<i8*, Num<1>>), " ", i32(Holder<i8>::typed<i8, Num<2>>), " ", i32(Holder<i16>::typed<i8*, Num<2>>));
+  std::println(i32(Holder<i8>::beside<i8*, false>), " ", i32(Holder<i8>::beside<i8*>), " ", i32(Holder<i32>::beside<i8*>));
+  std::println(Holder<i8>::calls<i64, 1>(4), " ", Holder<i8>::calls<i64, 2>(4), " ", Holder<i16>::calls<i64, 2>(4));
+  Holder<i8>::counted<i8, 1> += 1;
+  Holder<i8>::counted<i8, 2> += 2;
+  std::println(Holder<i8>::counted<i8, 1>, " ", Holder<i8>::counted<i8, 2>, " ", Holder<i16>::counted<i8, 2>);
+  std::println(i32(Packed<3>::next<i8, 4>), " ", i32(Packed<3>::next<i8, 3>), " ", i32(Packed<3, i8, i8>::many<i8, 2>), " ", i32(Packed<3, i8, i8>::many<i8, 3>), " ", i32(Packed<5>::many<i8, 0>));
+  std::println(i32(Packed<3>::In::deep<i8*, 6>), " ", i32(Packed<3>::In::deep<i8*, 3>), " ", i32(Packed<5>::In::deep<i8*, 10>), " ", i32(Packed<5>::In::deep<i8, 10>));
+  return 0;
+}
