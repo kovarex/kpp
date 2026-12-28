@@ -709,8 +709,9 @@
     // that takes it, with its template arguments, null for none.
     FunctionDecl* constructorTakingObject(const Ty* t, const Ty* given, Node* at, bool copyInit, TemplateArgs& args, bool* ambiguous = nullptr);
 
-    // Builds an object of class cls at dst from the object of type objectTy at addr, an lvalue, as `T x(object);` would
-    // (copyInit: `T x = object;`): a copy, or by the constructor that takes it better (constructorTakesObject).
+    // Builds an object of class cls at dst from the object of type objectTy at addr, an lvalue (one that objectTy says is an
+    // rvalue reference's, an xvalue), as `T x(object);` would (copyInit: `T x = object;`): a copy (a move), or by the
+    // constructor that takes it better (constructorTakesObject).
     void constructFromPlace(const std::string& dst, const Ty* cls, const std::string& addr, const Ty* objectTy, Node* at, bool copyInit);
 
     // Makes the object of class, typed union or closure t at dst from the one at src, which presents itself as given: by the

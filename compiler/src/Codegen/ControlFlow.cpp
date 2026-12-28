@@ -442,7 +442,9 @@ auto codegen::Emitter::rangeFor(RangeForStmt* f) -> void
       e = call(freeEnd);
     }
     // `Iterator& begin()`, `const Iterator& end()`: the loop works on copies, C++'s `auto __begin
-    // = range.begin()` (HeuristicEntitySearch hands out its own iterator member).
+    // = range.begin()` (HeuristicEntitySearch hands out its own iterator member). `Iterator&& begin()` is moved from: Unreal's
+    // Mass gives an iterator that has no copy constructor out so (until 2026-12-28 it was copied, silently where it has one:
+    // spec language/range_for_iterators_that_begin_and_end_refer_to).
     auto byValue = [&](Value v) -> Value
     {
       if (!v.ty || !v.ty->isReference())
