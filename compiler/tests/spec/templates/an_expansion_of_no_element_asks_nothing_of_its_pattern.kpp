@@ -1,0 +1,70 @@
+// spec: the pattern of an expansion is instantiated once for each element of its packs ([temp.variadic] 8), so for a pack of none not at
+// all: no constructor of the class that it casts to is asked whether it takes the pack, and a lambda in it makes no closure
+// found by Blender's conversion on 2026-12-28 (Abseil's StrCat writes `static_cast<const AlphaNum&>(args).Piece()...`), and by a table of 1,377
+// such patterns: "the requires clause of Small cannot be evaluated for T = ", and "the closure ... could not be laid out"
+// factorio: none; until 2026-12-29 an error where the pack has no element
+extern "C" i32 printf(const char* format, ...);
+
+class Small
+{
+public:
+  template<typename T>
+  implicit Small(const T& given) requires(sizeof(T) <= 4) : value(i32(given))
+  {
+  }
+
+  i32 value;
+};
+
+class Number
+{
+public:
+  implicit Number(i32 given) : value(given) {}
+
+  template<typename T, std::EnableIf<std::isClass<T> && !std::isSame<T, Number>>* = nullptr>
+  implicit Number(const T& given) : value(given.value * 10)
+  {
+  }
+
+  i32 value;
+};
+
+template<typename... Us>
+i32 sum(Us... values)
+{
+  return (0 + ... + i32(values));
+}
+
+template<typename... Ts>
+i32 small([[maybe_unused]] const Ts&... args)
+{
+  return sum(static_cast<const Small&>(args).value..., ((const Small&)args).value...);
+}
+
+template<typename... Ts>
+i32 number([[maybe_unused]] const Ts&... args)
+{
+  return sum(static_cast<const Number&>(args).value..., ((const Number&)args).value..., static_cast<Number&&>(args).value...);
+}
+
+template<typename... Ts>
+i32 either([[maybe_unused]] Ts... args)
+{
+  const Small other(5);
+  return sum((args > 1 ? args : other).value...);
+}
+
+template<typename... Ts>
+i32 closures([[maybe_unused]] Ts... args)
+{
+  return sum([args] { return args + 1; }()..., [&args] { return args + 2; }()..., [twice = args * 2] { return twice; }()...);
+}
+
+i32 main()
+{
+  printf("%d %d\n", small(), small(1, i16(2)));
+  printf("%d %d\n", number(), number(1, Small(2)));
+  printf("%d %d\n", either(), either(1, 2));
+  printf("%d %d\n", closures(), closures(1, 2));
+  return 0;
+}

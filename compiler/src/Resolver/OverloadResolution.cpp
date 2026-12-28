@@ -5941,7 +5941,9 @@ auto GlobalScope::Impl::requiresHolds(FunctionDecl* f, const Subst& deduced) -> 
     for (Decl* tp : p->templateParams)
     {
       const Ty* t = deduced.find(tp);
-      if (!t || !t->isKnown() || types.isDependent(t) || mentionsUnknown(t))
+      // (a whole pack: in the pattern of an expansion of no element)
+      const bool whole = t && t->kind == TyKind::Pack && !static_cast<TemplateParamDecl*>(tp)->isPack;
+      if (!t || !t->isKnown() || types.isDependent(t) || mentionsUnknown(t) || whole)
         return true;
     }
   if (unboundAround(f, deduced))
@@ -8050,7 +8052,7 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
       FormingNote inDefault;
       if (!fillDefaultTemplateArgs(f, deduced, &inDefault))
         continue; // a default template argument that is no type: not a candidate
-      c.undecided = inDefault.undecided;
+      c.undecided = argPack ? nullptr : inDefault.undecided; // (a whole pack: in the pattern of an expansion of no element)
       if (c.undecided)
         c.undecidedWhy = undecidedConstant(f, deduced);
       if (argsConcrete)
@@ -8237,7 +8239,7 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
     }
     if (ok && !stands && !constraintsHold(f, deduced))
       ok = false; // `requires isIntegral<T>`: the constraint fails for these arguments
-    if (ok && argsConcrete && !f->templateParams.empty())
+    if (ok && argsConcrete && !argPack && !f->templateParams.empty())
     {
       FormingNote note;
       Formed formed = typeForms(f, ft, deduced, &note);
