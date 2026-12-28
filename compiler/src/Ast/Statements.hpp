@@ -41,7 +41,9 @@ struct RangeForStmt : Stmt { Decl* var; Expr* range; Stmt* body; FunctionDecl* b
 // itself is in.
 // innerLoops: the loops like it that those copies hold, as many in each, the first copy's first.
 // listed: the walk that checked this code knew the elements, and so walked the body for each: code generation takes no other loop,
-// whose static_asserts nothing has asked and whose body has no copies.
+// whose static_asserts nothing has asked and whose body has no copies. In a loop without copies body's nodes hold what the last
+// element's walk found (types, the functions the calls choose), and a constant runs a copy of the code whose loops have a body for
+// each element (Impl::constantsBody).
 struct ForConstexprStmt : Stmt { Decl* var; Node* list; Stmt* body; Span<Stmt*> elementBodies; Span<ForConstexprStmt*> innerLoops; uint32_t elementMark = 0; bool listed = false; };
 struct WhileStmt : Stmt { Node* cond; Stmt* body; };
 struct DoStmt : Stmt { Stmt* body; Expr* cond; };

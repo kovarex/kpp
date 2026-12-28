@@ -1,6 +1,7 @@
 // spec: in a constant, as at run time, the variable of a `for constexpr` hides a parameter or a local variable of its name for the loop's body, and for nothing after it
 // found 2026-12-24: while carrying the constants of `for constexpr` over to a lookup that hides variables behind what a block declares: the constants were 55555 77778 44 8888888, a loud one, 2467 554 and 473183 362983363483 3629836
 // design.md 8.2
+struct Pair { i8 first; i64 second; };
 struct Both { i64 k; i64 m; };
 constexpr i32 kind(i32) { return 2; }
 constexpr i32 kind(i64) { return 3; }
@@ -41,6 +42,15 @@ constexpr i32 nested(i32 k)
     n = n * 10 + k;
   }
   return n * 10 + k;
+}
+constexpr i32 ofMembers()
+{
+  i32 m = 3;
+  Pair pair;
+  i32 n = 0;
+  for constexpr (auto m : members(Pair))
+    n = n * 10 + i32(sizeof(pair.[m]));
+  return n * 10 + m;
 }
 constexpr i32 ofType(i32 X)
 {
@@ -101,12 +111,12 @@ template<typename... Ts> constexpr i64 ofBinding()
 i32 main()
 {
   constexpr i32 a = parameter(5), b = local(), c = list(), d = nested(8);
-  constexpr i32 g = ofType(3), h = inLambda(), i = inTemplate<i8, 1>(i8(4));
-  std::println("constant ", a, " ", b, " ", c, " ", d, " ", g, " ", h, " ", i);
+  constexpr i32 f = ofMembers(), g = ofType(3), h = inLambda(), i = inTemplate<i8, 1>(i8(4));
+  std::println("constant ", a, " ", b, " ", c, " ", d, " ", f, " ", g, " ", h, " ", i);
   i32 five = 5, eight = 8, three = 3;
   i8 four = 4;
-  std::println("run      ", parameter(five), " ", local(), " ", list(), " ", nested(eight), " ", ofType(three), " ", inLambda(), " ",
-               inTemplate<i8, 1>(four));
+  std::println("run      ", parameter(five), " ", local(), " ", list(), " ", nested(eight), " ", ofMembers(), " ", ofType(three), " ", inLambda(),
+               " ", inTemplate<i8, 1>(four));
   constexpr i64 j = ofLocal<i8, i32>(), k = ofRange<i8, i32>(), l = ofBinding<i8, i32>();
   std::println("constant ", j, " ", k, " ", l);
   std::println("run      ", ofLocal<i8, i32>(), " ", ofRange<i8, i32>(), " ", ofBinding<i8, i32>());

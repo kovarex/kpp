@@ -176,6 +176,8 @@ Decl* InstanceCopier::decl(const Decl* d)
     return nullptr;
   if (auto it = decls.find(const_cast<Decl*>(d)); it != decls.end())
     return it->second; // reached twice (a declaration listed in two places)
+  if (forConstants && d != root && sharedByConstants(d))
+    return const_cast<Decl*>(d);
   Decl* copy = nullptr;
   switch (d->kind)
   {
@@ -492,6 +494,8 @@ Stmt* InstanceCopier::stmt(const Stmt* s)
       c->list = node(c->list);
       ++elementBodyDepth;
       c->body = stmt(c->body);
+      if (forConstants)
+        c->elementBodies = span(c->elementBodies, [&](Stmt*& x) { x = stmt(x); });
       --elementBodyDepth;
       if (!keepClosures)
       {
@@ -1000,8 +1004,9 @@ void InstanceCopier::fixReferences(Node* root)
         // a class in a function's instance named the class Base as the template's body declares it.)
         auto* d = static_cast<Decl*>(n);
         fix(d->parent);
-        for (Decl* tp : d->templateParams)
-          push(tp);
+        if (!forConstants) // (a function's own are the ones of the nodes copied)
+          for (Decl* tp : d->templateParams)
+            push(tp);
         switch (n->kind)
         {
           case NodeKind::ParamDecl: push(static_cast<ParamDecl*>(n)->type); push(static_cast<ParamDecl*>(n)->defaultValue); break;
@@ -1092,7 +1097,7 @@ void InstanceCopier::fixReferences(Node* root)
       case NodeKind::ExprStmt: push(static_cast<ExprStmt*>(n)->expr); break;
       case NodeKind::DeclStmt:
         for (Decl* d : static_cast<DeclStmt*>(n)->decls)
-          if (!keepClosures || (d->kind != NodeKind::ClassDecl && d->kind != NodeKind::EnumDecl)) // (else the nodes' own)
+          if (!(keepClosures && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl)) && !(forConstants && sharedByConstants(d))) // (else the nodes' own)
             push(d);
         break;
       case NodeKind::IfStmt:
@@ -1115,7 +1120,15 @@ void InstanceCopier::fixReferences(Node* root)
         break;
       }
       case NodeKind::RangeForStmt: push(static_cast<RangeForStmt*>(n)->var); push(static_cast<RangeForStmt*>(n)->range); push(static_cast<RangeForStmt*>(n)->body); break;
-      case NodeKind::ForConstexprStmt: push(static_cast<ForConstexprStmt*>(n)->var); push(static_cast<ForConstexprStmt*>(n)->list); push(static_cast<ForConstexprStmt*>(n)->body); break;
+      case NodeKind::ForConstexprStmt:
+        if (forConstants)
+          for (Stmt* s : static_cast<ForConstexprStmt*>(n)->elementBodies)
+            push(s);
+        else
+          push(static_cast<ForConstexprStmt*>(n)->var);
+        push(static_cast<ForConstexprStmt*>(n)->list);
+        push(static_cast<ForConstexprStmt*>(n)->body);
+        break;
       case NodeKind::WhileStmt: push(static_cast<WhileStmt*>(n)->cond); push(static_cast<WhileStmt*>(n)->body); break;
       case NodeKind::DoStmt: push(static_cast<DoStmt*>(n)->body); push(static_cast<DoStmt*>(n)->cond); break;
       case NodeKind::SwitchStmt: push(static_cast<SwitchStmt*>(n)->init); push(static_cast<SwitchStmt*>(n)->cond); push(static_cast<SwitchStmt*>(n)->body); break;
@@ -1178,8 +1191,9 @@ void InstanceCopier::fixReferences(Node* root)
       case NodeKind::LambdaExpr:
       {
         auto* l = static_cast<LambdaExpr*>(n);
-        for (Decl* p : l->templateParams)
-          push(p);
+        if (!forConstants) // (the ones of the nodes copied)
+          for (Decl* p : l->templateParams)
+            push(p);
         for (Decl* p : l->params)
           push(p);
         push(l->returnType);
