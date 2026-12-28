@@ -8478,25 +8478,13 @@ auto GlobalScope::Impl::constArrayInit(const Ty* t, Span<Expr*> values, const Ty
   {
     const Ty* array = types.unqualified(types.stripRef(t));
     std::vector<ConstValue> given;
-    if (array->kind != TyKind::Array || !constElements(values, ctx, depth, given) || (array->count && given.size() > array->count))
+    if (array->kind != TyKind::Array || !constElements(values, ctx, depth, given))
       return std::nullopt;
-    if (array->count)
-    {
-      size_t next = 0;
-      std::optional<ConstValue> v = constKeeping(keeps, [&] { return constElidedFrom(array, given, next, depth); });
-      return next < given.size() ? std::nullopt : v;
-    }
-    if (!constMayMake(given.size()))
-      return std::nullopt;
-    std::vector<ConstValue> elements;
-    for (const ConstValue& value : given)
-    {
-      std::optional<ConstValue> e = constOwnPart(value, array->inner, depth + 1);
-      if (!e)
-        return std::nullopt;
-      elements.push_back(*e);
-    }
-    return ConstValue::object(types.array(array->inner, uint32_t(given.size())), std::move(elements));
+    if (!array->count)
+      return constArrayOf(array->inner, given, depth, nullptr);
+    size_t next = 0;
+    std::optional<ConstValue> v = constKeeping(keeps, [&] { return constElidedFrom(array, given, next, depth); });
+    return next < given.size() ? std::nullopt : v;
   }
   size_t next = 0;
   std::optional<ConstValue> v = constKeeping(keeps, [&] { return constElided(t, values, next, ctx, depth, into); });
@@ -8545,6 +8533,26 @@ auto GlobalScope::Impl::constElidedFrom(const Ty* t, const std::vector<ConstValu
     return constOwnPart(given[next++], et, depth + 1);
   };
   return constKeeping(keeps, [&] { return constObjectOfParts(t, depth, nullptr, [&] { return given.size() - std::min(next, given.size()); }, element); });
+}
+
+auto GlobalScope::Impl::constArrayOf(const Ty* element, const std::vector<ConstValue>& given, int depth,
+                                     const std::vector<std::optional<ConstPlace>>* places) -> std::optional<ConstValue>
+{
+  if (!constMayMake(given.size()))
+    return std::nullopt;
+  std::vector<ConstValue> elements;
+  for (size_t next = 0; next < given.size();)
+  {
+    const size_t first = next;
+    const bool elided = bracesElidedAround(element, given[next], depth);
+    std::optional<ConstValue> e =
+      elided ? constElidedFrom(element, given, next, depth + 1, places) : constOwnPart(given[next++], element, depth + 1);
+    if (!e || next == first)
+      return std::nullopt;
+    elements.push_back(*e);
+  }
+  const uint32_t count = uint32_t(elements.size());
+  return ConstValue::object(types.array(element, count), std::move(elements));
 }
 
 auto GlobalScope::Impl::constObjectOfParts(const Ty* t, int depth, const ConstPlace* into, const std::function<size_t()>& left,
@@ -8729,14 +8737,16 @@ auto GlobalScope::Impl::bracesElided(const Ty* et, bool literal, const Ty* vt, i
   return vt != et && !derivesFrom(vt, et) && !convertsByOperator(given, et, 0);
 }
 
-auto GlobalScope::Impl::valuesForElement(const Ty* et, Span<Expr*> values, size_t start, const std::function<const Ty*(Expr*)>& typeOf, int depth) -> size_t
+auto GlobalScope::Impl::valuesForElement(const Ty* et, const std::vector<ElementValue>& values, size_t start,
+                                         const std::function<const Ty*(Expr*)>& typeOf, int depth) -> size_t
 {
   if (start >= values.size())
     return 0;
   et = types.unqualified(types.stripRef(et));
-  Expr* x = values[start];
+  Expr* x = values[start].value;
   bool elidable = (et->kind == TyKind::Array && et->count != 0) || (et->kind == TyKind::Class && constIsAggregate(et, depth, true));
-  if (depth > maxNestedLevels || !elidable || !x || x->kind == NodeKind::BraceInitExpr || !bracesElided(et, x, typeOf(x), depth))
+  if (depth > maxNestedLevels || !elidable || !x || x->kind == NodeKind::BraceInitExpr ||
+      !bracesElided(et, x, values[start].type ? values[start].type : typeOf(x), depth))
     return 1;
   size_t next = start;
   auto element = [&](const Ty* t) -> bool
@@ -8772,23 +8782,39 @@ auto GlobalScope::Impl::valuesForElement(const Ty* et, Span<Expr*> values, size_
 
 auto GlobalScope::Impl::elementsFromValues(const Ty* et, Span<Expr*> values, const std::function<const Ty*(Expr*)>& typeOf, const Subst* subst, const LocalStack* locals) -> size_t
 {
-  size_t next = 0, count = 0;
-  while (next < values.size())
+  const TyKind kind = types.unqualified(types.stripRef(et))->kind;
+  const bool parts = kind == TyKind::Array || kind == TyKind::Class; // (an element of any other type takes one value)
+  std::vector<ElementValue> each;
+  each.reserve(parts ? values.size() : 0);
+  size_t count = 0;
+  for (Expr* value : values)
   {
-    if (constIsExpansion(values[next]))
+    if (!constIsExpansion(value))
     {
-      Expr* pattern = static_cast<UnaryExpr*>(values[next])->operand;
-      Decl* pack = subst ? packNamedIn(pattern, *subst, 0, locals) : nullptr;
-      const Ty* bound = pack ? subst->find(pack) : nullptr;
-      if (!countedPack(bound))
-        return 0; // (the template's own walk: the bound is the instance's)
-      count += bound->args.size();
-      ++next;
+      ++count;
+      if (parts)
+        each.push_back({value});
       continue;
     }
-    next += std::max<size_t>(1, valuesForElement(et, values, next, typeOf));
-    ++count;
+    Expr* pattern = static_cast<UnaryExpr*>(value)->operand;
+    Decl* pack = subst ? packNamedIn(pattern, *subst, 0, locals) : nullptr;
+    const Ty* bound = pack ? subst->find(pack) : nullptr;
+    if (!countedPack(bound))
+      return 0; // (the template's own walk: the bound is the instance's)
+    count += bound->args.size();
+    if (!parts)
+      continue;
+    // (until 2026-12-29 an element for each, silently: `const Point list[] = {Ns...}` of four numbers had four)
+    const Ty* given = bound->args.empty() ? nullptr : typeOf(value);
+    const bool typed = given && given->kind == TyKind::Pack && given->args.size() == bound->args.size();
+    for (size_t i = 0; i < bound->args.size(); ++i)
+      each.push_back({pattern, typed && given->args[i] ? given->args[i] : types.unknown()});
   }
+  if (!parts)
+    return count;
+  count = 0;
+  for (size_t next = 0; next < each.size(); ++count)
+    next += std::max<size_t>(1, valuesForElement(et, each, next, typeOf));
   return count;
 }
 
@@ -8796,7 +8822,9 @@ auto GlobalScope::Impl::arrayOfValues(const Ty* array, Span<Expr*> values, const
 {
   auto typeOf = [&](Expr* x) -> const Ty*
   {
-    if (x->ty && x->ty->isKnown() && !types.isDependent(x->ty))
+    // (`Ns...` has its pattern's type from the template's own walk, one int: its elements' types are the instance's)
+    const bool typed = x->ty && x->ty->isKnown() && !types.isDependent(x->ty);
+    if (typed && (x->ty->kind == TyKind::Pack || !constIsExpansion(x)))
       return x->ty;
     return typeOfSignatureExpression(x, ctx);
   };
@@ -9752,18 +9780,7 @@ auto GlobalScope::Impl::constFromBraceList(const ConstValue& list, const Ty* t, 
       std::optional<ConstValue> v = constElidedFrom(u, elements, next, depth, places);
       return next < elements.size() ? std::nullopt : v; // (more values than the array holds)
     }
-    size_t count = elements.size();
-    if (!count || !constMayMake(count))
-      return std::nullopt;
-    std::vector<ConstValue> parts;
-    for (size_t i = 0; i < count; ++i)
-    {
-      std::optional<ConstValue> e = constOwnPart(elements[i], u->inner, depth + 1);
-      if (!e)
-        return std::nullopt;
-      parts.push_back(*e);
-    }
-    return ConstValue::object(types.array(u->inner, uint32_t(count)), std::move(parts));
+    return elements.empty() ? std::nullopt : constArrayOf(u->inner, elements, depth, places);
   }
   if (u->kind == TyKind::Vector)
     return constVectorFrom(u, elements, depth + 1); // `return {x, y};` of an SSE vector: its lanes, the rest zero

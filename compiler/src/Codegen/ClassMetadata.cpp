@@ -2777,11 +2777,9 @@ auto codegen::Emitter::initializeFromExpansion(const std::string& addr, const Ty
   struct Filled
   {
     Filled(Emitter& emitter, const std::string& address, const Ty* type, Node* where)
-      : addr(address), t(type), parts(emitter, where, type->kind == TyKind::Array) {}
+      : addr(address), of(emitter.elidedParts(type, where)), parts(emitter, where, type->kind == TyKind::Array) {}
     std::string addr;
-    const Ty* t;
-    const StructInfo* info = nullptr; // (a class's layout, and its members)
-    std::vector<Decl*> members;
+    ElidedParts of;
     size_t next = 0;              // the part the next value is for
     std::set<size_t> zeroedUnits; // the storage units of bit fields, each zeroed at its first member
     InlineParts parts;
@@ -2795,26 +2793,15 @@ auto codegen::Emitter::initializeFromExpansion(const std::string& addr, const Ty
     }
     std::vector<std::unique_ptr<Filled>> stack;
   } open;
-  auto partCount = [](const Filled& f) -> size_t
-  {
-    if (!f.info)
-      return f.t->count;
-    return f.info->bases.size() + (f.info->isUnion ? std::min<size_t>(1, f.members.size()) : f.members.size()); // (a union's first member alone)
-  };
-  auto partType = [&](const Filled& f, size_t i) -> const Ty*
-  {
-    if (!f.info)
-      return f.t->inner;
-    return i < f.info->bases.size() ? f.info->fieldTypes[f.info->bases[i].second] : aggregateMemberType(f.t, *f.info, f.members[i - f.info->bases.size()], at);
-  };
   auto partAddress = [&](const Filled& f, size_t i) -> std::string
   {
-    if (f.info)
-      return i < f.info->bases.size()  ? gep(f.info->name, f.addr, f.info->bases[i].second)
-             : f.info->isUnion         ? f.addr
-                                       : gep(f.info->name, f.addr, fieldIndexOf(*f.info, f.members[i - f.info->bases.size()]));
+    if (const StructInfo* info = f.of.info)
+      return i < info->bases.size() ? gep(info->name, f.addr, info->bases[i].second)
+             : info->isUnion        ? f.addr
+                                    : gep(info->name, f.addr, fieldIndexOf(*info, f.of.members[i - info->bases.size()]));
     std::string element = newTemp();
-    append(fn, "  ", element, " = getelementptr inbounds ", llType(f.t, at), ", ptr ", f.addr, ", i64 0, i64 ", decimal(i), "\n");
+    append(fn, "  ", element, " = getelementptr inbounds ", llType(f.of.t, at), ", ptr ", f.addr, ", i64 0, i64 ", decimal(i),
+           "\n");
     partOf(element, f.addr);
     return element;
   };
@@ -2822,28 +2809,25 @@ auto codegen::Emitter::initializeFromExpansion(const std::string& addr, const Ty
   {
     type = types.unqualified(types.stripRef(type));
     open.stack.push_back(std::make_unique<Filled>(*this, address, type, at));
-    Filled& f = *open.stack.back();
-    if (type->kind == TyKind::Array)
-      return;
-    f.info = &structFor(type, at);
-    f.members = aggregateMembers(*f.info, classDef(type->decl, at));
-    storeVptrs(address, *f.info);
+    if (const StructInfo* info = open.stack.back()->of.info)
+      storeVptrs(address, *info);
   };
   // The next part of f from value, or, with none, value-initialized as from `{}`.
   auto fill = [&](Filled& f, Expr* value)
   {
     size_t i = f.next++;
-    if (!f.info)
+    const StructInfo* info = f.of.info;
+    if (!info)
     {
       std::string element = partAddress(f, i);
-      initializeFrom(element, f.t->inner, value, at, ConversionContext::Copy);
-      f.parts.built(element, f.t->inner);
+      initializeFrom(element, f.of.t->inner, value, at, ConversionContext::Copy);
+      f.parts.built(element, f.of.t->inner);
       return;
     }
-    if (i < f.info->bases.size())
+    if (i < info->bases.size())
     {
       std::string base = partAddress(f, i);
-      const Ty* bt = partType(f, i);
+      const Ty* bt = elidedPartType(f.of, i, at);
       if (value)
         initializeFrom(base, bt, value, at, ConversionContext::Copy);
       else if (needsConstruction(bt, at))
@@ -2853,30 +2837,30 @@ auto codegen::Emitter::initializeFromExpansion(const std::string& addr, const Ty
       f.parts.built(base, bt);
       return;
     }
-    if (i == f.info->bases.size() && !f.info->bases.empty())
-      storeVptrs(f.addr, *f.info); // the bases built pointed it at theirs
-    initializeAggregateMember(f.addr, f.t, *f.info, f.members[i - f.info->bases.size()], value, f.zeroedUnits, f.parts, at);
+    if (i == info->bases.size() && !info->bases.empty())
+      storeVptrs(f.addr, *info); // the bases built pointed it at theirs
+    initializeAggregateMember(f.addr, f.of.t, *info, f.of.members[i - info->bases.size()], value, f.zeroedUnits, f.parts, at);
   };
   // The parts of the innermost one that no value came for, then it is a part made of the one around it.
   auto finish = [&]
   {
     Filled& f = *open.stack.back();
-    if (!f.info)
+    const Ty* type = f.of.t;
+    if (!f.of.info)
     {
-      if (f.next < f.t->count && needsConstruction(f.t->inner, at))
-        constructArray(partAddress(f, f.next), types.array(f.t->inner, uint32_t(f.t->count - f.next)), at, true);
+      if (f.next < type->count && needsConstruction(type->inner, at))
+        constructArray(partAddress(f, f.next), types.array(type->inner, uint32_t(type->count - f.next)), at, true);
     }
     else
     {
-      while (f.next < partCount(f))
+      while (f.next < elidedPartCount(f.of))
         fill(f, nullptr);
-      if (f.members.empty() && !f.info->bases.empty())
-        storeVptrs(f.addr, *f.info);
+      if (f.of.members.empty() && !f.of.info->bases.empty())
+        storeVptrs(f.addr, *f.of.info);
     }
     std::string made = f.addr;
-    const Ty* type = f.t;
     open.stack.pop_back();
-    if (!open.stack.empty() && !(open.stack.back()->info && open.stack.back()->info->isUnion))
+    if (!open.stack.empty() && !(open.stack.back()->of.info && open.stack.back()->of.info->isUnion))
       open.stack.back()->parts.built(made, type);
   };
   begin(addr, t);
@@ -2885,7 +2869,7 @@ auto codegen::Emitter::initializeFromExpansion(const std::string& addr, const Ty
     for (;;)
     {
       Filled& f = *open.stack.back();
-      if (f.next >= partCount(f))
+      if (f.next >= elidedPartCount(f.of))
       {
         if (open.stack.size() > 1)
         {
@@ -2893,22 +2877,75 @@ auto codegen::Emitter::initializeFromExpansion(const std::string& addr, const Ty
           continue;
         }
         std::string total = std::to_string(expandedCount(values, at));
-        fail(at, f.info ? "more values than " + types.toString(f.t, &symbols) + " takes (" + total + ")"
-                        : "more values than an array of " + std::to_string(f.t->count) + " " + types.toString(f.t->inner, &symbols) + " takes (" + total + ")");
+        const Ty* whole = f.of.t;
+        const std::string name =
+          f.of.info ? types.toString(whole, &symbols)
+                    : "an array of " + std::to_string(whole->count) + " " + types.toString(whole->inner, &symbols);
+        fail(at, "more values than " + name + " takes (" + total + ")");
       }
-      const Ty* part = partType(f, f.next);
+      const Ty* part = elidedPartType(f.of, f.next, at);
       if (open.stack.size() > size_t(maxClassNesting) || initializesWhole(part, value, at))
       {
         fill(f, value);
         return;
       }
       begin(partAddress(f, f.next++), part); // (its braces elided: its own parts take this value and those after it)
-      if (partCount(*open.stack.back()) == 0)
+      if (elidedPartCount(open.stack.back()->of) == 0)
         fail(at, "a value for " + types.toString(part, &symbols) + ", which has no members");
     }
   });
   while (!open.stack.empty())
     finish();
+}
+
+auto codegen::Emitter::elidedParts(const Ty* t, Node* at) -> ElidedParts
+{
+  ElidedParts parts;
+  parts.t = types.unqualified(types.stripRef(t));
+  if (parts.t->kind != TyKind::Array)
+  {
+    parts.info = &structFor(parts.t, at);
+    parts.members = aggregateMembers(*parts.info, classDef(parts.t->decl, at));
+  }
+  return parts;
+}
+
+auto codegen::Emitter::elidedPartCount(const ElidedParts& of) -> size_t
+{
+  if (!of.info)
+    return of.t->count;
+  return of.info->bases.size() + (of.info->isUnion ? std::min<size_t>(1, of.members.size()) : of.members.size());
+}
+
+auto codegen::Emitter::elidedPartType(const ElidedParts& of, size_t i, Node* at) -> const Ty*
+{
+  if (!of.info)
+    return of.t->inner;
+  const auto& bases = of.info->bases;
+  return i < bases.size() ? of.info->fieldTypes[bases[i].second]
+                          : aggregateMemberType(of.t, *of.info, of.members[i - bases.size()], at);
+}
+
+auto codegen::Emitter::elementsFrom(const Ty* element, Span<Expr*> values, Node* at) -> size_t
+{
+  // (an element's parts whose braces are elided, each with the part that the next value is for)
+  std::vector<std::pair<ElidedParts, size_t>> open;
+  size_t count = 0;
+  forEachExpanded(values, at, [&](Expr* value)
+  {
+    while (!open.empty() && open.back().second >= elidedPartCount(open.back().first))
+      open.pop_back();
+    count += open.empty();
+    const Ty* part = open.empty() ? element : elidedPartType(open.back().first, open.back().second++, at);
+    while (open.size() <= size_t(maxClassNesting) && !initializesWhole(part, value, at))
+    {
+      open.push_back({elidedParts(part, at), 1});
+      if (elidedPartCount(open.back().first) == 0)
+        fail(at, "a value for " + types.toString(part, &symbols) + ", which has no members");
+      part = elidedPartType(open.back().first, 0, at);
+    }
+  });
+  return count;
 }
 
 auto codegen::Emitter::bindingAddress(VariableDecl* v, Node* e, std::string& out) -> bool

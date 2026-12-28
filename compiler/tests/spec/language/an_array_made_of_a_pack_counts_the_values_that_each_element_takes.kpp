@@ -1,0 +1,60 @@
+// spec: the bound of an array that a pack's values initialize counts the values that each element takes, braces elided around them, as it does for values written out ([dcl.init.aggr] 10 and 16)
+// factorio: none; until 2026-12-29 each of a pack's values counted as an element: `const Point points[] = {Ns...};` of four numbers had four, two of them zero, silently
+extern "C" i32 printf(const char* format, ...);
+struct Point
+{
+  i32 x;
+  i32 y;
+};
+struct Line
+{
+  Point from;
+  Point to;
+};
+template<typename T, usize N> void print(const T (&points)[N])
+{
+  printf("%d:", i32(N));
+  for (const T& point : points)
+    printf(" %d,%d", point.x, point.y);
+  printf(" / ");
+}
+template<i32... Ns> const Point TABLE[] = {Ns...};
+template<i32... Ns> struct Holder
+{
+  static constexpr Point points[] = {{9, 9}, Ns...};
+};
+template<typename... Ts> void given(Ts... values)
+{
+  const Point points[] = {values...};
+  print(points);
+  const Point between[] = {Point{5, 6}, values..., Point{7, 8}};
+  print(between);
+  const Point first[] = {{5, 6}, values..., 7};
+  print(first);
+  const Line lines[] = {values..., Point{1, 1}};
+  printf("%d ", i32(sizeof(lines) / sizeof(lines[0])));
+  const i32 rows[][2] = {values...};
+  printf("%d ", i32(sizeof(rows) / sizeof(rows[0])));
+  Point* made = new Point[]{values...};
+  printf("%d,%d\n", made[1].x, made[1].y);
+  delete[] made;
+}
+template<i32... Ns> void constants()
+{
+  constexpr Point points[] = {Ns...};
+  static_assert(sizeof(points) == (sizeof...(Ns) + 1) / 2 * sizeof(Point));
+  print(points);
+  print(TABLE<Ns...>);
+  print(Holder<Ns...>::points);
+  const Point mixed[] = {Point{Ns, 0}...};
+  print(mixed);
+  const i32 numbers[] = {Ns..., 5};
+  printf("%d\n", i32(sizeof(numbers) / sizeof(numbers[0])));
+}
+i32 main()
+{
+  given(1, 2, 3, 4);
+  constants<1, 2, 3, 4>();
+  constants<1, 2, 3>();
+  return 0;
+}

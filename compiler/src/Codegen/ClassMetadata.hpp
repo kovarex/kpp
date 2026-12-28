@@ -629,6 +629,22 @@
     // 2026-12-22 a part's braces around a pack's elements, and an expansion beside other values, were not generated.)
     void initializeFromExpansion(const std::string& addr, const Ty* t, Span<Expr*> values, Node* at);
 
+    // The parts of an aggregate or an array that values whose braces are elided initialize, in order: an array's elements, a
+    // class's bases and then its members, of a union the first one alone.
+    struct ElidedParts
+    {
+      const Ty* t = nullptr;
+      const StructInfo* info = nullptr; // (a class's layout, and its members)
+      std::vector<Decl*> members;
+    };
+    ElidedParts elidedParts(const Ty* t, Node* at);
+    static size_t elidedPartCount(const ElidedParts& of);
+    const Ty* elidedPartType(const ElidedParts& of, size_t i, Node* at);
+
+    // How many elements of type `element` the values initialize, those of pack expansions among them: each takes one value, or
+    // as many as its parts do with its braces elided.
+    size_t elementsFrom(const Ty* element, Span<Expr*> values, Node* at);
+
     // The zero of a storage unit of bit fields, at addr.
     void zeroBitfieldUnit(const std::string& addr, const Ty* unit, Node* at);
 

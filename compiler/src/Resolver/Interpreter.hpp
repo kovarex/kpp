@@ -1215,6 +1215,10 @@
   std::optional<ConstValue> constElidedFrom(const Ty* t, const std::vector<ConstValue>& given, size_t& next, int depth,
                                             const std::vector<std::optional<ConstPlace>>* places = nullptr);
 
+  // An array of unknown bound of these values: as many elements as they initialize, a part's elided braces among them.
+  std::optional<ConstValue> constArrayOf(const Ty* element, const std::vector<ConstValue>& given, int depth,
+                                         const std::vector<std::optional<ConstPlace>>* places);
+
   // The types of an object's parts: its bases', then its members'.
   static std::vector<const Ty*> constPartTypes(const ConstClassLayout& layout);
 
@@ -1248,16 +1252,24 @@
   bool bracesElidedAround(const Ty* et, const ConstValue& value, int depth);
   bool bracesElided(const Ty* et, bool literal, const Ty* vt, int depth);
 
+  // A value of a list: its expression, or the pattern of the expansion that it is an element of, with the element's type.
+  struct ElementValue
+  {
+    Expr* value = nullptr;
+    const Ty* type = nullptr; // (null: as typeOf has the value's)
+  };
+
   // How many of values, from start, an element of type et takes: one, or with its braces elided one
   // for each of its own elements in turn (an array's; an aggregate's bases, then its named members,
   // a union's first alone), fewer when the values run out. typeOf gives a value's type.
-  size_t valuesForElement(const Ty* et, Span<Expr*> values, size_t start, const std::function<const Ty*(Expr*)>& typeOf, int depth = 0);
+  size_t valuesForElement(const Ty* et, const std::vector<ElementValue>& values, size_t start,
+                          const std::function<const Ty*(Expr*)>& typeOf, int depth = 0);
 
   // The bound of an array of element type et of unknown bound that values initialize: an element
   // for each run of values an element takes ([dcl.init.aggr] 10 and 16): `double a[] = {1, 2}` two,
   // `In a[] = {1, 2, 3, 4}` two of `struct In { int a; int b; }`. A pack expansion among them
-  // (`int a[] = {0, v..., 100}`) is an element for each of the pack's elements under subst (its
-  // values' braces elided around none of them); unknown without one (0).
+  // (`int a[] = {0, v..., 100}`) is a value for each of the pack's elements under subst, of the types that typeOf gives the
+  // expansion (a Pack's); the bound is unknown without them (0).
   size_t elementsFromValues(const Ty* et, Span<Expr*> values, const std::function<const Ty*(Expr*)>& typeOf, const Subst* subst = nullptr,
                             const LocalStack* locals = nullptr);
   // The type of array, of unknown bound, with the bound that values give it, each value's type as the walk gave it (a local's,

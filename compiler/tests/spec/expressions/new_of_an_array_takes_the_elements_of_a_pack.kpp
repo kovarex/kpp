@@ -1,0 +1,146 @@
+// spec: the initializers of `new T[]{...}` and `new T[n]{...}` may be a pack's expansion, whose values its elements take as an array variable's do: one each, or, where an element's braces are elided, as many as its parts; the rest is made as from `{}` ([expr.new] 20, [dcl.init.aggr] 16)
+// factorio: none; until 2026-12-29 an error, "taking the address of values" or "more values than Point takes"
+extern "C" i32 printf(const char* format, ...);
+struct Point
+{
+  i32 x;
+  i32 y;
+};
+struct Line
+{
+  Point from;
+  Point to;
+};
+struct Heir : Point
+{
+  i32 z = 7;
+};
+struct Noisy
+{
+  implicit Noisy(i32 number) : value(number)
+  {
+    if (number == 13)
+      throw number;
+    printf("+%d ", number);
+  }
+  Noisy() : value(0) { printf("+ "); }
+  Noisy(const Noisy& other) : value(other.value) { printf("copy%d ", this.value); }
+  ~Noisy() { printf("~%d ", this.value); }
+
+  i32 value;
+};
+struct Both
+{
+  Noisy first;
+  Noisy second;
+};
+using Function = i32 (*)();
+i32 one() { return 1; }
+i32 two() { return 2; }
+void print(const Point* points, i32 count)
+{
+  for (i32 i = 0; i < count; ++i)
+    printf("%d,%d ", points[i].x, points[i].y);
+}
+template<i32... Ns> struct Constants
+{
+  static void run()
+  {
+    i32* numbers = new i32[]{Ns..., 9};
+    for (i32 i = 0; i <= i32(sizeof...(Ns)); ++i)
+      printf("%d ", numbers[i]);
+    delete[] numbers;
+    Point* points = new Point[]{Ns..., 9};
+    print(points, i32(sizeof...(Ns)) / 2 + 1);
+    delete[] points;
+    printf("\n");
+  }
+};
+template<i32 N, typename... Ts> void sized(i32 count, Ts... values)
+{
+  Point* points = new Point[N]{values...};
+  print(points, N);
+  delete[] points;
+  points = new Point[count]{values...};
+  print(points, count);
+  delete[] points;
+  Line* lines = new Line[N]{Point{5, 6}, values...};
+  for (i32 i = 0; i < N; ++i)
+    print(&lines[i].from, 2);
+  delete[] lines;
+  i32* numbers = new i32[4](values...);
+  printf("%d %d %d %d\n", numbers[0], numbers[1], numbers[2], numbers[3]);
+  delete[] numbers;
+}
+template<typename... Ts> void noisy(i32 count, Ts... values)
+{
+  Noisy* made = new Noisy[]{values...};
+  printf("| ");
+  delete[] made;
+  made = new Noisy[count]{values...};
+  printf("| ");
+  delete[] made;
+  Both* pairs = new Both[]{values...};
+  printf("| ");
+  delete[] pairs;
+  printf("\n");
+}
+template<typename... Ts> void thrown(Ts... values)
+{
+  try
+  {
+    Noisy* made = new Noisy[]{values...};
+    delete[] made;
+  }
+  catch (i32 number)
+  {
+    printf("caught%d ", number);
+  }
+  try
+  {
+    Both* pairs = new Both[4]{values...};
+    delete[] pairs;
+  }
+  catch (i32 number)
+  {
+    printf("caught%d\n", number);
+  }
+}
+template<typename... Ts> void others(Ts... values)
+{
+  i32 (*rows)[2] = new i32[][2]{values...};
+  printf("%d %d %d %d ", rows[0][0], rows[0][1], rows[1][0], rows[1][1]);
+  delete[] rows;
+  Point* lists = new Point[]{{values, 1}...};
+  print(lists, 2);
+  delete[] lists;
+  Heir* heirs = new Heir[]{values..., 4};
+  printf("%d %d %d %d\n", heirs[0].x, heirs[0].y, heirs[0].z, heirs[1].x);
+  delete[] heirs;
+}
+template<typename... Ts> void pointers(Ts... values)
+{
+  Function* functions = new Function[]{values...};
+  printf("%d %d ", functions[0](), functions[1]());
+  delete[] functions;
+}
+template<typename... Ts> void texts(Ts... values)
+{
+  const char** list = new const char*[]{values..., "z"};
+  printf("%s %s %s\n", list[0], list[1], list[2]);
+  delete[] list;
+}
+i32 main()
+{
+  Constants<1, 2, 3, 4>::run();
+  Constants<1, 2, 3>::run();
+  Constants<>::run();
+  sized<3>(2, 1, 2, 3);
+  sized<4>(5, 1, 2, 3, 4);
+  noisy(5, 1, 2, 3);
+  thrown(1, 2, 13, 4);
+  others(1, 2, 3);
+  pointers(&one, &two);
+  texts("ab", "cde");
+  return 0;
+}

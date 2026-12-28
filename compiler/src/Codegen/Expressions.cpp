@@ -2158,20 +2158,22 @@ auto codegen::Emitter::arrayNew(NewExpr* n, const Ty* t, Expr* sizeExpr) -> std:
   // takes with its braces elided (`new In[2]{1, 2, 3}` of `struct In { int a; int b; }`: {1, 2} and
   // {3, 0}, [dcl.init.aggr] 16; D, 2026-11-06: it was refused as three initializers for two).
   std::vector<std::pair<size_t, size_t>> runs; // each element's first value and how many it takes
-  for (size_t k = 0; k < list.size();)
+  const bool expanded = std::any_of(list.begin(), list.end(), [&](Expr* v) { return v && isPackExpansion(v); });
+  for (size_t k = 0; !expanded && k < list.size();)
   {
     size_t take = initializesWhole(t, list[k], n) ? 1 : std::max<size_t>(1, elidedValues(t, list, k, n));
     runs.push_back({k, take});
     k += take;
   }
+  const size_t given = expanded ? elementsFrom(t, list, n) : runs.size(); // (`new Point[]{values...}`: until 2026-12-29 an error)
   // A count known here that is negative or below the elements the list initializes is C++'s
   // error (`new int[2]{1, 2, 3}` wrote past its block until 2026-11-05); one equal to it leaves no
   // rest to build (`new T[3]{a, b, c}` of a class with no default constructor).
   std::optional<int64_t> known = sizeExpr ? evalConst(sizeExpr) : std::optional<int64_t>(n->array->count);
   if (known && *known < 0)
     fail(n, "new[] of a negative count (" + std::to_string(*known) + ")");
-  if (known && uint64_t(*known) < runs.size())
-    fail(n, "new[] of " + std::to_string(*known) + " elements given " + std::to_string(runs.size()) + " initializers");
+  if (known && uint64_t(*known) < given)
+    fail(n, "new[] of " + std::to_string(*known) + " elements given " + std::to_string(given) + " initializers");
   // `new (space) T[n]`, C++'s placement form (the program declares no operator new[] that takes the place): the elements
   // are built in the space given, from its start (no cookie, as clang's: the Itanium ABI has none for that form), and an
   // element's constructor that throws destroys the elements built and frees nothing (re2's dfa.cc builds a state's
@@ -2212,7 +2214,7 @@ auto codegen::Emitter::arrayNew(NewExpr* n, const Ty* t, Expr* sizeExpr) -> std:
     if (!list.empty())
     {
       std::string fewer = newTemp(), either = newTemp();
-      append(fn, "  ", fewer, " = icmp ult i64 ", count, ", ", decimal(runs.size()), "\n");
+      append(fn, "  ", fewer, " = icmp ult i64 ", count, ", ", decimal(given), "\n");
       append(fn, "  ", either, " = or i1 ", bad, ", ", fewer, "\n");
       bad = either;
     }
@@ -2334,6 +2336,14 @@ auto codegen::Emitter::arrayNew(NewExpr* n, const Ty* t, Expr* sizeExpr) -> std:
       decls += "declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)\n";
     append(fn, "  call void @llvm.memset.p0.i64(ptr ", base, ", i8 ", (isDataMemberPointer(t) ? "-1" : "0"), ", i64 ", bytes, ", i1 false)\n");
   }
+  if (expanded && given)
+  {
+    if (!scalar)
+      storeZero(types.array(t, uint32_t(given)), base, n);
+    initializeFromExpansion(base, types.array(t, uint32_t(given)), list, n);
+    if (counted)
+      append(fn, "  store i64 ", decimal(given), ", ptr ", builtSlot, "\n");
+  }
   for (size_t i = 0; i < runs.size(); ++i)
   {
     std::string element = newTemp();
@@ -2351,10 +2361,10 @@ auto codegen::Emitter::arrayNew(NewExpr* n, const Ty* t, Expr* sizeExpr) -> std:
     if (counted)
       append(fn, "  store i64 ", decimal(i + 1), ", ptr ", builtSlot, "\n");
   }
-  bool rest = !known || uint64_t(*known) > runs.size();
+  bool rest = !known || uint64_t(*known) > given;
   if (rest && !scalar && (valueInit || needsConstruction(t, n)))
   {
-    append(fn, "  store i64 ", decimal(runs.size()), ", ptr ", builtSlot, "\n");
+    append(fn, "  store i64 ", decimal(given), ", ptr ", builtSlot, "\n");
     std::string loopL = newLabel("array.loop"), bodyL = newLabel("array.body"), endL = newLabel("array.end");
     emitBranch(loopL);
     startBlock(loopL);
