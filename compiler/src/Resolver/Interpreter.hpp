@@ -1707,10 +1707,10 @@
   // class template's instance yet, nor for one whose constructors take none of these.
   std::optional<ConstValue> constEnumConstruct(const Ty* t, const std::vector<ConstValue>& args, int depth);
 
-  // A constructor's body run with `this` the object its initializers made: the object as the
+  // A constructor's body (its statements, constantsBody's) run with `this` the object its initializers made: the object as the
   // body leaves it; with target, written there first and run on it there, else in env[made], where they made it.
-  std::optional<ConstValue> constRunBody(FunctionDecl* ctor, const Ty* t, const ConstValue& object, TypeContext& fctx, std::vector<ConstBinding>& env, int depth, const ConstPlace* target = nullptr,
-                                         size_t made = SIZE_MAX);
+  std::optional<ConstValue> constRunBody(FunctionDecl* ctor, Stmt* body, const Ty* t, const ConstValue& object, TypeContext& fctx, std::vector<ConstBinding>& env, int depth,
+                                         const ConstPlace* target = nullptr, size_t made = SIZE_MAX);
 
   // The `this` binding of the member function being run, or null.
   static ConstBinding* constThis(const TypeContext& ctx);
@@ -2432,6 +2432,8 @@
   ConstFlow constRangeFor(RangeForStmt* r, const TypeContext& ctx, std::vector<ConstBinding>& env, std::optional<ConstValue>& result, int depth);
   ConstFlow constForConstexpr(ForConstexprStmt* f, const TypeContext& ctx, std::vector<ConstBinding>& env, std::optional<ConstValue>& result, int depth);
   bool constForConstexprElements(ForConstexprStmt* f, const TypeContext& ctx, std::vector<const Ty*>& out, int depth);
+  // Its elements, each with the body typed for it. False, with the reason, where they are not known here.
+  bool constForConstexprBodies(ForConstexprStmt* f, const TypeContext& ctx, std::vector<std::pair<const Ty*, Stmt*>>& out, int depth);
 
   // A local's declaration run: its binding pushed on env (a reference's to the place it refers to),
   // a structured binding's hidden object and names (constBindNames). given: what initializes it in place of its
@@ -2493,4 +2495,17 @@
   // Asked for behind the declaration, whose own type may have the hidden name (`const Kind Kind = Kind::B;`). names starts as
   // inner's the first time, and inner reads them.
   void constVariableNames(Node* s, std::optional<LocalStack>& names, TypeContext& inner);
+
+  // The context of a for constexpr's body in one round: around with the loop's variable, a template parameter, bound to the
+  // element, as the code generator binds it. It hides a variable of env, the run's, that has its name.
+  struct ConstLoopElement
+  {
+    ConstLoopElement(Impl& impl, const ForConstexprStmt* f, const Ty* element, const TypeContext& around, std::vector<ConstBinding>& env);
+    ConstLoopElement(const ConstLoopElement&) = delete;
+
+    Subst bound;
+    LocalStack locals;
+    TypeContext ctx;
+    ConstHidden hidden;
+  };
 
