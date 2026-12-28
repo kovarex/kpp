@@ -2353,15 +2353,20 @@ auto codegen::Emitter::inheritsAnyConstructors(ClassDecl* c) -> bool
   return false;
 }
 
-auto codegen::Emitter::inheritedConstructorBase(ClassDecl* c, const Ty* t, Span<Expr*> args, Node* at, bool copyInit) -> const Ty*
+auto codegen::Emitter::baseInitializer(const Ty* base, Span<Expr*> args) -> FunctionDecl::CtorInit
 {
-  if (!inheritsAnyConstructors(c))
-    return nullptr;
-  // The constructor overload resolution chooses among the class's own and the inherited ones (chooseConstructor) and the
-  // using-declaration that brings it: that base is built from the arguments, its own choice the same constructor, or the one
-  // it inherits in turn. Until 2026-11-30 the first `using X::X;`'s base, whatever was chosen (`D d("x")` of `struct D : A,
-  // B { using A::A; using B::B; }` ran A(bool) through the pointer's conversion), and through an alias (`using
-  // BaseType::TFutureBase;`) none: the class was built as an aggregate, `D(5)` putting 5 into its first base.
+  FunctionDecl::CtorInit init{};
+  init.member = static_cast<ClassDecl*>(base->decl)->name;
+  init.base = base;
+  init.args = args;
+  return init;
+}
+
+auto codegen::Emitter::inheritedConstructor(const Ty* t, Span<Expr*> args, Node* at, bool copyInit)
+  -> std::optional<InheritedConstructor>
+{
+  if (!inheritsAnyConstructors(classDef(t->decl, at)))
+    return std::nullopt;
   std::vector<bool> nulls;
   bool anyNull = false, pack = false;
   for (Expr* a : args)
@@ -2370,17 +2375,40 @@ auto codegen::Emitter::inheritedConstructorBase(ClassDecl* c, const Ty* t, Span<
     nulls.push_back(a && !pack && nullPointerConstant(a));
     anyNull = anyNull || nulls.back();
   }
+  InheritedConstructor chosen{nullptr, nullptr, args, argTypesOf(args)};
+  const std::vector<bool>* literals = anyNull && !pack ? &nulls : nullptr;
+  chosen.function =
+    global.chooseConstructor(canonicalClass(t, at), chosen.argTypes, literals, &chosen.in, copyInit, &chosen.ambiguous);
+  if (!chosen.function || !chosen.in)
+    return std::nullopt;
+  // (a use of the mark, --implicit-uses)
+  if (copyInit && (chosen.function->flags & DF_Implicit) && implicitUsesOn() && currentFile && at)
+    noteImplicitUse(chosen.function->file, chosen.function->token, locationOf(at, currentFile, false));
+  return chosen;
+}
+
+auto codegen::Emitter::constructInherited(const std::string& addr, const Ty* t, const InheritedConstructor& chosen, Node* at)
+  -> void
+{
   const Ty* cls = canonicalClass(t, at);
-  const Ty* declaring = nullptr;
-  FunctionDecl* chosen = global.chooseConstructor(cls, argTypesOf(args), anyNull && !pack ? &nulls : nullptr, &declaring, copyInit);
-  if (const Ty* base = chosen && declaring ? global.inheritingBase(cls, declaring) : nullptr)
-    return base;
-  // (no inherited one chosen: the one base's construction from the arguments says why; `using Base<Types>::Base...;` of no
-  // element brings none)
-  std::vector<const Ty*> named;
-  if (!global.inheritedConstructorBases(cls, named) || named.size() > 1)
-    unsupported(at, "constructing " + types.toString(t, &symbols) + " by a constructor it inherits from one of several bases, none chosen for these arguments");
-  return named.empty() ? nullptr : named[0];
+  if (cls == canonicalClass(chosen.in, at))
+  {
+    TemplateArgs args = global.classArgsOf(cls);
+    if (!chosen.function->templateParams.empty())
+      global.deduceArgs(chosen.function, chosen.argTypes, args);
+    beforeCall = chosen.before;
+    callFunction(chosen.function, args, cls, addr, "", chosen.args, at);
+    return;
+  }
+  // (the base it comes through, that one or one that inherits it in turn. Until 2026-12-29 that base was made of the arguments by
+  // a choice of its own, silently: by an unmarked constructor where the class's copy-initialization takes a marked one, what the
+  // arguments made destroyed before the object was used, and the bases before it made before the arguments were evaluated)
+  const Ty* through = global.inheritingBase(cls, chosen.in);
+  if (!through)
+    unsupported(at, "constructing " + types.toString(t, &symbols) +
+                      " by a constructor it inherits through no using-declaration found");
+  FunctionDecl::CtorInit init = baseInitializer(through, chosen.args);
+  initializeMembers(addr, t, Span<FunctionDecl::CtorInit>{&init, 1}, at, false, false, &chosen);
 }
 
 auto codegen::Emitter::threadLocalAddress(const std::string& global, bool atStart) -> std::string

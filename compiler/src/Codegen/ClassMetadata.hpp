@@ -399,7 +399,31 @@
     // destroyed if an exception leaves the constructor after it was built (a later member's
     // initializer or the body throwing), as C++ does.
     // zeroed: what nothing initializes in it, its bases' and members' own parts too, is zero already.
-    void initializeMembers(const std::string& addr, const Ty* t, Span<FunctionDecl::CtorInit> inits, Node* at, bool built = false, bool zeroed = false);
+    // inherited: the constructor of a base that makes the object, which inits names (constructInherited).
+    struct InheritedConstructor;
+    void initializeMembers(const std::string& addr, const Ty* t, Span<FunctionDecl::CtorInit> inits, Node* at, bool built = false,
+                           bool zeroed = false, const InheritedConstructor* inherited = nullptr);
+
+    // A constructor that a class inherits (`using Base::Base;`), of the base in, chosen for an object made of args, whose types
+    // are argTypes. ambiguous: another one takes them as well.
+    struct InheritedConstructor
+    {
+      FunctionDecl* function = nullptr;
+      const Ty* in = nullptr;
+      Span<Expr*> args;
+      std::vector<const Ty*> argTypes;
+      bool ambiguous = false;
+      const std::function<void()>* before = nullptr; // (makes the bases before that one, once the arguments are evaluated)
+    };
+    // The constructor that class t inherits which overload resolution chooses among its own and the inherited ones
+    // (chooseConstructor); nullopt where it chooses one of its own, or none.
+    std::optional<InheritedConstructor> inheritedConstructor(const Ty* t, Span<Expr*> args, Node* at, bool copyInit);
+    // Makes the object of class t at addr by it ([class.inhctor.init] 1): its parameters first, then the object's parts in their
+    // order, that base by it and every other part as a defaulted default constructor does. What the arguments made ends with the
+    // statement, as any call's.
+    void constructInherited(const std::string& addr, const Ty* t, const InheritedConstructor& chosen, Node* at);
+    // Arguments' types as an error names them: `int32, const String&`.
+    std::string typesText(const std::vector<const Ty*>& list);
 
     // Whether an object of type t that nothing initializes is its zero and nothing else: no constructor written for it, no
     // default member initializer, no vtable pointer, of it and of its parts.
@@ -413,8 +437,9 @@
     bool writtenBeforeTheirTurn(const StructInfo& info, Span<FunctionDecl::CtorInit> inits, Node* at);
 
     // Zeroes the members of the object at addr that nothing initializes, those of its bases and members of a class that is
-    // default-constructed part by part as well.
-    void zeroUninitialized(const std::string& addr, const Ty* t, Span<FunctionDecl::CtorInit> inits, Node* at);
+    // default-constructed part by part as well (but not of the base that a constructor t inherits makes: baseInitializer).
+    // Whether there are any; with write false it only tells.
+    bool zeroUninitialized(const std::string& addr, const Ty* t, Span<FunctionDecl::CtorInit> inits, Node* at, bool write = true);
 
     // A constructor initializer's object of class type t (a base's, a member's, the whole object's where the constructor
     // delegates): `m(a, b)` gives a constructor its arguments; `m{a, b}` is a list, as `T m{a, b};` has it ([dcl.init.list]
@@ -456,9 +481,6 @@
     // Pair(InitializerList<O>)`, one inherited by `using Base::Base;`); false when none takes the list.
     bool listConstructorInto(const std::string& addr, const Ty* t, BraceInitExpr* list, Span<Expr*> args, Node* at);
 
-    // Builds the object of class t at addr by a constructor of its base, one that it inherits (inheritedConstructorBase): that
-    // base is made of args, everything else is default.
-    void constructInherited(const std::string& addr, const Ty* t, const Ty* base, Span<Expr*> args, Node* at);
 
     // Constructs an object of class type t at addr from constructor arguments.
     // (class, argument) of the one-argument constructions under way: a constructor whose parameter
@@ -483,6 +505,7 @@
     // copyInit: the construction is a copy-initialization's (`T x = v;`, an argument, a return), whose
     // constructor is no explicit one; the arguments' own constructions are not.
     void constructInto(const std::string& addr, const Ty* t, Span<Expr*> args, Node* at, bool listElements = false, bool copyInit = false);
+    [[noreturn]] void refuseConstruction(ClassDecl* c, Span<Expr*> args, Node* at); // no constructor of c takes them
 
     // `auto [a, b] = pair;`: e names a binding of the hidden local v; out gets the address of the
     // matching data member (or array element). False when e is not one of v's bindings (the
@@ -693,17 +716,14 @@
     bool constructFromObject(const std::string& addr, const Ty* t, Expr* e, Node* at, bool copyInit);
     // The same by from, chosen.
     void constructBy(const std::string& addr, const Ty* t, Expr* e, const GlobalScope::ObjectFrom& from, Node* at, bool copyInit);
-    // The constructor of a base that a class inherits, chosen for the object e that makes one of the class: that base, whose
-    // turn comes with the class's others, is made of e by it.
-    struct InheritedChoice
+    // The conversion function chosen for the object e, which gives an object of a class derived from the one that is made of it:
+    // `static_cast<Derived>(e)` stands for that object (constructFromConversion), and this function makes it.
+    struct ConversionChoice
     {
       const Expr* e = nullptr;
       GlobalScope::ObjectFrom from;
     };
-    InheritedChoice inheritedChoice;
-    // The conversion function chosen for the object e, which gives an object of a class derived from the one that is made of it:
-    // `static_cast<Derived>(e)` stands for that object (constructFromConversion), and this function makes it.
-    InheritedChoice conversionChoice;
+    ConversionChoice conversionChoice;
 
     // Makes the object of class t at addr by from, a conversion function of the class of e: one giving a t builds it there, else
     // it is made of what the function's result refers to, as its type says, whatever the function is called on.

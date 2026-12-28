@@ -141,6 +141,14 @@ auto codegen::Emitter::argTypesOf(Span<Expr*> args) -> std::vector<const Ty*>
   return out;
 }
 
+auto codegen::Emitter::typesText(const std::vector<const Ty*>& list) -> std::string
+{
+  std::string text;
+  for (const Ty* t : list)
+    text += (text.empty() ? "" : ", ") + (t ? types.toString(t, &symbols) : std::string("?"));
+  return text;
+}
+
 auto codegen::Emitter::isInitializerListType(const Ty* t) -> bool
 {
   Decl* d = global.initializerListDecl();
@@ -1261,21 +1269,36 @@ auto codegen::Emitter::writtenBeforeTheirTurn(const StructInfo& info, Span<Funct
   return false;
 }
 
-auto codegen::Emitter::zeroUninitialized(const std::string& addr, const Ty* t, Span<FunctionDecl::CtorInit> inits, Node* at) -> void
+auto codegen::Emitter::zeroUninitialized(const std::string& addr, const Ty* t, Span<FunctionDecl::CtorInit> inits, Node* at,
+                                         bool write) -> bool
 {
   const StructInfo& info = structFor(t, at);
-  if (info.isUnion) // (the member that its default member initializer makes, in its place)
+  const auto place = [&](size_t index) { return write ? gep(info.name, addr, index) : std::string(); };
+  const auto zero = [&](const Ty* whole, const std::string& wholeAddr)
   {
-    storeZero(t, addr, at);
-    return;
-  }
+    if (isClass(whole) && structFor(whole, at).empty) // (nothing to clear: storeZero writes nothing for one)
+      return false;
+    if (write)
+      storeZero(whole, wholeAddr, at);
+    return true;
+  };
+  if (info.isUnion) // (the member that its default member initializer makes, in its place)
+    return zero(t, addr);
+  // A base's or a member's part that nothing initializes: the whole of it, or, where it is made part by part, its own.
+  const auto zeroPart = [&](const Ty* pt, size_t index)
+  {
+    if (zeroMakes(pt, at))
+      return zero(pt, place(index));
+    return isClass(pt) && memberwiseDefault(pt, at) && zeroUninitialized(place(index), pt, {}, at, write);
+  };
+  bool any = false;
   for (auto& [baseDef, index] : info.bases)
   {
     const Ty* bt = info.fieldTypes[index];
-    if (zeroMakes(bt, at))
-      storeZero(bt, gep(info.name, addr, index), at);
-    else if (isClass(bt) && memberwiseDefault(bt, at))
-      zeroUninitialized(gep(info.name, addr, index), bt, {}, at);
+    const bool made = std::any_of(inits.begin(), inits.end(), [&](const FunctionDecl::CtorInit& init)
+                                  { return init.base && canonicalClass(init.base, at) == canonicalClass(bt, at); });
+    if (!made)
+      any = zeroPart(bt, index) || any;
   }
   for (Decl* d : info.fieldDecls)
   {
@@ -1283,17 +1306,17 @@ auto codegen::Emitter::zeroUninitialized(const std::string& addr, const Ty* t, S
     const Ty* ft = info.fieldTypes[index];
     if (d->kind == NodeKind::ClassDecl) // an anonymous struct or union member
     {
-      if (structFor(ft, at).isUnion)
-        storeZero(ft, gep(info.name, addr, index), at);
-      else
-        zeroUninitialized(gep(info.name, addr, index), ft, inits, at);
+      const bool isUnion = structFor(ft, at).isUnion;
+      any = (isUnion ? zero(ft, place(index)) : zeroUninitialized(place(index), ft, inits, at, write)) || any;
       continue;
     }
     if (d->kind != NodeKind::VariableDecl)
       continue;
     if (bitfieldIn(info, d))
     {
-      zeroBitfieldUnit(gep(info.name, addr, index), ft, at);
+      if (write)
+        zeroBitfieldUnit(place(index), ft, at);
+      any = true;
       continue;
     }
     auto* v = static_cast<VariableDecl*>(d);
@@ -1302,14 +1325,13 @@ auto codegen::Emitter::zeroUninitialized(const std::string& addr, const Ty* t, S
       initialized = initialized || (!init.member.empty() && !v->name.empty() && init.member.last().symbol == v->name.last().symbol);
     if (const Ty* declared = global.typeOfDecl(v); initialized || ft->isReference() || (declared && declared->isReference()))
       continue;
-    if (zeroMakes(ft, at))
-      storeZero(ft, gep(info.name, addr, index), at);
-    else if (isClass(ft) && memberwiseDefault(ft, at))
-      zeroUninitialized(gep(info.name, addr, index), ft, {}, at);
+    any = zeroPart(ft, index) || any;
   }
+  return any;
 }
 
-auto codegen::Emitter::initializeMembers(const std::string& addr, const Ty* t, Span<FunctionDecl::CtorInit> inits, Node* at, bool built, bool zeroed) -> void
+auto codegen::Emitter::initializeMembers(const std::string& addr, const Ty* t, Span<FunctionDecl::CtorInit> inits, Node* at,
+                                         bool built, bool zeroed, const InheritedConstructor* inherited) -> void
 {
   const StructInfo& info = structFor(t, at);
   // Each base and member made is destroyed if a later one's initializer throws ([except.ctor] 3):
@@ -1391,22 +1413,26 @@ auto codegen::Emitter::initializeMembers(const std::string& addr, const Ty* t, S
   // turn. (Until 2026-12-23 it was zeroed at its turn, silently: the defaults that the base's constructor of Cycles' nodes
   // sets through the members' offsets were lost, and Blender rendered a black cube.) Elsewhere it is zeroed at its turn,
   // beside the stores of the members around it.
-  if (!zeroed && !info.isUnion && writtenBeforeTheirTurn(info, inits, at))
-  {
+  const bool zeroesFirst = !zeroed && !info.isUnion && writtenBeforeTheirTurn(info, inits, at);
+  if (zeroesFirst && !inherited)
     zeroUninitialized(addr, t, inits, at);
-    zeroed = true;
-  }
-  for (auto& [baseDef, index] : info.bases)
+  zeroed = zeroed || zeroesFirst;
+  auto initializerOf = [&](size_t i) -> const FunctionDecl::CtorInit*
   {
-    size_t partTemps = statementTemps.size();
-    const Ty* bt = info.fieldTypes[index];
-    std::string baseAddr = gep(info.name, addr, index);
-    const QualifiedName& bn = static_cast<ClassDecl*>(baseDef)->name;
+    const Ty* bt = info.fieldTypes[info.bases[i].second];
+    const QualifiedName& bn = static_cast<ClassDecl*>(info.bases[i].first)->name;
     const FunctionDecl::CtorInit* init = bn.empty() ? nullptr : initFor(bn.last().symbol);
     if (init && (init->isPack || initializerNamesOther(t, *init, bt, at)))
       init = nullptr; // `Holder<0, H>(a)` met first for the base Holder<1, T>: by the type each names
-    if (!init)
-      init = initializerNamingBase(t, bt, inits, at);
+    return init ? init : initializerNamingBase(t, bt, inits, at);
+  };
+  auto makeBase = [&](size_t i)
+  {
+    auto& [baseDef, index] = info.bases[i];
+    size_t partTemps = statementTemps.size();
+    const Ty* bt = info.fieldTypes[index];
+    std::string baseAddr = gep(info.name, addr, index);
+    const FunctionDecl::CtorInit* init = initializerOf(i);
     size_t element = 0;
     const FunctionDecl::CtorInit* packInit = init ? nullptr : packInitializerOf(t, bt, inits, element, at);
     if (packInit)
@@ -1431,7 +1457,33 @@ auto codegen::Emitter::initializeMembers(const std::string& addr, const Ty* t, S
       initializeMembers(baseAddr, bt, {}, at, false, zeroed);
     endPart(partTemps);
     builtPart(baseAddr, bt);
+  };
+  size_t nextBase = 0;
+  if (inherited)
+  {
+    while (nextBase < info.bases.size() && !initializerOf(nextBase))
+      ++nextBase;
+    if (nextBase == info.bases.size())
+      unsupported(at, "constructing " + types.toString(t, &symbols) + " by a constructor it inherits from no base of its own");
+    const bool zeroes = zeroesFirst && zeroUninitialized({}, t, inits, at, false);
+    const std::function<void()> before = [&, count = nextBase]
+    {
+      if (inherited->before)
+        (*inherited->before)();
+      if (zeroes) // (`new (&item) Heir(item.count)`: its arguments may read what is there)
+        zeroUninitialized(addr, t, inits, at);
+      for (size_t i = 0; i < count; ++i)
+        makeBase(i);
+    };
+    InheritedConstructor chosen = *inherited;
+    chosen.before = nextBase != 0 || zeroes || inherited->before ? &before : nullptr; // (none: the call may be written in place)
+    const uint32_t index = info.bases[nextBase++].second;
+    const std::string baseAddr = gep(info.name, addr, index);
+    constructInherited(baseAddr, info.fieldTypes[index], chosen, at);
+    builtPart(baseAddr, info.fieldTypes[index]);
   }
+  for (; nextBase < info.bases.size(); ++nextBase)
+    makeBase(nextBase);
   storeVptrs(addr, info);
   if (info.isUnion)
   {
@@ -1852,9 +1904,7 @@ auto codegen::Emitter::listConstructorInto(const std::string& addr, const Ty* t,
     return false;
   if (inheritedFrom)
   {
-    // One the class inherits (`using Base::Base;`): that base built from the list, whose own list-initialization chooses the
-    // same constructor, the class's own members from their defaults, as constructInto builds a base's constructor's.
-    constructInherited(addr, t, global.inheritingBase(cls, inheritedFrom), args, at);
+    constructInherited(addr, t, {ctor, inheritedFrom, args, {listTy}}, at); // (`using Base::Base;`)
     return true;
   }
   TemplateArgs ctorArgs = global.classArgsOf(cls);
@@ -1862,17 +1912,6 @@ auto codegen::Emitter::listConstructorInto(const std::string& addr, const Ty* t,
     global.deduceArgs(ctor, {listTy}, ctorArgs); // `template<class O> Pair(InitializerList<O>)`: O from the elements
   callFunction(ctor, ctorArgs, cls, addr, "", args, at);
   return true;
-}
-
-auto codegen::Emitter::constructInherited(const std::string& addr, const Ty* t, const Ty* base, Span<Expr*> args, Node* at) -> void
-{
-  if (!base)
-    unsupported(at, "constructing " + types.toString(t, &symbols) + " by a constructor it inherits through no using-declaration found");
-  FunctionDecl::CtorInit init{};
-  init.member = static_cast<ClassDecl*>(base->decl)->name;
-  init.base = base;
-  init.args = args;
-  initializeMembers(addr, t, Span<FunctionDecl::CtorInit>{&init, 1}, at);
 }
 
 auto codegen::Emitter::directInitialize(const std::string& addr, const Ty* t, Span<Expr*> args, bool braced, Node* at, bool listElements) -> void
@@ -2085,8 +2124,9 @@ auto codegen::Emitter::constructInto(const std::string& addr, const Ty* t, Span<
   }
   // What a copy-initialization takes only by an unmarked constructor is the checker's error but for an array's elements
   // (`E list[2] = {1, 2};`), which it lets through.
-  if (copyInit && !copyLike && !designated && !element && !constructorFor(t, args, at, true) && !inheritedConstructorBase(c, t, args, at, true) &&
-      (constructorFor(t, args, at) || inheritedConstructorBase(c, t, args, at, false)))
+  if (copyInit && !copyLike && !designated && !element && !constructorFor(t, args, at, true) &&
+      !inheritedConstructor(t, args, at, true) &&
+      (constructorFor(t, args, at) || inheritedConstructor(t, args, at, false)))
   {
     copyInit = false;
     if (object && isClass(object) && !types.isDependent(object) && constructFromObject(addr, t, args[0], at, copyInit))
@@ -2094,12 +2134,35 @@ auto codegen::Emitter::constructInto(const std::string& addr, const Ty* t, Span<
   }
   // `using Base::Base;`: the base's constructors, when none of the class's own takes the
   // arguments (a copy stays a copy).
-  if (!copyLike && (!hasUserConstructors(c) || !constructorFor(t, args, at, copyInit)))
-    if (const Ty* base = inheritedConstructorBase(c, t, args, at, copyInit))
+  if (!copyLike && inheritsAnyConstructors(c) && (!hasUserConstructors(c) || !constructorFor(t, args, at, copyInit)))
+  {
+    if (std::optional<InheritedConstructor> inherited = inheritedConstructor(t, args, at, copyInit))
     {
-      constructInherited(addr, t, base, args, at);
+      if (inherited->ambiguous) // (it goes on with the first of them, as below)
+        failAndGoOn(at, "the construction of " + types.toString(t, &symbols) + " from (" + typesText(inherited->argTypes) + ") " +
+                          std::string(ambiguousConstruction));
+      constructInherited(addr, t, *inherited, at);
       return;
     }
+    // None takes them. (Until 2026-12-29 the one base was made of them, silently where they are what it is copied from,
+    // `Heir{base}`; so it is where a type is not known.) `using Base<Types>::Base...;` of no element brings none.
+    std::vector<const Ty*> named;
+    const bool known = global.inheritedConstructorBases(canonicalClass(t, at), named);
+    const std::vector<const Ty*> given = argTypesOf(args);
+    const auto isTyped = [&](const Ty* a)
+    { return a && a->isKnown() && !types.isDependent(a) && !(a->isBraceList() && !a->inner); };
+    if (known && !named.empty() && !given.empty() && std::all_of(given.begin(), given.end(), isTyped))
+      refuseConstruction(c, args, at);
+    if (!known || named.size() > 1)
+      unsupported(at, "constructing " + types.toString(t, &symbols) +
+                        " by a constructor it inherits from one of several bases, none chosen for these arguments");
+    if (!named.empty())
+    {
+      FunctionDecl::CtorInit init = baseInitializer(named[0], args);
+      initializeMembers(addr, t, Span<FunctionDecl::CtorInit>{&init, 1}, at);
+      return;
+    }
+  }
   if (args.size() == 1 && isPackExpansion(args[0]) && !constructorsTake(c, t, args, at, copyInit))
   {
     // Several elements of a pack for an aggregate (or a struct no constructor of which takes them, design.md 30): they go to
@@ -2114,14 +2177,10 @@ auto codegen::Emitter::constructInto(const std::string& addr, const Ty* t, Span<
   bool ambiguous = false;
   FunctionDecl* ctor = copyLike || (designated && memberwiseBesideConstructors(c)) ? nullptr : constructorFor(t, args, at, copyInit, &ambiguous);
   if (ctor && ambiguous)
-  {
-    std::string given;
-    for (const Ty* a : argTypesOf(args))
-      given += (given.empty() ? "" : ", ") + (a ? types.toString(a, &symbols) : std::string("?"));
     // (it goes on with the first of them: the checker reports the same where it types the construction, in an instance once this
     // emission named it, and the instances the rest of the function names are checked then too)
-    failAndGoOn(at, "the construction of " + types.toString(t, &symbols) + " from (" + given + ") " + std::string(ambiguousConstruction));
-  }
+    failAndGoOn(at, "the construction of " + types.toString(t, &symbols) + " from (" + typesText(argTypesOf(args)) + ") " +
+                      std::string(ambiguousConstruction));
   if (ctor && (ctor->flags & DF_Delete))
     unsupported(at, "constructing " + types.toString(t, &symbols) + " with a deleted constructor (copying a move-only object?)");
   if (ctor)
@@ -2381,6 +2440,11 @@ auto codegen::Emitter::constructInto(const std::string& addr, const Ty* t, Span<
     }
     return;
   }
+  refuseConstruction(c, args, at);
+}
+
+auto codegen::Emitter::refuseConstruction(ClassDecl* c, Span<Expr*> args, Node* at) -> void
+{
   // (no constructor takes them, and the class is no aggregate: the checker reports this where it can type the
   // arguments; until 2026-11-20 this read "codegen does not support a constructor of T taking 1 arguments yet")
   std::vector<const Ty*> given;
@@ -3512,14 +3576,7 @@ auto codegen::Emitter::constructFromObject(const std::string& addr, const Ty* t,
     constructFromConversion(addr, t, e, std::exchange(conversionChoice, {}).from, false, at);
     return true;
   }
-  GlobalScope::ObjectFrom from = objectFromOf(t, argumentType(e, withCurrentArgs(e->ty), types), copyInit, at);
-  if (inheritedChoice.e == e && isOrDerivesFrom(t, inheritedChoice.from.in, at))
-  {
-    // (this base's, or a base's of this base, whose constructors this one inherits in turn)
-    from = std::exchange(inheritedChoice, {}).from;
-    if (canonicalClass(t, at) == canonicalClass(from.in, at))
-      from.in = nullptr;
-  }
+  const GlobalScope::ObjectFrom from = objectFromOf(t, argumentType(e, withCurrentArgs(e->ty), types), copyInit, at);
   if (from.by == GlobalScope::ObjectFrom::By::Nothing)
     return false;
   constructBy(addr, t, e, from, at, copyInit);
@@ -3549,16 +3606,15 @@ auto codegen::Emitter::constructBy(const std::string& addr, const Ty* t, Expr* e
       return;
   }
   Expr* one = e;
-  if (from.in)
-  {
-    inheritedChoice = {e, from};
-    constructInherited(addr, t, global.inheritingBase(canonicalClass(t, at), from.in), Span<Expr*>{&one, 1}, at);
-    return;
-  }
   if (copyInit && (from.function->flags & DF_Implicit) && implicitUsesOn() && currentFile && at)
     noteImplicitUse(from.function->file, from.function->token, locationOf(at, currentFile, false)); // (a use of the mark, --implicit-uses)
   if (from.function->flags & DF_Delete)
     unsupported(at, "constructing " + types.toString(t, &symbols) + " with a deleted constructor (copying a move-only object?)");
+  if (from.in)
+  {
+    constructInherited(addr, t, {from.function, from.in, Span<Expr*>{&one, 1}, {given}}, at);
+    return;
+  }
   TemplateArgs args = global.classArgsOf(canonicalClass(t, at));
   if (!from.function->templateParams.empty())
     global.deduceArgs(from.function, {given}, args);

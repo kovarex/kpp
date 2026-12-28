@@ -1,0 +1,57 @@
+// spec: the arguments of an inherited constructor are evaluated before any part of the object is made, those of a placement new that read the object which stood there among them
+// factorio: none; until 2026-12-29 the members without an initializer of a class that inherits constructors were zeroed before, silently: `new (&item) Counted(item.count)` was given 0
+extern "C" i32 printf(const char* format, ...);
+struct Named
+{
+  implicit Named(i32 given) : value(given) {}
+  Named(i32 given, i32 more) : value(given * 10 + more) {}
+
+  i32 value;
+};
+struct Counted : Named
+{
+  using Named::Named;
+
+  i32 count;
+};
+struct Doubled : Named
+{
+  using Named::Named;
+
+  i32 twice = this.value * 2;
+  i32 count;
+};
+struct Within : Counted
+{
+  using Counted::Counted;
+
+  i32 last;
+};
+template<typename T, typename... Ts> i32 again(T& item, Ts&&... given)
+{
+  new (&item) T(static_cast<Ts&&>(given)...);
+  return item.value;
+}
+i32 main()
+{
+  Counted item(3);
+  item.count = 8;
+  new (&item) Counted(item.count);
+  printf("%d ", item.value);
+  item.count = 5;
+  new (&item) Counted(item.count, item.value);
+  printf("%d ", item.value);
+  item.count = 4;
+  printf("%d\n", again(item, item.count));
+
+  Doubled doubled(1);
+  doubled.count = 6;
+  new (&doubled) Doubled{doubled.count};
+  printf("%d %d ", doubled.value, doubled.twice);
+  Within within(2);
+  within.last = 9;
+  within.count = 1;
+  new (&within) Within(within.last, within.count);
+  printf("%d\n", within.value);
+  return 0;
+}

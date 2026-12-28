@@ -309,10 +309,9 @@
     // Whether class c inherits constructors (`using EmptyWidget::EmptyWidget;`, `using BaseType::TFutureBase;` through an
     // alias: inheritsConstructors), which makes it no aggregate.
     bool inheritsAnyConstructors(ClassDecl* c);
-    // A construction of t (class c) from args by a constructor it inherits: the base the using-declaration bringing the one
-    // chosen names, whose own construction from args runs it (constructInherited), its access checked here as the class's
-    // ([namespace.udecl] 19); null when c inherits none.
-    const Ty* inheritedConstructorBase(ClassDecl* c, const Ty* t, Span<Expr*> args, Node* at, bool copyInit);
+    // The initializer that makes the base subobject base (of a class with `using Base::Base;`) of args, as a constructor writes
+    // one.
+    static FunctionDecl::CtorInit baseInitializer(const Ty* base, Span<Expr*> args);
 
     // The address of the object a global names: the global itself, or, for a reference global,
     // what it was bound to. classTy: the instantiation, for a static member of a class template.

@@ -270,6 +270,8 @@ namespace codegen
       std::string text;
     };
     MadeArgument madeArgument;
+    // What the next call does between its arguments and the call (constructInherited).
+    const std::function<void()>* beforeCall = nullptr;
     // The `__range` of a range-for that calls free begin(__range) and end(__range): a variable of
     // the compiler's and the name of it passed to the calls (one each per such loop).
     std::deque<VariableDecl> rangeVariables;

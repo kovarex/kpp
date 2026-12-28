@@ -1,0 +1,34 @@
+// spec: a class that inherits its base's constructors is made by them and by its own copy and move constructors, in braces as in parentheses: an object of the base makes none, for the base's copy constructor is not among those it inherits ([over.match.funcs.general] 9)
+// factorio: none; until 2026-12-29 `Heir{base}` copied the base and made the rest by its default member initializers, silently; `Heir(base)` was an error
+// error: an_object_of_the_base_in_braces_where_constructors_are_inherited_is_error.kpp:28: error: no constructor of Heir takes (const Base&)
+// error: an_object_of_the_base_in_braces_where_constructors_are_inherited_is_error.kpp:29: error: no constructor of Heir takes (const Base&)
+// error: an_object_of_the_base_in_braces_where_constructors_are_inherited_is_error.kpp:30: error: no constructor of Heir takes (const Base&)
+// error: an_object_of_the_base_in_braces_where_constructors_are_inherited_is_error.kpp:31: error: no constructor of Bare takes (const Base&)
+// error: an_object_of_the_base_in_braces_where_constructors_are_inherited_is_error.kpp:32: error: no constructor of Heir takes (const Base&)
+struct Base
+{
+  implicit Base(i32 given) : value(given) {}
+
+  i32 value;
+};
+struct Heir : Base
+{
+  using Base::Base;
+
+  i32 own = 7;
+};
+class Bare : public Base
+{
+public:
+  using Base::Base;
+};
+i32 main()
+{
+  const Base base(1);
+  Heir named{base};
+  Heir copied = {base};
+  Heir* placed = new Heir{base};
+  Bare list[2] = {{base}, {2}};
+  i32 value = Heir{base}.own;
+  return named.own + copied.own + placed->own + list[1].value + value;
+}

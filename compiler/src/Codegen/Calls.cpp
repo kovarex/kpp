@@ -1416,6 +1416,7 @@ auto codegen::Emitter::showCheckedArguments(const std::string& cond, Node* at) -
 auto codegen::Emitter::callFunction(FunctionDecl* f, const TemplateArgs& args, const Ty* classTy, const std::string& thisArg, const std::string& sret, Span<Expr*> callArgs, Node* at,
                                     const std::string& indirect, const std::vector<std::string>& leading, std::vector<std::string>* emitted) -> Value
 {
+  const std::function<void()>* before = std::exchange(beforeCall, nullptr);
   if (!classTy && (f->flags & DF_Static))
     if (TemplateArgs own = args; const Ty* declaring = classOfCode(f, own))
       return callFunction(f, own, declaring, thisArg, sret, callArgs, at, indirect, leading, emitted);
@@ -1432,7 +1433,11 @@ auto codegen::Emitter::callFunction(FunctionDecl* f, const TemplateArgs& args, c
   if (f->flags & DF_Default)
     return defaultedCall(f, classTy, thisArg, callArgs, at);
   if (!conditionHolds(f))
+  {
+    if (before)
+      (*before)();
     return {"", types.voidType(), false}; // conditional(false): no call, arguments not evaluated
+  }
   // More arguments than parameters (no C `...`, no pack) is never a call that drops some: the checker's error, and this one
   // where it let one through (until 2026-11-10 a trivial function's inlined body took the first ones, silently).
   // Hidden when an argument holds the checker's error (a Text's arguments left unpacked: one is no piece of a Text).
@@ -1447,7 +1452,8 @@ auto codegen::Emitter::callFunction(FunctionDecl* f, const TemplateArgs& args, c
   bool defaultsBetween = std::any_of(callArgs.begin(), callArgs.end(), [](Expr* e)
                                      { return e && (e->kind == NodeKind::DefaultArgumentExpr || e->kind == NodeKind::PackElementExpr); });
   const bool made = madeArgument.argument && std::find(callArgs.begin(), callArgs.end(), madeArgument.argument) != callArgs.end();
-  if (indirect.empty() && sh.inlineTrivial && leading.empty() && !emitted && !isCheckedCall(callArgs, at) && !defaultsBetween && !made)
+  if (indirect.empty() && sh.inlineTrivial && leading.empty() && !emitted && !isCheckedCall(callArgs, at) && !defaultsBetween &&
+      !made && !before)
   {
     if (std::optional<Value> v = inlinedIdentity(f, args, callArgs, at))
       return *v;
@@ -1626,6 +1632,8 @@ auto codegen::Emitter::callFunction(FunctionDecl* f, const TemplateArgs& args, c
     at += pack ? width : 1;
   }
   checkArgumentCount(at, position - slot, s.paramTys.size() - slot, s.variadic);
+  if (before)
+    (*before)();
   handOverArguments(passed);
   // (whether the function called has AVX, which avxCall compares with the caller's: a virtual call's override may differ)
   int avx = indirect.empty() ? int(x86Level(f->target) >= 7) : -1;

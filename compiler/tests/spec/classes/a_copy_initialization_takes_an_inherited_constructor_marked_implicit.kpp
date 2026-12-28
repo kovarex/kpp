@@ -1,0 +1,62 @@
+// spec: a copy-initialization chooses among the inherited constructors marked implicit alone, as among the class's own; a direct one among all, and an inherited one is then called as chosen
+// factorio: none; until 2026-12-29 the base that declares it chose anew among all of its constructors: `Short made = number;` was made by the unmarked Base(i64), silently, and one that two unmarked ones take as well was refused as ambiguous
+extern "C" i32 printf(const char* format, ...);
+class Base
+{
+public:
+  constexpr Base(i64 number) : by(1) { (void)number; }
+  constexpr Base(f64 number) : by(2) { (void)number; }
+  constexpr implicit Base(i16 number) : by(3) { (void)number; }
+  Base(const char* text, i32 count) : by(count) { (void)text; }
+
+  i32 by;
+};
+class Short : public Base
+{
+public:
+  using Base::Base;
+};
+class Own : public Base
+{
+public:
+  using Base::Base;
+  implicit Own(const i32* pointer) : Base(pointer ? "" : nullptr, 4) {}
+};
+template<typename T> class Of : public T
+{
+public:
+  using T::T;
+};
+struct Holder
+{
+  Short made;
+  const Short& bound;
+};
+i32 take(const Short& made) { return made.by; }
+i32 takeOwn(Own made) { return made.by; }
+Short give(i64 number) { return number; }
+constexpr i32 inConstant(i64 number)
+{
+  Short made = number;
+  return made.by;
+}
+static_assert(inConstant(1) == 3 && Short(2.5).by == 2);
+Short global = i64(1);
+i32 main()
+{
+  i64 number = 5;
+  u32 narrow = 6;
+  i32 value = 7;
+  Short made = number;
+  const Short& bound = narrow;
+  Of<Base> of = number;
+  Short direct(number);
+  Holder holder{number, value};
+  Short list[2] = {number, narrow};
+  printf("%d %d %d %d\n", made.by, bound.by, of.by, direct.by);
+  printf("%d %d %d %d\n", holder.made.by, holder.bound.by, list[0].by, list[1].by);
+  printf("%d %d %d %d %d\n", take(number), takeOwn(number), takeOwn(&value), give(number).by, global.by);
+  made = number;
+  printf("%d %d %d\n", made.by, inConstant(1), Short(2.5).by);
+  return 0;
+}

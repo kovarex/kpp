@@ -12439,7 +12439,14 @@ auto GlobalScope::Impl::Walker::checkListConstruction(const Ty* c, Span<Expr*> e
   checkArgumentCopies(c, def, chosen, inheritedFrom, elements, argTypes, depth); // each element is its parameter's: `Holder h{5};`, `Wrapper w{{5}};`
   if (chosen)
     return;
-  // (no constructor takes them: a struct's bases and members do, one each, design.md 30)
+  // (no constructor takes them: a struct's bases and members do, one each, design.md 30, but those of one that inherits
+  // constructors. Until 2026-12-29 `Heir{base}` was built by copying the base, silently.)
+  if (std::vector<const Ty*> inherited; impl.inheritedConstructorSources(def, c, inherited, 0), !inherited.empty())
+  {
+    const std::string given = impl.listedArguments(elements, argTypes);
+    reportCheck(token, "no constructor of " + types.toString(c, &symbols) + " takes (" + given + ")", nullptr, true);
+    return;
+  }
   for (const ListedValues& values : listedValues(elements))
     checkListedParts(memberParts(def, c, values), values, depth);
 }

@@ -1,0 +1,127 @@
+// spec: an inherited constructor (`using Base::Base;`) takes its arguments as every constructor does: they are evaluated before any base or member of the object is made, and what they made ends with the statement, after the object's use
+// factorio: none; until 2026-12-29 the bases before that one were made first, and what the arguments made was destroyed as soon as that base was made: `Named(Source(5)).read()` read a destroyed object, silently
+extern "C" i32 printf(const char* format, ...);
+i32 next(i32 number)
+{
+  printf("next%d ", number);
+  return number;
+}
+struct Source
+{
+  Source(i32 number) : value(number) { printf("source%d ", number); }
+  ~Source()
+  {
+    printf("~source%d ", this.value);
+    this.value = -1;
+  }
+
+  i32 value;
+};
+class Log
+{
+public:
+  Log() { printf("log "); }
+  ~Log() { printf("~log "); }
+};
+class View
+{
+public:
+  View(i32 a, i32 b) : number(a * 10 + b) { printf("view%d,%d ", a, b); }
+  implicit View(const Source& source, const Source& other = Source(9)) : at(&source.value), number(other.value) { printf("view(%d,%d) ", source.value, other.value); }
+  ~View() { printf("~view "); }
+  i32 read() const { return this.at ? *this.at : this.number; }
+
+private:
+  const i32* at = nullptr;
+  i32 number;
+};
+class Named : public Log, public View
+{
+public:
+  using View::View;
+
+private:
+  [[maybe_unused]] Log member;
+};
+class Deep : public Log, public Named
+{
+public:
+  using Named::Named;
+};
+template<typename T> class Wrapped : public Log, public T
+{
+public:
+  using T::T;
+};
+class Late
+{
+public:
+  Late() { throw 6; }
+};
+class Failing : public Log, public Late, public View
+{
+public:
+  using View::View;
+};
+struct Owner
+{
+  Owner() : named(Source(7)) { printf("owner "); }
+
+  Named named;
+  Named second = Named(next(3), next(4));
+};
+i32 use(const Named& named)
+{
+  printf("in%d ", named.read());
+  return named.read();
+}
+template<typename... A> Named make(A&&... arguments)
+{
+  return Named(static_cast<A&&>(arguments)...);
+}
+i32 main()
+{
+  printf("%d\n", Named(Source(5)).read());
+  printf("%d\n", use(Source(6)));
+  {
+    Named named(next(1), next(2));
+    printf("| ");
+  }
+  printf("\n");
+  {
+    Deep deep{next(1), next(2)};
+    printf("| ");
+  }
+  printf("\n");
+  {
+    Wrapped<View> wrapped(Source(1), Source(2));
+    printf("| ");
+  }
+  printf("\n");
+  {
+    Owner owner;
+    printf("| ");
+  }
+  printf("\n");
+  {
+    Named made = make(next(1), 2);
+    printf("| ");
+  }
+  printf("\n");
+  {
+    Named* made = new Named(next(1), next(2));
+    printf("| ");
+    delete made;
+  }
+  printf("\n");
+  try
+  {
+    Failing failing(Source(8));
+    printf("| ");
+  }
+  catch (i32 thrown)
+  {
+    printf("caught%d\n", thrown);
+  }
+  return 0;
+}

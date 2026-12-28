@@ -6349,7 +6349,11 @@ C++'s `explicit` one is.
    an object's `operator()`, a constructor; written out or an element of a pack (`take(args...)`), in each instance.
 5. Class template argument deduction by copy (`Box b = 5;`) takes marked constructors only, as C++'s explicit guide
    is no candidate there ([over.match.class.deduct] 3); written guides are as in C++, `explicit` on one included.
-6. Inherited constructors keep their base's mark; a copy or move constructor is never a conversion.
+6. Inherited constructors keep their base's mark; a copy or move constructor is never a conversion. The base's own copy
+   and move constructors are not inherited ([over.match.funcs.general] 9): `Heir heir{base};` is an error, as
+   `Heir heir(base);` is. The arguments of an inherited constructor are evaluated before anything of the object is made
+   ([class.inhctor.init] 1), then the bases that stand before the one it comes from are made, that base by it, and the
+   rest as a default constructor makes it.
 7. An aggregate's members are copy-initialized from its values, a parenthesized list as a braced one (C++'s
    [dcl.init.general] 16.6.2.2): `Target t(source)`, `Target{source}`, `Target t = {source, 1}`,
    `new Target{source}` and `emplace_back(source)` take only a marked constructor or conversion operator of the

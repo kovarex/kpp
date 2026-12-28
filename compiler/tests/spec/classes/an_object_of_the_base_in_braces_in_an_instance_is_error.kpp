@@ -1,0 +1,37 @@
+// spec: an object of the base that braces give to a class which inherits its constructors is an error in a template's instance and through a conversion function as well, as in parentheses: the base's copy constructor is not inherited ([over.match.funcs.general] 9)
+// factorio: none; until 2026-12-29 kpp copied the base's part
+// error: an_object_of_the_base_in_braces_in_an_instance_is_error.kpp:26: error: no constructor of Bare takes (const Base&) (in made<Bare, Base>(const Base&), requested by main())
+// error: an_object_of_the_base_in_braces_in_an_instance_is_error.kpp:30: error: no constructor of Bare takes (const Source) (in converted())
+struct Base
+{
+  implicit Base(i32 given) : value(given) {}
+
+  i32 value;
+};
+struct Heir : Base
+{
+  using Base::Base;
+
+  i32 own = 7;
+};
+class Bare : public Base
+{
+public:
+  using Base::Base;
+};
+struct Source
+{
+  implicit operator Base() const { return Base(9); }
+};
+template<typename T, typename... Ts> i32 made(const Ts&... given) { return T{given...}.value; }
+i32 converted()
+{
+  const Source source;
+  Bare bare{source};
+  return bare.value;
+}
+i32 main()
+{
+  const Base base(1);
+  return made<Heir>(3) + made<Bare>(base) + converted();
+}

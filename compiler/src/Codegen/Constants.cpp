@@ -1065,7 +1065,6 @@ auto codegen::Emitter::forgetDeclarationAnswers() -> void
   bindingCache.clear();
   bindingPending.clear(); // (this and the next three: an emission that failed may have left them)
   bindingGuessed = false;
-  inheritedChoice = {};
   conversionChoice = {};
   boxedAlternatives.clear();
   definitionsCache.clear();
