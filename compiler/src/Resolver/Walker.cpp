@@ -3801,6 +3801,31 @@ auto GlobalScope::Impl::Walker::memberInstanceSubst(FunctionDecl* f, Decl* cls, 
   return merged;
 }
 
+auto GlobalScope::Impl::Walker::walkInstance(FunctionDecl* code, const Ty*& result) -> void
+{
+  result = nullptr; // (of an instance that is typed again)
+  ownResult = {&result, code};
+  returnFrames.push_back(nullptr);
+  walkDecl(code);
+  const Ty* returned = returnFrames.back();
+  returnFrames.pop_back();
+  // (in the shape that is written, `auto&`, `const auto*`)
+  result = returned ? impl.deducedShape(code->returnType && !code->trailingReturn ? typeOf(code->returnType) : nullptr, returned) : nullptr;
+  ownResult = {};
+}
+
+auto GlobalScope::Impl::Walker::sayOwnResult(const Ty* returned) -> void
+{
+  const Ty* written = nullptr;
+  if (ownResult.params)
+    written = lambdaReturns.back().written;
+  else if (auto* f = static_cast<const FunctionDecl*>(ownResult.code); f->returnType && !f->trailingReturn)
+    written = typeOf(f->returnType);
+  const Ty* result = written && !impl.containsAuto(written) ? written : impl.deducedShape(written, returned);
+  if (result && result->isKnown())
+    *ownResult.said = ownResult.params ? impl.callOperatorType(result, *ownResult.params) : result;
+}
+
 auto GlobalScope::Impl::Walker::checkMemberBody(Walker& sub, FunctionDecl* f, const Subst& classSubst, Impl::InstanceRecord* claimed) -> void
 {
   Decl* cls = sub.scope->owner;
@@ -3877,12 +3902,7 @@ auto GlobalScope::Impl::Walker::checkMemberBody(Walker& sub, FunctionDecl* f, co
   }
   inst->rootFile = member.rootFile;
   inst->rootToken = member.rootToken;
-  member.returnFrames.push_back(nullptr);
-  member.walkDecl(copy);
-  const Ty* deduced = member.returnFrames.back();
-  member.returnFrames.pop_back();
-  if (deduced)
-    inst->deducedReturn = impl.deducedShape(copy->returnType && !copy->trailingReturn ? member.typeOf(copy->returnType) : nullptr, deduced);
+  member.walkInstance(copy, inst->deducedReturn);
   mine.instExprsTyped += mine.exprsTyped;
   mine.instExprsDependent += mine.exprsDependent;
   mine.instExprsUnknown += mine.exprsUnknown;
@@ -4401,8 +4421,10 @@ auto GlobalScope::Impl::Walker::instantiateFunction(FunctionDecl* f, const Subst
         impl.runQueuedInstance(inst);
         return inst->deducedReturn;
       }
+      // Of a function that calls itself: known from its first `return` on (OwnResult). (A queued check is no thread's: taken over by
+      // another, it is waited for.)
       if (!impl.waitForInstance(inst))
-        return nullptr; // Recursive auto function (a queued check is no thread's: taken over by another, it is waited for).
+        return inst->deducedReturn;
       ++impl.instWaits;
     }
     return inst->deducedReturn;
@@ -4449,8 +4471,6 @@ auto GlobalScope::Impl::Walker::runFunctionInstance(Impl::InstanceRecord* inst, 
   impl.noteCopied(inst);
   inst->rootFile = t.rootFile;
   inst->rootToken = t.rootToken;
-  const Ty* deduced = nullptr;
-  const Ty* pattern = nullptr; // the written `auto&`, `const auto*`...: the deduced type takes its shape
   subCheck(t.def, t.defFull, t.bodyScope, t.bodyThis, [&](Walker& sub)
   {
     if (t.requestFile)
@@ -4462,19 +4482,13 @@ auto GlobalScope::Impl::Walker::runFunctionInstance(Impl::InstanceRecord* inst, 
     sub.rootToken = t.rootToken;
     sub.localTypesKept = typesKept;
     sub.originalVariables = &originals;
-    sub.returnFrames.push_back(nullptr);
-    sub.walkDecl(copy);
+    sub.walkInstance(copy, inst->deducedReturn);
     impl.noteTypesGiven(inst, std::move(sub.typesGiven));
-    deduced = sub.returnFrames.back();
-    sub.returnFrames.pop_back();
-    if (copy->returnType && !copy->trailingReturn)
-      pattern = sub.typeOf(copy->returnType);
     ++impl.instBodies;
     inst->counted |= 1;
   }, inst);
   // (Until 2026-12-24 the copy's: `auto& orders() { struct ByName {...}; static Set<Order*, ByName> all; return all; }` gave a
   // reference to a Set of another ByName, which the code generator could not convert.)
-  inst->deducedReturn = deduced ? impl.deducedShape(pattern, deduced) : nullptr;
   impl.instNanos += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count());
   markBuilt(inst->state);
   return inst->deducedReturn;
@@ -24873,6 +24887,8 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
       {
         returnFrames.push_back(nullptr);
         decltypeReturns.push_back(f->returnType->kind == NodeKind::AutoType && static_cast<AutoType*>(f->returnType)->isDecltypeAuto);
+        if (f == ownResult.code)
+          ownResult.frames = returnFrames.size();
       }
       FunctionDecl* savedBodyOf = bodyOf;
       bodyOf = f;
@@ -27187,7 +27203,11 @@ auto GlobalScope::Impl::Walker::walkStmtUnchecked(Stmt* s) -> void
       // `auto ratio()` around a local `struct Twice { i32 operator()(i32 v) const { return v * 2; } };` returned an i32 (4
       // where C++ returns 4.5), silently, and Blender's `auto& get_menu_type_map()` the StringRef of its local getter.
       if (!returnFrames.empty() && !returnFrames.back() && t && t->isKnown() && !open && returnFrames.size() != declaredReturnFrames)
+      {
         returnFrames.back() = t;
+        if (returnFrames.size() == ownResult.frames)
+          sayOwnResult(t);
+      }
       break;
     }
     case NodeKind::TryStmt:
