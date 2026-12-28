@@ -1,0 +1,37 @@
+// cppinput: a `<` after a constant that the function around it declares compares, as one after a constant parameter of a
+// template does, also where the template arguments around it could be the constant's own (a helper class that calls itself
+// with the next index while there is one), and no `>>` after it is taken for a shift
+template<i32 At, i32 Count, typename T> struct Helper
+{
+  static i32 sum(T v)
+  {
+    constexpr i32 Next = At + 1;
+    if (Next < Count)
+    {
+      return v + Helper<Next < Count ? Next : 0, Count, T>::sum(v);
+    }
+    return v;
+  }
+  template<typename V> static i32 sum2(T v, V w)
+  {
+    const i32 Next = At + 1;
+    if (Next < Count)
+    {
+      return v + w + Helper < Next < Count ? Next : 0, Count, T>::sum2(v, w);
+    }
+    return v;
+  }
+};
+template<i32 N> struct Number { static constexpr i32 value = N; };
+i32 chosen(i32 count)
+{
+  constexpr i32 Size = 3;
+  using Chosen = std::Conditional<Size < 3, Number<1>, std::Conditional<Size < 4, Number<2>, Number<3>>>;
+  i32 shifted = Size < count >> 1 ? 10 : 20;
+  return Chosen::value + shifted;
+}
+template<typename T> i32 Next(T v) { return i32(sizeof(v)); }
+i32 main()
+{
+  return Helper<0, 4, i32>::sum(5) == 20 && Helper<1, 4, i32>::sum2(5, 1L) == 17 && chosen(8) == 12 && chosen(6) == 22 && Next<char>(3) == 1 ? 0 : 1;
+}
