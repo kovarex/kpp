@@ -224,6 +224,31 @@ auto GlobalScope::Impl::roleWrites(TypeRole of, const Type* part, Scope* scope, 
   return of == TypeRole::MemberClass ? WRITES_MemberOf : WRITES_Compound;
 }
 
+auto GlobalScope::Impl::expandsSeveralPacks(Node* n, Scope* scope, const LocalStack* own) -> bool
+{
+  Node* pattern = n->kind == NodeKind::PackType ? static_cast<PackType*>(n)->pattern
+                : n->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(n)->isPack ? static_cast<ParamDecl*>(n)->type : nullptr;
+  if (!pattern)
+    return false;
+  const Decl* first = nullptr;
+  bool several = false;
+  auto look = [&](Node* x) {
+    const QualifiedName* name = x->kind == NodeKind::NamedType ? &static_cast<NamedType*>(x)->name
+                              : x->kind == NodeKind::NameExpr ? &static_cast<NameExpr*>(x)->name : nullptr;
+    if (!name || name->empty())
+      return;
+    QualifiedName start = *name; // (`typename Ts::Own`)
+    start.parts.count = 1;
+    if (const Decl* d = lookupQualified(start, scope, own, 0).decl; d && d->kind == NodeKind::TemplateParamDecl && static_cast<const TemplateParamDecl*>(d)->isPack)
+    {
+      several = several || (first && d != first);
+      first = d;
+    }
+  };
+  forEachNodeExcept(pattern, look, [](Node* x) { return x->kind == NodeKind::PackType; });
+  return several;
+}
+
 auto GlobalScope::Impl::typeWrites(Node* n, Span<Decl*> params, Scope* scope, const LocalStack* own, int depth) -> uint8_t
 {
   uint8_t found = 0;
@@ -239,6 +264,8 @@ auto GlobalScope::Impl::typeWrites(Node* n, Span<Decl*> params, Scope* scope, co
       const bool never = of && of->kind == TyKind::Int && of->isUnsigned;
       found |= never ? WRITES_Forming : WRITES_Forming | WRITES_Judged;
     }
+    else if (expandsSeveralPacks(x, scope, own))
+      found |= WRITES_Forming | WRITES_Judged; // (`List<Both<Ts, Us>...>`: their elements may not be as many, [temp.variadic] 5)
     if (x->kind != NodeKind::NamedType && x->kind != NodeKind::NameExpr)
       return;
     const QualifiedName& name = x->kind == NodeKind::NamedType ? static_cast<NamedType*>(x)->name : static_cast<NameExpr*>(x)->name;

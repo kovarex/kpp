@@ -359,6 +359,9 @@
   uint8_t writes(Decl* d, Decl* of = nullptr, int depth = 0);
   // Of type n, where names are looked up from scope and own, params the parameters around it.
   uint8_t typeWrites(Node* n, Span<Decl*> params, Scope* scope, const LocalStack* own, int depth);
+  // Whether n is an expansion, or the parameter pack of a function type, whose pattern names two packs or more: their elements may not be as
+  // many ([temp.variadic] 5).
+  bool expandsSeveralPacks(Node* n, Scope* scope, const LocalStack* own);
   // Of class, alias or variable template d where a name gives it `given` arguments: an alias's and a variable's type (declarations: of
   // whichever specialization), the defaults of the parameters left, and the types of the constant ones.
   uint8_t templateWrites(Decl* d, const std::vector<Entry>* declarations, size_t given, int depth = 0);
