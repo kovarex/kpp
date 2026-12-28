@@ -329,7 +329,8 @@ void build(Project& project)
   project:
 
   ```
-  kpp                     every target, debug
+  kpp                     a menu of what it can do, each choice with its command
+  kpp debug               every target, debug
   kpp release             every target, release
   kpp game fastdebug      one cell: a target in a configuration
   kpp game --run          build it, then run it
@@ -1757,8 +1758,9 @@ Build Tools or Windows SDK.
   strtold), and math.h's long double functions on doubles: kpp's long double is a double, as MSVC's, and
   libmingwex's are x87's 80 bits.
 - **Which toolchain a build uses:** `--toolchain bundled` or `--toolchain msvc` (Visual Studio's clang and its MSVC
-  dialect, `--target windows`), and an error when that one is not there, never the other in its place. Visual
-  Studio's clang is that of the newest Visual Studio with its "C++ Clang Compiler for Windows" component (vswhere), a
+  dialect, `--target windows`), and an error when that one is not there, never the other in its place. `msvc` needs
+  Visual Studio 2022 or its Build Tools with "MSVC v143 - VS 2022 C++ x64/x86 build tools", "C++ Clang Compiler for
+  Windows" and a Windows 10 or 11 SDK. It takes the newest Visual Studio that has the Clang component (vswhere), a
   prerelease one (Preview, Insiders) only when no other has it; the error names every Visual Studio here and what to
   install. A list in the order preferred, `--toolchain msvc,bundled`, takes the first of them this machine has (every
   name checked first; an error when none is): a build.kpp that prefers Visual Studio's builds where only the bundled

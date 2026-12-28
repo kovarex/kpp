@@ -8,8 +8,13 @@ numbers, Factorio and OpenTTD against their own C++ builds, are in the readme's
 
 - **`kpp measure`** in a project times the builds its build.kpp names: each edit made, built through the
   compile server, put back and built again, then a clean build and each executable's whole build, as a user
-  runs them ([build.md](build.md), "kpp measure"). The readme's OpenTTD rows on your own machine:
-  [getting-started.md](getting-started.md#measuring-the-readmes-compile-times-yourself).
+  runs them ([build.md](build.md), "kpp measure").
+- **The readme's OpenTTD table** on your own machine: `kpp measure` in a checkout of the branch kpp of
+  [kovarex/OpenTTD](https://github.com/kovarex/OpenTTD/tree/kpp), whose README says what its build needs (on Linux
+  SDL3 as a system package: `kpp measure` takes no `--set`). It times kpp's side of three of the table's rows, the
+  edit of one function, the edit of the template `Clamp` and the clean build of the game, then the whole builds of the
+  game and of its unit tests. The fork's `kpp/build-bench.sh` measures the C++ column too, on Linux, the two builds'
+  rounds interleaved (its usage is in its first lines).
 - **kpp's report**, which every build prints (a project's build with `--verbose`): the time of each phase
   (read, lex, parse, index, resolve, codegen, the back end, the link), the program's size and how many
   modules were compiled or kept unchanged.

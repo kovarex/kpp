@@ -4,7 +4,7 @@ kpp aims to be very close to C++, while fixing its biggest shortcomings. Existin
 should feel at home, and existing C++ code should convert to kpp mostly automatically: two whole games
 already have (see [Status](#status)).
 
-**[Getting started](docs/getting-started.md)**: install kpp, build a first program, build a project.
+**[Getting started](docs/getting-started.md)**: install kpp, build an existing project or start a new one.
 
 ## What kpp fixes
 
@@ -106,7 +106,7 @@ release (`kpp openttd debug`, `kpp openttd release`), on 2026-12-20: one build a
 the clean builds' rounds interleaved (3 in debug, 2 in release), kpp faster by the ratio of the averages; the edit
 ratios are rounded, as the times are measured to 0.1 s. kpp's edit times are each edit's first build. The fork's `kpp/build-bench.sh` measured both columns. To measure kpp's side of the
 first two rows and of the clean build on your own machine, run `kpp measure` in a checkout of the fork
-([docs/getting-started.md](docs/getting-started.md#measuring-the-readmes-compile-times-yourself)).
+([docs/compile-speed.md](docs/compile-speed.md#measure-it-yourself)).
 
 ### Run speed
 
