@@ -1149,11 +1149,11 @@ method declared in the enum and defined after it (`const std::Array<Dir, 2> Dir:
 Dir::code(i32 k) const {...}`) is that member, as a class's is, and a definition that matches no declaration in the
 enum is an error; such a method's body does not name `this` yet (an error).
 
-In the enumeration's own values an enumerator is a number, as in C++ ([dcl.enum] 5): of the fixed underlying type
-(i32 for an enum class without one), else of the type its value has. So `Both = First | 2` calls no `operator|` that
-the program declares for the enumeration. A bare name there is an enumerator before it or what is around the
-enumeration (`A = count` beside a `constexpr i32 count`), never one of the members that every enum has: that is
-`Color::count`.
+In the enumeration's own values an enumerator is a number, as in C++ ([dcl.enum] 5): of the fixed underlying type (i32
+for an enum class without one), else of the type its value has, and of another enumeration's enumerator of that one's
+underlying type. So `Both = First | 2` calls no `operator|` that the program declares for the enumeration. A bare name
+there is an enumerator before it or what is around the enumeration (`A = count` beside a `constexpr i32 count`), never
+one of the members that every enum has: that is `Color::count`.
 
 An enum may declare constructors, as a class does (`Direction() { this = None; }`). Its default constructor makes
 every value of it that has no initializer, wherever kpp would make it zero: a local, a global, a static, a member, an
@@ -4578,6 +4578,10 @@ the other base's.
   among them, each is a function of its own, ranked with its instance's arguments ([over.match.funcs]). `both ==
   i64(4)` runs Base<i64>'s operator on that base, and `Both both(i64(5));` makes that base by the inherited constructor
   and the other one by its default constructor ([class.inhctor.init]).
+- A function named for its value, `&Both::count`, is one of those among which a call of the name chooses, and of several
+  what the name is given to chooses ([over.over]). Two bases' functions of one declaration are told apart as two
+  overloads are: `i32 (*f)(i32) = &Two::of;` with `using Base<i32>::of; using Base<i64>::of;` is Base<i32>'s. A pointer
+  to a member function names the class that declares it, `i32 (Base<i64>::*)() const` ([expr.unary.op] 3).
 - The class's own function hides the one of its parameters and qualifiers that a using-declaration brings in where the
   constraints of both say the same too, each with its class's arguments ([namespace.udecl] 14). `i32 size() const
   requires (sizeof(T) < 8)` beside `using Base::size;` leaves the class of an i64 the base's, and the class of an i32

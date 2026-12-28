@@ -211,8 +211,12 @@ auto GlobalScope::Impl::typeAmongItsOwn(Decl* d, const TypeContext& ctx, const S
   else if (value = constWalkedCopy(written, written->value, e->file, at.scope, e, named); value != written->value)
     typed = value->ty;
   const Ty* type = typed ? types.unqualified(types.stripRef(typed)) : nullptr;
-  if (type && type->kind == TyKind::Enum) // (`Last = Other::Blue`: that enumeration's underlying type)
-    type = declaredUnderlying(type);
+  if (type && type->kind == TyKind::Enum) // (`Last = Other::Blue`: that enumeration's underlying type, int where it tells none)
+  {
+    bool notKnown = false;
+    const Ty* underlying = declaredUnderlying(type, nullptr, &notKnown);
+    type = underlying ? underlying : notKnown ? nullptr : types.intType(32);
+  }
   if (!type || !type->isKnown())
     return types.unknown(); // (a cycle, `X = K, K = X`, or arguments that are not known)
   if (after == 0 || !value || !(type->kind == TyKind::Int || type->kind == TyKind::Char || type->kind == TyKind::Bool) || type->bits >= 64)
@@ -1361,6 +1365,24 @@ auto GlobalScope::Impl::usingDeclaredMember(const QualifiedName& name, const Loo
   }
 }
 
+auto GlobalScope::Impl::classNamedThrough(const QualifiedName& name, const TypeContext& ctx, int depth) -> const Ty*
+{
+  if (!name.qualified())
+    return nullptr;
+  const Ty* qualifier = nullptr;
+  qualifierSubst(name, ctx, depth + 1, nullptr, &qualifier);
+  qualifier = qualifier ? types.unqualified(types.stripRef(qualifier)) : nullptr;
+  return qualifier && qualifier->kind == TyKind::Class && qualifier->isKnown() && !types.isDependent(qualifier) ? qualifier : nullptr;
+}
+
+auto GlobalScope::Impl::namedInstances(const FunctionDecl* f, const QualifiedName& name, const TypeContext& ctx, int depth) -> std::vector<const Ty*>
+{
+  if (!f->parent || f->parent->kind != NodeKind::ClassDecl || effectiveParams(f->parent).empty())
+    return {};
+  const Ty* through = classNamedThrough(name, ctx, depth);
+  return through ? namedInstances(through, f) : std::vector<const Ty*>{};
+}
+
 auto GlobalScope::Impl::namedThroughUsings(const QualifiedName& name, const Lookup& l, const TypeContext& ctx, int depth, std::vector<Entry>& functions)
   -> Lookup
 {
@@ -1369,6 +1391,22 @@ auto GlobalScope::Impl::namedThroughUsings(const QualifiedName& name, const Look
     return l;
   if (l.foundIn->kind != ScopeKind::Class)
     return withNamespaceUsings(l, depth);
+  // Named through a class that the arguments here tell: the functions among which a call of the name chooses (one that is two bases'
+  // once: namedInstances).
+  if (const Ty* through = classNamedThrough(name, ctx, depth))
+    if (const MemberFunctions set = memberFunctions(through, functionSymbol(name)); !set.functions.empty())
+    {
+      if (set.ambiguous)
+        return l;
+      for (FunctionDecl* f : set.functions)
+        if (std::none_of(functions.begin(), functions.end(), [&](const Entry& e) { return e.decl == f; }))
+          functions.push_back(Entry{f, nullptr});
+      Lookup out = l;
+      out.decl = functions.front().decl;
+      out.overloads = &functions;
+      out.foundIn = out.decl->parent && out.decl->parent->ownScope ? out.decl->parent->ownScope : l.foundIn;
+      return out;
+    }
   std::vector<Entry> alone{Entry{l.decl, nullptr}};
   const std::vector<Entry>& entries = l.overloads ? *l.overloads : alone;
   for (const Entry& e : entries)
@@ -7846,15 +7884,21 @@ auto GlobalScope::Impl::deduceFromSet(const FunctionSet& set, const Ty* pattern,
     {
       if (calledOnObject(f) && !set.address)
         continue;
-      const std::optional<ConstValue> a = constFunctionAddress(f, set.name->name, set.ctx, depth + 1);
-      if (!a)
-        continue;
-      Subst s = a->target->owner ? substFor(a->target->owner) : Subst{};
-      for (const auto& [param, arg] : a->target->args)
-        s.pairs.push_back({param, arg});
-      const Ty* type = set.address ? a->type : a->type->inner;
-      if ((!constrained(f) || constraintsHold(f, s)) && std::find(given.begin(), given.end(), type) == given.end())
-        given.push_back(type);
+      std::vector<const Ty*> instances = namedInstances(f, set.name->name, set.ctx, depth + 1);
+      if (instances.empty())
+        instances.push_back(nullptr);
+      for (const Ty* in : instances)
+      {
+        const std::optional<ConstValue> a = constFunctionAddress(f, set.name->name, set.ctx, depth + 1, nullptr, nullptr, in);
+        if (!a)
+          continue;
+        Subst s = a->target->owner ? substFor(a->target->owner) : Subst{};
+        for (const auto& [param, arg] : a->target->args)
+          s.pairs.push_back({param, arg});
+        const Ty* type = set.address ? a->type : a->type->inner;
+        if ((!constrained(f) || constraintsHold(f, s)) && std::find(given.begin(), given.end(), type) == given.end())
+          given.push_back(type);
+      }
     }
   std::optional<Subst> deduced;
   for (const Ty* type : given)

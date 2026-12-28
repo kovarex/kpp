@@ -1,0 +1,152 @@
+// spec: a function that a class has by a using-declaration of a class template's instance is run in a constant, called on an object, and its address is a constant where no walk has bound its name: in a requires clause, an array's bound, a partial specialization's argument, a result type, a variable template's value
+// factorio: none; until 2026-12-28 a partial specialization's argument and a result type with such a call or address in it were left out, without a word (the line `specialization` was 1 2 2 2), and the other lines were errors
+i32 main()
+{
+  constexpr i32 CALLED = Opened().get();
+  constexpr i32 NAMED = OBJECT.get();
+  constexpr i32 POINTED = (&OBJECT)->get();
+  constexpr i32 LATE = Late<i16>().get();
+  constexpr i32 OWN = Beside().get(1.0);
+  constexpr i32 BROUGHT = Beside().get();
+  static_assert(Opened().get() == 41);
+  std::println("called ", CALLED, " ", NAMED, " ", POINTED, " ", LATE, " ", OWN, " ", BROUGHT, " ", Num<Opened().get()>::VALUE);
+
+  std::println("specialization ", Kind<Derived, Num<41>>::VALUE, " ", Kind<Opened, Num<41>>::VALUE, " ",
+               Kind<Late<i16>, Num<42>>::VALUE, " ", Kind<Again, Num<41>>::VALUE);
+  std::println("of an address ", Is<Derived, Truth<true>>::VALUE, " ", Is<Opened, Truth<true>>::VALUE, " ",
+               Is<Late<i16>, Truth<false>>::VALUE, " ", Is<Second, Truth<true>>::VALUE);
+  std::println("result ", make<Derived>(1).VALUE, " ", make<Opened>(1).VALUE, " ", make<Late<i16>>(1).VALUE, " ",
+               make<Second>(1).VALUE);
+  std::println("clause ", asked<Derived>(1), " ", asked<Opened>(1), " ", asked<Late<i16>>(1), " ", asked<Second>(1), " ",
+               asked<Bare>(1));
+  std::println("name ", named<Derived>(1), " ", named<Opened>(1), " ", named<Late<i16>>(1), " ", named<Second>(1), " ",
+               named<Bare>(1));
+  std::println("bound ", bound<Derived>((u8 (*)[41])nullptr), " ", bound<Opened>((u8 (*)[41])nullptr), " ",
+               bound<Late<i16>>((u8 (*)[42])nullptr), " ", bound<Opened>((u8 (*)[42])nullptr));
+  std::println("variable ", MADE<Derived>(), " ", MADE<Opened>(), " ", MADE<Late<i16>>(), " ", MADE<Second>());
+  std::println("instance ", inside<Derived>(), " ", inside<Opened>(), " ", inside<Late<i16>>(), " ", inside<Second>());
+  return 0;
+}
+
+template<typename T>
+struct Some
+{
+  static i32 made() { return sizeof(T); }
+  i32 get() const { return 40 + i32(sizeof(T)); }
+};
+
+struct Derived : Some<i8>
+{
+};
+
+struct Opened : Some<i8>
+{
+  using Some<i8>::made;
+  using Some<i8>::get;
+};
+
+struct Again : Opened
+{
+  using Opened::get;
+};
+
+struct Second : Some<i32>, Some<i8>
+{
+  using Some<i8>::made;
+  using Some<i8>::get;
+};
+
+template<typename T>
+struct Late : Some<T>
+{
+  using Some<T>::made;
+  using Some<T>::get;
+};
+
+// A function of its own beside the one that it has by the using-declaration.
+struct Beside : Some<i8>
+{
+  using Some<i8>::get;
+
+  i32 get(f64) const { return 7; }
+};
+
+struct Bare
+{
+};
+
+constexpr Opened OBJECT;
+
+template<i32 N>
+struct Num
+{
+  static constexpr i32 VALUE = N;
+};
+
+template<bool B>
+struct Truth
+{
+  static constexpr bool VALUE = B;
+};
+
+template<typename T, typename V>
+struct Kind
+{
+  static constexpr i32 VALUE = 2;
+};
+
+template<typename T>
+struct Kind<T, Num<T().get()>>
+{
+  static constexpr i32 VALUE = 1;
+};
+
+template<typename T, typename V>
+struct Is
+{
+  static constexpr i32 VALUE = 2;
+};
+
+template<typename T>
+struct Is<T, Truth<(&T::made == &Some<i8>::made)>>
+{
+  static constexpr i32 VALUE = 1;
+};
+
+template<typename T>
+auto make(i32) -> Truth<(&T::get != nullptr && T::made == Some<i8>::made)> { return {}; }
+
+template<typename T>
+Num<0> make(i64) { return {}; }
+
+template<typename T> requires (&T::made != nullptr)
+i32 asked(i32) { return 1; }
+
+template<typename T>
+i32 asked(i64) { return 2; }
+
+template<typename T> requires (T::made == Some<i8>::made)
+i32 named(i32) { return 1; }
+
+template<typename T>
+i32 named(i64) { return 2; }
+
+template<typename T>
+i32 bound(u8 (*)[T().get()]) { return 1; }
+
+template<typename T>
+i32 bound(const void*) { return 2; }
+
+template<typename T>
+constexpr auto MADE = &T::made;
+
+template<typename T>
+i32 inside()
+{
+  constexpr i32 CALLED = T().get();
+  static_assert(CALLED == 40 + T::made());
+  if constexpr (&T::made == &Some<i8>::made)
+    return CALLED;
+  else
+    return -CALLED;
+}

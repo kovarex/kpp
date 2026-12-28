@@ -273,6 +273,11 @@
   // l, name's lookup, with the using-declarations it found replaced by what they name: a class's or a namespace's functions
   // (kept in functions), a class's one variable. As it is where it found none, or where they name something else.
   Lookup namedThroughUsings(const QualifiedName& name, const Lookup& l, const TypeContext& ctx, int depth, std::vector<Entry>& functions);
+  // The class that name's qualifier is under the arguments here (`Both` of `Both::of`). Null for a bare name, and where they tell none.
+  const Ty* classNamedThrough(const QualifiedName& name, const TypeContext& ctx, int depth);
+  // The instances of its class template that f is named in by name, through the class that its qualifier is (Lookup's namedInstances):
+  // two where using-declarations there name it in both, `&Both::of`.
+  std::vector<const Ty*> namedInstances(const FunctionDecl* f, const QualifiedName& name, const TypeContext& ctx, int depth);
 
   // For `Vector<int>::iterator`: the substitution of the instantiation the qualifier names
   // (its innermost part with template arguments), or of the base the member was found in
