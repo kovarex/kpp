@@ -76,73 +76,27 @@ static void addArgumentsOf(const Ty* given, TemplateArgs& fargs)
 
 auto codegen::Emitter::addressedTemplateArgs(FunctionDecl* f, NameExpr* n, Expr* e, TemplateArgs& fargs) -> void
 {
-  const NamePart& last = n->name.last();
-  size_t given = 0;
-  // A pack takes the rest (`getOrCreate<Expression, const NoiseExpression&, const NoiseExpression&>`), wherever it stands (the
-  // parameters after it are deduced or their defaults), and is empty when nothing is left for it.
-  size_t packAt = paramOfWritten(f->templateParams, f->templateParams.size());
-  std::vector<const Ty*> packElements;
-  for (size_t i = 0; i < last.templateArgs.size(); ++i)
-  {
-    Node* arg = last.templateArgs[i];
-    TemplateArgs none;
-    const Ty* t = nullptr;
-    if (uint8_t(arg->kind) > uint8_t(NodeKind::PackType))
-    {
-      // `checkArray<16>`: a constant argument, its parameter's type.
-      Decl* param = i < f->templateParams.size() ? f->templateParams[i] : nullptr;
-      std::optional<int64_t> v = requiredInteger(static_cast<Expr*>(arg));
-      if (const Ty* of = v ? valueParamType(param, arg, typingContext(), currentArgs ? *currentArgs : none) : nullptr)
-        t = types.valueType(of, *v);
-      else
-      {
-        // `&call<&Obj::weight>`, `&viaTyped<double, &Obj::weight>`: a function or a member as the argument, the value an
-        // instantiation takes for it (until 2026-11-23 "a constant argument the compiler could not evaluate"), of the
-        // parameter's type under the arguments before it and the class's, fargs (`&callIt<Spec, u32, over>` of
-        // `template<typename Tspec, typename Textra, u16 (*F)(const Tspec*, Textra)>`).
-        t = global.templateArgumentIn(arg, param, typingContext(), currentArgs ? *currentArgs : none, &fargs);
-        if (!t || !t->isKnown() || types.isDependent(t) || !t->decl)
-          unsupported(e, "a constant argument the compiler could not evaluate in the address of a function template");
-      }
-    }
-    else if (Decl* param = f->templateParams.empty() ? nullptr : f->templateParams[std::min(i, f->templateParams.size() - 1)];
-             param && !static_cast<TemplateParamDecl*>(param)->isType)
-      t = global.templateArgumentIn(arg, param, typingContext(), currentArgs ? *currentArgs : none, &fargs); // `&bytes<Color::Red>`, `&choose<bool(flag)>`: a name, a cast that the parser read as a type; `&total<Ts::count...>`
-    else
-      t = global.typeOfAstIn(static_cast<Type*>(arg), typingContext(), currentArgs ? *currentArgs : none);
-    if (packAt < f->templateParams.size() && i >= packAt)
-    {
-      if (t && t->kind == TyKind::Pack)
-        packElements.insert(packElements.end(), t->args.begin(), t->args.end()); // `Args...` of the enclosing instance
-      else
-        packElements.push_back(t);
-      continue;
-    }
-    if (i >= f->templateParams.size())
-      break;
-    fargs.pairs.push_back({f->templateParams[i], t});
-    ++given;
-  }
-  auto bindPack = [&]
-  {
-    fargs.pairs.push_back({f->templateParams[packAt], types.pack(Span<const Ty*>{packElements.data(), uint32_t(packElements.size())})});
-    ++given;
-  };
-  if (!packElements.empty())
-    bindPack();
+  // Those written, as a call's and a constant's evaluation bind them. (Until 2026-12-28 read here: `&Smoke::position<Ps...>` gave the
+  // whole pack to the first parameter, and `&widths<1, 2>` of a `template<u8... Ns>` an i32 for every element but the first: another
+  // instance than the call's, silently.)
+  const TemplateArgs none;
+  if (!global.bindWrittenIn(f, n, typingContext(), currentArgs ? *currentArgs : none, fargs))
+    unsupported(e, "a template argument the compiler could not evaluate in the address of a function template");
+  const Span<Decl*> params = f->templateParams;
+  const size_t packAt = paramOfWritten(params, params.size());
+  auto missing = [&](const Decl* p) { return std::none_of(fargs.pairs.begin(), fargs.pairs.end(), [&](const auto& pair) { return pair.first == p; }); };
   // The checker typed the name as the instance a function pointer of a known type wants
   // (`construct<Neg>` for a `const Expr& (*)(const Expr&)`, the trailing pack deduced
   // from its parameters): the arguments not written, deduced the same way.
   const Ty* typed = e->ty ? withCurrentArgs(types.unqualified(types.stripRef(e->ty))) : nullptr;
   if (typed && (typed->kind == TyKind::Pointer || typed->kind == TyKind::MemberPointer))
     typed = typed->inner;
-  if ((given < f->templateParams.size() || packAt < f->templateParams.size()) && typed && typed->kind == TyKind::Function && typed->isKnown() &&
-      !types.isDependent(typed) && global.deduceArgsFromType(f, typed, fargs))
-    given = f->templateParams.size();
-  if (packAt < f->templateParams.size() && given + 1 == f->templateParams.size() &&
-      std::none_of(fargs.pairs.begin(), fargs.pairs.end(), [&](const auto& pair) { return pair.first == f->templateParams[packAt]; }))
-    bindPack();
-  if (given < f->templateParams.size())
+  if ((packAt < params.size() || std::any_of(params.begin(), params.end(), missing)) && typed && typed->kind == TyKind::Function && typed->isKnown() &&
+      !types.isDependent(typed))
+    global.deduceArgsFromType(f, typed, fargs);
+  if (packAt < params.size() && missing(params[packAt]))
+    fargs.pairs.push_back({params[packAt], types.pack({})});
+  if (std::any_of(params.begin(), params.end(), missing))
     unsupported(e, "taking the address of a function template without all its arguments");
 }
 
