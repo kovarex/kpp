@@ -1,0 +1,131 @@
+// spec: a constant runs the body of a `for constexpr` with the types, the overloads and the operators of each element, as the same code does at run time
+// found: tables of constants beside run time, written for the conversion of a large program (2026-12-23): Num<overload()>::value was 444, the last element's function in every round, where overload() gives 134
+// design.md 8.2
+constexpr i32 pick(i8) { return 1; }
+constexpr i32 pick(i32) { return 3; }
+constexpr i32 pick(i64) { return 4; }
+template<i32 N> struct Num { static constexpr i32 value = N; };
+template<i32 N> constexpr i32 pick(Num<N>) { return N; }
+constexpr i32 pick(Num<2>) { return 9; }
+struct Point
+{
+  i32 v = 0;
+  constexpr i32 of(i8) const { return this.v + 1; }
+  constexpr i32 of(i32) const { return this.v + 3; }
+  constexpr i32 of(i64) const { return this.v + 4; }
+  constexpr i32 operator+(i8) const { return this.v + 5; }
+  constexpr i32 operator+(i32) const { return this.v + 7; }
+  constexpr i32 operator+(i64) const { return this.v + 8; }
+};
+
+constexpr i32 overload()
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i8, i32, i64>)
+    sum = sum * 10 + pick(X(1));
+  return sum;
+}
+constexpr i32 deduced()
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i8, i32, i64>)
+  {
+    auto x = X(1);
+    using Y = decltype(x);
+    Y y = 2;
+    X* p = &y;
+    constexpr i32 n = pick(Y(1));
+    sum = sum * 1000 + pick(y) * 100 + pick(*p) * 10 + n;
+  }
+  return sum;
+}
+constexpr i32 methods()
+{
+  Point point;
+  i32 sum = 0;
+  for constexpr (typename X : types<i8, i32, i64>)
+    sum = sum * 100 + point.of(X(1)) * 10 + (point + X(1));
+  return sum;
+}
+constexpr i32 numbers()
+{
+  i32 sum = 0;
+  for constexpr (i32 n : {1, 2, 4})
+    sum = sum * 10 + pick(Num<n>());
+  return sum;
+}
+constexpr i32 nested()
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i8, i64>)
+    for constexpr (typename Y : types<i32, X>)
+      sum = sum * 100 + pick(X(1)) * 10 + pick(Y(1));
+  return sum;
+}
+constexpr i32 left(bool early)
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i64, i8, i32, i64>)
+  {
+    if (early && pick(X(1)) == 3)
+      return sum * 10 + 7;
+    if (pick(X(1)) == 1)
+      continue;
+    sum = sum * 10 + pick(X(1));
+  }
+  return sum;
+}
+template<typename T, typename... Us> constexpr i32 inTemplate()
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i8, T, i64>)
+    sum = sum * 10 + pick(X(1));
+  for constexpr (typename X : types<Us...>)
+    sum = sum * 10 + pick(X(1));
+  return sum;
+}
+template<typename T> struct Sum
+{
+  i32 v;
+  constexpr Sum() : v(0)
+  {
+    for constexpr (typename X : types<i64, T, i8>)
+      this.v = this.v * 10 + pick(X(1));
+  }
+  constexpr i32 twice() const
+  {
+    i32 sum = this.v;
+    for constexpr (typename X : types<T, i64>)
+      sum = sum * 10 + pick(X(1));
+    return sum;
+  }
+};
+enum class Dir : i32
+{
+  { North, South }
+  constexpr i32 all() const
+  {
+    i32 sum = i32(this);
+    for constexpr (typename X : types<i8, i32, i64>)
+      sum = sum * 10 + pick(X(1));
+    return sum;
+  }
+};
+
+i32 main()
+{
+  std::println(Num<overload()>::value, " ", overload());
+  std::println(Num<deduced()>::value, " ", deduced());
+  std::println(Num<methods()>::value, " ", methods());
+  std::println(Num<numbers()>::value, " ", numbers());
+  std::println(Num<nested()>::value, " ", nested());
+  std::println(Num<left(false)>::value, " ", left(false), " ", Num<left(true)>::value, " ", left(true));
+  std::println(Num<inTemplate<i32>()>::value, " ", inTemplate<i32>(), " ", Num<inTemplate<i8, i64, i32>()>::value, " ", inTemplate<i8, i64, i32>());
+  std::println(Num<Sum<i32>().twice()>::value, " ", Sum<i32>().twice(), " ", Num<Sum<i8>().twice()>::value, " ", Sum<i8>().twice());
+  constexpr Dir south = Dir::South;
+  std::println(Num<south.all()>::value, " ", south.all());
+  static_assert(overload() == 134);
+  i32 cells[overload()] = {};
+  std::println(sizeof(cells) / sizeof(i32));
+  return 0;
+}

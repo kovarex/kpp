@@ -803,6 +803,17 @@ namespace resolver_detail
             std::find(own.begin(), own.end(), p.param) == own.end())
           pairs.push_back(p);
     }
+    // param's argument type, in the place of one it has: that of a `for constexpr`'s variable for its next element.
+    void bind(Decl* param, const Ty* type)
+    {
+      for (Pair& p : pairs)
+        if (p.param == param)
+        {
+          p.type = type;
+          return;
+        }
+      pairs.push_back({param, type});
+    }
 
     InlineVector<Pair, 4> pairs;
     // A pattern that cannot match its argument at all (`const T` given a function type), as
