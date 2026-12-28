@@ -1,0 +1,77 @@
+// spec: a function with a deduced result has the one that its first `return` gives, and another `return` that gives another type is an error, as in C++
+// found 2026-12-28: beside a function that calls itself: `auto half(bool b) { if (b) return 1; return 2.5; }` returned 2, without a word
+// [dcl.spec.auto.general]
+// error: returns_of_different_types_in_a_function_with_a_deduced_result_are_error.kpp:15: error: the result of half is int32 by its first `return`, and this one gives a value of type double: write the type of the result
+// error: returns_of_different_types_in_a_function_with_a_deduced_result_are_error.kpp:22: error: the result of ofTemplate is int8 by its first `return`, and this one gives a value of type int32: write the type of the result (in T = int8)
+// error: returns_of_different_types_in_a_function_with_a_deduced_result_are_error.kpp:28: error: the result of none is void by its first `return`, and this one gives a value of type int32
+// error: returns_of_different_types_in_a_function_with_a_deduced_result_are_error.kpp:41: error: the result of pick is const int32& by its first `return`, and this one gives a value of type const int64&: write the type of the result
+// error: returns_of_different_types_in_a_function_with_a_deduced_result_are_error.kpp:58: error: the result of the lambda is int32 by its first `return`, and this one gives a value of type bool: write the type of the result
+// error: returns_of_different_types_in_a_function_with_a_deduced_result_are_error.kpp:65: error: the result of the lambda is int32 by its first `return`, and this one gives a value of type int64: write the type of the result (in __auto_0 = int32)
+// error: returns_of_different_types_in_a_function_with_a_deduced_result_are_error.kpp:73: error: the result of the lambda is nullptr_t by its first `return`, and this one gives a value of type int32*: write the type of the result
+auto half(bool whole)
+{
+  if (whole)
+    return 1;
+  return 2.5;
+}
+template<typename T>
+auto ofTemplate(T n)
+{
+  if (n < 1)
+    return n;
+  return 0;
+}
+auto none(i32 n)
+{
+  if (n < 1)
+    return;
+  return n;
+}
+decltype(auto) named(i32& n)
+{
+  if (n < 1)
+    return (n);
+  return n;
+}
+struct Pair { i32 a; i32 b; };
+const auto& pick(const Pair& p, const i64& other, bool first)
+{
+  if (first)
+    return p.a;
+  return other;
+}
+i32 main()
+{
+  i32 n = 1;
+  half(true);
+  ofTemplate(1);
+  ofTemplate(i8(1));
+  none(1);
+  named(n);
+  static const i64 other = 3;
+  static const Pair pair{1, 2};
+  pick(pair, other, true);
+  auto lambda = [](i32 n)
+  {
+    if (n < 1)
+      return n;
+    return n != 1;
+  };
+  lambda(1);
+  auto generic = [](auto n)
+  {
+    if (n < 1)
+      return n;
+    return i64(n);
+  };
+  generic(i64(1));
+  generic(1);
+  auto pointer = [](i32* p)
+  {
+    if (!p)
+      return nullptr;
+    return p;
+  };
+  pointer(&n);
+  return 0;
+}

@@ -221,6 +221,8 @@
     };
     OwnResult ownResult;
     void sayOwnResult(const Ty* returned);
+    std::string resultName(bool ofLambda) const;
+    void checkGivesResult(const ReturnStmt* s, const Ty* given, const Ty* result, bool ofLambda, bool deduced);
     // Walks code, an instance's copy of a function. result: the type that an `auto` result has by what the code returns, null
     // until the first `return` and where none gives it one (InstanceRecord::deducedReturn).
     void walkInstance(FunctionDecl* code, const Ty*& result);

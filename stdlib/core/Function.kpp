@@ -156,11 +156,25 @@ public:
     other.operations = nullptr;
   }
 
-  // The call of a callable of type F held in the storage or on the heap, taken by address in the constructor.
+  // The call of a callable of type F held in the storage or on the heap, taken by address in the constructor. A Function that
+  // gives nothing drops what the callable gives.
   template<typename F>
-  static R callInPlace(void* storage, Args... args) { return (*(F*)storage)(std::forward<Args>(args)...); }
+  static R callInPlace(void* storage, Args... args)
+  {
+    if constexpr (isVoid<R>)
+      (void)(*(F*)storage)(std::forward<Args>(args)...);
+    else
+      return (*(F*)storage)(std::forward<Args>(args)...);
+  }
+
   template<typename F>
-  static R callOnHeap(void* storage, Args... args) { return (**(F**)storage)(std::forward<Args>(args)...); }
+  static R callOnHeap(void* storage, Args... args)
+  {
+    if constexpr (isVoid<R>)
+      (void)(**(F**)storage)(std::forward<Args>(args)...);
+    else
+      return (**(F**)storage)(std::forward<Args>(args)...);
+  }
 };
 
 // The operations of a callable of type F held in a Function's storage: copied, moved and destroyed by its own
