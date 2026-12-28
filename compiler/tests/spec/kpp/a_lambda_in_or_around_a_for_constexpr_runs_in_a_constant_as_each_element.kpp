@@ -1,0 +1,86 @@
+// spec: a lambda in a `for constexpr`, and a `for constexpr` in a lambda, run in a constant as the element's own, wherever the constant stands
+// found: beside a_constant_runs_the_body_of_a_for_constexpr_as_each_element (2026-12-23); a `constexpr` closure of a loop of run time code ran the last element's lambda too
+// design.md 8.2
+constexpr i32 pick(i8) { return 1; }
+constexpr i32 pick(i32) { return 3; }
+constexpr i32 pick(i64) { return 4; }
+template<i32 N> struct Num { static constexpr i32 value = N; };
+template<typename F> constexpr i32 run(F f) { return f(); }
+template<typename F, typename V> constexpr i32 runOn(F f, V v) { return f(v); }
+
+// lambdas in the loop: called where they are written, by a name, by another function, by a pointer
+constexpr i32 called()
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i8, i32, i64>)
+  {
+    X x = 1;
+    auto named = [&] { return pick(x) * 10 + i32(sizeof(X)); };
+    sum = sum * 1000 + [] { return pick(X(1)); }() * 100 + named();
+  }
+  return sum;
+}
+constexpr i32 passed()
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i8, i32, i64>)
+  {
+    X x = 1;
+    i32 (*pointer)(X) = [](X y) { return pick(y); };
+    sum = sum * 1000 + run([=] { return pick(x); }) * 100 + runOn([&](auto y) { return pick(x) * i32(sizeof(y)); }, i8(1)) * 10 + pointer(x);
+  }
+  return sum;
+}
+template<typename T> constexpr i32 generic()
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i8, T, i64>)
+    sum = sum * 100 + [&](auto y) { return pick(y) * 10 + pick(X(1)); }(X(1));
+  return sum;
+}
+
+// a loop in a lambda, in one that is generic, and in a lambda of another loop
+constexpr i32 around()
+{
+  auto all = [] { i32 sum = 0; for constexpr (typename X : types<i8, i32, i64>) sum = sum * 10 + pick(X(1)); return sum; };
+  auto from = [](auto y) { i32 sum = pick(y); for constexpr (typename X : types<i8, i32, i64>) sum = sum * 10 + pick(X(1)); return sum; };
+  return all() * 10000 + from(i64(1));
+}
+constexpr i32 between()
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i8, i64>)
+    sum = sum * 1000 + [&] { i32 inner = pick(X(1)); for constexpr (typename Y : types<i32, X>) inner = inner * 10 + pick(Y(1)); return inner; }();
+  return sum;
+}
+
+// what holds such a lambda
+constexpr auto global = [](auto y) { i32 sum = pick(y); for constexpr (typename X : types<i8, i32, i64>) sum = sum * 10 + pick(X(1)); return sum; };
+struct Held { i32 v = [] { i32 sum = 0; for constexpr (typename X : types<i8, i32, i64>) sum = sum * 10 + pick(X(1)); return sum; }(); };
+template<typename T> struct HeldOf { static constexpr i32 v = [] { i32 sum = 0; for constexpr (typename X : types<i8, T, i64>) sum = sum * 10 + pick(X(1)); return sum; }(); };
+
+// constants in the loop of code that runs
+i32 inRunning()
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i8, i32, i64>)
+  {
+    constexpr auto own = [](X y) { return pick(y); };
+    constexpr i32 n = own(X(1));
+    constexpr auto generic = [](auto y) { return pick(y) + pick(X(1)); };
+    sum = sum * 1000 + n * 100 + Num<own(X(1)) * 10>::value + Num<generic(X(1))>::value;
+  }
+  return sum;
+}
+
+i32 main()
+{
+  std::println(Num<called()>::value, " ", called());
+  std::println(Num<passed()>::value, " ", passed());
+  std::println(Num<generic<i32>()>::value, " ", generic<i32>(), " ", Num<generic<i8>()>::value, " ", generic<i8>());
+  std::println(Num<around()>::value, " ", around());
+  std::println(Num<between()>::value, " ", between());
+  std::println(Num<global(i32(1))>::value, " ", global(i32(1)), " ", Num<Held().v>::value, " ", Held().v, " ", HeldOf<i32>::v, " ", HeldOf<i8>::v);
+  std::println(inRunning());
+  return 0;
+}
