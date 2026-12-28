@@ -855,6 +855,17 @@ auto GlobalScope::Impl::pushLambdaNames(LambdaExpr* l, LocalStack& out, bool var
     pushNamesOf(p, out, variables);
 }
 
+auto GlobalScope::Impl::pushLambdaHead(const LambdaExpr* l, uint32_t at, LocalStack& out) -> void
+{
+  // Until 2026-12-28 without the template parameters: `X y = x;` in `i32 made = []<typename X>(X x) { ... }(i64(1));` outside a
+  // function was of the program's X, where there was one, and `i8 cells[N];` had the length of its constant N, silently.
+  for (Decl* p : l->templateParams)
+    if (p->token < at)
+      out.push(static_cast<TemplateParamDecl*>(p)->name, p);
+  for (const LambdaCapture& capture : l->captures)
+    pushNamesOf(capture.decl, out, true);
+}
+
 auto GlobalScope::Impl::lambdaAround(Node* root, uint32_t at) -> LambdaExpr*
 {
   if (!root)
@@ -1260,8 +1271,7 @@ auto GlobalScope::Impl::pushEnclosingLocals(const Decl* d, LocalStack& out, bool
       continue; // (a lambda's in a default argument)
     inBody = true;
     if (f->lambda)
-      for (const LambdaCapture& cap : f->lambda->captures)
-        pushNamesOf(cap.decl, out, true);
+      pushLambdaHead(f->lambda, nested->token, out);
     for (Decl* p : f->params)
       pushNamesOf(p, out, true);
     if (inInitializer)

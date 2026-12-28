@@ -5857,9 +5857,7 @@ auto GlobalScope::Impl::declContextFor(Decl* d, DeclContext& out, uint32_t at) -
     // (Its variables too. Until 2026-12-25 only those that hid a type or a constant declared around them: `struct Local { decltype(t) v; };`,
     // measured by a constant above the function, before its walk, had the type of the program's t.)
     if (f->lambda)
-      for (const LambdaCapture& capture : f->lambda->captures)
-        if (capture.decl)
-          pushNamesOf(capture.decl, out.params, true);
+      pushLambdaHead(f->lambda, place, out.params);
     for (Decl* p : f->params)
       if (p && p->token < place)
         pushNamesOf(p, out.params, true);
