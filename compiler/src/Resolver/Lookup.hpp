@@ -247,13 +247,34 @@
   // A package's or a library's functions likewise (design.md 15): those of the audiences wider than the one l found them
   // in, narrowest first, then the namespace's, each set less what a narrower one declares again. Those private to a list
   // among l's are beside them all: they hide none.
+  // Beside them the functions that the using-directives there find (l.nominated), a namespace's own and those of the
+  // audiences that the file is in, each of its audience's level.
   std::mutex privateBesideGlobalsMutex;
   std::map<std::vector<const void*>, std::unique_ptr<std::vector<Entry>>> privateBesideGlobalsSets;
-  // Of each set made: each function's level, 0 the narrowest (l's), each wider audience one more; noLevel, one private to a
-  // list of functions and classes, which is neither narrower nor wider than another.
+  // Of each set made: each function's level (audienceLevel), and the file whose private function it is, or whose private
+  // using-declaration names it.
+  struct AudienceLevel
+  {
+    uint8_t of;
+    const ParsedFile* file = nullptr;
+  };
+  // The level of the names of the scope s, a namespace's or a view of one: 0 a file's private ones, a package's below those of the
+  // packages around it, its library's, then the program's; noLevel, a list's of functions and classes, is neither narrower
+  // nor wider than another.
   static constexpr uint8_t noLevel = 255;
-  std::unordered_map<const std::vector<Entry>*, std::vector<uint8_t>> privateBesideGlobalsLevels;
+  static uint8_t audienceLevel(const Scope* s);
+  std::unordered_map<const std::vector<Entry>*, std::vector<AudienceLevel>> privateBesideGlobalsLevels;
   Lookup privateBesideGlobals(const Lookup& l, uint32_t symbol, int depth);
+  // Whether a call has more functions than those l found, by their audiences (privateBesideGlobals).
+  static bool besideWider(const Lookup& l) { return l.found == Found::Global && l.foundIn && (l.foundIn->privateTo || l.foundIn->audience || l.nominated); }
+  // The functions of the name symbol among which a type chooses where l found it (`i32 (*p)(i32) = helper;`), as a call's arguments
+  // do: l's with those of the wider audiences, where they are of several; else null. (A use without such a type has l's alone.)
+  const std::vector<Entry>* joinedAudiences(const Lookup& l, uint32_t symbol, int depth);
+  // Lookup::nominated: lists of scopes, each once: of each nominated namespace that of the file's private names there, its
+  // audiences' and its own, in that order.
+  std::mutex nominatedViewsMutex;
+  std::map<std::vector<Scope*>, uint32_t> nominatedViewNumbers;
+  std::vector<const std::vector<Scope*>*> nominatedViews; // (of those, by number from 1)
   // The functions of a set privateBesideGlobals made (joined) of a narrower level than f's (one not in it: the widest's), whose
   // taking a call f takes better is the walk's error (Walker::reportPrivateTakenOver); none for another set, and no private
   // function of the file that declares f.
@@ -262,7 +283,7 @@
   // functions in it; null otherwise. audienceLevels: the level of each of them, noLevel for one that is of no such set (what
   // the namespace declares beside those its using-declaration names).
   const std::vector<Entry>* ofSeveralAudiences(const std::vector<Entry>* functions);
-  std::vector<uint8_t> audienceLevels(const std::vector<Entry>* functions);
+  std::vector<AudienceLevel> audienceLevels(const std::vector<Entry>* functions);
 
   // The template parameter that a plain alias stands for by its name alone, through further aliases, as a lookup of the
   // parameter's name gives it (Found::Dependent); found nothing where it stands for something else.

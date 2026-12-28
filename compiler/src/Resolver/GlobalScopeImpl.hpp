@@ -727,6 +727,9 @@ namespace resolver_detail
     // Of a qualified name that found nothing: which of its names, before a `::`, is of two classes, enumerations or namespaces, two
     // bases' members or what two namespaces that using-directives name declare (`Both::Inner::LIMIT`, namesTwo; the walker says so).
     uint32_t twoAt = UINT32_MAX;
+    // Of a narrower audience's functions, where using-directives find others of the name beside them, which a call has too (design.md
+    // 15): the scopes of those, by their number in Impl::nominatedViews from 1.
+    uint32_t nominated = 0;
     // Of a qualified name, for the access checks: the scope its last name was looked up in (foundIn, or of a class deriving from
     // foundIn's), and whether a name before the last may be a member that the code may not name (Walker::noteNamesBefore).
     Scope* namedIn = nullptr;

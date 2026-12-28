@@ -1,0 +1,7 @@
+// The functions that the directives of private_function_taking_a_call_a_using_directives_function_takes_better_is_error.kpp find.
+namespace lib
+{
+  i32 kind(const Circle& c) { return c.id + 20; }
+  i32 mix(i64 a, i32 b) { return i32(a) * b; }
+  i32 load(const Circle& c) { return c.id + 30; }
+}
