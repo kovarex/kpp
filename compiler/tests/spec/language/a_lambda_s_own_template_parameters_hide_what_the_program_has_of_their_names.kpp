@@ -1,0 +1,112 @@
+// spec: a declaration in the body of a lambda with template parameters of its own names those, not an alias, a class, a template or a constant that the program or the function around has of their names
+// found 2026-12-24 by a table of loops written as lambdas: `i32 variable = []<typename X>(X x) { X value = x; return pick(value); }(i64(1));` outside a function beside `using X = i16;` declared an i16, and `i8 cells[N]` in `[]<i32 N>(Num<N>) { ... }` had the length of the program's constant N, in a constant and at run time
+constexpr i32 pick(i8) { return 1; }
+constexpr i32 pick(i16) { return 2; }
+constexpr i32 pick(i32) { return 3; }
+constexpr i32 pick(i64) { return 4; }
+template<i32 N> struct Num { static constexpr i32 value = N; };
+template<typename T> struct One { T a = 0; };
+template<typename T> struct Two { T a = 0; T b = 0; };
+
+using X = i16;
+using Y = i16;
+constexpr i32 N = 7;
+template<typename T> using Wrap = Two<T>;
+
+constexpr i32 types()
+{
+  auto of = []<typename X>(X x)
+  {
+    X value = x;
+    X* pointer = &value;
+    X& reference = value;
+    using Same = X;
+    Same same = x;
+    decltype(x) typed = x;
+    X cells[2] = {x, x};
+    return (((pick(value) * 10 + pick(*pointer)) * 10 + pick(reference)) * 10 + pick(same)) * 10 + pick(typed) + i32(sizeof(cells)) * 100000;
+  };
+  return of(i8(1)) + of(i64(1));
+}
+constexpr i32 values()
+{
+  auto of = []<i32 N>(Num<N>)
+  {
+    i32 cells[N] = {};
+    Num<N> num;
+    constexpr i32 twice = N * 2;
+    return i32(sizeof(cells)) * 100 + num.value * 10 + twice;
+  };
+  return of(Num<2>{}) * 10000 + of(Num<3>{});
+}
+constexpr i32 templates()
+{
+  return []<template<typename> typename Wrap>(Wrap<i32>) { Wrap<i32> made; return i32(sizeof(made)); }(One<i32>{});
+}
+constexpr i32 packs()
+{
+  return []<typename... Y>(Y... all) { i32 sizes[] = {i32(sizeof(Y))...}; return sizes[0] * 100 + sizes[1] * 10 + i32(sizeof...(all)); }(i8(1), i64(1));
+}
+constexpr i32 results()
+{
+  auto of = []<typename X>(X x) -> X { X value = x; return value; };
+  return pick(of(i8(1))) * 10 + pick(of(i64(1)));
+}
+
+// (an alias and a constant of the function around, and lambdas in the lambda)
+constexpr i32 inside()
+{
+  using X = i32;
+  constexpr i32 N = 5;
+  X own = 1;
+  i32 type = []<typename X>(X x) { X value = x; return pick(value); }(i64(1));
+  i32 length = []<i32 N>(Num<N>) { i8 cells[N] = {}; return i32(sizeof(cells)); }(Num<2>{});
+  return pick(own) * 1000 + type * 100 + length * 10 + N;
+}
+i32 nested()
+{
+  auto of = []<typename X>(X x)
+  {
+    auto plain = [&] { X value = x; return pick(value); };
+    auto generic = [&](auto k) { X value = x; return pick(value) * 10 + pick(k); };
+    auto own = [&]<typename Y>(Y k) { X value = x; Y second = k; return pick(value) * 10 + pick(second); };
+    return (plain() * 100 + generic(i32(1))) * 100 + own(i8(1));
+  };
+  return of(i8(1)) * 100000 + of(i64(1));
+}
+template<typename T> constexpr i32 instance()
+{
+  auto of = []<typename X>(X x) { X value = x; T other = 1; return pick(value) * 10 + pick(other); };
+  return of(i8(1)) * 100 + of(i64(1));
+}
+
+// (lambdas outside any function)
+i32 variable = []<typename X>(X x) { X value = x; return pick(value); }(i64(1));
+constexpr auto closure = []<typename X>(X x) { X value = x; return pick(value); };
+constexpr auto length = []<i32 N>(Num<N>) { i8 cells[N] = {}; return i32(sizeof(cells)); };
+template<typename T> i32 variableOf = []<typename X>(X x) { X value = x; T other = 1; return pick(value) * 10 + pick(other); }(i64(1));
+i32 argument(i32 n = []<typename X>(X x) { X value = x; return pick(value); }(i64(1))) { return n; }
+template<typename T> class Holder
+{
+public:
+  i32 member = []<typename X>(X x) { X value = x; T other = 1; return pick(value) * 10 + pick(other); }(i64(1));
+  static inline i32 shared = []<typename X>(X x) { X value = x; T other = 1; return pick(value) * 10 + pick(other); }(i64(1));
+  i32 made;
+  constexpr Holder() : made([]<typename X>(X x) { X value = x; T other = 1; return pick(value) * 10 + pick(other); }(i64(1))) {}
+};
+
+i32 main()
+{
+  std::println("types ", types(), " ", Num<types()>::value);
+  std::println("values ", values(), " ", Num<values()>::value);
+  std::println("templates ", templates(), " ", Num<templates()>::value);
+  std::println("packs ", packs(), " ", Num<packs()>::value);
+  std::println("results ", results(), " ", Num<results()>::value);
+  std::println("inside ", inside(), " ", Num<inside()>::value);
+  std::println("nested ", nested());
+  std::println("instance ", instance<i16>(), " ", instance<i32>(), " ", Num<instance<i32>()>::value);
+  std::println("outside ", variable, " ", closure(i64(1)), " ", Num<closure(i8(1))>::value, " ", length(Num<3>{}), " ", Num<length(Num<4>{})>::value);
+  std::println("instances ", variableOf<i8>, " ", variableOf<i32>, " ", argument());
+  std::println("members ", Holder<i8>().member, " ", Holder<i32>().member, " ", Holder<i8>::shared, " ", Holder<i32>::shared, " ", Holder<i8>().made, " ", Holder<i32>().made);
+  return 0;
+}
