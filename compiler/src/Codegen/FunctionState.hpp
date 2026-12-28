@@ -250,6 +250,10 @@
       const std::vector<Stmt*>* path = nullptr;
     };
     ElementTyping elementTyping;
+    // While one element of a `for constexpr` is emitted: what is rewritten of the nodes wherever they are typed meanwhile
+    // (retypeForElement: for that element, for one of an expansion in the loop's body, in a lambda's there), put back before
+    // the next element's typing.
+    Rewrites* elementRewrites = nullptr;
     // In a lambda's call operator, the structured bindings its closure captured, each on its own
     // (CaptureSlot::binding): the field per hidden object and binding name, by copy holding the
     // value, by reference the place (isRef). A use of the binding reads it (bindingPlace), never the

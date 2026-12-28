@@ -134,6 +134,10 @@
     // (takeParams). The type of a parameter pack is a pattern of its own, walked for each of the pack's elements: with it an
     // expansion of n elements walked it n * n times. Null in any other walk.
     const FunctionDecl* typedAgain = nullptr;
+    // While a `for constexpr`'s body that every element's walk types in place is walked for one of them: what is rewritten
+    // of it (noteRewrite), put back after it. Of that re-typing: the code generator's, which puts back once it has emitted
+    // the element.
+    Rewrites* elementRewrites = nullptr;
     // Of that re-typing for one element of an expansion: the pattern the code generator emits for it, and those around that
     // one (TemplateArgs::elementPattern, patternsAround). Each is typed for its element (ElementScope); what is around them
     // keeps its packs whole, as the walk of the instance typed it. Null otherwise, and in the pattern emitted, which holds
@@ -2177,11 +2181,17 @@
     // being walked, which puts it back before it is walked again (Dependencies::putBackRewrites). Its next walk decides
     // anew: found as the last walk left it, `show(5)` packed for show(Text) kept calling it after show(i32) was added. A
     // build in its own process records no unit and notes nothing; nor does a rewrite of a list of the walk's own.
+    // In any build, a node that is walked again for the next element of a `for constexpr` has it put back before
+    // (elementRewrites).
     template<typename T>
     void noteRewrite(T& field)
     {
-      static_assert(std::is_trivially_copyable_v<T> && sizeof(T) <= sizeof(Rewrite::was));
-      if (reportingUnit && !activeSubst && static_cast<const void*>(&field) != localArguments)
+      static_assert(std::is_trivially_copyable_v<T> && sizeof(T) <= sizeof(Rewrites::Rewrite::was));
+      if (static_cast<const void*>(&field) == localArguments)
+        return;
+      if (elementRewrites)
+        elementRewrites->note(&field, sizeof(T));
+      else if (reportingUnit && (!activeSubst || plainElementWalks > 0))
         static_cast<Dependencies*>(const_cast<void*>(reportingUnit))->noteRewrite(&field, sizeof(T));
     }
     // (`2[a]`'s operands swapped: the base, the first index and which of them is evaluated first)
@@ -3132,8 +3142,8 @@
   // for args in the environment the lambda was written in, as runLambdaInstance types a generic one's instance's
   // own copy; element: again, for one element of a pack bound (its elementPacks and index, the
   // `if constexpr` branches the whole instance took kept when keepBranches), as typeFunctionFor
-  // retypes a function's copy (GlobalScope::retypeLambdaFor).
-  void typeLambdaCopy(LambdaExpr* l, const LambdaEnv& env, const Subst& args, const TemplateArgs* element, bool keepBranches)
+  // retypes a function's copy (GlobalScope::retypeLambdaFor; rewrites alike).
+  void typeLambdaCopy(LambdaExpr* l, const LambdaEnv& env, const Subst& args, const TemplateArgs* element, bool keepBranches, Rewrites* rewrites = nullptr)
   {
     ResolveStats scratch;
     Walker sub(*this, scratch, env.locals, env.tokensNow(), env.textNow());
@@ -3149,6 +3159,7 @@
     {
       sub.retypingElements = true;
       sub.keepConstexprBranches = keepBranches;
+      sub.elementRewrites = rewrites;
       if (element->elementPattern) // (else what the lambda is made for alone, which the environment says)
         sub.elementArgs = element;
     }

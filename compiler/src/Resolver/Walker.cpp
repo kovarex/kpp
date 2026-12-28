@@ -20645,6 +20645,10 @@ auto GlobalScope::Impl::Walker::forEachElement(const std::vector<Decl*>& packs, 
     elementWalks += i != 0; // (an `if constexpr` in a lambda in the pattern: every element's branch adds to those seen)
     {
       TrailScope trail(*this, true, uint32_t(i)); // (a lambda in the pattern: element i's closure)
+      ElementRewrites rewrites; // (each element is typed from the pattern as it is written, as a `for constexpr`'s are)
+      Restore rewritesRestore(elementRewrites);
+      if (count > 1)
+        elementRewrites = &rewrites;
       walk();
     }
     elementWalks -= i != 0;
@@ -26614,7 +26618,19 @@ auto GlobalScope::Impl::Walker::walkStmtUnchecked(Stmt* s) -> void
       bool generic = inGenericTemplate(); // (of what is around the loop: its own variable makes the body generic, unbound)
       locals.push(v->name, v);
       ++forConstexprDepth;
-      names.body(f->body);
+      // The code generator's retype for one element of this loop: the body typed for it, whose rewrites that puts back
+      // (elementRewrites).
+      const bool ofElement = activeSubst && activeSubst->find(v);
+      const size_t rewritesBefore = elementRewrites ? elementRewrites->list.size() : 0;
+      if (ofElement)
+        names.body(f->body);
+      else
+      {
+        ElementRewrites rewrites; // (each element is typed from the body as written, not as arranged for no element)
+        Restore rewritesRestore(elementRewrites);
+        elementRewrites = &rewrites;
+        names.body(f->body);
+      }
       --forConstexprDepth;
       // The body once per element, the variable bound to it, as the code generator emits it: wherever the elements are
       // known (a function that is no template, an instance), for what the body asserts of each (a failing static_assert
@@ -26651,6 +26667,8 @@ auto GlobalScope::Impl::Walker::walkStmtUnchecked(Stmt* s) -> void
         impl.copyElementBodies(f, elements, activeSubst, scope, bodyOf);
       if (listed && (open || checked))
       {
+        if (ofElement && elementRewrites)
+          elementRewrites->putBack(rewritesBefore); // (the body as it is written for the others, and for this one again)
         Subst bound = activeSubst ? *activeSubst : Subst{};
         // (bound already: codegen's retype of the body for one element, whose return type the others may give)
         const bool retyped = bound.find(v) != nullptr;
@@ -26682,10 +26700,18 @@ auto GlobalScope::Impl::Walker::walkStmtUnchecked(Stmt* s) -> void
             auto it = impl.instanceNameErrors.find(bodyOf);
             errorsBefore = it == impl.instanceNameErrors.end() ? 0 : it->second.size();
           }
-          const bool ownBody = i < f->elementBodies.size(); // (fewer copies: copyElementBodies)
-          Restore kept(localTypesKept);
-          localTypesKept = localTypesKept && !ownBody; // (a copy that has types of its own)
-          names.body(ownBody ? f->elementBodies[i] : f->body);
+          {
+            const bool ownBody = i < f->elementBodies.size(); // (fewer copies: copyElementBodies)
+            Restore kept(localTypesKept);
+            localTypesKept = localTypesKept && !ownBody; // (a copy that has types of its own)
+            // (what the walk rewrites of a body that the next element's walks too is put back, the last one's as well: a
+            // constant's run and the code generator type the body for each element again, from it as it is written)
+            ElementRewrites rewrites;
+            Restore rewritesRestore(elementRewrites);
+            if (!ownBody && elements.size() > 1)
+              elementRewrites = &rewrites;
+            names.body(ownBody ? f->elementBodies[i] : f->body);
+          }
           locals.pop(inner);
           if (everyAlternative)
           {

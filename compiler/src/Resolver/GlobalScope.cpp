@@ -4336,29 +4336,15 @@ static void walkForElement(Walker& w, const TemplateArgs& args)
   w.elementClosure = elementClosures;
 }
 
-const Ty* GlobalScope::typeFunctionFor(FunctionDecl* f, FunctionDecl* nodes, const TemplateArgs& args, const Ty* objectType,
-                                       const InstanceCopier* copier, bool retypingElements, bool keepBranches, const std::vector<Stmt*>* path,
-                                       bool checked)
+// w walks f's code under of's arguments, as Impl::setUpInitializerWalk does an initializer; objectType: what `this` points to, null
+// for the class it is in.
+template<typename Impl, typename Walker, typename Arguments>
+static void walkCodeOf(Impl& impl, Walker& w, FunctionDecl* f, const Arguments& of, const Ty* objectType)
 {
-  Impl& impl = *this->impl;
-  if (!f->file || !f->file->tokens)
-    return nullptr;
-  const Impl::ArgumentsOfCode of(impl, f, toSubst(args));
-  const Subst& subst = of.args;
-  ResolveStats scratch;
-  Impl::Walker w(impl, scratch, LocalStack(f), *f->file->tokens, f->file->text);
-  w.file = checked ? f->file : nullptr;
-  w.retypingElements = retypingElements;
-  w.localTypesKept = retypingElements || (copier && copier->keepClosures);
-  w.keepConstexprBranches = keepBranches;
-  w.retypePath = path;
-  if (retypingElements && f->body) // (a declaration alone, privateDefaultArguments', has its default arguments typed for the element)
-    w.typedAgain = f;
-  walkForElement(w, args);
   for (Decl* p = f; p; p = p->parent)
     for (Decl* tp : p->templateParams)
       w.locals.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
-  pushLoopVariables(w.locals, subst);
+  pushLoopVariables(w.locals, of.args);
   impl.pushEnclosingLocals(f, w.locals); // (a member function of a class a function's body declares)
   // The qualifier of an out-of-line definition (`ScrollBar<Policy>::ScrollBar`) is looked up
   // from the definition's own namespace, where the class is visible.
@@ -4366,20 +4352,42 @@ const Ty* GlobalScope::typeFunctionFor(FunctionDecl* f, FunctionDecl* nodes, con
   if (f->name.parts.size() > 1)
     w.scope = w.semanticScopeFor(f, f->name);
   Impl::walkUnder(w, of);
+  if (objectType)
+    w.thisType = impl.thisTypeOf(objectType);
+  else if (Decl* cls = Impl::enclosingClassDecl(w.scope))
+    w.thisType = impl.thisTypeOf(impl.substitute(impl.selfType(cls), of.args));
+}
+
+const Ty* GlobalScope::typeFunctionFor(FunctionDecl* f, FunctionDecl* nodes, const TemplateArgs& args, const Ty* objectType,
+                                       const InstanceCopier* copier, bool retypingElements, bool keepBranches, const std::vector<Stmt*>* path,
+                                       bool checked, Rewrites* rewrites)
+{
+  Impl& impl = *this->impl;
+  if (!f->file || !f->file->tokens)
+    return nullptr;
+  const Impl::ArgumentsOfCode of(impl, f, toSubst(args));
+  ResolveStats scratch;
+  Impl::Walker w(impl, scratch, LocalStack(f), *f->file->tokens, f->file->text);
+  w.file = checked ? f->file : nullptr;
+  w.retypingElements = retypingElements;
+  w.localTypesKept = retypingElements || (copier && copier->keepClosures);
+  w.keepConstexprBranches = keepBranches;
+  w.retypePath = path;
+  w.elementRewrites = rewrites;
+  if (retypingElements && f->body) // (a declaration alone, privateDefaultArguments', has its default arguments typed for the element)
+    w.typedAgain = f;
+  walkForElement(w, args);
+  walkCodeOf(impl, w, f, of, objectType);
   static bool debugCalls = getenv("KPP_DEBUG_CALLS") != nullptr;
   if (debugCalls)
   {
     std::string line = "retype " + impl.debugName(f->name.last().symbol) + ":";
-    for (const Subst::Pair& p : subst.pairs)
+    for (const Subst::Pair& p : of.args.pairs)
       line += " " + impl.debugName(static_cast<TemplateParamDecl*>(p.param)->name) + "=" + impl.types.toString(p.type, &impl.symbols);
     fprintf(stderr, "%s\n", line.c_str());
   }
-  if (objectType)
-    w.thisType = impl.thisTypeOf(objectType);
-  else if (Decl* cls = Impl::enclosingClassDecl(w.scope))
-    w.thisType = impl.thisTypeOf(impl.substitute(impl.selfType(cls), subst));
   if (copier)
-    impl.indexCopy(*copier, nodes, w.scope, &subst, nodes); // the copy's local classes and enums: scopes of their own members
+    impl.indexCopy(*copier, nodes, w.scope, &of.args, nodes); // the copy's local classes and enums: scopes of their own members
   w.returnFrames.push_back(nullptr);
   w.walkDecl(nodes);
   const Ty* deduced = w.returnFrames.back();
@@ -4389,9 +4397,10 @@ const Ty* GlobalScope::typeFunctionFor(FunctionDecl* f, FunctionDecl* nodes, con
   return impl.deducedShape(nodes->returnType && !nodes->trailingReturn ? w.typeOf(nodes->returnType) : nullptr, deduced);
 }
 
-void GlobalScope::retypeFor(FunctionDecl* f, const TemplateArgs& args, const Ty* objectType, bool packElement, const std::vector<Stmt*>* path)
+void GlobalScope::retypeFor(FunctionDecl* f, const TemplateArgs& args, const Ty* objectType, bool packElement, const std::vector<Stmt*>* path,
+                            Rewrites* rewrites)
 {
-  typeFunctionFor(f, f, args, objectType, nullptr, true, packElement, path);
+  typeFunctionFor(f, f, args, objectType, nullptr, true, packElement, path, false, rewrites);
 }
 
 FunctionDecl* GlobalScope::instanceBody(FunctionDecl* f, const TemplateArgs& args, const Ty* objectType)
@@ -4991,7 +5000,7 @@ Expr* GlobalScope::instanceInitializer(VariableDecl* v, const TemplateArgs& args
   return record->init;
 }
 
-void GlobalScope::typeInitializerFor(VariableDecl* v, Expr* init, const TemplateArgs& args, const InstanceCopier* copier, bool keepBranches)
+void GlobalScope::typeInitializerFor(VariableDecl* v, Expr* init, const TemplateArgs& args, const InstanceCopier* copier, bool keepBranches, Rewrites* rewrites)
 {
   if (!v->file || !v->file->tokens)
     return;
@@ -5002,6 +5011,7 @@ void GlobalScope::typeInitializerFor(VariableDecl* v, Expr* init, const Template
   w.retypingElements = !copier;
   w.localTypesKept = !copier || copier->keepClosures;
   w.keepConstexprBranches = keepBranches;
+  w.elementRewrites = rewrites;
   walkForElement(w, args);
   impl.walkInitializerCopy(w, v, of, init, copier);
 }
@@ -5016,9 +5026,9 @@ Expr* GlobalScope::privateInitializer(VariableDecl* v, Expr* init, const Templat
   return copy;
 }
 
-void GlobalScope::retypeInitializerFor(VariableDecl* v, Expr* init, const TemplateArgs& args, bool packElement)
+void GlobalScope::retypeInitializerFor(VariableDecl* v, Expr* init, const TemplateArgs& args, bool packElement, Rewrites* rewrites)
 {
-  typeInitializerFor(v, init, args, nullptr, packElement);
+  typeInitializerFor(v, init, args, nullptr, packElement, rewrites);
 }
 
 FunctionDecl* GlobalScope::privateDefaultArguments(FunctionDecl* f, const TemplateArgs& args, const Ty* objectType)
@@ -5159,11 +5169,11 @@ FunctionDecl* GlobalScope::contextOfCopy(LambdaExpr* l, Decl* context)
   return own;
 }
 
-void GlobalScope::retypeLambdaFor(const Ty* lambdaTy, LambdaExpr* body, const TemplateArgs& args, bool packElement)
+void GlobalScope::retypeLambdaFor(const Ty* lambdaTy, LambdaExpr* body, const TemplateArgs& args, bool packElement, Rewrites* rewrites)
 {
   Impl::LambdaEnv env;
   if (body && impl->lambdaEnvOf(lambdaTy, env))
-    impl->typeLambdaCopy(body, env, toSubst(args), &args, packElement);
+    impl->typeLambdaCopy(body, env, toSubst(args), &args, packElement, rewrites);
 }
 
 size_t GlobalScope::scopeCount() const { return impl->scopes.load(); }
