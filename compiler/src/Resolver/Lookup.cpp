@@ -1093,6 +1093,16 @@ auto GlobalScope::Impl::noteRelations(Scope* s) -> void
   relationScopes.push_back(s);
 }
 
+auto GlobalScope::Impl::isDependentBase(const Ty* base) -> bool
+{
+  if (!base || types.isDependent(base))
+    return base != nullptr;
+  // (`struct Own : Base` in a function template that declares Base: until 2026-12-28 Base's enumerators and types hid the
+  // function's own and the program's of the same names in Own's code, silently)
+  Decl* d = types.unqualified(base)->decl;
+  return d && d->kind == NodeKind::ClassDecl && declaredInFunction(d) && holdsTemplateParams(namesAround(d));
+}
+
 auto GlobalScope::Impl::ensureBases(Scope* cls, int depth) -> void
 {
   recordUse(USE_ScopeRelations, cls);
@@ -1129,7 +1139,7 @@ auto GlobalScope::Impl::ensureBases(Scope* cls, int depth) -> void
           if (const Ty* u = bt ? types.unqualified(bt) : nullptr; u && u->kind == TyKind::DependentMember && !u->isDependentTrait())
             continue;
           bases.push_back(s);
-          dependent.push_back(bt && types.isDependent(bt));
+          dependent.push_back(isDependentBase(bt));
         }
     cls->baseScopes = std::move(bases);
     cls->baseScopeDependent = std::move(dependent);
