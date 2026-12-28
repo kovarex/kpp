@@ -1092,11 +1092,11 @@ each element has its own of (a local class or enum, a static or thread_local var
 of the body per element, made only for a body that declares one, a local class seeing the loop variables as an
 instance's classes see its arguments.
 
-A compile-time evaluation runs a for constexpr: the body once per element, the variable bound as the code generator
-binds it, `break`, `continue` and `return` as at run time, over `types<...>`, a list of constants, `members(T)` and
-`alternatives(U)`. `template<typename T> constexpr bool firstMemberConvertsImplicitly() { for constexpr (auto m :
-members(T)) return std::isConvertible<m.type, T>; return false; }` is a constant, in `if constexpr` and
-`static_assert`.
+A compile-time evaluation runs a for constexpr: the body once per element, typed for that element as the code generator
+types it, `break`, `continue` and `return` as at run time, over `types<...>`, a list of constants, `members(T)`,
+`enumerators(E)` and `alternatives(U)`, and the cases it writes in a switch, a typed union's `u[]` included (8.5).
+`template<typename T> constexpr bool firstMemberConvertsImplicitly() { for constexpr (auto m : members(T)) return
+std::isConvertible<m.type, T>; return false; }` is a constant, in `if constexpr` and `static_assert`.
 
 At namespace and class scope the body may hold function definitions and explicit specializations, which share their
 spelled name and differ by the element's type (overloads); it may not declare data members or variables, as there is

@@ -9756,6 +9756,21 @@ auto GlobalScope::Impl::constUnionTag(const ConstValue& v, int depth) -> std::op
   return (*v.parts)[u->tagAt];
 }
 
+auto GlobalScope::Impl::constAlternativeNamed(Expr* index, const TypeContext& ctx, int depth) -> std::optional<ConstValue>
+{
+  // (`u[a]`, a the variable of `for constexpr (auto a : alternatives(U))`, which each statement with a `u[]` is written with:
+  // until 2026-12-24 no constant)
+  if (index && (index->kind == NodeKind::NameExpr || index->kind == NodeKind::IndexExpr))
+  {
+    const Ty* t = descriptorTypeOf(index, ctx);
+    t = t ? types.stripRef(t) : nullptr;
+    size_t at = 0;
+    if (t && t->kind == TyKind::Member && Walker::alternativeOf(t, at))
+      return ConstValue::integer(int64_t(at), types.sizeType());
+  }
+  return constValue(index, ctx, depth + 1);
+}
+
 auto GlobalScope::Impl::constUnionAlternative(const ConstValue& v, int64_t which, int depth) -> std::optional<ConstValue>
 {
   std::optional<ConstValue> tag = constUnionTag(v, depth);
@@ -15198,7 +15213,7 @@ auto GlobalScope::Impl::constPlaceOf(Expr* e, const TypeContext& ctx, int depth,
     {
       // `v[V::Number]` of a typed union (design.md 8.5): the alternative the enumerator names, which
       // the union must hold (it was no constant at compile time).
-      const std::optional<ConstValue> which = constValue(x->args[0], ctx, depth + 1);
+      const std::optional<ConstValue> which = constAlternativeNamed(x->args[0], ctx, depth + 1);
       const std::optional<ConstValue> tag = constUnionTag(*array, depth);
       if (!tag || !which || which->kind != ConstValue::Kind::Int || which->i < 0 || !u->alternative(size_t(which->i)))
         return std::nullopt;
@@ -16102,7 +16117,7 @@ auto GlobalScope::Impl::constIndex(IndexExpr* x, const TypeContext& ctx, int dep
   // `D[U::A]` of a typed union no place holds (a constexpr global's, a call's result): the alternative the tag names.
   if (constUnionTag(*base, depth + 1))
   {
-    std::optional<ConstValue> which = constValue(x->args[0], ctx, depth + 1);
+    std::optional<ConstValue> which = constAlternativeNamed(x->args[0], ctx, depth + 1);
     return which && which->kind == ConstValue::Kind::Int ? constUnionAlternative(*base, which->i, depth + 1) : std::nullopt;
   }
   if (base->isObject() && base->type && types.unqualified(base->type)->kind == TyKind::Class)
@@ -17479,7 +17494,7 @@ auto GlobalScope::Impl::constAssignedAlternative(IndexExpr* named, const ConstOb
   if (!object && ran && ran->isObject() && ran->type)
     object = constMaterialize(*ran, ran->type);
   const std::optional<ConstUnion> u = object && object->writable() ? constUnion(object->type, depth) : std::nullopt;
-  const std::optional<ConstValue> which = u ? constValue(named->args[0], ctx, depth + 1) : std::nullopt;
+  const std::optional<ConstValue> which = u ? constAlternativeNamed(named->args[0], ctx, depth + 1) : std::nullopt;
   const std::optional<ConstValue> whole = which ? constRead(*object) : std::nullopt;
   const std::optional<ConstValue> tag = whole ? constUnionTag(*whole, depth) : std::nullopt;
   if (!tag || which->kind != ConstValue::Kind::Int || which->i < 0 || !u->alternative(size_t(which->i)))
@@ -17819,8 +17834,16 @@ auto GlobalScope::Impl::hasNestedLabel(Stmt* s, int depth) -> bool
     case NodeKind::ForStmt: return hasNestedLabel(static_cast<ForStmt*>(s)->body, depth + 1);
     case NodeKind::WhileStmt: return hasNestedLabel(static_cast<WhileStmt*>(s)->body, depth + 1);
     case NodeKind::DoStmt: return hasNestedLabel(static_cast<DoStmt*>(s)->body, depth + 1);
-    // (`for constexpr (i32 v : {0, 1, 2}) case v: r = v;`: until 2026-12-25 no label, and the switch took none of them, silently)
-    case NodeKind::ForConstexprStmt: return hasNestedLabel(static_cast<ForConstexprStmt*>(s)->body, depth + 1);
+    case NodeKind::ForConstexprStmt:
+    {
+      // (the labels directly in one that stands directly in the switch's body are the switch's: constSwitchParts)
+      Stmt* body = static_cast<ForConstexprStmt*>(s)->body;
+      if (depth > 1)
+        return hasNestedLabel(body, depth + 1);
+      auto nested = [](Stmt* inner) { return inner && inner->kind != NodeKind::CaseStmt && inner->kind != NodeKind::DefaultStmt && hasNestedLabel(inner, 2); };
+      const Span<Stmt*> inBlock = body && body->kind == NodeKind::BlockStmt ? static_cast<BlockStmt*>(body)->stmts : Span<Stmt*>{};
+      return inBlock.empty() ? nested(body) : std::any_of(inBlock.begin(), inBlock.end(), nested);
+    }
     default: return false; // a nested switch has labels of its own
   }
 }
@@ -18049,6 +18072,46 @@ GlobalScope::Impl::ConstLoopElement::ConstLoopElement(Impl& impl, const ForConst
   ctx.locals = &locals;
 }
 
+auto GlobalScope::Impl::constSwitchParts(BlockStmt* body, bool implicitBreaks, const TypeContext& ctx, std::vector<ConstBinding>& env,
+                                         std::vector<ConstSwitchPart>& out, int depth) -> bool
+{
+  auto isLabel = [](Stmt* s) { return s && (s->kind == NodeKind::CaseStmt || s->kind == NodeKind::DefaultStmt); };
+  auto partsOf = [](Stmt* s) { return s && s->kind == NodeKind::BlockStmt ? static_cast<BlockStmt*>(s)->stmts : Span<Stmt*>{}; };
+  std::optional<LocalStack> declared; // (what the body declares before a loop is in scope in the loop's list)
+  TypeContext seen = ctx;
+  ConstHidden hidden(env);
+  bool labelled = false;
+  for (Stmt* s : body->stmts)
+  {
+    auto* loop = s && s->kind == NodeKind::ForConstexprStmt ? static_cast<ForConstexprStmt*>(s) : nullptr;
+    const Span<Stmt*> written = loop ? partsOf(loop->body) : Span<Stmt*>{};
+    if (!loop || !(isLabel(loop->body) || std::any_of(written.begin(), written.end(), isLabel)))
+    {
+      out.push_back({s});
+      labelled = labelled || isLabel(s);
+      if (!labelled || !implicitBreaks)
+      {
+        constDeclaredNames(s, ctx, declared, seen, hidden);
+        constVariableNames(s, declared, seen);
+      }
+      continue;
+    }
+    labelled = true;
+    std::vector<std::pair<const Ty*, Stmt*>> elements;
+    if (!constForConstexprBodies(loop, seen, elements, depth + 1))
+      return false;
+    for (size_t round = 0; round < elements.size(); ++round)
+    {
+      const auto& [element, code] = elements[round];
+      if (isLabel(code))
+        out.push_back({code, loop, element, round});
+      for (Stmt* inner : partsOf(code))
+        out.push_back({inner, loop, element, round});
+    }
+  }
+  return true;
+}
+
 auto GlobalScope::Impl::constForConstexprElements(ForConstexprStmt* f, const TypeContext& ctx, std::vector<const Ty*>& out, int depth) -> bool
 {
   // The elements as Walker::forConstexprElements and the code generator list them.
@@ -18126,8 +18189,15 @@ auto GlobalScope::Impl::reflectionListType(Node* list, const TypeContext& ctx, c
   if (!listed)
     return false;
   which = *listed;
-  NamedType named = typeNamedBy(static_cast<NameExpr*>(c->args[0]));
-  cls = convertType(&named, ctx, depth + 1);
+  auto* subject = static_cast<NameExpr*>(c->args[0]);
+  if (subject->name.parts.size() == 1 && symbols.name(subject->name.parts[0].symbol).starts_with("__kpp_union"))
+    // (the switch that the parser writes for a typed union's `u[]`, whose variable this is: Walker::reflectedType)
+    cls = subject->ty && subject->ty->isKnown() && !types.isDependent(subject->ty) ? subject->ty : typeOfSignatureExpression(subject, ctx);
+  else
+  {
+    NamedType named = typeNamedBy(subject);
+    cls = convertType(&named, ctx, depth + 1);
+  }
   cls = cls ? types.unqualified(types.stripRef(cls)) : nullptr;
   return cls && cls->kind == (which == ReflectionList::Enumerators ? TyKind::Enum : TyKind::Class) && !types.isDependent(cls) && !mentionsUnknown(cls);
 }
@@ -19329,13 +19399,20 @@ auto GlobalScope::Impl::constStatementIn(Stmt* s, const TypeContext& ctx, std::v
       }
       if (!value || value->isFloat())
         return ConstFlow::Failed;
-      Span<Stmt*> stmts = static_cast<BlockStmt*>(sw->body)->stmts;
       // Under --no-implicit-fallthrough each label begins a group of its own, and a group whose end is reached breaks
       // unless it ends with `fallthrough;` (design.md "No implicit fallthrough"): `case A: case B: x();` runs
       // nothing for A.
       // (Not a C header's: C's switch is C's, SwitchStmt::cRules.)
       bool implicitBreaks = noImplicitFallthroughOn() && !sw->cRules;
-      auto isLabel = [&](size_t i) { return stmts[i] && (stmts[i]->kind == NodeKind::CaseStmt || stmts[i]->kind == NodeKind::DefaultStmt); };
+      // Until 2026-12-24 a for constexpr among the statements was one of them, whose labels nobody saw: `switch (n) { for
+      // constexpr (i32 k : {1, 2, 4}) case k: return k; default: return 0; }`, and a statement with a typed union's `u[]`, ran
+      // the default, or nothing, for every value in a constant, silently.
+      std::vector<ConstSwitchPart> stmts;
+      if (!constSwitchParts(static_cast<BlockStmt*>(sw->body), implicitBreaks, outer, env, stmts, depth + 1))
+        return ConstFlow::Failed;
+      auto isLabel = [&](size_t i) { return stmts[i].s && (stmts[i].s->kind == NodeKind::CaseStmt || stmts[i].s->kind == NodeKind::DefaultStmt); };
+      // (what an element's statements declare is in scope up to the end of the element)
+      auto beginsElement = [&](size_t i) { return stmts[i].loop && (i == 0 || stmts[i].loop != stmts[i - 1].loop || stmts[i].round != stmts[i - 1].round); };
       // What the body declares before a statement is in scope there, a label's value included, as the walk has it
       // (walkSwitchBody): in C++'s one block every declaration before it, those the jump to its label passes too; in kpp's
       // groups what the body declares before its first label (`using enum Kind;` before `case Motion:`), and a group's
@@ -19346,32 +19423,55 @@ auto GlobalScope::Impl::constStatementIn(Stmt* s, const TypeContext& ctx, std::v
       auto declaredBefore = [&](size_t end, std::optional<LocalStack>& names, TypeContext& seen)
       {
         for (size_t i = 0; i < end && !(implicitBreaks && isLabel(i)); ++i)
-        {
-          constDeclaredNames(stmts[i], outer, names, seen, hidden);
-          constVariableNames(stmts[i], names, seen);
-        }
+          if (!stmts[i].loop)
+          {
+            constDeclaredNames(stmts[i].s, outer, names, seen, hidden);
+            constVariableNames(stmts[i].s, names, seen);
+          }
       };
       size_t start = stmts.size(), fallback = stmts.size();
       std::optional<LocalStack> labelNames; // (what the labels' values see, gathered as the search goes)
       TypeContext seen = outer;
+      struct ElementScope // of a for constexpr's element: its variable, and what its statements declare
+      {
+        ConstLoopElement element;
+        std::optional<LocalStack> names;
+        TypeContext seen;
+        ConstHidden hidden;
+
+        ElementScope(Impl& impl, const ConstSwitchPart& part, const TypeContext& around, std::vector<ConstBinding>& env)
+          : element(impl, part.loop, part.element, around, env), seen(element.ctx), hidden(env) {}
+      };
+      std::optional<ElementScope> round;
       bool labelled = false;
       for (size_t i = 0; i < stmts.size() && start == stmts.size(); ++i)
       {
+        Stmt* const statement = stmts[i].s;
         labelled = labelled || isLabel(i);
-        if (!labelled || !implicitBreaks)
+        if (!stmts[i].loop || beginsElement(i))
+          round.reset();
+        if (beginsElement(i))
+          round.emplace(*this, stmts[i], seen, env);
+        if (round)
         {
-          constDeclaredNames(stmts[i], outer, labelNames, seen, hidden);
-          constVariableNames(stmts[i], labelNames, seen);
+          constDeclaredNames(statement, round->element.ctx, round->names, round->seen, round->hidden);
+          constVariableNames(statement, round->names, round->seen);
         }
-        if (stmts[i] && stmts[i]->kind == NodeKind::DefaultStmt)
+        else if (!labelled || !implicitBreaks)
+        {
+          constDeclaredNames(statement, outer, labelNames, seen, hidden);
+          constVariableNames(statement, labelNames, seen);
+        }
+        if (statement && statement->kind == NodeKind::DefaultStmt)
           fallback = i;
-        if (!stmts[i] || stmts[i]->kind != NodeKind::CaseStmt)
+        if (!statement || statement->kind != NodeKind::CaseStmt)
           continue;
-        auto* label = static_cast<CaseStmt*>(stmts[i]);
+        auto* label = static_cast<CaseStmt*>(statement);
+        const TypeContext& here = round ? round->seen : seen;
         if (label->rangeEnd)
         {
           // `case 1 ... 3:`, the values from its first to its last
-          std::optional<ConstValue> first = constValue(label->value, seen, depth + 1), last = first ? constValue(label->rangeEnd, seen, depth + 1) : std::nullopt;
+          std::optional<ConstValue> first = constValue(label->value, here, depth + 1), last = first ? constValue(label->rangeEnd, here, depth + 1) : std::nullopt;
           std::optional<ConstValue> from = last ? constArith().binary(P::GreaterEq, *value, *first) : std::nullopt;
           std::optional<ConstValue> to = from ? constArith().binary(P::LessEq, *value, *last) : std::nullopt;
           if (!to)
@@ -19383,7 +19483,7 @@ auto GlobalScope::Impl::constStatementIn(Stmt* s, const TypeContext& ctx, std::v
         // (`case A, B, C:`: any of its values picks it)
         for (size_t k = 0; k <= label->moreValues.size() && start == stmts.size(); ++k)
         {
-          std::optional<ConstValue> v = constValue(k == 0 ? label->value : label->moreValues[k - 1], seen, depth + 1);
+          std::optional<ConstValue> v = constValue(k == 0 ? label->value : label->moreValues[k - 1], here, depth + 1);
           std::optional<ConstValue> same = v ? constArith().binary(P::EqEq, *value, *v) : std::nullopt;
           if (!same)
             return ConstFlow::Failed;
@@ -19392,19 +19492,40 @@ auto GlobalScope::Impl::constStatementIn(Stmt* s, const TypeContext& ctx, std::v
         }
       }
       if (start == stmts.size())
+      {
         start = fallback;
+        // A value that no case of a kpp enumeration's has: the program stops there (design.md 8.4), which is no constant.
+        // (Until 2026-12-24 the constant went on after the switch.)
+        const Ty* switched = value->type ? types.unqualified(types.stripRef(value->type)) : nullptr;
+        if (start == stmts.size() && switched && switched->kind == TyKind::Enum)
+          if (Decl* def = this->outer->definitionOf(switched->decl); def && def->kind == NodeKind::EnumDecl && static_cast<EnumDecl*>(def)->isKpp)
+          {
+            if (constWhy().empty())
+              constWhy() = "an invalid value in a switch on " + this->outer->writtenName(def);
+            return ConstFlow::Failed;
+          }
+      }
       std::optional<LocalStack> headNames, groupNames;
       TypeContext head = outer;
+      round.reset();
       hidden.show(); // (the search for a label may have gone past the default's)
       declaredBefore(start, headNames, head);
       TypeContext inner = head;
+      size_t roundMark = groupMark; // (each element of a for constexpr is a scope of its own, as the code generator has it)
       enum class Last { Label, Fallthrough, Statement } last = Last::Label;
       for (size_t i = start; i < stmts.size(); ++i)
       {
         bool label = isLabel(i);
         if (implicitBreaks && label && i != start && last != Last::Fallthrough)
           break;
-        if (implicitBreaks && label)
+        Stmt* const statement = stmts[i].s;
+        if (round && (!stmts[i].loop || beginsElement(i)))
+        {
+          if (!constEndLocals(env, roundMark, depth))
+            return ConstFlow::Failed;
+          round.reset();
+        }
+        if (implicitBreaks && (stmts[i].loop ? beginsElement(i) : label))
         {
           // A group's names and variables end with it. (Until 2026-12-24 its variables went on into the group it falls into:
           // `case 1: i32 count = 7; fallthrough; case 2: sum += count;` added 7 where the count around the switch is 9, silently.)
@@ -19414,18 +19535,37 @@ auto GlobalScope::Impl::constStatementIn(Stmt* s, const TypeContext& ctx, std::v
           groupNames.reset();
           inner = head;
         }
-        constDeclaredNames(stmts[i], head, groupNames, inner, hiddenInGroup);
-        ConstFlow flow = constStatement(stmts[i], inner, env, result, depth + 1);
+        if (stmts[i].loop && !round)
+        {
+          roundMark = env.size();
+          round.emplace(*this, stmts[i], inner, env);
+          size_t first = i; // (what the element declares before the label that was jumped to)
+          while (!beginsElement(first))
+            --first;
+          for (size_t k = first; k < i; ++k)
+          {
+            constDeclaredNames(stmts[k].s, round->element.ctx, round->names, round->seen, round->hidden);
+            constVariableNames(stmts[k].s, round->names, round->seen);
+          }
+        }
+        if (round)
+          constDeclaredNames(statement, round->element.ctx, round->names, round->seen, round->hidden);
+        else
+          constDeclaredNames(statement, head, groupNames, inner, hiddenInGroup);
+        ConstFlow flow = constStatement(statement, round ? round->seen : inner, env, result, depth + 1);
         if (flow == ConstFlow::Break)
           break;
         if (flow != ConstFlow::Next)
           return flow; // a return, a failure, or a continue of the loop around the switch
-        constVariableNames(stmts[i], groupNames, inner);
+        if (round)
+          constVariableNames(statement, round->names, round->seen);
+        else
+          constVariableNames(statement, groupNames, inner);
         if (label)
           last = Last::Label;
-        else if (stmts[i] && stmts[i]->kind == NodeKind::FallthroughStmt)
+        else if (statement && statement->kind == NodeKind::FallthroughStmt)
           last = Last::Fallthrough;
-        else if (stmts[i] && stmts[i]->kind != NodeKind::EmptyStmt)
+        else if (statement && statement->kind != NodeKind::EmptyStmt)
           last = Last::Statement;
       }
       return ConstFlow::Next;
