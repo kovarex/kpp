@@ -70,6 +70,26 @@ std::string withoutComdats(const std::string& text)
 
 void withUnwindTables(std::string& text, std::string_view attributes);
 
+// The processor that a function of an optimized build is compiled for, which the function says itself, as clang's own do: the
+// link generates its code (ThinLTO, --lto full), and clang's driver names no processor to lld-link, ld64.lld and Apple's
+// linker (to lld's ELF and MinGW drivers it does, -plugin-opt=mcpu=). LLVM tunes x86-64 code of no named processor for an
+// i586, and compiles arm64 code for the first ARMv8.0. Until 2026-12-28 a release build for Windows copied 64 bytes in eight
+// moves of 8, not four of 16, and one for Apple Silicon made an atomic addition a loop, not one instruction. The processors
+// are the oldest that these programs run on: any x86-64 one, tuned as clang tunes for it, and those of Apple's oldest
+// machines, clang's defaults. Nothing where --clang-flags name a processor or a tuning, which these would take the place of.
+static std::string processorAttributes(const Options& options)
+{
+  const Target& target = options.target;
+  if (!options.optimize || !(target.msvc() || target.mac()))
+    return "";
+  for (const std::string& flag : splitFlags(options.clangFlags))
+    if (flag.starts_with("-march=") || flag.starts_with("-mcpu=") || flag.starts_with("-mtune="))
+      return "";
+  if (!target.arm64())
+    return " \"target-cpu\"=\"x86-64\" \"tune-cpu\"=\"generic\"";
+  return target.ios && !target.simulator ? " \"target-cpu\"=\"apple-a7\"" : " \"target-cpu\"=\"apple-m1\"";
+}
+
 // A module's text as its target takes it, changed in place: every function with unwind tables (and the sanitizer's
 // attribute, without which clang's instrumentation leaves a function out: --sanitize), and no COMDAT
 // on Mach-O. On macOS the tables are compact unwind's, as clang makes them there: synchronous
@@ -87,7 +107,7 @@ static std::string targetAttributes(const Options& options)
   attributes += options.sanitizeAddress ? " sanitize_address" : options.sanitizeThread ? " sanitize_thread" : "";
   if (mac)
     attributes += options.target.arm64() ? " \"frame-pointer\"=\"non-leaf\"" : " \"frame-pointer\"=\"all\"";
-  return attributes;
+  return attributes + processorAttributes(options);
 }
 
 // --sanitize-callbacks in an optimized build: LLVM's pass declares, beside each function it calls, that function's

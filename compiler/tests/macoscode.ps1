@@ -8,6 +8,8 @@
 #    without unwind information: its tables were DWARF's FDEs (asynchronous tables, no frame pointers, kpp's personality
 #    none of Darwin's), which ld64.lld dropped from a ThinLTO build's objects, and no handler of main was found
 #    (language/rethrow_from_nested_catch_release: "unhandled exception").
+# 3. A release build's code is for Apple's processors, from the M1 on: ld64.lld is told none, and an atomic addition was the
+#    first ARMv8.0's loop round an exclusive load and store (until 2026-12-28; ModuleCompile.cpp's processorAttributes).
 param([string]$KppExe = "$PSScriptRoot\..\build\kpp.exe")
 $ErrorActionPreference = 'Stop'
 $work = Join-Path $PSScriptRoot '..\build\tests\macoscode'
@@ -77,6 +79,30 @@ else
   }
 }
 
+# 3. The atomic addition of a release build's executable.
+Set-Content -Encoding ascii "$work\count.kpp" @'
+[[noinline]] i32 countOne(std::Atomic<i32>& count)
+{
+  return count.fetchAdd(1);
+}
+
+i32 main(i32 argc, char** /*argv*/)
+{
+  std::Atomic<i32> count(argc);
+  countOne(count);
+  std::println(count.load());
+  return 0;
+}
+'@
+$ErrorActionPreference = 'Continue'
+$out = & $KppExe --target macos --sysroot $sdk --release --modules 4 --defer-link --exe "$work\count" "$work\count.kpp" 2>&1 | Out-String
+$code = $LASTEXITCODE
+$linked = if (Test-Path "$work\count.link.command") { cmd /c "$(Get-Content "$work\count.link.command" -Raw) 2>&1" | Out-String }
+$text = if (Test-Path "$work\count") { & "$tools\llvm-objdump.exe" -d "$work\count" 2>&1 | Out-String } else { '' }
+$ErrorActionPreference = 'Stop'
+if ($text -notmatch '\sldaddal\s') { Fail "a release build's atomic addition is not one instruction (exit $code): $out$linked" }
+if ($text -match '\s(ldaxr|ldxr)\s') { Fail "a release build's atomic addition is a loop round an exclusive load" }
+
 if (Test-Path $work) { cmd /c rd /s /q "$work" }
-if ($failed -eq 0) { "ok   macos code: thread_locals through llvm.threadlocal.address, a release build's catching main has compact unwind with its LSDA" }
+if ($failed -eq 0) { "ok   macos code: thread_locals through llvm.threadlocal.address, a release build's catching main has compact unwind with its LSDA, its atomic addition is one instruction" }
 exit $failed

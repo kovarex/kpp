@@ -80,6 +80,11 @@ api-ms-win-crt DLL), and lld's LTO puts every function and datum in a section of
 tests\lto.ps1 builds a program both ways for Windows and windows-gnu; tests\project.ps1 builds a configuration with
 `--lto full` and C flags of its own.
 
+**Processors.** Optimized code runs on any x86-64 processor and is tuned for those of today (clang's generic tuning).
+For Apple's arm64 it is for clang's default processor there and all later ones: the M1 on macOS, the A7 on iOS. Each
+function names its processor, as clang's own do, because lld-link, ld64.lld and Apple's linker, which generate the
+code, are told none. tests\lto.ps1 checks it for Windows, tests\macoscode.ps1 for macOS.
+
 **Profile guided optimization.** A program can be optimized for what it is seen to do: which functions run often, which
 way a branch mostly goes, how many times a loop runs. It takes two builds with a run of the first between them:
 

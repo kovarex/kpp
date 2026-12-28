@@ -4,7 +4,7 @@
 # Builds a spec whose functions cross modules (language/static_local_constant_initialization) for
 # Windows (Visual Studio's clang, lld-link) and, where run_tests' llvm-mingw is, windows-gnu (lld's
 # MinGW driver, which has no partitions), runs each, and checks the link's options; --lto and
-# --opt-level's other values are errors. run_tests.cmd runs it.
+# --opt-level's other values are errors. Last, what the link's code is tuned for. run_tests.cmd runs it.
 param([string]$KppExe = "$PSScriptRoot\..\build\kpp.exe")
 $ErrorActionPreference = 'Stop'
 $work = Join-Path $PSScriptRoot '..\build\tests\lto'
@@ -70,6 +70,36 @@ foreach ($wrong in @(@('--lto', 'fast', 'thin or full'), @('--opt-level', '1', '
   $output = Native @('--quiet', '--release', $wrong[0], $wrong[1], '--exe', "$work\wrong.exe", $source)
   if ($code -ne 2 -or $output -notmatch [regex]::Escape($wrong[2])) { $failed += "$($wrong[0]) $($wrong[1]): exit $code, not an error naming '$($wrong[2])'`n$output" }
 }
+# The link's code is for the processors of today: lld-link is told none, and LLVM tuned the functions, which named none, for an
+# i586 (until 2026-12-28 64 bytes were copied in eight moves of 8, not four of 16; ModuleCompile.cpp's processorAttributes).
+$copy = "$work\copy.kpp"
+Set-Content -Encoding ascii $copy @'
+struct Row { f32 x = 0; f32 y = 0; f32 z = 0; f32 w = 0; };
+struct Matrix { Row rows[4]; };
+
+[[noinline]] void copyMatrix(Matrix& to, const Matrix& from)
+{
+  to = from;
+}
+
+i32 main(i32 argc, char** /*argv*/)
+{
+  Matrix one, two;
+  one.rows[3].w = f32(argc);
+  copyMatrix(two, one);
+  std::println(two.rows[3].w);
+  return 0;
+}
+'@
+foreach ($lto in 'thin', 'full')
+{
+  $asm = "$work\copy-$lto.s"
+  $output = Native @('--quiet', '--release', '--lto', $lto, '--modules', '4', '--emit-asm', $asm, '--exe', "$work\copy-$lto.exe", $copy)
+  $text = if (Test-Path $asm) { Get-Content -Raw $asm } else { '' }
+  $body = [regex]::Match($text, '(?ms)^"?copyMatrix[^\r\n]*?:.*?^\s+ret').Value
+  $moves = [regex]::Matches($body, '\bmovups\b').Count
+  if ($code -ne 0 -or $moves -ne 8) { $failed += "--lto ${lto}: a copy of 64 bytes has $moves moves of 16 bytes, not 8 (exit $code)`n$output`n$body" }
+}
 if ($failed.Count) { $failed | ForEach-Object { "FAIL lto: $_" }; exit 1 }
-"ok   lto: --lto full (four modules, one, -O3) and ThinLTO at -O3 for $(($targets | ForEach-Object { $_[0] }) -join ' and '), their links' options; other values are errors"
+"ok   lto: --lto full (four modules, one, -O3) and ThinLTO at -O3 for $(($targets | ForEach-Object { $_[0] }) -join ' and '), their links' options, code for the processors of today; other values are errors"
 exit 0
