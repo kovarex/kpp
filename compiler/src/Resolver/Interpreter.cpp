@@ -12288,6 +12288,27 @@ auto GlobalScope::Impl::constMemberPointerRead(BinaryExpr* b, const TypeContext&
 
 auto GlobalScope::Impl::constRangeEnd(const ConstValue& range, const Ty* object, uint32_t symbol, const ConstPlace& at, const TypeContext& ctx, int depth) -> std::optional<ConstValue>
 {
+  // (until 2026-12-28 the value of the one it refers to was taken, whatever its copy or move constructor does, silently)
+  auto run = [&](FunctionDecl* f, const Subst& args, const std::vector<ConstValue>& values, std::optional<ConstValue>* self, const ConstPlace* selfPlace,
+                 const std::vector<std::optional<ConstPlace>>* places, const std::vector<uint8_t>* categories) -> std::optional<ConstValue>
+  {
+    const Ty* result = constResultType(f, args);
+    const bool refers = result && result->isReference();
+    std::optional<ConstPlace> place;
+    std::optional<ConstValue> value = constCallOn(f, args, values, self, depth + 1, selfPlace, places, categories, refers ? &place : nullptr);
+    if (value && place)
+    {
+      place->type = result->inner;
+      place->readOnly = place->readOnly || result->inner->isConst;
+      value = constRead(*place);
+    }
+    if (!refers || !value || !value->isObject())
+      return value;
+    const uint8_t category = result->kind == TyKind::RRef ? 2 : 1;
+    const std::optional<std::optional<ConstValue>> made =
+      constMakeFrom(types.stripRef(result), ConstObject{*value, category, std::move(place), result}, true, depth + 1);
+    return made ? *made : value;
+  };
   if (instanceMember(range.type, symBegin, depth).found != Found::No && instanceMember(range.type, symEnd, depth).found != Found::No)
   {
     MemberFunctions members = constMembersNamed(range.type, symbol, depth);
@@ -12296,7 +12317,7 @@ auto GlobalScope::Impl::constRangeEnd(const ConstValue& range, const Ty* object,
     if (!f || ambiguous)
       return std::nullopt;
     std::optional<ConstValue> self = range;
-    return constCallOn(f, members.shared, {}, &self, depth + 1, &at);
+    return run(f, members.shared, {}, &self, &at, nullptr, nullptr);
   }
   // Not both as members: the free function the loop calls (rangeFunction), given the range itself. (Until 2026-12-22 none:
   // such a loop was no constant.)
@@ -12311,7 +12332,7 @@ auto GlobalScope::Impl::constRangeEnd(const ConstValue& range, const Ty* object,
   }
   const std::vector<std::optional<ConstPlace>> places{at};
   const std::vector<uint8_t> categories{1};
-  return constCallOn(free.function, args, {range}, nullptr, depth + 1, nullptr, &places, &categories);
+  return run(free.function, args, {range}, nullptr, nullptr, &places, &categories);
 }
 
 auto GlobalScope::Impl::ranEnumBody(FunctionDecl* def, const Subst& instance) -> FunctionDecl*
