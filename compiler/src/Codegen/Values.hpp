@@ -299,8 +299,8 @@
     const Ty* instantiationIn(const Ty* cls, Decl* owner, Node* at, int depth = 0);
     // Every one that cls is or derives from, each once, in the order of the bases.
     void instantiationsIn(const Ty* cls, Decl* owner, Node* at, std::vector<const Ty*>& found, int depth = 0);
-    // The one whose data member or variable template member's name in cls is: of two bases that are instances of its class
-    // template, the one that a using-declaration names (GlobalScope::memberInstance). Null if none.
+    // The one whose member's name in cls is: of two bases that are instances of its class template, the one that a
+    // using-declaration names (GlobalScope::memberInstance). Null if none.
     const Ty* memberInstance(const Ty* cls, Decl* member, Node* at);
     // The same through cls's enclosing classes (`Box<char>::Inner`, whose arguments are Box's, naming
     // Box's static member bare): null if none encloses an instantiation of owner.

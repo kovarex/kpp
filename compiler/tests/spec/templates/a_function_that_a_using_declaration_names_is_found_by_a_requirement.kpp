@@ -1,0 +1,145 @@
+// spec: a function that a class has by a using-declaration, named for its value through a template's parameter (`&T::made`, `call(T::made)`), is an expression in a requirement, in a function template's result and in a partial specialization's argument, as the class's own: a static one, a member function, an overloaded one that a target chooses and a function template with its arguments; also of a pack of bases, beside the class's own functions of the name, and of two instances of one class template told apart by the target
+// factorio: none; until 2026-12-28 such a requirement did not hold and the function or the specialization that writes it was left out, without a word (`address 1 2 2 2` for 1 1 1 2)
+i32 main()
+{
+  std::println("address ", asked<Base>(), " ", asked<Opened>(), " ", asked<Again>(), " ", asked<Bare>());
+  std::println("member ", member<Base>(), " ", member<Opened>(), " ", member<Again>(), " ", member<Bare>());
+  std::println("given ", given<Base>(), " ", given<Opened>(), " ", given<Again>(), " ", given<Bare>());
+  std::println("target ", target<Base>(), " ", target<Opened>(), " ", target<Again>(), " ", target<Bare>());
+  std::println("concept ", Made<Base>, " ", Made<Opened>, " ", Made<Again>, " ", Made<Bare>);
+  std::println("type ", MadeType<Base>, " ", MadeType<Opened>, " ", MadeType<Again>, " ", MadeType<Bare>);
+  std::println("many ", Many<Base>, " ", Many<Opened>, " ", Many<Again>, " ", Many<Bare>);
+  std::println("result ", result<Base>(1), " ", result<Opened>(1), " ", result<Again>(1), " ", result<Bare>(1));
+  std::println("call in the result ", called<Base>(1), " ", called<Opened>(1), " ", called<Again>(1), " ", called<Bare>(1));
+  std::println("specialization ", Kind<Base>::VALUE, " ", Kind<Opened>::VALUE, " ", Kind<Again>::VALUE, " ", Kind<Bare>::VALUE);
+  std::println("of a member ", MemberKind<Base>::VALUE, " ", MemberKind<Opened>::VALUE, " ", MemberKind<Again>::VALUE, " ",
+               MemberKind<Bare>::VALUE);
+  // (two functions of the name: without a target its address is no expression)
+  std::println("pack ", Made<All<i32>>, " ", Made<All<i32, i8>>, " ", ToI32<All<i32, i8>>, " ", ToI32<All<i8, i32>>, " ",
+               ToI32<All<i8, i16>>);
+  std::println("two ", Made<Two>, " ", ToI32<Two>, " ", ToI64<Two>, " ", ToI8<Two>);
+  std::println("beside its own ", ToI32<Beside<i32>>, " ", ToI64<Beside<i32>>, " ", ToI8<Beside<i32>>, " ", ToI8<Beside<i8>>);
+  return 0;
+}
+
+struct Base
+{
+  static i32 made() { return 5; }
+  static i32 kind(i32) { return 14; }
+  static i32 kind(f64) { return 15; }
+  template<typename U>
+  static i32 many(U) { return i32(sizeof(U)); }
+  i32 get() const { return 6; }
+};
+
+struct Opened : Base
+{
+  using Base::made;
+  using Base::kind;
+  using Base::many;
+  using Base::get;
+};
+
+struct Again : Opened
+{
+};
+
+struct Bare
+{
+};
+
+template<typename T>
+struct Some
+{
+  static i32 made(T) { return sizeof(T); }
+};
+
+template<typename... Ts>
+struct All : Some<Ts>...
+{
+  using Some<Ts>::made...;
+};
+
+struct Two : Some<i32>, Some<i64>
+{
+  using Some<i32>::made;
+  using Some<i64>::made;
+};
+
+template<typename T>
+struct Beside : Some<T>
+{
+  using Some<T>::made;
+
+  static i32 made() { return 50; }
+  static i32 made(i8) { return 51; }
+};
+
+i32 call(i32 (*f)()) { return f(); }
+
+i32 callMember(i32 (Base::*f)() const)
+{
+  Base base;
+  return (base.*f)();
+}
+
+template<typename T>
+i32 asked() { return requires { &T::made; } ? 1 : 2; }
+template<typename T>
+i32 member() { return requires { &T::get; } ? 1 : 2; }
+template<typename T>
+i32 given() { return (requires { call(&T::made); call(T::made); } ? 1 : 2) * 10 + (requires { callMember(&T::get); } ? 1 : 2); }
+template<typename T>
+i32 target() { return requires { static_cast<i32 (*)(i32)>(&T::kind); } ? 1 : 2; }
+
+template<typename U, U V>
+struct Is
+{
+};
+
+template<typename T>
+concept Made = requires { &T::made; };
+template<typename T>
+concept MadeType = requires { typename Is<i32 (*)(), &T::made>; };
+template<typename T>
+concept Many = requires { &T::template many<i32>; };
+template<typename T>
+concept ToI8 = requires { static_cast<i32 (*)(i8)>(&T::made); };
+template<typename T>
+concept ToI32 = requires { static_cast<i32 (*)(i32)>(&T::made); };
+template<typename T>
+concept ToI64 = requires { static_cast<i32 (*)(i64)>(&T::made); };
+
+template<typename T>
+auto result(i32) -> decltype(&T::made, i32(1)) { return 1; }
+template<typename T>
+i32 result(i64) { return 2; }
+
+template<typename T>
+auto called(i32) -> decltype(call(T::made)) { return 1; }
+template<typename T>
+i32 called(i64) { return 2; }
+
+template<typename T, typename = void>
+struct Kind
+{
+  static constexpr i32 VALUE = 2;
+};
+
+template<typename T>
+struct Kind<T, std::VoidT<decltype(call(&T::made))>>
+{
+  static constexpr i32 VALUE = 1;
+};
+
+template<typename T, typename = void>
+struct MemberKind
+{
+  static constexpr i32 VALUE = 2;
+};
+
+template<typename T>
+struct MemberKind<T, std::VoidT<decltype(&T::get)>>
+{
+  static constexpr i32 VALUE = 1;
+};

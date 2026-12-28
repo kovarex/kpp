@@ -1,0 +1,92 @@
+// spec: the member of a class that is given an alias template for its template parameter (`Ask<F, WithChar>::VALUE`) has its type where nothing evaluates it: in a decltype of a function template's result, a requirement in a body and of a concept, a partial specialization's argument, sizeof and noexcept, with an alias template of a namespace and one of a class template, whose class's argument it holds
+// factorio: none; until 2026-12-28 no such function was a candidate and no such requirement held, without a word (2 for 1)
+i32 main()
+{
+  std::println("result ", User<char>::result('x'), " ", User<i32>::result('x'), " ", result('x', 1), " ", result(5, 1));
+  std::println("requirement ", User<char>::required<char>(), " ", required<i32>(), " ", AsksWithChar<i8>, " ",
+               AsksWithChar<void*>);
+  std::println("specialization ", Kind<char>::VALUE, " ", User<i16>::Kind<char>::VALUE);
+  std::println("size ", User<char>::size<char>(), " ", sizeof(Ask<i8, WithChar>::real));
+  std::println("call ", User<char>::called('x'), " ", User<i32>::called(5), " ", noexcept(Ask<i8, WithChar>::quiet()), " ",
+               noexcept(Ask<i8, WithChar>::run()));
+  return 0;
+}
+
+template<typename A, typename B>
+struct Same
+{
+  static constexpr i32 NUMBER = std::isSame<A, B> ? 7 : 9;
+};
+
+template<typename T>
+using WithChar = Same<T, char>;
+
+template<typename T, template<typename> class With>
+struct Ask
+{
+  static constexpr i32 VALUE = With<T>::NUMBER;
+  static constexpr f64 real = 1.5;
+
+  static i32 run() { return With<T>::NUMBER * 10; }
+  static i32 quiet() noexcept { return 1; }
+};
+
+template<typename T>
+auto result(T, i32) -> decltype(Ask<T, WithChar>::VALUE + 1) { return Ask<T, WithChar>::VALUE; }
+template<typename T>
+i32 result(T, i64) { return 2; }
+
+template<typename T>
+i32 required() { return requires { Ask<T, WithChar>::VALUE; } ? 1 : 2; }
+
+template<typename T>
+concept AsksWithChar = requires { Ask<T, WithChar>::VALUE + 1; Ask<T, WithChar>::run(); };
+
+template<typename T, typename = void>
+struct Kind
+{
+  static constexpr i32 VALUE = 2;
+};
+
+template<typename T>
+struct Kind<T, std::VoidT<decltype(Ask<T, WithChar>::VALUE)>>
+{
+  static constexpr i32 VALUE = 1;
+};
+
+template<typename C>
+struct User
+{
+  template<typename S>
+  using WithC = Same<S, C>;
+
+  template<typename F>
+  static auto result(F) -> decltype(Ask<F, WithC>::VALUE + 1) { return Ask<F, WithC>::VALUE; }
+  static i32 result(...) { return 2; }
+
+  template<typename F>
+  static auto called(F) -> decltype(Ask<F, WithC>::run()) { return Ask<F, WithC>::run(); }
+  static i32 called(...) { return 2; }
+
+  template<typename F>
+  static i32 required()
+  {
+    auto value = Ask<F, WithC>::VALUE;
+    return requires { Ask<F, WithC>::VALUE; } ? value : 100;
+  }
+
+  template<typename F>
+  static i32 size() { return sizeof(Ask<F, WithC>::real); }
+
+  template<typename T, typename = void>
+  struct Kind
+  {
+    static constexpr i32 VALUE = 2;
+  };
+
+  template<typename T>
+  struct Kind<T, std::VoidT<decltype(Ask<T, WithC>::VALUE)>>
+  {
+    static constexpr i32 VALUE = 1;
+  };
+};

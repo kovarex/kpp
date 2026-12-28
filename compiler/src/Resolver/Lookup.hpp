@@ -440,9 +440,12 @@
   const Ty* declaringClass(const Ty* t, const FunctionDecl* f, const Ty* in);
   // The one of them whose f an operator of an object of class t runs, f chosen for it already (GlobalScope::memberInstance).
   const Ty* memberInstance(const Ty* t, FunctionDecl* f, const std::vector<const Ty*>& argTypes, const Ty* object);
-  // The one of them whose member, a data member or an enumerator, its name in t is: the one that a using-declaration names
-  // (`using Base<i64>::value;`), else the first.
-  const Ty* memberInstance(const Ty* t, const Decl* member);
+  // The one of them whose member its name in t is: the one that a using-declaration names (`using Base<i64>::value;`), else the
+  // first. Of a function that using-declarations name in two of them (namedInstances) the one where its type is type, null without one.
+  const Ty* memberInstance(const Ty* t, const Decl* member, const Ty* type = nullptr);
+  // The ones of them that f's name in t is a function of, where there are two or more: one for `using Base<i64>::of;`, both for
+  // `using Base<i32>::of; using Base<i64>::of;`, two functions of one declaration that a target tells apart as it does overloads.
+  std::vector<const Ty*> namedInstances(const Ty* t, const FunctionDecl* f);
   // GlobalScope::usualDeallocation of the operator delete (or operator delete[]) that the lookup in t found.
   Deallocation usualDeallocation(const MemberFunctions& found, const Ty* t, bool overAligned);
   const Ty* alignValType(); // std::align_val_t (null without the library)

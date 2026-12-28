@@ -2303,7 +2303,11 @@ auto codegen::Emitter::memberInstance(const Ty* cls, Decl* member, Node* at) -> 
   }
   if (found.size() < 2)
     return found.empty() ? nullptr : found[0];
-  const Ty* named = global.memberInstance(canonicalClass(cls, at), member);
+  // (of a function that is two bases', the one that the walk chose for its target: the name's type)
+  const Ty* type = member->kind == NodeKind::FunctionDecl && at && at->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(at)->ty : nullptr;
+  const Ty* named = global.memberInstance(canonicalClass(cls, at), member, type ? withCurrentArgs(types.unqualified(types.stripRef(type))) : nullptr);
+  if (!named && member->kind == NodeKind::FunctionDecl)
+    unsupported(at, "a function that two bases of " + types.toString(cls, &symbols) + " have, named where nothing tells which is meant");
   return named ? canonicalClass(named, at) : found[0];
 }
 
