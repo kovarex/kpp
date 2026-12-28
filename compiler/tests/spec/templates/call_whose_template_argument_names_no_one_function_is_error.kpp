@@ -3,10 +3,10 @@
 // error: call_whose_template_argument_names_no_one_function_is_error.kpp:27: error: codegen does not support emitting the function template member without its argument F yet (in memberWithoutAddress())
 // error: call_whose_template_argument_names_no_one_function_is_error.kpp:28: error: codegen does not support emitting the function template pointer without its argument F yet (in pointerToMember())
 // error: call_whose_template_argument_names_no_one_function_is_error.kpp:29: error: codegen does not support emitting the function template pointer without its argument F yet (in noTemplate())
-// error: call_whose_template_argument_names_no_one_function_is_error.kpp:30: error: codegen does not support emitting the function template any without its argument F yet (in anyOfTwo())
-// error: call_whose_template_argument_names_no_one_function_is_error.kpp:31: error: codegen does not support emitting the function template any without its argument F yet (in anyInParentheses())
+// error: call_whose_template_argument_names_no_one_function_is_error.kpp:30: error: no any takes (): a template argument for its F, a constant parameter, names several functions, and nothing here gives the type that chooses one of them ([over.over]) (line 24)
+// error: call_whose_template_argument_names_no_one_function_is_error.kpp:31: error: no any takes (): a template argument for its F, a constant parameter, names several functions, and nothing here gives the type that chooses one of them ([over.over]) (line 24)
 // error: call_whose_template_argument_names_no_one_function_is_error.kpp:32: error: no any takes (): a template argument for its F, a constant parameter, names no function: nothing here gives its parameter T (line 13) (line 24)
-// error: call_whose_template_argument_names_no_one_function_is_error.kpp:33: error: codegen does not support emitting the function template any without its argument F yet (in anyTemplate())
+// error: call_whose_template_argument_names_no_one_function_is_error.kpp:33: error: no any takes (): a template argument for its F, a constant parameter, names a function template, and nothing here gives the type that chooses its arguments ([over.over]) (line 24)
 // error: call_whose_template_argument_names_no_one_function_is_error.kpp:34: error: codegen does not support emitting the function template any without its argument F yet (in anyMember())
 // error: call_whose_template_argument_names_no_one_function_is_error.kpp:35: error: codegen does not support emitting the function template anyPointer without its argument F yet (in anyPointerToMember())
 template<typename T> i32 only(T) { return i32(sizeof(T)); }

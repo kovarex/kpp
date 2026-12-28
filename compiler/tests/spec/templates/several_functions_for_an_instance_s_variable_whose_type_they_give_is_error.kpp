@@ -1,0 +1,67 @@
+// spec: a name of several functions given to a static member of a class template's instance or to a variable template whose type the initializer gives (`auto`, a class template's arguments) is an error of the instance: nothing chooses one of them
+// factorio: none; found by comparing generated programs with clang and g++, until 2026-12-28 each of these but `brought` and `variableOf` was the first function of the name, silently, and those two were errors without its name
+// error: several_functions_for_an_instance_s_variable_whose_type_they_give_is_error.kpp:35: error: `T::of` names several functions (int32(int32) at line 15 and int32(int64) at line 16), and nothing here gives the type that chooses one of them ([over.over]): give it a function pointer's type, `R (*p)(A) = &T::of;` or `static_cast<R (*)(A)>(&T::of)` (in T = Opened)
+// error: several_functions_for_an_instance_s_variable_whose_type_they_give_is_error.kpp:35: error: `T::of` names several functions (int32(int32) at line 15 and int32(int64) at line 16), and nothing here gives the type that chooses one of them ([over.over]): give it a function pointer's type, `R (*p)(A) = &T::of;` or `static_cast<R (*)(A)>(&T::of)` (in T = Pool)
+// error: several_functions_for_an_instance_s_variable_whose_type_they_give_is_error.kpp:41: error: `T::of` names several functions (int32(int32) at line 15 and int32(int64) at line 16), and nothing here gives the type that chooses one of them ([over.over]): give it a function pointer's type, `R (*p)(A) = &T::of;` or `static_cast<R (*)(A)>(&T::of)` (in T = Pool)
+// error: several_functions_for_an_instance_s_variable_whose_type_they_give_is_error.kpp:47: error: `T::at` names several functions (int32() at line 17 and int32() at line 18), and nothing here gives the type that chooses one of them ([over.over]): give it a function pointer's type, `R (*p)(A) = &T::at;` or `static_cast<R (*)(A)>(&T::at)` (in T = Pool)
+// error: several_functions_for_an_instance_s_variable_whose_type_they_give_is_error.kpp:53: error: `T::of` names several functions (int32(int32) at line 15 and int32(int64) at line 16), and nothing here gives the type that chooses one of them ([over.over]): give it a function pointer's type, `R (*p)(A) = &T::of;` or `static_cast<R (*)(A)>(&T::of)` (in T = Pool)
+// error: several_functions_for_an_instance_s_variable_whose_type_they_give_is_error.kpp:56: error: `over` names several functions (int32(int32) at line 10 and int32(int64) at line 11), and nothing here gives the type that chooses one of them ([over.over]): give it a function pointer's type, `R (*p)(A) = &over;` or `static_cast<R (*)(A)>(&over)` (in T = Pool)
+// error: several_functions_for_an_instance_s_variable_whose_type_they_give_is_error.kpp:57: error: `T::of` names several functions (int32(int32) at line 15 and int32(int64) at line 16), and nothing here gives the type that chooses one of them ([over.over]): give it a function pointer's type, `R (*p)(A) = &T::of;` or `static_cast<R (*)(A)>(&T::of)` (in T = Pool)
+i32 over(i32) { return 1; }
+i32 over(i64) { return 2; }
+
+struct Pool
+{
+  static i32 of(i32) { return 3; }
+  static i32 of(i64) { return 4; }
+  i32 at() { return 5; }
+  i32 at() const { return 6; }
+};
+
+struct Opened : Pool
+{
+  using Pool::of;
+};
+
+template<typename F>
+struct Plain
+{
+  F f;
+};
+
+template<typename T>
+struct Row
+{
+  static constexpr auto OF = &T::of;
+};
+
+template<typename T>
+struct Named
+{
+  static constexpr auto OF = T::of;
+};
+
+template<typename T>
+struct Member
+{
+  static constexpr auto AT = &T::at;
+};
+
+template<typename T>
+struct Deduced
+{
+  static constexpr Plain OF{&T::of};
+};
+
+template<typename T> constexpr auto OVER = &over;
+template<typename T> constexpr auto POOLED = &T::of;
+
+i32 address() { return Row<Pool>::OF(1); }
+i32 brought() { return Row<Opened>::OF(1); }
+i32 name() { return Named<Pool>::OF(1); }
+i32 member() { return (Pool().*Member<Pool>::AT)(); }
+i32 deduced() { return Deduced<Pool>::OF.f(1); }
+i32 variable() { return OVER<Pool>(1); }
+i32 variableOf() { return POOLED<Pool>(1); }
+
+i32 main() { return address() + brought() + name() + member() + deduced() + variable() + variableOf(); }

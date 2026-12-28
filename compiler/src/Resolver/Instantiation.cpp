@@ -1664,10 +1664,23 @@ auto GlobalScope::Impl::functionArgument(const Lookup& l, const QualifiedName& w
   if (!want && !placeholder && !open)
     return types.unknown(); // (a parameter whose type is no function's)
   bool several = false;
-  const std::optional<ConstValue> given = constFunctionOf(functionsNamed(l), written, nullptr, ctx, depth + 1, want, toMember, address, several);
+  const std::vector<FunctionDecl*> functions = functionsNamed(l);
+  const std::optional<ConstValue> given = constFunctionOf(functions, written, nullptr, ctx, depth + 1, want, toMember, address, several);
   if (!given)
   {
     std::string none = noFunctionOf(l, written, ctx, depth + 1, placeholder ? nullptr : want ? want : types.unknown());
+    if (!none.empty())
+      none.insert(0, "names no function: ");
+    // `Any<&over>` of a `template<auto F>`: the argument is to give the parameter its type, so nothing chooses among several functions, nor a
+    // template's arguments ([temp.arg.nontype] 1). (Until 2026-12-28 a constant that the compiler could not evaluate: no requirement could ask.
+    // Where a requires clause tells the functions apart, CWG 2918 has it choose.)
+    else if (placeholder && !written.last().hasTemplateArgs && std::none_of(functions.begin(), functions.end(), [&](FunctionDecl* f) { return constrained(f); }))
+    {
+      if (const FunctionDecl* only = onlyFunction(functions); !only)
+        none = "names several functions, and nothing here gives the type that chooses one of them ([over.over])";
+      else if (!only->templateParams.empty())
+        none = "names a function template, and nothing here gives the type that chooses its arguments ([over.over])";
+    }
     if (none.empty())
       return types.unknown();
     constWhy() = std::move(none);
@@ -5366,14 +5379,26 @@ auto GlobalScope::Impl::deducedFromInitializer(const Ty* t, VariableDecl* v, con
     args = static_cast<FunctionalCastExpr*>(v->init)->args; // the parser's `T x(args)`
     init = ClassInit::Direct;
   }
-  std::vector<const Ty*> argTypes;
+  std::vector<Expr*> typed;
+  std::vector<const Ty*> given;
   for (Expr* a : args)
   {
-    const Ty* at = a && a->kind != NodeKind::BraceInitExpr ? typeOfSignatureExpression(a, ctx) : nullptr;
+    Expr* copy = nullptr;
+    const Ty* at = a && a->kind != NodeKind::BraceInitExpr ? typeOfSignatureExpression(a, ctx, &copy) : nullptr;
     if (!at || !at->isKnown() || types.isDependent(at))
       return nullptr;
-    argTypes.push_back(argumentType(a, at, types));
+    typed.push_back(copy);
+    given.push_back(at);
   }
+  // The name of several functions is the one that a parameter asks for, as where the walk deduces: until 2026-12-28 the first of them, so
+  // that `constexpr Plain call{&over};` was made of it, silently, and a parameter that asks for another took none.
+  ResolveStats scratch;
+  Walker w(*this, scratch, localsOf(ctx), ctx.tokens ? *ctx.tokens : *v->file->tokens, ctx.tokens ? ctx.text : v->file->text);
+  w.scope = ctx.scope;
+  w.activeSubst = ctx.subst;
+  const Span<Expr*> arguments{typed.data(), uint32_t(typed.size())};
+  const Walker::WalkedArgs walked(w, arguments, std::move(given));
+  std::vector<const Ty*> argTypes = w.argTypesOf(arguments);
   const Ty* list = nullptr;
   if (v->init->kind == NodeKind::BraceInitExpr && !argTypes.empty())
   {
@@ -5811,6 +5836,17 @@ auto GlobalScope::Impl::namesOpen(Node* n, const TypeContext& ctx) -> bool
     }
   });
   return found;
+}
+
+auto GlobalScope::Impl::listGiven(const BraceInitExpr* list, std::vector<const Ty*> elements) -> const Ty*
+{
+  const Ty* typed = braceListType(list, braceListDecl(), types);
+  const auto several = [](const Ty* t) { return t && t->isFunctionSet(); };
+  if (!typed || std::none_of(elements.begin(), elements.end(), several))
+    return typed;
+  const auto told = std::find_if_not(elements.begin(), elements.end(), several);
+  return types.braceList(braceListDecl(), told != elements.end() && *told ? types.decay(*told) : elements[0],
+                         Span<const Ty*>{elements.data(), uint32_t(elements.size())}, list->designators);
 }
 
 auto GlobalScope::Impl::initializerListOfElements(const BraceInitExpr* list) -> const Ty*

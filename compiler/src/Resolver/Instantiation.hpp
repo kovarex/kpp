@@ -735,6 +735,9 @@
   // (CTAD: a constructor or deduction guide, else an aggregate's members); null when its values'
   // types are not known here.
   const Ty* deducedFromInitializer(const Ty* t, VariableDecl* v, const TypeContext& ctx);
+  // The type of list for the deduction of a class's arguments (braceListType) given its elements' (Walker::argTypesOf), among which the name
+  // of several functions is a function set.
+  const Ty* listGiven(const BraceInitExpr* list, std::vector<const Ty*> elements);
 
   // (ofPattern: d is declared by a lambda in the pattern of the expansion whose element subst binds, boundToElement)
   const Ty* computeDeclaredType(Decl* d, const Subst* subst, int depth, bool ofPattern = false);
