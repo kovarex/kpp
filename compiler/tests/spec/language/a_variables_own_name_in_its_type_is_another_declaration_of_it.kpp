@@ -1,0 +1,39 @@
+// spec: a variable is declared after its type, so its own name in its type is another declaration of it, `extern T queue;` beside `decltype(queue) queue;`, whichever of their files comes first, or, where it has no other, what the name is around it: a namespace's `decltype(level) level` beside a global level has that one's type
+// found 2026-12-28: where the definition's file came first, the variable's type was its own, "codegen does not support a global of unknown type yet" (40 places of a large converted program), and `decltype(level) level` in a namespace had none in any order
+template<typename T>
+struct Queue
+{
+  T last = T();
+  i32 count = 7;
+};
+namespace Net
+{
+  decltype(received) received;
+  extern Queue<i64> sent;
+  decltype(limits) limits = {3, 4, 5};
+  extern const i16 fixed;
+  extern i16* first;
+}
+decltype(Net::far) Net::far = {8, 9};
+i64 level = 5;
+i16 rate = 3;
+namespace Own
+{
+  decltype(level) level = i64(1) << 40;
+  decltype(rate)* rate = &::rate;
+  decltype(Queue<decltype(level)>().last) wide = 2;
+  namespace Inner
+  {
+    decltype(rate) rate = nullptr;
+  }
+}
+i32 main()
+{
+  Net::received.count += 1;
+  Net::sent.count += 2;
+  std::println(sizeof(Net::received), ' ', Net::received.count, ' ', sizeof(Net::sent), ' ', Net::sent.count);
+  std::println(sizeof(Net::limits), ' ', Net::limits[2], ' ', Net::fixed, ' ', sizeof(Net::fixed), ' ', *Net::first);
+  std::println(sizeof(Net::far), ' ', Net::far.last, ' ', Net::far.count);
+  std::println(sizeof(Own::level), ' ', Own::level, ' ', *Own::rate, ' ', sizeof(*Own::rate), ' ', sizeof(Own::wide), ' ', sizeof(**&Own::Inner::rate));
+  return 0;
+}
