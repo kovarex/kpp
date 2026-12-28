@@ -1,0 +1,77 @@
+// spec: a range-for's iterators are its own, `auto __begin = range.begin();`: where begin() or end() returns a reference to an iterator of a class, they are made of it by the constructor that takes it, moved from an `Iterator&&` (an iterator that can't be copied too) and copied from the other references, in constants as at run time
+// found 2026-12-28: in a large converted program, 14 loops over a range whose begin() moves itself out and whose copy constructor is deleted: "copying Iterator, whose copy constructor is deleted". Where the class has a copy constructor the iterator was copied, silently, and in constants neither constructor ran: without the class Only this printed `rvalue 122213 122213 102013 102013` and `lvalue 122213 122213 102013 102013`
+struct Step
+{
+  i32 at;
+  i32 how = 0; // 1: moved here, 2: copied here
+  constexpr Step(i32 at) : at(at) {}
+  constexpr Step(Step&& o) : at(o.at), how(1) { o.at = 9; }
+  constexpr Step(const Step& o) : at(o.at), how(2) {}
+  constexpr i32 operator*() const { return this.at * 10 + this.how; }
+  constexpr Step& operator++() { ++this.at; return this; }
+  constexpr bool operator==(const Step& o) const { return this.at == o.at; }
+};
+template<typename R> struct Range // begin() and end() are members, that return an R
+{
+  Step first{1};
+  Step last{3};
+  constexpr R begin() { return static_cast<R>(this.first); }
+  constexpr R end() { return static_cast<R>(this.last); }
+};
+template<typename R> struct Open // the same, with free functions
+{
+  Step first{1};
+  Step last{3};
+};
+template<typename R> constexpr R begin(Open<R>& o) { return static_cast<R>(o.first); }
+template<typename R> constexpr R end(Open<R>& o) { return static_cast<R>(o.last); }
+template<typename R> constexpr i32 run() // each element with how its iterator was made, and what is left in the range
+{
+  i32 r = 0;
+  R range;
+  for (i32 v : range)
+    r = r * 100 + v;
+  return r * 100 + range.first.at * 10 + range.last.at;
+}
+template<typename R> void all(const char* name)
+{
+  constexpr i32 MEMBERS = run<Range<R>>();
+  constexpr i32 FREE = run<Open<R>>();
+  std::println(name, " ", run<Range<R>>(), " ", run<Open<R>>(), " ", MEMBERS, " ", FREE);
+}
+class Only // an iterator that is its own range and can't be copied
+{
+public:
+  constexpr Only(i32 at, i32 last) : at(at), last(last) {}
+  Only(Only&&) = default;
+  Only(const Only&) = delete;
+  constexpr i32 operator*() const { return this.at; }
+  constexpr Only& operator++() { ++this.at; return this; }
+  constexpr bool operator==(const Only& o) const { return this.at == o.at; }
+  constexpr Only&& begin() { return static_cast<Only&&>(this); }
+  constexpr Only end() const { return Only(this.last, this.last); }
+private:
+  i32 at;
+  i32 last;
+};
+template<typename T> constexpr i32 numbers(T from, T to)
+{
+  i32 r = 0;
+  for (auto v : Only(i32(from), i32(to)))
+    r = r * 10 + v;
+  return r;
+}
+i32 main()
+{
+  all<Step>("value");
+  all<Step&&>("rvalue");
+  all<Step&>("lvalue");
+  all<const Step&>("const lvalue");
+  all<const Step&&>("const rvalue");
+  i32 r = 0;
+  for (i32 v : Only(2, 5))
+    r = r * 10 + v;
+  constexpr i32 NUMBERS = numbers<i8>(4, 7);
+  std::println(r, " ", numbers<i64>(3, 6), " ", NUMBERS);
+  return 0;
+}

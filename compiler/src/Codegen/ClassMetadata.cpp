@@ -3103,13 +3103,14 @@ auto codegen::Emitter::bindingMember(const Ty* owner, size_t index, Node* at) ->
 auto codegen::Emitter::constructFromPlace(const std::string& dst, const Ty* cls, const std::string& addr, const Ty* objectTy, Node* at, bool copyInit) -> void
 {
   cls = types.unqualified(types.stripRef(cls));
-  const Ty* given = types.lref(types.stripRef(objectTy));
+  const bool ends = objectTy->kind == TyKind::RRef;
+  const Ty* given = ends ? objectTy : types.lref(types.stripRef(objectTy));
   if (TemplateArgs args; !constructorTakingObject(cls, given, at, copyInit, args))
   {
     constructFrom(dst, addr, cls, GlobalScope::givenAs(given), at);
     return;
   }
-  withObjectAt(addr, objectTy, false, at, [&](Expr* object) { constructInto(dst, cls, Span<Expr*>{&object, 1}, at, false, copyInit); });
+  withObjectAt(addr, objectTy, ends, at, [&](Expr* object) { constructInto(dst, cls, Span<Expr*>{&object, 1}, at, false, copyInit); });
 }
 
 auto codegen::Emitter::withObjectAt(const std::string& addr, const Ty* objectTy, bool ends, Node* at, const std::function<void(Expr*)>& use) -> void
