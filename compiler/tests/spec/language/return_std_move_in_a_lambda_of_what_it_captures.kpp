@@ -1,0 +1,31 @@
+// spec: in a lambda `return std::move(x)` of a variable of the function around it moves that variable or the lambda's copy: it is no local of the lambda, which would be built in place, and `return x;` copies it ([class.copy.elision] 3)
+// factorio: none; until 2026-12-29 an error, "moves a local that kpp builds in place where it is returned: write `return x;`"
+extern "C" i32 printf(const char* format, ...);
+struct Counted
+{
+  implicit Counted(i32 number) : number(number) {}
+  Counted(const Counted& other) : number(other.number) { printf("copied "); }
+  Counted(Counted&& other) : number(other.number) { other.number = 0; printf("moved "); }
+
+  i32 number;
+};
+i32 main()
+{
+  Counted outer(5);
+  auto copies = [&] -> Counted { return outer; };
+  auto moves = [&] -> Counted { return std::move(outer); };
+  printf("%d %d, ", copies().number, outer.number);
+  Counted taken = moves();
+  printf("%d %d\n", taken.number, outer.number);
+  Counted second(7);
+  auto held = [second] mutable -> Counted { return std::move(second); };
+  Counted once = held();
+  Counted twice = held();
+  printf("%d %d %d\n", once.number, twice.number, second.number);
+  auto deduced = [&second] { return std::move(second); };
+  Counted third = deduced();
+  auto own = [](i32 number) { Counted local(number); return local; };
+  Counted fourth = own(9);
+  printf("%d %d %d\n", third.number, second.number, fourth.number);
+  return 0;
+}

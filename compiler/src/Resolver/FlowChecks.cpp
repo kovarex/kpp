@@ -111,6 +111,7 @@ public:
     this->result = result;
     if (!body || this->contains(body, {NodeKind::ErrorStmt, NodeKind::ErrorExpr}))
       return; // (what the parser could not read)
+    this->start = body->token;
     // A goto or a label: the paths are not the statements', so no read is judged; what a constant decides still is.
     this->judgeReads = !this->contains(body, {NodeKind::GotoStmt, NodeKind::LabelStmt});
     for (Decl* p : params)
@@ -234,6 +235,7 @@ private:
   bool judgeReads = true;
   Expr* addressOf = nullptr; // the operand of the `&` being walked: `&a[3]`, the pointer past an array's end
   const Ty* result = nullptr; // what the body returns
+  uint32_t start = 0;         // the body's first token: what a lambda names from before it is the enclosing body's
   VariableDecl* initializing = nullptr; // the local whose initializer is being walked: a read of it there has no value
   bool aggregateInitializing = false;   // ... a brace list, whose elements are initialized in order ([dcl.init.aggr] 7)
   Expr* elementBase = nullptr;          // the initialized local as `arr[0]`'s or `p.x`'s base there: an element read
@@ -1305,7 +1307,8 @@ private:
     this->report(s, "sizeof(" + name + ") is a pointer's size: the parameter " + name + ", declared as an array, is a pointer to its first element");
   }
 
-  // `return std::move(x)` of a local of the type returned: kpp builds a returned local in place, which the move stops.
+  // `return std::move(x)` of a local of the type returned: kpp builds a returned local in place, which the move stops. (In a
+  // lambda a variable of the function around it is none: `return x;` would copy it.)
   void movedReturn(Expr* value, const Flow& flow)
   {
     value = strip(value);
@@ -1322,6 +1325,7 @@ private:
     Expr* moved = strip(c->args[0]);
     Decl* v = moved && moved->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(moved)->resolved : nullptr;
     if (!v || v->kind != NodeKind::VariableDecl || !v->parent || v->parent->kind != NodeKind::FunctionDecl ||
+        v->token < this->start ||
         (v->flags & (DF_Static | DF_Extern | DF_ThreadLocal)) || static_cast<VariableDecl*>(v)->name.empty() ||
         static_cast<VariableDecl*>(v)->name.last().symbol == UINT32_MAX)
       return; // (a local's, not a parameter's, a static's or a member's)
