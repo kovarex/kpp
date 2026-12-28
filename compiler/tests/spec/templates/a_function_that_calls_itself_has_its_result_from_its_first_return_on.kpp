@@ -1,0 +1,126 @@
+// spec: from its first `return` on a function with a deduced result has that result for the calls it makes of itself: a function template, a member, a function object and a generic lambda, at run time and in a constant
+// found 2026-12-28: a generic lambda that multiplies a value by what `self(parent, self)` gives; the call had no type, so that uses of a class were errors, `requires { chain(n - 1).v; }` was false and `moved(deepest(*of.next))` moved, silently
+// [dcl.spec.auto.general], [expr.prim.lambda.general]
+struct Turn
+{
+  i32 v = 1;
+  i32 w = 0;
+  constexpr Turn& operator*=(const Turn& o) { this.v *= o.v; return this; }
+  constexpr Turn operator+(const Turn& o) const { return Turn{this.v + o.v, this.w}; }
+  constexpr i32 twice() const { return this.v * 2; }
+};
+constexpr i32 taken(const Turn&) { return 1; }
+constexpr i32 taken(Turn&&) { return 2; }
+constexpr i32 taken(i64) { return 3; }
+struct Node
+{
+  Turn turn;
+  Node* next = nullptr;
+};
+constexpr i32 taken(const Node&) { return 4; }
+constexpr i32 taken(Node&&) { return 5; }
+
+template<typename T>
+constexpr auto chain(T n)
+{
+  if (n < 2)
+    return Turn{3, 1};
+  Turn mine{i32(n), 0};
+  mine *= chain(n - 1);
+  const auto copy = chain(n - 1) + chain(n - 2);
+  mine.w = copy.v * 100 + chain(n - 1).twice() * 10 + taken(chain(n - 1));
+  if constexpr (requires { chain(n - 1).v; })
+    mine.w += 10000;
+  if constexpr (sizeof(decltype(chain(n - 1))) == sizeof(Turn))
+    mine.w += 20000;
+  return mine;
+}
+// A pointer: what it points to is an lvalue. A reference: so is what it refers to.
+template<typename T>
+constexpr auto last(T* of)
+{
+  if (!of->next)
+    return of;
+  of->turn.w = taken(*last(of->next)) * 10 + last(of->next)->turn.v;
+  return last(of->next);
+}
+template<typename T>
+constexpr auto& deepest(T& of)
+{
+  if (!of.next)
+    return of;
+  deepest(*of.next).turn.v += 1;
+  of.turn.w = taken(deepest(*of.next)) * 10 + deepest(*of.next).turn.v;
+  return deepest(*of.next);
+}
+template<typename T>
+struct Factor
+{
+  T by = 2;
+
+  constexpr auto power(i32 n) const
+  {
+    if (n < 1)
+      return Turn{1, i32(sizeof(T))};
+    Turn mine{i32(this.by), 0};
+    mine *= this.power(n - 1);
+    mine.w = this.power(n - 1).w + taken(this.power(n - 1));
+    return mine;
+  }
+  template<typename N>
+  static constexpr auto sum(N n)
+  {
+    if (n < 1)
+      return Turn{0, i32(sizeof(N))};
+    return Turn{This::sum(n - 1).v + i32(n), This::sum(n - 1).w + taken(This::sum(n - 1))};
+  }
+};
+struct Steps
+{
+  template<typename N>
+  constexpr auto operator()(N n) const
+  {
+    if (n < 2)
+      return Turn{1, 1};
+    return Turn{this(n - 1).v + this(n - 2).v, this(n - 1).w * 10 + taken(this(n - 1))};
+  }
+};
+constexpr i32 inLambdas(i32 n)
+{
+  auto deduced = [](i32 n, auto&& self)
+  {
+    if (n < 2)
+      return Turn{3, 1};
+    Turn mine{n, 0};
+    mine *= self(n - 1, self);
+    mine.w = self(n - 1, self).w * 10 + taken(self(n - 1, self));
+    return mine;
+  };
+  // Its result is known before its body.
+  auto written = [](i32 n, auto&& self) -> Turn
+  {
+    if (n > 1)
+      return Turn{n, taken(self(n - 1, self))} + self(n - 1, self);
+    return Turn{3, 1};
+  };
+  return (deduced(n, deduced).v * 10000 + deduced(n, deduced).w) * 1000 + written(n, written).v * 10 + written(n, written).w;
+}
+constexpr i32 inList()
+{
+  Node nodes[3] = {{{1}}, {{2}}, {{5}}};
+  nodes[0].next = &nodes[1];
+  nodes[1].next = &nodes[2];
+  i32 r = last(&nodes[0])->turn.v * 100 + nodes[0].turn.w;
+  return (r * 100 + deepest(nodes[0]).turn.v) * 100 + nodes[0].turn.w;
+}
+
+i32 main()
+{
+  constexpr Turn a = chain(4), b = chain(i64(3)), c = Factor<i16>{}.power(3), d = Factor<i64>::sum(4), e = Steps()(5);
+  constexpr i32 f = inLambdas(4), g = inList();
+  std::println("constant ", a.v, " ", a.w, " ", b.v, " ", b.w, " ", c.v, " ", c.w, " ", d.v, " ", d.w, " ", e.v, " ", e.w, " ", f, " ", g);
+  i32 four = 4, three = 3, five = 5;
+  Turn h = chain(four), i = chain(i64(three)), j = Factor<i16>{}.power(three), k = Factor<i64>::sum(four), l = Steps()(five);
+  std::println("run      ", h.v, " ", h.w, " ", i.v, " ", i.w, " ", j.v, " ", j.w, " ", k.v, " ", k.w, " ", l.v, " ", l.w, " ", inLambdas(four), " ", inList());
+  return 0;
+}
