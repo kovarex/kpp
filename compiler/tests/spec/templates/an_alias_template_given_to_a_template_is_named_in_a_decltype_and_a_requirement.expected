@@ -1,0 +1,5 @@
+result 7 9 7 9
+requirement 7 1 true true
+specialization 1 1
+size 8 8
+call 70 70 true false

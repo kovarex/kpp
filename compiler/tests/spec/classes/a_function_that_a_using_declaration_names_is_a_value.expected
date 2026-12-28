@@ -1,0 +1,14 @@
+variable 5 5 5 6 22
+target 14 15 7 8
+argument 5 5 14 6 1
+second 1 1 1 1 2
+many 12 18
+kind 11 12
+member 31 31 31 64 64
+template argument 1 1 1 12 31 31
+equal true false true true
+type true true true true 12
+constant 41 41
+instance 5614 5614 5614
+of two 11142 11142 11142 11142
+inside 1321 4654

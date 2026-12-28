@@ -1,0 +1,14 @@
+address 1 1 1 2
+member 1 1 1 2
+given 11 11 11 22
+target 1 1 1 2
+concept true true true false
+type true true true false
+many true true true false
+result 1 1 1 2
+call in the result 1 1 1 2
+specialization 1 1 1 2
+of a member 1 1 1 2
+pack true false true true false
+two false true true false
+beside its own true false true true
