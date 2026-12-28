@@ -5,7 +5,6 @@
 #include <cstring>
 #include <memory>
 #include <mutex>
-#include <shared_mutex>
 #include <thread>
 #include <unordered_map>
 #include <vector>
@@ -77,12 +76,72 @@ namespace
 struct TypeTable::Impl
 {
   static constexpr uint32_t shardCount = 64;
-  struct Shard
+  // A shard's types by their hash, found without a lock: open addressing, each slot set once, to the type's address with the top
+  // bits of its hash above it (48 bits of address). A full table is replaced by one of twice the size that holds the same types;
+  // the old one stays for the readers still in it. Until 2026-12-29 a reader-writer lock was taken for each type that the thread
+  // had not asked for lately, and its counter, which each reader writes, went from core to core.
+  struct Table
   {
-    std::shared_mutex mutex;
-    std::unordered_multimap<uint64_t, const Ty*> map;
+    explicit Table(size_t size) : mask(size - 1), slots(new std::atomic<uint64_t>[size]())
+    {
+    }
+
+    size_t mask;
+    std::unique_ptr<std::atomic<uint64_t>[]> slots;
+  };
+  struct alignas(64) Shard
+  {
+    std::atomic<const Table*> table{nullptr};
+    alignas(64) std::mutex mutex; // (the writers')
+    std::vector<std::unique_ptr<Table>> tables; // the current one last
     std::vector<std::unique_ptr<Ty>> owned;
+    std::vector<uint64_t> hashes; // (owned's)
     std::vector<std::unique_ptr<const Ty*[]>> argStorage;
+
+    static uint64_t entry(const Ty* ty, uint64_t hash)
+    {
+      static_assert(sizeof(void*) == 8);
+      return uint64_t(reinterpret_cast<uintptr_t>(ty)) | (hash >> 48) << 48;
+    }
+    const Ty* find(uint64_t hash, const Ty& t) const
+    {
+      const Table* in = this->table.load(std::memory_order_acquire);
+      if (!in)
+        return nullptr;
+      for (size_t i = (hash / shardCount) & in->mask;; i = (i + 1) & in->mask)
+      {
+        const uint64_t e = in->slots[i].load(std::memory_order_acquire);
+        if (!e)
+          return nullptr;
+        if (e >> 48 != hash >> 48)
+          continue;
+        const Ty* ty = reinterpret_cast<const Ty*>(uintptr_t(e & 0xFFFF'FFFF'FFFFull));
+        if (sameTy(*ty, t))
+          return ty;
+      }
+    }
+    // (under mutex) The type and its hash were added last to owned and hashes.
+    void place()
+    {
+      auto put = [](const Table& in, uint64_t hash, const Ty* ty)
+      {
+        size_t i = (hash / shardCount) & in.mask;
+        while (in.slots[i].load(std::memory_order_relaxed))
+          i = (i + 1) & in.mask;
+        in.slots[i].store(entry(ty, hash), std::memory_order_release);
+      };
+      const Table* in = this->table.load(std::memory_order_relaxed);
+      if (in && this->owned.size() * 3 <= (in->mask + 1) * 2)
+      {
+        put(*in, this->hashes.back(), this->owned.back().get());
+        return;
+      }
+      auto bigger = std::make_unique<Table>(in ? (in->mask + 1) * 2 : 64);
+      for (size_t i = 0; i < this->owned.size(); ++i)
+        put(*bigger, this->hashes[i], this->owned[i].get());
+      this->table.store(bigger.get(), std::memory_order_release);
+      this->tables.push_back(std::move(bigger));
+    }
   };
 
   const uint64_t id = nextTableId++;
@@ -141,18 +200,11 @@ const Ty* TypeTable::intern(const Ty& t)
     return ty;
   };
   Impl::Shard& shard = impl->shards[h % Impl::shardCount];
-  {
-    std::shared_lock lock(shard.mutex);
-    auto range = shard.map.equal_range(h);
-    for (auto it = range.first; it != range.second; ++it)
-      if (sameTy(*it->second, t))
-        return found(it->second);
-  }
-  std::unique_lock lock(shard.mutex);
-  auto range = shard.map.equal_range(h);
-  for (auto it = range.first; it != range.second; ++it)
-    if (sameTy(*it->second, t))
-      return found(it->second);
+  if (const Ty* ty = shard.find(h, t))
+    return found(ty);
+  std::lock_guard lock(shard.mutex);
+  if (const Ty* ty = shard.find(h, t))
+    return found(ty); // (another thread made it meanwhile)
   auto owned = std::make_unique<Ty>(t);
   owned->dependence = 0; // (t may be a copy of another type, changed; Ty::derived is never copied)
   owned->lookedInto = 0;
@@ -167,7 +219,8 @@ const Ty* TypeTable::intern(const Ty& t)
   }
   const Ty* result = owned.get();
   shard.owned.push_back(std::move(owned));
-  shard.map.emplace(h, result);
+  shard.hashes.push_back(h);
+  shard.place();
   ++impl->count;
   if (result->kind == TyKind::Class && !result->args.empty())
   {
@@ -211,9 +264,9 @@ size_t TypeTable::sizeWithoutUnknown(unsigned threads) const
     for (uint32_t i; (i = nextShard.fetch_add(1, std::memory_order_relaxed)) < Impl::shardCount;)
     {
       Impl::Shard& s = impl->shards[i];
-      std::shared_lock lock(s.mutex);
-      for (auto& [hash, t] : s.map)
-        n += !mentions(mentions, t, 0);
+      std::lock_guard lock(s.mutex);
+      for (const std::unique_ptr<Ty>& t : s.owned)
+        n += !mentions(mentions, t.get(), 0);
     }
     total.fetch_add(n, std::memory_order_relaxed);
   };
