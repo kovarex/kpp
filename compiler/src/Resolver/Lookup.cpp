@@ -3713,7 +3713,7 @@ auto GlobalScope::Impl::matchPatterns(Decl* c, Decl* primary, const std::vector<
   for (Decl* p : c->templateParams)
   {
     const Ty* t = s.find(p);
-    if (!t)
+    if (!t || openElement(p, t))
       return false;
     deduced.push_back(t);
   }
