@@ -1,0 +1,17 @@
+// spec: the error for a call of a function template whose signature expands two packs of different lengths names the packs' elements and the part of the signature that does not form ([temp.variadic] 5)
+// error: a_signature_that_expands_packs_of_different_lengths_is_error.kpp:13: error: no inParameter takes (List<int8>, List<int16, int32>): with Ts = int8, Us = int16, int32, the type of its parameter 3 does not form
+// error: a_signature_that_expands_packs_of_different_lengths_is_error.kpp:14: error: no inDefault takes (List<int8>, List<int16, int32>): with Ts = int8, Us = int16, int32, a template parameter's default argument or type does not form
+// error: a_signature_that_expands_packs_of_different_lengths_is_error.kpp:15: error: no inResult takes (List<int8>, List<int16, int32>): with Ts = int8, Us = int16, int32, its result type does not form
+template<typename... Ts> struct List { };
+template<typename U, typename V> struct Both { };
+template<typename... Ts, typename... Us> i32 inParameter(List<Ts...>, List<Us...>, List<Both<Ts, Us>...>* = nullptr) { return 1; }
+template<typename... Ts, typename... Us, typename = List<Both<Ts, Us>...>> i32 inDefault(List<Ts...>, List<Us...>) { return 1; }
+template<typename... Ts, typename... Us> auto inResult(List<Ts...>, List<Us...>) -> List<Both<Ts, Us>...> { return {}; }
+
+i32 main()
+{
+  inParameter(List<i8>(), List<i16, i32>());
+  inDefault(List<i8>(), List<i16, i32>());
+  inResult(List<i8>(), List<i16, i32>());
+  return 0;
+}
