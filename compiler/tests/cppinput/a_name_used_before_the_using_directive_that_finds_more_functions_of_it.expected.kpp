@@ -1,0 +1,43 @@
+// cppinput: a using-directive's names are found after it alone. A private using-declaration in its place would be seen
+// by the whole file in kpp, so where the file uses the name before the directive too, each block after it that takes
+// the functions of both has using-declarations of them. Until 2026-12-28 every name after the directive was written
+// with its namespace, and after() was 2220, silently.
+
+namespace lib { i32 pick(f64) { return 2; } }
+i32 pick(i32) { return 1; }
+i32 before() { return pick(1.5) * 10 + pick(1); }
+
+i32 after()
+{
+  using ::pick;
+  using lib::pick;
+  i32 sum = pick(1) * 1000 + pick(1.5) * 100;
+  {
+    i32 inner = pick(1);
+    sum += inner * 10;
+  }
+  return sum;
+}
+struct Holder
+{
+  i32 member() const { using ::pick; using lib::pick; return pick(1) * 10 + pick(1.5); }
+};
+template<typename T> i32 dependent(T value) { using ::pick; using lib::pick; return pick(value); }
+i32 address()
+{
+  using ::pick;
+  using lib::pick;
+  i32 (*pointer)(f64) = pick;
+  return pointer(1);
+}
+
+i32 main()
+{
+  if (before() != 11)
+    return 1;
+  if (after() != 1210)
+    return 2;
+  if (Holder().member() != 12 || dependent(1) != 1 || dependent(1.5) != 2)
+    return 3;
+  return address() == 2 ? 0 : 4;
+}

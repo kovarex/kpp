@@ -3148,12 +3148,23 @@ by one, again at every upstream update.
   one, or of a template's instance for one), and which an expression in the code that the directive reaches writes. In a
   namespace inside the one around both, a second using-declaration names that one's operators, which C++ finds beside
   the directive's; where a namespace on the way there declares the operator, it hides the directive's in C++ too, and
-  none is written.
+  none is written. Of two directives that have the name, the one whose names are found at the inner level is C++'s,
+  wherever the two stand.
 - A source file's using-directive of a namespace of the library stays, and private, the file's own: the conversion does
   not know the names in such a namespace, so it could write none that the directive finds with it. That is one that
   names std::filesystem or std::ranges, or any namespace of the library by a name that the program gives it (`private
   using namespace fs;` after `namespace fs = std::filesystem;`). Of std itself, of std::chrono and of the namespaces of
   std's literal operators the conversion does know the names, and the directive goes.
+- The name of a function that C++ finds in several namespaces at that level stays as it is written: the functions of the
+  directive's namespace are one overload set with those declared at the level, those of another directive there and
+  those that the namespace has by a directive or a using-declaration of its own, and a call's arguments, a pointer's
+  type or a template's arguments choose from all of them. So does the name in a call for which an argument brings a
+  function from elsewhere, or may (a template parameter's). Private using-declarations where the directive was name them
+  (`private using lib::pick;`), the level's own too where they are the program's (`private using ::pick;`). The whole
+  file sees such a declaration: where the file uses the name in a place that the directive does not reach too (before
+  it, or written with the namespace of the directive's place, `::pick(1)`), or two uses find the functions of different
+  namespaces, using-declarations at the start of the use's block name what it finds, and a use in no block (a global
+  variable's initializer) is an error.
 - A header's using-directive at file scope is private, and every file that the translation units read after the header
   writes it private too, at its start: the files that include it, directly or not, and the files that every
   translation unit reading one of those reads after it. Global, it would be every file's in kpp's one program, where

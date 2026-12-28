@@ -1521,6 +1521,7 @@
       uint32_t start = 0;
       if (!privateOrSharedStart(d, start))
         return;
+      sharedAt.insert(start);
       dropStatic(d, start);
       counts.add("C++ names of a source file that a header only it includes names kept global");
     }
@@ -1532,10 +1533,15 @@
           (d->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(d)->isDefinition) ||
           (d->kind == NodeKind::EnumDecl && !static_cast<EnumDecl*>(d)->isDefinition))
         return false;
-      start = declStart(d);
+      start = privateStart(d);
+      return cPrivateAt.insert(start).second;
+    }
+    uint32_t privateStart(Decl* d)
+    {
+      uint32_t start = declStart(d);
       while (start < text.size() && (text[start] == ' ' || text[start] == '\t'))
         ++start;
-      return cPrivateAt.insert(start).second;
+      return start;
     }
     // A declaration's `static` gone, also one a keyword macro writes; the index of the declaration's first token.
     uint32_t dropStatic(Decl* d, uint32_t start)
