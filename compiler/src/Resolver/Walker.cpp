@@ -13981,7 +13981,7 @@ auto GlobalScope::Impl::Walker::narrows(Expr* e, const Ty* from, const Ty* to, s
       return false; // (a scoped enumeration converts to no integer: another check's)
     named = static_cast<EnumDecl*>(f->decl)->isClass ? f : nullptr;
     const Ty* u = impl.declaredUnderlying(f);
-    if (FunctionDecl* own = named ? impl.enumConversion(f, t, true) : nullptr) // (its own operator converts it: the operator's result)
+    if (FunctionDecl* own = impl.enumConversion(f, t, named != nullptr)) // (its own operator converts it: the operator's result)
     {
       const Ty* type = impl.declaredTypeOf(own, nullptr, 0);
       u = type && type->kind == TyKind::Function && type->inner ? types.unqualified(types.stripRef(type->inner)) : nullptr;

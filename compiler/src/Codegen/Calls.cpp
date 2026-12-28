@@ -2478,7 +2478,7 @@ auto codegen::Emitter::argumentText(const Ty* pt, Expr* arg, Node* at) -> std::s
   // read: spec interop/c_variadic_argument_of_a_small_enum_is_promoted). A scoped one is not promoted,
   // as clang passes it.
   else if (a.ty->kind == TyKind::Enum && !scopedEnum(a.ty))
-    a = convert(a, promoted(a.ty), at);
+    a = operandAs(a, promoted(a.ty), at);
   return llType(a.ty, at) + " " + a.text;
 }
 
