@@ -2033,13 +2033,14 @@ private:
   // Impl::aliasNamesMutex).
   void makeAliasNames();
   // Types `nodes` (f itself, or an instantiation's copy of f's nodes, which copier made) for one instantiation of f;
-  // returns what the body's returns deduced (an `auto` function's return type), or null.
+  // returns what the body's returns deduced (an `auto` function's return type), or null. result: where the walk says it, from the
+  // first `return` on, for the calls that the rest of the code makes of the same instance.
   // retypingElements: a type pack bound to one element (retypeFor), whose static_asserts are not
   // checked again; keepBranches: retypeFor's packElement; checked: the errors that only the checker finds are kept with the
   // instance too, said where code generation emits it (copyUsed).
   const Ty* typeFunctionFor(FunctionDecl* f, FunctionDecl* nodes, const TemplateArgs& args, const Ty* objectType, const InstanceCopier* copier,
                             bool retypingElements = false, bool keepBranches = false, const std::vector<Stmt*>* path = nullptr, bool checked = false,
-                            Rewrites* rewrites = nullptr);
+                            Rewrites* rewrites = nullptr, const Ty** result = nullptr);
   // The same of v's initializer: types init, a copy of it, for one instantiation of v (retypingElements, keepBranches alike).
   // copier: what made the copy; null for one that is typed again.
   void typeInitializerFor(VariableDecl* v, Expr* init, const TemplateArgs& args, const InstanceCopier* copier, bool keepBranches = false,
