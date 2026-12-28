@@ -156,6 +156,12 @@
   // The function's locals around what names holds, d's own code's (contextOf): what a constant evaluates and no walk hands its
   // locals to. Nothing where they are there (namesAround).
   void putEnclosingLocals(const Decl* d, LocalStack& names);
+  // The template parameters that an instance binds, on names, what stands around its code (namesAround): the code's own ones,
+  // which hide what is around it. A parameter that names holds already stays in its place, where what a block, a class or a
+  // lambda between it and the code declares hides it. Until 2026-12-28 each was put over all the names: in a constant the n of
+  // `for constexpr (i64 n : {5, 6}) { struct Own { enum { n = 3 }; static constexpr i32 at() { return size(n); } }; ... }` was
+  // the loop's variable in Own's function, silently (spec kpp/what_hides_the_variable_of_a_for_constexpr_hides_it_in_a_constant_too).
+  static void pushInstanceParams(LocalStack& names, const Subst& instance);
   // What block-scope declaration d names for the statements after it, as the walk has it (Walker::declareLocal): an alias
   // or typedef, a local class or enumeration, the enumerators of a plain enumeration and of a `using enum`, the declaration a
   // using-declaration names (but a function's), a using-directive. Nothing for any other declaration: a variable is a local of

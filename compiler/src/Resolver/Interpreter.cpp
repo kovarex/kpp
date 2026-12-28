@@ -4409,8 +4409,7 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
   // member function run at compile time was the program's Table's, beside the function's own `using Table = ...;`, silently;
   // so in the calls below, a constructor and a lambda. spec templates/body_run_at_compile_time_names_the_types_of_the_function_around_it)
   LocalStack params = namesAround(f);
-  for (const Subst::Pair& p : bound.pairs)
-    params.push(static_cast<TemplateParamDecl*>(p.param)->name, p.param);
+  pushInstanceParams(params, bound);
   if (!constBindTemplate(f, given, c, values, ctx, depth, bound, params, &categories, &elementTypes))
     return std::nullopt;
   for (Decl* p : effectiveParams(f->parent && f->parent->kind == NodeKind::ClassDecl ? f->parent : nullptr))
@@ -4668,8 +4667,7 @@ auto GlobalScope::Impl::constMemberCall(CallExpr* c, const TypeContext& ctx, int
   if (place)
     held = constRead(*place);
   LocalStack params = namesAround(f);
-  for (const Subst::Pair& p : bound.pairs)
-    params.push(static_cast<TemplateParamDecl*>(p.param)->name, p.param);
+  pushInstanceParams(params, bound);
   for (Decl* p : effectiveParams(f->parent && f->parent->kind == NodeKind::ClassDecl ? f->parent : nullptr))
     if (!bound.find(p))
       return std::nullopt;
@@ -4945,8 +4943,7 @@ auto GlobalScope::Impl::constCallPlace(FunctionDecl* f, const Subst& subst, cons
   if (!constDefinition(f) || depth > 512)
     return std::nullopt;
   LocalStack params = namesAround(f);
-  for (const Subst::Pair& p : subst.pairs)
-    params.push(static_cast<TemplateParamDecl*>(p.param)->name, p.param);
+  pushInstanceParams(params, subst);
   TypeContext fctx = contextOf(f, params, subst.empty() ? nullptr : &subst);
   const Ty* returns = constWrittenResult(f, fctx, 1);
   // `decltype(auto) get() { return (value); }` (Tuple's get): a reference result as the walk deduced
@@ -5133,8 +5130,7 @@ auto GlobalScope::Impl::constCallOn(FunctionDecl* f, const Subst& subst, const s
   if (!constDefinition(f))
     return std::nullopt;
   LocalStack params = namesAround(f);
-  for (const Subst::Pair& p : subst.pairs)
-    params.push(static_cast<TemplateParamDecl*>(p.param)->name, p.param);
+  pushInstanceParams(params, subst);
   TypeContext fctx = contextOf(f, params, subst.empty() ? nullptr : &subst);
   return constRun(f, args, fctx, depth, self, places, categories, selfPlace, returnPlace);
 }
@@ -11816,9 +11812,7 @@ auto GlobalScope::Impl::constCallClosure(LambdaExpr* l, const ConstValue& closur
   if (written)
     constBindElements(inPatterns, *written);
   if (instance)
-    for (const Subst::Pair& p : instance->pairs)
-      if (p.param && p.param->kind == NodeKind::TemplateParamDecl)
-        instanceParams.push(static_cast<TemplateParamDecl*>(p.param)->name, p.param);
+    pushInstanceParams(instanceParams, *instance);
   // (Its body is what the walk of the function around it decided; a generic one's copy, what that copy's own check did: a run of it is
   // noted as a function's. Until 2026-12-23 it was not, and `u8 bytes[maker()(3)]` kept its bound, SILENT, when an edit elsewhere gave
   // the overload that the lambda of maker calls for an i32 another type: spec
@@ -12122,8 +12116,7 @@ auto GlobalScope::Impl::constCallThrough(const ConstValue& fn, CallExpr* c, cons
   if (values.size() > f->params.size() && std::none_of(f->params.begin(), f->params.end(), [](const Decl* p) { return static_cast<const ParamDecl*>(p)->isPack; }))
     return std::nullopt; // (what a C variadic function's `...` takes)
   LocalStack params = namesAround(f);
-  for (const Subst::Pair& p : bound.pairs)
-    params.push(static_cast<TemplateParamDecl*>(p.param)->name, p.param);
+  pushInstanceParams(params, bound);
   TypeContext fctx = contextOf(f, params, bound.empty() ? nullptr : &bound);
   return constRun(f, values, fctx, depth, nullptr, &places, &categories, nullptr, returnPlace);
 }
@@ -12420,8 +12413,7 @@ auto GlobalScope::Impl::constRunConstructor(FunctionDecl* ctor, const Ty* t, con
   }
   const Subst& subst = own ? *own : layout->subst;
   LocalStack params = namesAround(declared ? declared : ctor);
-  for (const Subst::Pair& p : subst.pairs)
-    params.push(static_cast<TemplateParamDecl*>(p.param)->name, p.param);
+  pushInstanceParams(params, subst);
   TypeContext fctx = contextOf(declared ? declared : ctor, params, subst.empty() ? nullptr : &subst, ctor);
   LocalStack declaredParams = params;
   TypeContext declaredCtx = contextOf(declared ? declared : ctor, declaredParams, fctx.subst); // (the default arguments written in the class)
