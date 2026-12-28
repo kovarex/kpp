@@ -7,6 +7,7 @@
 #include "consteval.hpp"
 #include "TypeTable.hpp"
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -125,6 +126,46 @@ struct CodeArguments
 private:
   TemplateArgs own;
   std::optional<ElementClosures> lambdas;
+};
+
+// Fields of nodes as they were before walks rewrote them (Walker::noteRewrite: a Text's pieces packed into one argument, a
+// call's arguments arranged by type, ...), in order.
+struct Rewrites
+{
+  struct Rewrite
+  {
+    void* at;
+    uint32_t size;
+    alignas(8) unsigned char was[16];
+  };
+
+  void note(void* at, size_t size)
+  {
+    Rewrite& r = list.emplace_back();
+    r.at = at;
+    r.size = uint32_t(size);
+    std::memcpy(r.was, at, size);
+  }
+  // The fields as they were, the last rewrite first (from: only those noted since the list had so many).
+  void putBack(size_t from = 0)
+  {
+    for (; list.size() > from; list.pop_back())
+      std::memcpy(list.back().at, list.back().was, list.back().size);
+  }
+
+  std::vector<Rewrite> list;
+};
+
+// The rewrites of a `for constexpr`'s body while it is typed and emitted for one element, put back when the object goes: the
+// next element's walk finds the body as it is written. Until 2026-12-24 it found it as the last one left it: `Both(X{5})`,
+// whose argument the class's constructors take as their second for an i32 and as their first for a Size, was made in the
+// Size's round with the i32's arrangement, silently.
+struct ElementRewrites : Rewrites
+{
+  ElementRewrites() = default;
+  ~ElementRewrites() { putBack(); }
+  ElementRewrites(const ElementRewrites&) = delete;
+  ElementRewrites& operator=(const ElementRewrites&) = delete;
 };
 
 // Whether an expression names an object that outlives the expression (an lvalue): a variable or
@@ -1534,8 +1575,9 @@ public:
   // the if constexpr branches the instance took with the whole pack stay taken.
   // path (one element of a `for constexpr`): the statements from f's body down to the loop, the loop last; only they
   // are re-typed, the loop whole, beside the declarations in them (Walker::retypePath). Null: the whole body.
+  // rewrites (null: they stay): gets what the walk rewrites of the nodes, for the caller to put back (ElementRewrites).
   void retypeFor(FunctionDecl* f, const TemplateArgs& args, const Ty* objectType, bool packElement = false,
-                 const std::vector<Stmt*>* path = nullptr);
+                 const std::vector<Stmt*>* path = nullptr, Rewrites* rewrites = nullptr);
   // The instantiation of f for args (objectType: the instantiated class for members, or null): a
   // copy of the nodes f owns, typed for these arguments once and kept, so that the template's own
   // nodes are never written for an instantiation (docs/design.md, "Instantiations own their typed
@@ -1591,14 +1633,14 @@ public:
   // How many of the types of a closure's call operator, slots in all, each parameter of l is, its lambda or the copy of it whose code has the
   // arguments args: one, or the elements of its pack. Empty where that is not known. Thread-safe.
   std::vector<size_t> parameterCounts(const LambdaExpr* l, size_t slots, const TemplateArgs& args);
-  // Retypes such a copy for args, as retypeFor retypes a function's (packElement alike).
-  void retypeLambdaFor(const Ty* lambdaTy, LambdaExpr* body, const TemplateArgs& args, bool packElement = false);
+  // Retypes such a copy for args, as retypeFor retypes a function's (packElement and rewrites alike).
+  void retypeLambdaFor(const Ty* lambdaTy, LambdaExpr* body, const TemplateArgs& args, bool packElement = false, Rewrites* rewrites = nullptr);
   // A copy of init, v's initializer for args (instanceInitializer's, or v's own), no one else has, typed for args: for an
   // emitter that retypes it in place, once per element of a pack expansion or `for constexpr` in it (retypeInitializerFor),
   // while other threads read init. Its lambdas keep init's closure types. Not kept.
   Expr* privateInitializer(VariableDecl* v, Expr* init, const TemplateArgs& args);
-  // Retypes such a copy for args, as retypeFor retypes a function's (packElement alike).
-  void retypeInitializerFor(VariableDecl* v, Expr* init, const TemplateArgs& args, bool packElement);
+  // Retypes such a copy for args, as retypeFor retypes a function's (packElement and rewrites alike).
+  void retypeInitializerFor(VariableDecl* v, Expr* init, const TemplateArgs& args, bool packElement, Rewrites* rewrites = nullptr);
   // The same of f's default arguments: a copy of f (instanceBody's for args, or a plain function) without its body and
   // constructor initializers, typed for args, which retypeFor retypes.
   FunctionDecl* privateDefaultArguments(FunctionDecl* f, const TemplateArgs& args, const Ty* objectType);
@@ -1946,10 +1988,12 @@ private:
   // checked again; keepBranches: retypeFor's packElement; checked: the errors that only the checker finds are kept with the
   // instance too, said where code generation emits it (copyUsed).
   const Ty* typeFunctionFor(FunctionDecl* f, FunctionDecl* nodes, const TemplateArgs& args, const Ty* objectType, const InstanceCopier* copier,
-                            bool retypingElements = false, bool keepBranches = false, const std::vector<Stmt*>* path = nullptr, bool checked = false);
+                            bool retypingElements = false, bool keepBranches = false, const std::vector<Stmt*>* path = nullptr, bool checked = false,
+                            Rewrites* rewrites = nullptr);
   // The same of v's initializer: types init, a copy of it, for one instantiation of v (retypingElements, keepBranches alike).
   // copier: what made the copy; null for one that is typed again.
-  void typeInitializerFor(VariableDecl* v, Expr* init, const TemplateArgs& args, const InstanceCopier* copier, bool keepBranches = false);
+  void typeInitializerFor(VariableDecl* v, Expr* init, const TemplateArgs& args, const InstanceCopier* copier, bool keepBranches = false,
+                          Rewrites* rewrites = nullptr);
   // The free function named symbol that context's code finds for these argument types (findFreeOperator, findFreeFunction;
   // Impl::freeCandidates and the hidden friends).
   FunctionDecl* findFree(uint32_t symbol, const std::vector<const Ty*>& argTypes, Decl* context, uint32_t at = UINT32_MAX);
