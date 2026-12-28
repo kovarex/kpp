@@ -321,6 +321,12 @@ Clang's model, one file at a time with every name declared before its use, canno
   function (`whole(only<i64>)`). It is so in a constant, in a declaration whose class arguments are deduced (`Plain
   p{only, i64(1)};`), in a function's signature, and in a requirement, which is not met where nothing chooses the
   function.
+- **A variable whose type its initializer gives** gives a name of several functions no type to be chosen by:
+  `constexpr auto CALL = &two;`, `auto*`, `auto&`, `decltype(auto)`, `Plain p{&two};` and `std::Vector calls{&two};` are
+  errors, in a function, in a namespace, for a static member and in an instance alike. The guide or the constructor that
+  gives a class's arguments, and the other elements of a list, may ask for one of them:
+  `constexpr Guided GUIDED{&two, i16(5)};` with `template<typename T> Guided(i32 (*)(i64), T) -> Guided<T>;` has the
+  `two(i64)`.
 - **The name of a function template whose template arguments make no function of it** names none ([temp.deduct.general]
   8): where its type or one of its default template arguments does not form with them, where its requires clause is not
   satisfied, and where nothing gives one of its parameters. `&owned<Bare>` of
@@ -459,9 +465,10 @@ Clang's model, one file at a time with every name declared before its use, canno
   an object is `&Reader::read`. The parameter's type chooses the function as a function pointer's does ([over.over]):
   with `template<i32 (*F)(i64)> struct Take`, `Take<&two>` is the plain `two(i64)`, and where there is none the
   template's `two<i64>`. For an `auto` parameter the name must say one function by itself, `Any<&alone>` or
-  `Any<&two<i64>>`. Template arguments written for it mean the templates of the name alone, so that `Take<&two<i64>>` is
-  never the plain one. An instance is one argument however it is written: `Take<&loop<i64>>`, `Take<loop>` and a Take
-  given a constant pointer to it are one class. A name that gives no function of the type is an error.
+  `Any<&two<i64>>`; one that says several is an error, and a requirement or a function's signature that writes it does
+  not form. Template arguments written for it mean the templates of the name alone, so that `Take<&two<i64>>` is never
+  the plain one. An instance is one argument however it is written: `Take<&loop<i64>>`, `Take<loop>` and a Take given a
+  constant pointer to it are one class. A name that gives no function of the type is an error.
 - **Explicit instantiations.** `template` with no parameters after it, at a file's top level or in a namespace, names an
   instance and declares and defines nothing ([temp.explicit]). `template class LuaStruct<MapSettings>;` builds every
   static member of the instance at startup, those of the classes nested in it too, and `template i32

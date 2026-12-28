@@ -3800,10 +3800,9 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
     }
     if (to && c->args.empty() && enumWithConstructors(to))
       return constEnumConstruct(to, {}, depth + 1); // `Dir()` of a kpp enum with constructors: its default one (kovarex, 2026-11-11)
-    if (to && (to->isArithmetic() || to->kind == TyKind::Enum))
+    // `Data()` of an alias of a (member) pointer type is the null one, `Data(p)` the cast of p, as `T(x)` of a number's type is
+    if (to && (to->isArithmetic() || to->kind == TyKind::Enum || to->kind == TyKind::Pointer || to->kind == TyKind::MemberPointer))
       return c->args.empty() ? constConverted(ConstValue::integer(0), to) : constCastOf(c->args[0], to, ctx, depth);
-    if (to && (to->kind == TyKind::Pointer || to->kind == TyKind::MemberPointer) && c->args.empty())
-      return constConverted(ConstValue::integer(0), to); // `Data()` of an alias of a (member) pointer type: the null one
     if (d && d->kind == NodeKind::EnumDecl)
       return std::nullopt; // an enumeration the checker cannot convert
   }
@@ -5163,6 +5162,12 @@ auto GlobalScope::Impl::constBuiltinTypes(P op, const Ty* l, const Ty* r, int de
 
 auto GlobalScope::Impl::constCastOf(Expr* e, const Ty* t, const TypeContext& ctx, int depth) -> std::optional<ConstValue>
 {
+  // `Fn(&T::over)`, `static_cast<Fn>(T::over)`: the function of the type, asked before what an object converts to, for where no walk has
+  // typed the name of several functions, in a requires clause, it might be an object's (until 2026-12-28 no constant there).
+  bool address = false;
+  if (NameExpr* const function = castFunctionName(t, e, address); function && !t->isReference())
+    if (const std::optional<std::optional<ConstValue>> chosen = constOverloadOfType(function, types.unqualified(t), ctx, depth + 1, address); chosen && *chosen)
+      return constConverted(**chosen, t);
   const std::optional<ConstObject> given = constGiven(e, ctx, depth);
   if (!given)
     return std::nullopt;

@@ -1,0 +1,76 @@
+// spec: a variable of a namespace or a static member whose class's arguments its initializer gives takes, of a name of several functions, the one that the constructor, the guide or the list's other elements ask for, as in a function, used above its declaration too
+// factorio: none; until 2026-12-28 an error where the variable is used above its declaration (`GUIDED`, `BUILT`), where a list's other element asks for the function (`ALL`) and where a guide does in a class template's instance (`Row<Pool>::OVER`): there the first function of the name alone was asked
+i32 over(i32) { return 1; }
+i32 over(i64) { return 2; }
+i32 single(i64) { return 3; }
+
+struct Pool
+{
+  Pool(i32 number) : number(number) {}
+
+  static i32 of(i32) { return 4; }
+  static i32 of(i64) { return 5; }
+
+  i32 number = 0;
+};
+
+template<typename T>
+struct Guided
+{
+  i32 (*call)(i64);
+  T held;
+};
+template<typename T> Guided(i32 (*)(i64), T) -> Guided<T>;
+
+template<typename T>
+struct Built
+{
+  Built(T held, i32 (*call)(i64)) : held(held), call(call) {}
+
+  T held;
+  i32 (*call)(i64);
+};
+
+template<typename T>
+struct First
+{
+  First(T held, i32 (*call)(i32)) : held(held), call(call) {}
+
+  T held;
+  i32 (*call)(i32);
+};
+
+void above()
+{
+  std::println("above ", GUIDED.call(1), sizeof(GUIDED.held), BUILT.call(1), sizeof(BUILT.held), FIRST.call(1), sizeof(FIRST.held));
+}
+
+constexpr Guided GUIDED{&over, i16(5)};
+constexpr Built BUILT{i8(6), &over};
+constexpr First FIRST{i64(7), &over};
+const std::Vector ALL{&single, &over};
+
+struct Plain
+{
+  static constexpr Built OF{i16(8), &Pool::of};
+};
+
+template<typename T>
+struct Row
+{
+  static inline Built OF = Built(T(9), &T::of);
+  static constexpr Guided OVER{&over, 'a'};
+};
+
+i32 main()
+{
+  above();
+  std::println("below ", GUIDED.call(1), GUIDED.held, BUILT.call(1), BUILT.held, FIRST.call(1), FIRST.held);
+  std::println("list ", ALL[0](1), ALL[1](1));
+  std::println("member ", Plain::OF.call(1), Plain::OF.held);
+  std::println("instance ", Row<Pool>::OF.call(1), Row<Pool>::OF.held.number, Row<Pool>::OVER.call(1), Row<Pool>::OVER.held);
+  Guided local{&over, 5};
+  Built built = Built(5, &over);
+  std::println("local ", local.call(1), built.call(1));
+  return 0;
+}

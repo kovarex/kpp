@@ -1,0 +1,70 @@
+// spec: a name of several functions given to a variable of a namespace or a static member whose type the initializer gives (`auto`, `auto*`, `auto&`, `decltype(auto)`, a list, a class template's arguments) is an error as `auto f = over;` in a function is: nothing chooses one of them; so is one that `Marked local = &over;` or a list gives a class template's arguments in a function
+// factorio: none; found by comparing generated programs with clang and g++, until 2026-12-28 each of these was the first function of the name, silently
+// error: several_functions_for_a_variable_outside_a_function_whose_type_they_give_is_error.kpp:45: error: `over` names several functions (int32(int32) at line 20 and int32(int64) at line 21), and nothing here gives the type that chooses one of them ([over.over]): give it a function pointer's type, `R (*p)(A) = &over;` or `static_cast<R (*)(A)>(&over)`
+// error: several_functions_for_a_variable_outside_a_function_whose_type_they_give_is_error.kpp:46: error: `over` names several functions (int32(int32) at line 20 and int32(int64) at line 21), and nothing here gives the type that chooses one of them ([over.over]): give it a function pointer's type, `R (*p)(A) = &over;` or `static_cast<R (*)(A)>(&over)`
+// error: several_functions_for_a_variable_outside_a_function_whose_type_they_give_is_error.kpp:47: error: `over` names several functions (int32(int32) at line 20 and int32(int64) at line 21), and nothing here gives the type that chooses one of them ([over.over]): give it a function pointer's type, `R (*p)(A) = &over;` or `static_cast<R (*)(A)>(&over)`
+// error: several_functions_for_a_variable_outside_a_function_whose_type_they_give_is_error.kpp:48: error: `Pool::of` names several functions (int32(int32) at line 25 and int32(int64) at line 26), and nothing here gives the type that chooses one of them ([over.over]): give it a function pointer's type, `R (*p)(A) = &Pool::of;` or `static_cast<R (*)(A)>(&Pool::of)`
+// error: several_functions_for_a_variable_outside_a_function_whose_type_they_give_is_error.kpp:49: error: `Pool::of` names several functions (int32(int32) at line 25 and int32(int64) at line 26), and nothing here gives the type that chooses one of them ([over.over]): give it a function pointer's type, `R (*p)(A) = &Pool::of;` or `static_cast<R (*)(A)>(&Pool::of)`
+// error: several_functions_for_a_variable_outside_a_function_whose_type_they_give_is_error.kpp:50: error: `Pool::of` names several functions (int32(int32) at line 25 and int32(int64) at line 26), and nothing here gives the type that chooses one of them ([over.over]): give it a function pointer's type, `R (*p)(A) = &Pool::of;` or `static_cast<R (*)(A)>(&Pool::of)`
+// error: several_functions_for_a_variable_outside_a_function_whose_type_they_give_is_error.kpp:51: error: `over` names several functions (int32(int32) at line 20 and int32(int64) at line 21), and nothing here gives the type that chooses one of them ([over.over]): give it a function pointer's type, `R (*p)(A) = &over;` or `static_cast<R (*)(A)>(&over)`
+// error: several_functions_for_a_variable_outside_a_function_whose_type_they_give_is_error.kpp:52: error: `Pool::at` names several functions (int32() at line 27 and int32() at line 28), and nothing here gives the type that chooses one of them ([over.over]): give it a function pointer's type, `R (*p)(A) = &Pool::at;` or `static_cast<R (*)(A)>(&Pool::at)`
+// error: several_functions_for_a_variable_outside_a_function_whose_type_they_give_is_error.kpp:53: error: `over` names several functions (int32(int32) at line 20 and int32(int64) at line 21), and nothing here gives the type that chooses one of them ([over.over]): give it a function pointer's type, `R (*p)(A) = &over;` or `static_cast<R (*)(A)>(&over)`
+// error: several_functions_for_a_variable_outside_a_function_whose_type_they_give_is_error.kpp:54: error: `over` names several functions (int32(int32) at line 20 and int32(int64) at line 21), and nothing here gives the type that chooses one of them ([over.over]): give it a function pointer's type, `R (*p)(A) = &over;` or `static_cast<R (*)(A)>(&over)`
+// error: several_functions_for_a_variable_outside_a_function_whose_type_they_give_is_error.kpp:55: error: `over` names several functions (int32(int32) at line 20 and int32(int64) at line 21), and nothing here gives the type that chooses one of them ([over.over]): give it a function pointer's type, `R (*p)(A) = &over;` or `static_cast<R (*)(A)>(&over)`
+// error: several_functions_for_a_variable_outside_a_function_whose_type_they_give_is_error.kpp:56: error: `over` names several functions (int32(int32) at line 20 and int32(int64) at line 21), and nothing here gives the type that chooses one of them ([over.over]): give it a function pointer's type, `R (*p)(A) = &over;` or `static_cast<R (*)(A)>(&over)`
+// error: several_functions_for_a_variable_outside_a_function_whose_type_they_give_is_error.kpp:57: error: `over` names several functions (int32(int32) at line 20 and int32(int64) at line 21), and nothing here gives the type that chooses one of them ([over.over]): give it a function pointer's type, `R (*p)(A) = &over;` or `static_cast<R (*)(A)>(&over)`
+// error: several_functions_for_a_variable_outside_a_function_whose_type_they_give_is_error.kpp:61: error: `Pool::of` names several functions (int32(int32) at line 25 and int32(int64) at line 26), and nothing here gives the type that chooses one of them ([over.over]): give it a function pointer's type, `R (*p)(A) = &Pool::of;` or `static_cast<R (*)(A)>(&Pool::of)`
+// error: several_functions_for_a_variable_outside_a_function_whose_type_they_give_is_error.kpp:62: error: `Pool::of` names several functions (int32(int32) at line 25 and int32(int64) at line 26), and nothing here gives the type that chooses one of them ([over.over]): give it a function pointer's type, `R (*p)(A) = &Pool::of;` or `static_cast<R (*)(A)>(&Pool::of)`
+// error: several_functions_for_a_variable_outside_a_function_whose_type_they_give_is_error.kpp:67: error: `over` names several functions (int32(int32) at line 20 and int32(int64) at line 21), and nothing here gives the type that chooses one of them ([over.over]): give it a function pointer's type, `R (*p)(A) = &over;` or `static_cast<R (*)(A)>(&over)`
+// error: several_functions_for_a_variable_outside_a_function_whose_type_they_give_is_error.kpp:68: error: `over` names several functions (int32(int32) at line 20 and int32(int64) at line 21), and nothing here gives the type that chooses one of them ([over.over]): give it a function pointer's type, `R (*p)(A) = &over;` or `static_cast<R (*)(A)>(&over)`
+i32 over(i32) { return 1; }
+i32 over(i64) { return 2; }
+
+struct Pool
+{
+  static i32 of(i32) { return 3; }
+  static i32 of(i64) { return 4; }
+  i32 at() { return 5; }
+  i32 at() const { return 6; }
+};
+
+template<typename F>
+struct Plain
+{
+  F f;
+};
+
+template<typename F>
+struct Marked
+{
+  implicit Marked(F f) : f(f) {}
+
+  F f;
+};
+
+constexpr auto ADDRESS = &over;
+auto name = over;
+constexpr auto PARENTHESES = (&over);
+constexpr auto* POINTER = &Pool::of;
+constexpr auto& REFERENCE = Pool::of;
+constexpr decltype(auto) SAME = &Pool::of;
+constexpr auto LIST = {&over};
+constexpr auto MEMBER = &Pool::at;
+constexpr Plain PLAIN{&over};
+constexpr Plain PLAIN_LIST = {&over};
+Marked marked = &over;
+constexpr std::Array ARRAY{&over, &over};
+std::Vector vector{&over};
+
+struct Holder
+{
+  static constexpr auto STATIC = &Pool::of;
+  static constexpr Plain STATIC_PLAIN{&Pool::of};
+};
+
+i32 main()
+{
+  Marked local = &over;
+  std::Vector listed = {&over, &over};
+  return local.f(1) + listed[0](1);
+}
