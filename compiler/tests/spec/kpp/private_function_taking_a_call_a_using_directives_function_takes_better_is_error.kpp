@@ -1,0 +1,41 @@
+// spec: a call that a private function takes and one that a using-directive finds takes better is the error that it is beside a global function (design.md 15), unless one file declares both: C++ calls the better one only where the source file includes its declaration; so is the call that a private(package) function takes so; two that take it equally well, private ones in two namespaces among them, are ambiguous
+// factorio: none; until 2026-12-28 each of these calls was the private function's, silently
+// kpp: --keep-going
+// error: private_function_taking_a_call_a_using_directives_function_takes_better_is_error.kpp:21: error: the call of kind with (const Circle&) takes this file's private int32(const Shape&) (
+// error: private_function_taking_a_call_a_using_directives_function_takes_better_is_error.kpp:22: error: the call of kind with (const Circle&) takes this file's private int32(const Shape&) (
+// error: other.kpp:4) better: rename the private function, or convert the arguments to its parameters (C++ calls the global one only where the file includes its declaration, design.md 15)
+// error: private_function_taking_a_call_a_using_directives_function_takes_better_is_error.kpp:34: error: the call of equal with (int32) is ambiguous between int32(int32) (
+// error: private_function_taking_a_call_a_using_directives_function_takes_better_is_error.kpp:40: error: the call of mix with (int32, int32) is ambiguous between int32(int32, int64) (
+// error: Belt.kpp:2: error: the call of load with (Circle) takes the package's private(package) int32(const Shape&) (
+struct Shape
+{
+  i32 id = 1;
+};
+struct Circle : Shape
+{
+};
+using namespace lib;
+private i32 kind(const Shape& s) { return s.id + 10; }
+private i32 mix(i32 a, i64 b) { return a + i32(b); }
+
+i32 describe(const Circle& c) { return kind(c); }
+template <typename T> i32 described(const T& t) { return kind(t); }
+
+private i32 equal(i32) { return 1; }
+namespace far
+{
+  private i32 equal(i32) { return 2; }
+  private i32 turn(i32) { return 1; }
+}
+private i32 turn(f64) { return 2; }
+i32 inBlock()
+{
+  using namespace far;
+  return equal(1) + turn(1);
+}
+
+i32 main()
+{
+  Circle c;
+  return describe(c) + mix(1, 2) + described(c) + inBlock() + beltKinds();
+}

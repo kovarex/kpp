@@ -1784,8 +1784,9 @@
     // A user operator's parameters are targets for its operands ([over.over] 1), as a call's are its arguments'.
     void bindOperatorOperands(FunctionDecl* callee, bool member, Expr* lhs, Expr* rhs);
 
-    // The functions that n names, as Impl::functionsNamed gives them.
-    std::vector<FunctionDecl*> functionsFound(NameExpr* n);
+    // The functions that n names, as Impl::functionsNamed gives them; joined takes those of several audiences among which a target
+    // chooses (Impl::joinedAudiences).
+    std::vector<FunctionDecl*> functionsFound(NameExpr* n, const std::vector<Entry>** joined = nullptr);
     // Whether one of them is two functions by the name n, those of two bases (Impl::namedInstances): n then names several, however few
     // declarations they have.
     bool namesInstances(const NameExpr* n, const std::vector<FunctionDecl*>& functions);

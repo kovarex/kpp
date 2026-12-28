@@ -1758,7 +1758,8 @@ auto GlobalScope::Impl::functionArgument(const Lookup& l, const QualifiedName& w
     return types.unknown(); // (a parameter whose type is no function's)
   bool several = false;
   const std::vector<FunctionDecl*> functions = functionsNamed(l);
-  const std::optional<ConstValue> given = constFunctionOf(functions, written, nullptr, ctx, depth + 1, want, toMember, address, several);
+  const std::optional<ConstValue> given = constFunctionOf(functions, written, nullptr, ctx, depth + 1, want, toMember, address, several,
+                                                          joinedAudiences(l, functionSymbol(written), depth + 1));
   if (!given)
   {
     std::string none = noFunctionOf(l, written, ctx, depth + 1, placeholder ? nullptr : want ? want : types.unknown());
@@ -1774,6 +1775,8 @@ auto GlobalScope::Impl::functionArgument(const Lookup& l, const QualifiedName& w
       else if (!only->templateParams.empty())
         none = "names a function template, and nothing here gives the type that chooses its arguments ([over.over])";
     }
+    else if (several && want)
+      none = "names several functions, more than one of them a " + types.toString(want, &symbols) + " ([over.over])";
     if (none.empty())
       return types.unknown();
     constWhy() = std::move(none);
@@ -8426,7 +8429,7 @@ auto GlobalScope::Impl::functionFor(const FunctionSet& set, const Ty* target, in
   if (!want || want->kind != TyKind::Function || types.isDependent(want))
     return nullptr;
   bool several = false;
-  const std::optional<ConstValue> chosen = constFunctionOf(set.functions, set.name->name, set.name->resolved, set.ctx, depth + 1, want, toMember, set.address, several);
+  const std::optional<ConstValue> chosen = constFunctionOf(set.functions, set.name->name, set.name->resolved, set.ctx, depth + 1, want, toMember, set.address, several, set.joined);
   return !chosen ? nullptr : set.address ? chosen->type : chosen->type->inner;
 }
 
