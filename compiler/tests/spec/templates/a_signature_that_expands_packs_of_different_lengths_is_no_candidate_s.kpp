@@ -1,0 +1,55 @@
+// spec: a function template whose signature expands two packs in one pattern, `List<Both<Ts, Us>...>`, is no candidate where they have different numbers of elements ([temp.variadic] 5, [temp.deduct] 8)
+// found 2026-12-28: it was taken where the arguments did not meet the type, a default argument's parameter (`1 1 1 1 1` for `1 -1 -1 -1 1`), silently, and a requirement said that it may be called
+template<typename... Ts> struct List { static constexpr i32 count = sizeof...(Ts); };
+template<typename U, typename V> struct Both { };
+
+template<typename... Ts, typename... Us> i32 inParameter(List<Ts...>, List<Us...>, List<Both<Ts, Us>...>* = nullptr) { return 1; }
+i32 inParameter(...) { return -1; }
+template<typename... Ts, typename... Us> i32 inFunctionType(List<Ts...>, List<Us...>, i32 (*)(Both<Ts, Us>...) = nullptr) { return 1; }
+i32 inFunctionType(...) { return -1; }
+template<typename... Ts, typename... Us, typename = List<Both<Ts, Us>...>> i32 inDefault(List<Ts...>, List<Us...>) { return 1; }
+i32 inDefault(...) { return -1; }
+template<typename... Ts, typename... Us> i32 within(List<Ts...>, List<Us...>, List<List<Both<Ts, Us>...>, Us...>* = nullptr) { return 1; }
+i32 within(...) { return -1; }
+template<typename... Ts, i32... Ns> i32 ofConstants(List<Ts...>, std::IntegerSequence<i32, Ns...>, List<i8[Ns + sizeof(Ts)]...>* = nullptr) { return 1; }
+i32 ofConstants(...) { return -1; }
+// One pack is expanded in each of these: the other is whole in its pattern, or counted.
+template<typename... Ts, typename... Us> i32 whole(List<Ts...>, List<Us...>, List<Both<Ts, List<Us...>>...>* = nullptr) { return 1; }
+i32 whole(...) { return -1; }
+template<typename... Ts, typename... Us> i32 counted(List<Ts...>, List<Us...>, List<i8[sizeof(Ts) + sizeof...(Us)]...>* = nullptr) { return 1; }
+i32 counted(...) { return -1; }
+
+template<typename... Ts, typename... Us> auto inResult(List<Ts...>, List<Us...>) -> List<Both<Ts, Us>...> { return {}; }
+template<typename A, typename B> i32 results(A a, B b)
+{
+  if constexpr (requires { inResult(a, b); })
+    return decltype(inResult(a, b))::count;
+  else
+    return -1;
+}
+
+template<typename... Ts> struct Holder
+{
+  template<typename... Us> static i32 beside(List<Us...>, List<Both<Ts, Us>...>* = nullptr) { return 1; }
+  static i32 beside(...) { return -1; }
+};
+template<typename A, typename B, typename = void> struct Pairs { static constexpr i32 value = -1; };
+template<typename... Ts, typename... Us> struct Pairs<List<Ts...>, List<Us...>, std::VoidT<List<Both<Ts, Us>...>>> { static constexpr i32 value = 1; };
+
+i32 main()
+{
+  List<i8> one;
+  List<i16, i32> two;
+  List<> none;
+  std::println("parameter ", inParameter(one, one), " ", inParameter(one, two), " ", inParameter(none, two), " ", inParameter(two, none), " ", inParameter(none, none));
+  std::println("function type ", inFunctionType(one, one), " ", inFunctionType(one, two), " ", inFunctionType(none, two), " ", inFunctionType(two, none), " ", inFunctionType(none, none));
+  std::println("default ", inDefault(one, one), " ", inDefault(one, two), " ", inDefault(none, two), " ", inDefault(two, none), " ", inDefault(none, none));
+  std::println("within ", within(one, one), " ", within(one, two), " ", within(none, two), " ", within(two, none), " ", within(none, none));
+  std::println("constants ", ofConstants(one, std::IntegerSequence<i32, 3>()), " ", ofConstants(one, std::IntegerSequence<i32, 3, 4>()), " ", ofConstants(none, std::IntegerSequence<i32, 3>()));
+  std::println("whole ", whole(one, one), " ", whole(one, two), " ", whole(none, two), " ", whole(two, none), " ", whole(none, none));
+  std::println("counted ", counted(one, one), " ", counted(one, two), " ", counted(none, two), " ", counted(two, none), " ", counted(none, none));
+  std::println("result ", results(one, one), " ", results(one, two), " ", results(none, two), " ", results(two, none), " ", results(none, none));
+  std::println("class's ", Holder<i8>::beside(one), " ", Holder<i8>::beside(two), " ", Holder<>::beside(two), " ", Holder<i8, i8>::beside(none), " ", Holder<>::beside(none));
+  std::println("specialization ", Pairs<List<i8>, List<i16>>::value, " ", Pairs<List<i8>, List<i16, i32>>::value, " ", Pairs<List<>, List<i16>>::value, " ", Pairs<List<>, List<>>::value);
+  return 0;
+}
