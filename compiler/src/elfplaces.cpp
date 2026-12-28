@@ -154,7 +154,7 @@ namespace
     uint64_t fixed[placedKinds]{};
   };
 
-  constexpr uint32_t R_X86_64_64 = 1, R_X86_64_PC32 = 2;
+  constexpr uint32_t R_X86_64_64 = 1, R_X86_64_PC32 = 2, R_X86_64_32 = 10;
   uint32_t typeOf(const Relocation& r) { return uint32_t(r.info); }
   uint32_t symbolOf(const Relocation& r) { return uint32_t(r.info >> 32); }
 
@@ -249,6 +249,18 @@ namespace
     }
     return true;
   }
+
+  // The debug sections that a placed object may have, and the room for one in an object that has none, for a file that will be edited: what
+  // TPDE writes, which each object has, then what LLVM writes beside it for the functions of a module that are LLVM's (those with vector
+  // values). Until 2026-12-29 an object with the latter had no places: every edit of a file with such a function took a whole link, and so
+  // did the first one of each other file in its module.
+  struct DebugSection
+  {
+    std::string_view name;
+    uint64_t room;
+  };
+  constexpr DebugSection debugSections[] = {{".debug_info", 0}, {".debug_line", 0}, {".debug_rnglists", 0}, {".debug_abbrev", 0}, {".debug_addr", 0},
+                                            {".debug_str_offsets", 4096}, {".debug_str", 16384}, {".debug_line_str", 2048}, {".debug_loclists", 2048}};
 
   // The object's sections by their kinds, and its unwinding; false where it has something of no kind.
   bool classify(Object& object, std::string& why)
@@ -356,8 +368,13 @@ namespace
       }
       else if (name.starts_with(".debug_"))
       {
-        if (name != ".debug_info" && name != ".debug_line" && name != ".debug_rnglists" && name != ".debug_abbrev" && name != ".debug_addr")
+        if (name == ".debug_names") // (an index of LLVM's functions alone: a debugger reads the units that it does not have all the same)
+          continue;
+        if (std::none_of(std::begin(debugSections), std::end(debugSections), [&](const DebugSection& d) { return d.name == name; }))
           return why = "it has " + std::string(name), false;
+        for (uint32_t other : object.debug)
+          if (in.sectionName(other) == name)
+            return why = "it has two " + std::string(name), false;
         object.debug.push_back(i);
       }
       else if (section.size)
@@ -369,16 +386,48 @@ namespace
     return true;
   }
 
+  // What a debug section starts with that an object does not have while its places have room for it (the edited file has templates alone
+  // now): a unit that says nothing, its length 0 here.
+  std::string_view emptyUnit(std::string_view name)
+  {
+    // (a compilation unit without attributes, by the one abbreviation; the relocation of that table's address is its only one)
+    if (name == ".debug_abbrev")
+      return std::string_view("\1\21\0\0\0\0", 6);
+    if (name == ".debug_info")
+      return std::string_view("\0\0\0\0\5\0\1\10\0\0\0\0\1", 13);
+    // (its header, 28 bytes from their number on: lines counted as in kpp's own units, a directory and a file without a name)
+    if (name == ".debug_line")
+      return std::string_view("\0\0\0\0\5\0\10\0\34\0\0\0\1\1\1\373\16\15\0\1\1\1\1\0\0\0\1\0\0\1\1\1\10\1\0\1\1\10\1\0", 40);
+    if (name == ".debug_rnglists" || name == ".debug_loclists")
+      return std::string_view("\0\0\0\0\5\0\10\0\0\0\0\0", 12);
+    if (name == ".debug_addr")
+      return std::string_view("\0\0\0\0\5\0\10\0", 8);
+    if (name == ".debug_str_offsets")
+      return std::string_view("\0\0\0\0\5\0\0\0", 8);
+    return {};
+  }
+
   // A debug section of `from` bytes padded to size, with zeros behind it: its last unit (or its last table) made longer by bytes that
   // say nothing.
   bool padDebug(std::string_view name, char* bytes, size_t from, size_t size)
   {
     if (from == size)
       return true;
-    if (size < from || (name == ".debug_addr" && (size - from) % 8 != 0))
+    const bool units = name != ".debug_abbrev" && name != ".debug_str" && name != ".debug_line_str";
+    if (from == 0)
+    {
+      const std::string_view empty = emptyUnit(name);
+      if (size < empty.size())
+        return false;
+      memcpy(bytes, empty.data(), empty.size());
+      if (units)
+        writeAt<uint32_t>(bytes, 0, uint32_t(empty.size() - 4));
+      from = empty.size();
+    }
+    if (!units) // (its last table, or name, ends before them)
+      return size >= from;
+    if (size < from || (size - from) % (name == ".debug_addr" ? 8 : name == ".debug_str_offsets" ? 4 : 1) != 0)
       return false;
-    if (name == ".debug_abbrev") // (its last table ends before them)
-      return true;
     size_t last = 0;
     for (size_t at = 0; at + 4 <= from;)
     {
@@ -390,12 +439,15 @@ namespace
       if (at + 4 > from && at != from)
         return false;
     }
-    // (.debug_info: null entries after the unit's; .debug_rnglists: empty lists; .debug_addr: addresses nothing names;
-    // .debug_line: opcodes without an operand that write no row, and the end of a sequence without rows)
+    // (.debug_info: null entries after the unit's; .debug_rnglists, .debug_loclists: empty lists; .debug_addr, .debug_str_offsets: addresses
+    // and names that nothing names; .debug_line: opcodes without an operand that write no row, and the end of a sequence without rows, in
+    // file 0, as a table may have no other)
     if (name == ".debug_line")
     {
       memset(bytes + from, '\7', size - from);
-      if (size - from >= 3)
+      if (size - from >= 5)
+        memcpy(bytes + size - 5, "\4\0\0\1\1", 5);
+      else if (size - from >= 3)
         memcpy(bytes + size - 3, "\0\1\1", 3);
     }
     writeAt<uint32_t>(bytes, last, uint32_t(size - last - 4));
@@ -529,9 +581,7 @@ namespace
       return why = "it has more functions than records", false;
     if (object.longest > places.record || (object.personality && !places.handlers))
       return why = "its unwinding is of another form", false;
-    size_t sections = 0, slots = 0;
-    for (const Slot& slot : plan.slots)
-      slots += slot.kind == Kind::Whole || slot.kind == Kind::Debug;
+    size_t sections = 0;
     for (auto [kind, list] : {std::pair(Kind::Whole, &object.whole), std::pair(Kind::Debug, &object.debug)})
       for (uint32_t i : *list)
       {
@@ -542,7 +592,8 @@ namespace
         if (slot == plan.slots.end() || (kind == Kind::Whole ? size != slot->room : size > slot->room || (name == ".debug_addr" && (slot->room - size) % 8 != 0)))
           return why = name + " outgrew its place", false;
       }
-    if (sections != slots)
+    // (a debug section that it does not have says nothing: padDebug)
+    if (size_t(std::count_if(plan.slots.begin(), plan.slots.end(), [](const Slot& s) { return s.kind == Kind::Whole; })) != object.whole.size())
       return why = "it has fewer sections", false;
     return true;
   }
@@ -573,7 +624,7 @@ namespace
       {0, {0, 0, 0, 0, 0, 0}, 0, 0, 0, 0, 0},
       {16, {4096, 1024, 256, 64, 64, 512}, 16, 32, 32, 256, 4096},
       {4, {8192, 2048, 256, 128, 128, 1024}, 48, 32, 48, 512, 4096},
-      {0, {65536, 16384, 4096, 1024, 4096, 16384}, 256, 512, 512, 65536, 262144}};
+      {0, {524288, 32768, 4096, 1024, 4096, 32768}, 2048, 1024, 512, 65536, 262144}};
     const Extra& extra = extras[size_t(room)];
     auto more = [&](uint64_t size, uint64_t least) { return std::max(least, extra.part ? size / extra.part : 0); };
     Plan plan;
@@ -603,6 +654,10 @@ namespace
       const uint64_t size = object.in.sections[i].size;
       plan.add(Kind::Debug, name, 0, size + alignUp(more(size, name == ".debug_info" ? extra.infoLeast : extra.debugLeast), 8), 1);
     }
+    if (room == ElfRoom::File && !object.debug.empty())
+      for (const DebugSection& section : debugSections)
+        if (section.room && std::none_of(object.debug.begin(), object.debug.end(), [&](uint32_t i) { return object.in.sectionName(i) == section.name; }))
+          plan.add(Kind::Debug, section.name, 0, section.room, 1);
     return plan;
   }
 
@@ -722,15 +777,17 @@ bool placeElfObject(std::string_view bytes, std::string_view earlier, unsigned m
     outOf[i] = add(in.sectionName(i), section.type, section.flags & ~(SHF_GROUP | SHF_INFO_LINK | SHF_LINK_ORDER), section.alignment, section.size);
     out[outOf[i]].header.entrySize = section.entrySize;
   }
-  for (uint32_t i : object.debug)
-  {
-    std::string_view name = in.sectionName(i);
-    const Slot* slot = nullptr;
-    for (const Slot& s : plan.slots)
-      if (s.kind == Kind::Debug && plan.name(s) == name)
-        slot = &s;
-    outOf[i] = add(name, SHT_PROGBITS, 0, 1, slot->room);
-  }
+  std::vector<std::pair<uint32_t, uint32_t>> debug; // each debug section, and the object's of its name (0: it has none)
+  for (const Slot& slot : plan.slots)
+    if (slot.kind == Kind::Debug)
+    {
+      const auto from = std::find_if(object.debug.begin(), object.debug.end(), [&](uint32_t i) { return in.sectionName(i) == plan.name(slot); });
+      debug.emplace_back(add(plan.name(slot), SHT_PROGBITS, 0, 1, slot.room), from == object.debug.end() ? 0 : *from);
+      if (from != object.debug.end())
+        outOf[*from] = debug.back().first;
+      else if (plan.name(slot) == ".debug_info")
+        out.back().relocations = 1;
+    }
   const uint32_t withSymbols = uint32_t(out.size()); // (the sections up to here have a section symbol, by their number)
   for (uint32_t i = 1; i < in.sections.size(); ++i)
     if (outOf[i])
@@ -947,14 +1004,22 @@ bool placeElfObject(std::string_view bytes, std::string_view earlier, unsigned m
           }
       }
     }
-  for (const std::vector<uint32_t>* list : {&object.whole, &object.debug})
-    for (uint32_t i : *list)
+  for (uint32_t i : object.whole)
+    Writer{start(outOf[i])}.add(in.data(i).data(), in.data(i).size());
+  for (auto [to, i] : debug)
+  {
+    if (i)
+      Writer{start(to)}.add(in.data(i).data(), in.data(i).size());
+    if (!padDebug(out[to].name, start(to), i ? in.data(i).size() : 0, size_t(out[to].header.size)))
+      return why = "it has a " + out[to].name + " of another form", false;
+    if (!i && out[to].relocations) // (emptyUnit's: where its abbreviations are, a section that is as empty)
     {
-      std::string_view from = in.data(i);
-      Writer{start(outOf[i])}.add(from.data(), from.size());
-      if (list == &object.debug && !padDebug(in.sectionName(i), start(outOf[i]), from.size(), size_t(out[outOf[i]].header.size)))
-        return why = "it has a " + std::string(in.sectionName(i)) + " of another form", false;
+      auto table = std::find_if(debug.begin(), debug.end(), [&](const std::pair<uint32_t, uint32_t>& d) { return out[d.first].name == ".debug_abbrev" && !d.second; });
+      if (table == debug.end())
+        return why = "it has abbreviations and no .debug_info", false;
+      *out[to].relocated++ = {8, uint64_t(table->first) << 32 | R_X86_64_32, 0};
     }
+  }
   // Their relocations: what named a section names the one its bytes went to.
   auto moved = [&](const Relocation& r, uint64_t offset) -> Relocation
   {

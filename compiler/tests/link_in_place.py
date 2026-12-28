@@ -4,6 +4,8 @@
 # same objects, and the program prints what its text says:
 # - after the first build's link, edits of every kind are linked in place, the first one of a file too: a function's body, more
 #   of it than its place holds, functions, instances, classes and globals that come and go, literals, exceptions;
+# - so is the first edit of a file with more code or more virtual functions than most, of one with a function that LLVM compiles (its
+#   vectors) and of the others in its module, and of one that has templates alone;
 # - what takes a full link gets one: a function of a library that the executable did not use yet, more code than there is room
 #   for, an executable that runs or that has another name (a hard link), which both stay as they are;
 # - another server goes on from the last one's executable;
@@ -71,6 +73,39 @@ private i32 one(i32 x) { return x + 1; }
 private i32 two(i32 x) { return x + 2; }
 
 const Step steps[] = {one, two};
+"""
+LARGE = ''.join('i32 large%d(i32 y)\n{\n%s  return y + %d;\n}\n\n' % (n, '  y = (y * 3 + 1) % 7 + y / 9;\n' * 40, n) for n in range(60))
+CLASSES = """class Animal
+{
+public:
+  virtual ~Animal() {}
+%s};
+
+%si32 legs()
+{
+  Animal39 animal;
+  const Animal& any = animal;
+  return any.count3();
+}
+""" % (''.join('  virtual i32 count%d() const { return %d; }\n' % (n, n) for n in range(10)),
+       ''.join('class Animal%d : public Animal\n{\npublic:\n  i32 count3() const override { return %d; }\n};\n\n' % (n, n) for n in range(40)))
+VECTORS = """extern "C" import "intrin.h";
+
+i32 widened(i32 x)
+{
+  __m128i sum = _mm_add_epi32(_mm_set1_epi32(x), _mm_set1_epi32(5));
+  return _mm_cvtsi128_si32(sum);
+}
+
+i32 narrowed(i32 x) { return x - 5; }
+"""
+BOXES = """template<typename T>
+struct Box
+{
+  T value{};
+
+  T twice() const { return this.value * 2; }
+};
 """
 
 
@@ -211,11 +246,29 @@ i32 shapes()"""))
             build('another server', ['12', '12'], None)
             build('its first edit', ['13', '13'], True, ('number.kpp', 'r + 2', 'r + 3'))
 
+            texts.update({'large.kpp': LARGE, 'classes.kpp': CLASSES, 'vectors.kpp': VECTORS, 'boxes.kpp': BOXES})
+            large = 1
+            for _ in range(40):
+                large = (large * 3 + 1) % 7 + large // 9
+            calls = ''.join('  std::println(%s);\n' % call for call in ('large0(1)', 'legs()', 'widened(4)', 'Box<i32>{4}.twice()', 'narrowed(19)'))
+            build('four more files', ['13', str(large), '39', '9', '8', '14', '13'], False, ('main.kpp', '  std::cout.flush();', calls + '  std::cout.flush();'))
+            build('the first edit of a large file', ['13', str(large + 100), '39', '9', '8', '14', '13'], True,
+                  ('large.kpp', 'return y + 0;', 'return y + 100;'))
+            large += 100
+            build('of one with many virtual functions', ['13', str(large), '40', '9', '8', '14', '13'], True, ('classes.kpp', 'return 39;', 'return 40;'))
+            build('of one with templates alone', ['13', str(large), '40', '9', '12', '14', '13'], True, ('boxes.kpp', 'this.value * 2', 'this.value * 3'))
+            build("of one with a function that is LLVM's", ['13', str(large), '40', '10', '12', '14', '13'], True,
+                  ('vectors.kpp', '_mm_set1_epi32(5)', '_mm_set1_epi32(6)'))
+            build('another function of it', ['13', str(large), '40', '10', '12', '15', '13'], True, ('vectors.kpp', 'x - 5', 'x - 4'))
+            widened = VECTORS[VECTORS.index('  __m128i'):VECTORS.index('}')].replace('(5)', '(6)')
+            build("no function of LLVM's", ['13', str(large), '40', '11', '12', '15', '13'], True, ('vectors.kpp', widened, '  return x + 7;\n'))
+            build('one again', ['13', str(large), '40', '12', '12', '15', '13'], True, ('vectors.kpp', '  return x + 7;\n', widened.replace('(6)', '(8)')))
+
             # An object of more than 65,279 sections, which ELF counts elsewhere: its private functions, whose addresses a table in another
             # object has, are named as that one names them.
             texts['steps.kpp'] = STEPS
             texts['many.kpp'] = ''.join('i32 many%d(i32 y) { return y + %d; }\n' % (n, n) for n in range(35000))
-            build('an object of many sections', ['14', '14'], False, ('number.kpp', 'r + 3', 'steps[1](r) + 2'))
+            build('an object of many sections', ['14', str(large), '40', '12', '12', '15', '14'], False, ('number.kpp', 'r + 3', 'steps[1](r) + 2'))
         finally:
             stop()
     for failure in failures:
