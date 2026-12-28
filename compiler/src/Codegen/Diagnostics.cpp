@@ -226,6 +226,9 @@ auto codegen::Emitter::holdsCheckerError(Node* at, uint32_t tokensAfter) -> bool
   if (at && (at->kind == NodeKind::VariableDecl || at->kind == NodeKind::ReturnStmt))
   {
     Expr* value = at->kind == NodeKind::VariableDecl ? static_cast<VariableDecl*>(at)->init : static_cast<ReturnStmt*>(at)->value;
+    // (a `return;` that gives a result no value: Walker::checkGivesResult)
+    if (!value && at->kind == NodeKind::ReturnStmt && currentFile && global.checkerErrorIn(checkerChecked, checkedLambda))
+      return global.checkerErrorWithin(currentFile, at->token, at->token, checkerChecked, checkedLambda);
     return value && holdsCheckerError(value, tokensAfter);
   }
   // An enumerator that has no value, failing at its name: an error that the checker reported in its enumeration's values

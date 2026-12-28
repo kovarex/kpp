@@ -3814,6 +3814,39 @@ auto GlobalScope::Impl::Walker::walkInstance(FunctionDecl* code, const Ty*& resu
   ownResult = {};
 }
 
+// How an error names the result of the function whose body is walked, or of the lambda in it.
+auto GlobalScope::Impl::Walker::resultName(bool ofLambda) const -> std::string
+{
+  if (ofLambda)
+    return "the result of the lambda";
+  const uint32_t symbol = bodyOf ? impl.functionSymbol(bodyOf->name) : UINT32_MAX;
+  return symbol != UINT32_MAX ? "the result of " + std::string(symbols.name(symbol)) : "the result";
+}
+
+// A `return` gives a value where the result is not void, and none where it is ([stmt.return] 2). What the first `return` gives a
+// function with a deduced result is what every other gives too ([dcl.spec.auto.general]). Until 2026-12-28 the value that a void
+// function returned was dropped, and `auto f(bool b) { if (b) return 1; return 2.5; }` returned 2, both without a word.
+auto GlobalScope::Impl::Walker::checkGivesResult(const ReturnStmt* s, const Ty* given, const Ty* result, bool ofLambda, bool deduced) -> void
+{
+  auto isVoid = [&](const Ty* t) { return t && types.unqualified(t)->kind == TyKind::Void; };
+  const bool givesNone = !s->value || isVoid(given);
+  if (isVoid(result) == givesNone && (!deduced || givesNone || given == result))
+    return;
+  auto known = [&](const Ty* t) { return t && t->isKnown() && t->kind != TyKind::Pack && !types.isDependent(t) && !Impl::mentionsUnknown(t); };
+  if (!known(result) || (s->value && !known(given)))
+    return;
+  std::string message = resultName(ofLambda) + " is " + types.toString(result, &symbols) + (deduced ? " by its first `return`, and this one gives " : ", and this `return` gives ");
+  if (givesNone)
+    message += "no value";
+  else if (s->value->kind == NodeKind::BraceInitExpr)
+    message += "a value";
+  else
+    message += "a value of type " + types.toString(given, &symbols);
+  if (deduced && !givesNone && !isVoid(result))
+    message += ": write the type of the result";
+  reportHere(s->value ? s->value->token : s->token, message);
+}
+
 auto GlobalScope::Impl::Walker::sayOwnResult(const Ty* returned) -> void
 {
   const Ty* written = nullptr;
@@ -27034,7 +27067,6 @@ auto GlobalScope::Impl::Walker::walkStmtUnchecked(Stmt* s) -> void
       // type written (`[]() -> Number { return 5; }`; until 2026-12-01 none was checked, in plain code either: `return {1.5};`
       // from a lambda returning int, or `return 5;` from one returning int&, built silently).
       const Ty* result = nullptr;
-      std::string resultName; // (in an error: "the result of f")
       if (own)
         if (const Ty* ft = impl.declaredTypeOf(bodyOf, activeSubst, 0); ft && ft->kind == TyKind::Function)
         {
@@ -27045,14 +27077,19 @@ auto GlobalScope::Impl::Walker::walkStmtUnchecked(Stmt* s) -> void
           }
           if (!(bodyOf->flags & DF_Constructor))
             result = ft->inner;
-          if (uint32_t symbol = impl.functionSymbol(bodyOf->name); symbol != UINT32_MAX)
-            resultName = "the result of " + std::string(symbols.name(symbol));
+          else
+            checkGivesResult(static_cast<ReturnStmt*>(s), t, types.voidType(), false, false);
         }
-      if (!own && !lambdaReturns.empty() && lambdaReturns.back().frames == returnFrames.size())
-      {
+      const bool inLambda = !own && !lambdaReturns.empty() && lambdaReturns.back().frames == returnFrames.size();
+      if (inLambda)
         result = lambdaReturns.back().declared;
-        resultName = "the result of the lambda";
-      }
+      const Ty* written = nullptr; // the result as written where it is deduced, with its `auto` (`const auto& f()`); null where none is
+      if (inLambda)
+        written = lambdaReturns.back().written;
+      else if (Type* type = own || !bodyOf ? nullptr : bodyOf->trailingReturn ? bodyOf->trailingReturn : bodyOf->returnType)
+        written = typeOf(type);
+      if (result && !impl.containsAuto(result))
+        checkGivesResult(static_cast<ReturnStmt*>(s), t, result, inLambda, false);
       // `return 5;` from a function returning Strict: a copy-initialisation of the result.
       if (Expr* value = static_cast<ReturnStmt*>(s)->value; value && result && !impl.containsAuto(result))
       {
@@ -27087,7 +27124,7 @@ auto GlobalScope::Impl::Walker::walkStmtUnchecked(Stmt* s) -> void
           checkClosureConversion(value, result, value->token); // `return l2;` from a function returning `const decltype(l1)&`
           // `int& get() const { return this->v; }`: the result, a non-const reference, given a const object.
           if (result->isReference() && t)
-            checkReferenceBound(value->token, resultName.empty() ? std::string_view("the result") : resultName, result, argumentType(value, t, types), false);
+            checkReferenceBound(value->token, resultName(inLambda), result, argumentType(value, t, types), false);
         }
       }
       if (own)
@@ -27095,14 +27132,12 @@ auto GlobalScope::Impl::Walker::walkStmtUnchecked(Stmt* s) -> void
         if (result)
           checkDanglingReturn(static_cast<ReturnStmt*>(s)->value, t, result, false);
       }
-      else if (bool inLambda = !lambdaReturns.empty() && lambdaReturns.back().frames == returnFrames.size(); inLambda || bodyOf)
+      else if (inLambda || bodyOf)
       {
-        Type* written = inLambda ? nullptr : bodyOf->trailingReturn ? bodyOf->trailingReturn : bodyOf->returnType; // (`const auto& f()`)
-        const Ty* declared = inLambda ? lambdaReturns.back().written : written ? typeOf(written) : nullptr;
         const bool asNamed = !decltypeReturns.empty() && decltypeReturns.back();
         Expr* value = static_cast<ReturnStmt*>(s)->value;
-        checkDanglingReturn(value, t, declared, asNamed);
-        if (value && t && t->isKnown() && t->kind != TyKind::Pack && !result && !asNamed && !(declared && declared->isReference()))
+        checkDanglingReturn(value, t, written, asNamed);
+        if (value && t && t->isKnown() && t->kind != TyKind::Pack && !result && !asNamed && !(written && written->isReference()))
           noteConversion(value, returnedType(value, t), types.decay(types.unqualified(types.stripRef(t))), false); // (an object of the value's own type)
       }
       if (!decltypeReturns.empty() && decltypeReturns.back())
@@ -27118,11 +27153,29 @@ auto GlobalScope::Impl::Walker::walkStmtUnchecked(Stmt* s) -> void
       // nothing for ([stmt.return] 1: it returns from the innermost function). Until 2026-12-15 the first return took it:
       // `auto ratio()` around a local `struct Twice { i32 operator()(i32 v) const { return v * 2; } };` returned an i32 (4
       // where C++ returns 4.5), silently, and Blender's `auto& get_menu_type_map()` the StringRef of its local getter.
-      if (!returnFrames.empty() && !returnFrames.back() && t && t->isKnown() && !open && returnFrames.size() != declaredReturnFrames)
+      if (!returnFrames.empty() && !open && returnFrames.size() != declaredReturnFrames)
       {
-        returnFrames.back() = t;
-        if (returnFrames.size() == ownResult.frames)
-          sayOwnResult(t);
+        // (`return;`: void for an `auto` or a `decltype(auto)`, [dcl.spec.auto.general])
+        if (!static_cast<ReturnStmt*>(s)->value)
+        {
+          t = types.voidType();
+          if (written && written->kind != TyKind::Auto && impl.containsAuto(written) && !returnFrames.back())
+          {
+            reportHere(s->token, resultName(inLambda) + " is " + types.toString(written, &symbols) + ", and this `return` gives no value");
+            t = nullptr;
+          }
+        }
+        if (returnFrames.back())
+        {
+          if ((inLambda || bodyOf) && !result)
+            checkGivesResult(static_cast<ReturnStmt*>(s), t ? impl.deducedShape(written, t) : t, impl.deducedShape(written, returnFrames.back()), inLambda, true);
+        }
+        else if (t && t->isKnown())
+        {
+          returnFrames.back() = t;
+          if (returnFrames.size() == ownResult.frames)
+            sayOwnResult(t);
+        }
       }
       break;
     }
