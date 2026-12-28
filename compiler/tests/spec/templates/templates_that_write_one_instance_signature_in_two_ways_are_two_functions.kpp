@@ -1,0 +1,81 @@
+// spec: two function templates of one name whose instances have the same arguments and the same types of parameters are two functions, and each call runs the one that it chose, also where the two write such a type in two ways: a partial specialization by its own name and by its arguments, an instance of any template beside a specialized one, `const T&` where T is an array, std::Function<T>, `typename Id<T>::Type&&` where that is a reference
+// factorio: none; until 2026-12-28 five of these six pairs were one function in the program, silently: the first one asked for ran for both, `put(row, 1, 'c')` and `put(row, 1, 2)` gave 6271 3361 for 6271 3362
+template<typename T> struct Id { using Type = T; };
+template<> struct Id<bool> { using Type = i32; }; // (so that no template tells what Id<T>::Type is, an instance does)
+
+i32 loop(i32 n, i32 mark)
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    sum += n;
+  return sum * 10 + mark;
+}
+
+template<typename T>
+struct Row
+{
+  T t{};
+};
+
+// A partial specialization's own name, and the name that its arguments give it.
+template<typename T>
+struct Row<T*>
+{
+  template<typename U> static i32 put(Row a, U b, typename Id<U>::Type c) { return loop(a.n + i32(b) * 10 + i32(c), 1); }
+  template<typename U> static i32 put(Row<T*> a, U b, U c) { return loop(a.n + i32(b) * 10 + i32(c), 2); }
+
+  i32 n = 100;
+};
+
+// A type that a partial specialization makes, beside parameters of the template's own.
+template<typename T> i32 lists(Row<i32*> a, T b, std::Vector<i32> c) { return loop(a.n + i32(b.size()) * 10 + i32(c.size()), 3); }
+template<typename T> i32 lists(Row<i32*> a, std::Vector<i32> b, T c) { return loop(a.n + i32(b.size()) * 10 + i32(c.size()), 4); }
+
+// An instance of any template, and one that is specialized.
+template<>
+struct Row<i32>
+{
+  i32 n = 200;
+};
+
+template<template<typename> class TT, typename A> i32 any(const TT<A>* a, typename Id<A>::Type* b) { return loop((a ? 10 : 0) + (b ? 1 : 0), 5); }
+template<template<typename> class TT, typename A> i32 any(const Row<i32>* a, A* b) { return loop((a ? 10 : 0) + (b ? 1 : 0), 6); }
+
+// `const T&` where T is an array.
+template<typename T> i32 array(const T& a, typename Id<T>::Type* b) { return loop(i32(sizeof(a)) * 10 + (b ? 1 : 0), 7); }
+template<typename T> i32 array(const i32 (&a)[3], T* b) { return loop(a[0] * 10 + (b ? 1 : 0), 8); }
+
+// std::Function<T> where T is a function's type.
+template<typename T> i32 function(const std::Function<T>* a, typename Id<T>::Type* b) { return loop((a ? 10 : 0) + (b ? 1 : 0), 1); }
+template<typename T> i32 function(const std::Function<i32(i32)>* a, T* b) { return loop((a ? 10 : 0) + (b ? 1 : 0), 2); }
+
+i32 twice(i32 n) { return n + n; }
+
+// `X&&` where X is a reference.
+struct Held
+{
+  implicit operator i32&() { return this.n; }
+
+  i32 n = 5;
+};
+
+template<typename T> i32 forwarded(typename Id<T>::Type&& a, T&& b, typename Id<T>::Type&& c) { return loop(a * 100 + b * 10 + c, 3); }
+template<typename T> i32 forwarded(i32& a, T&& b, T&& c) { return loop(a * 100 + b * 10 + c, 4); }
+
+i32 main()
+{
+  Row<char*> row;
+  std::println(Row<char*>::put(row, 1, 'c'), " ", Row<char*>::put(row, 1, 2));
+  std::Vector<i32> v{1, 2, 3};
+  std::println(lists(Row<i32*>(), v, {1, 2}), " ", lists(Row<i32*>(), {1, 2}, v));
+  Row<i32> special;
+  i32 n = 1;
+  std::println(any(&special, nullptr), " ", any<Row>(&special, &n));
+  i32 three[3] = {4, 5, 6};
+  std::println(array(three, nullptr), " ", array(three, &three));
+  std::Function<i32(i32)> f = twice;
+  std::println(function(&f, nullptr), " ", function(&f, &twice));
+  Held held;
+  std::println(forwarded(n, n, held), " ", forwarded(n, n, n));
+  return 0;
+}

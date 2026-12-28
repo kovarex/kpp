@@ -8348,27 +8348,41 @@ auto GlobalScope::Impl::mayCoincide(const Ty* a, const Ty* b, Subst& bound, int 
       return mayCoincide(types.qualified(t, a->isConst, a->isVolatile), b, bound, depth + 1);
     if (Decl* own[1] = {a->decl}; namesDeducedParam(b, Span<Decl*>{own, 1}, Subst{}, 0))
       return false; // (`T` beside `T*` or `Row<T>`: no argument holds itself)
-    if (((a->isConst && !b->isConst) || (a->isVolatile && !b->isVolatile)) && !b->isReference() && !isParameter(b))
+    const Ty* held = b; // (`const T` is an array of const elements where T is an array)
+    while (held->kind == TyKind::Array && held->inner)
+      held = held->inner;
+    if (((a->isConst && !held->isConst) || (a->isVolatile && !held->isVolatile)) && !held->isReference() && !isParameter(held) && !undecided(held))
       return false;
     if (a == parameter)
       bound.pairs.push_back({a->decl, b});
     return true;
   }
-  if (a->kind == TyKind::Param || b->kind == TyKind::Param) // (`TT<A>`: an instance of some template)
-    return !a->args.empty() && !b->args.empty();
+  if (a->kind == TyKind::Param || b->kind == TyKind::Param) // (`TT<A>`: an instance of some template, a specialized one too)
+  {
+    auto instance = [](const Ty* t) { return !t->args.empty() || (t->kind == TyKind::Class && t->decl && (t->decl->flags & DF_Specialization)); };
+    return instance(a) && instance(b);
+  }
   if (a->kind != b->kind)
   {
-    // (`T&&` is `Item&` where T is that)
+    // (`T&&` is `Item&` where T is that, and so is `typename Id<T>::Type&&`)
     const Ty* rvalue = a->kind == TyKind::RRef ? a : b;
-    return a->isReference() && b->isReference() && rvalue->inner && rvalue->inner->kind == TyKind::Param;
+    return a->isReference() && b->isReference() && rvalue->inner && (rvalue->inner->kind == TyKind::Param || undecided(rvalue->inner));
   }
   if (a->isConst != b->isConst || a->isVolatile != b->isVolatile || a->variadic != b->variadic)
     return false;
   switch (a->kind)
   {
     case TyKind::Class:
-    case TyKind::Enum:
-      return a->decl == b->decl && mayCoincide(a->args, b->args, bound, depth + 1);
+      if (a->decl != b->decl)
+      {
+        // `Row` in the specialization of Row for T* is the `Row<T*>` that another names, and a std::Function<T> an instance of the
+        // class that they all are. (Until 2026-12-28 neither was, and two functions had one name, silently.)
+        a = primaryInstance(a, 0), b = primaryInstance(b, 0);
+        if (a->decl != b->decl)
+          return isLibraryFunction(a->decl, false) ? isLibraryFunction(b->decl, true) : isLibraryFunction(b->decl, false) && isLibraryFunction(a->decl, true);
+      }
+      return mayCoincide(a->args, b->args, bound, depth + 1);
+    case TyKind::Enum: return a->decl == b->decl && mayCoincide(a->args, b->args, bound, depth + 1);
     case TyKind::Pointer:
     case TyKind::LRef:
     case TyKind::RRef:
