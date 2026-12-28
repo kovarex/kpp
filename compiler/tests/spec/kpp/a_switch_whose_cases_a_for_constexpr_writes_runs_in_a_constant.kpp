@@ -1,0 +1,191 @@
+// spec: in a constant a `switch` takes the `case` that a `for constexpr` in it writes, and what a case declares is that case's, as at run time
+// found: beside a_constant_runs_the_body_of_a_for_constexpr_as_each_element (2026-12-24): Num<values(2)>::value was 7, `default`'s, as for every other value
+// design.md 8.2
+constexpr i32 pick(i8) { return 1; }
+constexpr i32 pick(i32) { return 3; }
+constexpr i32 pick(i64) { return 4; }
+template<i32 N> struct Num { static constexpr i32 value = N; };
+template<i32 N> constexpr i32 pick(Num<N>) { return N; }
+struct Loud { static constexpr i32 kind = 3; static constexpr i32 give() { return 30; } };
+struct Mild { static constexpr i32 kind = 5; static constexpr i32 give() { return 50; } };
+enum class Dir : u8 { { North, East, South } };
+
+constexpr i32 values(i32 n)
+{
+  switch (n)
+  {
+    for constexpr (i32 k : {1, 2, 4})
+      case k: return pick(Num<k * 10>());
+    default: return 7;
+  }
+}
+constexpr i32 without(i32 n) // (no `default`: nothing runs for another value)
+{
+  i32 result = 9;
+  switch (n)
+  {
+    for constexpr (typename T : types<Loud, Mild>)
+      case T::kind: result = T::give();
+  }
+  return result;
+}
+constexpr i32 between(i32 n) // (beside cases written alone, before and after)
+{
+  i32 result = 0;
+  switch (n)
+  {
+    case 0: result += 1000;
+    for constexpr (i32 k : {1, 2})
+      case k: result += k;
+    case 3: result += 5;
+    for constexpr (typename T : types<Loud, Mild>)
+      case T::kind + 10: result += T::give();
+    default: result += 100;
+  }
+  return result;
+}
+constexpr i32 labels(i32 n) // (several values, a range, two cases for each element)
+{
+  i32 result = 0;
+  switch (n)
+  {
+    for constexpr (i32 k : {1, 3})
+      case k, k + 10: result += k;
+    for constexpr (i32 k : {20, 30})
+      case k ... k + 5: result += k;
+    for constexpr (i32 k : {40, 50})
+    {
+      case k: result += k;
+      case k + 1: result += k * 10;
+    }
+    default: result = 7;
+  }
+  return result;
+}
+constexpr i32 falling(i32 n)
+{
+  i32 result = 0;
+  switch (n)
+  {
+    case 0: result += 1000; fallthrough;
+    for constexpr (i32 k : {1, 3})
+    {
+      case k: result += k; fallthrough;
+    }
+    default: result += 100;
+  }
+  return result;
+}
+constexpr i32 locals(i32 n)
+{
+  i32 result = 0;
+  switch (n)
+  {
+    for constexpr (typename T : types<i8, i32, i64>)
+      case i32(sizeof(T)):
+      {
+        struct Own { T v; constexpr i32 of() const { return pick(this.v); } };
+        T x = T(5);
+        auto y = [&] { return pick(x); };
+        result += y() * 100 + Own(T(1)).of() * 10 + i32(x);
+      }
+    default: result = 7;
+  }
+  return result;
+}
+constexpr i32 leaving(i32 n)
+{
+  i32 result = 0;
+  for (i32 i = 0; i < n; ++i)
+  {
+    switch (i)
+    {
+      for constexpr (i32 k : {1, 2, 3})
+        case k:
+        {
+          if (k == 2)
+            continue;
+          if (k == 3)
+            break;
+          result += k;
+        }
+      default: result += 10;
+    }
+    result += 100;
+  }
+  return result;
+}
+template<typename A, typename B> constexpr i32 inTemplate(i32 n)
+{
+  switch (n)
+  {
+    for constexpr (typename T : types<A, B>)
+      case T::kind: return T::give() + pick(Num<T::kind>());
+    default: return 7;
+  }
+}
+constexpr i32 ofEnum(Dir d)
+{
+  switch (d)
+  {
+    for constexpr (auto e : enumerators(Dir))
+      case e.value: return i32(e.value) * 10 + 1;
+  }
+}
+
+// What a case declares: seen by it alone, and destroyed at its end.
+struct Note
+{
+  i32* at;
+  constexpr Note(i32* at) : at(at) {}
+  constexpr ~Note() { *this.at = *this.at * 10 + 1; }
+};
+constexpr i32 hidden(i32 n)
+{
+  i32 x = 1;
+  i32 result = 0;
+  switch (n)
+  {
+    case 1: i32 x = 100; result += x; fallthrough;
+    default: result += x;
+  }
+  return result;
+}
+constexpr i32 destroyed(i32 n)
+{
+  i32 result = 0;
+  switch (n)
+  {
+    for constexpr (i32 k : {1, 2})
+    {
+      case k: Note note(&result); result += 5 * k; fallthrough;
+    }
+    default: result = result * 10 + 2;
+  }
+  return result;
+}
+
+i32 main()
+{
+  std::println(Num<values(1)>::value, " ", Num<values(2)>::value, " ", Num<values(4)>::value, " ", Num<values(5)>::value);
+  std::println(values(1), " ", values(2), " ", values(4), " ", values(5));
+  std::println(Num<without(3)>::value, " ", Num<without(5)>::value, " ", Num<without(4)>::value);
+  std::println(without(3), " ", without(5), " ", without(4));
+  std::println(Num<between(0)>::value, " ", Num<between(2)>::value, " ", Num<between(3)>::value, " ", Num<between(15)>::value, " ", Num<between(4)>::value);
+  std::println(between(0), " ", between(2), " ", between(3), " ", between(15), " ", between(4));
+  std::println(Num<labels(13)>::value, " ", Num<labels(34)>::value, " ", Num<labels(40)>::value, " ", Num<labels(51)>::value, " ", Num<labels(2)>::value);
+  std::println(labels(13), " ", labels(34), " ", labels(40), " ", labels(51), " ", labels(2));
+  std::println(Num<falling(0)>::value, " ", Num<falling(1)>::value, " ", Num<falling(3)>::value, " ", Num<falling(4)>::value);
+  std::println(falling(0), " ", falling(1), " ", falling(3), " ", falling(4));
+  std::println(Num<locals(1)>::value, " ", Num<locals(4)>::value, " ", Num<locals(8)>::value, " ", Num<locals(2)>::value);
+  std::println(locals(1), " ", locals(4), " ", locals(8), " ", locals(2));
+  std::println(Num<leaving(5)>::value, " ", leaving(5));
+  std::println(Num<inTemplate<Mild, Loud>(3)>::value, " ", Num<inTemplate<Mild, Loud>(5)>::value, " ", Num<inTemplate<Mild, Loud>(4)>::value);
+  std::println(inTemplate<Mild, Loud>(3), " ", inTemplate<Mild, Loud>(5), " ", inTemplate<Mild, Loud>(4));
+  std::println(Num<ofEnum(Dir::North)>::value, " ", Num<ofEnum(Dir::East)>::value, " ", Num<ofEnum(Dir::South)>::value);
+  std::println(ofEnum(Dir::North), " ", ofEnum(Dir::East), " ", ofEnum(Dir::South));
+  std::println(Num<hidden(1)>::value, " ", Num<hidden(2)>::value, " ", hidden(1), " ", hidden(2));
+  std::println(Num<destroyed(1)>::value, " ", Num<destroyed(2)>::value, " ", Num<destroyed(3)>::value);
+  std::println(destroyed(1), " ", destroyed(2), " ", destroyed(3));
+  return 0;
+}
