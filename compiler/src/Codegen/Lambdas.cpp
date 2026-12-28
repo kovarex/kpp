@@ -987,6 +987,8 @@ auto codegen::Emitter::emitLambda(LambdaExpr* l, const Ty* t, const Ty* callTy, 
   std::string savedName = currentFunctionName;
   Restore<std::string> nameRestore(currentFunctionName, savedName);
   currentFunctionName = name; // what the operator's own statics and filters are named after
+  Restore<const DataDefining*> dataRestore(dataNow);
+  dataNow = nullptr;
   // Its diagnostics name the function it is written in as the requester, not the function that
   // happened to emit it first.
   Restore<std::string> requesterRestore(currentRequestedBy);
@@ -1297,10 +1299,15 @@ auto codegen::Emitter::emitLambda(LambdaExpr* l, const Ty* t, const Ty* callTy, 
   }
   catch (Unsupported&)
   {
-    restoreState(saved);
-    currentArgs = savedArgs;
-    currentFile = savedFile;
-    throw;
+    // (A generic lambda's instance fails on its own, as a function template's: the function that asked for it first goes on as every
+    // other that calls it. Until 2026-12-30 it failed too, and which one that was the threads decided: resultNotTold.)
+    if (!args || l->templateParams.empty())
+    {
+      restoreState(saved);
+      currentArgs = savedArgs;
+      currentFile = savedFile;
+      throw;
+    }
   }
   restoreState(saved);
   currentArgs = savedArgs;
@@ -1679,6 +1686,20 @@ auto codegen::Emitter::genericOperatorName(const Ty* t, const TemplateArgs& own,
   return "@\"" + irString(t) + "::operator()<" + args + ">(" + params + ")\"";
 }
 
+// Whether an instance of a generic lambda whose body returns a value has no result's type to be told, for an error of the checker's in it: it
+// is typed as one that gives nothing, and what a caller makes of that says no more than the error. Until 2026-12-30 `const auto told = [](auto
+// n) { return i32(n) + Missing{}; };` had, beside "no operator+ between int32 and Missing", a "conversion from void to int32" at the calls of
+// every function but the one whose thread emitted the instance first, others from build to build (spec
+// templates/error_in_a_generic_lambda_s_body_is_told_once_in_every_build).
+static bool resultNotTold(GlobalScope& global, LambdaExpr* body)
+{
+  bool returns = false;
+  if (body && body->body && global.checkerErrorIn(nullptr, body))
+    forEachNodeExcept(body->body, [&](Node* n) { returns = returns || (n->kind == NodeKind::ReturnStmt && static_cast<ReturnStmt*>(n)->value); },
+                      [](Node* n) { return n->kind == NodeKind::LambdaExpr || n->kind == NodeKind::ClassDecl; });
+  return returns;
+}
+
 auto codegen::Emitter::callClosure(Value closure, Span<Expr*> callArgs, const std::string& sret, Node* at) -> Value
 {
   const Ty* t = types.unqualified(closure.ty); // a const lambda variable calls the same operator
@@ -1834,6 +1855,8 @@ auto codegen::Emitter::callClosure(Value closure, Span<Expr*> callArgs, const st
     NameHome home(*this, functionName);
     emitLambda(genericBody, t, callTy, functionName, &instanceArgs);
   }
+  if (ret->kind == TyKind::Void && resultNotTold(global, genericBody))
+    unsupported(at, "a call of a lambda whose body has an error", false);
   handOverArguments(passed);
   calleeAvx = 0; // (a lambda has not the target attribute of its function, as in clang: avxCall)
   if (hasSret || ret->kind == TyKind::Void)

@@ -1294,6 +1294,9 @@ auto codegen::Emitter::defineVariableInstance(VariableDecl* v, const VariableIns
     std::vector<InstanceDefining>& list;
   } defined{instancesDefining};
   const Shared::ErroredGlobal self{of.source, of.holder, name};
+  const DataDefining dataHere{self, at, dataNow};
+  Restore<const DataDefining*> dataRestore(dataNow);
+  dataNow = &dataHere;
   // Its literals too (`template<typename T> constexpr Named named{"name"};`): until 2026-12-22 they were the declarations' of
   // the module that names it first, and LLVM's back end rejected the others that carry the object, "use of undefined value".
   Restore sharedRestore(emittingShared);
@@ -2004,6 +2007,8 @@ auto codegen::Emitter::emitGlobalConstructor(VariableDecl* v, const std::string&
   const Shared::ErroredGlobal self{v, currentClassTy, name};
   Restore<const Shared::ErroredGlobal*> definingRestore(definingNow);
   definingNow = &self;
+  Restore<const DataDefining*> dataRestore(dataNow);
+  dataNow = nullptr;
   try
   {
     staticTemporaries.clear();
@@ -2069,6 +2074,7 @@ auto codegen::Emitter::emitGlobalConstructor(VariableDecl* v, const std::string&
   catch (Unsupported&)
   {
     noteFailedRequests(fnName, {&allocas, &fn});
+    failedStartups.push_back(fnName);
     restoreState(saved);
     funcletOverride = savedOverride;
     currentFunction = savedFunction;

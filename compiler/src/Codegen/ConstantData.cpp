@@ -956,6 +956,10 @@ auto codegen::Emitter::preEvaluateGlobal(VariableDecl* v, Node* at, const Ty* cl
   VariableDecl* def = variableDefinition(v, classTy);
   if (def == v && (v->flags & DF_Extern) && !v->init && !classTy)
     return;
+  const Shared::ErroredGlobal self{v, classTy, {}};
+  const DataDefining dataHere{self, at, dataNow};
+  Restore<const DataDefining*> dataRestore(dataNow);
+  dataNow = &dataHere;
   Expr* value = classTy ? instanceInitializer(def, classArgs) : def->init;
   const Ty* st = types.stripRef(t);
   Restore<ParsedFile*> fileRestore(currentFile);
@@ -1435,8 +1439,11 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
       return it->second;
   }
   const Shared::ErroredGlobal self{v, classTy, name};
+  const DataDefining dataHere{self, at, dataNow};
   Restore<const Shared::ErroredGlobal*> definingRestore(definingNow);
   definingNow = &self;
+  Restore<const DataDefining*> dataRestore(dataNow);
+  dataNow = &dataHere;
   // Where its startup function runs, from the global alone: an explicit instantiation's static member where that is written,
   // any other global where it is defined, whichever function or global's definition (and so whichever thread) defines it.
   Restore<std::optional<Shared::Startup>> placeRestore(startupAt);

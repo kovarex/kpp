@@ -25,7 +25,7 @@
     // instantiation of sum<int32>(const Vector<int32>&) requested here`), as C++ compilers give their
     // "required from here"; the first 8 and the last 4 of a longer chain. Each note on a line of its
     // own, every line after the first starting with a newline; empty outside an instantiation.
-    std::string instantiationNotes();
+    std::string instantiationNotes(Node* at);
 
     // "file:line" of a node in a file ("file:line:column" with --diagnostic-columns when column),
     // "?" when unknown.

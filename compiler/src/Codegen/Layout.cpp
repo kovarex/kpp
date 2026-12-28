@@ -1607,6 +1607,8 @@ auto codegen::Emitter::emitVtables(const Ty* key, StructInfo& info, Node* at) ->
   // (the requester the diagnostics name, the same in every run).
   Restore<std::string> restore(currentFunctionName);
   currentFunctionName = "the vtable of " + types.toString(key, &symbols);
+  Restore<const DataDefining*> dataRestore(dataNow);
+  dataNow = nullptr;
   Restore<std::string> contextRestore(currentContext);
   Restore<std::string> requesterContextRestore(currentRequestedByContext);
   Restore chainRestore(currentChain);

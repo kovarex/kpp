@@ -196,6 +196,7 @@ namespace codegen
     std::vector<std::pair<std::string, const ParsedFile*>> programFunctionsNow;
     // Its errors and the functions they left out, gathered once all are emitted.
     std::vector<std::string> errors, failedFunctions;
+    std::vector<std::string> failedStartups; // the startup functions of globals that an error left out, by IR name
     NameKeyMap<std::string> failedAt; // failed function's IR name -> "qualified name at file:line"
     // Where its errors came from, for a compile server's session kept across builds with errors
     // (rebuildLLVM): the program functions (level 0) whose own emission raised them, by IR name, the
@@ -212,6 +213,20 @@ namespace codegen
     const Shared::ErroredGlobal* definingNow = nullptr;
     std::vector<Shared::ErroredGlobal> erroredGlobals;
     bool startingUp = false; // (emitStartupGlobal, which notes itself what fails in it)
+    // The global whose constant data is being made (globalForOnce, variableInstanceGlobal, preEvaluateGlobal), while no function is emitted
+    // in the middle of it: what it asks for is asked for by its initializer, and an error in it names that (dataContext), not the function
+    // whose emission defines the global. Which one that is the threads decide: until 2026-12-30 `constexpr Handler HANDLERS[2] = {&ready,
+    // &half<i32>};`, used by two functions, had its error in half<i32> "requested by first()" in one build and "by second()" in the next
+    // (spec templates/error_in_an_instance_that_a_constant_names_names_the_constant).
+    struct DataDefining
+    {
+      const Shared::ErroredGlobal& global;
+      Node* use;                // what fails at the place where it is used is an error of the text that uses it (dataAt)
+      const DataDefining* user; // the global whose data uses it, if one's does
+    };
+    const DataDefining* dataNow = nullptr;
+    const DataDefining* dataAt(Node* at);
+    std::string dataContext(const DataDefining& data);
     bool unattributedErrors = false;
     // An error's note named a statement that an edit since replaced (instantiationNotes: a kept instance's chain):
     // rebuildLLVM leaves the build to codegen in full.

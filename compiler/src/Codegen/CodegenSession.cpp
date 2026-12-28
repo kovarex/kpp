@@ -3123,6 +3123,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
     for (auto& em : emitters)
     {
       failed.insert(em->failedFunctions.begin(), em->failedFunctions.end());
+      failed.insert(em->failedStartups.begin(), em->failedStartups.end());
       errors = errors || !em->errors.empty() || em->hiddenErrors;
     }
     for (auto& [name, lambda] : sh.closureCalls)
@@ -7518,6 +7519,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   {
     em->errors.clear();
     em->failedFunctions.clear();
+    em->failedStartups.clear();
     em->failedUses.clear();
     em->failedAt.clear();
     em->failedRequests.clear();

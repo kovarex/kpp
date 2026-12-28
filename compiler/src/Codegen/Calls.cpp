@@ -26,6 +26,13 @@ auto codegen::Emitter::noteRequest(const std::string& name) -> void
   if (sh.rebuilding)
     requestsNow.push_back(name);
   auto [it, first] = levelRequests.try_emplace(name);
+  if (dataNow)
+  {
+    std::string by = dataContext(*dataNow);
+    if (first || by < it->second.by)
+      it->second = {by, currentDepth + 1, by, nullptr, 0, 0u, nullptr};
+    return;
+  }
   if (!first && !(currentFunctionName < it->second.by))
     return;
   // Where it was asked, for an error's note: the statement being emitted (asked before the body's first,

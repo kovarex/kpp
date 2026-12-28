@@ -6,7 +6,7 @@
 auto codegen::Emitter::error(Node* at, const std::string& message, bool shown) -> void
 {
   if (shown)
-    errors.push_back(locationOf(at, fileOf(at), true) + ": error: " + message + instantiationNotes()); // every codegen error is labelled, the gaps too
+    errors.push_back(locationOf(at, fileOf(at), true) + ": error: " + message + instantiationNotes(at)); // every codegen error is labelled, the gaps too
   else
     ++hiddenErrors;
   attributeError(shown);
@@ -44,9 +44,22 @@ static std::string asShown(std::string name)
   return name;
 }
 
-auto codegen::Emitter::instantiationNotes() -> std::string
+auto codegen::Emitter::dataAt(Node* at) -> const DataDefining*
 {
-  if (!currentChain)
+  const DataDefining* data = dataNow;
+  while (data && at && data->use == at)
+    data = data->user;
+  return data;
+}
+
+auto codegen::Emitter::dataContext(const DataDefining& data) -> std::string
+{
+  return "the initializer of " + shownVariable(data.global.v, data.global.classTy);
+}
+
+auto codegen::Emitter::instantiationNotes(Node* at) -> std::string
+{
+  if (!currentChain || dataAt(at))
     return {};
   constexpr size_t shownFirst = 8, shownLast = 4;
   size_t total = 0;
@@ -164,7 +177,9 @@ auto codegen::Emitter::takeErrorsBack(const ErrorsSoFar& before) -> void
 auto codegen::Emitter::failAndGoOn(Node* at, const std::string& message, bool shown) -> void
 {
   std::string where;
-  if (!currentContext.empty())
+  if (const DataDefining* data = dataAt(at))
+    where = " (in " + dataContext(*data) + ")";
+  else if (!currentContext.empty())
     where = " (in " + currentContext + (currentRequestedByContext.empty() ? "" : ", requested by " + currentRequestedByContext) + ")";
   else if (!currentFunctionName.empty())
     where = " (in " + currentFunctionName + (currentRequestedBy.empty() ? "" : ", requested by " + currentRequestedBy) + ")";

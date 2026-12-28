@@ -1,0 +1,26 @@
+// spec: an error in the body of a generic lambda is told once, and what a call of it gives says nothing more, whichever function's thread comes to its instance first (until 2026-12-30 every function that called it but that one said "a conversion from void to int32" too, others from build to build)
+// error: .kpp:8: error: no operator+ between int32 and Bad (in __auto_0 = int32)
+// no-warning: void to int32
+struct Bad
+{
+  i32 value = 0;
+};
+const auto told = [](auto n) { return i32(n) + Bad{}; };
+i32 first()
+{
+  return told(1) + 1;
+}
+i32 second()
+{
+  return told(1) * 2;
+}
+i32 third()
+{
+  i32 n = told(1);
+  return n;
+}
+i32 main()
+{
+  std::println("", first(), " ", second(), " ", third());
+  return 0;
+}
