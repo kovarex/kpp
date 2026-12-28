@@ -1,0 +1,23 @@
+// spec: a lambda given for a parameter or by `=` of a class whose constructor takes a pointer to a function is an error: the lambda's conversion to the pointer and the constructor would be two user-defined conversions, and an implicit conversion has one at most ([over.best.ics] 4); `Callback(lambda)` makes one
+// factorio: none; until 2026-12-29 kpp made both conversions
+// error: a_lambda_given_where_two_conversions_would_make_the_object_is_error.kpp:17: error: copy-initialising Callback from __lambda_
+// error: a_lambda_given_where_two_conversions_would_make_the_object_is_error.kpp:18: error: copy-initialising Callback from __lambda_
+// error: a_lambda_given_where_two_conversions_would_make_the_object_is_error.kpp:21: error: copy-initialising Callback from __lambda_
+extern "C" i32 printf(const char* format, ...);
+struct Callback
+{
+  implicit Callback(i32 (*given)(i32)) : value(given(1)) {}
+
+  i32 value;
+};
+i32 take(const Callback& callback) { return callback.value; }
+i32 main()
+{
+  auto lambda = [](i32 x) { return x + 2; };
+  Callback copied = lambda;
+  const Callback& bound = lambda;
+  Callback made(lambda);
+  printf("%d %d %d\n", copied.value, bound.value, made.value);
+  printf("%d\n", take([](i32 x) { return x + 2; }));
+  return 0;
+}

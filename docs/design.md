@@ -5176,19 +5176,21 @@ What the sections above leave as C++ has it, and the rules kpp adds there:
   constructor and a deleted copy assignment ([expr.prim.lambda.closure] 13), its copies, moves and destruction
   trivial, nothrow or potentially-throwing as its parts', and a class holding one by value overrides a noexcept
   destructor by what it holds.
-- **A closure converts to a pointer to function** only where its lambda has no lambda-capture (`[=]` taking nothing
-  has one), and only to the pointer to its own function, its call operator's parameter and result types, a generic
-  lambda's instance chosen by the pointer's ([expr.prim.lambda.closure] 8): `+closure`, overload resolution,
-  isConvertible and the code generator alike. That pointer is a constant, as C++17 makes the conversion constexpr: it
-  initializes a constant, a constant table's element or a static constexpr member, a call through it in a constant
-  expression runs the lambda's body, and the code generator writes it as the address of the lambda's thunk, emitting
-  the call operator of a lambda that no function's code holds (one in a namespace-scope constant, or in a class
-  template's static member under the arguments of the instance that made it) where the address is written. A lambda
-  written in a function has its call operator in that function's code, which a template's instance has only where
-  something uses the instance: the constant uses the instance whose run made the closure, as a call of it does, so
-  that instance is emitted too. A static or a global holding the pointer to one written in a function of a local
-  class, in a consteval function or in the body of a lambda that is called once the function around it has returned
-  is set at run time. Not built yet: such a pointer as a constexpr global or static member (an error that says so).
+- **A closure converts to a pointer to function** only where its lambda has no lambda-capture (`[=]` taking nothing has
+  one), and only to the pointer to its own function, its call operator's parameter and result types, a generic lambda's
+  instance chosen by the pointer's ([expr.prim.lambda.closure] 8): `+closure`, overload resolution, isConvertible and
+  the code generator alike. It is a user-defined conversion ([over.ics.user]), so a class that has a constructor from
+  such a pointer is made of a lambda directly (`Runner runner([] {});`), never for a parameter or by `=`. That pointer
+  is a constant, as C++17 makes the conversion constexpr: it initializes a constant, a constant table's element or a
+  static constexpr member, a call through it in a constant expression runs the lambda's body, and the code generator
+  writes it as the address of the lambda's thunk, emitting the call operator of a lambda that no function's code holds
+  (one in a namespace-scope constant, or in a class template's static member under the arguments of the instance that
+  made it) where the address is written. A lambda written in a function has its call operator in that function's code,
+  which a template's instance has only where something uses the instance: the constant uses the instance whose run made
+  the closure, as a call of it does, so that instance is emitted too. A static or a global holding the pointer to one
+  written in a function of a local class, in a consteval function or in the body of a lambda that is called once the
+  function around it has returned is set at run time. Not built yet: such a pointer as a constexpr global or static
+  member (an error that says so).
 - **Lambdas in a pack expansion.** A lambda in the pattern of a pack expansion or a fold is a closure per element, each
   of a type of its own ([temp.variadic] 5). It is a part of the pattern by what it names of a pack without `...`: a
   capture (`sumOf([&args] { return args * 10; }...)`), which holds its own element, or a name in its body (`([&] {

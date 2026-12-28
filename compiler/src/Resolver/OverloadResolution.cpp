@@ -1272,7 +1272,7 @@ auto GlobalScope::Impl::closureCastNeeded(const Ty* closure, const Ty* to) -> st
     return "a lambda does not convert to " + types.toString(to, &symbols) + ": without captures it converts to a pointer to its function, and to nothing else";
   // (whether its operator is noexcept is known where it is an instance's: code generation asks)
   const Ty* own = types.withNoexcept(function, false);
-  if (conversionRank(closure, types.pointer(own), 0, false) < NotViable)
+  if (conversionRank(closure, types.pointer(own)) < NotViable)
     return {};
   if (!hasFunctionPointerConversion(closure))
     return "a lambda with a capture list (`[k]`, `[&]`, `[=]`, `[&this]`, whatever it captures) used as a pointer to function: only a lambda with nothing in "
@@ -3005,7 +3005,8 @@ auto GlobalScope::Impl::conversionRank(const Ty* arg, const Ty* param, int depth
         // converted to any pointer to function, so `take(i32 (*)(i32))` was chosen over `take(...)` for a lambda with
         // captures, a `[=]` capturing nothing or another signature, and isConvertible was true for them all, silently;
         // until 2026-12-23 a generic one still did.
-        if (!hasFunctionPointerConversion(a) || closureRuledOut(a))
+        // (by its conversion function: a user-defined conversion)
+        if (!hasFunctionPointerConversion(a) || closureRuledOut(a) || !userDefined)
           return NotViable;
         Subst own;
         if (isGenericLambda(a) ? closureForPointer(a, types.unqualified(p->inner), own) == std::optional<const Ty*>(nullptr)
@@ -3355,7 +3356,7 @@ auto GlobalScope::Impl::builtinOperands(P op, const Ty* l, const Ty* r, const Ty
     const Ty* t = types.unqualified(types.stripRef(operand));
     if (t->kind != TyKind::Class)
     {
-      int rank = conversionRank(t, param, 0, false);
+      int rank = conversionRank(t, param, 0, t->kind == TyKind::Lambda);
       if (rank >= 4)
         return false;
       out = {false, nullptr, rank, nullptr, nullptr, types.decay(t)};

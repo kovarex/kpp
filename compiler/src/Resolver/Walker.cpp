@@ -12788,7 +12788,8 @@ auto GlobalScope::Impl::Walker::checkExplicitCopy(const Ty* from, const Ty* to, 
   if (ctor && !ambiguous && !constructorTemplate && ctor->templateParams.empty() && !ctor->params.empty() && !impl.isExplicit(ctor, s.empty() ? nullptr : &s))
   {
     const Ty* pt = impl.declaredTypeOf(ctor->params[0], s.empty() ? nullptr : &s, 0);
-    if (int rank = pt ? impl.conversionRank(from, pt, 0) : NotViable; rank >= 4 && rank < NotViable)
+    // (a closure's conversion to a pointer to its function is one too)
+    if (int rank = pt ? impl.conversionRank(from, pt, 0) : NotViable; rank < NotViable && (rank >= 4 || Impl::lambdaOf(f)))
     {
       std::string name = types.toString(t, &symbols), via = types.toString(types.unqualified(types.stripRef(pt)), &symbols);
       reportExplicitError(token, "copy-initialising " + name + " from " + types.toString(f, &symbols) + " takes two user-defined conversions, to " + via +
@@ -25797,7 +25798,7 @@ auto GlobalScope::Impl::Walker::walkStmtUnchecked(Stmt* s) -> void
           loopVarType = local;
         }
       }
-      const Ty* element = declared && (declared->isReference() || declared->isScalar() || impl.containsAuto(declared)) ? elementTypeOf(range, f->range) : nullptr;
+      const Ty* element = declared ? elementTypeOf(range, f->range) : nullptr;
       if (impl.containsAuto(declared))
       {
         const Ty* deduced = element->isKnown() ? impl.deduceVariable(v, declared, element) : types.unknown();
@@ -25813,13 +25814,15 @@ auto GlobalScope::Impl::Walker::walkStmtUnchecked(Stmt* s) -> void
       }
       if (const Ty* variable = loopVarType ? loopVarType : declared; variable && !impl.containsAuto(variable))
       {
-        noteConversion(v, element ? element : elementTypeOf(range, f->range), variable, false); // `for (Base base : deriveds)`
+        noteConversion(v, element, variable, false); // `for (Base base : deriveds)`
         noteDestroyed(v, variable);
       }
       // `for (int& x : numbers)` over const elements, `for (auto& x : range)` of one whose iterator gives values.
       if (const Ty* variable = loopVarType ? loopVarType : declared; element && !impl.containsAuto(variable) && !impl.elementIsOwnerRead(element, variable) &&
           !checkReferenceBound(v->token, boundName(v), variable, element, false))
-        checkConverts(element, variable, v->token, nullptr, false); // `for (i32* p : constPointers)`
+        // `for (i32* p : constPointers)`, `for (Id id : numbers)` (until 2026-12-29 made by an unmarked constructor too,
+        // silently)
+        checkExplicitCopy(element, variable, v->token, nullptr);
       if (!v->structuredBindings.empty())
         tupleBindings(v, loopVarType ? loopVarType : hiddenObjectType(v)); // `for (auto& [key, value] : tuples)`, each iteration's get<i>
       size_t declaredAt = locals.mark();

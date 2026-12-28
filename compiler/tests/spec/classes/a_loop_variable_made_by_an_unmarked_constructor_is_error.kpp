@@ -1,0 +1,51 @@
+// spec: a range-for's variable is copy-initialized from the element ([stmt.ranged] 1): by a constructor marked implicit, by one conversion, as `Id id = number;` is
+// factorio: none; until 2026-12-29 it was made by an unmarked constructor too, silently
+// error: a_loop_variable_made_by_an_unmarked_constructor_is_error.kpp:37: error: copy-initialising Id from int64 by its constructor, which converts only when marked implicit (design.md "Explicit by default"): Id(...) takes it
+// error: a_loop_variable_made_by_an_unmarked_constructor_is_error.kpp:39: error: copy-initialising Id from int64 by its constructor, which converts only when marked implicit (design.md "Explicit by default"): Id(...) takes it
+// error: a_loop_variable_made_by_an_unmarked_constructor_is_error.kpp:41: error: copy-initialising Outer from int32 takes two user-defined conversions, to Inner and then to Outer, where an implicit conversion has one at most ([over.best.ics] 4): Outer(...) says which
+// error: a_loop_variable_made_by_an_unmarked_constructor_is_error.kpp:43: error: copy-initialising Outer from int32 takes two user-defined conversions, to Inner and then to Outer, where an implicit conversion has one at most ([over.best.ics] 4): Outer(...) says which
+extern "C" i32 printf(const char* format, ...);
+struct Id
+{
+  Id(i64 number) : value(i32(number)) {}
+
+  i32 value;
+};
+struct Inner
+{
+  implicit Inner(i32 number) : value(number) {}
+
+  i32 value;
+};
+struct Outer
+{
+  implicit Outer(Inner inner) : value(inner.value) {}
+
+  i32 value;
+};
+template<typename T> i32 sum(const T (&numbers)[2])
+{
+  i32 result = 0;
+  for (Inner inner : numbers)
+    result += inner.value;
+  return result;
+}
+i32 main()
+{
+  i64 numbers[2] = {5, 6};
+  i32 values[2] = {7, 8};
+  for (Id id : numbers)
+    printf("%d ", id.value);
+  for (const Id& id : numbers)
+    printf("%d ", id.value);
+  for (Outer outer : values)
+    printf("%d ", outer.value);
+  for (Outer outer : {1, 2})
+    printf("%d ", outer.value);
+  for (Inner inner : values)
+    printf("%d ", inner.value);
+  for (Outer outer : {Inner(1), Inner(2)})
+    printf("%d ", outer.value);
+  printf("%d\n", sum(values));
+  return 0;
+}
