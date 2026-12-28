@@ -1403,6 +1403,8 @@
   // alternative", constWhy). Nullopt for a value of no typed union.
   std::optional<ConstValue> constUnionTag(const ConstValue& v, int depth);
   std::optional<ConstValue> constUnionAlternative(const ConstValue& v, int64_t which, int depth);
+  // The tag that index names in `u[index]`: a value of the union's Tag type, or a descriptor of alternatives(U).
+  std::optional<ConstValue> constAlternativeNamed(Expr* index, const TypeContext& ctx, int depth);
 
   // categories: the arguments' value categories (constArguments'), where no written argument says them:
   // a class object's decides the constructor as written types do (an lvalue copied, never moved).
@@ -2446,7 +2448,6 @@
   bool constForConstexprElements(ForConstexprStmt* f, const TypeContext& ctx, std::vector<const Ty*>& out, int depth);
   // Its elements, each with the body typed for it. False, with the reason, where they are not known here.
   bool constForConstexprBodies(ForConstexprStmt* f, const TypeContext& ctx, std::vector<std::pair<const Ty*, Stmt*>>& out, int depth);
-
   // A local's declaration run: its binding pushed on env (a reference's to the place it refers to),
   // a structured binding's hidden object and names (constBindNames). given: what initializes it in place of its
   // initializer (a range-for's element).
@@ -2520,4 +2521,15 @@
     TypeContext ctx;
     ConstHidden hidden;
   };
+  // A statement of a switch's body. One of a for constexpr that writes cases is there once for each element of the loop
+  // (design.md 8.2: the cases, and a `break` there, are the switch's).
+  struct ConstSwitchPart
+  {
+    Stmt* s = nullptr;
+    ForConstexprStmt* loop = nullptr;
+    const Ty* element = nullptr;
+    size_t round = 0; // (of the loop: two elements may be of one type)
+  };
+  bool constSwitchParts(BlockStmt* body, bool implicitBreaks, const TypeContext& ctx, std::vector<ConstBinding>& env,
+                        std::vector<ConstSwitchPart>& out, int depth);
 
