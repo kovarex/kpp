@@ -1994,6 +1994,10 @@ public:
   // Adds to args what f's own template parameters deduce to from the argument types (for a
   // constructor template chosen by code generation; args holds the class's arguments).
   void deduceArgs(FunctionDecl* f, const std::vector<const Ty*>& argTypes, TemplateArgs& args);
+  // Adds to bound, which holds its class's, what name, written in context under args, gives f's own template parameters (`&Smoke::position<Ps...>`):
+  // each its own argument, an expansion's elements one after another, a pack all from its position on. false where one is not known or
+  // is none for its parameter.
+  bool bindWrittenIn(FunctionDecl* f, NameExpr* name, Decl* context, const TemplateArgs& args, TemplateArgs& bound);
   // Those with which f's type is t (the instance that a function pointer of t takes), explicit ones and its class's in args already.
   // false where none make them one type.
   bool deduceArgsFromType(FunctionDecl* f, const Ty* t, TemplateArgs& args);
