@@ -2204,7 +2204,9 @@
     // copy and move. OpenTTD's strings_func.h, MakeParameters: `return std::array<StringParameter, sizeof...(args)>(
     // {std::forward<StringParameter>(args)...});`, which the checker could not name for each of its instances ("the
     // braces of a function argument name their type, here std::Array<StringParameter, 1>{...}, another in another
-    // instance, so no fix fits the line").
+    // instance, so no fix fits the line"). A list of one list, `std::array<int, 2>({{a, b}})`, has both pairs of braces
+    // already and loses its parentheses alone (until 2026-12-28 it got a third pair, `std::Array<i32, 2>{{{a, b}}}`, whose
+    // elements' list is the first element's: a queue's elements).
     void arrayOfBracesWrittenAsBraces(CallExpr* call)
     {
       if (!call->callee || call->callee->kind != NodeKind::NameExpr || call->args.size() != 1 || !call->args[0] ||
@@ -2217,8 +2219,10 @@
       uint32_t open = call->token, close = open < toks.size() && toks[open].is(P::LParen) ? closingParenToken(open) : UINT32_MAX;
       if (close == UINT32_MAX)
         return;
-      replace(toks[open].offset, 1, "{");
-      replace(toks[close].offset, 1, "}");
+      const Span<Expr*> listed = static_cast<BraceInitExpr*>(call->args[0])->args;
+      const bool elementsListed = listed.size() == 1 && listed[0] && listed[0]->kind == NodeKind::BraceInitExpr;
+      replace(toks[open].offset, 1, elementsListed ? "" : "{");
+      replace(toks[close].offset, 1, elementsListed ? "" : "}");
       counts.add("std::array<T, N>({...}) written as the array's braces, std::Array<T, N>{{...}}");
     }
 
