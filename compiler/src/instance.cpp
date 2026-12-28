@@ -485,6 +485,7 @@ Stmt* InstanceCopier::stmt(const Stmt* s)
       if (!keepClosures)
       {
         c->elementBodies = Span<Stmt*>{};
+        c->innerLoops = Span<ForConstexprStmt*>{};
         c->listed = false;
       }
       return c;

@@ -153,6 +153,12 @@
   // The mark of the element's copy of a `for constexpr` body that d is in (Decl::elementMark of d or the declarations
   // around it, a member function of a class declared there too), 0 for none.
   static uint32_t elementMarkAround(const Decl* d);
+  // The mark of what the body for the element at index declares (Decl::elementMark), in a loop of the mark around (0, or that
+  // of the element whose body the loop is in): its position in the loop and in those around, the same in every run.
+  static uint32_t elementMarkOf(uint32_t around, size_t index);
+  // The one of f's bodies that a declaration of that mark is in, itself or in a loop inside; null where none is. The marks tell
+  // it, not the bodies' text: each name of each body asks, and a loop over a hundred members has a hundred of them.
+  static Stmt* elementBodyOf(const ForConstexprStmt* f, uint32_t element);
 
   // The classes and enumerations declared in root, a part of the function f's body (or all of it, one of its constructor
   // initializers or default arguments), at any depth: in a block, in a lambda wherever an expression, a type or a template

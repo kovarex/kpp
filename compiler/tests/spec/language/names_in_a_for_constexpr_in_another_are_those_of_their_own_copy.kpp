@@ -1,0 +1,144 @@
+// spec: a name in the body of a `for constexpr` inside others is what the bodies around it declare for their own elements (design.md 8.2): a constant, an alias, a class, an enumeration, a static variable, named in a lambda, in a class's member functions and in the types of its members, in loops one after another and three deep, in a function and in an instance
+// factorio: none; a guard: master takes this too
+struct Kinds
+{
+  i8 small = 1;
+  i64 large = 2;
+};
+
+struct Pair
+{
+  i16 left = 3;
+  u8 right = 4;
+};
+
+i32 main()
+{
+  std::println("function ", function());
+  std::println("lambda ", inALambda());
+  std::println("instance ", instance<Kinds, Pair>());
+  std::println("instance ", instance<Pair>());
+  std::println("beside ", beside());
+  std::println("three ", three<i8, i64>());
+  std::println("three ", three<i16>());
+  return 0;
+}
+
+// The outer body's constant, class and static variable, named in the inner one's lambda and class.
+std::String function()
+{
+  std::String out;
+  for constexpr (i32 a : {1, 2, 3})
+  {
+    constexpr i32 TEN = a * 10;
+    struct Outer { i32 bytes[a]; };
+    static i32 calls = 0;
+    for constexpr (i32 b : {4, 5})
+    {
+      constexpr i32 BOTH = TEN + b;
+      struct Inner
+      {
+        static i32 sum() { return BOTH + i32(sizeof(Outer)) * 100; }
+        Outer held;
+        i16 own[b];
+      };
+      auto counted = [&] { return ++calls * 1000 + BOTH; };
+      out << counted() << "/" << Inner::sum() << "/" << sizeof(Inner) << " ";
+    }
+    out << calls << "; ";
+  }
+  return out;
+}
+
+std::String inALambda()
+{
+  auto made = [](auto start)
+  {
+    std::String out;
+    for constexpr (typename E : types<i8, i32>)
+    {
+      using Held = E;
+      enum { WIDTH = sizeof(E) };
+      for constexpr (auto m : members(Kinds))
+      {
+        struct Row { Held first; m.type second; static i32 width() { return WIDTH; } };
+        auto size = [] { return sizeof(Row) * 10 + sizeof(Held); };
+        out << start << size() << Row::width() << " ";
+      }
+    }
+    return out;
+  };
+  return made(i8(7));
+}
+
+template<typename... Ts>
+std::String instance()
+{
+  std::String out;
+  for constexpr (typename T : types<Ts...>)
+  {
+    static i32 seen = 0;
+    struct Whole { T value; };
+    for constexpr (auto m : members(T))
+    {
+      using Part = m.type;
+      struct Piece
+      {
+        i32 parts() const { return i32(sizeof(Whole) / sizeof(Part)); }
+        Part part;
+      };
+      auto told = [] { return std::toString(m.name, " ", sizeof(Piece), "/", Piece{Part(1)}.parts(), "/", ++seen, " "); };
+      out << told();
+    }
+    out << "; ";
+  }
+  return out;
+}
+
+// Two loops one after another in each body: the second one's names are its own copies'.
+std::String beside()
+{
+  std::String out;
+  for constexpr (i32 a : {1, 2})
+  {
+    constexpr i32 SHARED = a * 100;
+    for constexpr (i32 b : {1, 2, 3})
+    {
+      constexpr i32 HERE = SHARED + b;
+      out << [] { return HERE; }() << " ";
+    }
+    for constexpr (i32 c : {7, 8})
+    {
+      constexpr i32 HERE = SHARED + c * 10;
+      struct Of { static i32 here() { return HERE + 1; } };
+      out << [] { return HERE + Of::here() * 1000; }() << " ";
+    }
+  }
+  return out;
+}
+
+template<typename... Ts>
+std::String three()
+{
+  std::String out;
+  for constexpr (typename T : types<Ts...>)
+  {
+    constexpr i32 SIZE = i32(sizeof(T));
+    for constexpr (i32 b : {1, 2})
+    {
+      constexpr i32 MIDDLE = SIZE * 10 + b;
+      for constexpr (typename U : types<T, i32>)
+      {
+        struct Last
+        {
+          static i32 all() { return MIDDLE * 10 + i32(sizeof(U)) + i32(sizeof(T)) * 1000; }
+          T outer;
+          U inner;
+        };
+        auto told = [] { return Last::all() + SIZE * 100000 + i32(sizeof(Last)) * 1000000; };
+        out << told() << " ";
+      }
+    }
+  }
+  return out;
+}

@@ -900,6 +900,23 @@ auto GlobalScope::Impl::elementMarkAround(const Decl* d) -> uint32_t
   return 0;
 }
 
+auto GlobalScope::Impl::elementMarkOf(uint32_t around, size_t index) -> uint32_t
+{
+  const uint32_t mark = (((around ^ 2166136261u) * 16777619u) ^ uint32_t(index + 1)) * 16777619u;
+  return mark ? mark : 1;
+}
+
+auto GlobalScope::Impl::elementBodyOf(const ForConstexprStmt* f, uint32_t element) -> Stmt*
+{
+  for (size_t i = 0; i < f->elementBodies.size(); ++i)
+    if (elementMarkOf(f->elementMark, i) == element)
+      return f->elementBodies[i];
+  for (size_t i = 0; i < f->innerLoops.size(); ++i)
+    if (elementBodyOf(f->innerLoops[i], element))
+      return f->elementBodies[i / (f->innerLoops.size() / f->elementBodies.size())];
+  return nullptr;
+}
+
 // each(symbol, named) for the names of a parameter, a template parameter or a variable (of structured bindings all of theirs).
 // named: d, but for the names of a tuple-like binding its hidden variables, as the walk has them (Walker::declareLocal).
 template<typename Each> static auto forEachNameOf(Decl* d, const Each& each) -> void
@@ -1092,21 +1109,8 @@ auto GlobalScope::Impl::collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalSt
         inLambda({f->list});
         break;
       }
-      for (Stmt* each : f->elementBodies)
-      {
-        bool holds = false;
-        if (element)
-          forEachNode(each, [&](Node* n)
-          {
-            holds = holds || ((n->kind == NodeKind::ClassDecl || n->kind == NodeKind::EnumDecl || n->kind == NodeKind::VariableDecl) &&
-                              static_cast<Decl*>(n)->elementMark == element);
-          });
-        if (holds)
-        {
-          body = each;
-          break;
-        }
-      }
+      if (Stmt* own = element ? elementBodyOf(f, element) : nullptr)
+        body = own;
       if (body && body->token <= at)
         pushNamesOf(f->var, out, true); // (it names types, `m.type`, as a lambda's template parameter does)
       inner(body);

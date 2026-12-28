@@ -154,14 +154,13 @@ auto GlobalScope::Impl::copyElementBodies(ForConstexprStmt* f, const std::vector
   Span<Stmt*> bodies;
   bodies.data = static_cast<Stmt**>(arena.allocate(sizeof(Stmt*) * count, alignof(Stmt*)));
   bodies.count = uint32_t(count);
+  std::vector<ForConstexprStmt*> inner; // (the loops in the copies)
   for (size_t i = 0; i < count; ++i)
   {
     InstanceCopier copier(arena);
     Stmt* copy = copier.statement(f->body);
     copier.leavePattern();
-    // Its position in the loop, and in the loops around it (the same in every run, the same element type twice two).
-    uint32_t mark = (((f->elementMark ^ 2166136261u) * 16777619u) ^ uint32_t(i + 1)) * 16777619u;
-    mark = mark ? mark : 1;
+    const uint32_t mark = elementMarkOf(f->elementMark, i); // (the same element type twice is two)
     Subst own = around ? *around : Subst{};
     bool bound = false;
     for (Subst::Pair& p : own.pairs)
@@ -174,7 +173,10 @@ auto GlobalScope::Impl::copyElementBodies(ForConstexprStmt* f, const std::vector
       if (n->kind == NodeKind::ClassDecl || n->kind == NodeKind::EnumDecl || n->kind == NodeKind::VariableDecl)
         static_cast<Decl*>(n)->elementMark = mark;
       else if (n->kind == NodeKind::ForConstexprStmt)
+      {
         static_cast<ForConstexprStmt*>(n)->elementMark = mark;
+        inner.push_back(static_cast<ForConstexprStmt*>(n));
+      }
       if (n->kind == NodeKind::EnumDecl || (n->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(n)->lambda) ||
           (n->kind == NodeKind::VariableDecl && copier.holdsLambda && isConstantLocal(static_cast<VariableDecl*>(n)))) // (GlobalScope::argumentsAround)
         recordInstanceSubst(static_cast<Decl*>(n), own);
@@ -185,6 +187,7 @@ auto GlobalScope::Impl::copyElementBodies(ForConstexprStmt* f, const std::vector
     indexLocalTypes(copy, scope, function);
     bodies.data[i] = copy;
   }
+  f->innerLoops = {arena.array(inner.data(), inner.size()), uint32_t(inner.size())};
   f->elementBodies = bodies;
 }
 
