@@ -3694,6 +3694,7 @@
         writeConvertedDivisions();
       fmtOwnCallsByTokens();
       dropExplicitInstantiationsWithoutEffect();
+      separateCEllipses();
       if (in.c)
       {
         convertC(in.parsed->decls);

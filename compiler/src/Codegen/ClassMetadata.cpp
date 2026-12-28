@@ -1056,35 +1056,53 @@ auto codegen::Emitter::initializerNamingBase(const Ty* t, const Ty* baseTy, Span
   return nullptr;
 }
 
+auto codegen::Emitter::initializerElements(const Ty* t, const FunctionDecl::CtorInit& init, Node* at) -> std::vector<const Ty*>
+{
+  TemplateArgs one = initializerArgs(t, at); // (`template<class... Ts> Many<Ts...>::Many(...) : Ts(x)... {}`: the definition's Ts)
+  NamedType named{};
+  named.kind = NodeKind::NamedType;
+  named.token = at ? at->token : 0;
+  named.name = init.member;
+  one.elementPacks.clear();
+  size_t count = 0;
+  {
+    const ArgsScope scope(*this, &one);
+    typePacksIn(&named, one.elementPacks);
+    if (!one.elementPacks.empty())
+      count = boundPack(one.elementPacks[0])->args.size();
+    // (a definition outside the class declares the class's pack anew: one pack, of two declarations)
+    const std::vector<Decl*> packs = one.elementPacks;
+    for (auto& [d, bound] : one.pairs)
+      for (Decl* pack : packs)
+        if (d != pack && bound == boundPack(pack) && d->kind == NodeKind::TemplateParamDecl &&
+            static_cast<TemplateParamDecl*>(d)->name == static_cast<TemplateParamDecl*>(pack)->name)
+          one.elementPacks.push_back(d);
+  }
+  // The pattern's element k: its mentions of the packs name their element k, the packs bound whole (TemplateArgs::elementPacks), so
+  // that `sizeof...(Types)` in `Element<Types, sizeof...(Types)>(values)...` counts them all, as in the list of bases (the resolver's
+  // convertType, Subst::Pair::pack; spec templates/sizeof_pack_in_a_pack_expansion_of_base_initializers).
+  std::vector<const Ty*> elements;
+  for (size_t k = 0; k < count; ++k)
+  {
+    one.elementIndex = uint32_t(k);
+    elements.push_back(initializerClass(t, init, at, &one));
+  }
+  return elements;
+}
+
 auto codegen::Emitter::packInitializerOf(const Ty* t, const Ty* baseTy, Span<FunctionDecl::CtorInit> inits, size_t& element, Node* at) -> const FunctionDecl::CtorInit*
 {
   const Ty* base = canonicalClass(baseTy, at);
-  TemplateArgs args = initializerArgs(t, at); // (`template<class... Ts> Many<Ts...>::Many(...) : Ts(x)... {}`: the definition's Ts)
-  size_t count = 0;
-  for (auto& [d, bound] : args.pairs)
-    if (bound && bound->kind == TyKind::Pack)
-      count = std::max(count, size_t(bound->args.size()));
   for (const FunctionDecl::CtorInit& init : inits)
     if (init.isPack)
-      for (size_t k = 0; k < count; ++k)
+    {
+      const std::vector<const Ty*> elements = initializerElements(t, init, at);
+      if (auto it = std::find(elements.begin(), elements.end(), base); it != elements.end())
       {
-        // The pattern's element k: its mentions of the class's packs name their element k, the packs bound whole
-        // (TemplateArgs::elementPacks), so that `sizeof...(Types)` in `Element<Types, sizeof...(Types)>(values)...`
-        // counts them all, as in the list of bases (the resolver's convertType, Subst::Pair::pack). Until 2026-11-30 each pack
-        // was bound to its element: sizeof... was no constant and no base matched, "names no direct base or data
-        // member" (Unreal's TTupleBase; spec templates/sizeof_pack_in_a_pack_expansion_of_base_initializers).
-        TemplateArgs one = args;
-        one.elementPacks.clear();
-        for (auto& [d, bound] : one.pairs)
-          if (bound && bound->kind == TyKind::Pack && k < bound->args.size())
-            one.elementPacks.push_back(d);
-        one.elementIndex = uint32_t(k);
-        if (initializerClass(t, init, at, &one) == base)
-        {
-          element = k;
-          return &init;
-        }
+        element = size_t(it - elements.begin());
+        return &init;
       }
+    }
   return nullptr;
 }
 
@@ -1685,6 +1703,19 @@ auto codegen::Emitter::checkInitializersNamed(const Ty* t, const StructInfo& inf
     const FunctionDecl::CtorInit& init = inits[i];
     if (init.member.empty())
       continue;
+    if (init.isPack)
+    {
+      auto isBase = [&](const Ty* element)
+      {
+        return std::any_of(info.bases.begin(), info.bases.end(), [&](const auto& b) { return canonicalClass(info.fieldTypes[b.second], at) == element; });
+      };
+      for (const Ty* element : initializerElements(t, init, at)) // (none of an empty pack)
+        if (!element || !isBase(element))
+          fail(at, "the constructor initializer `" + sym(init.member.last().symbol) + "(...)...` names " +
+                     (element ? types.toString(element, &symbols) + ", which is no direct base of " : "no class for an element of its pack in ") +
+                     types.toString(t, &symbols));
+      continue;
+    }
     Span<FunctionDecl::CtorInit> one{inits.data + i, 1};
     // (a member a false `when` dropped: its initializer is dropped with it, design.md 19)
     bool named = namesMemberOf(classDef(t->decl, at), one, nullptr, at) || absentMemberInit(classDef(t->decl, at), init);
@@ -1693,15 +1724,9 @@ auto codegen::Emitter::checkInitializersNamed(const Ty* t, const StructInfo& inf
       if (named)
         break;
       const Ty* bt = info.fieldTypes[index];
-      size_t element = 0;
-      if (init.isPack)
-        named = packInitializerOf(t, bt, one, element, at) != nullptr;
-      else
-      {
-        const QualifiedName& bn = static_cast<ClassDecl*>(baseDef)->name;
-        named = (!bn.empty() && bn.last().symbol == init.member.last().symbol && !initializerNamesOther(t, init, bt, at)) ||
-                initializerClass(t, init, at) == canonicalClass(bt, at);
-      }
+      const QualifiedName& bn = static_cast<ClassDecl*>(baseDef)->name;
+      named = (!bn.empty() && bn.last().symbol == init.member.last().symbol && !initializerNamesOther(t, init, bt, at)) ||
+              initializerClass(t, init, at) == canonicalClass(bt, at);
     }
     if (!named)
       fail(at, "the constructor initializer `" + sym(init.member.last().symbol) + "(...)` names no direct base or data member of " +

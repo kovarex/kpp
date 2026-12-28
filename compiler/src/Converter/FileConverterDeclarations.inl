@@ -1139,6 +1139,53 @@
       }
     }
 
+    // C's ellipsis is written with its comma, `void log(const i8*, ...)`: C++ takes it without one after a type or a parameter's name too
+    // (`const char*...`, `int count...`, [dcl.fct] 3), where kpp's `...` expands the parameter packs that the type names (design.md 3).
+    void separateCEllipses()
+    {
+      if (in.c || !in.parsed)
+        return;
+      std::unordered_set<uint32_t> packs; // (the names of the file's: a pack is named in its declaration alone)
+      std::vector<const ParamDecl*> params;
+      forEachNode(in.parsed->decls, [&](Node* n)
+      {
+        if (n->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(n)->isPack)
+          packs.insert(static_cast<TemplateParamDecl*>(n)->name);
+        else if (n->kind == NodeKind::ParamDecl)
+          params.push_back(static_cast<ParamDecl*>(n));
+      });
+      for (const ParamDecl* p : params)
+        if (p->isPack)
+          packs.insert(p->name);
+      for (const ParamDecl* p : params)
+      {
+        uint32_t end = p->token;
+        for (int depth = 0, angles = 0; end < toks.size(); ++end)
+        {
+          if (depth == 0 && (toks[end].is(P::RParen) || (angles <= 0 && toks[end].is(P::Comma))))
+            break;
+          depth += int(toks[end].is(P::LParen) || toks[end].is(P::LBracket) || toks[end].is(P::LBrace));
+          depth -= int(toks[end].is(P::RParen) || toks[end].is(P::RBracket) || toks[end].is(P::RBrace));
+          angles += int(toks[end].is(P::Less)) - int(toks[end].is(P::Greater)) - 2 * int(toks[end].is(P::Shr));
+        }
+        if (end >= toks.size() || end < p->token + 2 || !toks[end].is(P::RParen) || !toks[end - 1].is(P::Ellipsis))
+          continue;
+        bool expands = false;
+        if (p->isPack && p->type)
+          forEachNode(p->type, [&](Node* n)
+          {
+            const QualifiedName* name = n->kind == NodeKind::NamedType  ? &static_cast<NamedType*>(n)->name
+                                        : n->kind == NodeKind::NameExpr ? &static_cast<NameExpr*>(n)->name
+                                                                        : nullptr;
+            expands = expands || n->kind == NodeKind::AutoType || (name && !name->empty() && packs.count(name->parts[0].symbol));
+          });
+        if (expands)
+          continue;
+        insert(endOffset(end - 2), endOffset(end - 2) == toks[end - 1].offset ? ", " : ",");
+        counts.add("C ellipses given the comma that C++ leaves out");
+      }
+    }
+
     // Whether a name names a type, for what its parentheses hold (functionReadAsObject): the program's by what it resolves
     // to, std's by its kpp name (std::string's String, std::move's move), another that resolves to nothing by its spelling.
     bool nameIsType(const NameExpr* n)

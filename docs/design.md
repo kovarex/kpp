@@ -248,6 +248,13 @@ Clang's model, one file at a time with every name declared before its use, canno
   partial specializations, calls and conversion functions: `Width<Row<T>>` and `Width<Row<T, Rest...>>` are more
   specialized than `Width<Row<Ts...>>`, and `f(Row<T, U>)` and `f(Row<i32, Rest...>)` are ambiguous for a
   `Row<i32, i64>`.
+- **A `...` expands a pack, and a pack is expanded** ([temp.variadic] 5). The pattern of every `...` names a parameter
+  pack that no `...` inside it expands, so `count(n...)` of a plain n, `struct Both : Base... {}`, `[n...]` and
+  `sizeof...(T)` of a T that is no pack are errors. A parameter pack is named in such a pattern alone: `Held<Ts> held;`
+  is an error, and a fold has its pattern on one side ([expr.prim.fold] 3). Both are said where they are written, in a
+  template that nothing instantiates too. A handler declares one exception, never a pack's: `catch (Ts... x)` is an
+  error. A `...` around a lambda does not expand the lambda's own pack. `nameof(Ts)` may name a pack, and a name that
+  something inside declares anew is that one's.
 - **What an expansion expands** ([temp.variadic] 5): every pack that its pattern names, also as an array's element or in
   its bound (`Size<const Ts[3]>::N...`) and in a function's type (`Size<Ts (*)()>::N...`). A pack that has an expansion
   of its own in the pattern is whole there and may be of another length: `Row<Shape<Ts(Us...)>...>` has as many elements
@@ -1960,6 +1967,10 @@ a class with a part whose class has an `operator=(Part&)` alone is `operator=(X&
   thread at its first use there. One that is a reference is what it refers to, whose address is a constant, or is bound
   at startup. A constexpr one that is no constant is an error.
 - The built-in subscript takes the pointer on either side: `2[a]` is `a[2]`, its left operand evaluated first.
+- A constructor has one initializer for each member and each base, one for an anonymous union's members, and none beside
+  the constructor of its own class that it delegates to ([class.base.init] 5, 6, 9), whatever a template's arguments
+  make the bases. An initializer's name is looked up in the class, never among the parameters:
+  `Call(Args... args) : args(args...) {}` initializes the member args.
 - A character literal of two to four characters is an `int`.
 
 **SSE, MMX and AVX vectors.** `_mm_srli_si128` and `_mm_slli_si128` take the instruction's byte as their count, zero
@@ -5185,7 +5196,8 @@ What the sections above leave as C++ has it, and the rules kpp adds there:
   (`const Box b{1};` is a const Box<i32>).
 - **Packs of bases.** A pack of base classes (`struct Overload : Ts...`) is a base per element of its pack, and so is
   the expansion of a pattern, `struct Many : Leaf<A>...` ([temp.variadic] 5), whose `Leaf<A>(a)...` (or `Ts(ts)...`)
-  initializes each base from the pattern's element.
+  initializes each base from the pattern's element: as many as the packs in the initializer's name have elements, none
+  for an empty one, and an element that names no base is an error.
 - **Closures.** A lambda's closure may be a base, its captures its subobject, converting to it as to any base. A
   closure type's call operator is a member function for lookup and overload resolution, as in C++
   ([expr.prim.lambda.closure] 4): `using Ts::operator()...;` names the closures' call operators, one overload set

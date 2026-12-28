@@ -1,0 +1,92 @@
+// spec: a name that a template's code declares anew is no parameter pack there though the template has one of that name: a member, a parameter, a variable, a type or an inner template's parameter; `nameof(Ts)` names a pack without a `...`; and a pack that a `...` inside a pattern expands is whole there ([temp.variadic] 5)
+// factorio: none; a guard: master takes this too
+template<typename T>
+struct Held { T v = 1; };
+template<typename... Ts>
+struct Row { static constexpr i32 COUNT = i32(sizeof...(Ts)); };
+template<typename T, i32 N>
+struct Sized { static constexpr i32 VALUE = i32(sizeof(T)) * 10 + N; };
+
+// Declared anew.
+template<typename... Ts>
+struct Around
+{
+  template<typename Ts>
+  struct Inner { Ts t = 3; };
+  template<typename... Ts>
+  struct Packed { static constexpr i32 COUNT = i32(sizeof...(Ts)); };
+};
+template<i32... n>
+struct Member
+{
+  i32 get() const { return this.n; }
+
+  i32 n = 6;
+};
+template<i32... n>
+i32 parameter(i32 n) { return n; }
+template<i32... n>
+i32 variable()
+{
+  i32 n = 4;
+  return n;
+}
+template<typename... Ts>
+i32 type()
+{
+  using Ts = i32;
+  Ts held = 3;
+  return held;
+}
+template<i32... n>
+i32 loop()
+{
+  i32 sum = 0;
+  for (i32 n : {1, 2, 3})
+    sum += n;
+  return sum;
+}
+template<i32... n>
+i32 lambda()
+{
+  auto twice = [](i32 n) { return n * 2; };
+  return twice(4);
+}
+
+// Named as it is.
+template<typename... Ts>
+const char* name() { return nameof(Ts); }
+
+// A pack inside a pattern that has an expansion of its own, and the packs of lambdas.
+template<typename... Ts, typename... Us>
+i32 whole(Row<Ts...>, Row<Us...>) { return (Sized<Ts, sizeof...(Us)>::VALUE + ...); }
+template<typename... Ts>
+i32 ownPack(Ts... ts) { return ([]<typename... Us>(Us... us) { return (Held<Us>().v + ...) + (us + ...); }(ts, ts) + ...); }
+template<typename... Ts>
+i32 captured(Ts... ts) { return ([ts](auto... more) { return ts * 10 + (more + ...); }(ts, 1) + ...); }
+template<typename... Ts>
+i32 capturedWhole(Ts... ts)
+{
+  auto sum = [ts...] { return (ts + ...); };
+  auto taken = [... held = ts] { return ((held * 2) + ...); };
+  return sum() * 100 + taken();
+}
+template<typename... Ts>
+i32 loopOfAll(Ts... ts)
+{
+  i32 sum = 0;
+  for (i32 one : {i32(ts)...})
+    sum = sum * 10 + one;
+  return sum;
+}
+
+i32 main()
+{
+  std::println("anew ", Around<i32>::Inner<i32>().t, Around<i32>::Packed<i32, i8>::COUNT, Member<1>().get(), parameter<1, 2>(5),
+               variable<1, 2>(), type<i8>(), loop<8>(), lambda<8>());
+  std::println("name ", name<i8, i16>());
+  std::println("whole ", whole(Row<i8, i32>(), Row<i8, i8, i8>()), " ", ownPack(1, 2), " ", captured(1, 2), " ",
+               capturedWhole(1, 2, 3));
+  std::println("loop ", loopOfAll(1, i8(2), 3));
+  return 0;
+}

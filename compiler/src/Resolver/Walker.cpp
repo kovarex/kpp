@@ -33,6 +33,135 @@ auto GlobalScope::Impl::Walker::formedOnly(const Ty* t, const Expr* a, const Exp
   return t;
 }
 
+static bool isPack(const Decl* d)
+{
+  return d && d->kind == NodeKind::TemplateParamDecl ? static_cast<const TemplateParamDecl*>(d)->isPack : isParameterPack(d);
+}
+
+auto GlobalScope::Impl::Walker::isExpandable(const Decl* d, const LocalStack& names) const -> bool
+{
+  // (by its first place: a lambda that captures it stacks it again)
+  const size_t at = std::find_if(names.items.begin(), names.items.end(), [d](const LocalStack::Item& item) { return item.decl == d; }) - names.items.begin();
+  return at < names.items.size() ? at < expandable : expandable > 0;
+}
+
+auto GlobalScope::Impl::Walker::checkPacksExpanded(Node* written, const LocalStack& names, size_t first) -> void
+{
+  if (activeSubst || probing || substituting || !file || file->isImported || first >= names.items.size() ||
+      std::none_of(names.items.begin() + first, names.items.end(), [](const LocalStack::Item& item) { return isPack(item.decl); }))
+    return;
+  // (whether something in what is written declares the name again, a block's variable or a lambda's parameter: a name there may be its own,
+  // which typeOfResolvedName tells)
+  const auto declaredAgain = [written](uint32_t symbol, const Decl* pack)
+  {
+    bool again = false;
+    forEachNode(written, [&](Node* n)
+    {
+      const QualifiedName* name = n->kind == NodeKind::VariableDecl ? &static_cast<VariableDecl*>(n)->name
+                                : n->kind == NodeKind::ClassDecl    ? &static_cast<ClassDecl*>(n)->name
+                                : n->kind == NodeKind::EnumDecl     ? &static_cast<EnumDecl*>(n)->name
+                                                                    : nullptr;
+      const uint32_t own = name                                    ? (name->empty() ? UINT32_MAX : name->last().symbol)
+                         : n->kind == NodeKind::ParamDecl         ? static_cast<ParamDecl*>(n)->name
+                         : n->kind == NodeKind::TemplateParamDecl ? static_cast<TemplateParamDecl*>(n)->name
+                         : n->kind == NodeKind::UsingAliasDecl    ? static_cast<UsingAliasDecl*>(n)->name
+                                                                  : UINT32_MAX;
+      again = again || (n != pack && own == symbol);
+    });
+    return again;
+  };
+  std::unordered_map<uint32_t, bool> declared;
+  forEachUnexpandedName(written, [&](const QualifiedName& name, uint32_t token, const Node* of)
+  {
+    if (name.empty() || name.global || name.typeQualifier)
+      return;
+    const uint32_t symbol = name.parts[0].symbol;
+    const Decl* d = names.find(symbol);
+    if (!isPack(d) || isExpandable(d, names))
+      return;
+    if (of->kind == NodeKind::FunctionDecl && d->kind == NodeKind::ParamDecl)
+      return; // (`Call(Args... args) : args(args...)`: an initializer's name is no parameter's, [class.base.init] 2)
+    const auto [known, added] = declared.try_emplace(symbol, false);
+    if (added)
+      known->second = declaredAgain(symbol, d);
+    if (!known->second)
+      impl.reportCheckerError(file, token, "the parameter pack " + std::string(symbols.name(symbol)) +
+                                             " is not expanded: a pack is named only in the pattern of a `...` ([temp.variadic] 5)");
+  });
+}
+
+auto GlobalScope::Impl::Walker::namesPack(Node* pattern, const LocalStack& names) const -> bool
+{
+  // (A name that something within the pattern declares anew is its own in the code of that alone, `([v = v](auto n) { return v * n; }(v) + ...)`:
+  // the walk of the pattern has told which each one is.)
+  const auto isNamed = [&](const QualifiedName& name, const Decl* told)
+  {
+    const Decl* d = name.empty() || name.global || name.typeQualifier ? nullptr : names.find(name.parts[0].symbol);
+    return isPack(d) && (!told || told == d || name.qualified() || (told->kind != NodeKind::ParamDecl && told->kind != NodeKind::VariableDecl));
+  };
+  bool pack = false;
+  forEachNodeExcept(pattern, [&](Node* n)
+  {
+    if (n->kind == NodeKind::NameExpr)
+      pack = pack || isNamed(static_cast<NameExpr*>(n)->name, static_cast<NameExpr*>(n)->resolved);
+    else if (n->kind == NodeKind::NamedType)
+      pack = pack || isNamed(static_cast<NamedType*>(n)->name, static_cast<NamedType*>(n)->resolved);
+    else if (n->kind == NodeKind::LambdaExpr) // (`([args] { return 1; }() + ...)`: a capture is no name in the lambda's code)
+      for (const LambdaCapture& c : static_cast<LambdaExpr*>(n)->captures)
+        pack = pack || (!c.expandsPack && !c.init && !c.isThis && isPack(names.find(c.symbol)));
+    pack = pack || n->kind == NodeKind::PackElementExpr;
+  }, expandsItsPacks);
+  return pack;
+}
+
+auto GlobalScope::Impl::Walker::checkPattern(Node* n, const LocalStack& names) -> void
+{
+  if (activeSubst || probing || substituting || !file || file->isImported)
+    return;
+  switch (n->kind)
+  {
+    case NodeKind::PackType: return checkPattern({static_cast<PackType*>(n)->pattern}, n->token, "this `...` expands nothing", names);
+    case NodeKind::ParamDecl:
+      if (static_cast<ParamDecl*>(n)->isPack)
+        checkPattern({static_cast<ParamDecl*>(n)->type}, n->token, "this `...` expands nothing (C's ellipsis has a comma before it, `i32 n, ...`)", names);
+      return;
+    case NodeKind::UnaryExpr:
+      if (expandsItsPacks(n))
+        checkPattern({static_cast<UnaryExpr*>(n)->operand}, n->token, "this `...` expands nothing", names);
+      return;
+    case NodeKind::SizeofExpr:
+      if (auto* z = static_cast<SizeofExpr*>(n); z->isPack)
+        checkPattern({z->type, z->operand}, n->token, "`sizeof...` counts nothing", names);
+      return;
+    case NodeKind::FoldExpr:
+      if (auto* f = static_cast<FoldExpr*>(n); f->lhs && f->rhs && namesPack(f->lhs, names) && namesPack(f->rhs, names))
+        impl.reportCheckerError(file, n->token, "both sides of this fold name a parameter pack: one is the pattern that it expands, the other its "
+                                                "first or last value ([expr.prim.fold] 3)");
+      else
+        checkPattern({f->lhs, f->rhs}, n->token, "this fold expands nothing", names);
+      return;
+    default: return;
+  }
+}
+
+auto GlobalScope::Impl::Walker::checkPattern(const std::vector<Node*>& parts, uint32_t token, const char* what, const LocalStack& names) -> void
+{
+  if (activeSubst || probing || substituting || !file || file->isImported ||
+      std::any_of(parts.begin(), parts.end(), [&](Node* part) { return part && namesPack(part, names); }))
+    return;
+  uint32_t from = token;
+  uint32_t to = token;
+  for (Node* part : parts)
+    if (part)
+      forEachNode(part, [&](Node* n)
+      {
+        from = std::min(from, n->token);
+        to = std::max(to, n->token);
+      });
+  if (!impl.checkerErrorBetween(file, from, to))
+    impl.reportCheckerError(file, token, std::string(what) + ": no parameter pack is named in its pattern ([temp.variadic] 5)");
+}
+
 auto GlobalScope::Impl::Walker::checkUnevaluated(Expr* operand) -> bool
 {
   if (!operand || (!activeSubst && inGenericTemplate()) || undecidedBranches > 0)
@@ -3844,6 +3973,83 @@ auto GlobalScope::Impl::Walker::initializedBase(const FunctionDecl::CtorInit& in
   return t ? types.unqualified(types.stripRef(t)) : own;
 }
 
+auto GlobalScope::Impl::Walker::reportInitializer(uint32_t token, const std::string& text) -> void
+{
+  if (activeSubst)
+    reportCheck(token, text);
+  else if (!probing && !substituting && file && !file->isImported)
+    impl.reportCheckerError(file, token, text);
+}
+
+auto GlobalScope::Impl::Walker::checkMemberInitializedOnce(Decl* member, const std::vector<Decl*>& before, uint32_t token) -> void
+{
+  auto nameOf = [&](const Decl* d) { return std::string(symbols.name(static_cast<const VariableDecl*>(d)->name.last().symbol)); };
+  if (std::find(before.begin(), before.end(), member) != before.end())
+    return reportInitializer(token, "this constructor initializes " + nameOf(member) + " twice: a member has one initializer ([class.base.init] 5)");
+  // The anonymous unions that hold d, each with the part of it that d is or stands in.
+  auto unionsOf = [](const Decl* d)
+  {
+    std::vector<std::pair<const Decl*, const Decl*>> unions;
+    for (; d->parent && d->parent->kind == NodeKind::ClassDecl && static_cast<const ClassDecl*>(d->parent)->name.empty(); d = d->parent)
+      if (auto* in = static_cast<const ClassDecl*>(d->parent); in->keyword == Kw::union_)
+        unions.push_back({in, d});
+    return unions;
+  };
+  for (auto [in, part] : unionsOf(member))
+    for (const Decl* other : before)
+      for (auto [otherIn, otherPart] : unionsOf(other))
+        if (in == otherIn && part != otherPart)
+          return reportInitializer(token, "this constructor initializes " + nameOf(other) + " and " + nameOf(member) +
+                                            " of one union, which holds one of them ([class.base.init] 9)");
+}
+
+auto GlobalScope::Impl::Walker::checkBasesInitializedOnce(FunctionDecl* f, const std::vector<std::pair<const FunctionDecl::CtorInit*, Decl*>>& named)
+    -> void
+{
+  Decl* cls = impl.owningClassOf(f);
+  if (!cls || cls->kind != NodeKind::ClassDecl)
+    return;
+  const Ty* self = activeSubst ? impl.substitute(impl.selfType(cls), *activeSubst) : impl.selfType(cls);
+  std::vector<const Ty*> before;
+  for (auto [init, d] : named)
+  {
+    const uint32_t token = init->args.empty() || !init->args[0] ? f->token : init->args[0]->token;
+    const Ty* written = !d ? nullptr : init->isPack ? initializedBases(*init, token) : initializedBase(*init, d, token);
+    if (!written || !written->isKnown())
+      continue;
+    for (const Ty* b : written->kind == TyKind::Pack ? Span<const Ty*>(written->args) : Span<const Ty*>{&written, 1})
+    {
+      if (!b || Impl::mentionsUnknown(b))
+        continue;
+      if (sameClass(b, self))
+        return reportInitializer(token, "a constructor that delegates to another one of " + types.toString(self, &symbols) +
+                                          " has no initializer beside that ([class.base.init] 6)");
+      if (std::any_of(before.begin(), before.end(), [&](const Ty* other) { return sameClass(b, other); }))
+        return reportInitializer(token, "this constructor initializes its base " + types.toString(b, &symbols) +
+                                          " twice: a base has one initializer ([class.base.init] 5)");
+      before.push_back(b);
+    }
+  }
+}
+
+auto GlobalScope::Impl::Walker::sameClass(const Ty* a, const Ty* b) -> bool
+{
+  if (a == b)
+    return true;
+  return a && b && a->kind == TyKind::Class && b->kind == TyKind::Class && impl.classDefinition(a) == impl.classDefinition(b) &&
+         std::equal(a->args.begin(), a->args.end(), b->args.begin(), b->args.end());
+}
+
+auto GlobalScope::Impl::Walker::initializedBases(const FunctionDecl::CtorInit& init, uint32_t token) -> const Ty*
+{
+  NamedType written{};
+  written.kind = NodeKind::NamedType;
+  written.token = token;
+  written.name = init.member;
+  PackType expansion = Impl::expansionOf(&written, token);
+  return impl.convertType(&expansion, ctx(), 0);
+}
+
 // What a constructor leaves to their default constructors: the members its initializers do not name and that have no
 // initializer of their own, and the bases they do not name; nothing when it delegates to another constructor, which
 // constructs them.
@@ -3857,19 +4063,6 @@ auto GlobalScope::Impl::Walker::demandDefaultConstructed(FunctionDecl* f, const 
   const Ty* self = activeSubst ? impl.substitute(impl.selfType(cls), *activeSubst) : impl.selfType(cls);
   if (!self || self->kind != TyKind::Class || !self->isKnown() || types.isDependent(self))
     return;
-  // (two names of one class: a forward declaration's and the definition's, an instance's by either)
-  auto same = [&](const Ty* a, const Ty* b)
-  {
-    if (a == b)
-      return true;
-    if (!a || !b || a->kind != TyKind::Class || b->kind != TyKind::Class || a->args.size() != b->args.size() ||
-        impl.classDefinition(a) != impl.classDefinition(b))
-      return false;
-    for (size_t i = 0; i < a->args.size(); ++i)
-      if (a->args[i] != b->args[i])
-        return false;
-    return true;
-  };
   const QualifiedName& own = static_cast<ClassDecl*>(cls)->name;
   std::vector<const Ty*> named;
   for (auto [init, d] : namedBases)
@@ -3879,7 +4072,7 @@ auto GlobalScope::Impl::Walker::demandDefaultConstructed(FunctionDecl* f, const 
     if (!own.empty() && init->member.parts.size() == 1 && !init->member.last().hasTemplateArgs && init->member.last().symbol == own.last().symbol)
       return; // `Holder() : Holder(0) {}`
     const Ty* b = initializedBase(*init, d, f->token);
-    if (!b || !b->isKnown() || types.isDependent(b) || same(b, self))
+    if (!b || !b->isKnown() || types.isDependent(b) || sameClass(b, self))
       return;
     named.push_back(b);
   }
@@ -3906,7 +4099,7 @@ auto GlobalScope::Impl::Walker::demandDefaultConstructed(FunctionDecl* f, const 
   std::vector<const Ty*> bases;
   if (impl.directBases(self, static_cast<ClassDecl*>(cls), bases))
     for (const Ty* b : bases)
-      if (b && std::none_of(named.begin(), named.end(), [&](const Ty* n) { return same(n, types.unqualified(b)); }))
+      if (b && std::none_of(named.begin(), named.end(), [&](const Ty* n) { return sameClass(n, types.unqualified(b)); }))
       {
         noteDefaultConstructor(f, self, b);
         demandDefaultConstruction(b);
@@ -5529,7 +5722,7 @@ auto GlobalScope::Impl::Walker::typeOfResolvedName(const Lookup& l, const NamePa
     case NodeKind::ParamDecl:
     {
       // (the generic pass; an instance's walk binds the pack, and the expansions are the same)
-      if (static_cast<ParamDecl*>(d)->isPack && packPatterns == 0 && !activeSubst && !probing && file && !file->isImported)
+      if (static_cast<ParamDecl*>(d)->isPack && !activeSubst && !probing && file && !file->isImported && !isExpandable(d, locals))
         impl.reportCheckerError(file, e->token, "the parameter pack " + std::string(symbols.name(static_cast<ParamDecl*>(d)->name)) +
                                                     " is not expanded: a pack is named only in the pattern of a `...` ([temp.variadic] 5)");
       if (l.found == Found::Local)
@@ -22884,9 +23077,12 @@ auto GlobalScope::Impl::Walker::walkType(Type* t, const TypePlace& place) -> voi
       break;
     case NodeKind::PackType:
     {
-      PatternScope pattern(*this, true);
-      walkExpansionPattern(static_cast<PackType*>(t)->pattern, place); // (a type's, or an expression's: `IndexSequence<(I * 2)...>`)
-      return; // (each element's role is asked there)
+      {
+        PatternScope pattern(*this, true);
+        walkExpansionPattern(static_cast<PackType*>(t)->pattern, place); // (a type's, or an expression's: `IndexSequence<(I * 2)...>`)
+      }
+      checkPattern(t, locals);
+      return; // (each element's role is asked in the pattern)
     }
     case NodeKind::ArrayType:
     {
@@ -23055,6 +23251,7 @@ auto GlobalScope::Impl::Walker::walkParam(ParamDecl* p, bool instanceDefault) ->
     else
       walkType(p->type);
   }
+  checkPattern(p, locals);
   --declaredTypes;
   checkNameInParentheses(p);
   if (!p->inheritedDefault)
@@ -23675,6 +23872,13 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
     if (d->ownScope)
       Impl::pushHeaderNames(d->ownScope, locals); // (for its bases)
   }
+  if (d->kind != NodeKind::FunctionDecl) // (a function: once its parameters are declared)
+  {
+    std::optional<RecordInto> own; // (a class's and an enumeration's walk, as above)
+    if ((d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl) && !recordingInto && !activeSubst)
+      own.emplace(recordingDependencies ? impl.dependenciesOf(d, Impl::UNIT_Walk) : nullptr);
+    checkPacksExpanded(d, locals, 0);
+  }
   switch (d->kind)
   {
     case NodeKind::NamespaceDecl:
@@ -24014,12 +24218,15 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
       if (typed)
         takeParams(f->params);
       else
+      {
         for (Decl* p : f->params)
         {
           // (an instance's own default arguments, outside any other function's body: their errors count where a call uses them)
           walkParam(static_cast<ParamDecl*>(p), activeSubst && !bodyOf && !initializedBy);
           checkDeclaredOnce(p, static_cast<ParamDecl*>(p)->name, p->token);
         }
+        checkPacksExpanded(f, locals, 0);
+      }
       thisType = impl.thisOf(f, thisType);
       if (!typed)
       {
@@ -24088,7 +24295,10 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
         // Eigen; spec classes/protected_constructor_of_a_base_named_by_a_typedef)
         const bool ofMember = l.decl && l.decl->kind == NodeKind::VariableDecl && !(l.decl->flags & DF_Typedef);
         if (ofMember)
+        {
+          checkMemberInitializedOnce(l.decl, namedMembers, init.args.empty() || !init.args[0] ? f->token : init.args[0]->token);
           namedMembers.push_back(l.decl);
+        }
         else
           namedBases.push_back({&init, l.decl});
         if (l.found == Found::No)
@@ -24107,6 +24317,15 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
             walkExpr(a);
         }
         initializersOf = savedInitializers;
+        const uint32_t initializerToken = init.args.empty() || !init.args[0] ? f->token : init.args[0]->token;
+        if (init.isPack && l.found != Found::No) // (its pattern is its name alone: a pack among the arguments has no base for each element)
+        {
+          NamedType named{};
+          named.kind = NodeKind::NamedType;
+          named.token = initializerToken;
+          named.name = init.member;
+          checkPattern({&named}, initializerToken, "the `...` after this member initializer expands nothing", locals);
+        }
         // `: fallback(pick)` for a member of a function pointer type: of the name's functions, the one of the member's type
         // ([over.over]), as `Allocate fallback = pick;` chooses (bindTemplateAddresses), never the first declared
         if (!init.isPack && init.args.size() == 1 && l.decl && l.decl->kind == NodeKind::VariableDecl)
@@ -24199,6 +24418,8 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
             checkDefaultConstructor(member, f);
         }
       }
+      if (!typed && namedMembers.size() + namedBases.size() > 1)
+        checkBasesInitializedOnce(f, namedBases);
       if (!typed && (f->flags & DF_Constructor) && f->body && !(f->flags & DF_Default))
         demandDefaultConstructed(f, namedMembers, namedBases);
       if (!typed && (f->flags & (DF_Constructor | DF_Destructor)) && f->body && !(f->flags & DF_Default))
@@ -24602,6 +24823,14 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
         ++stats.typesResolved;
       if (!checkUsingEnumOfDependentType(u, l))
         checkUsingNamesSomething(u, l);
+      if (u->isPack && l.found != Found::No)
+      {
+        NamedType named{};
+        named.kind = NodeKind::NamedType;
+        named.token = u->token;
+        named.name = u->name;
+        checkPattern({&named}, u->token, "the `...` of this using-declaration expands nothing", locals);
+      }
       checkUsingDeclaredMember(u);
       noteUsingNames(u, l);
       checkDeclaredAccess(u, u);
@@ -26412,6 +26641,8 @@ auto GlobalScope::Impl::Walker::walkStmtUnchecked(Stmt* s) -> void
         NamesScope names(*this, "the handler's parameter");
         if (h.param)
         {
+          if (static_cast<ParamDecl*>(h.param)->isPack && !activeSubst && file && !file->isImported) // `catch (Ts... x)`
+            impl.reportCheckerError(file, h.param->token, "a handler declares one exception, not a pack of them ([except.pre] 1)");
           walkParam(static_cast<ParamDecl*>(h.param));
           if (const Ty* t = notesAccess() ? impl.declaredTypeOf(h.param, activeSubst, 0) : nullptr; t && !t->isReference())
             noteConversion(h.param, types.lref(t), t, false); // (a copy of the exception)
@@ -26452,6 +26683,8 @@ auto GlobalScope::Impl::Walker::walkExpr(Expr* e) -> const Ty*
   const Ty* t = walkExprDispatch(e);
   if (e && (e->kind == NodeKind::BinaryExpr || e->kind == NodeKind::UnaryExpr || e->kind == NodeKind::ConditionalExpr || e->kind == NodeKind::IndexExpr))
     noteOperands(e);
+  if (e && !activeSubst && (e->kind == NodeKind::UnaryExpr || e->kind == NodeKind::FoldExpr || e->kind == NodeKind::SizeofExpr))
+    checkPattern(e, locals);
   if (e)
     noteMade(e, t);
   if (e && plainEnumWarningsOn() && file && !file->isImported && !probing)
@@ -27488,12 +27721,17 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         // `[&args]` of a parameter pack is one element of it, the lambda a part of an expansion's pattern; outside one
         // the pack is not expanded ([temp.variadic] 5), as a name of it would not be. Until 2026-12-02 the parser
         // dropped a capture's `...`, and `[&args]` captured every element wherever it was.
-        if (packPatterns == 0 && !activeSubst && !probing && file && !file->isImported)
-          if (capturedElementPack(cap))
-            impl.reportCheckerError(file, l->token, "the capture of the parameter pack " + std::string(symbols.name(cap.symbol)) +
-                                                        " is not expanded: `[" + (cap.byRef ? "&" : "") + std::string(symbols.name(cap.symbol)) +
+        if (!activeSubst && !probing && file && !file->isImported)
+        {
+          const std::string name(cap.isThis ? std::string_view() : symbols.name(cap.symbol));
+          if (const Decl* pack = capturedElementPack(cap); pack && !isExpandable(pack, locals))
+            impl.reportCheckerError(file, l->token, "the capture of the parameter pack " + name + " is not expanded: `[" + (cap.byRef ? "&" : "") + name +
                                                         "...]` captures every element, and without the `...` a lambda in the pattern of a `...` "
                                                         "captures the element it is made for ([temp.variadic] 5)");
+          if (const Decl* captured = cap.expandsPack && !cap.init && !cap.isThis ? locals.find(cap.symbol) : nullptr; captured && !isPack(captured))
+            impl.reportCheckerError(file, l->token, "the capture `[" + std::string(cap.byRef ? "&" : "") + name + "...]` expands nothing: " + name +
+                                                        " is no parameter pack ([temp.variadic] 5)");
+        }
       }
       for (const LocalStack::Item& variable : initialized)
       {
@@ -27605,6 +27843,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         }
         params.push_back(t);
       }
+      checkPacksExpanded(l, locals, mark);
       // (in an instance of the code around it, what a requires clause names is put in where a call asks whether it holds, and is no
       // error there ([temp.inst] 17))
       {
@@ -28127,6 +28366,13 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       for (const UndeclaredSeen& u : undeclared)
         reportUndeclared(u.name, u.token, nullptr, u.dependentCall);
       replayingRequirements = false;
+      // (its requirements are walked as copies, by a probe that says nothing)
+      checkPacksExpanded(r, probe.locals, locals.items.size());
+      forEachNodeExcept(r, [&](Node* n)
+      {
+        if (expandsItsPacks(n))
+          checkPattern(n, probe.locals);
+      }, [r](Node* n) { return n->kind == NodeKind::LambdaExpr || (n->kind == NodeKind::RequiresExpr && n != r); });
       // The node says it where it is this code's alone: not a template's own, not one that the elements of a pack share (the
       // walk of an instance, which types the pattern for each) or that names the pack whole.
       bool decided = !inGenericTemplate() && !expandedPacks;

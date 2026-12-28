@@ -1,0 +1,117 @@
+// spec: a constructor has one initializer for each member and each base ([class.base.init] 5), one member of an anonymous union (9), and none beside the constructor of its own class that it delegates to (6)
+// factorio: none; until 2026-12-28 each of these compiled, silently: the first of the two ran (in Alias the second), and what stands beside the delegating initializer was left out
+// error: a_member_or_base_initialized_twice_is_error.kpp:33: error: this constructor initializes n twice: a member has one initializer ([class.base.init] 5)
+// error: a_member_or_base_initialized_twice_is_error.kpp:40: error: this constructor initializes n twice: a member has one initializer ([class.base.init] 5)
+// error: a_member_or_base_initialized_twice_is_error.kpp:46: error: this constructor initializes its base Base twice: a base has one initializer ([class.base.init] 5)
+// error: a_member_or_base_initialized_twice_is_error.kpp:47: error: this constructor initializes its base Base twice: a base has one initializer ([class.base.init] 5)
+// error: a_member_or_base_initialized_twice_is_error.kpp:55: error: this constructor initializes n twice: a member has one initializer ([class.base.init] 5)
+// error: a_member_or_base_initialized_twice_is_error.kpp:59: error: this constructor initializes a and b of one union, which holds one of them ([class.base.init] 9)
+// error: a_member_or_base_initialized_twice_is_error.kpp:71: error: a constructor that delegates to another one of Delegating has no initializer beside that ([class.base.init] 6)
+// error: a_member_or_base_initialized_twice_is_error.kpp:80: error: this constructor initializes n twice: a member has one initializer ([class.base.init] 5)
+// error: a_member_or_base_initialized_twice_is_error.kpp:85: error: this constructor initializes its base Held<T> twice: a base has one initializer ([class.base.init] 5)
+// error: a_member_or_base_initialized_twice_is_error.kpp:87: error: this constructor initializes its base Ts... twice: a base has one initializer ([class.base.init] 5)
+// error: a_member_or_base_initialized_twice_is_error.kpp:92: error: a constructor that delegates to another one of OfDelegating<T> has no initializer beside that ([class.base.init] 6)
+struct Base
+{
+  Base() = default;
+  Base(i32 n) : v(n) {}
+
+  i32 v = 1;
+};
+using Other = Base;
+template<typename T>
+struct Held
+{
+  Held() = default;
+  Held(i32 n) : h(n) {}
+
+  i32 h = 1;
+};
+
+struct Member
+{
+  Member() : n(1), n(2) {}
+
+  i32 n = 0;
+};
+
+struct Braced
+{
+  Braced() : n{1}, m{2}, n{3} {}
+
+  i32 n = 0;
+  i32 m = 0;
+};
+
+struct Derived : Base { Derived() : Base(1), Base(2) {} };
+struct Alias : Base { Alias() : Other(1), Base(2) {} };
+
+struct Outside
+{
+  Outside();
+
+  i32 n = 0;
+};
+Outside::Outside() : n(1), n(2) {}
+
+struct Either
+{
+  Either() : a(1), b(2) {}
+
+  union
+  {
+    i32 a;
+    i64 b;
+  };
+};
+
+struct Delegating
+{
+  Delegating(i32) {}
+  Delegating() : Delegating(1), n(2) {}
+
+  i32 n = 0;
+};
+
+// In templates that nothing instantiates.
+template<typename T>
+struct OfMember
+{
+  OfMember() : n(1), n(2) {}
+
+  T n = 0;
+};
+template<typename T>
+struct OfBase : Held<T> { OfBase() : Held<T>(1), Held<T>(2) {} };
+template<typename... Ts>
+struct OfPack : Ts... { OfPack() : Ts(1)..., Ts(2)... {} };
+template<typename T>
+struct OfDelegating
+{
+  OfDelegating(i32) {}
+  OfDelegating() : n(2), OfDelegating(1) {}
+
+  T n = 0;
+};
+
+// Two members of one struct in a union are two, as are two bases of one template.
+struct Both : Held<i8>, Held<i16>
+{
+  Both() : a(1), b(2), Held<i8>(3), Held<i16>(4) {}
+
+  union
+  {
+    struct
+    {
+      i32 a;
+      i32 b;
+    };
+    i64 c;
+  };
+};
+
+i32 main()
+{
+  i32 sum = Member().n + Braced().n + Derived().v + Alias().v + Outside().n + Either().a + Delegating().n;
+  return sum + Both().a;
+}

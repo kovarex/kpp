@@ -1,0 +1,124 @@
+// spec: a pack of member initializers, `One<Ts>(n)...`, is one for each element of the packs that its name holds ([temp.variadic] 5): none for an empty one, and as many whatever other packs the class and the constructor have. A member may have the name of the constructor's parameter pack, `Call(Args... args) : args(args...) {}`
+// factorio: none; until 2026-12-28 an error for each class here whose pack is empty, "the constructor initializer `One(...)` names no direct base or data member of Wrapped"
+template<typename T>
+struct One
+{
+  One() = default;
+  One(i32 n) : v(n) {}
+
+  i32 v = 1;
+};
+
+template<typename... Ts>
+struct Row {};
+
+template<typename... Ts>
+struct Sum
+{
+  Sum(Ts... ts) : sum((0 + ... + ts)) {}
+
+  i32 sum = 0;
+};
+
+template<typename T, typename U>
+struct Two
+{
+  Two() = default;
+  Two(i32 n) : w(n) {}
+
+  i32 w = 1;
+};
+
+template<typename... Ts>
+struct Bare : Ts...
+{
+  Bare() : Ts(4)... {}
+
+  i32 own = 3;
+};
+
+template<typename... Ts>
+struct Wrapped : One<Ts>...
+{
+  Wrapped(i32 n) : One<Ts>(n)..., own(n + 1) {}
+
+  i32 own = 3;
+};
+
+template<typename U, typename... Ts>
+struct Beside : Two<U, Ts>...
+{
+  Beside(i32 n) : Two<U, Ts>(n)... {}
+
+  i32 own = 5;
+};
+
+template<typename... Ts>
+struct Each : One<Ts>...
+{
+  template<typename... Us>
+  Each(Us... us) : One<Ts>(us)... {}
+
+  i32 own = 8;
+};
+
+template<typename... Ts>
+struct Given : One<Ts>...
+{
+  template<typename... Us>
+  Given(i32 n, Row<Us...>) : One<Us>(n)... {}
+
+  i32 own = 9;
+};
+
+template<typename... Ts>
+struct Outside : One<Ts>...
+{
+  Outside(i32 n);
+
+  i32 own = 6;
+};
+template<typename... Ts>
+Outside<Ts...>::Outside(i32 n) : One<Ts>(n)... {}
+
+template<typename T>
+struct Part { i32 own = 0; };
+template<typename... Ts>
+struct Part<Row<Ts...>> : One<Ts>...
+{
+  Part() : One<Ts>(5)... {}
+
+  i32 own = 7;
+};
+
+template<typename... Args>
+struct Call
+{
+  Call(Args... args) : args(args...) {}
+
+  Sum<Args...> args;
+};
+
+template<typename T, typename Of>
+i32 valueIn(const Of& object) { return static_cast<const One<T>&>(object).v; }
+
+template<typename Of>
+void both(const char* what, const Of& object)
+{
+  std::println(what, " ", valueIn<i8>(object), valueIn<i16>(object), " ", object.own);
+}
+
+i32 main()
+{
+  both("bare", Bare<One<i8>, One<i16>>());
+  both("wrapped", Wrapped<i8, i16>(7));
+  both("each", Each<i8, i16>(5, 6));
+  both("given", Given<i8, i16>(9, Row<i16>()));
+  both("outside", Outside<i8, i16>(7));
+  both("part", Part<Row<i8, i16>>());
+  std::println("none ", Bare<>().own, Wrapped<>(7).own, Each<>().own, Given<>(9, Row<>()).own, Outside<>(7).own,
+               Part<Row<>>().own);
+  std::println("given none ", Given<i8>(9, Row<>()).v, " beside ", Beside<i32>(7).own, Beside<i32, i8>(7).w);
+  std::println("call ", Call<>().args.sum, Call<i8, i16>(i8(1), i16(2)).args.sum);
+  return 0;
+}

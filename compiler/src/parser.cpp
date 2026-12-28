@@ -5300,6 +5300,11 @@ namespace
           if (!p)
             break;
           scratch.push_back(p);
+          if (!isKpp() && at(P::Ellipsis) && at(P::RParen, 1)) // (C++'s `int count...`: C's ellipsis without its comma)
+          {
+            advance();
+            d.flags |= DF_Variadic;
+          }
           if (!accept(P::Comma))
             break;
         }

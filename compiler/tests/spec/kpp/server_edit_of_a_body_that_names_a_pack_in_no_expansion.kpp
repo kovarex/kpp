@@ -1,0 +1,177 @@
+// spec: a compile server's build says of an edited member function's body, alone, that it names the class's parameter pack in no expansion, that a `...` in it expands nothing or that a constructor initializes a member twice ([temp.variadic] 5, [class.base.init] 5), as a build from scratch does, and forgets it with the next edit
+// factorio: none; until 2026-12-28 the member initialized twice built, silently, and code generation alone refused the other two, with words of its own
+//--- step: each named in an expansion
+i32 main()
+{
+  std::println(Row<i8, i32>().size(), " ", Row<>().size());
+  return 0;
+}
+// expect: 6 1
+//--- file: row.kpp
+template<typename T>
+struct Held { static constexpr i32 V = i32(sizeof(T)); };
+template<typename... Ts>
+i32 sum(Ts... ts) { return (0 + ... + ts); }
+
+template<typename... Ts>
+struct Row
+{
+  Row() : n(1) {}
+
+  i32 size() const
+  {
+    return sum(Held<Ts>::V...) + this.n;
+  }
+
+  i32 n = 0;
+};
+//--- step: the pack named without one
+i32 main()
+{
+  std::println(Row<i8, i32>().size(), " ", Row<>().size());
+  return 0;
+}
+// error: row.kpp:13: error: the parameter pack Ts is not expanded: a pack is named only in the pattern of a `...` ([temp.variadic] 5)
+//--- file: row.kpp
+template<typename T>
+struct Held { static constexpr i32 V = i32(sizeof(T)); };
+template<typename... Ts>
+i32 sum(Ts... ts) { return (0 + ... + ts); }
+
+template<typename... Ts>
+struct Row
+{
+  Row() : n(1) {}
+
+  i32 size() const
+  {
+    return Held<Ts>::V + this.n;
+  }
+
+  i32 n = 0;
+};
+//--- step: undone, with another result
+i32 main()
+{
+  std::println(Row<i8, i32>().size(), " ", Row<>().size());
+  return 0;
+}
+// expect: 51 1
+//--- file: row.kpp
+template<typename T>
+struct Held { static constexpr i32 V = i32(sizeof(T)); };
+template<typename... Ts>
+i32 sum(Ts... ts) { return (0 + ... + ts); }
+
+template<typename... Ts>
+struct Row
+{
+  Row() : n(1) {}
+
+  i32 size() const
+  {
+    return sum(Held<Ts>::V...) * 10 + this.n;
+  }
+
+  i32 n = 0;
+};
+//--- step: an expansion of no pack
+i32 main()
+{
+  std::println(Row<i8, i32>().size(), " ", Row<>().size());
+  return 0;
+}
+// error: row.kpp:13: error: this `...` expands nothing: no parameter pack is named in its pattern ([temp.variadic] 5)
+//--- file: row.kpp
+template<typename T>
+struct Held { static constexpr i32 V = i32(sizeof(T)); };
+template<typename... Ts>
+i32 sum(Ts... ts) { return (0 + ... + ts); }
+
+template<typename... Ts>
+struct Row
+{
+  Row() : n(1) {}
+
+  i32 size() const
+  {
+    return sum(this.n...);
+  }
+
+  i32 n = 0;
+};
+//--- step: undone
+i32 main()
+{
+  std::println(Row<i8, i32>().size(), " ", Row<>().size());
+  return 0;
+}
+// expect: 6 1
+//--- file: row.kpp
+template<typename T>
+struct Held { static constexpr i32 V = i32(sizeof(T)); };
+template<typename... Ts>
+i32 sum(Ts... ts) { return (0 + ... + ts); }
+
+template<typename... Ts>
+struct Row
+{
+  Row() : n(1) {}
+
+  i32 size() const
+  {
+    return sum(Held<Ts>::V...) + this.n;
+  }
+
+  i32 n = 0;
+};
+//--- step: a member initialized twice
+i32 main()
+{
+  std::println(Row<i8, i32>().size(), " ", Row<>().size());
+  return 0;
+}
+// error: row.kpp:9: error: this constructor initializes n twice: a member has one initializer ([class.base.init] 5)
+//--- file: row.kpp
+template<typename T>
+struct Held { static constexpr i32 V = i32(sizeof(T)); };
+template<typename... Ts>
+i32 sum(Ts... ts) { return (0 + ... + ts); }
+
+template<typename... Ts>
+struct Row
+{
+  Row() : n(1), n(2) {}
+
+  i32 size() const
+  {
+    return sum(Held<Ts>::V...) + this.n;
+  }
+
+  i32 n = 0;
+};
+//--- step: once again
+i32 main()
+{
+  std::println(Row<i8, i32>().size(), " ", Row<>().size());
+  return 0;
+}
+// expect: 7 2
+//--- file: row.kpp
+template<typename T>
+struct Held { static constexpr i32 V = i32(sizeof(T)); };
+template<typename... Ts>
+i32 sum(Ts... ts) { return (0 + ... + ts); }
+
+template<typename... Ts>
+struct Row
+{
+  Row() : n(2) {}
+
+  i32 size() const
+  {
+    return sum(Held<Ts>::V...) + this.n;
+  }
+
+  i32 n = 0;
+};

@@ -1,0 +1,16 @@
+// spec: each element of a pack of member initializers names a direct base of the class ([class.base.init] 2)
+// factorio: none; until 2026-12-28 an element that names none was left out, silently, where another one names a base
+// error: an_initializer_of_a_pack_that_names_no_base_is_error.kpp:14: error: the constructor initializer `Held(...)...` names Held<int8>, which is no direct base of Row<int32, int8> (in Row<int32, int8>::Row(), requested by main())
+template<typename T>
+struct Held
+{
+  Held() = default;
+  Held(i32 n) : h(n) {}
+
+  i32 h = 1;
+};
+
+template<typename... Ts>
+struct Row : Held<i32> { Row() : Held<Ts>(5)... {} };
+
+i32 main() { return Row<i32>().h + Row<i32, i8>().h; }

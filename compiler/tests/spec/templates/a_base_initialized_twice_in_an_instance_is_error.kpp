@@ -1,0 +1,46 @@
+// spec: a constructor of a class template's instance has one initializer for each base ([class.base.init] 5): `Held<T>(3), Held<i8>(4)` names one base twice in the class made for i8, and `Ts(1)..., Base(2)` does where Base is an element of the pack
+// factorio: none; until 2026-12-28 both compiled, silently: Named<i8> took the first of the two, Packed<Base, Other> the second
+// error: a_base_initialized_twice_in_an_instance_is_error.kpp:32: error: this constructor initializes its base Held<int8> twice: a base has one initializer ([class.base.init] 5) (in T = int8)
+// error: a_base_initialized_twice_in_an_instance_is_error.kpp:38: error: this constructor initializes its base Base twice: a base has one initializer ([class.base.init] 5) (in Ts = Base, Other)
+struct Base
+{
+  Base() = default;
+  Base(i32 n) : v(n) {}
+
+  i32 v = 1;
+};
+struct Other
+{
+  Other() = default;
+  Other(i32 n) : w(n) {}
+
+  i32 w = 1;
+};
+template<typename T>
+struct Held
+{
+  Held() = default;
+  Held(i32 n) : h(n) {}
+
+  i32 h = 1;
+};
+
+template<typename T>
+struct Named : Held<i8>
+{
+  Named(i32) : Held<i8>(2) {}
+  Named() : Held<T>(3), Held<i8>(4) {}
+};
+template<typename... Ts>
+struct Packed : Ts...
+{
+  Packed(i32 n) : Ts(n)... {}
+  Packed() : Ts(1)..., Base(2) {}
+};
+template<typename T>
+struct Two : Held<T>, Held<i8> { Two() : Held<T>(3), Held<i8>(4) {} };
+
+i32 named() { return Named<i8>().h; }
+i32 packed() { return Packed<Base, Other>().v; }
+
+i32 main() { return Named<i8>(1).h + Packed<Base>(1).v + static_cast<const Held<i16>&>(Two<i16>()).h + named() + packed(); }

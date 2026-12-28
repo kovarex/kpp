@@ -163,16 +163,31 @@
       Walker& walker;
       bool add;
     };
-    // Inside the pattern of a `...` (an expansion, a fold, `sizeof...`, a member initializer's, a `for constexpr`'s list):
-    // the one place a function parameter pack may be named.
-    int packPatterns = 0;
+    // How many of the locals stand around the innermost pattern of a `...` that the walk is in (an expansion, a fold, `sizeof...`, a pack
+    // of parameters, bases or member initializers, a `for constexpr`'s list): a parameter pack among them may be named there, no other
+    // ([temp.variadic] 5). None outside every pattern.
+    size_t expandable = 0;
     struct PatternScope
     {
-      PatternScope(Walker& w, bool on) : walker(w), add(on) { walker.packPatterns += add; }
-      ~PatternScope() { walker.packPatterns -= add; }
-      Walker& walker;
-      int add;
+      PatternScope(Walker& w, bool on) : outer(w.expandable)
+      {
+        if (on)
+          w.expandable = w.locals.items.size();
+      }
+      Restore<size_t> outer;
     };
+    // Whether d, a parameter pack among names (the locals, or those with more declared in them), may be named here.
+    bool isExpandable(const Decl* d, const LocalStack& names) const;
+    // Errors at the names of parameter packs that written has outside the pattern of every `...` (forEachUnexpandedName), where names holds
+    // a pack from first on: said where they are written, in a template that nothing instantiates too.
+    void checkPacksExpanded(Node* written, const LocalStack& names, size_t first);
+    // An error at n, an expansion, a fold, a `sizeof...` or a pack of parameters, that expands nothing: its pattern names no parameter pack
+    // but those that a `...` in it expands. And at a fold with a pattern on both sides ([expr.prim.fold] 3). Asked once the pattern is
+    // walked: a name in it that nothing declares has an error of its own.
+    void checkPattern(Node* n, const LocalStack& names);
+    // The same of the `...` of a declaration, which expands parts together: a class's base, a member initializer, a using-declaration.
+    void checkPattern(const std::vector<Node*>& parts, uint32_t token, const char* what, const LocalStack& names);
+    bool namesPack(Node* pattern, const LocalStack& names) const;
     // Return statements inside lambdas / auto functions record their type here.
     std::vector<const Ty*> returnFrames;
     // How many frames returnFrames had when the function whose body is walked began, its return type declared (no `auto`
@@ -1806,6 +1821,16 @@
                                   const std::vector<std::pair<const FunctionDecl::CtorInit*, Decl*>>& namedBases);
     // The class a base's initializer names (`: Leaf<B>(b)`), as code generation finds the base it initializes.
     const Ty* initializedBase(const FunctionDecl::CtorInit& init, Decl* named, uint32_t token);
+    // The classes that the elements of a pack of initializers name, `Held<Ts>(value)...`: a Pack, or what stands for one.
+    const Ty* initializedBases(const FunctionDecl::CtorInit& init, uint32_t token);
+    // Errors at a constructor that initializes a member or a base twice, two members of one anonymous union, or anything beside the
+    // constructor of its class that makes the object ([class.base.init] 5, 6, 9). before: the members that its initializers up to this
+    // one name; named: what they name but for members.
+    void checkMemberInitializedOnce(Decl* member, const std::vector<Decl*>& before, uint32_t token);
+    void checkBasesInitializedOnce(FunctionDecl* f, const std::vector<std::pair<const FunctionDecl::CtorInit*, Decl*>>& named);
+    void reportInitializer(uint32_t token, const std::string& text);
+    // Whether a and b are one class, which has two names: a forward declaration's and the definition's, an instance's by either.
+    bool sameClass(const Ty* a, const Ty* b);
     // `static_cast<Number>(1)`, `(Number)2`: a cast to a class is its construction from the operand (checkConstruction); in
     // a requirement it is formed only where the class is constructible from it (false: the requirement is unmet).
     // Of a reference to a class from a value of no class, `static_cast<const Text&>(5)`: the temporary that a constructor marked

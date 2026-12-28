@@ -1,0 +1,89 @@
+// spec: a parameter pack is named in the pattern of a `...` alone ([temp.variadic] 5): `Held<Ts> held;` of a template's pack Ts is an error where it is written, in a class, a function, a signature, a constraint or a partial specialization, whether anything instantiates the template or not; a fold has its pattern on one side ([expr.prim.fold] 3)
+// factorio: none; until 2026-12-28 twelve of these templates compiled for <i32, i8>, silently, and took the pack's first element or none: Member, Derived, Aliased, Method, Partial, parameter, result, defaulted, local, argument, qualifier and inLambda; and so did every one that nothing instantiates but values
+// error: a_parameter_pack_named_in_no_expansion_is_error.kpp:37: error: the parameter pack Ts is not expanded: a pack is named only in the pattern of a `...` ([temp.variadic] 5)
+// error: a_parameter_pack_named_in_no_expansion_is_error.kpp:39: error: the parameter pack Ts is not expanded: a pack is named only in the pattern of a `...` ([temp.variadic] 5)
+// error: a_parameter_pack_named_in_no_expansion_is_error.kpp:41: error: the parameter pack Ts is not expanded: a pack is named only in the pattern of a `...` ([temp.variadic] 5)
+// error: a_parameter_pack_named_in_no_expansion_is_error.kpp:43: error: the parameter pack Ts is not expanded: a pack is named only in the pattern of a `...` ([temp.variadic] 5)
+// error: a_parameter_pack_named_in_no_expansion_is_error.kpp:47: error: the parameter pack Ts is not expanded: a pack is named only in the pattern of a `...` ([temp.variadic] 5)
+// error: a_parameter_pack_named_in_no_expansion_is_error.kpp:51: error: the parameter pack Ts is not expanded: a pack is named only in the pattern of a `...` ([temp.variadic] 5)
+// error: a_parameter_pack_named_in_no_expansion_is_error.kpp:53: error: the parameter pack Ts is not expanded: a pack is named only in the pattern of a `...` ([temp.variadic] 5)
+// error: a_parameter_pack_named_in_no_expansion_is_error.kpp:54: error: the parameter pack Ts is not expanded: a pack is named only in the pattern of a `...` ([temp.variadic] 5)
+// error: a_parameter_pack_named_in_no_expansion_is_error.kpp:59: error: the parameter pack Ts is not expanded: a pack is named only in the pattern of a `...` ([temp.variadic] 5)
+// error: a_parameter_pack_named_in_no_expansion_is_error.kpp:63: error: the parameter pack Ts is not expanded: a pack is named only in the pattern of a `...` ([temp.variadic] 5)
+// error: a_parameter_pack_named_in_no_expansion_is_error.kpp:65: error: the parameter pack Ts is not expanded: a pack is named only in the pattern of a `...` ([temp.variadic] 5)
+// error: a_parameter_pack_named_in_no_expansion_is_error.kpp:67: error: the parameter pack Ns is not expanded: a pack is named only in the pattern of a `...` ([temp.variadic] 5)
+// error: a_parameter_pack_named_in_no_expansion_is_error.kpp:69: error: the parameter pack Ts is not expanded: a pack is named only in the pattern of a `...` ([temp.variadic] 5)
+// error: a_parameter_pack_named_in_no_expansion_is_error.kpp:71: error: the parameter pack ts is not expanded: a pack is named only in the pattern of a `...` ([temp.variadic] 5)
+// error: a_parameter_pack_named_in_no_expansion_is_error.kpp:73: error: the parameter pack ts is not expanded: a pack is named only in the pattern of a `...` ([temp.variadic] 5)
+// error: a_parameter_pack_named_in_no_expansion_is_error.kpp:77: error: the parameter pack Ts is not expanded: a pack is named only in the pattern of a `...` ([temp.variadic] 5)
+// error: a_parameter_pack_named_in_no_expansion_is_error.kpp:79: error: the parameter pack Ts is not expanded: a pack is named only in the pattern of a `...` ([temp.variadic] 5)
+// error: a_parameter_pack_named_in_no_expansion_is_error.kpp:81: error: the parameter pack ts is not expanded: a pack is named only in the pattern of a `...` ([temp.variadic] 5)
+// error: a_parameter_pack_named_in_no_expansion_is_error.kpp:85: error: the parameter pack Us is not expanded: a pack is named only in the pattern of a `...` ([temp.variadic] 5)
+// error: a_parameter_pack_named_in_no_expansion_is_error.kpp:87: error: both sides of this fold name a parameter pack: one is the pattern that it expands, the other its first or last value ([expr.prim.fold] 3)
+template<typename T>
+struct Held
+{
+  static constexpr i32 V = 1;
+
+  T value = T();
+};
+template<typename... Ts>
+struct Row { static constexpr i32 COUNT = i32(sizeof...(Ts)); };
+template<typename... Ts>
+i32 count(Ts...) { return i32(sizeof...(Ts)); }
+
+// In a class.
+template<typename... Ts>
+struct Member { Held<Ts> held; };
+template<typename... Ts>
+struct Derived : Held<Ts> {};
+template<typename... Ts>
+struct Aliased { using Type = Held<Ts>; };
+template<typename... Ts>
+struct Method { i32 method() { return Held<Ts>::V; } };
+template<typename T>
+struct Partial { static constexpr i32 VALUE = 1; };
+template<typename... Ts>
+struct Partial<Row<Ts>> { static constexpr i32 VALUE = 2; };
+
+// In a function and its signature.
+template<typename... Ts>
+i32 parameter(Held<Ts> held) { return held.value; }
+template<typename... Ts>
+Held<Ts> result() { return {}; }
+template<typename... Ts, typename U = Held<Ts>>
+i32 defaulted() { return U::V; }
+template<typename... Ts>
+i32 local()
+{
+  Held<Ts> held;
+  return held.value;
+}
+template<typename... Ts>
+i32 argument() { return Row<Held<Ts>>::COUNT; }
+template<typename... Ts>
+i32 qualifier() { return Held<Ts>::V; }
+template<i32... Ns>
+i32 constant() { return Ns; }
+template<typename... Ts>
+i32 measured() { return i32(sizeof(Ts)); }
+template<typename... Ts>
+i32 values(Ts... ts) { return count(ts); }
+template<typename... Ts>
+i32 measuredValues(Ts... ts) { return i32(sizeof(ts)); }
+
+// In a constraint and a requirement.
+template<typename... Ts>
+i32 clause(Ts...) requires (sizeof(Ts) == 4) { return 1; }
+template<typename... Ts>
+concept Small = sizeof(Ts) == 4;
+template<typename... Ts>
+i32 required(Ts... ts) { return requires { count(ts); } ? 1 : 2; }
+
+// A lambda's own pack, which the expansion around the lambda does not expand, and a pattern on both sides of a fold.
+template<typename... Ts>
+i32 inLambda(Ts... ts) { return ([]<typename... Us>(Us...) { return Held<Us>::V; }(ts) + ...); }
+template<typename... Ts>
+i32 both(Ts... ts) { return (ts + ... + ts); }
+
+i32 main() { return 0; }

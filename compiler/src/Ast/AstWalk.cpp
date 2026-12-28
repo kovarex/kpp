@@ -625,6 +625,79 @@ bool isParameterPack(const Decl* d)
   return d && d->kind == NodeKind::ParamDecl && static_cast<const ParamDecl*>(d)->isPack;
 }
 
+bool expandsItsPacks(const Node* n)
+{
+  switch (n->kind)
+  {
+    case NodeKind::PackType: case NodeKind::FoldExpr: return true;
+    case NodeKind::UnaryExpr:
+    {
+      auto* u = static_cast<const UnaryExpr*>(n);
+      return !u->isKeyword && u->postfix && P(u->op) == P::Ellipsis;
+    }
+    case NodeKind::SizeofExpr: return static_cast<const SizeofExpr*>(n)->isPack;
+    case NodeKind::ParamDecl: return static_cast<const ParamDecl*>(n)->isPack;
+    case NodeKind::TemplateParamDecl: return static_cast<const TemplateParamDecl*>(n)->isPack;
+    default: return false;
+  }
+}
+
+void forEachUnexpandedName(Node* written, const std::function<void(const QualifiedName&, uint32_t, const Node*)>& each)
+{
+  // What a declaration's own `...` expands, which no node says: a member initializer's name and a using-declaration's.
+  std::unordered_set<const Node*> expanded;
+  std::unordered_set<const Node*> variables; // (range-fors': the walk of the loop is theirs)
+  const auto expand = [&](const QualifiedName& name)
+  {
+    expanded.insert(name.typeQualifier);
+    for (const NamePart& part : name.parts)
+    {
+      expanded.insert(part.templateArgs.begin(), part.templateArgs.end());
+      expanded.insert(part.convType);
+    }
+  };
+  const std::function<bool(Node*)> apart = [&](Node* n)
+  {
+    if (n == written)
+      return false;
+    const bool declares = n->kind > NodeKind::PackType && n->kind <= NodeKind::ImportDecl && n->kind != NodeKind::ParamDecl &&
+                          n->kind != NodeKind::TemplateParamDecl && n->kind != NodeKind::EnumeratorDecl && !variables.count(n);
+    return declares || n->kind == NodeKind::NameofExpr || expandsItsPacks(n) || expanded.count(n);
+  };
+  forEachNodeExcept(written, [&](Node* n)
+  {
+    if (apart(n))
+      return;
+    switch (n->kind)
+    {
+      case NodeKind::NameExpr: each(static_cast<NameExpr*>(n)->name, n->token, n); break;
+      case NodeKind::NamedType: each(static_cast<NamedType*>(n)->name, n->token, n); break;
+      case NodeKind::FunctionDecl:
+        for (const FunctionDecl::CtorInit& init : static_cast<FunctionDecl*>(n)->ctorInits)
+          if (init.isPack)
+          {
+            expand(init.member);
+            expanded.insert(init.args.begin(), init.args.end());
+          }
+          else
+            each(init.member, init.args.empty() || !init.args[0] ? n->token : init.args[0]->token, n);
+        break;
+      case NodeKind::UsingNameDecl:
+        if (auto* u = static_cast<UsingNameDecl*>(n); u->isPack)
+          expand(u->name);
+        else
+          each(u->name, n->token, n);
+        break;
+      case NodeKind::RangeForStmt: variables.insert(static_cast<RangeForStmt*>(n)->var); break;
+      case NodeKind::ForConstexprStmt: // (`for constexpr (auto x : args)`: the body is the pattern of a pack that is the list)
+        if (Node* list = static_cast<ForConstexprStmt*>(n)->list; list && (list->kind == NodeKind::NameExpr || list->kind == NodeKind::NamedType))
+          expanded.insert(list);
+        break;
+      default: break;
+    }
+  }, apart);
+}
+
 void forEachPatternName(Node* pattern, const std::function<void(Node*)>& each)
 {
   std::unordered_set<uint32_t> own;
@@ -648,23 +721,7 @@ void forEachPatternName(Node* pattern, const std::function<void(Node*)>& each)
       own.insert(static_cast<VariableDecl*>(n)->name.last().symbol);
     else if ((n->kind == NodeKind::NameExpr || n->kind == NodeKind::NamedType) && !initializers.count(n))
       names.push_back(n);
-  }, [&](Node* n)
-  {
-    if (initializers.count(n))
-      return true;
-    switch (n->kind)
-    {
-      case NodeKind::PackType: case NodeKind::FoldExpr: return true;
-      case NodeKind::UnaryExpr:
-      {
-        auto* u = static_cast<UnaryExpr*>(n);
-        return !u->isKeyword && u->postfix && P(u->op) == P::Ellipsis;
-      }
-      case NodeKind::SizeofExpr: return static_cast<SizeofExpr*>(n)->isPack;
-      case NodeKind::ParamDecl: return static_cast<ParamDecl*>(n)->isPack;
-      default: return false;
-    }
-  });
+  }, [&](Node* n) { return initializers.count(n) || expandsItsPacks(n); });
   for (Node* n : names)
   {
     const QualifiedName& name = n->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(n)->name : static_cast<NamedType*>(n)->name;

@@ -28,6 +28,9 @@ bool statementPath(Stmt* s, Stmt* target, std::vector<Stmt*>& path, int depth = 
 // Whether d is a parameter pack: a function's, or one that a lambda's capture holds by an initializer (`[...w = v]`).
 bool isParameterPack(const Decl* d);
 
+// Whether n expands the packs that it names, whatever pattern it is a part of: an expansion, a fold, `sizeof...`, a pack of parameters.
+bool expandsItsPacks(const Node* n);
+
 // Whether v is a local variable that its declaration makes const: its value may be a constant, which code outside its function reads.
 bool isConstantLocal(const VariableDecl* v);
 
@@ -42,6 +45,11 @@ NameExpr* functionNamed(Expr* e, Expr*& address);
 // `(typeid(Ts), ...)`): of a lambda those of its parameters, initializers and body, but for what the pattern declares itself
 // and for what an expansion or a fold in it expands and `sizeof...` counts.
 void forEachPatternName(Node* pattern, const std::function<void(Node*)>& each);
+// The names, each with a token of its and the node that has it (a constructor for the name of a member initializer), that written has
+// outside the pattern of every `...` in it (expandsItsPacks; a pack of bases, member initializers or using-declarations): where no
+// parameter pack may be named ([temp.variadic] 5). But for nameof's, whose operand is a name alone, and for those of the declarations in
+// it, each of which is asked on its own.
+void forEachUnexpandedName(Node* written, const std::function<void(const QualifiedName&, uint32_t, const Node*)>& each);
 // How often such a lambda's body names the parameter pack d: as a part of that pattern, where the name is the element the lambda
 // is made for, and in all, what a `sizeof...` counts aside.
 struct PackNames

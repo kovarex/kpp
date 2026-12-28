@@ -377,7 +377,8 @@ auto codegen::Emitter::typePacksIn(Node* n, std::vector<Decl*>& out, int depth) 
     case NodeKind::NamedType:
     {
       auto* t = static_cast<NamedType*>(n);
-      if (!named(t->resolved) && !parameter(t->resolved))
+      Decl* d = t->resolved ? t->resolved : t->name.parts.size() == 1 ? packCalled(t->name) : nullptr; // (as a NameExpr's: `One<Ts>(n)...`)
+      if (!named(d) && !parameter(d))
         inName(t->name);
       return;
     }

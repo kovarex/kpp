@@ -5053,7 +5053,7 @@ auto GlobalScope::Impl::walkInSignature(Node* written, const TypeContext& ctx, N
   probe.asksAccess = through != nullptr;
   probe.usedError = words;
   probe.unmade = ofDecltype ? Walker::madeLast(typed) : nullptr;
-  probe.packPatterns = 1; // (whether the pack that e names stands in an expansion's pattern, the walk of what e is written in says)
+  probe.expandable = SIZE_MAX; // (whether the pack that e names stands in an expansion's pattern, the walk of what e is written in says)
   probe.apart = true;
   // `noexcept(noexcept(this.v = x))` in a member, `using Container = decltype(this.tasks);` in a class: its object, the
   // instance's under an instance's arguments. (Until 2026-12-22 only there: such an alias of a class that is no template had

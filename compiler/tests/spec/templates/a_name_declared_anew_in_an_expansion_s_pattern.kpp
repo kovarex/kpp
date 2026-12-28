@@ -1,0 +1,78 @@
+// spec: what a lambda or a requires-expression within the pattern of a `...` declares anew by the pack's own name, a parameter, a variable, a capture, is its own in that code alone: `([](auto value) { return value * 2; }(value) + ...)` names the pack in the argument
+// factorio: none; a guard: release 0.2.3609 takes this too
+template<typename... Ts>
+i32 total(Ts... values) { return (i32(values) + ... + 0); }
+struct Held { i32 value = 7; };
+
+template<typename... Ts>
+i32 parameter(Ts... value) { return ([](auto value) { return i32(value) * 2; }(value) + ...); }
+template<typename... Ts>
+i32 pack(Ts... value) { return ([](auto... value) { return total(value...) * 2; }(value, Ts(1)) + ...); }
+template<typename... Ts>
+i32 packOfTypes(Ts... value) { return total(value...) * 100 + ([](auto... value) { return total(value...); }(Ts(1), 2) + ...); }
+template<typename... Ts>
+i32 variable(Ts... value)
+{
+  return ([&](auto n)
+  {
+    i32 sum = i32(value) + i32(n);
+    {
+      i32 value = 30;
+      sum += value;
+    }
+    return sum;
+  }(value) + ...);
+}
+template<typename... Ts>
+i32 looped(Ts... value)
+{
+  return ([](std::Vector<Ts> all)
+  {
+    i32 sum = 0;
+    for (Ts value : all)
+      sum += i32(value);
+    return sum;
+  }(std::Vector<Ts>{value, value}) + ...);
+}
+template<typename... Ts>
+i32 captured(Ts... value) { return ([value = value](auto n) { return i32(value) * 10 + i32(n); }(value) + ...); }
+template<typename... Ts>
+i32 capturedTwice(Ts... value)
+{
+  return ([value = value] { return [value = value + 1] { return i32(value); }(); }() + ...);
+}
+template<typename... Ts>
+i32 capturedPack(Ts... value) { return ([...value = value](auto n) { return i32(n) * total(value...); }(value) + ...); }
+template<typename... Ts>
+i32 inOneCaptured(Ts... value)
+{
+  return [...value = value](auto n) { return ([value = value](auto m) { return i32(value) * i32(m); }(n) + ...); }(2);
+}
+template<typename... Ts>
+i32 required(Ts... value) { return ((requires (Ts value) { value + 1; } && sizeof(value) == 1 ? 1 : 2) + ...); }
+template<typename... Ts>
+i32 member(Ts... value)
+{
+  Held held;
+  return ((held.value + i32(value)) + ...);
+}
+template<typename... Ts>
+i32 local(Ts... value)
+{
+  return ([v = value]
+  {
+    struct Own { i32 value = 4; };
+    return Own().value + i32(v);
+  }() + ...);
+}
+
+i32 main()
+{
+  std::println("parameter ", parameter(i8(3), i64(5)), " ", pack(i8(3), i64(5)), " ", packOfTypes(i8(3), i64(5)));
+  std::println("variable ", variable(i8(3), i64(5)), " ", looped(i8(3), i64(5)));
+  std::println("captured ", captured(i8(3), i64(5)), " ", capturedTwice(i8(3), i64(5)), " ", capturedPack(i8(3), i64(5)), " ",
+               inOneCaptured(i8(3), i64(5)));
+  std::println("required ", required(i8(3), i64(5)));
+  std::println("member ", member(i8(3), i64(5)), " ", local(i8(3), i64(5)));
+  return 0;
+}

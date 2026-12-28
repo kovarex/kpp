@@ -304,6 +304,10 @@
     // instances of a template); null if none does.
     const FunctionDecl::CtorInit* initializerNamingBase(const Ty* t, const Ty* baseTy, Span<FunctionDecl::CtorInit> inits, Node* at);
 
+    // The class that each element of a pack expansion of constructor initializers names, `Leaf<A>(a)...`: one for each element of the
+    // packs in its name, null for an element that names none.
+    std::vector<const Ty*> initializerElements(const Ty* t, const FunctionDecl::CtorInit& init, Node* at);
+
     // The pack expansion of constructor initializers (`Leaf<A>(a)...`, `Ts(ts)...`, [temp.variadic] 5)
     // whose element names base `baseTy` of class t, and that element (element): the initializer's
     // name converted with the class's packs bound to each element in turn. Null if none does.

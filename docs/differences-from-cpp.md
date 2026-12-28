@@ -459,6 +459,16 @@ template<typename Container>
 Container::value_type first(const Container& container) { return container[0]; }
 ```
 
+### C's ellipsis has a comma before it (built)
+
+- **C++:** `int f(int...)` is `int f(int, ...)`: the `...` after a type that names no pack is C's ellipsis, in a
+  function's type and a lambda's parameters too.
+- **kpp:** it is an error: a `...` after a type expands a pack, and the message names the way to write C's ellipsis,
+  `i32 f(i32, ...)`.
+- **Why:** a `...` that expands nothing is a mistake everywhere else, and in a template nothing tells the two apart but
+  whether a name is a pack's.
+- **See:** [design 3][d3]; spec `templates/an_expansion_that_names_no_parameter_pack_is_error`.
+
 ## Types and literals
 
 ### The number types are `u8` to `u64`, `i8` to `i64`, `f32`, `f64` (built)

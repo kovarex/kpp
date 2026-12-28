@@ -1,0 +1,126 @@
+// spec: the pattern of a `...` names a parameter pack, which it expands ([temp.variadic] 5): one that names none is an error where it is written, in an argument, a list, a type, a constant, a base, a member initializer, a using-declaration, a capture, a parameter, a fold and `sizeof...`, and in a template that nothing instantiates too
+// factorio: none; until 2026-12-28 Using, captured, lambda, Function, handler, required and OfMethod's class compiled, silently, ofRequirement held, and so did every template here that nothing instantiates; code generation alone refused the others, with words of its own
+// error: an_expansion_that_names_no_parameter_pack_is_error.kpp:45: error: this `...` expands nothing: no parameter pack is named in its pattern ([temp.variadic] 5)
+// error: an_expansion_that_names_no_parameter_pack_is_error.kpp:48: error: this `...` expands nothing: no parameter pack is named in its pattern ([temp.variadic] 5)
+// error: an_expansion_that_names_no_parameter_pack_is_error.kpp:51: error: this `...` expands nothing: no parameter pack is named in its pattern ([temp.variadic] 5)
+// error: an_expansion_that_names_no_parameter_pack_is_error.kpp:52: error: this `...` expands nothing: no parameter pack is named in its pattern ([temp.variadic] 5)
+// error: an_expansion_that_names_no_parameter_pack_is_error.kpp:53: error: this `...` expands nothing: no parameter pack is named in its pattern ([temp.variadic] 5)
+// error: an_expansion_that_names_no_parameter_pack_is_error.kpp:54: error: this `...` expands nothing: no parameter pack is named in its pattern ([temp.variadic] 5)
+// error: an_expansion_that_names_no_parameter_pack_is_error.kpp:55: error: the `...` of this using-declaration expands nothing: no parameter pack is named in its pattern ([temp.variadic] 5)
+// error: an_expansion_that_names_no_parameter_pack_is_error.kpp:56: error: the `...` after this member initializer expands nothing: no parameter pack is named in its pattern ([temp.variadic] 5)
+// error: an_expansion_that_names_no_parameter_pack_is_error.kpp:59: error: the capture `[n...]` expands nothing: n is no parameter pack ([temp.variadic] 5)
+// error: an_expansion_that_names_no_parameter_pack_is_error.kpp:62: error: this fold expands nothing: no parameter pack is named in its pattern ([temp.variadic] 5)
+// error: an_expansion_that_names_no_parameter_pack_is_error.kpp:63: error: `sizeof...` counts nothing: no parameter pack is named in its pattern ([temp.variadic] 5)
+// error: an_expansion_that_names_no_parameter_pack_is_error.kpp:64: error: this `...` expands nothing (C's ellipsis has a comma before it, `i32 n, ...`): no parameter pack is named in its pattern ([temp.variadic] 5)
+// error: an_expansion_that_names_no_parameter_pack_is_error.kpp:65: error: this `...` expands nothing (C's ellipsis has a comma before it, `i32 n, ...`): no parameter pack is named in its pattern ([temp.variadic] 5)
+// error: an_expansion_that_names_no_parameter_pack_is_error.kpp:66: error: this `...` expands nothing (C's ellipsis has a comma before it, `i32 n, ...`): no parameter pack is named in its pattern ([temp.variadic] 5)
+// error: an_expansion_that_names_no_parameter_pack_is_error.kpp:73: error: a handler declares one exception, not a pack of them ([except.pre] 1)
+// error: an_expansion_that_names_no_parameter_pack_is_error.kpp:78: error: this `...` expands nothing (C's ellipsis has a comma before it, `i32 n, ...`): no parameter pack is named in its pattern ([temp.variadic] 5)
+// error: an_expansion_that_names_no_parameter_pack_is_error.kpp:86: error: a handler declares one exception, not a pack of them ([except.pre] 1)
+// error: an_expansion_that_names_no_parameter_pack_is_error.kpp:94: error: this `...` expands nothing: no parameter pack is named in its pattern ([temp.variadic] 5)
+// error: an_expansion_that_names_no_parameter_pack_is_error.kpp:96: error: this `...` expands nothing: no parameter pack is named in its pattern ([temp.variadic] 5)
+// error: an_expansion_that_names_no_parameter_pack_is_error.kpp:98: error: this `...` expands nothing: no parameter pack is named in its pattern ([temp.variadic] 5)
+// error: an_expansion_that_names_no_parameter_pack_is_error.kpp:100: error: this `...` expands nothing: no parameter pack is named in its pattern ([temp.variadic] 5)
+// error: an_expansion_that_names_no_parameter_pack_is_error.kpp:102: error: `sizeof...` counts nothing: no parameter pack is named in its pattern ([temp.variadic] 5)
+// error: an_expansion_that_names_no_parameter_pack_is_error.kpp:104: error: this `...` expands nothing (C's ellipsis has a comma before it, `i32 n, ...`): no parameter pack is named in its pattern ([temp.variadic] 5)
+// error: an_expansion_that_names_no_parameter_pack_is_error.kpp:106: error: this `...` expands nothing: no parameter pack is named in its pattern ([temp.variadic] 5)
+// error: an_expansion_that_names_no_parameter_pack_is_error.kpp:110: error: this `...` expands nothing: no parameter pack is named in its pattern ([temp.variadic] 5)
+// error: an_expansion_that_names_no_parameter_pack_is_error.kpp:112: error: this `...` expands nothing: no parameter pack is named in its pattern ([temp.variadic] 5)
+// error: an_expansion_that_names_no_parameter_pack_is_error.kpp:116: error: this fold expands nothing: no parameter pack is named in its pattern ([temp.variadic] 5)
+// error: an_expansion_that_names_no_parameter_pack_is_error.kpp:118: error: this fold expands nothing: no parameter pack is named in its pattern ([temp.variadic] 5)
+struct Base
+{
+  void run() {}
+
+  i32 b = 1;
+};
+
+template<typename... Ts>
+struct Row { static constexpr i32 COUNT = i32(sizeof...(Ts)); };
+template<i32... Ns>
+struct Nums { static constexpr i32 COUNT = i32(sizeof...(Ns)); };
+template<typename... Ts>
+i32 count(Ts...) { return i32(sizeof...(Ts)); }
+
+i32 argument(i32 n) { return count(n...); }
+i32 listed(i32 n)
+{
+  i32 list[] = {n...};
+  return list[0];
+}
+i32 type() { return Row<i32...>::COUNT; }
+i32 typeOf(i32 n) { return Row<decltype(n)...>::COUNT; }
+i32 constant() { return Nums<(5)...>::COUNT; }
+struct Derived : Base... {};
+struct Using : Base { using Base::run...; };
+struct Initialized : Base { Initialized() : Base()... {} };
+i32 captured(i32 n)
+{
+  auto f = [n...] { return n; };
+  return f();
+}
+i32 folded(i32 n) { return (n + ...); }
+i32 counted(i32 n) { return i32(sizeof...(n)); }
+i32 parameters(i32...) { return 1; }
+i32 lambda() { return [](i32...) { return 1; }(1); }
+using Function = void(i32...);
+i32 handler()
+{
+  try
+  {
+    return 1;
+  }
+  catch (i32...)
+  {
+    return 2;
+  }
+}
+i32 required() { return requires (i32... n) { count(n...); } ? 1 : 2; }
+template<typename... Ts>
+i32 packHandler()
+{
+  try
+  {
+    return 1;
+  }
+  catch (Ts... failures) // (a pack is there, but a handler declares one exception)
+  {
+    return 2;
+  }
+}
+
+// A parameter that is no pack, in templates that nothing instantiates.
+template<typename T>
+i32 ofParameter(T t) { return count(t...); }
+template<typename T>
+struct OfBase : T... {};
+template<typename T>
+struct OfMember { Row<T...> row; };
+template<typename T>
+using OfAlias = Row<T...>;
+template<typename T>
+i32 ofCount() { return i32(sizeof...(T)); }
+template<typename T>
+struct OfMethod { i32 method(T...) { return 1; } };
+template<typename T>
+i32 ofRequirement(T t) { return requires { count(t...); } ? 1 : 2; }
+
+// The packs that an expansion inside the pattern expands are not left for the one around it.
+template<typename... Ts>
+i32 inner(Ts... values) { return count(count(values...)...); }
+template<typename... Ts>
+i32 innerCount(Ts...) { return count(sizeof...(Ts)...); }
+
+// Nor is a name of the pack's that a lambda within the pattern declares anew.
+template<typename... Ts>
+i32 ownParameter(Ts... value) { return ([](auto value) { return i32(value); }(1) + ...); }
+template<typename... Ts>
+i32 ownCapture(Ts... value) { return ([value = 1] { return value; }() + ...); }
+
+i32 main()
+{
+  i32 sum = argument(1) + listed(1) + type() + typeOf(1) + constant() + captured(1) + folded(1) + counted(1) + parameters(1);
+  sum += lambda() + handler() + required() + Derived().b + Using().b + Initialized().b;
+  Function* function = nullptr;
+  return function == nullptr ? sum : 0;
+}
