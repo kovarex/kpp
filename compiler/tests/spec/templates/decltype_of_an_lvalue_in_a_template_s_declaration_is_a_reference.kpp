@@ -1,0 +1,73 @@
+// spec: decltype of an lvalue is a reference in a template's declarations too, `-> decltype((host.part))`, `decltype(++host.count)`, `decltype(first ? a.x : b.x)`, and one to an rvalue for a member of an object that ends
+// factorio: none; until 2026-12-28 the first, second and third lines were "references 11111111111", "values 1111", "places 1122", silently: each of these types was the member's own, and `partOf`, `next` and `larger` returned copies
+struct Part { i32 y = 0; };
+struct Host
+{
+  Part part;
+  i32 count = 0;
+  const i32 fixed = 3;
+  i32 values[2] = {1, 2};
+};
+
+template<typename T> struct Same {};
+template<typename T> i32 kind(Same<T>*) { return 1; }
+template<typename T> i32 kind(Same<T&>*) { return 2; }
+template<typename T> i32 kind(Same<const T&>*) { return 3; }
+template<typename T> i32 kind(Same<T&&>*) { return 4; }
+
+template<typename T> using Member = decltype((std::declval<T&>().count));
+template<typename T> using MemberOfConst = decltype((std::declval<const T&>().count));
+template<typename T> using MemberOfMoved = decltype((std::declval<T&&>().count));
+template<typename T> using ConstMember = decltype((std::declval<T&>().fixed));
+template<typename T> using Inner = decltype((std::declval<T&>().part.y));
+template<typename T> using Row = decltype((std::declval<T&>().values));
+template<typename T> using Assigned = decltype(std::declval<T&>().count = 1);
+template<typename T> using Added = decltype(std::declval<T&>().count += 1);
+template<typename T> using Next = decltype(++std::declval<T&>().count);
+template<typename T> using Chosen = decltype(true ? std::declval<T&>().count : std::declval<T&>().part.y);
+template<typename T> using Last = decltype((0, std::declval<T&>().count));
+
+template<typename T> using Declared = decltype(std::declval<T&>().count);
+template<typename T> using Before = decltype(std::declval<T&>().count++);
+template<typename T> using Sum = decltype((std::declval<T&>().count + 1));
+template<typename T> using ChosenValue = decltype(true ? std::declval<T&>().count : 1);
+
+template<typename T> struct Holder { using Type = decltype((std::declval<T&>().count)); };
+template<typename T, typename U = decltype((std::declval<T&>().count))> i32 defaulted() { return kind((Same<U>*)nullptr); }
+template<typename T> i32 taken(Same<decltype((std::declval<T&>().count))>*) { return 1; }
+template<typename T> i32 taken(...) { return 2; }
+
+template<typename T> auto partOf(T& host) -> decltype((host.part)) { return host.part; }
+template<typename T> auto next(T& host) -> decltype(++host.count) { return ++host.count; }
+template<typename T> auto larger(T& a, T& b) -> decltype(a.count > b.count ? a.count : b.count)
+{
+  return a.count > b.count ? a.count : b.count;
+}
+
+template<typename T> void show()
+{
+  std::print("references ", kind((Same<Member<T>>*)nullptr), kind((Same<MemberOfConst<T>>*)nullptr));
+  std::print(kind((Same<MemberOfMoved<T>>*)nullptr), kind((Same<ConstMember<T>>*)nullptr), kind((Same<Inner<T>>*)nullptr));
+  std::print(kind((Same<Row<T>>*)nullptr));
+  std::print(kind((Same<Assigned<T>>*)nullptr), kind((Same<Added<T>>*)nullptr), kind((Same<Next<T>>*)nullptr));
+  std::println(kind((Same<Chosen<T>>*)nullptr), kind((Same<Last<T>>*)nullptr));
+  std::print("values ", kind((Same<Declared<T>>*)nullptr), kind((Same<Before<T>>*)nullptr), kind((Same<Sum<T>>*)nullptr));
+  std::println(kind((Same<ChosenValue<T>>*)nullptr));
+  std::print("places ", kind((Same<typename Holder<T>::Type>*)nullptr), defaulted<T>());
+  std::println(taken<T>((Same<i32&>*)nullptr), taken<T>((Same<i32>*)nullptr));
+}
+
+i32 main()
+{
+  show<Host>();
+  Host host;
+  Host other;
+  const Part& part = partOf(host);
+  host.part.y = 7;
+  const i32& counted = next(host);
+  host.count = 10;
+  const i32& most = larger(host, other);
+  host.count = 20;
+  std::println("the member itself ", part.y, " ", counted, " ", most);
+  return 0;
+}
