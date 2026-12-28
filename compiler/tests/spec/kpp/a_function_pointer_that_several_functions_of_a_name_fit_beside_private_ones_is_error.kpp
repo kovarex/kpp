@@ -1,0 +1,32 @@
+// spec: a function pointer that takes a private function and one of a wider audience, of which a call would take the wider one, is an error (design.md 15): the instance of a private template beside another file's function of the type, which C++ has only where the source file includes its declaration; so is one that two functions fit equally well, as two namespaces' private ones that a using-directive brings together, for a template argument too
+// factorio: none; until 2026-12-28 each was the file's private function in the call's namespace, silently
+// kpp: --keep-going
+// error: a_function_pointer_that_several_functions_of_a_name_fit_beside_private_ones_is_error.kpp:15: error: `twice` names several functions (T(T) at 
+// error: a_function_pointer_that_several_functions_of_a_name_fit_beside_private_ones_is_error.kpp:16: error: `twice` names several functions (T(T) at 
+// error: other.kpp:1), more than one of them a int32(int32) ([over.over]): rename the private one (C++ has the wider ones only where the file includes their declarations, design.md 15)
+// error: a_function_pointer_that_several_functions_of_a_name_fit_beside_private_ones_is_error.kpp:27: error: `half` names several functions (int32(int32) at 
+// error: names several functions, more than one of them a int32(int32) ([over.over])
+i32 taken(i32 (*p)(i32)) { return p(4); }
+template <i32 (*F)(i32)> i32 called() { return F(4); }
+
+private template <typename T> T twice(T v) { return v * 2 + 1; }
+i32 beside()
+{
+  i32 (*p)(i32) = twice;
+  return p(4) + taken(&twice);
+}
+
+namespace lib
+{
+  private i32 half(i32 v) { return v / 2; }
+}
+using namespace lib;
+private i32 half(i32 v) { return v / 2 + 100; }
+i32 equal()
+{
+  i32 (*p)(i32) = &half;
+  return p(4);
+}
+i32 asArgument() { return called<half>(); }
+
+i32 main() { return beside() + equal() + asArgument(); }

@@ -785,6 +785,19 @@ auto GlobalScope::Impl::withinAudienceOf(const Decl* d, const Decl* g) -> bool
   return !a || a->listIn || (g->file && a->holds(g->file->audience));
 }
 
+auto GlobalScope::Impl::audienceLevel(const Scope* s) -> uint8_t
+{
+  constexpr uint8_t widest = noLevel - 1;
+  if (s->privateTo)
+    return 0;
+  if (!s->audience)
+    return widest;
+  uint8_t level = widest;
+  for (const Audience* a = s->audience; a && level > 1; a = a->wider)
+    --level;
+  return s->audience->listIn ? noLevel : level;
+}
+
 auto GlobalScope::Impl::privateBesideGlobals(const Lookup& l, uint32_t symbol, int depth) -> Lookup
 {
   auto onlyFunctions = [](const Lookup& look)
@@ -797,22 +810,37 @@ auto GlobalScope::Impl::privateBesideGlobals(const Lookup& l, uint32_t symbol, i
     return true;
   };
   Scope* own = l.foundIn;
-  if (l.found != Found::Global || !own || !(own->privateTo || own->audience) || !own->parent || !onlyFunctions(l))
+  if (!besideWider(l) || !onlyFunctions(l))
     return l;
   // The audiences wider than own's, narrowest first (design.md 15): a file's packages and library, a package's packages
   // around it and its library, in own's namespace; then the namespace's own functions. Each one's functions join those
-  // narrower than it, up to one that declares anything else of the name.
+  // narrower than it, up to one that declares anything else of the name. So do those of each nominated namespace, the
+  // narrowest first.
   std::vector<Scope*> levels;
-  if (anyAudience.load(std::memory_order_relaxed))
-    for (const Audience* a = own->privateTo ? own->privateTo->audience : own->audience->wider; a; a = a->wider)
-      if (Scope* wider = a->scopeIn(own->parent))
-        levels.push_back(wider);
-  levels.push_back(own->parent);
+  if ((own->privateTo || own->audience) && own->parent)
+  {
+    if (anyAudience.load(std::memory_order_relaxed))
+      for (const Audience* a = own->privateTo ? own->privateTo->audience : own->audience->wider; a; a = a->wider)
+        if (Scope* wider = a->scopeIn(own->parent))
+          levels.push_back(wider);
+    levels.push_back(own->parent);
+  }
+  std::vector<Scope*> nominated;
+  if (l.nominated)
+  {
+    std::lock_guard lock(nominatedViewsMutex);
+    nominated = *nominatedViews[l.nominated - 1];
+  }
+  levels.insert(levels.end(), nominated.begin(), nominated.end());
   std::vector<const void*> key{l.overloads};
   std::vector<const std::vector<Entry>*> sets;
   std::vector<Scope*> setLevels; // (sets[i]'s scope)
+  bool passed = false;           // the rest of a namespace's levels
   for (Scope* level : levels)
   {
+    const bool last = !level->privateTo && !level->audience; // (the namespace itself)
+    if (std::exchange(passed, passed && !last))
+      continue;
     Lookup look;
     if (!lookupInScope(level, symbol, look, depth + 1, false))
       continue;
@@ -822,8 +850,11 @@ auto GlobalScope::Impl::privateBesideGlobals(const Lookup& l, uint32_t symbol, i
     look = withNamespaceUsings(look, depth + 1);
     if (!look.decl)
       continue; // (`private(package) using ::scale;` alone, asked for what it names)
-    if (!onlyFunctions(look) || look.overloads == l.overloads)
-      break;
+    if (!onlyFunctions(look))
+    {
+      passed = !last;
+      continue;
+    }
     key.push_back(look.overloads);
     sets.push_back(look.overloads);
     setLevels.push_back(level);
@@ -843,33 +874,58 @@ auto GlobalScope::Impl::privateBesideGlobals(const Lookup& l, uint32_t symbol, i
     if (auto it = privateBesideGlobalsSets.find(key); it != privateBesideGlobalsSets.end())
       return with(it->second.get());
   }
-  // (outside the lock: it types the functions) Each level's functions less those a narrower level declares again with their
-  // parameters, as hideGlobalsRedeclared has it for a file's: what a file's private function hides, a package's hides too.
-  std::vector<Entry> all(*l.overloads);
-  std::vector<uint8_t> level;
-  for (const Entry& e : all)
-    level.push_back(e.decl->audience == AUDIENCE_List ? noLevel : 0);
+  // (outside the lock: it types the functions) All of them, each with the narrowest level that it is found at: one function by two
+  // ways, a private using-declaration of the global one, `private using ::price;`, is one candidate.
+  std::vector<Entry> all;
+  std::vector<AudienceLevel> level;
+  std::vector<bool> declared; // whether it is declared at its level, not named there by a using-declaration
+  auto add = [&](const Entry& e, const Scope* at)
+  {
+    const AudienceLevel found{e.decl->audience == AUDIENCE_List ? noLevel : audienceLevel(at), e.decl->filePrivate ? e.decl->file : at->privateTo};
+    const size_t i = size_t(std::find_if(all.begin(), all.end(), [&](const Entry& n) { return n.decl == e.decl; }) - all.begin());
+    if (i == all.size())
+      all.push_back(e), level.push_back(found), declared.push_back(false);
+    else if (found.of < level[i].of)
+      level[i] = found;
+    declared[i] = declared[i] || homeScope(static_cast<FunctionDecl*>(e.decl)) == at;
+  };
+  // (what the directives alone find is of the levels of its own scopes)
+  const bool nominatedAlone = std::find(nominated.begin(), nominated.end(), own) != nominated.end();
+  if (!nominatedAlone)
+    for (const Entry& e : *l.overloads)
+      add(e, own);
   for (size_t i = 0; i < sets.size(); ++i)
     for (const Entry& e : *sets[i])
-    {
-      // (one function by two ways, a private using-declaration of the global one, `private using ::price;`, is one candidate)
-      bool hidden = std::any_of(all.begin(), all.end(), [&](const Entry& n) { return n.decl == e.decl; });
-      if (!hidden && e.decl && e.decl->kind == NodeKind::FunctionDecl && homeScope(static_cast<FunctionDecl*>(e.decl)) == setLevels[i])
-        for (const Entry& n : all)
-          if (n.decl && n.decl->kind == NodeKind::FunctionDecl && (n.decl->filePrivate || (n.decl->audience && n.decl->audience != AUDIENCE_List)) &&
-              hidesOfItsParameters(static_cast<FunctionDecl*>(n.decl), static_cast<FunctionDecl*>(e.decl)))
-          {
-            hidden = true;
-            break;
-          }
-      if (hidden)
-        continue;
-      all.push_back(e);
-      level.push_back(uint8_t(std::min<size_t>(i + 1, noLevel - 1)));
-    }
+      add(e, setLevels[i]);
+  if (nominatedAlone)
+    for (const Entry& e : *l.overloads) // (a list's)
+      if (std::none_of(all.begin(), all.end(), [&](const Entry& n) { return n.decl == e.decl; }))
+        add(e, own);
+  // Each level's functions less those a narrower level declares again with their parameters, as hideGlobalsRedeclared has it for a
+  // file's: what a file's private function hides, a package's hides too.
+  auto hidden = [&](size_t i)
+  {
+    if (!declared[i] || level[i].of == noLevel)
+      return false;
+    for (size_t k = 0; k < all.size(); ++k)
+      if (const Decl* n = all[k].decl; level[k].of < level[i].of && (n->filePrivate || n->audience) &&
+                                       hidesOfItsParameters(static_cast<FunctionDecl*>(all[k].decl), static_cast<FunctionDecl*>(all[i].decl)))
+        return true;
+    return false;
+  };
+  std::vector<bool> out(all.size());
+  for (size_t i = 0; i < all.size(); ++i)
+    out[i] = hidden(i);
+  for (size_t i = all.size(); i-- > 0;)
+    if (out[i])
+      all.erase(all.begin() + ptrdiff_t(i)), level.erase(level.begin() + ptrdiff_t(i));
+  // (l's functions alone, of one audience: null)
+  auto sameAs = [](const Entry& a, const Entry& b) { return a.decl == b.decl; };
+  const bool alone = std::equal(all.begin(), all.end(), l.overloads->begin(), l.overloads->end(), sameAs) &&
+                     std::all_of(level.begin(), level.end(), [&](const AudienceLevel& one) { return one.of == level[0].of || one.of == noLevel; });
   std::lock_guard lock(privateBesideGlobalsMutex);
   std::unique_ptr<std::vector<Entry>>& kept = privateBesideGlobalsSets[key];
-  if (!kept && all.size() > l.overloads->size())
+  if (!kept && !alone)
   {
     kept = std::make_unique<std::vector<Entry>>(std::move(all));
     privateBesideGlobalsLevels[kept.get()] = std::move(level);
@@ -886,27 +942,28 @@ auto GlobalScope::Impl::narrowerThan(const std::vector<Entry>* joined, const Dec
   auto it = privateBesideGlobalsLevels.find(joined);
   if (it == privateBesideGlobalsLevels.end() || it->second.size() != joined->size() || joined->empty())
     return narrower;
-  const std::vector<uint8_t>& level = it->second;
+  const std::vector<AudienceLevel>& level = it->second;
   // (one not among them, argument-dependent lookup's: as the widest, the namespace's)
   uint8_t of = 0;
-  for (uint8_t one : level)
-    if (one != noLevel)
-      of = std::max(of, one);
+  for (const AudienceLevel& one : level)
+    if (one.of != noLevel)
+      of = std::max(of, one.of);
   bool among = false;
   for (size_t i = 0; i < joined->size(); ++i)
     if ((*joined)[i].decl == f)
     {
-      of = among ? std::min(of, level[i]) : level[i]; // (one that two using-declarations name)
+      of = among ? std::min(of, level[i].of) : level[i].of; // (one that two using-declarations name)
       among = true;
     }
   if (of == noLevel)
     return narrower; // (a namespace's own beside those its using-declaration names)
   for (size_t i = 0; i < joined->size(); ++i)
   {
-    // (a file's private function beside a global one that the same file declares: the file's own two, of which the better is
-    // called, as C++ overloads them; Blender's interface_region_color_picker.cc has both)
+    // (a file's private function, or one that its private using-declaration names, beside a global one that the same file declares: the
+    // file's own two, of which the better is called, as C++ overloads them; Blender's interface_region_color_picker.cc has both. So are
+    // two that one file declares, the narrower named by such a using-declaration: code that sees the one sees the other)
     const Decl* one = (*joined)[i].decl;
-    if (level[i] < of && (one->audience || f->audience || one->file != f->file))
+    if (level[i].of < of && (one->audience || f->audience || (one->file != f->file && level[i].file != f->file)))
       narrower.push_back((*joined)[i]);
   }
   return narrower;
@@ -926,7 +983,18 @@ auto GlobalScope::Impl::ofSeveralAudiences(const std::vector<Entry>* functions) 
   return privateBesideGlobalsLevels.count(functions) ? functions : nullptr;
 }
 
-auto GlobalScope::Impl::audienceLevels(const std::vector<Entry>* functions) -> std::vector<uint8_t>
+auto GlobalScope::Impl::joinedAudiences(const Lookup& l, uint32_t symbol, int depth) -> const std::vector<Entry>*
+{
+  if (l.found != Found::Global)
+    return nullptr;
+  const Lookup named = withNamespaceUsings(l, depth);
+  if (besideWider(named))
+    if (const Lookup both = privateBesideGlobals(named, symbol, depth); both.overloads != named.overloads)
+      return both.overloads;
+  return ofSeveralAudiences(named.overloads);
+}
+
+auto GlobalScope::Impl::audienceLevels(const std::vector<Entry>* functions) -> std::vector<AudienceLevel>
 {
   if (ofSeveralAudiences(functions))
   {
@@ -934,7 +1002,7 @@ auto GlobalScope::Impl::audienceLevels(const std::vector<Entry>* functions) -> s
     if (auto it = privateBesideGlobalsLevels.find(functions); it != privateBesideGlobalsLevels.end() && it->second.size() == functions->size())
       return it->second;
   }
-  return std::vector<uint8_t>(functions->size(), noLevel);
+  return std::vector<AudienceLevel>(functions->size(), AudienceLevel{noLevel});
 }
 
 // The type a plain alias stands for, `using X = T;` or `typedef T X;` (none for an alias template): the two are one
@@ -2261,6 +2329,73 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
         scopes.push_back(locals->items[i].decl->ownScope);
     return scopes;
   };
+  // What the directives nominate that say so at the namespace s, or in a block around the name where s is the first one.
+  auto nominateAt = [&](Scope* s)
+  {
+    if (!usingsTried)
+    {
+      usingsTried = true;
+      nominate(s, localUsingScopes());
+    }
+    // A namespace's using-directive makes the nominated namespace's names visible as if declared
+    // in the nearest namespace enclosing both ([namespace.udir]): found there, beside its own
+    // names (a name both declare is ambiguous, functions of it are one overload set: `twice(x)` with
+    // ::twice(double) and Helpers::twice(int)), and hidden by what the namespaces in between declare.
+    if (!s->usingDirectives.empty())
+      nominate(s, nominatedBy(s, depth));
+    // A file's private using-directive (`private using namespace tvg;`, design.md 15) is the namespace's it is written in
+    // for that file alone: the names it finds are visible here, as the namespace's own directive's are, from the file's
+    // code only (a converted C++ header's directive, which C++ has in the translation units that read the header).
+    if (s == &root || anyNamespacePrivate.load(std::memory_order_relaxed))
+      if (Scope* mine = filePrivateScopeIn(nameFile(), s); mine && !mine->usingDirectives.empty())
+        nominate(s, nominatedBy(mine, depth));
+  };
+  // The scopes where the nominated namespace u has names for the file, the narrowest first, each given to each until one returns true
+  // (then true): its file's private names there (as its own there: a function's `using namespace blender::ed::greasepencil;`
+  // sees its file's private GREASE_PENCIL_OT_select_all there, design.md 15), its packages' and its library's, u's own.
+  auto eachViewOf = [&](Scope* u, auto&& each)
+  {
+    if (u != &root && !u->library && anyNamespacePrivate.load(std::memory_order_relaxed))
+      if (Scope* mine = filePrivateScopeIn(nameFile(), u); mine && each(mine))
+        return true;
+    if (u != &root && !u->library && eachAudienceScopeIn(nameFile(), u, each))
+      return true;
+    return each(u);
+  };
+  // l, what the search finds at the namespace s, a narrower audience's functions, there or in a namespace nominated there: with the
+  // scopes where the directives find functions of the name, which a call has beside them (Lookup::nominated). Until 2026-12-28 a
+  // file's private function hid those: `private using namespace O;` and a private pick(f64), and pick(1) called that one where O
+  // has a pick(i32), silently.
+  auto withNominated = [&](Scope* s, Lookup l)
+  {
+    if (!l.decl || l.ambiguousWith || (l.decl->kind != NodeKind::FunctionDecl && l.decl->kind != NodeKind::UsingNameDecl))
+      return l;
+    nominateAt(s);
+    std::vector<Scope*> views;
+    for (auto& [at, u] : nominated)
+      if (at == s)
+      {
+        const size_t before = views.size();
+        eachViewOf(u, [&](Scope* view)
+        {
+          if (Lookup one; lookupInScope(view, symbol, one, depth + 1, false) && found(one))
+            views.push_back(view);
+          return false;
+        });
+        if (views.size() > before && views.back() != u)
+          views.push_back(u); // (the end of u's)
+        if (Lookup theirs; listed && lookupListed(symbol, u, context, locals, theirs, depth + 1) && found(theirs))
+          l = sameNameTogether(l, theirs, depth);
+      }
+    if (views.empty())
+      return l;
+    std::lock_guard lock(nominatedViewsMutex);
+    const auto [kept, added] = nominatedViewNumbers.try_emplace(std::move(views), uint32_t(nominatedViews.size() + 1));
+    if (added)
+      nominatedViews.push_back(&kept->first);
+    l.nominated = kept->second;
+    return l;
+  };
   const Scope* header = nullptr; // the member class around the name whose definition outside its template names the parameters
   for (Scope* s = context, *passed = nullptr; s; passed = s, s = s->parent)
   {
@@ -2288,17 +2423,12 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
       if (Scope* own = filePrivateScopeIn(nameFile(), s); own && own != passed)
       {
         if (lookupInScope(own, symbol, out, depth, false) && found(out))
-          return withListed(s, out);
+          return withListed(s, withNominated(s, out));
         if (out.absent)
           return withListed(s, absentStop(out));
       }
       if (eachAudienceScopeIn(nameFile(), s, [&](Scope* own) { return (lookupInScope(own, symbol, out, depth, false) && found(out)) || out.absent; }))
-        return withListed(s, found(out) ? out : absentStop(out));
-    }
-    if (!usingsTried && s->kind == ScopeKind::Namespace)
-    {
-      usingsTried = true;
-      nominate(s, localUsingScopes());
+        return withListed(s, found(out) ? withNominated(s, out) : absentStop(out));
     }
     if (s->kind != ScopeKind::Namespace)
     {
@@ -2326,47 +2456,26 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
       }
       continue;
     }
-    // A namespace's using-directive makes the nominated namespace's names visible as if declared
-    // in the nearest namespace enclosing both ([namespace.udir]): found there, beside its own
-    // names (a name both declare is ambiguous, functions of it are one overload set: `twice(x)` with
-    // ::twice(double) and Helpers::twice(int)), and hidden by what the namespaces in between declare.
-    if (!s->usingDirectives.empty())
-      nominate(s, nominatedBy(s, depth));
-    // A file's private using-directive (`private using namespace tvg;`, design.md 15) is the namespace's it is written in
-    // for that file alone: the names it finds are visible here, as the namespace's own directive's are, from the file's
-    // code only (a converted C++ header's directive, which C++ has in the translation units that read the header).
-    if (s == &root || anyNamespacePrivate.load(std::memory_order_relaxed))
-    {
-      if (Scope* mine = filePrivateScopeIn(nameFile(), s); mine && !mine->usingDirectives.empty())
-        nominate(s, nominatedBy(mine, depth));
-    }
+    nominateAt(s);
     Lookup own;
     bool ownFound = lookupInScope(s, symbol, own, depth, false) && found(own);
+    if (ownFound && s->privateTo) // (the file's private names, around their own code: the namespace's directives find names there too)
+      return withListed(s, withNominated(s->parent, own));
     Lookup via;
     bool viaFound = false;
+    bool narrower = false; // whether a narrower audience's names there hide wider ones
     for (auto& [at, u] : nominated)
     {
       if (at != s)
         continue;
-      // (the file's private names in the nominated namespace first, as its own there: a function's `using namespace
-      // blender::ed::greasepencil;` sees its file's private GREASE_PENCIL_OT_select_all there, design.md 15)
       Lookup one;
-      bool hit = false;
-      if (u != &root && !u->library && anyNamespacePrivate.load(std::memory_order_relaxed))
-        if (Scope* mine = filePrivateScopeIn(nameFile(), u))
-          hit = lookupInScope(mine, symbol, one, depth + 1, false) && found(one);
-      // (and its packages' and its library's names there, design.md 15)
-      if (!hit && u != &root && !u->library && anyAudience.load(std::memory_order_relaxed))
-        hit = eachAudienceScopeIn(nameFile(), u, [&](Scope* theirs)
-        {
-          one = Lookup{};
-          return lookupInScope(theirs, symbol, one, depth + 1, false) && found(one);
-        });
-      if (!hit)
+      bool hit = eachViewOf(u, [&](Scope* view)
       {
         one = Lookup{};
-        hit = lookupInScope(u, symbol, one, depth + 1, false) && found(one);
-      }
+        const bool here = lookupInScope(view, symbol, one, depth + 1, false) && found(one);
+        narrower = narrower || (here && view != u);
+        return here;
+      });
       if (Lookup theirs; listed && lookupListed(symbol, u, context, locals, theirs, depth + 1) && found(theirs))
       {
         one = hit ? sameNameTogether(one, theirs, depth) : theirs;
@@ -2383,12 +2492,13 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
     if (ownFound && viaFound && converting)
       if (const Decl* entity = throughUsing(own.decl, depth); entity && entity->kind != NodeKind::FunctionDecl)
         return withListed(s, own);
-    if (ownFound && viaFound)
-      return withListed(s, sameNameTogether(own, via, depth));
+    if (viaFound)
+    {
+      const Lookup all = ownFound ? sameNameTogether(own, via, depth) : via;
+      return withListed(s, narrower ? withNominated(s, all) : all);
+    }
     if (ownFound)
       return withListed(s, own);
-    if (viaFound)
-      return withListed(s, via);
     if (own.absent)
       return withListed(s, absentStop(own));
     if (Lookup theirs = listed && !s->privateTo ? withListed(s, Lookup{}) : Lookup{}; theirs.decl)
@@ -2535,7 +2645,7 @@ auto GlobalScope::Impl::usingTarget(const UsingNameDecl* u, int depth) -> Lookup
   // call there has them (design.md 15). Until 2026-12-22 the narrowest audience's alone, so that `using ::count;` in a
   // namespace of a file with a private count(f64) named no global count(i32): count(3) there called the private one, silently
   // (kpp/using_declaration_names_private_and_global_functions).
-  if (target.found == Found::Global && target.foundIn && (target.foundIn->privateTo || target.foundIn->audience))
+  if (besideWider(target))
     target = privateBesideGlobals(target, functionSymbol(u->name), depth + 1);
   underWay.pop_back();
   return target;
@@ -2984,7 +3094,7 @@ auto GlobalScope::Impl::functionsAround(uint32_t symbol, Scope* scope, const Loc
       l = withNamespaceUsings(further, 0);
   if (privateOnly)
     *privateOnly = ofSeveralAudiences(l.overloads);
-  if (l.found == Found::Global && l.foundIn && (l.foundIn->privateTo || l.foundIn->audience))
+  if (besideWider(l))
     if (Lookup both = privateBesideGlobals(l, symbol, 0); both.overloads != l.overloads)
     {
       if (privateOnly)
@@ -3237,8 +3347,8 @@ auto GlobalScope::Impl::mergeOverloads(const Lookup& a, const Lookup& b) -> Look
   {
     merged = std::make_unique<std::vector<Entry>>(*a.overloads);
     // (of several audiences where one of the two is: those a block's `using ::count;` names beside another's)
-    std::vector<uint8_t> level = audienceLevels(a.overloads);
-    const std::vector<uint8_t> levels = audienceLevels(b.overloads);
+    std::vector<AudienceLevel> level = audienceLevels(a.overloads);
+    const std::vector<AudienceLevel> levels = audienceLevels(b.overloads);
     for (size_t i = 0; i < b.overloads->size(); ++i)
     {
       const Entry& e = (*b.overloads)[i]; // (one function by two ways, through an inline namespace and as its own, is one candidate)
@@ -3247,7 +3357,7 @@ auto GlobalScope::Impl::mergeOverloads(const Lookup& a, const Lookup& b) -> Look
       merged->push_back(e);
       level.push_back(levels[i]);
     }
-    if (std::any_of(level.begin(), level.end(), [&](uint8_t of) { return of != noLevel; }))
+    if (std::any_of(level.begin(), level.end(), [&](const AudienceLevel& one) { return one.of != noLevel; }))
     {
       std::lock_guard levelsLock(privateBesideGlobalsMutex);
       privateBesideGlobalsLevels.emplace(merged.get(), std::move(level));
@@ -3301,8 +3411,8 @@ auto GlobalScope::Impl::withNamespaceUsings(const Lookup& l, int depth) -> Looku
   if (std::none_of(l.overloads->begin(), l.overloads->end(), [&](const Entry& e) { return isUsing(e.decl); }))
     return l;
   std::vector<Entry> merged;
-  std::vector<uint8_t> level; // (privateBesideGlobalsLevels)
-  auto add = [&](const Entry& e, uint8_t of)
+  std::vector<AudienceLevel> level; // (privateBesideGlobalsLevels)
+  auto add = [&](const Entry& e, const AudienceLevel& of)
   {
     // (one function by two ways, `using lib::twice;` written twice or beside `using ::twice;`, is one candidate)
     if (std::any_of(merged.begin(), merged.end(), [&](const Entry& m) { return m.decl == e.decl; }))
@@ -3314,7 +3424,7 @@ auto GlobalScope::Impl::withNamespaceUsings(const Lookup& l, int depth) -> Looku
   for (const Entry& e : *l.overloads)
   {
     if (e.decl && e.decl->kind == NodeKind::FunctionDecl)
-      add(e, noLevel);
+      add(e, {noLevel});
     else if (isUsing(e.decl))
     {
       // (a using-declaration of a name that another namespace's using-declaration brings in: the functions that one names,
@@ -3330,10 +3440,10 @@ auto GlobalScope::Impl::withNamespaceUsings(const Lookup& l, int depth) -> Looku
         return l;
       if (!target.overloads)
       {
-        add(Entry{target.decl, nullptr}, noLevel);
+        add(Entry{target.decl, nullptr}, {noLevel});
         continue;
       }
-      const std::vector<uint8_t> levels = audienceLevels(target.overloads);
+      const std::vector<AudienceLevel> levels = audienceLevels(target.overloads);
       for (size_t i = 0; i < target.overloads->size(); ++i)
         if (const Entry& te = (*target.overloads)[i]; te.decl && te.decl->kind == NodeKind::FunctionDecl)
           add(te, levels[i]);
@@ -3355,7 +3465,7 @@ auto GlobalScope::Impl::withNamespaceUsings(const Lookup& l, int depth) -> Looku
       kept = std::make_unique<std::vector<Entry>>(std::move(merged));
     functions = kept.get();
   }
-  if (std::any_of(level.begin(), level.end(), [&](uint8_t of) { return of != noLevel; }) && functions->size() == level.size())
+  if (std::any_of(level.begin(), level.end(), [&](const AudienceLevel& one) { return one.of != noLevel; }) && functions->size() == level.size())
   {
     std::lock_guard lock(privateBesideGlobalsMutex);
     privateBesideGlobalsLevels.emplace(functions, std::move(level));

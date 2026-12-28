@@ -1,0 +1,1 @@
+i32 gripLoads() { return load("a") * 10 + load(Circle()); }

@@ -1,0 +1,9 @@
+private(package) i32 load(f64 v) { return i32(v) + 10; }
+private i32 load(bool v) { return v ? 100 : 0; }
+i32 beltLoad()
+{
+  i32 (*a)(i32) = load;
+  i32 (*b)(f64) = &load;
+  i32 (*c)(bool) = load;
+  return a(1) + b(1.0) + c(true);
+}

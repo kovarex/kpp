@@ -1,0 +1,102 @@
+// spec: a call has the functions of its name that a using-directive finds beside its file's private ones, its package's and its lists' (design.md 15), as C++ overloads a source file's static function with those that a directive brings: whichever takes the call best is called, in a function, a template, a member, a lambda and a constant expression, where the directive is the program's, the file's, a block's, a namespace's around the call or one that a nominated namespace writes; a private function hides the one of its parameters, and a private(package) or private(list) function has them beside it too
+// factorio: none; until 2026-12-28 the private functions hid those that a directive finds: `pick(1)` called a `private i32 pick(f64)` beside lib's pick(i32), silently
+struct Shape
+{
+  i32 id = 1;
+};
+struct Circle : Shape
+{
+};
+template <i32 V> struct Number
+{
+  static constexpr i32 value = V;
+};
+
+namespace lib
+{
+  constexpr i32 pick(i32) { return 1; }
+  i32 tick(i32) { return 1; }
+  i32 tick(const char*) { return 3; }
+  i32 operator+(const Circle&, const Circle&) { return 1; }
+}
+using namespace lib;
+private constexpr i32 pick(f64) { return 2; }
+private i32 tick(i32) { return 2; }
+private i32 operator+(const Shape&, const Shape&) { return 2; }
+
+struct Runner
+{
+  i32 run(i32 v) const { return pick(v) * 10 + pick(1.5); }
+};
+template <typename T> i32 asked(T v) { return pick(v); }
+constexpr i32 PICKED = pick(1) * 10 + pick(1.5);
+
+i32 calls()
+{
+  auto inLambda = [](i32 v) { return pick(v) * 10 + pick(1.5); };
+  std::print(pick(1), pick(1.5), " ", asked(1), asked(1.5), " ", Runner().run(1), " ", inLambda(1), " ", PICKED, " ", Number<pick(1)>::value, Number<pick(1.5)>::value);
+  std::println(" ", tick(1), tick("a"), " ", Circle() + Circle(), Shape() + Shape());
+  return 0;
+}
+
+// A block's directive, one that a nominated namespace writes, and a file's private one.
+namespace far
+{
+  i32 turn(i32) { return 1; }
+}
+private i32 turn(f64) { return 2; }
+i32 inBlock()
+{
+  using namespace far;
+  return turn(1) * 10 + turn(1.5);
+}
+
+namespace inner
+{
+  i32 weigh(i32) { return 1; }
+}
+namespace outer
+{
+  using namespace inner;
+}
+private using namespace outer;
+private i32 weigh(f64) { return 2; }
+
+// In a namespace: those of a namespace inside it are found beside its own, a global one's in the global namespace, which its own hide.
+namespace shop
+{
+  namespace stock
+  {
+    i32 turn(i32) { return 3; }
+  }
+  using namespace stock;
+  private i32 turn(f64) { return 4; }
+  i32 turns() { return turn(1) * 10 + turn(1.5); }
+}
+namespace store
+{
+  using namespace far;
+  private i32 turn(f64) { return 5; }
+  i32 turns() { return turn(1) * 10 + turn(1.5); }
+}
+
+// A list's functions, which hide none.
+namespace lib
+{
+  i32 pull(const Circle&) { return 1; }
+}
+private(Belt, listed) i32 pull(const Shape&) { return 2; }
+struct Belt
+{
+  i32 pulls() const { return pull(Circle()) * 10 + pull(Shape()); }
+};
+i32 listed() { return pull(Circle()) * 10 + pull(Shape()); }
+i32 unlisted() { return pull(Circle()); }
+
+int main()
+{
+  calls();
+  std::println(inBlock(), " ", turn(1), " ", weigh(1), weigh(1.5), " ", shop::turns(), " ", store::turns(), " ", Belt().pulls(), " ", listed(), " ", unlisted());
+  std::println(beltLoads(), " ", gripLoads(), " ", otherPicks(), " ", load(Circle()));
+  return 0;
+}
