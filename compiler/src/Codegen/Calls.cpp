@@ -2712,18 +2712,19 @@ auto codegen::Emitter::castToReference(Expr* cast, Expr* operand) -> std::option
     return std::nullopt;
   if (decays && cast->kind == NodeKind::NamedCastExpr) // `static_cast<const i32* const&>(array)`: what the array converts to
     return scalarReferenceTarget(cast->ty, operand, cast, true, kept);
-  if (decays)
+  const bool named = cast->kind == NodeKind::NamedCastExpr, similar = types.similar(from, t);
+  // `(const i32*&)p` of an `i32*`: a const_cast, p itself ([expr.cast] 4)
+  if (!named && !decays && from != t && similar && !bindsBitField(operand) &&
+      (isLvalueExpression(operand) || operand->ty->isReference() || isXvalueMember(operand)))
+    return boundPlace(operand, kept);
+  // `(const f64&)count`: a temporary of what the cast makes of its operand, a const dropped besides (`(Second* const&)constant`)
+  if (!named && (decays || (from != t && !similar)))
   {
-    const Value converted = convert(rvalue(operand), t, cast, true);
+    const Value converted = explicitConvert(rvalue(operand), t, cast);
     const std::string slot = temporarySlot(t, kept, cast);
     store(converted, slot, t, cast);
     return slot;
   }
-  // `(const i32*&)p` of an `i32*`: a const_cast, p itself ([expr.cast] 4)
-  if (cast->kind != NodeKind::NamedCastExpr)
-    return from != t && types.similar(from, t) && !bindsBitField(operand) && (isLvalueExpression(operand) || operand->ty->isReference() || isXvalueMember(operand))
-             ? std::optional<std::string>(boundPlace(operand, kept))
-             : std::nullopt;
   // `static_cast<const f64&>(count)`: what `const f64& r(count);` is bound to ([expr.static.cast] 4), and `static_cast<T&&>(x)` of
   // a T, x itself (3).
   return refersToOperand(types.stripRef(cast->ty), operand) ? boundPlace(operand, kept) : scalarReferenceTarget(cast->ty, operand, cast, true, kept);
@@ -2741,8 +2742,13 @@ auto codegen::Emitter::namedByCast(Expr* cast, Expr* operand) -> std::optional<s
     forEachPackElement(pattern, cast, [&](size_t) { address = namedByCast(cast, pattern); });
     return address;
   }
-  if (referenceCast(cast->ty, operand, cast) == ReferenceCast::Converts)
-    return castToReference(cast, operand);
+  // (Until 2026-12-29 a number's temporary was the function's where the cast had its type, or converted it, whatever the
+  // reference was that it was bound to: `const f64& SCALE = (const f64&)measure();` outside a function read what stood there
+  // later, silently.)
+  const ReferenceCast meaning = referenceCast(cast->ty, operand, cast);
+  if (meaning != ReferenceCast::Reinterprets)
+    if (std::optional<std::string> address = castToReference(cast, operand); address || meaning == ReferenceCast::Converts)
+      return address;
   requireBinding(cast->ty, operand, true, "the cast", cast, cast);
   return bytesOf(operand);
 }
@@ -2775,7 +2781,10 @@ auto codegen::Emitter::valueByCast(Expr* cast, Expr* operand) -> Value
     std::string addr = bytesOf(operand);
     return isAggregate(t) ? Value{addr, t} : load(addr, t, cast);
   }
-  if (std::optional<std::string> address = castToReference(cast, operand))
+  const Ty* given = operand->ty ? types.stripRef(argumentType(operand, withCurrentArgs(operand->ty), types)) : nullptr;
+  if (types.unqualified(t)->isScalar() && given && types.unqualified(given)->isScalar())
+    requireBinding(cast->ty, operand, true, "the cast", cast, cast); // (a number's value, for which no temporary is made)
+  else if (std::optional<std::string> address = castToReference(cast, operand))
     return isAggregate(t) ? Value{*address, types.unqualified(t)} : load(*address, t, cast);
   return explicitConvert(rvalue(operand), cast->ty, cast);
 }

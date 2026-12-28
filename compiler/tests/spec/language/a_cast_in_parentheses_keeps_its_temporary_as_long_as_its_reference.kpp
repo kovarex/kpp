@@ -1,0 +1,59 @@
+// spec: the temporary that a cast in parentheses, or by a type's name, makes of a number lives as long as the reference that it is bound to, a namespace's or a static one's as long as the program, as a static_cast's ([expr.cast] 4, [class.temporary] 6)
+// factorio: none; until 2026-12-29 it stood in the frame of the function that bound the reference, silently: `const f64& SCALE = (const f64&)measure();` outside a function read what stood there later
+extern "C" i32 printf(const char* format, ...);
+using Real = const f64&;
+i32 calls = 0;
+i32 next() { return ++calls; }
+i32 after(i32 n) { return calls >= 0 ? n : 0; } // (n, which no compiler can know)
+struct Holder
+{
+  const f64& real;
+  const i32& whole;
+};
+const f64& CONVERTED = (const f64&)next();
+const i32& SAME = (const i32&)(next() + 100);
+i32&& MOVED = (i32&&)next();
+const f64& NAMED = Real(next());
+const i32* const& ADDRESS = (const i32* const&)&calls;
+Holder HOLDER{(const f64&)next(), (const i32&)next()};
+template<typename T> const T& ofType = (const T&)(after(3) * i32(sizeof(T)));
+template<typename T> struct Numbers
+{
+  static const T& first;
+};
+template<typename T> const T& Numbers<T>::first = (const T&)after(5);
+
+i32 fill(i32 n) // (writes over the frames of what has run)
+{
+  i32 list[256];
+  for (i32 i = 0; i < 256; ++i)
+    list[i] = n * i;
+  i32 sum = 0;
+  for (i32 i : list)
+    sum += i;
+  return sum;
+}
+f64 inside()
+{
+  static const f64& converted = (const f64&)next();
+  static const i32& same = (const i32&)(next() + 100);
+  static Holder holder{(const f64&)next(), (const i32&)next()};
+  return converted * 1000000 + same * 1000 + holder.real * 10 + holder.whole;
+}
+i32 main()
+{
+  const i32 sum = fill(1);
+  const f64 first = inside();
+  const i32 again = fill(2);
+  printf("%g %d %d %g %d\n", CONVERTED, SAME, MOVED, NAMED, ADDRESS == &calls);
+  printf("%g %d\n", HOLDER.real, HOLDER.whole);
+  printf("%g %d %g\n", ofType<f64>, ofType<i32>, Numbers<f64>::first);
+  printf("%d %d %d\n", i32(first), i32(inside()), sum + again);
+  // a function's own, for as long as its block
+  const f64& local = (const f64&)after(7);
+  const i32& whole = (const i32&)after(8);
+  Holder held{(const f64&)after(9), (const i32&)after(10)};
+  fill(3);
+  printf("%g %d %g %d\n", local, whole, held.real, held.whole);
+  return 0;
+}
