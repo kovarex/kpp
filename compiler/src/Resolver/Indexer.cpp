@@ -1018,12 +1018,14 @@ auto GlobalScope::Impl::elementMarkOf(uint32_t around, size_t index) -> uint32_t
 
 auto GlobalScope::Impl::elementBodyOf(const ForConstexprStmt* f, uint32_t element) -> Stmt*
 {
-  for (size_t i = 0; i < f->elementBodies.size(); ++i)
+  const Span<Stmt*> bodies = elementBodiesOf(f);
+  for (size_t i = 0; i < bodies.size(); ++i)
     if (elementMarkOf(f->elementMark, i) == element)
-      return f->elementBodies[i];
-  for (size_t i = 0; i < f->innerLoops.size(); ++i)
-    if (elementBodyOf(f->innerLoops[i], element))
-      return f->elementBodies[i / (f->innerLoops.size() / f->elementBodies.size())];
+      return bodies[i];
+  const Span<ForConstexprStmt*> inner = bodies.empty() ? Span<ForConstexprStmt*>{} : f->innerLoops;
+  for (size_t i = 0; i < inner.size(); ++i)
+    if (elementBodyOf(inner[i], element))
+      return bodies[i / (inner.size() / bodies.size())];
   return nullptr;
 }
 
@@ -1210,8 +1212,8 @@ auto GlobalScope::Impl::collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalSt
     }
     case NodeKind::ForConstexprStmt:
     {
-      // In one element's copy of the body: that copy (the one holding a declaration of the element's mark, a nested loop's
-      // copies included), whose classes the name sees.
+      // In one element's copy of the body: that copy, whose classes the name sees, or the one that holds the nested loop whose
+      // element's copy it is in. (Not in one, the bodies are not looked at, which the loop's own walk may be making.)
       auto* f = static_cast<ForConstexprStmt*>(s);
       Stmt* body = f->body;
       if (!body || at < body->token)
@@ -1221,8 +1223,7 @@ auto GlobalScope::Impl::collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalSt
       }
       if (Stmt* own = element ? elementBodyOf(f, element) : nullptr)
         body = own;
-      if (body && body->token <= at)
-        pushNamesOf(f->var, out, true); // (it names types, `m.type`, as a lambda's template parameter does)
+      pushNamesOf(f->var, out, true); // (always: it is a type or a constant, which hides the program's too)
       inner(body);
       break;
     }
