@@ -93,11 +93,11 @@ const int limit = 2;   // error: top-level names are global
   `private` for a name of its file, or nothing for a global one (with C linkage, nothing). An anonymous namespace makes
   no name local, and `private` is an error in one: two files' names in one are a clash. A top-level
   using-declaration or using-directive is the program's, as C++'s in a header is; `private using` and `private using
-  namespace` keep one to its file, as C++ keeps a source file's. An operator is private at the top level only; in a namespace
-  it is an error. A private function overloads the global functions
-  of its name in its file's calls, as a static one does those its headers declare, but a call it takes that a global
-  one takes better is an error, where C++ calls the global one if the file includes it: kpp sees every file's global
-  names, so it cannot tell. A library template's instance made in a file does not see that file's private operators
+  namespace` keep one to its file, as C++ keeps a source file's. An operator is private at the top level only; in a
+  namespace it is an error. A private function overloads the global functions of its name in its file's calls, and where
+  a function pointer takes the one of its type, as a static one does those its headers declare, but a call it takes that
+  a global one takes better is an error, where C++ calls the global one if the file includes it: kpp sees every file's
+  global names, so it cannot tell. A library template's instance made in a file does not see that file's private operators
   for a global class, where C++ finds a static one from the point of instantiation: the instance is one for the
   program, and its call is an error; a lambda written in the file passes the comparison. A private operator whose
   operands such an instance takes without it (a global or member operator, a struct's implicit ==, an enumeration's

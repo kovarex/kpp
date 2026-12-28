@@ -1615,8 +1615,10 @@
   // and the templates' instances that have it the one that chooseForTarget takes. Without a want the only function of the name whose
   // constraints hold: a function, or a template's instance that the written arguments and the defaults give whole. Nothing
   // where there is none, or (several) more than one. resolved: the one of a function's declarations to give, where it is one of them.
+  // joined: the name's functions of several audiences (joinedAudiences), among which want chooses; one that a narrower audience's
+  // function of the type stands beside is one of several, as a call's is (narrowerThan).
   std::optional<ConstValue> constFunctionOf(const std::vector<FunctionDecl*>& functions, const QualifiedName& name, const Decl* resolved, const TypeContext& ctx, int depth, const Ty* want,
-                                            bool toMember, bool address, bool& several);
+                                            bool toMember, bool address, bool& several, const std::vector<Entry>* joined = nullptr);
 
   // n, a name of functions, where a pointer or a reference to a function or a pointer to a member function is initialized, want
   // its type (of a reference, the function's): the one of that type (constFunctionOf); nullopt (no constant) when several are,

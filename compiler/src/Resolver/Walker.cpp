@@ -11964,7 +11964,7 @@ auto GlobalScope::Impl::Walker::namesFunctionsWithoutTarget(Expr* e) -> bool
   return false;
 }
 
-auto GlobalScope::Impl::Walker::functionsFound(NameExpr* n) -> std::vector<FunctionDecl*>
+auto GlobalScope::Impl::Walker::functionsFound(NameExpr* n, const std::vector<Entry>** joined) -> std::vector<FunctionDecl*>
 {
   MemberResult ofInstance;
   Lookup l = lookupHere(n->name);
@@ -11975,6 +11975,8 @@ auto GlobalScope::Impl::Walker::functionsFound(NameExpr* n) -> std::vector<Funct
     l = impl.withNamespaceUsings(l, 0);
   else if (l.found == Found::Member && !l.ambiguousWith)
     l = impl.namedThroughUsings(n->name, l, ctx(), 0, brought);
+  if (joined)
+    *joined = impl.joinedAudiences(l, impl.functionSymbol(n->name), 0);
   return impl.functionsNamed(l);
 }
 
@@ -12071,7 +12073,14 @@ auto GlobalScope::Impl::Walker::checkFunctionNamesBound(size_t from) -> void
     std::string written;
     for (const NamePart& part : use.name->name.parts)
       written += (written.empty() ? "" : "::") + std::string(symbols.name(part.symbol));
-    const std::vector<FunctionDecl*> named = functionsFound(use.name);
+    const std::vector<Entry>* joined = nullptr;
+    std::vector<FunctionDecl*> named = functionsFound(use.name, &joined);
+    if (use.wanted && joined)
+    {
+      Lookup all;
+      all.overloads = joined;
+      named = impl.functionsNamed(all);
+    }
     if (const Span<Node*>& arguments = use.name->name.last().templateArgs; use.name->name.last().hasTemplateArgs)
       if (const std::string why = noneIsFunction(use, named); !why.empty())
       {
@@ -12110,7 +12119,11 @@ auto GlobalScope::Impl::Walker::checkFunctionNamesBound(size_t from) -> void
     if (!places.empty())
       what += ")";
     if (use.wanted && use.several)
-      reportCheck(use.name->token, what + ", more than one of them a " + types.toString(use.wanted, &symbols) + " ([over.over])");
+    {
+      const bool wider = joined && std::any_of(joined->begin(), joined->end(), [&](const Entry& e) { return !impl.narrowerThan(joined, e.decl).empty(); });
+      reportCheck(use.name->token, what + ", more than one of them a " + types.toString(use.wanted, &symbols) + " ([over.over])" +
+                                     (wider ? ": rename the private one (C++ has the wider ones only where the file includes their declarations, design.md 15)" : ""));
+    }
     else if (use.wanted)
       reportCheck(use.name->token, what + (oneTemplate ? ", and no instance of it is a " : ", and none of them is a ") + types.toString(use.wanted, &symbols) +
                                        " ([over.over])");
@@ -12251,12 +12264,13 @@ auto GlobalScope::Impl::Walker::functionSetArgument(Expr* a, FunctionSet& out) -
   NameExpr* n = functionNamed(a, address);
   if (!n)
     return false;
-  std::vector<FunctionDecl*> functions = functionsFound(n);
+  std::vector<FunctionDecl*> functions = functionsFound(n, &out.joined);
   // (each function once: until 2026-12-23 `apply(::toupper)` was a set, for glibc declares its toupper and defines it inline, and a
   // template's `F f` deduced nothing)
   FunctionDecl* only = impl.onlyFunction(functions);
   const bool instances = namesInstances(n, functions);
-  if (functions.empty() || (only && only->templateParams.empty() && !instances))
+  const bool plain = only && only->templateParams.empty() && !instances;
+  if (functions.empty() || (plain && !out.joined))
     return false;
   const NamePart& written = n->name.last();
   if (written.hasTemplateArgs)
@@ -12267,7 +12281,7 @@ auto GlobalScope::Impl::Walker::functionSetArgument(Expr* a, FunctionSet& out) -
     std::copy_if(functions.begin(), functions.end(), std::back_inserter(templates), [](FunctionDecl* f) { return !f->templateParams.empty(); });
     if (templates.empty())
       return false;
-    if (FunctionDecl* f = instances ? nullptr : impl.onlyFunction(templates))
+    if (FunctionDecl* f = instances || out.joined ? nullptr : impl.onlyFunction(templates))
     {
       Subst s;
       bindExplicitArgs(f, written, Span<Expr*>{}, s, false);
@@ -12285,7 +12299,7 @@ auto GlobalScope::Impl::Walker::functionSetArgument(Expr* a, FunctionSet& out) -
   out.ctx = ctx();
   out.own = nullptr;
   bool several = false;
-  if (written.hasTemplateArgs)
+  if (written.hasTemplateArgs || plain)
     if (const std::optional<ConstValue> one = impl.constFunctionOf(out.functions, n->name, n->resolved, out.ctx, 0, nullptr, false, out.address, several))
       out.own = out.address ? one->type : one->type->inner;
   return true;
@@ -12297,10 +12311,11 @@ auto GlobalScope::Impl::Walker::bindTemplateAddress(Expr* a, const Ty* target) -
   NameExpr* n = functionNamed(a, address);
   if (!n || !target)
     return;
-  std::vector<FunctionDecl*> functions = functionsFound(n);
+  const std::vector<Entry>* joined = nullptr;
+  std::vector<FunctionDecl*> functions = functionsFound(n, &joined);
   if (functions.empty())
     functions.push_back(static_cast<FunctionDecl*>(n->resolved)); // (a name that its own lookup does not find again)
-  if (const FunctionDecl* only = impl.onlyFunction(functions); only && only->templateParams.empty() && !namesInstances(n, functions))
+  if (const FunctionDecl* only = impl.onlyFunction(functions); only && only->templateParams.empty() && !joined && !namesInstances(n, functions))
     return;
   const Ty* t = types.unqualified(types.stripRef(target));
   if (t->kind == TyKind::Class)
@@ -12334,17 +12349,22 @@ auto GlobalScope::Impl::Walker::bindTemplateAddress(Expr* a, const Ty* target) -
   bool several = false;
   std::optional<ConstValue> chosen;
   if (!parenthesized || !toMember)
-    chosen = impl.constFunctionOf(functions, n->name, n->resolved, ctx(), 0, want, toMember, address != nullptr, several);
+    chosen = impl.constFunctionOf(functions, n->name, n->resolved, ctx(), 0, want, toMember, address != nullptr, several, joined);
   // Where the name has templates of the other kind alone, of functions that are called on an object for a pointer to a function, the
   // conversion says what `&` makes of it.
   if (!chosen && !several && address && !parenthesized && std::none_of(functions.begin(), functions.end(), Impl::isPlainFunction))
     chosen = impl.constFunctionOf(functions, n->name, n->resolved, ctx(), 0, want, !toMember, true, several);
+  bool noted = false;
   for (FunctionNameUse& use : functionNameUses)
     if (use.name == n)
     {
+      noted = true;
       use.wanted = want; // ("none of them is a ...", where none has the type)
       use.several = several;
     }
+  // (one function where nothing chooses, and several of the type among those of all audiences: noteFunctionNameUse passed it over)
+  if (several && !noted && (!probing || asksAccess))
+    functionNameUses.push_back({n, false, want, true, inGenericTemplate()});
   if (!chosen)
   {
     tellOwnFunction(a);
@@ -15711,6 +15731,8 @@ auto GlobalScope::Impl::Walker::parenthesisedFunctionCallee(Expr* callee) -> Nam
     return nullptr;
   auto* n = static_cast<NameExpr*>(e);
   Lookup l = lookupHere(n->name);
+  if (l.found == Found::Global)
+    l = impl.throughNamespaceUsing(l, 0); // (`using lib::twice;`, then `(twice)(4)`)
   if (l.found == Found::Dependent || !l.decl || l.decl->kind != NodeKind::FunctionDecl || (l.decl->flags & (DF_Constructor | DF_Destructor)))
     return nullptr;
   // (`&Class::member` of a member function: a pointer to a member, which is no function to call)
@@ -17592,7 +17614,7 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
     // "no overload of ScaleGUITrad takes (uint8)" (kpp/private_function_beside_the_global_functions_of_its_name).
     // A qualified call's too (`N::helper(x)`, `::helper(x)`: until 2026-12-13 the private functions alone).
     // A package's or a library's functions likewise, beside the wider audiences' and the global ones (design.md 15).
-    if (l.found == Found::Global && l.foundIn && (l.foundIn->privateTo || l.foundIn->audience))
+    if (impl.besideWider(l))
       if (Lookup both = impl.privateBesideGlobals(l, impl.functionSymbol(n->name), 0); both.overloads != l.overloads)
       {
         privateOnly = both.overloads;

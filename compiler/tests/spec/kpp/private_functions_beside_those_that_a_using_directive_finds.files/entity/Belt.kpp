@@ -1,0 +1,3 @@
+private(package) i32 load(const char*) { return 6; }
+private i32 load(f64) { return 8; }
+i32 beltLoads() { return load("a") * 100 + load(Circle()) * 10 + load(1.5); }
