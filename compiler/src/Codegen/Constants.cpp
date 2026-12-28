@@ -36,27 +36,6 @@ auto codegen::Emitter::isParenthesizedTypeName(Expr* e) -> bool
                (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef)));
 }
 
-auto codegen::Emitter::valueParamType(Decl* param, Node* arg, Decl* context, const TemplateArgs& args) -> const Ty*
-{
-  auto* p = param && param->kind == NodeKind::TemplateParamDecl ? static_cast<TemplateParamDecl*>(param) : nullptr;
-  Type* written = p && !p->isType ? p->valueType : nullptr;
-  while (written && written->kind == NodeKind::ConstType)
-    written = static_cast<ConstType*>(written)->inner;
-  if (written && (written->kind == NodeKind::AutoType || (written->kind == NodeKind::DecltypeType && static_cast<DecltypeType*>(written)->isAuto)))
-  {
-    // `sizeOf<u8(3)>` and `sizeOf<i64(3)>` of `template<auto V>`: two instances, each of its argument's type (until
-    // 2026-11-29 both an int 3, one object, a silent wrong answer).
-    const Ty* a = arg ? global.templateArgumentIn(arg, param, context, args) : nullptr;
-    if (a && a->kind == TyKind::Value && !a->decl && a->inner && a->inner->isKnown() && !types.isDependent(a->inner))
-      return types.unqualified(a->inner);
-    return nullptr;
-  }
-  if (p && !p->isType && p->valueType)
-    if (const Ty* t = global.typeOfAst(p->valueType, p); t && t->isKnown() && !types.isDependent(t))
-      return types.unqualified(t);
-  return types.intType();
-}
-
 auto codegen::Emitter::variableTemplateArgs(NameExpr* n, VariableDecl* v, const Ty* holder, Node* at) -> TemplateArgs
 {
   // (Until 2026-12-22 read here apart from the evaluator's, which gives the value: `width<bool(flag)>` had an object beside

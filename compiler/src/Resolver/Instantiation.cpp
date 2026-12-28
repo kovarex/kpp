@@ -8513,10 +8513,10 @@ auto GlobalScope::Impl::bindWritten(FunctionDecl* f, const NamePart& written, co
     const size_t at = paramOfWritten(params, given.size());
     if (!arg)
       return false;
-    if (at == params.size())
-      return takesNone();
-    auto* param = static_cast<TemplateParamDecl*>(params[at]);
     const bool expansion = arg->kind == NodeKind::PackType;
+    if (at == params.size() && (!expansion || params.empty())) // (an expansion may be empty: `which<i8, Ps...>` of a `template<typename A> i32 which()`)
+      return takesNone();
+    auto* param = static_cast<TemplateParamDecl*>(params[std::min(at, params.size() - 1)]);
     const Ty* t = templateArgument(arg, param, ctx, depth + 1, earlier.get());
     if (!t || !t->isKnown() || types.isDependent(t) || mentionsUnknown(t))
       return mentionsRefused(t) ? takesNone() : false;
