@@ -1,0 +1,4 @@
+private using namespace old;
+
+namespace old { i32 pick(long) { return 3; } }
+i32 pick(char) { return 1; }

@@ -1,0 +1,2 @@
+# The global variable's initializer, after the directive.
+a_function_beside_a_removed_using_directives_outside_a_body_is_an_error.cpp:11: error: C++ takes this pick for the functions of the global namespace and lib: kpp needs using-declarations of them in the block around it, and it is in none

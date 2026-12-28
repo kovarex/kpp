@@ -1,0 +1,59 @@
+// cppinput: the names of a using-directive's namespace appear at the level of the innermost namespace around both
+// ([namespace.udir] 2), so that of two directives whose namespaces have a name the one of the inner level hides the
+// other's, wherever they stand in the file, and a namespace's own declaration hides both. Until 2026-12-28 the first
+// directive in the file was taken: app::first() was 110, silently. What tool's directive of a namespace beside it finds
+// is at the global level, with the functions declared there: private using-declarations in tool name both, where tool
+// has no function of the name.
+
+namespace outer
+{
+i32 pick(i32) { return 1; }
+struct Size { i32 value = 10; };
+}
+
+namespace app
+{
+namespace own
+{
+i32 pick(i32) { return 2; }
+struct Size { i32 value = 20; };
+}
+}
+
+i32 before() { return outer::pick(1) * 100 + outer::Size().value; }
+
+namespace app
+{
+i32 first() { return app::own::pick(1) * 100 + app::own::Size().value; }
+}
+
+i32 near(i32) { return 3; }
+i32 hidden(i32) { return 4; }
+namespace beside
+{
+i32 near(f64) { return 5; }
+i32 hidden(f64) { return 6; }
+}
+
+namespace tool
+{
+i32 hidden(char) { return 7; }
+private using beside::near;
+private using ::near;
+i32 second() { return near(1) * 10 + near(1.5); }
+i32 third() { return hidden(1) * 10 + hidden(1.5); }
+i32 (*pointer)(f64) = near;
+}
+
+i32 main()
+{
+  if (before() != 110)
+    return 1;
+  if (app::first() != 220)
+    return 2;
+  if (tool::second() != 35)
+    return 3;
+  if (tool::third() != 77)
+    return 4;
+  return tool::pointer(1) == 5 ? 0 : 5;
+}
