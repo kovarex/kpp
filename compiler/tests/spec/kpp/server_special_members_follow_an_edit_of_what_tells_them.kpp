@@ -1,0 +1,1018 @@
+// spec: a compile server's builds after edits of what tells which assignments a class has: its operator= put in, taken out, defaulted, taking its object by value or as one that ends, and what the requires clauses of a template's two ask of another class
+// factorio: none
+// steps: incremental
+//--- step: the implicit assignment
+i32 main()
+{
+  std::println("item ", assigned(), " ", moved(), "; chosen ", chosen(), "; traits ", traits());
+  std::println("item ", ASSIGNED, " ", MOVED, "; chosen ", CHOSEN, "; traits ", TRAITS);
+  return 0;
+}
+// expect: item 5 5; chosen 56; traits 11
+// expect: item 5 5; chosen 56; traits 11
+//--- file: use.kpp
+struct Holder
+{
+  Item item;
+};
+
+struct Outer
+{
+  Holder holder;
+  i32 more = 0;
+};
+
+struct Chosen
+{
+  Constrained<i32> held;
+};
+
+i32 assigned()
+{
+  Outer x;
+  Outer y;
+  y.holder.item.n = 5;
+  x = y;
+  return x.holder.item.n;
+}
+
+i32 moved()
+{
+  Outer x;
+  Outer y;
+  y.holder.item.n = 5;
+  x = std::move(y);
+  return x.holder.item.n;
+}
+
+i32 chosen()
+{
+  Chosen x;
+  Chosen y;
+  y.held.n = 5;
+  x = y;
+  return x.held.n;
+}
+
+i32 traits()
+{
+  return (std::isNothrowCopyAssignable<Outer> ? 1 : 0) + (std::isNothrowMoveAssignable<Outer> ? 2 : 0) + (std::isTriviallyCopyable<Outer> ? 4 : 0) +
+         (std::isCopyAssignable<Wrapped<i32>> ? 8 : 0);
+}
+
+constexpr i32 ASSIGNED = assigned();
+constexpr i32 MOVED = moved();
+constexpr i32 CHOSEN = chosen();
+constexpr i32 TRAITS = traits();
+//--- file: item.kpp
+class Item
+{
+public:
+  Item() {}
+  Item(const Item& other) : n(other.n * 10 + 1) {}
+
+  i32 n = 0;
+};
+
+class Plain
+{
+public:
+  i32 n = 0;
+};
+
+template<typename T>
+struct Wrapped
+{
+  T value;
+  Plain plain;
+};
+
+template<typename T>
+class Constrained
+{
+public:
+  Constrained() {}
+  Constrained(const Constrained& other) : n(other.n) {}
+
+  Constrained& operator=(const Constrained& other) requires (std::isCopyAssignable<Wrapped<T>>)
+  {
+    this.n = other.n * 10 + 6;
+    return this;
+  }
+
+  Constrained& operator=(const Constrained& other) requires (!std::isCopyAssignable<Wrapped<T>>)
+  {
+    this.n = other.n * 10 + 7;
+    return this;
+  }
+
+  T n = 0;
+};
+//--- step: an operator= of its own
+i32 main()
+{
+  std::println("item ", assigned(), " ", moved(), "; chosen ", chosen(), "; traits ", traits());
+  std::println("item ", ASSIGNED, " ", MOVED, "; chosen ", CHOSEN, "; traits ", TRAITS);
+  return 0;
+}
+// expect: item 52 52; chosen 56; traits 8
+// expect: item 52 52; chosen 56; traits 8
+//--- file: use.kpp
+struct Holder
+{
+  Item item;
+};
+
+struct Outer
+{
+  Holder holder;
+  i32 more = 0;
+};
+
+struct Chosen
+{
+  Constrained<i32> held;
+};
+
+i32 assigned()
+{
+  Outer x;
+  Outer y;
+  y.holder.item.n = 5;
+  x = y;
+  return x.holder.item.n;
+}
+
+i32 moved()
+{
+  Outer x;
+  Outer y;
+  y.holder.item.n = 5;
+  x = std::move(y);
+  return x.holder.item.n;
+}
+
+i32 chosen()
+{
+  Chosen x;
+  Chosen y;
+  y.held.n = 5;
+  x = y;
+  return x.held.n;
+}
+
+i32 traits()
+{
+  return (std::isNothrowCopyAssignable<Outer> ? 1 : 0) + (std::isNothrowMoveAssignable<Outer> ? 2 : 0) + (std::isTriviallyCopyable<Outer> ? 4 : 0) +
+         (std::isCopyAssignable<Wrapped<i32>> ? 8 : 0);
+}
+
+constexpr i32 ASSIGNED = assigned();
+constexpr i32 MOVED = moved();
+constexpr i32 CHOSEN = chosen();
+constexpr i32 TRAITS = traits();
+//--- file: item.kpp
+class Item
+{
+public:
+  Item() {}
+  Item(const Item& other) : n(other.n * 10 + 1) {}
+
+  Item& operator=(const Item& other)
+  {
+    this.n = other.n * 10 + 2;
+    return this;
+  }
+
+  i32 n = 0;
+};
+
+class Plain
+{
+public:
+  i32 n = 0;
+};
+
+template<typename T>
+struct Wrapped
+{
+  T value;
+  Plain plain;
+};
+
+template<typename T>
+class Constrained
+{
+public:
+  Constrained() {}
+  Constrained(const Constrained& other) : n(other.n) {}
+
+  Constrained& operator=(const Constrained& other) requires (std::isCopyAssignable<Wrapped<T>>)
+  {
+    this.n = other.n * 10 + 6;
+    return this;
+  }
+
+  Constrained& operator=(const Constrained& other) requires (!std::isCopyAssignable<Wrapped<T>>)
+  {
+    this.n = other.n * 10 + 7;
+    return this;
+  }
+
+  T n = 0;
+};
+//--- step: a move assignment beside it
+i32 main()
+{
+  std::println("item ", assigned(), " ", moved(), "; chosen ", chosen(), "; traits ", traits());
+  std::println("item ", ASSIGNED, " ", MOVED, "; chosen ", CHOSEN, "; traits ", TRAITS);
+  return 0;
+}
+// expect: item 52 54; chosen 56; traits 8
+// expect: item 52 54; chosen 56; traits 8
+//--- file: use.kpp
+struct Holder
+{
+  Item item;
+};
+
+struct Outer
+{
+  Holder holder;
+  i32 more = 0;
+};
+
+struct Chosen
+{
+  Constrained<i32> held;
+};
+
+i32 assigned()
+{
+  Outer x;
+  Outer y;
+  y.holder.item.n = 5;
+  x = y;
+  return x.holder.item.n;
+}
+
+i32 moved()
+{
+  Outer x;
+  Outer y;
+  y.holder.item.n = 5;
+  x = std::move(y);
+  return x.holder.item.n;
+}
+
+i32 chosen()
+{
+  Chosen x;
+  Chosen y;
+  y.held.n = 5;
+  x = y;
+  return x.held.n;
+}
+
+i32 traits()
+{
+  return (std::isNothrowCopyAssignable<Outer> ? 1 : 0) + (std::isNothrowMoveAssignable<Outer> ? 2 : 0) + (std::isTriviallyCopyable<Outer> ? 4 : 0) +
+         (std::isCopyAssignable<Wrapped<i32>> ? 8 : 0);
+}
+
+constexpr i32 ASSIGNED = assigned();
+constexpr i32 MOVED = moved();
+constexpr i32 CHOSEN = chosen();
+constexpr i32 TRAITS = traits();
+//--- file: item.kpp
+class Item
+{
+public:
+  Item() {}
+  Item(const Item& other) : n(other.n * 10 + 1) {}
+
+  Item& operator=(const Item& other)
+  {
+    this.n = other.n * 10 + 2;
+    return this;
+  }
+
+  Item& operator=(Item&& other)
+  {
+    this.n = other.n * 10 + 4;
+    return this;
+  }
+
+  i32 n = 0;
+};
+
+class Plain
+{
+public:
+  i32 n = 0;
+};
+
+template<typename T>
+struct Wrapped
+{
+  T value;
+  Plain plain;
+};
+
+template<typename T>
+class Constrained
+{
+public:
+  Constrained() {}
+  Constrained(const Constrained& other) : n(other.n) {}
+
+  Constrained& operator=(const Constrained& other) requires (std::isCopyAssignable<Wrapped<T>>)
+  {
+    this.n = other.n * 10 + 6;
+    return this;
+  }
+
+  Constrained& operator=(const Constrained& other) requires (!std::isCopyAssignable<Wrapped<T>>)
+  {
+    this.n = other.n * 10 + 7;
+    return this;
+  }
+
+  T n = 0;
+};
+//--- step: one that takes its object by value
+i32 main()
+{
+  std::println("item ", assigned(), " ", moved(), "; chosen ", chosen(), "; traits ", traits());
+  std::println("item ", ASSIGNED, " ", MOVED, "; chosen ", CHOSEN, "; traits ", TRAITS);
+  return 0;
+}
+// expect: item 513 513; chosen 56; traits 8
+// expect: item 513 513; chosen 56; traits 8
+//--- file: use.kpp
+struct Holder
+{
+  Item item;
+};
+
+struct Outer
+{
+  Holder holder;
+  i32 more = 0;
+};
+
+struct Chosen
+{
+  Constrained<i32> held;
+};
+
+i32 assigned()
+{
+  Outer x;
+  Outer y;
+  y.holder.item.n = 5;
+  x = y;
+  return x.holder.item.n;
+}
+
+i32 moved()
+{
+  Outer x;
+  Outer y;
+  y.holder.item.n = 5;
+  x = std::move(y);
+  return x.holder.item.n;
+}
+
+i32 chosen()
+{
+  Chosen x;
+  Chosen y;
+  y.held.n = 5;
+  x = y;
+  return x.held.n;
+}
+
+i32 traits()
+{
+  return (std::isNothrowCopyAssignable<Outer> ? 1 : 0) + (std::isNothrowMoveAssignable<Outer> ? 2 : 0) + (std::isTriviallyCopyable<Outer> ? 4 : 0) +
+         (std::isCopyAssignable<Wrapped<i32>> ? 8 : 0);
+}
+
+constexpr i32 ASSIGNED = assigned();
+constexpr i32 MOVED = moved();
+constexpr i32 CHOSEN = chosen();
+constexpr i32 TRAITS = traits();
+//--- file: item.kpp
+class Item
+{
+public:
+  Item() {}
+  Item(const Item& other) : n(other.n * 10 + 1) {}
+
+  Item& operator=(Item other)
+  {
+    this.n = other.n * 10 + 3;
+    return this;
+  }
+
+  i32 n = 0;
+};
+
+class Plain
+{
+public:
+  i32 n = 0;
+};
+
+template<typename T>
+struct Wrapped
+{
+  T value;
+  Plain plain;
+};
+
+template<typename T>
+class Constrained
+{
+public:
+  Constrained() {}
+  Constrained(const Constrained& other) : n(other.n) {}
+
+  Constrained& operator=(const Constrained& other) requires (std::isCopyAssignable<Wrapped<T>>)
+  {
+    this.n = other.n * 10 + 6;
+    return this;
+  }
+
+  Constrained& operator=(const Constrained& other) requires (!std::isCopyAssignable<Wrapped<T>>)
+  {
+    this.n = other.n * 10 + 7;
+    return this;
+  }
+
+  T n = 0;
+};
+//--- step: and says that it does not throw
+i32 main()
+{
+  std::println("item ", assigned(), " ", moved(), "; chosen ", chosen(), "; traits ", traits());
+  std::println("item ", ASSIGNED, " ", MOVED, "; chosen ", CHOSEN, "; traits ", TRAITS);
+  return 0;
+}
+// expect: item 513 513; chosen 56; traits 11
+// expect: item 513 513; chosen 56; traits 11
+//--- file: use.kpp
+struct Holder
+{
+  Item item;
+};
+
+struct Outer
+{
+  Holder holder;
+  i32 more = 0;
+};
+
+struct Chosen
+{
+  Constrained<i32> held;
+};
+
+i32 assigned()
+{
+  Outer x;
+  Outer y;
+  y.holder.item.n = 5;
+  x = y;
+  return x.holder.item.n;
+}
+
+i32 moved()
+{
+  Outer x;
+  Outer y;
+  y.holder.item.n = 5;
+  x = std::move(y);
+  return x.holder.item.n;
+}
+
+i32 chosen()
+{
+  Chosen x;
+  Chosen y;
+  y.held.n = 5;
+  x = y;
+  return x.held.n;
+}
+
+i32 traits()
+{
+  return (std::isNothrowCopyAssignable<Outer> ? 1 : 0) + (std::isNothrowMoveAssignable<Outer> ? 2 : 0) + (std::isTriviallyCopyable<Outer> ? 4 : 0) +
+         (std::isCopyAssignable<Wrapped<i32>> ? 8 : 0);
+}
+
+constexpr i32 ASSIGNED = assigned();
+constexpr i32 MOVED = moved();
+constexpr i32 CHOSEN = chosen();
+constexpr i32 TRAITS = traits();
+//--- file: item.kpp
+class Item
+{
+public:
+  Item() {}
+  Item(const Item& other) : n(other.n * 10 + 1) {}
+
+  Item& operator=(Item other) noexcept
+  {
+    this.n = other.n * 10 + 3;
+    return this;
+  }
+
+  i32 n = 0;
+};
+
+class Plain
+{
+public:
+  i32 n = 0;
+};
+
+template<typename T>
+struct Wrapped
+{
+  T value;
+  Plain plain;
+};
+
+template<typename T>
+class Constrained
+{
+public:
+  Constrained() {}
+  Constrained(const Constrained& other) : n(other.n) {}
+
+  Constrained& operator=(const Constrained& other) requires (std::isCopyAssignable<Wrapped<T>>)
+  {
+    this.n = other.n * 10 + 6;
+    return this;
+  }
+
+  Constrained& operator=(const Constrained& other) requires (!std::isCopyAssignable<Wrapped<T>>)
+  {
+    this.n = other.n * 10 + 7;
+    return this;
+  }
+
+  T n = 0;
+};
+//--- step: one that takes no const object to move
+i32 main()
+{
+  std::println("item ", assigned(), " ", moved(), "; chosen ", chosen(), "; traits ", traits());
+  std::println("item ", ASSIGNED, " ", MOVED, "; chosen ", CHOSEN, "; traits ", TRAITS);
+  return 0;
+}
+// expect: item 52 55; chosen 56; traits 8
+// expect: item 52 55; chosen 56; traits 8
+//--- file: use.kpp
+struct Holder
+{
+  Item item;
+};
+
+struct Outer
+{
+  Holder holder;
+  i32 more = 0;
+};
+
+struct Chosen
+{
+  Constrained<i32> held;
+};
+
+i32 assigned()
+{
+  Outer x;
+  Outer y;
+  y.holder.item.n = 5;
+  x = y;
+  return x.holder.item.n;
+}
+
+i32 moved()
+{
+  Outer x;
+  Outer y;
+  y.holder.item.n = 5;
+  x = std::move(y);
+  return x.holder.item.n;
+}
+
+i32 chosen()
+{
+  Chosen x;
+  Chosen y;
+  y.held.n = 5;
+  x = y;
+  return x.held.n;
+}
+
+i32 traits()
+{
+  return (std::isNothrowCopyAssignable<Outer> ? 1 : 0) + (std::isNothrowMoveAssignable<Outer> ? 2 : 0) + (std::isTriviallyCopyable<Outer> ? 4 : 0) +
+         (std::isCopyAssignable<Wrapped<i32>> ? 8 : 0);
+}
+
+constexpr i32 ASSIGNED = assigned();
+constexpr i32 MOVED = moved();
+constexpr i32 CHOSEN = chosen();
+constexpr i32 TRAITS = traits();
+//--- file: item.kpp
+class Item
+{
+public:
+  Item() {}
+  Item(const Item& other) : n(other.n * 10 + 1) {}
+
+  Item& operator=(const Item& other)
+  {
+    this.n = other.n * 10 + 2;
+    return this;
+  }
+
+  Item& operator=(const Item&& other)
+  {
+    this.n = other.n * 10 + 5;
+    return this;
+  }
+
+  i32 n = 0;
+};
+
+class Plain
+{
+public:
+  i32 n = 0;
+};
+
+template<typename T>
+struct Wrapped
+{
+  T value;
+  Plain plain;
+};
+
+template<typename T>
+class Constrained
+{
+public:
+  Constrained() {}
+  Constrained(const Constrained& other) : n(other.n) {}
+
+  Constrained& operator=(const Constrained& other) requires (std::isCopyAssignable<Wrapped<T>>)
+  {
+    this.n = other.n * 10 + 6;
+    return this;
+  }
+
+  Constrained& operator=(const Constrained& other) requires (!std::isCopyAssignable<Wrapped<T>>)
+  {
+    this.n = other.n * 10 + 7;
+    return this;
+  }
+
+  T n = 0;
+};
+//--- step: a defaulted one
+i32 main()
+{
+  std::println("item ", assigned(), " ", moved(), "; chosen ", chosen(), "; traits ", traits());
+  std::println("item ", ASSIGNED, " ", MOVED, "; chosen ", CHOSEN, "; traits ", TRAITS);
+  return 0;
+}
+// expect: item 5 5; chosen 56; traits 11
+// expect: item 5 5; chosen 56; traits 11
+//--- file: use.kpp
+struct Holder
+{
+  Item item;
+};
+
+struct Outer
+{
+  Holder holder;
+  i32 more = 0;
+};
+
+struct Chosen
+{
+  Constrained<i32> held;
+};
+
+i32 assigned()
+{
+  Outer x;
+  Outer y;
+  y.holder.item.n = 5;
+  x = y;
+  return x.holder.item.n;
+}
+
+i32 moved()
+{
+  Outer x;
+  Outer y;
+  y.holder.item.n = 5;
+  x = std::move(y);
+  return x.holder.item.n;
+}
+
+i32 chosen()
+{
+  Chosen x;
+  Chosen y;
+  y.held.n = 5;
+  x = y;
+  return x.held.n;
+}
+
+i32 traits()
+{
+  return (std::isNothrowCopyAssignable<Outer> ? 1 : 0) + (std::isNothrowMoveAssignable<Outer> ? 2 : 0) + (std::isTriviallyCopyable<Outer> ? 4 : 0) +
+         (std::isCopyAssignable<Wrapped<i32>> ? 8 : 0);
+}
+
+constexpr i32 ASSIGNED = assigned();
+constexpr i32 MOVED = moved();
+constexpr i32 CHOSEN = chosen();
+constexpr i32 TRAITS = traits();
+//--- file: item.kpp
+class Item
+{
+public:
+  Item() {}
+  Item(const Item& other) : n(other.n * 10 + 1) {}
+
+  Item& operator=(const Item& other) = default;
+
+  i32 n = 0;
+};
+
+class Plain
+{
+public:
+  i32 n = 0;
+};
+
+template<typename T>
+struct Wrapped
+{
+  T value;
+  Plain plain;
+};
+
+template<typename T>
+class Constrained
+{
+public:
+  Constrained() {}
+  Constrained(const Constrained& other) : n(other.n) {}
+
+  Constrained& operator=(const Constrained& other) requires (std::isCopyAssignable<Wrapped<T>>)
+  {
+    this.n = other.n * 10 + 6;
+    return this;
+  }
+
+  Constrained& operator=(const Constrained& other) requires (!std::isCopyAssignable<Wrapped<T>>)
+  {
+    this.n = other.n * 10 + 7;
+    return this;
+  }
+
+  T n = 0;
+};
+//--- step: what a constraint asks of another class
+i32 main()
+{
+  std::println("item ", assigned(), " ", moved(), "; chosen ", chosen(), "; traits ", traits());
+  std::println("item ", ASSIGNED, " ", MOVED, "; chosen ", CHOSEN, "; traits ", TRAITS);
+  return 0;
+}
+// expect: item 52 52; chosen 57; traits 0
+// expect: item 52 52; chosen 57; traits 0
+//--- file: use.kpp
+struct Holder
+{
+  Item item;
+};
+
+struct Outer
+{
+  Holder holder;
+  i32 more = 0;
+};
+
+struct Chosen
+{
+  Constrained<i32> held;
+};
+
+i32 assigned()
+{
+  Outer x;
+  Outer y;
+  y.holder.item.n = 5;
+  x = y;
+  return x.holder.item.n;
+}
+
+i32 moved()
+{
+  Outer x;
+  Outer y;
+  y.holder.item.n = 5;
+  x = std::move(y);
+  return x.holder.item.n;
+}
+
+i32 chosen()
+{
+  Chosen x;
+  Chosen y;
+  y.held.n = 5;
+  x = y;
+  return x.held.n;
+}
+
+i32 traits()
+{
+  return (std::isNothrowCopyAssignable<Outer> ? 1 : 0) + (std::isNothrowMoveAssignable<Outer> ? 2 : 0) + (std::isTriviallyCopyable<Outer> ? 4 : 0) +
+         (std::isCopyAssignable<Wrapped<i32>> ? 8 : 0);
+}
+
+constexpr i32 ASSIGNED = assigned();
+constexpr i32 MOVED = moved();
+constexpr i32 CHOSEN = chosen();
+constexpr i32 TRAITS = traits();
+//--- file: item.kpp
+class Item
+{
+public:
+  Item() {}
+  Item(const Item& other) : n(other.n * 10 + 1) {}
+
+  Item& operator=(const Item& other)
+  {
+    this.n = other.n * 10 + 2;
+    return this;
+  }
+
+  i32 n = 0;
+};
+
+class Plain
+{
+public:
+  i32 n = 0;
+
+  Plain& operator=(const Plain&) = delete;
+};
+
+template<typename T>
+struct Wrapped
+{
+  T value;
+  Plain plain;
+};
+
+template<typename T>
+class Constrained
+{
+public:
+  Constrained() {}
+  Constrained(const Constrained& other) : n(other.n) {}
+
+  Constrained& operator=(const Constrained& other) requires (std::isCopyAssignable<Wrapped<T>>)
+  {
+    this.n = other.n * 10 + 6;
+    return this;
+  }
+
+  Constrained& operator=(const Constrained& other) requires (!std::isCopyAssignable<Wrapped<T>>)
+  {
+    this.n = other.n * 10 + 7;
+    return this;
+  }
+
+  T n = 0;
+};
+//--- step: the implicit assignment as before
+i32 main()
+{
+  std::println("item ", assigned(), " ", moved(), "; chosen ", chosen(), "; traits ", traits());
+  std::println("item ", ASSIGNED, " ", MOVED, "; chosen ", CHOSEN, "; traits ", TRAITS);
+  return 0;
+}
+// expect: item 5 5; chosen 56; traits 11
+// expect: item 5 5; chosen 56; traits 11
+//--- file: use.kpp
+struct Holder
+{
+  Item item;
+};
+
+struct Outer
+{
+  Holder holder;
+  i32 more = 0;
+};
+
+struct Chosen
+{
+  Constrained<i32> held;
+};
+
+i32 assigned()
+{
+  Outer x;
+  Outer y;
+  y.holder.item.n = 5;
+  x = y;
+  return x.holder.item.n;
+}
+
+i32 moved()
+{
+  Outer x;
+  Outer y;
+  y.holder.item.n = 5;
+  x = std::move(y);
+  return x.holder.item.n;
+}
+
+i32 chosen()
+{
+  Chosen x;
+  Chosen y;
+  y.held.n = 5;
+  x = y;
+  return x.held.n;
+}
+
+i32 traits()
+{
+  return (std::isNothrowCopyAssignable<Outer> ? 1 : 0) + (std::isNothrowMoveAssignable<Outer> ? 2 : 0) + (std::isTriviallyCopyable<Outer> ? 4 : 0) +
+         (std::isCopyAssignable<Wrapped<i32>> ? 8 : 0);
+}
+
+constexpr i32 ASSIGNED = assigned();
+constexpr i32 MOVED = moved();
+constexpr i32 CHOSEN = chosen();
+constexpr i32 TRAITS = traits();
+//--- file: item.kpp
+class Item
+{
+public:
+  Item() {}
+  Item(const Item& other) : n(other.n * 10 + 1) {}
+
+  i32 n = 0;
+};
+
+class Plain
+{
+public:
+  i32 n = 0;
+};
+
+template<typename T>
+struct Wrapped
+{
+  T value;
+  Plain plain;
+};
+
+template<typename T>
+class Constrained
+{
+public:
+  Constrained() {}
+  Constrained(const Constrained& other) : n(other.n) {}
+
+  Constrained& operator=(const Constrained& other) requires (std::isCopyAssignable<Wrapped<T>>)
+  {
+    this.n = other.n * 10 + 6;
+    return this;
+  }
+
+  Constrained& operator=(const Constrained& other) requires (!std::isCopyAssignable<Wrapped<T>>)
+  {
+    this.n = other.n * 10 + 7;
+    return this;
+  }
+
+  T n = 0;
+};

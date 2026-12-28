@@ -2698,7 +2698,7 @@ auto GlobalScope::Impl::neverConversion(FunctionDecl* f) -> bool
   return self != 0 && self != 4;
 }
 
-auto GlobalScope::Impl::selfParameter(Decl* p, ClassDecl* def, const Ty* of) -> int
+auto GlobalScope::Impl::selfParameter(Decl* p, ClassDecl* def, const Ty* of, bool* undecided) -> int
 {
   Type* t = static_cast<ParamDecl*>(p)->type;
   int kind = 4;
@@ -2730,6 +2730,8 @@ auto GlobalScope::Impl::selfParameter(Decl* p, ClassDecl* def, const Ty* of) -> 
       Subst args = substFor(of);
       written = declaredTypeOf(p, &args, 0);
     }
+    if (undecided && (!written || !written->isKnown() || mentionsUnknown(written)))
+      *undecided = true;
     if (!self || !written || !written->isKnown() || types.unqualified(types.stripRef(written)) != types.unqualified(self))
       return 0;
     kind = written->kind == TyKind::LRef ? 2 : written->kind == TyKind::RRef ? 3 : 4;
@@ -2739,6 +2741,34 @@ auto GlobalScope::Impl::selfParameter(Decl* p, ClassDecl* def, const Ty* of) -> 
 }
 
 auto GlobalScope::Impl::specialMembersOf(ClassDecl* def, const Ty* of) -> SpecialMembers
+{
+  bool undecided = false;
+  const Ty* const cls = of && of->kind == TyKind::Class ? types.unqualified(of) : nullptr;
+  const bool exact = exactLayoutOnly;
+  if (!cls || (exact && constHooks()) || !answersKept.load(std::memory_order_relaxed) || declaredInFunction(def))
+    return computeSpecialMembers(def, of, undecided);
+  uint64_t h = reinterpret_cast<uintptr_t>(cls) * 0x9E3779B97F4A7C15ull;
+  h = (h ^ (reinterpret_cast<uintptr_t>(def) + uint64_t(exact))) * 0xC4CEB9FE1A85EC53ull;
+  const size_t hash = size_t(h ^ (h >> 29));
+  KeptShard<SpecialAnswer>& shard = specialShards[(hash >> 52) % std::size(specialShards)];
+  const auto same = [&](const SpecialAnswer& a) { return a.of == cls && a.def == def && a.exact == exact; };
+  if (const SpecialAnswer* hit = shard.find(hash, same))
+  {
+    replayUses(hit->uses);
+    return cachedNestingFits(hit->needed) ? hit->members : computeSpecialMembers(def, of, undecided);
+  }
+  LayoutOfItsOwn layout;
+  CollectUses collected;
+  CachedEvaluation level;
+  const uint64_t cuts = lookupCuts;
+  const uint64_t cycles = valueCycles;
+  const SpecialMembers members = computeSpecialMembers(def, of, undecided);
+  if (level.ok && !undecided && !level.tripped() && !level.cutFromOutside() && lookupCuts == cuts && valueCycles == cycles && !(exact && layoutNeeded))
+    shard.keep(std::make_unique<SpecialAnswer>(SpecialAnswer{def, cls, exact, hash, members, collected.uses, level.needed()}), same);
+  return members;
+}
+
+auto GlobalScope::Impl::computeSpecialMembers(ClassDecl* def, const Ty* of, bool& undecided) -> SpecialMembers
 {
   SpecialMembers s;
   Subst args = of && of->kind == TyKind::Class ? substFor(types.unqualified(of)) : Subst{};
@@ -2772,10 +2802,11 @@ auto GlobalScope::Impl::specialMembersOf(ClassDecl* def, const Ty* of) -> Specia
       {
         const Ty* pack = p->isPack && !args.pairs.empty() ? declaredTypeOf(p, &args, 0) : nullptr;
         one = pack && pack->kind == TyKind::Pack && pack->args.empty();
+        undecided = undecided || (pack && !pack->isKnown());
       }
     if (!one)
       continue;
-    int k = selfParameter(f->params[0], def, of);
+    int k = selfParameter(f->params[0], def, of, &undecided);
     if (k == 0 || (k == 4 && !assignment))
       continue;
     const bool moves = k == 3 || k == 5;
@@ -2784,10 +2815,18 @@ auto GlobalScope::Impl::specialMembersOf(ClassDecl* def, const Ty* of) -> Specia
     // (until 2026-11-22 the last one declared of each kind, whatever its constraint: TOptional<FText>'s deleted
     // `operator=(TOptional&&) requires (!isMoveConstructible<OptionalType>)`, so isMoveAssignable was false, silently)
     if (f->requiresClause && !args.pairs.empty())
-      if (std::optional<bool> holds = constraintValue(f->requiresClause, f, args); holds && !*holds)
+    {
+      const std::optional<bool> holds = constraintValue(f->requiresClause, f, args);
+      undecided = undecided || !holds;
+      if (holds && !*holds)
         continue;
+    }
     if (k == 1 || k == 4)
+    {
       take(assignment ? s.copyAssign : s.copyCtor, f, assignment ? ignored : s.copyTied);
+      if (s.copyAssign == f)
+        s.copyAssignByValue = k == 4;
+    }
     else if (k == 2)
       take(assignment ? s.copyAssignNonConst : s.copyCtorNonConst, f, assignment ? ignored : s.copyNonConstTied);
     else if (k == 3)
@@ -3804,8 +3843,8 @@ auto GlobalScope::Impl::ownAssignmentTakes(const Ty* t, GlobalScope::Given given
   using Given = GlobalScope::Given;
   ClassDecl* const def = classDefinition(t);
   const SpecialMembers own = specialMembersOf(def, t);
-  if (own.copyAssign && selfParameter(own.copyAssign->params[0], def, t) == 4)
-    return true; // (by value, which takes any object)
+  if (own.copyAssign && own.copyAssignByValue)
+    return true; // (which takes any object)
   const bool takesConst = own.copyAssign || (!own.copyAssignDeclared && implicitAssignmentTakesConst(t));
   if (given == Given::ConstLvalue)
     return takesConst;

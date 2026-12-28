@@ -2224,11 +2224,18 @@ auto GlobalScope::Impl::forgetDeclaredAnswers() -> void
   for (KeptShard<UseAnswer>& shard : useShards)
     shard.forget();
   std::vector<KeptShard<DeclaredAnswer>::Held> held;
+  std::vector<KeptShard<SpecialAnswer>::Held> special;
   size_t count = 0;
   for (KeptShard<DeclaredAnswer>& shard : declaredShards)
     count += held.emplace_back(shard.take()).answers.size();
+  for (KeptShard<SpecialAnswer>& shard : specialShards)
+    count += special.emplace_back(shard.take()).answers.size();
   if (count >= 4096)
-    std::thread([held = std::move(held)]() mutable { held.clear(); }).detach();
+    std::thread([held = std::move(held), special = std::move(special)]() mutable
+    {
+      held.clear();
+      special.clear();
+    }).detach();
 }
 
 auto GlobalScope::Impl::enclosingBoth(Scope* a, Scope* b) -> Scope*

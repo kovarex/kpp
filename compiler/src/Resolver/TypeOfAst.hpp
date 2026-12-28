@@ -529,6 +529,7 @@
     FunctionDecl* copyAssignNonConst = nullptr; // operator=(C&)
     FunctionDecl* moveAssign = nullptr;       // operator=(C&&), or operator=(const C&&) where it is the only one
     FunctionDecl* moveAssignConst = nullptr;  // operator=(const C&&), which takes a const object too
+    bool copyAssignByValue = false; // copyAssign is operator=(C), whose parameter is an object of its own
     bool destructor = false;
     bool copyTied = false;         // the class has two C(const C&), neither the better: its copy is ambiguous
     bool copyNonConstTied = false; // and two C(C&)
@@ -562,8 +563,9 @@
 
   // Whether a parameter's type is the class itself: 1 `const C&`, 2 `C&`, 3 `C&&`, 4 `C`, 5 `const C&&`; 0 not. The class by
   // any name: its own, `This`, an alias. of: the instance of the class template def that it must be (`const End<i32>&` in
-  // End<T> is End<i32>'s own, no other instance's); null: the template as it is written.
-  int selfParameter(Decl* p, ClassDecl* def, const Ty* of = nullptr);
+  // End<T> is End<i32>'s own, no other instance's); null: the template as it is written. undecided, where it is given: set where the
+  // parameter's type is not known here.
+  int selfParameter(Decl* p, ClassDecl* def, const Ty* of = nullptr, bool* undecided = nullptr);
   // A constructor that is never a conversion: a default one (callable with no argument), a copy or a move one.
   bool neverConversion(FunctionDecl* f);
 
@@ -571,6 +573,23 @@
   // special members (Unreal's TOptional<T> declares each assignment three times, constrained by T's traits), and of two
   // alike that they satisfy, the more constrained is ([over.match.best.general] 2.6).
   SpecialMembers specialMembersOf(ClassDecl* def, const Ty* of = nullptr);
+  // undecided: set where a parameter's type or a requires clause that they depend on is not known here.
+  SpecialMembers computeSpecialMembers(ClassDecl* def, const Ty* of, bool& undecided);
+  // They are kept for a class as the declared types under its arguments are (declaredShards), and forgotten with those: each copy,
+  // assignment and trait of a class asks them of every part of it, several times. Until 2026-12-28 each question looked through the
+  // class's members and made the types of their parameters anew: once `a = b` asked which operator= takes each part as it is given
+  // (otherAssignment), checking one of a class with 300 vectors took 4 ms.
+  struct SpecialAnswer
+  {
+    const ClassDecl* def;
+    const Ty* of;
+    bool exact; // a static_assert's (exactLayoutOnly)
+    size_t hash;
+    SpecialMembers members;
+    std::vector<CollectedUse> uses;
+    Nesting needed;
+  };
+  KeptShard<SpecialAnswer> specialShards[64];
   // GlobalScope::objectCopy. from: the class whose implicit or defaulted constructor makes the t, a base (isBase) or a member
   // of it, and which reaches a constructor of t's class that is not public as a friend, or a protected one of its base
   // (depth 0: the access is the walk's to judge).

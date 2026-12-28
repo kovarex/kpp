@@ -18084,7 +18084,7 @@ auto GlobalScope::Impl::Walker::reportAssignsNoConst(const Ty* cls, GlobalScope:
                        "&), which takes no const object and no temporary" + (part.empty() ? "" : ", as " + part + " takes none") + " ([class.copy.assign] 2)");
 }
 
-auto GlobalScope::Impl::Walker::deletedAssignment(const Ty* cls, bool move, int level, const std::string& prefix, bool defaulted, const Ty* from,
+auto GlobalScope::Impl::Walker::deletedAssignment(const Ty* cls, bool move, int level, const std::string& prefix, bool defaulted, AssignedWhole* from,
                                                  bool isBase, std::string* unmade) -> std::string
 {
   cls = cls ? types.unqualified(types.stripRef(cls)) : nullptr;
@@ -18126,10 +18126,12 @@ auto GlobalScope::Impl::Walker::deletedAssignment(const Ty* cls, bool move, int 
     std::string member = "its " + prefix;
     const bool ends = move;
     // (one that is no copy or move assignment and takes the object better, which an operator=(T&) of the class around gives it as it is)
-    const GlobalScope::Given given = move ? GlobalScope::Given::Ending : impl.assignedPartsAs(from, GlobalScope::Given::Lvalue);
+    if (!move && !from->parts)
+      from->parts = impl.assignedPartsAs(from->type, GlobalScope::Given::Lvalue);
+    const GlobalScope::Given given = move ? GlobalScope::Given::Ending : *from->parts;
     if (const FunctionDecl* const other = impl.otherAssignment(cls, given, nullptr, false))
       return other->flags & DF_Delete                                 ? member + " has a deleted operator= that takes it"
-             : !impl.partReaches(other, def, cls, from, isBase)       ? member + " has a " + (other->access == Access::Private ? "private" : "protected") +
+             : !impl.partReaches(other, def, cls, from->type, isBase) ? member + " has a " + (other->access == Access::Private ? "private" : "protected") +
                                                                           " operator= that takes it"
                                                                       : std::string();
     // A move takes its move assignment, where it has one (declared, or implicit: none of its
@@ -18139,22 +18141,23 @@ auto GlobalScope::Impl::Walker::deletedAssignment(const Ty* cls, bool move, int 
     FunctionDecl* own = move ? moveAssign : copyAssign;
     if (own && (own->flags & DF_Delete))
       return member + " has a deleted " + (move ? "move" : "copy") + " assignment";
-    if (own && !impl.partReaches(own, def, cls, from, isBase))
+    if (own && !impl.partReaches(own, def, cls, from->type, isBase))
       return member + " has a " + (own->access == Access::Private ? "private " : "protected ") + (move ? "move" : "copy") + " assignment";
     if (own && !(own->flags & DF_Default))
     {
       // Its own, which assigns as it is written. One that takes its value by copy has the class around it make that copy and
       // end it, an error where it may not (no deleted assignment: the operator= itself is reached).
-      const Ty* value = unmade && unmade->empty() && !own->params.empty() ? impl.declaredTypeOf(own->params[0], sp, 0) : nullptr;
+      const bool byValue = own == special.copyAssign && special.copyAssignByValue;
+      const Ty* value = unmade && unmade->empty() && byValue ? impl.declaredTypeOf(own->params[0], sp, 0) : nullptr;
       if (value && value->kind == TyKind::Class && value->isKnown() && !types.isDependent(value))
       {
         std::string what;
-        if (impl.objectCopy(cls, ends ? GlobalScope::Given::Ending : GlobalScope::Given::ConstLvalue, &what, nullptr, from, false, 1).by !=
+        if (impl.objectCopy(cls, ends ? GlobalScope::Given::Ending : GlobalScope::Given::ConstLvalue, &what, nullptr, from->type, false, 1).by !=
             GlobalScope::ObjectCopy::By::Refused)
         {
           const FunctionDecl* const end = impl.eligibleDestructor(def, cls);
-          const bool closed = end && !(end->flags & DF_Delete) && !impl.partReaches(end, def, cls, from, false);
-          what = impl.destructible(cls, from, false, 1).value_or(true) ? std::string()
+          const bool closed = end && !(end->flags & DF_Delete) && !impl.partReaches(end, def, cls, from->type, false);
+          what = impl.destructible(cls, from->type, false, 1).value_or(true) ? std::string()
                  : std::string("whose destructor is ") + (!closed ? "deleted" : end->access == Access::Private ? "private" : "protected");
         }
         if (!what.empty())
@@ -18170,19 +18173,20 @@ auto GlobalScope::Impl::Walker::deletedAssignment(const Ty* cls, bool move, int 
   // The implicit (or defaulted) one assigns the bases and members: each must be assignable.
   auto subobjects = [&]() -> std::string
   {
+    AssignedWhole whole{cls};
     std::vector<const Ty*> bases;
     if (impl.directBases(cls, def, bases))
       for (const Ty* b : bases)
       {
         std::string name = types.toString(types.unqualified(types.stripRef(b)), &impl.symbols);
-        if (std::string why = deletedAssignment(b, move, level + 1, "base " + name, false, cls, true, unmade); !why.empty())
+        if (std::string why = deletedAssignment(b, move, level + 1, "base " + name, false, &whole, true, unmade); !why.empty())
           return why;
       }
     for (Decl* m : membersRead(def))
     {
       // (an anonymous struct's members, as the class's own)
       if (ClassDecl* held = Impl::anonymousMember(m); held && held->keyword != Kw::union_)
-        if (std::string why = deletedAssignment(types.classType(m, cls->args), move, level + 1, prefix, false, cls, false, unmade); !why.empty())
+        if (std::string why = deletedAssignment(types.classType(m, cls->args), move, level + 1, prefix, false, &whole, false, unmade); !why.empty())
           return why;
       if (m->kind != NodeKind::VariableDecl || (m->flags & (DF_Static | DF_Typedef)) || static_cast<VariableDecl*>(m)->name.empty() || (sp && impl.absentMember(m, *sp)))
         continue;
@@ -18197,7 +18201,7 @@ auto GlobalScope::Impl::Walker::deletedAssignment(const Ty* cls, bool move, int 
       while (t->kind == TyKind::Array && t->inner)
         t = t->inner;
       if (t->kind == TyKind::Class)
-        if (std::string why = deletedAssignment(t, move, level + 1, name, false, cls, false, unmade); !why.empty())
+        if (std::string why = deletedAssignment(t, move, level + 1, name, false, &whole, false, unmade); !why.empty())
           return why;
     }
     // A typed union's alternative takes the other's by its operator=, or is built of it anew: what cannot be is the building (design.md 8.5).

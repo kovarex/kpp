@@ -2409,7 +2409,12 @@
     // from: the class whose implicit assignment assigns cls as a part of its objects, a base (isBase) or a member. unmade, where
     // it is given: what an assignment that is not deleted does and C++ refuses, worded to follow "which": a part's own operator=
     // takes its value by copy, and the class around the part may not make that copy or end it.
-    std::string deletedAssignment(const Ty* cls, bool move, int level, const std::string& prefix, bool defaulted = false, const Ty* from = nullptr,
+    struct AssignedWhole
+    {
+      const Ty* type;
+      std::optional<GlobalScope::Given> parts{}; // how an lvalue of it gives them (Impl::assignedPartsAs), once one is asked about
+    };
+    std::string deletedAssignment(const Ty* cls, bool move, int level, const std::string& prefix, bool defaulted = false, AssignedWhole* from = nullptr,
                                   bool isBase = false, std::string* unmade = nullptr);
     // Whether class cls's implicit assignment, or its defaulted operator= f, assigns an object that presents itself as given as C++
     // has it; says at token why not, but in a probe.
