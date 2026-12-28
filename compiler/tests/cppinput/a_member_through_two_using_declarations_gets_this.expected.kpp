@@ -1,0 +1,72 @@
+// cppinput: a member that the class has by a using-declaration where its base has it by one of its own is the object's as any other
+// member: `this->index`, in the class and in a member function defined outside it, and where only the base's arguments tell which
+// member the base's names. Until 2026-12-28 the name stayed bare, which kpp takes for no member.
+class Part {
+public: virtual ~Part() = default; i32 weight = 7; };
+template<typename Owner>
+class Slot : public Part
+{
+public:
+  Slot() = delete;
+  implicit Slot(i32 i) : index(i) {}
+  i32 place() const { return this->index; }
+protected:
+  i32 index;
+};
+template<typename Owner>
+class OwnedSlot : public Slot<Owner>
+{
+public:
+  using Base = Slot<Owner>;
+  OwnedSlot() = delete;
+  implicit OwnedSlot(i32 i) : Base(i) {}
+protected:
+  using Base::index;
+  Owner* owner() const { return nullptr; }
+};
+class Shelf
+{
+public:
+  static i32 cost(i32 index) { return index * 10; }
+};
+class ShelfSlot final : public OwnedSlot<Shelf>
+{
+public:
+  using Base = OwnedSlot<Shelf>;
+  ShelfSlot() = delete;
+  implicit ShelfSlot(i32 i) : Base(i) {}
+  i32 cost() const { return this->owner()->cost(this->index) + this->place() + this->weight; }
+  i32 again() const { return Shelf::cost(this->index); }
+protected:
+  using Base::index;
+  using Base::owner;
+};
+// Which member `using T::count;` names, the base's arguments tell.
+struct Counter { i32 count = 5; static i32 total() { return 6; } i32 twice(i32 n) const { return n * 2; } struct Item { i32 v = 7; }; enum { LIMIT = 8 }; };
+template<typename T>
+class Mixin : public T
+{
+protected:
+  using T::count;
+  using T::total;
+  using T::twice;
+  using T::Item;
+  using T::LIMIT;
+};
+class Final : public Mixin<Counter>
+{
+  using Up = Mixin<Counter>;
+  using Up::count;
+  using Up::total;
+  using Up::twice;
+  using Up::Item;
+  using Up::LIMIT;
+public:
+  i32 all() const { return this->count + total() + this->twice(1) + Item().v + LIMIT; }
+};
+i32 main()
+{
+  ShelfSlot s(4);
+  Final f;
+  return s.cost() == 40 + 4 + 7 && s.again() == 40 && f.all() == 28 ? 0 : 1;
+}

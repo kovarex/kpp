@@ -2231,6 +2231,22 @@
     // support a member used outside a method" (cppinput/static_member_function_calls_its_static_overload_bare).
     bool inStaticMemberBody = false;
 
+    const Expr* calledNow = nullptr; // the callee being walked (walkExpr)
+
+    // Whether the class names a member of the name by a using-declaration of its own.
+    bool namedByOwnUsing(Decl* cls, uint32_t symbol) const
+    {
+      const Decl* def = cls ? global.definitionOf(cls) : nullptr;
+      if (!def || def->kind != NodeKind::ClassDecl)
+        return false;
+      auto* c = static_cast<const ClassDecl*>(def);
+      return std::any_of(c->members.begin(), c->members.end(), [&](const Decl* m)
+      {
+        auto* u = static_cast<const UsingNameDecl*>(m);
+        return m && m->kind == NodeKind::UsingNameDecl && !u->isEnum && !u->name.empty() && u->name.last().symbol == symbol && !inheritsConstructors(u, c);
+      });
+    }
+
     void walkExprs(Span<Expr*> es, Decl* owner)
     {
       for (Expr* e : es)
@@ -2259,6 +2275,11 @@
                        !(r->flags & DF_Static);
             else // (unresolved, but spelled like a member)
               member = memberNames(owner).count(n->name.parts[0].symbol) != 0;
+            // (The function that a call finds by a using-declaration of the class, `using Base::derived;`, where the base is one
+            // that only an instance knows: kpp takes the bare name for a function outside the class, which another file may have.)
+            const bool outside = !r || r->kind == NodeKind::UsingNameDecl ||
+                                 (r->kind == NodeKind::FunctionDecl && !(r->parent && r->parent->kind == NodeKind::ClassDecl));
+            member = member || (calledNow == n && outside && namedByOwnUsing(owner, n->name.parts[0].symbol));
             // (Not one that a using-declaration in the function hides: OpenImageIO's `using pvt::heapsize;` in
             // ImageCacheImpl::heapsize(), until 2026-12-22 `this->heapsize(m_searchpath)`, and the library's, `using std::swap;`
             // in a member swap, which the parse does not know.)
@@ -2337,7 +2358,9 @@
           if (variants && call->callee->kind == NodeKind::NameExpr)
             if (auto v = variants->byDecl.find(static_cast<NameExpr*>(call->callee)->resolved); v != variants->byDecl.end())
               variantConstruction(variants->all[v->second], call->callee->token, call->args);
+          calledNow = call->callee;
           walkExpr(call->callee, owner);
+          calledNow = nullptr;
           walkExprs(call->args, owner);
           break;
         }
