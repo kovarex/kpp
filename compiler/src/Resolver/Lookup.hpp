@@ -839,10 +839,10 @@
                      const Subst* enclosing = nullptr);
 
   // Whether explicit specialization c, `template<> struct S<i32>`, is the one for args, its own arguments completed by the
-  // primary's defaults.
-  bool specializedFor(Decl* c, Decl* primary, const std::vector<const Ty*>& args, int depth);
-  // The arguments that the specialization c of primary writes, and primary's defaults after them.
-  std::vector<const Ty*> specializedArguments(Decl* c, Decl* primary, int depth);
+  // primary's defaults. enclosing: a member template's enclosing instance's arguments, which both may name.
+  bool specializedFor(Decl* c, Decl* primary, const std::vector<const Ty*>& args, int depth, const Subst* enclosing);
+  // The arguments that the specialization c of primary writes, and primary's defaults after them. enclosing: as specializedFor's.
+  std::vector<const Ty*> specializedArguments(Decl* c, Decl* primary, int depth, const Subst* enclosing);
 
   // Whether partial specialisation a is at least as specialised as b: b's patterns match a's,
   // a's parameters standing for unique types (`<T, T, R...>` is, `<T, F, R...>` is not, either way). byPlace: set to whether

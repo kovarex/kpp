@@ -1,0 +1,66 @@
+// spec: a variable template's specialization may leave out a parameter with a default, `v<T*>` of `template<typename T, typename U = void>`, take a pack's place without an argument, `v<>`, and, of a member template, name the parameters of the class around it, as a class template's ([temp.expl.spec], [temp.spec.partial])
+// found 2026-12-23 in a large converted program: each of them took the primary's value, or a specialization for another class's arguments, silently
+template<typename A, typename B> struct Pair { };
+template<typename... Ts> struct List { };
+template<typename T> struct Box { };
+
+template<typename T, typename U = void> constexpr i32 typed = -1;
+template<typename T> constexpr i32 typed<T*> = 1;
+template<> constexpr i32 typed<i8> = 5;
+template<typename T> constexpr i32 typed<T*, i8> = 2;
+template<typename T, i32 N = 4> constexpr i32 counted = N;
+template<typename T> constexpr i32 counted<T*> = 1;
+template<> constexpr i32 counted<i8> = 5;
+template<typename T> constexpr i32 counted<T*, 7> = 2;
+template<typename T, typename U = T*> constexpr i32 earlier = -1;
+template<typename T> constexpr i32 earlier<List<T>> = 1;
+template<typename T, bool B = (sizeof(T) > 4)> constexpr i32 computed = -1;
+template<typename T> constexpr i32 computed<T*> = 1;
+template<typename T> constexpr i32 computed<T*, false> = 2;
+template<> constexpr i32 computed<i8> = 3;
+template<> constexpr i32 computed<i64, true> = 4;
+template<typename T, typename U = void, typename... Rest> constexpr i32 rest = i32(sizeof...(Rest));
+template<typename T> constexpr i32 rest<T*> = 10;
+
+template<typename... Ts> constexpr i32 row = -1;
+template<typename... Ts> constexpr i32 row<Box<Ts>...> = 10 + i32(sizeof...(Ts));
+template<typename... Ts> constexpr i32 first = -1;
+template<> constexpr i32 first<> = 5;
+template<> constexpr i32 first<i8> = 6;
+template<typename T, typename... Ts> constexpr i32 first<T, Ts...> = 7;
+template<typename... Ts> i32 of() { return i32(row<Ts...>) * 100 + i32(first<Ts...>); }
+
+template<typename T> struct Holder
+{
+  template<typename U> static constexpr i32 beside = 1;
+  template<typename U> static constexpr i32 beside<Pair<T, U>> = 2;
+  template<typename U> static constexpr i32 beside<U*> = 3;
+  template<typename U, typename V = T> static constexpr i32 own = 1;
+  template<typename U> static constexpr i32 own<U*> = 2;
+  template<typename U, i32 N> static constexpr i32 sized = 1;
+  template<typename U> static constexpr i32 sized<U, i32(sizeof(T))> = i32(sizeof(T)) * 10;
+  static i32 inside() { return i32(Holder::beside<Pair<T, i8>>) * 10 + i32(Holder::own<i8*>); }
+};
+template<typename T> struct Outer
+{
+  template<typename U> struct Inner
+  {
+    template<typename V> static constexpr i32 kind = 1;
+    template<typename V> static constexpr i32 kind<Pair<Pair<T, U>, V>> = 2;
+  };
+};
+
+i32 main()
+{
+  std::println(i32(typed<i8*>), " ", i32(typed<i8>), " ", i32(typed<i8*, i8>), " ", i32(typed<i8*, i16>), " ", i32(typed<i8, void>), " ", i32(typed<i8*, void>), " ", i32(typed<i16>));
+  std::println(i32(counted<i8*>), " ", i32(counted<i8>), " ", i32(counted<i8*, 7>), " ", i32(counted<i8*, 6>), " ", i32(counted<i8, 4>), " ", i32(counted<i8*, 4>), " ", i32(counted<i16>));
+  std::println(i32(earlier<List<i8>>), " ", i32(earlier<List<i8>, List<i8>*>), " ", i32(earlier<List<i8>, i8>), " ", i32(earlier<i8>));
+  std::println(i32(computed<i8*>), " ", i32(computed<i8*, false>), " ", i32(computed<i8>), " ", i32(computed<i64>), " ", i32(computed<i64, false>));
+  std::println(i32(rest<i8*>), " ", i32(rest<i8*, void>), " ", i32(rest<i8*, i8>), " ", i32(rest<i8*, void, i8>), " ", i32(rest<i8>));
+  std::println(i32(row<>), " ", i32(row<Box<i8>>), " ", i32(row<i8>), " ", i32(first<>), " ", i32(first<i8>), " ", i32(first<i32, i8>), " ", of<>(), " ", of<Box<i8>>(), " ", of<i8>());
+  std::println(i32(Holder<i8>::beside<Pair<i8, i16>>), " ", i32(Holder<i8>::beside<Pair<i16, i16>>), " ", i32(Holder<i8>::beside<i8*>), " ", i32(Holder<i8>::beside<i8>));
+  std::println(i32(Holder<i8>::own<i8*>), " ", i32(Holder<i8>::own<i8*, i8>), " ", i32(Holder<i8>::own<i8*, i16>), " ", i32(Holder<i8>::own<i8>));
+  std::println(i32(Holder<i8>::sized<i8, 1>), " ", i32(Holder<i8>::sized<i8, 2>), " ", i32(Holder<i16>::sized<i8, 2>), " ", Holder<i8>::inside(), " ", Holder<i64>::inside());
+  std::println(i32(Outer<i8>::Inner<i16>::kind<Pair<Pair<i8, i16>, i32>>), " ", i32(Outer<i8>::Inner<i16>::kind<Pair<Pair<i8, i8>, i32>>));
+  return 0;
+}
