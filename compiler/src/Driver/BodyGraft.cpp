@@ -3176,9 +3176,11 @@ static std::string objectGone(const Build& kept, size_t k)
 {
   std::error_code ec;
   std::string base = kept.options.exe + "." + std::to_string(k);
-  // (an edit piece no build assembled yet has none: one added by a build with codegen's errors, or by one that stopped at the
-  // checker's errors before compiling what it assembled, which the next build assembles: runCodegen)
-  if ((k >= kept.firstEditPiece && kept.moduleBytes[k] == 0) || kept.options.check)
+  // (one no build assembled yet has none, or another build's: an edit piece added by a build with codegen's errors, or by one that stopped
+  // at the checker's errors before compiling what it assembled, and every one after such a build in full, which the next build assembles:
+  // runCodegen. Until 2026-12-30 the edit pieces alone: where a server's first build had an error, the build that corrected it generated
+  // all code again, "module 0's object is missing"; spec kpp/server_first_build_with_an_error_keeps_its_code)
+  if (kept.moduleBytes[k] == 0 || kept.options.check)
     return "";
   if (kept.options.exe.empty() || !std::filesystem::exists(base + ".o", ec) || !std::filesystem::exists(base + ".hash", ec))
     return "module " + std::to_string(k) + "'s object is missing";

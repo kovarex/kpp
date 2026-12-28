@@ -1,0 +1,51 @@
+// spec: a compile server's builds after each edit are what a build from scratch gives (docs/compile-speed.md, "The compile server"): where its first build ends after its code was generated with an error of the checker, a local never used, the build that corrects it goes on from that code (until 2026-12-30 it generated all code again, "module 0's object is missing")
+// steps: incremental
+//--- step: a local never used, in the first build
+i32 twice(i32 x)
+{
+  i32 half = 2;
+  return x * 2;
+}
+i32 main()
+{
+  std::println("", twice(3), " ", thrice(4));
+  return 0;
+}
+// error: .kpp:3: error: the local half is never used
+//--- file: thrice.kpp
+i32 thrice(i32 x)
+{
+  return x * 3;
+}
+//--- step: corrected
+i32 twice(i32 x)
+{
+  return x * 2;
+}
+i32 main()
+{
+  std::println("", twice(3), " ", thrice(4));
+  return 0;
+}
+// expect: 6 12
+//--- file: thrice.kpp
+i32 thrice(i32 x)
+{
+  return x * 3;
+}
+//--- step: an edit after it
+i32 twice(i32 x)
+{
+  return x * 2;
+}
+i32 main()
+{
+  std::println("", twice(3), " ", thrice(4));
+  return 0;
+}
+// expect: 6 13
+//--- file: thrice.kpp
+i32 thrice(i32 x)
+{
+  return x * 3 + 1;
+}

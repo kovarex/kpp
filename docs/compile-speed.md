@@ -761,9 +761,9 @@ check and the clean one after it would each generate the whole program. Errors o
 are no such errors: codegen runs and follows the edit. A build that generates no code leaves what changed to the next
 one, and one that stops at the checker's errors after codegen assembled its modules compiles none of them: the next
 build assembles them again and compiles them, the program piece of its own that the stopped build gave an edited file
-too. A class instance that a build generating no code took out (a parse error took its only use out) and that a build
-since made again (the error fixed) is the one codegen kept: it stays as it was, its layout and debug definition with
-it.
+too. So a server's first build may be one with errors: its modules were never assembled, and none counts as missing. A
+class instance that a build generating no code took out (a parse error took its only use out) and that a build since
+made again (the error fixed) is the one codegen kept: it stays as it was, its layout and debug definition with it.
 
 ### When codegen runs in full
 

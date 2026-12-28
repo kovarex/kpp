@@ -1323,13 +1323,13 @@ void runCodegen(Build& build)
   }
   double t = seconds(Clock::now() - start);
   // Errors assemble no module, nor does a check; a session kept across them keeps the sizes of the modules the last
-  // build without errors assembled (it assembles the others once the errors are gone).
+  // build without errors assembled (it assembles the others once the errors are gone: all of them after a build in full).
   if (cg.modules.empty() && (cg.failed() || options.check) && build.codegen)
   {
-    if (rebuilt && build.moduleBytes.size() < outputModules)
-      build.moduleBytes.resize(outputModules, 0); // (an edit piece added)
-    else if (build.moduleBytes.size() != outputModules)
+    if (!rebuilt)
       build.moduleBytes.assign(outputModules, 0);
+    else if (build.moduleBytes.size() < outputModules)
+      build.moduleBytes.resize(outputModules, 0); // (an edit piece added)
   }
   else if (rebuilt && build.moduleBytes.size() < cg.modules.size())
     build.moduleBytes.resize(cg.modules.size(), 0); // (an edit piece added: the others keep their sizes)
@@ -1647,14 +1647,15 @@ void runCodegen(Build& build)
     if (build.codegen && (!rebuilt || std::count(cg.changedModules.begin(), cg.changedModules.end(), true)))
     {
       unassembledAgain(*build.codegen, rebuilt ? cg.changedModules : std::vector<bool>{});
-      // An edit piece among them without an object (this build added it) is one that no build assembled yet, as a piece a
-      // build with codegen's own errors added: the next build assembles and compiles it, where its missing object made
-      // codegen run in full (BodyGraft; spec kpp/server_file_first_edited_by_a_build_with_an_error_is_incremental_once_fixed).
-      for (size_t k = build.firstEditPiece; k < build.moduleBytes.size() && k < objects.size(); ++k)
+      // One among them without an object (an edit piece that this build added; every one after a server's first build) is one that no build
+      // assembled yet, as a piece a build with codegen's own errors added: the next build assembles and compiles it, where its missing
+      // object made codegen run in full (BodyGraft; specs kpp/server_file_first_edited_by_a_build_with_an_error_is_incremental_once_fixed,
+      // kpp/server_first_build_with_an_error_of_the_checker_keeps_its_code).
+      for (size_t k = 0; k < build.moduleBytes.size() && k < objects.size(); ++k)
       {
         std::error_code ec;
-        if ((!rebuilt || (k < cg.changedModules.size() && cg.changedModules[k])) &&
-            (!std::filesystem::exists(objects[k], ec) || !std::filesystem::exists(options.exe + "." + std::to_string(k) + ".hash", ec)))
+        if (!rebuilt || (k < cg.changedModules.size() && cg.changedModules[k] &&
+                         (!std::filesystem::exists(objects[k], ec) || !std::filesystem::exists(options.exe + "." + std::to_string(k) + ".hash", ec))))
           build.moduleBytes[k] = 0;
       }
     }
