@@ -5822,7 +5822,7 @@ auto GlobalScope::Impl::computeDeclaredType(Decl* d, const Subst* subst, int dep
         if (concrete)
           ctx.subst = &ofInstance;
       }
-      const Ty* t = convertType(v->type, ctx, depth + 1);
+      const Ty* t = writtenType(v, dc.params, ctx, depth + 1);
       if (!(v->flags & (DF_Typedef | DF_Extern | DF_ExternC))) // (`extern F puts;` declares a function)
         t = inRole(TypeRole::Object, t);
       // A string literal initialising an array of characters may stand in braces (`uint8_t
