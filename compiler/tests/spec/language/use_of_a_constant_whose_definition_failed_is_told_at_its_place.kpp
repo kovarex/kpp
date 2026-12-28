@@ -1,0 +1,19 @@
+// spec: a use of a constant whose definition fails is an error at the use's own place, also where it is the first use, in another file than the constant's
+// error: holder.kpp:9: error: the argument for N of Room is a constant the compiler could not evaluate (a division by zero)
+// error: .kpp:10: error: a use of the global held, whose definition failed (the layout of Room<<unknown>>: the argument for N is a constant the compiler could not evaluate) (in first())
+// error: .kpp:14: error: a use of the global held, whose definition failed (the layout of Room<<unknown>>: the argument for N is a constant the compiler could not evaluate) (in second())
+// (Until 2026-12-30 the use that came first was told at "holder.kpp:2" or "holder.kpp:7", the line that its token's number is on in the
+// constant's file.)
+
+i32 first()
+{
+  return held.value.bytes[0];
+}
+i32 second()
+{
+  return held.value.bytes[1];
+}
+i32 main()
+{
+  return first() + second();
+}

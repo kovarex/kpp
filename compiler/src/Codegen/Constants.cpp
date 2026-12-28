@@ -319,7 +319,7 @@ auto codegen::Emitter::enumeratorValue(EnumeratorDecl* en, const Ty* type) -> in
     return it->second;
   auto* e = static_cast<EnumDecl*>(en->parent);
   int64_t next = 0;
-  ParsedFile* saved = currentFile;
+  Restore<ParsedFile*> fileRestore(currentFile); // (where one fails too)
   if (e && e->file)
     currentFile = e->file;
   ConstContextScope context(*this, e); // `B = A + 1` names the enumeration's own A
@@ -371,7 +371,6 @@ auto codegen::Emitter::enumeratorValue(EnumeratorDecl* en, const Ty* type) -> in
       enumeratorValues[cur] = next;
       ++next;
     }
-  currentFile = saved;
   it = enumeratorValues.find(en);
   return it == enumeratorValues.end() ? 0 : it->second;
 }
@@ -926,11 +925,13 @@ auto codegen::Emitter::conditionHolds(FunctionDecl* f) -> bool
 {
   if (!f->condition)
     return true;
-  ParsedFile* saved = currentFile;
-  currentFile = f->file;
-  ConstContextScope context(*this, f);
-  std::optional<int64_t> v = requiredInteger(f->condition);
-  currentFile = saved;
+  std::optional<int64_t> v;
+  {
+    Restore<ParsedFile*> fileRestore(currentFile);
+    currentFile = f->file;
+    ConstContextScope context(*this, f);
+    v = requiredInteger(f->condition);
+  }
   if (!v)
     notConstant(f, "a conditional(...) whose condition is not a compile-time constant");
   return *v != 0;

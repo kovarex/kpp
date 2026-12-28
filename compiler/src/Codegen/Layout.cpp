@@ -184,10 +184,12 @@ auto codegen::Emitter::alignmentValue(Expr* alignment, Decl* owner, const Templa
   }
   ArgsScope scope(*this, &args);
   ConstContextScope context(*this, owner);
-  ParsedFile* saved = currentFile;
-  currentFile = owner && owner->file ? owner->file : currentFile;
-  std::optional<int64_t> v = requiredInteger(alignment);
-  currentFile = saved;
+  std::optional<int64_t> v;
+  {
+    Restore<ParsedFile*> fileRestore(currentFile);
+    currentFile = owner && owner->file ? owner->file : currentFile;
+    v = requiredInteger(alignment);
+  }
   if (v && *v == 0)
     return 1; // alignas(0) has no effect (the resolver's constDeclaredAlign)
   if (!v)
@@ -715,15 +717,14 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
     Expr* length = static_cast<ArrayType*>(declared)->size;
     if (!length)
       return true;
-    ParsedFile* savedFile = currentFile;
-    currentFile = c->file ? c->file : currentFile;
     std::optional<int64_t> n;
     {
+      Restore<ParsedFile*> fileRestore(currentFile);
+      currentFile = c->file ? c->file : currentFile;
       ArgsScope lengthArgs(*this, &args);
       ConstContextScope lengthContext(*this, c);
       n = requiredInteger(length);
     }
-    currentFile = savedFile;
     return n && *n == 0;
   };
   // Whether no data member of the class is declared after m (an anonymous struct or union holds such members).
@@ -800,15 +801,14 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
       // type, and every use was "a bit-field whose place in its class is not known" (Unreal's FOctreeChildNodeSubset).
       if (Expr* widthExpr = m->kind == NodeKind::VariableDecl ? static_cast<VariableDecl*>(m)->bitfield : nullptr)
       {
-        ParsedFile* savedFile = currentFile;
-        currentFile = c->file ? c->file : currentFile;
         std::optional<int64_t> w;
         {
+          Restore<ParsedFile*> fileRestore(currentFile);
+          currentFile = c->file ? c->file : currentFile;
           ArgsScope widthArgs(*this, &args);
           ConstContextScope widthContext(*this, c);
           w = requiredInteger(widthExpr);
         }
-        currentFile = savedFile;
         if (!w)
           notConstant(m, "a bit field whose width is not a constant");
         const Ty* unit = types.unqualified(ft);
@@ -1115,15 +1115,14 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
       // `int a : 3; unsigned b : 4;` four bytes); each remembers its shift and width.
       // The width under the class's arguments, in its context: not the arguments of whichever
       // function asked for the layout first.
-      ParsedFile* savedFile = currentFile;
-      currentFile = c->file ? c->file : currentFile;
       std::optional<int64_t> w;
       {
+        Restore<ParsedFile*> fileRestore(currentFile);
+        currentFile = c->file ? c->file : currentFile;
         ArgsScope widthArgs(*this, &args);
         ConstContextScope widthContext(*this, c);
         w = requiredInteger(widthExpr);
       }
-      currentFile = savedFile;
       if (!w)
         notConstant(m, "a bit field whose width is not a constant");
       if (*w < 0)

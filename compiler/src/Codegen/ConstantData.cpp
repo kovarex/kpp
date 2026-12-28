@@ -1504,6 +1504,10 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
   // `static constexpr T ValuesPerOne = T(1) << Bits`: the initializer typed for this instantiation.
   Expr* value = classTy ? instanceInitializer(def, classArgs) : def->init;
   ParsedFile* saved = currentFile;
+  // (Put back where the definition fails too: each use tells that failure at its own place. Until 2026-12-30 the use that came first
+  // named the line of the global's file that its own token's number is in there: spec
+  // language/use_of_a_constant_whose_definition_failed_is_told_at_its_place.)
+  Restore<ParsedFile*> fileRestore(currentFile);
   currentFile = def->file;
   Restore<bool> requiredRestore(requiredConstant);
   requiredConstant = GlobalScope::constantRequired(v, def, t);

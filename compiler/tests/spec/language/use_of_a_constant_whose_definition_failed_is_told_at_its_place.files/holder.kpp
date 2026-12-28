@@ -1,0 +1,11 @@
+constexpr i32 GOOD = 4;
+template<i32 N>
+struct Room
+{
+  u8 bytes[N];
+};
+struct Held
+{
+  Room<4 / (GOOD - GOOD)> value;
+};
+inline constexpr Held held;

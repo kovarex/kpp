@@ -73,10 +73,9 @@ auto codegen::Emitter::boxesAlternative(ClassDecl* u, const TemplateArgs& args, 
   {
     ArgsScope scope(*this, &args);
     ConstContextScope context(*this, u);
-    ParsedFile* saved = currentFile;
+    Restore<ParsedFile*> fileRestore(currentFile);
     currentFile = u->file ? u->file : currentFile;
     limit = requiredInteger(u->inlineLimit);
-    currentFile = saved;
   }
   if (!limit || *limit <= 0)
     fail(at, "inline(N) of the typed union " + writtenName(u) + " is no constant positive number of bytes");
