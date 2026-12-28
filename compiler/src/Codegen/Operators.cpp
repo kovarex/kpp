@@ -575,13 +575,8 @@ auto codegen::Emitter::arithmetic(P op, Value l, Value r, Node* at) -> Value
   if (std::string refused = global.enumOperatorRefused(uint32_t(op), l.ty, r.ty); !refused.empty())
     fail(at, refused);
   const Ty* ct = op == P::Shl || op == P::Shr ? promoted(l.ty) : commonArithmetic(l.ty, r.ty);
-  {
-    bool outer = operandConversion;
-    operandConversion = true;
-    l = convert(l, ct, at);
-    r = convert(r, ct, at);
-    operandConversion = outer;
-  }
+  l = operandAs(l, ct, at);
+  r = operandAs(r, ct, at);
   bool isFloat = ct->kind == TyKind::Float;
   bool isUnsigned = ct->isUnsigned;
   if (!isFloat && ct->kind != TyKind::Bool && (checksUndefined(at) || checksOverflow(at)))
@@ -745,13 +740,8 @@ auto codegen::Emitter::compare(P op, Value l, Value r, Node* at) -> Value
     if (std::string refused = global.enumOperatorRefused(uint32_t(op), l.ty, r.ty); !refused.empty())
       fail(at, refused);
   const Ty* ct = (l.ty->kind == TyKind::Bool && r.ty->kind == TyKind::Bool) ? types.boolType() : commonArithmetic(l.ty, r.ty);
-  {
-    bool outer = operandConversion;
-    operandConversion = true;
-    l = convert(l, ct, at);
-    r = convert(r, ct, at);
-    operandConversion = outer;
-  }
+  l = operandAs(l, ct, at);
+  r = operandAs(r, ct, at);
   if (ct->kind == TyKind::Float)
   {
     const char* pred = op == P::EqEq ? "oeq" : op == P::NotEq ? "une" : op == P::Less ? "olt" : op == P::LessEq ? "ole" : op == P::Greater ? "ogt" : "oge";
