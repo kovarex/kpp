@@ -1,0 +1,58 @@
+// spec: design.md 8.2: the body of a `for constexpr` is instantiated once per element: a pointer of the element's type chooses the overload that it names for each element, and what a lambda in the body gives is known for each, in an instance of a template as in a function that is none
+// found 2026-12-24 by a table of loops: in any function "`pick` names several functions ..., and none of them is a int32(?)", and in a function template "a lambda converts only to a pointer to its own function, void(int32)*, not to int32(int32)*" and "a template argument of type void does not convert to int32", said of the body for no element
+constexpr i32 pick(i8) { return 1; }
+constexpr i32 pick(i32) { return 3; }
+constexpr i32 pick(i64) { return 4; }
+template<i32 N> struct Num { static constexpr i32 value = N; };
+
+template<typename T> constexpr i32 pointers(T from)
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i8, T, i64>)
+  {
+    i32 (*f)(X) = &pick;
+    sum = sum * 10 + f(X(from));
+  }
+  return sum;
+}
+template<typename T> constexpr i32 lambdas()
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i8, T, i64>)
+  {
+    constexpr i32 (*f)(i32) = [](i32 v) { return pick(X(v)); };
+    constexpr i32 n = f(1);
+    sum = sum * 100 + n * 10 + f(1);
+  }
+  return sum;
+}
+template<typename T> constexpr i32 arguments()
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i8, T, i64>)
+  {
+    constexpr auto f = [](i32 v) { return pick(X(v)); };
+    sum = sum * 10 + Num<f(1)>::value;
+  }
+  return sum;
+}
+constexpr i32 plain()
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i8, i32, i64>)
+  {
+    i32 (*f)(X) = &pick;
+    constexpr auto g = [](i32 v) { return pick(X(v)); };
+    sum = sum * 100 + f(X(1)) * 10 + Num<g(1)>::value;
+  }
+  return sum;
+}
+
+i32 main()
+{
+  std::println(pointers<i32>(1), " ", pointers<i8>(1), " ", Num<pointers<i32>(1)>::value);
+  std::println(lambdas<i32>(), " ", lambdas<i64>(), " ", Num<lambdas<i32>()>::value);
+  std::println(arguments<i32>(), " ", arguments<i64>(), " ", Num<arguments<i32>()>::value);
+  std::println(plain(), " ", Num<plain()>::value);
+  return 0;
+}
