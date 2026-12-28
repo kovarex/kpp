@@ -1,0 +1,113 @@
+// spec: what a lambda in a requirement declares, a class, an enumeration, an alias, is one type to all of its body: to its variables, the members of another class, parameters and nested lambdas
+// found 2026-12-25: with a table of lambdas that declare types, by where they stand: no such requirement was met, silently, 2 for each 1 here; asked of a static_assert, "static assertion failed"
+template<typename T> constexpr bool same(const T&, const T&) { return true; }
+constexpr bool same(...) { return false; }
+template<typename T, typename U> concept Same = std::isSame<T, U>;
+
+// (what a variable is initialized with converts to it)
+i32 formed()
+{
+  i32 n = 0;
+  n = n * 10 + (requires { [] { struct Row { i8 v = 1; }; Row row = Row(); return row.v; }(); } ? 1 : 2);
+  n = n * 10 + (requires { [] { enum class Kind : i8 { First, Second }; Kind kind = Kind::First; return i32(kind); }(); } ? 1 : 2);
+  n = n * 10 + (requires { [] { struct Row { i8 v = 1; static Row made() { return Row(); } }; Row row = Row::made(); return row.v; }(); } ? 1 : 2);
+  n = n * 10 + (requires { [] { struct Row { i8 v = 1; }; auto read = [](Row row) { return row.v; }; return read(Row()); }(); } ? 1 : 2);
+  n = n * 10 + (requires { [] { struct Row { i8 v = 1; }; return [] { Row row = Row(); return row.v; }(); }(); } ? 1 : 2);
+  n = n * 10 + (requires { { [] { struct Row { i8 v = 1; }; Row row = Row(); return i64(row.v); }() } -> Same<i64>; } ? 1 : 2);
+  return n;
+}
+// (and is the same type)
+i32 alike()
+{
+  i32 n = 0;
+  n = n * 10 + (requires { requires [] { struct Row { i8 v = 1; }; Row row; return same(row, Row()); }(); } ? 1 : 2);
+  n = n * 10 + (requires { requires [] { struct Row { i8 v = 1; }; struct Rows { Row row; }; Rows rows; return same(rows.row, Row()); }(); } ? 1 : 2);
+  n = n * 10 + (requires { requires [] { enum class Kind : i8 { First, Second }; Kind kind = Kind::First; return same(kind, Kind::Second); }(); } ? 1 : 2);
+  n = n * 10 + (requires { requires [] { struct Row { i8 v = 1; }; using Alias = Row; Alias row; return same(row, Row()); }(); } ? 1 : 2);
+  n = n * 10 + (requires { requires [] { struct Row { i8 v = 1; }; auto check = [](Row row) { return same(row, Row()); }; return check(Row()); }(); } ? 1 : 2);
+  n = n * 10 + (requires { requires [] { auto one = [] { return 1; }; using One = decltype(one); One two = one; return same(one, two); }(); } ? 1 : 2);
+  return n;
+}
+template<typename T> i32 inTemplate()
+{
+  i32 n = 0;
+  n = n * 10 + (requires { [] { struct Row { T v = T(1); }; Row row = Row(); return row.v; }(); } ? 1 : 2);
+  n = n * 10 + (requires (T t) { requires [] { struct Row { T v = T(1); }; Row row; return same(row, Row()) && sizeof(row) == sizeof(T); }(); } ? 1 : 2);
+  n = n * 10 + (requires { requires [] { enum class Kind : T { First, Second }; Kind kind = Kind::First; return same(kind, Kind::Second) && sizeof(kind) == sizeof(T); }(); } ? 1 : 2);
+  return n;
+}
+
+// (a lambda with an `auto` parameter around: what its body declares belongs to the lambda, not to the function)
+i32 inLambda()
+{
+  auto asked = [](auto k)
+  {
+    i32 n = 0;
+    n = n * 10 + (requires { [] { struct Row { i8 v = 1; }; Row row = Row(); return row.v; }(); } ? 1 : 2);
+    n = n * 10 + (requires { [] { enum class Kind : i8 { First, Second }; Kind kind = Kind::First; return i32(kind); }(); } ? 1 : 2);
+    n = n * 10 + (requires { requires [] { struct Row { i8 v = 1; }; Row row; return same(row, Row()); }(); } ? 1 : 2);
+    n = n * 10 + (requires { requires [] { struct Row { i8 v = 1; }; struct Rows { Row row; }; Rows rows; return same(rows.row, Row()); }(); } ? 1 : 2);
+    n = n * 10 + (requires { requires [] { { struct Row { i8 v = 1; }; using Alias = Row; Alias row; return same(row, Row()); } }(); } ? 1 : 2);
+    return n * 10 + i32(sizeof(k));
+  };
+  return asked(i8(1)) * 10 + asked(i32(1)) % 10;
+}
+
+// (wherever such a lambda stands in the requirement)
+struct Row { i64 a = 0; i64 b = 0; };
+template<i32 N> struct Num { static constexpr i32 value = N; };
+i32 places()
+{
+  i32 n = 0;
+  // the initializer of a capture
+  n = n * 10 + (requires { [x = [] { struct Row { i8 v = 1; }; Row row = Row(); return i32(sizeof(row)); }()] { return x; }(); } ? 1 : 2);
+  // a default argument of the lambda's
+  n = n * 10 + (requires { [](i32 v = [] { struct Row { i8 v = 1; }; Row row = Row(); return i32(sizeof(row)); }()) { return v; }(); } ? 1 : 2);
+  // two lambdas, each with its own
+  n = n * 10 + (requires { [] { struct Row { i8 v = 1; }; Row row = Row(); return i32(row.v); }() + [] { struct Row { i16 v = 1; }; Row row = Row(); return i32(row.v); }(); } ? 1 : 2);
+  // a generic one
+  n = n * 10 + (requires { [](auto k) { struct Row { i8 v = 1; }; Row row = Row(); return i32(row.v) + k; }(1); } ? 1 : 2);
+  // one with template parameters of its own
+  n = n * 10 + (requires { []<typename T>(T k) { struct Row { T v = T(1); }; Row row = Row(); return row.v + k; }(1); } ? 1 : 2);
+  // a member function of its class that names it
+  n = n * 10 + (requires { [] { struct Row { i8 v = 1; Row twice() const { Row row; row.v = this.v; return row; } }; Row row = Row().twice(); return i32(row.v); }(); } ? 1 : 2);
+  // a type requirement
+  n = n * 10 + (requires { typename Num<[] { struct Row { i8 v = 1; }; Row row = Row(); return i32(sizeof(row)); }()>; } ? 1 : 2);
+  return n;
+}
+// (and has its size, not the size of the program's class of its name)
+i32 sizes()
+{
+  i32 n = 0;
+  n = n * 10 + (requires { requires [] { struct Row { i8 v = 1; }; Row row; return sizeof(row) == 1; }(); } ? 1 : 2);
+  n = n * 10 + (requires { requires [] { struct Row { i8 v = 1; }; return sizeof(Row) == 1; }(); } ? 1 : 2);
+  n = n * 10 + (requires { requires [x = [] { struct Row { i8 v = 1; }; Row row; return sizeof(row); }()] { return x == 1; }(); } ? 1 : 2);
+  n = n * 10 + (requires { requires [](u64 v = [] { struct Row { i8 v = 1; }; Row row; return sizeof(row); }()) { return v == 1; }(); } ? 1 : 2);
+  n = n * 10 + (requires { requires [](auto k) { struct Row { i8 v = 1; }; Row row; return sizeof(row) + k == 2; }(1); } ? 1 : 2);
+  n = n * 10 + (requires { requires []<typename T>(T) { struct Row { T v = T(1); }; Row row; return sizeof(row) == sizeof(T); }(i16(1)); } ? 1 : 2);
+  n = n * 10 + (requires { requires [] { struct Row { i8 v = 1; }; return [] { Row row; return sizeof(row) == 1; }(); }(); } ? 1 : 2);
+  return n;
+}
+template<typename T> i32 instance()
+{
+  using Of = decltype([] { struct Row { T v = T(1); }; Row row = Row(); return row; }());
+  using Size = Num<i32(sizeof(decltype([] { struct Row { T v = T(1); T w = T(2); }; Row row = Row(); return row; }())))>;
+  Of of;
+  return i32(sizeof(of)) * 100 + Size::value;
+}
+template<typename T> struct Holder
+{
+  i32 member() const
+  {
+    return requires { requires [] { struct Row { T v = T(1); }; Row row = Row(); return sizeof(row) == sizeof(T) && same(row, Row()); }(); } ? 1 : 2;
+  }
+  i32 chosen() const requires (requires { requires [] { struct Row { T v = T(1); }; Row row = Row(); return sizeof(row) == 2 && same(row, Row()); }(); }) { return 1; }
+  i32 chosen() const { return 2; }
+};
+
+i32 main()
+{
+  std::println(formed(), " ", alike(), " ", inTemplate<i8>(), " ", inTemplate<i64>(), " ", inLambda());
+  std::println(places(), " ", sizes(), " ", instance<i8>(), " ", instance<i64>(), " ", Holder<i8>().member(), Holder<i64>().member(), " ", Holder<i8>().chosen(), Holder<i16>().chosen());
+  return 0;
+}
