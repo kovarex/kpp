@@ -1,0 +1,9 @@
+namespace Net
+{
+  extern Queue<i8> received;
+  decltype(sent) sent;
+  extern i16 limits[];
+  decltype(fixed) fixed = 9;
+  decltype(first) first = limits;
+  extern Queue<i16> far;
+}

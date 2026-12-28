@@ -1,0 +1,75 @@
+// spec: a variable, a variable template or a data member with the name of the class template in its type, `Many<T, N + 1> Many;`, has the template around it as its type, in constants, in requirements and in what is checked for an instance too: it is declared after its type ([basic.scope.pdecl])
+// found 2026-12-29: 'Many' is a variable, not a type; of a variable template "Many<int32, 1>: Many<int32, 2>: Many<int32, 3>: ..." without an end, as if its type were itself
+template<typename T, i32 N>
+requires(N > 1)
+struct Many
+{
+  i32 value = N * 100;
+  T other = T(N);
+};
+struct Plain
+{
+  i32 value = 7;
+};
+template<i32 V>
+struct Num
+{
+  static constexpr i32 value = V;
+};
+
+namespace In
+{
+  constexpr Many<i8, 3> Many{};
+  constexpr Plain Plain{};
+  constexpr i32 sum = Many.value + Plain.value;
+  Num<Many.value + 1> Num;
+}
+namespace Templates
+{
+  template<typename T, i32 N>
+  constexpr Many<T, N + 1> Many{};
+  template<i32 N>
+  Num<N * 2> Num;
+  constexpr i32 sum = Many<i32, 1>.value + Many<i32, 2>.value;
+}
+namespace Changed
+{
+  template<typename T, i32 N>
+  Many<T, N + 1> Many;
+}
+template<typename T>
+struct Owner
+{
+  static constexpr Many<T, 5> Many{};
+  static constexpr Plain Plain{};
+  static constexpr i32 sum = This::Many.value + This::Plain.value;
+  template<i32 N>
+  static constexpr Num<N * i32(sizeof(T))> Num{};
+};
+template<typename T, i32 N>
+struct Members
+{
+  Many<T, N> Many;
+  Num<N>* Num = nullptr;
+  i32 total() const { return this.Many.value + i32(this.Many.other) + (this.Num ? 1 : 0); }
+};
+template<typename T, i32 N>
+concept CanBeMany = requires { Changed::Many<T, N>; };
+template<typename T>
+i32 local(T t)
+{
+  constexpr Many<T, 6> Many{};
+  Num<Many.value + 2> Num;
+  return Num.value + i32(t);
+}
+
+i32 main()
+{
+  std::println(In::sum, " ", In::Num.value, " ", In::Many.value, " ", Num<In::sum>::value);
+  std::println(Templates::Many<i32, 1>.value, " ", Templates::Many<i64, 5>.value, " ", Templates::sum, " ", Templates::Num<4>.value, " ", sizeof(Templates::Many<i64, 1>));
+  Changed::Many<i8, 1>.value += 5;
+  std::println(Changed::Many<i8, 1>.value, " ", Changed::Many<i8, 2>.value, " ", sizeof(Changed::Many<i8, 1>), " ", CanBeMany<i32, 0>, " ", CanBeMany<i32, 1>);
+  std::println(Owner<i16>::sum, " ", Num<Owner<i16>::Many.value>::value, " ", Owner<i16>::Num<3>.value, " ", sizeof(Owner<i64>::Many));
+  std::println(Members<i8, 2>().total(), " ", Members<f64, 4>().total(), " ", local(i8(1)), " ", local(i64(2)));
+  return 0;
+}

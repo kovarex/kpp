@@ -2446,7 +2446,7 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
     if (!v->type)
       return std::nullopt;
     LocalStack ofDeclaration(v);
-    const Ty* t = convertType(v->type, contextOf(v, ofDeclaration, nullptr), depth + 1);
+    const Ty* t = writtenType(v, ofDeclaration, contextOf(v, ofDeclaration, nullptr), depth + 1);
     // A const object's value, and what a reference to const refers to ([expr.const] 5.9, 5.13); a volatile object's is read
     // where the program runs alone. (Until 2026-12-29 `const volatile i32 port = 5;` was 5 wherever it was read, no load of it,
     // silently, and `u8{limit}` of a `const i32& limit = LIMIT;` was cut: the reference had no value to look at.)
@@ -2537,7 +2537,7 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
         return known->second;
     }
     Expr* init = constInitializerOf(def, ofClass.empty() ? nullptr : &ofClass);
-    const Ty* declaredType = convertType(v->type, declared, depth + 1);
+    const Ty* declaredType = writtenType(v, declaredParams, declared, depth + 1);
     Restore requiredRestore(constRequired);
     constRequired = constRequired || constantRequired(v, def, declaredType);
     std::optional<ConstValue> value;

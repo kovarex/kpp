@@ -1,0 +1,34 @@
+// spec: what the type of a data member or of a variable template gives a template is asked for each instance where the variable has the template's own name too, `Many<T, N> Many;`, as where it has another
+// error: a_variables_own_name_in_its_type_does_not_hide_a_refused_argument_is_error.kpp:14: error: Many<int32, 1>: the requires clause of Many is not satisfied
+// error: a_variables_own_name_in_its_type_does_not_hide_a_refused_argument_is_error.kpp:19: error: Many<int32, 0>: the requires clause of Many is not satisfied
+// error: a_variables_own_name_in_its_type_does_not_hide_a_refused_argument_is_error.kpp:33: error: Many<int32, -1>: Many<int32, -2>: the requires clause of Many is not satisfied
+template<typename T, i32 N>
+requires(N > 1)
+struct Many
+{
+  i32 own = N;
+};
+template<typename T, i32 N>
+struct Pointer
+{
+  Many<T, N>* Many = nullptr; // (until 2026-12-29 not asked)
+};
+template<typename T, i32 N>
+struct Object
+{
+  Many<T, N * 2> Many;
+};
+namespace In
+{
+  template<typename T, i32 N>
+  Many<T, N * 2> Many;
+}
+i32 main()
+{
+  Pointer<i32, 1> pointer;
+  Object<i32, 0> object;
+  (void)pointer;
+  (void)object;
+  return In::Many<i32, 1>.own +
+         In::Many<i32, -1>.own;
+}
