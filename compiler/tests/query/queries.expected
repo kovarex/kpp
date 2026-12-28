@@ -2436,6 +2436,12 @@ calls deeper than depth 2, not followed (1)
 
 Helper::help calls 0 functions through 2 calls or fewer (a virtual call: every override; the destructors it runs too)
 
+> callees tierNumber tierAbove
+tierNumber calls 1 function in its own code (a virtual call: every override; the destructors it runs too)
+  Tier::operator int32  src/Reached.kpp:150  (called at src/Reached.kpp:155)
+
+tierAbove calls 0 functions in its own code (a virtual call: every override; the destructors it runs too)
+
 > graph --under src/Unnamed.kpp --format jsonl
 {"record":"function","id":"Lid::Lid()","name":"Lid::Lid","kind":"constructor","file":"src/Unnamed.kpp","line":5,"endLine":5}
 {"record":"function","id":"Lid::Lid(const Lid&)","name":"Lid::Lid","kind":"constructor","file":"src/Unnamed.kpp","line":6,"endLine":6}
@@ -3554,7 +3560,7 @@ function Ledger::add  src/Ledger.kpp:80-84
   }
 
 > changed --stamp stamp.txt
-note: the stamp of 386 functions and classes is written to <project>/stamp.txt
+note: the stamp of 390 functions and classes is written to <project>/stamp.txt
 
 > changed --since stamp.txt
 functions whose code changed (0)

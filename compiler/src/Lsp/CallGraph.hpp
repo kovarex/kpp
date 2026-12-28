@@ -3580,7 +3580,7 @@ struct CallGraph
         if (!this->usable(part) || part->kind == TyKind::Pointer)
           return;
         const Ty* operand = this->g.types.lref(this->g.types.qualified(part, true, false));
-        if (!this->compared(operand, operand, name, punctuator, token, true) && (this->g.classOf(part) || part->kind == TyKind::Enum))
+        if (!this->compared(operand, operand, name, punctuator, token, true) && this->g.classOf(part))
           this->toBuiltin(operand, this->g.types.intType(32, false), token);
       });
       --this->nesting;
@@ -4563,12 +4563,6 @@ struct CallGraph
     {
       const Ty* t = this->bare(from);
       const Ty* in = nullptr;
-      if (t->kind == TyKind::Enum)
-      {
-        if (FunctionDecl* f = this->enumConversion(t, to, false))
-          this->runs(f, nullptr, {}, How::Conversion, token);
-        return;
-      }
       using Kind = GlobalScope::ConversionKind;
       const bool pointer = to && to->kind == TyKind::Pointer;
       FunctionDecl* f = to ? this->g.global.chooseConversion(from, to, Kind::ToType, false, &in) : nullptr;
@@ -4648,13 +4642,16 @@ struct CallGraph
       const Ty* right = this->bare(b->rhs->ty);
       ClassDecl* r = this->g.classOf(right);
       const bool equal = op == P::EqEq || op == P::NotEq;
-      if ((l || r) && (equal || op == P::Less || op == P::Greater || op == P::LessEq || op == P::GreaterEq || op == P::Spaceship))
+      const bool comparison = equal || op == P::Less || op == P::Greater || op == P::LessEq || op == P::GreaterEq || op == P::Spaceship;
+      if ((l || r) && comparison)
         if (this->compared(this->typeOf(b->lhs), this->typeOf(b->rhs), equal ? "operator==" : "operator<=>", equal ? P::EqEq : P::Spaceship, b->token))
           return;
-      if (left != right && left->kind == TyKind::Enum)
-        this->toBuiltin(b->lhs, right, b->token);
-      if (left != right && right->kind == TyKind::Enum)
-        this->toBuiltin(b->rhs, left, b->token);
+      // An explicit type beside another type compares as what its implicit conversion gives (design.md 33). An enumeration's
+      // value is its number to every built-in operator: no conversion function of its own runs.
+      if (left != right && comparison)
+        for (const Ty* t : {left, right})
+          if (FunctionDecl* f = this->enumConversion(t, nullptr, false))
+            this->runs(f, nullptr, {}, How::Conversion, b->token);
       if (l)
         this->toBuiltin(b->lhs, r ? this->g.types.intType(32, false) : right, b->token);
       if (r)

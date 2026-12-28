@@ -1,0 +1,69 @@
+// spec: a kpp enumeration's own conversion function converts its value where the code asks for that type; what the language reads of the value itself is its number: a `switch`, `a < b`, `a == b` and `a <=> b`, an array's index, a bit field, and the built-in operators of an `enum` without `class`
+// found 2026-12-28 while a table of enumerations was read: with an `operator i32()` that gives another number a `switch` ran another case, `a < b` compared what the function gives, an index was that number and a bit field held it, silently, and `switch (this)` in the function itself called it without end; design.md 8.4
+template<i32 N> struct Num { static constexpr i32 value = N; };
+enum class Step : i32
+{
+  { Down = 1, Up = 6 }
+  constexpr implicit operator i32() const
+  {
+    switch (this)
+    {
+      case Down: return 6;
+      case Up: return 1;
+    }
+  }
+};
+enum class Small : u8
+{
+  { None = 0, First = 2, Second = 5 }
+  constexpr operator u8() const { return this == First ? u8(5) : this < Second ? u8(9) : u8(2); }
+};
+enum Plain : i32
+{
+  { Low = 1, High = 4 }
+  constexpr operator i32() const { return this == Low ? 40 : 10; }
+};
+constexpr i32 number(Step s) { switch (s) { case Step::Down: return 1; case Step::Up: return 6; } }
+constexpr i32 number(Small s) { switch (s) { case Small::None: return 0; case Small::First: return 2; case Small::Second: return 5; } }
+constexpr i32 number(Plain s) { switch (s) { case Low: return 1; case High: return 4; } }
+constexpr i32 otherwise(Step s) { switch (s) { case Step::Down: return 1; default: return 6; } }
+template<typename E> constexpr i32 compared(E a, E b)
+{
+  return (a == b ? 1 : 0) + (a != b ? 10 : 0) + (a < b ? 100 : 0) + (a <= b ? 1000 : 0) + (a > b ? 10000 : 0) + (a >= b ? 100000 : 0);
+}
+template<typename E> constexpr i32 ordered(E a, E b) { return (a <=> b) < 0 ? 1 : (a <=> b) > 0 ? 2 : 3; }
+template<typename E> constexpr i32 indexed(E e)
+{
+  constexpr i32 cells[8] = {10, 11, 12, 13, 14, 15, 16, 17};
+  return cells[e];
+}
+struct Bits { Step step : 4 = Step::Down; Small small : 4 = Small::None; };
+constexpr i32 packed(Step s, Small t)
+{
+  Bits bits;
+  bits.step = s;
+  bits.small = t;
+  return number(bits.step) * 10 + number(bits.small);
+}
+constexpr i32 computed(Plain p) { return (p + 100) * 1000 + (p | 8) * 10 + (p == 1 ? 1 : 0) + -p + (p << 1); }
+
+i32 main()
+{
+  Step down = Step::Down, up = Step::Up;
+  Small first = Small::First, second = Small::Second;
+  Plain low = Low, high = High;
+  std::println("switch ", number(down), number(up), number(first), number(second), number(low), number(high), otherwise(down), otherwise(up), " constant ",
+               Num<number(Step::Down)>::value, Num<number(Step::Up)>::value, Num<number(Small::First)>::value, Num<number(Small::Second)>::value, Num<number(Low)>::value,
+               Num<number(High)>::value, Num<otherwise(Step::Down)>::value, Num<otherwise(Step::Up)>::value);
+  std::println("compared ", compared(down, up), " ", compared(first, second), " ", compared(low, high), " constant ", Num<compared(Step::Down, Step::Up)>::value, " ",
+               Num<compared(Small::First, Small::Second)>::value, " ", Num<compared(Low, High)>::value);
+  std::println("ordered ", ordered(down, up), ordered(second, first), ordered(low, high), " constant ", Num<ordered(Step::Down, Step::Up)>::value,
+               Num<ordered(Small::Second, Small::First)>::value, Num<ordered(Low, High)>::value);
+  std::println("indexed ", indexed(down), " ", indexed(second), " ", indexed(high), " constant ", Num<indexed(Step::Down)>::value, " ", Num<indexed(Small::Second)>::value, " ",
+               Num<indexed(High)>::value);
+  std::println("packed ", packed(down, second), " ", packed(up, first), " constant ", Num<packed(Step::Down, Small::Second)>::value, " ", Num<packed(Step::Up, Small::First)>::value);
+  std::println("computed ", computed(low), " ", computed(high), " constant ", Num<computed(Low)>::value, " ", Num<computed(High)>::value);
+  std::println("converted ", i32(down), i32(up), " ", u8(first), u8(second), " ", i32(low), " ", i32(high), " constant ", Num<i32(Step::Down)>::value, Num<i32(Step::Up)>::value, " ",
+               Num<u8(Small::First)>::value, Num<u8(Small::Second)>::value, " ", Num<i32(Low)>::value, " ", Num<i32(High)>::value);
+  return 0;
+}

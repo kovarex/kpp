@@ -279,6 +279,22 @@ auto codegen::Emitter::foldConst(Expr* e) -> std::optional<ConstValue>
   return v;
 }
 
+auto codegen::Emitter::foldInitializer(Expr* e, const Ty* t) -> std::optional<ConstValue>
+{
+  std::optional<ConstValue> v = foldConst(e);
+  const Ty* given = v && v->type ? types.unqualified(types.stripRef(v->type)) : nullptr;
+  if (!given || given->kind != TyKind::Enum || given == types.unqualified(t) || !global.enumConversion(given, t, true))
+    return foldAs(std::move(v), t);
+  // (Until 2026-12-29 the number of e's own value, SILENT: `static const Dir d = Side::Left;` was the Dir of Left's number.)
+  const TemplateArgs none;
+  bool layoutFailed = false;
+  v = global.evaluateInitializer(t, e, currentFile, constContext ? constContext : typingContext(), currentArgs ? *currentArgs : none,
+                                 foldHooks(e, layoutFailed));
+  if (!v && layoutFailed)
+    throw Unsupported{}; // (as foldConst)
+  return v;
+}
+
 auto codegen::Emitter::enumeratorNamed(EnumeratorDecl* en, Expr* e) -> int64_t
 {
   for (Decl* p = en->parent; p; p = p->parent)

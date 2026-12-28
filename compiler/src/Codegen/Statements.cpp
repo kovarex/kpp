@@ -161,7 +161,7 @@ auto codegen::Emitter::staticConstant(VariableDecl* v, const Ty* t) -> std::opti
   // memory allocated and fail).
   if (st->kind == TyKind::Int || st->kind == TyKind::Char || st->kind == TyKind::Enum || st->kind == TyKind::Float || st->kind == TyKind::Bool)
   {
-    std::optional<ConstValue> c = foldAs(foldConst(v->init), st);
+    std::optional<ConstValue> c = foldInitializer(v->init, st);
     if (!c || !c->isScalar())
       return std::nullopt;
     if (st->kind == TyKind::Float)

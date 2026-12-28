@@ -3382,7 +3382,11 @@ auto GlobalScope::Impl::constCastValue(const Ty* t, Expr* operand, const TypeCon
     }
   }
   if (form != CastForm::Reinterpret)
+  {
     constTemporary(operand, v); // (`(void)make()`)
+    if (const std::optional<std::optional<ConstValue>> own = constEnumConversion(*v, t, true, depth, true))
+      return *own;
+  }
   std::optional<ConstValue> made = constConverted(v, t);
   return made ? made : constCastPointer(*v, t);
 }
