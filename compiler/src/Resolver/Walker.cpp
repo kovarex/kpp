@@ -4861,7 +4861,7 @@ auto GlobalScope::Impl::Walker::checkValueArgumentsFit(NamedType* t, const Looku
              concrete && !picks && !p->isType && p->valueType && (!known(a) || (a->kind == TyKind::Pack && !std::all_of(a->args.begin(), a->args.end(), known))) &&
              !instancesTell(written, p, earlier.pairs.empty() ? nullptr : &earlier))
     {
-      const std::string what = a && a->isRefused() && !why.empty() ? " names no function: " + why + " ([temp.deduct.general] 8)"
+      const std::string what = a && a->isRefused() && !why.empty() ? " " + why + (why.starts_with("names no function") ? " ([temp.deduct.general] 8)" : "")
                                                                    : " is a constant the compiler could not evaluate" + (why.empty() ? std::string() : " (" + why + ")");
       reportName(written->token, "the argument for " + (p->name != UINT32_MAX ? std::string(symbols.name(p->name)) : "parameter " + std::to_string(at - first + 1)) +
                                      " of " + impl.debugName(last.symbol) + what,
@@ -9728,7 +9728,7 @@ auto GlobalScope::Impl::Walker::takesWritten(Span<Decl*> params, Decl* owner, co
       none = Impl::constWhy();
     }
     *why = "a template argument for its " + (p->name != UINT32_MAX ? std::string(symbols.name(p->name)) : std::string("parameter")) + ", " +
-           (none.empty() ? otherKindText(one, p) : "a constant parameter, names no function: " + none);
+           (none.empty() ? otherKindText(one, p) : "a constant parameter, " + none);
   }
   if (!takes)
     narrowed = Narrowing{};
@@ -23732,13 +23732,19 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
           args = static_cast<BraceInitExpr*>(v->init)->args;
         else
           copyInit = initTy && initTy->isKnown();
-        const WalkedArgs walked(*this, args);
-        std::vector<const Ty*> argTypes = copyInit ? std::vector<const Ty*>{argumentType(v->init, initTy, types)} : argTypesOf(args);
+        // (Which of several functions `Marked m = &over;` means, its class's constructors tell as in the other forms: until 2026-12-28 it was
+        // the first, silently.)
+        const Span<Expr*> from = copyInit ? Span<Expr*>{&v->init, 1} : args;
+        std::vector<const Ty*> given;
+        for (const Expr* a : from)
+          given.push_back(copyInit ? initTy : a ? a->ty : nullptr);
+        const WalkedArgs walked(*this, from, std::move(given));
+        const std::vector<const Ty*> argTypes = argTypesOf(from);
         // `T x = ...` and `T x = {...}` copy-initialise: an explicit deduction guide is none for them.
         const bool direct = !v->init || (v->init->kind == NodeKind::FunctionalCastExpr && static_cast<FunctionalCastExpr*>(v->init)->type == v->type) || v->bracedInit;
         const bool braces = v->init && v->init->kind == NodeKind::BraceInitExpr;
         const ClassInit init = direct ? ClassInit::Direct : braces ? ClassInit::CopyList : ClassInit::Copy;
-        const Ty* list = braces ? braceListType(v->init, impl.braceListDecl(), types) : nullptr;
+        const Ty* list = braces ? impl.listGiven(static_cast<BraceInitExpr*>(v->init), argTypes) : nullptr;
         std::string tied;
         const Ty* deduced = impl.deduceClassArgs(declared, argTypes, init, list, &tied);
         // `Box b = 7;` where only `Box b(7)` deduces: an explicit constructor's guide is none for a copy
@@ -23776,7 +23782,10 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
           deducedHere = deduced; // the uses in this walk (a template instance's body asks under its substitution)
         }
       }
-      if (v->init && declared && declared->isKnown() && !impl.containsAuto(declared) && !probesSharedNodes())
+      // (A type that the initializer gives chooses no function for it: until 2026-12-28 `constexpr auto CALL = &over;` of several functions,
+      // whose type was asked for before this walk, was the first of them, silently.)
+      const bool typeWritten = !v->type || !Impl::astMentionsAuto(v->type);
+      if (v->init && typeWritten && declared && declared->isKnown() && !impl.containsAuto(declared) && !probesSharedNodes())
       {
         const Ty* asWalked = v->init->ty;
         bindTemplateAddresses(v->init, declared); // `const Expr& (*binary)(const Expr&, const Expr&) = construct<Add>;`

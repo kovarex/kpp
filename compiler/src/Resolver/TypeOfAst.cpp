@@ -6110,7 +6110,8 @@ bool CheckerError::missesName() const
   auto holds = [&](std::string_view text) { return said.find(text) != std::string_view::npos; };
   return !this->follows && (said.ends_with("' is not declared") || holds("' is private to ") || holds(" has no member '") ||
                             holds("' names no class, enumeration or namespace") || holds(", not a type") || holds(", not a value") ||
-                            holds("([temp.arg.type] 1)") || holds(", a constant parameter, is ") || said.starts_with("`this` in ") ||
+                            holds("([temp.arg.type] 1)") || holds(", a constant parameter, is ") || holds(" names no function: ") ||
+                            holds(", and nothing here gives the type that chooses ") || said.starts_with("`this` in ") ||
                             holds(", and this call gives it none") || said.starts_with("there is no ") ||
                             said.starts_with("a function cannot return ") || said.starts_with("new makes no object of "));
 }
