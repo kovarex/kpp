@@ -579,22 +579,10 @@ auto codegen::Emitter::noteTableUser(const std::string& table) -> void
     users.push_back(hash);
 }
 
-auto codegen::Emitter::descriptorName(const std::string& descriptor) -> std::string
+auto codegen::Emitter::typeNameConstant(const std::string& name, const std::string& printed, const std::string& irName) -> std::string
 {
-  std::string n = newTemp();
-  append(fn, "  ", n, " = load ptr, ptr ", descriptor, "\n");
-  return n;
-}
-
-auto codegen::Emitter::typeIdentity(const Ty* type) -> std::string
-{
-  std::string key = irString(type);
-  std::string name = "@\"kpp.typeid." + key + "\"";
-  auto tables = tablesLock(); // (vtablesIn, tableUsers: a table of the module's, as a descriptor is)
-  noteTableUser(name);
-  if (!vtablesIn[currentModule].insert(name).second)
-    return name;
-  std::string bytes = key + '\0', escaped;
+  const std::string bytes = printed + '\0' + (irName == printed ? std::string() : irName + '\0');
+  std::string escaped;
   for (unsigned char c : bytes)
     if (c >= 0x20 && c < 0x7f && c != '"' && c != '\\')
       escaped += char(c);
@@ -604,8 +592,21 @@ auto codegen::Emitter::typeIdentity(const Ty* type) -> std::string
       snprintf(hex, sizeof hex, "\\%02X", c);
       escaped += hex;
     }
-  moduleDecls[currentModule] += "$" + name.substr(1) + " = comdat any\n" + name + " = linkonce_odr constant [" + std::to_string(bytes.size()) +
-                                " x i8] c\"" + escaped + "\", comdat\n";
+  return "$" + name.substr(1) + " = comdat any\n" + name + " = linkonce_odr unnamed_addr constant [" + std::to_string(bytes.size()) + " x i8] c\"" + escaped +
+         "\", comdat\n";
+}
+
+auto codegen::Emitter::typeIdentity(const Ty* type) -> std::string
+{
+  const std::string key = irString(type);
+  std::string name = "@\"kpp.typeid." + key + "\"";
+  auto tables = tablesLock(); // (vtablesIn, tableUsers: a table of the module's, as a descriptor is)
+  noteTableUser(name);
+  if (!vtablesIn[currentModule].insert(name).second)
+    return name;
+  const std::string nameConstant = "@\"kpp.typeid." + key + ".name\"";
+  moduleDecls[currentModule] += "$" + name.substr(1) + " = comdat any\n" + name + " = linkonce_odr constant { ptr, ptr } { ptr " + nameConstant + ", ptr " +
+                                name + " }, comdat\n" + typeNameConstant(nameConstant, types.toString(type, &symbols), key);
   return name;
 }
 
@@ -689,7 +690,7 @@ auto codegen::Emitter::dynamicCastFunctions() -> std::string
          "entry:\n  %st = alloca [5 x i64]\n  %isnull = icmp eq ptr %obj, null\n  br i1 %isnull, label %fail, label %start\n"
          "start:\n  %vt = load ptr, ptr %obj\n  %tp = getelementptr inbounds ptr, ptr %vt, i64 -2\n  %top = load ptr, ptr %tp\n"
          "  %topi = ptrtoint ptr %top to i64\n  %dp = getelementptr inbounds ptr, ptr %vt, i64 -1\n  %d = load ptr, ptr %dp\n"
-         "  %plainp = getelementptr inbounds i8, ptr %d, i64 16\n  %plain = load i64, ptr %plainp\n  %isPlain = icmp ne i64 %plain, 0\n"
+         "  %plainp = getelementptr inbounds i8, ptr %d, i64 24\n  %plain = load i64, ptr %plainp\n  %isPlain = icmp ne i64 %plain, 0\n"
          "  br i1 %isPlain, label %search, label %walk\n"
          "search:\n  %off = call i64 @kpp.basesearch(ptr %d, ptr %target)\n  %found = icmp sge i64 %off, 0\n  br i1 %found, label %ok, label %fail\n"
          "walk:\n  store i64 -1, ptr %st\n  %count = getelementptr inbounds i8, ptr %st, i64 8\n  store i64 0, ptr %count\n"
@@ -706,10 +707,10 @@ auto codegen::Emitter::dynamicCastFunctions() -> std::string
          "$kpp.dyncast.walk = comdat any\n"
          "define linkonce_odr i1 @kpp.dyncast.walk(ptr %d, i64 %at, i1 %pub, ptr %source, i64 %sourceAt, ptr %target, ptr %st) comdat {\n"
          "entry:\n  %isClass = icmp eq ptr %d, %source\n  %isPlace = icmp eq i64 %at, %sourceAt\n  %isSource = and i1 %isClass, %isPlace\n"
-         "  %np = getelementptr inbounds i8, ptr %d, i64 8\n  %n = load i64, ptr %np\n  br label %loop\n"
+         "  %np = getelementptr inbounds i8, ptr %d, i64 16\n  %n = load i64, ptr %np\n  br label %loop\n"
          "loop:\n  %i = phi i64 [ 0, %entry ], [ %i1, %body ]\n  %has = phi i1 [ %isSource, %entry ], [ %has1, %body ]\n"
          "  %more = icmp slt i64 %i, %n\n  br i1 %more, label %body, label %done\n"
-         "body:\n  %skip = mul i64 %i, 24\n  %first = getelementptr inbounds i8, ptr %d, i64 24\n  %e = getelementptr inbounds i8, ptr %first, i64 %skip\n"
+         "body:\n  %skip = mul i64 %i, 24\n  %first = getelementptr inbounds i8, ptr %d, i64 32\n  %e = getelementptr inbounds i8, ptr %first, i64 %skip\n"
          "  %b = load ptr, ptr %e\n  %op = getelementptr inbounds i8, ptr %e, i64 8\n  %o = load i64, ptr %op\n"
          "  %fp = getelementptr inbounds i8, ptr %e, i64 16\n  %f = load i64, ptr %fp\n  %isPublic = icmp ne i64 %f, 0\n"
          "  %sub = add i64 %at, %o\n  %subPublic = and i1 %pub, %isPublic\n"
@@ -726,9 +727,9 @@ auto codegen::Emitter::dynamicCastFunctions() -> std::string
          "$kpp.basesearch = comdat any\n"
          "define linkonce_odr i64 @kpp.basesearch(ptr %d, ptr %target) comdat {\n"
          "entry:\n  %same = icmp eq ptr %d, %target\n  br i1 %same, label %yes, label %scan\n"
-         "scan:\n  %np = getelementptr inbounds i8, ptr %d, i64 8\n  %n = load i64, ptr %np\n  br label %loop\n"
+         "scan:\n  %np = getelementptr inbounds i8, ptr %d, i64 16\n  %n = load i64, ptr %np\n  br label %loop\n"
          "loop:\n  %i = phi i64 [ 0, %scan ], [ %i1, %next ]\n  %more = icmp slt i64 %i, %n\n  br i1 %more, label %body, label %no\n"
-         "body:\n  %at = mul i64 %i, 24\n  %at1 = add i64 %at, 24\n  %e = getelementptr inbounds i8, ptr %d, i64 %at1\n  %b = load ptr, ptr %e\n"
+         "body:\n  %at = mul i64 %i, 24\n  %at1 = add i64 %at, 32\n  %e = getelementptr inbounds i8, ptr %d, i64 %at1\n  %b = load ptr, ptr %e\n"
          "  %op = getelementptr inbounds i8, ptr %e, i64 8\n  %o = load i64, ptr %op\n  %r = call i64 @kpp.basesearch(ptr %b, ptr %target)\n"
          "  %hit = icmp sge i64 %r, 0\n  br i1 %hit, label %found, label %next\n"
          "found:\n  %sum = add i64 %r, %o\n  ret i64 %sum\n"

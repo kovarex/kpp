@@ -27087,7 +27087,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         return record(e, types.pointer(types.qualified(types.charType(), true, false)));
       }
       if (Decl* info = impl.typeInfoDecl())
-        return record(e, types.classType(info, {})); // the library's TypeInfo; the code generator fills in the name
+        return record(e, types.lref(types.qualified(types.classType(info, {}), true, false))); // the library's TypeInfo, an lvalue
       return record(e, unknown(Why::Unsupported));
     }
     case NodeKind::FoldExpr:

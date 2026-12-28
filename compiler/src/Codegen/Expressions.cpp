@@ -915,20 +915,21 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
         }
         return {cStringConstant(text), e->ty};
       }
-      const Ty* infoTy = e->ty ? types.stripRef(e->ty) : nullptr;
+      // An lvalue: the type's TypeInfo, an object that lives as long as the program ([expr.typeid] 1). A class's descriptor begins with it
+      // (descriptorFor), any other type has a constant of its own (typeIdentity). Until 2026-12-28 it was a temporary, so
+      // `const std::TypeInfo& type() const { return typeid(T); }` gave a reference to an object that had ended, silently: two types
+      // compared equal (spec classes/typeid_names_an_object_that_lives_as_long_as_the_program).
+      const Ty* infoTy = e->ty ? types.unqualified(types.stripRef(e->ty)) : nullptr;
       if (!isClass(infoTy))
         unsupported(e, "typeid without the library's TypeInfo class");
-      std::string namePtr, identity = "null";
+      std::string object;
       const Ty* staticTy = nullptr;
       if (t->operandDecl)
       {
         // typeid(q): the parser read the variable as a type name; the resolver found it.
         const Ty* xt = t->operandType ? types.stripRef(t->operandType) : nullptr;
         if (isClass(xt) && structFor(xt, e).polymorphic)
-        {
-          identity = loadSlot(addressOfDecl(t->operandDecl, e), -1);
-          namePtr = descriptorName(identity);
-        }
+          object = loadSlot(addressOfDecl(t->operandDecl, e), -1);
         else
           staticTy = xt;
       }
@@ -947,50 +948,45 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
         {
           // The dynamic type: slot -1 of the object's vtable. `typeid(*p)` of a null p throws
           // bad_typeid ([expr.typeid] 3).
-          std::string object = lvalue(x);
+          std::string operand = lvalue(x);
           Expr* inner = x;
           while (inner->kind == NodeKind::ParenExpr)
             inner = static_cast<ParenExpr*>(inner)->inner;
           if (inner->kind == NodeKind::UnaryExpr && !static_cast<UnaryExpr*>(inner)->isKeyword && P(static_cast<UnaryExpr*>(inner)->op) == P::Star)
           {
             std::string isNull = newTemp(), nullL = newLabel("typeid.null"), okL = newLabel("typeid.ok");
-            append(fn, "  ", isNull, " = icmp eq ptr ", object, ", null\n");
+            append(fn, "  ", isNull, " = icmp eq ptr ", operand, ", null\n");
             append(fn, "  br i1 ", isNull, ", label %", nullL, ", label %", okL, "\n");
             startBlock(nullL);
             throwFromLibrary("throwBadTypeid", e, "typeid of the object a null pointer points to");
             blockTerminated = true;
             startBlock(okL);
           }
-          identity = loadSlot(object, -1);
-          namePtr = descriptorName(identity);
+          object = loadSlot(operand, -1);
         }
         else
           staticTy = xt;
       }
-      if (namePtr.empty())
+      if (object.empty())
       {
         if (!staticTy || !staticTy->isKnown() || staticTy->kind == TyKind::Pack || types.isDependent(staticTy))
           unsupported(e, "typeid of an unknown type (operand: " + std::string(t->operand ? nodeKindName(t->operand->kind) : "none") + ", " +
                              (staticTy ? types.toString(staticTy, &symbols) : std::string("no type")) + ")");
-        namePtr = cStringConstant(types.toString(types.unqualified(staticTy), &symbols));
         // (a type's name does not tell it from another's of the name: a class's descriptor does, a constant of its own any
         // other type's, `a::Foo*` beside `b::Foo*`, `a::Mode` beside `b::Mode`; until 2026-12-01 such a type had none and
         // TypeInfo compared the names, the short ones, equal: classes/typeid_tells_types_of_one_name_apart)
         if (const Ty* cls = types.unqualified(staticTy); isClass(cls) && !declaredOnly(cls))
         {
-          identity = descriptorFor(cls, e);
+          object = descriptorFor(cls, e);
           useDescriptor(structFor(cls, e));
         }
         else
-          identity = typeIdentity(cls);
+          object = typeIdentity(cls);
       }
-      std::string slot = newObjectSlot(infoTy, e);
       const StructInfo& info = structFor(infoTy, e);
-      if (info.fieldDecls.size() < 2)
-        unsupported(e, "a TypeInfo class without its name and identity fields");
-      append(fn, "  store ptr ", namePtr, ", ptr ", gep(info.name, slot, fieldIndexOf(info, info.fieldDecls[0])), "\n");
-      append(fn, "  store ptr ", identity, ", ptr ", gep(info.name, slot, fieldIndexOf(info, info.fieldDecls[1])), "\n");
-      return {slot, infoTy, true};
+      if (info.fieldDecls.size() != 2 || info.fieldTypes.size() != 2 || info.fieldTypes[0]->kind != TyKind::Pointer || info.fieldTypes[1]->kind != TyKind::Pointer)
+        unsupported(e, "typeid with a library's TypeInfo that is not its name and its identity, two pointers");
+      return {object, infoTy, false};
     }
     case NodeKind::NoexceptExpr:
     {

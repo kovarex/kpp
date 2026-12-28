@@ -1,0 +1,59 @@
+// spec: typeid gives an lvalue, the TypeInfo of its type, an object that lives as long as the program ([expr.typeid] 1): a function returns a reference to it and a pointer holds its address, for a type, for an expression and for an object's dynamic type; clang prints the same but for the names
+// (Until 2026-12-28 it was a temporary: what each `type()` and `idOf<T>()` below returned named it after its end, without a message. In a debug
+// build every type compared equal to the one seen before it, and the release build's program crashed.)
+extern "C" int printf(const char* format, ...);
+namespace a { struct Item { int x = 1; }; enum class Mode { On, Off }; }
+namespace b { struct Item { int x = 2; }; enum class Mode { On, Off }; }
+template<typename T> struct Box { T value{}; };
+class Shape { public: virtual ~Shape() {} };
+class Named { public: virtual ~Named() {} virtual int length() const { return 3; } };
+class Square : public Shape, public Named { public: int side = 2; };
+class Round : public Shape {};
+
+static_assert(std::isSame<decltype(typeid(int)), const std::TypeInfo&>);
+const std::TypeInfo& NUMBER = typeid(int);
+const std::TypeInfo* const KINDS[] = {&typeid(a::Item), &typeid(b::Item), &NUMBER};
+
+template<typename T> const std::TypeInfo& idOf() { return typeid(T); }
+template<typename T> const std::TypeInfo& idOfValue(const T& value) { return typeid(value); }
+const std::TypeInfo& kindOf(const Shape* shape) { return typeid(*shape); }
+
+class Held { public: virtual ~Held() {} virtual const std::TypeInfo& type() const = 0; };
+template<typename T> class HeldAs : public Held { public: const std::TypeInfo& type() const override { return typeid(T); } };
+
+const std::TypeInfo* seen[16] = {};
+int count = 0;
+int numberOf(const std::TypeInfo& type)
+{
+  for (int i = 0; i < count; ++i)
+    if (*seen[i] == type)
+      return i;
+  seen[count] = &type;
+  return count++;
+}
+
+int main()
+{
+  printf("%d %d %d %d\n", numberOf(idOf<Box<a::Item>>()), numberOf(idOf<Box<b::Item>>()), numberOf(idOf<a::Mode>()), numberOf(idOf<b::Mode>()));
+  printf("%d %d %d %d\n", numberOf(idOf<a::Item*>()), numberOf(idOf<b::Item*>()), numberOf(idOf<int>()), numberOf(idOf<Box<a::Item>>()));
+  HeldAs<int> number;
+  HeldAs<Square> square;
+  const Held* held[2] = {&number, &square};
+  printf("%d %d %d\n", numberOf(held[0]->type()), numberOf(held[1]->type()), numberOf(idOfValue(b::Mode::Off)));
+  Square one;
+  Round other;
+  const Shape* shapes[3] = {&one, &other, &one};
+  for (const Shape* shape : shapes)
+    printf("%d ", numberOf(kindOf(shape)));
+  const Named& named = one;
+  printf("%d %d\n", numberOf(typeid(named)), typeid(named) == typeid(Square));
+  for (const std::TypeInfo* kind : KINDS)
+    printf("%d ", numberOf(*kind));
+  const std::TypeInfo copy = typeid(b::Item);
+  printf("%d %d\n", numberOf(copy), &NUMBER == &idOf<int>());
+  const std::TypeInfo* kept = &typeid(Round);
+  const std::TypeInfo& bound = count > 40 ? typeid(Square) : typeid(Round);
+  printf("%d %d %d\n", *kept == bound, kept == &typeid(Round), numberOf(*kept));
+  printf("%s %s %s %s\n", idOf<Box<b::Item>>().name(), kindOf(shapes[0]).name(), held[0]->type().name(), kept->name());
+  return 0;
+}

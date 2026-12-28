@@ -1956,18 +1956,6 @@ auto codegen::Emitter::descriptorFor(const Ty* cls, Node* at) -> std::string
   // class's first descriptor, a fixture test's class added, generated the program in full: "first use(s) added to the shared
   // declarations").
   std::string nameConstant = "@\"typeinfo." + irName + ".name\"";
-  std::string printed = types.toString(key, &symbols);
-  printed += '\0';
-  std::string escaped;
-  for (unsigned char c : printed)
-    if (c >= 0x20 && c < 0x7f && c != '"' && c != '\\')
-      escaped += char(c);
-    else
-    {
-      char hex[8];
-      snprintf(hex, sizeof hex, "\\%02X", c);
-      escaped += hex;
-    }
   // Each base's offset: in bytes where the layout has its offsets (StructInfo::fieldOffsets), so that the descriptor names no
   // struct type and stays the same text while its bases keep their places (a compile server's build gives a module the
   // descriptor made again only where it is another text: keptTables in rebuildModules).
@@ -1987,11 +1975,12 @@ auto codegen::Emitter::descriptorFor(const Ty* cls, Node* at) -> std::string
   for (const BaseSubobject& one : subobjects)
     plain = plain && one.isPublic && distinct.insert(one.cls).second;
   std::string arrayType = "[" + std::to_string(info.bases.size()) + " x { ptr, i64, i64 }]";
-  std::string text = "$" + name.substr(1) + " = comdat any\n" + name + " = linkonce_odr constant { ptr, i64, i64, " + arrayType + " } { ptr " +
-                     nameConstant + ", i64 " + std::to_string(info.bases.size()) + ", i64 " + (plain ? "1" : "0") + ", " + arrayType + " " +
-                     (info.bases.empty() ? std::string("zeroinitializer") : "[" + list + "]") + " }, comdat\n" + "$" + nameConstant.substr(1) +
-                     " = comdat any\n" + nameConstant + " = linkonce_odr unnamed_addr constant [" + std::to_string(printed.size()) + " x i8] c\"" +
-                     escaped + "\", comdat\n";
+  // It begins with the library's TypeInfo of the class, which typeid gives: the class's name and the descriptor's own address, the
+  // identity that TypeInfo compares.
+  std::string text = "$" + name.substr(1) + " = comdat any\n" + name + " = linkonce_odr constant { ptr, ptr, i64, i64, " + arrayType + " } { ptr " +
+                     nameConstant + ", ptr " + name + ", i64 " + std::to_string(info.bases.size()) + ", i64 " + (plain ? "1" : "0") + ", " + arrayType + " " +
+                     (info.bases.empty() ? std::string("zeroinitializer") : "[" + list + "]") + " }, comdat\n" +
+                     typeNameConstant(nameConstant, types.toString(key, &symbols), irName);
   std::unique_lock lock(sh.descriptorsMutex, std::defer_lock);
   if (!own)
     lock.lock();

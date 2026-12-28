@@ -1667,7 +1667,9 @@ suite DragBuildingBelt depends DragBuilding, TransportBelt
   conversion to the repeated base itself is an error, ambiguous. `dynamic_cast` follows [expr.dynamic.cast] 8 and a
   handler [except.handle] 3: a base there twice or not public is no target (a descriptor says which base is public; a
   class with every base public and none twice takes the first hit, the fast path nearly every class is on). A failed
-  cast to a reference throws BadCast, `typeid(*p)` of a null p BadTypeid.
+  cast to a reference throws BadCast, `typeid(*p)` of a null p BadTypeid. `typeid(x)` is an lvalue: the library's
+  `TypeInfo` of the type, its name and its identity, an object that lives as long as the program. A class's descriptor
+  begins with it.
 - The vtable is MSVC's and COM's: the object's first word points at the first virtual function's slot, the slots
   follow in declaration order (an override takes its base's slot), `this` is the first argument and a class result
   goes through a hidden pointer after it. The type descriptor is the slot just before the first function (where MSVC

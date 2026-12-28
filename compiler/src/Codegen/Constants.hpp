@@ -126,13 +126,15 @@
     void noteTableUser(const std::string& table);
     std::unique_lock<std::mutex> tablesLock() { return std::unique_lock(sh.tablesMutexes[currentModule % std::size(sh.tablesMutexes)]); }
 
-    // The name a class descriptor (slot -1 of a vtable) starts with.
-    std::string descriptorName(const std::string& descriptor);
-    // typeid's identity of a type that has no descriptor (no class, or a class never defined): a constant of its own, which
-    // TypeInfo compares by address as it does a class's descriptor. Defined in every module that asks (linkonce_odr, one in
-    // the program), named and filled with the type as the IR names it, qualified (`a::Foo*`, a local class's with its
-    // number), so that no two types share one and no linker folds two of them (/OPT:ICF folds constants of equal bytes).
+    // The TypeInfo that typeid gives for a type that has no descriptor (no class, or a class never defined): a constant of its
+    // own, the type's name and the constant's address, the identity that TypeInfo compares. A class's descriptor begins with the
+    // same two (descriptorFor). Defined in every module that asks (linkonce_odr, one in the program), under the type's name as
+    // the IR has it, qualified (`a::Foo*`, a local class's with its number), so that no two types share one.
     std::string typeIdentity(const Ty* type);
+    // The definition of `name`, the constant that a TypeInfo's name points to: the type's name as messages print it (`Foo*`) and,
+    // after its end, the one the IR has where that is another, so that the names of two types are never of equal bytes. A linker
+    // that folds constants of equal bytes (/OPT:ICF) folds neither them nor the two TypeInfos or descriptors that point to them.
+    static std::string typeNameConstant(const std::string& name, const std::string& printed, const std::string& irName);
 
     // dynamic_cast<T*>(p) / dynamic_cast<T&>(x) from a polymorphic class: the whole object (found
     // with the offset in slot -2 of the vtable p's pointer leads to) has its class's descriptor in

@@ -1,9 +1,9 @@
-// kpp standard library: TypeInfo, what `typeid(x)` yields. The compiler fills in the type's name:
-// for an object of a polymorphic class its dynamic type (the name lives in the vtable), otherwise
-// the static type; `typeid(T)` names the type itself. Types compare by their identity, which the
-// compiler fills in too: a class's descriptor, any other type's constant of its own (two of one
-// name, in two namespaces or functions, are two types: `a::Foo*` and `b::Foo*`); a TypeInfo
-// without one (made from a name) by its name.
+// kpp standard library: TypeInfo, what `typeid(x)` names: an object that the compiler makes, one for
+// each type, and that lives as long as the program. For an object of a polymorphic class it is its
+// dynamic type's, otherwise the static type's; `typeid(T)` names the type's own. Types compare by
+// their identity, the address of that object (two of one name, in two namespaces or functions, are
+// two types: `a::Foo*` and `b::Foo*`); a TypeInfo without one (made from a name) by its name. The
+// compiler writes the two data members as they are declared here, the name first.
 struct TypeInfo
 {
   const char* typeName = "";
