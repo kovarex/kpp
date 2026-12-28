@@ -1,0 +1,75 @@
+// spec: design.md 23c: a bare name with a member and a global of its spelling is the global, whichever way the class has the member, so also by a using-declaration of what its base has by one of its own, and by `using T::twice;`, of which an instance tells what it names.
+// found 2026-12-28: each of the bare calls called the member, silently: 2 2 49 for 100 1000 10000 (the rule asked what one using-declaration names, and the one that it names is no member function).
+
+i32 twice(i32 n) { return n * 100; }
+i32 next(i32 n) { return n * 1000; }
+template<typename X> i32 wide(X x) { return i32(x) * 10000; }
+
+class Root
+{
+public:
+  i32 twice(i32 n) const { return n * 2; }
+  static i32 next(i32 n) { return n + 1; }
+  template<typename X> i32 wide(X x) const { return i32(x) + 48; }
+};
+
+class Middle : public Root
+{
+public:
+  using Root::twice;
+  using Root::next;
+  using Root::wide;
+};
+
+class Final : public Middle
+{
+public:
+  using Middle::twice;
+  using Middle::next;
+  using Middle::wide;
+  void bare() const { std::println(twice(1), ' ', next(1), ' ', wide(i8(1))); }
+  void members() const;
+};
+
+void Final::members() const
+{
+  std::println(this.twice(1), ' ', This::next(1), ' ', this.wide(i8(1)));
+}
+
+// The template's own text does not tell what `using T::twice;` names: each instance does.
+template<typename T>
+class Mixin : public T
+{
+public:
+  using T::twice;
+  using T::next;
+  using T::wide;
+  void bare() const { std::println(twice(1), ' ', next(1), ' ', wide(i8(1))); }
+  void members() const { std::println(this.twice(1), ' ', This::next(1), ' ', this.wide(i8(1))); }
+};
+
+class OfMixin : public Mixin<Root>
+{
+public:
+  using Low = Mixin<Root>;
+  using Low::twice;
+  using Low::next;
+  using Low::wide;
+  void own() const { std::println(twice(1), ' ', next(1), ' ', wide(i8(1)), "  ", this.twice(1), ' ', This::next(1), ' ', this.wide(i8(1))); }
+};
+
+i32 main()
+{
+  Final f;
+  f.bare();
+  f.members();
+  Mixin<Root> of;
+  of.bare();
+  of.members();
+  Mixin<Final> above;
+  above.bare();
+  above.members();
+  OfMixin mixed;
+  mixed.own();
+  return 0;
+}
