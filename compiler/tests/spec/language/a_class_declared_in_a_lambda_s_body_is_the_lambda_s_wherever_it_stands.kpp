@@ -1,0 +1,68 @@
+// spec: a class, an enumeration or an alias that a lambda declares in its body is what the body names, wherever in a function the lambda stands
+// found 2026-12-24: in a `new`, a capture, a default argument, a template argument, a `case` or a fold such a lambda took the program's class of the name, 16 for 1
+struct Box { i64 a = 0; i64 b = 0; };
+using Cell = i64;
+struct Held { i32 v; implicit constexpr Held(i32 n) : v(n) {} };
+struct Pair { i32 a; i32 b; };
+template<i32 N> struct Num { static constexpr i32 value = N; };
+i32 allocated()
+{
+  Held* held = new Held([] { struct Box { i8 v = 1; }; Box box; return i32(sizeof(box)); }());
+  Pair* pair = new Pair{[] { struct Box { i16 v = 1; }; Box box; return i32(sizeof(box)); }(), 5};
+  i32* row = new i32[usize([] { using Cell = i8; Cell cell = 3; return i32(sizeof(cell)) + 1; }())]{7, 8};
+  i32 result = held->v * 1000 + pair->a * 100 + pair->b * 10 + row[1];
+  delete held;
+  delete pair;
+  delete[] row;
+  return result;
+}
+i32 captured()
+{
+  auto one = [size = [] { struct Box { i8 v = 1; }; Box box; return i32(sizeof(box)); }()] { return size; };
+  auto two = [first = 1, second{[] { using Cell = i16; Cell cell = 1; return i32(sizeof(cell)); }()}] { return first * 10 + second; };
+  auto three = [](i32 size = [] { struct Box { i8 v[3] = {}; }; Box box; return i32(sizeof(box)); }()) { return size; };
+  auto four = [] { return [size = [] { struct Box { i8 v[4] = {}; }; Box box; return i32(sizeof(box)); }()] { return size; }(); };
+  return one() * 10000 + two() * 100 + three() * 10 + four();
+}
+i32 constants(i32 which)
+{
+  Num<[] { struct Box { i8 v = 1; }; Box box; return i32(sizeof(box)); }()> num;
+  constexpr i32 two = Num<[] { using Cell = i16; Cell cell = 1; return i32(sizeof(cell)); }()>::value;
+  i32 result = num.value * 100 + two * 10;
+  if (i32 size = [] { struct Box { i8 v = 1; }; Box box; return i32(sizeof(box)); }())
+    result += size * 1000;
+  switch (which)
+  {
+    case [] { struct Box { i8 v = 1; }; Box box; return i32(sizeof(box)); }(): return result + 1;
+    case 2: return result + 2;
+    default: return result + 5;
+  }
+}
+template<typename... Ts> i32 folded(Ts... ts)
+{
+  return ([](auto of) { struct Box { i8 v[3] = {}; }; Box box; return i32(sizeof(box)) * 10 + i32(sizeof(of)); }(ts) + ... + 0);
+}
+template<typename... Ts> i32 called(Ts... ts)
+{
+  auto sizes = [](auto of) { struct Box { i8 v[2] = {}; }; Box box; return i32(sizeof(box)) * 10 + i32(sizeof(of)); };
+  return (sizes(ts) + ... + 0);
+}
+i32 typed()
+{
+  decltype([] { struct Box { i8 v = 1; }; return Box(); }()) box;
+  i8 row[([] { using Cell = i8; Cell cell = 3; return i32(sizeof(cell)); }())] = {};
+  constexpr i32 five = decltype(Num<[] { struct Box { i8 v[5] = {}; }; Box box; return i32(sizeof(box)); }()>())::value;
+  return five * 1000 + i32(sizeof(box)) * 10 + i32(sizeof(row)) + (noexcept(Held([] { return 1; }())) ? 100 : 0);
+}
+int main()
+{
+  std::println("allocated ", allocated());
+  std::println("captured ", captured());
+  std::println("constants ", constants(1), " ", constants(2), " ", constants(3));
+  std::println("folded ", folded(i16(1)), " called ", called(i8(1), i32(2)));
+  std::println("typed ", typed());
+  Box box;
+  Cell cell = 1;
+  std::println("outside ", sizeof(box), " ", sizeof(cell));
+  return 0;
+}

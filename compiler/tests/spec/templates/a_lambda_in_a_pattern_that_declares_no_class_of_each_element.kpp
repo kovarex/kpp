@@ -1,0 +1,21 @@
+// spec: a lambda in the pattern of a `...` ([temp.variadic] 8) has aliases and static variables of each element, and calls a lambda or a template outside of it that declares a class; the lambda of an expansion of one element has the class itself
+constexpr i32 digits(i32 a, i32 b, i32 c) { return a * 100 + b * 10 + c; }
+template<typename T> struct Pair { T a; T b; };
+template<typename T> i32 sizeOfPair() { struct Own { T a; T b; T c; }; return i32(sizeof(Own)); }
+
+template<typename... Ts> i32 alias() { return digits([] { using Own = Ts; return i32(sizeof(Own)); }()...); }
+template<typename... Ts> i32 instance() { return digits([] { using Own = Pair<Ts>; return i32(sizeof(Own)) / 2; }()...); }
+template<typename... Ts> i32 function() { return digits([] { return sizeOfPair<Ts>() / 3; }()...); }
+template<typename... Ts> i32 variable() { return digits([] { static i32 n = 0; n += i32(sizeof(Ts)); return n; }()...); }
+template<typename... Ts> i32 named()
+{
+  auto of = [] { struct Own { i32 a; i32 b; }; return i32(sizeof(Own)) - 7; };
+  return digits((of() + [] { return i32(sizeof(Ts)); }())...);
+}
+template<typename... Ts> i32 single() { return ([] { struct Own { Ts a; Ts b; }; enum class Which : Ts { x = 1 }; return i32(sizeof(Own) + sizeof(Which)); }() + ...); }
+
+i32 main()
+{
+  std::println("alias ", alias<i8, i32, i64>(), " instance ", instance<i8, i32, i64>(), " function ", function<i8, i32, i64>(), " variable ", variable<i8, i32, i64>());
+  std::println("named ", named<i8, i32, i64>(), " single ", single<i16>(), " ", single<i64>());
+}

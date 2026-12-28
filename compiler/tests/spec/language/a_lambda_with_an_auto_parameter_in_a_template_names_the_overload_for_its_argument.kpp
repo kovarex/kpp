@@ -1,0 +1,62 @@
+// spec: in a template's instance the type that chooses among the functions of a name may name what an `auto` parameter of a lambda decides
+// found 2026-12-24 by a table of what a generic lambda's body says: "`pick` names several functions (...), and nothing here gives the type that chooses one of them" for `i32 (*f)(decltype(of)) = &pick;`, asked where the parameter had no type yet
+i32 pick(i8) { return 1; }
+i32 pick(i32) { return 3; }
+i32 pick(i64) { return 4; }
+template<typename T> i32 made(T) { return i32(sizeof(T)); }
+template<typename T> i32 call(i32 (*f)(T), T v) { return f(v); }
+
+class Counter
+{
+public:
+  i32 get(i8) const { return 5; }
+  i32 get(i32) const { return 6; }
+  i32 get(i64) const { return 7; }
+};
+
+template<typename T> i32 pointers()
+{
+  auto f = [](auto of)
+  {
+    using X = decltype(of);
+    i32 (*pointer)(X) = &pick;
+    i32 (&reference)(X) = pick;
+    i32 (*instance)(X) = &made;
+    return (pointer(of) * 10 + reference(of)) * 10 + instance(of);
+  };
+  return f(i8(1)) * 1000 + f(T(2));
+}
+template<typename T> i32 casts()
+{
+  auto f = []<typename X>(X of) { return static_cast<i32 (*)(X)>(&pick)(of) * 10 + ((i32 (*)(X))pick)(of); };
+  return f(i8(1)) * 100 + f(T(2));
+}
+template<typename T> i32 arguments()
+{
+  auto f = [](auto of) { return [](i32 (*g)(decltype(of)), T v) { return g(decltype(of)(v)); }(&pick, T(1)) * 10 + call<decltype(of)>(pick, of); };
+  return f(i8(1)) * 100 + f(T(2));
+}
+template<typename T> i32 members()
+{
+  auto f = [](auto of) { i32 (Counter::*get)(decltype(of)) const = &Counter::get; Counter counter; return (counter.*get)(of); };
+  return f(i8(1)) * 10 + f(T(2));
+}
+template<typename T> class Holder
+{
+public:
+  i32 member = [](auto of) { i32 (*f)(decltype(of)) = &pick; return f(of); }(T(1));
+  i32 nested() const
+  {
+    return [](auto of) { return [&](auto in) { i32 (*f)(decltype(of)) = &pick; i32 (*g)(decltype(in)) = &pick; return f(of) * 10 + g(in); }(i8(1)); }(T(2));
+  }
+};
+
+i32 main()
+{
+  std::println("pointers ", pointers<i32>(), " ", pointers<i64>());
+  std::println("casts ", casts<i32>(), " ", casts<i64>());
+  std::println("arguments ", arguments<i32>(), " ", arguments<i64>());
+  std::println("members ", members<i32>(), " ", members<i64>());
+  std::println("member ", Holder<i8>().member, " ", Holder<i64>().member, " nested ", Holder<i32>().nested(), " ", Holder<i64>().nested());
+  return 0;
+}
