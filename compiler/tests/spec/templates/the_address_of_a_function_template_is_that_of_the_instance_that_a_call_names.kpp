@@ -1,0 +1,119 @@
+// spec: the address of a function template with its arguments written, `&position<Ps...>`, `&widths<1, 2>`, is that of the instance that a call with the same arguments calls: an expansion gives each parameter its own element, of whatever pack of types or constants, also of an empty one, and each constant has its parameter's type
+// found 2026-12-28: in a large converted program, 37 places whose binders bind the address of a member function template with the binder's own pack: "codegen does not support the type Param<int32> (a parameter pack) of VariableDecl yet" and "taking the address of a function template without all its arguments". Silent for `&rest<Ps...>` of a `template<typename A, typename... Bs>`, an instance whose A was the whole pack (9 for 11), and for `&counter<1, 2>` of a `template<u8... Ns>`, another instance than the call's, with a variable of its own (0 for 5)
+template<typename T> struct Code { static constexpr i32 value = 9; };
+template<> struct Code<i8> { static constexpr i32 value = 1; };
+template<> struct Code<i16> { static constexpr i32 value = 2; };
+template<> struct Code<i64> { static constexpr i32 value = 4; };
+
+// The functions of a program.
+template<typename A> i32 which() { return Code<A>::value; }
+template<typename A, typename B> i32 both() { return Code<A>::value * 10 + Code<B>::value; }
+template<typename A, typename... Bs> i32 rest() { return i32(sizeof...(Bs)) * 10 + Code<A>::value; }
+template<u8 N> i32 width() { return i32(sizeof(N)) * 100 + i32(N); }
+template<u8 N, i64... Ms> i32 widths() { return i32(sizeof(N)) * 100 + (i32(sizeof(Ms)) + ... + 0); }
+template<u8... Ns> i32& counter() { static i32 count = 0; return count; }
+
+i32 call(i32 (*f)()) { return f(); }
+template<typename F> i32 callAny(F f) { return f(); }
+template<i32 (*F)()> i32 callGiven() { return F(); }
+
+template<typename... Ps> void types()
+{
+  i32 (*pointer)() = &rest<Ps...>;
+  auto deduced = &rest<Ps...>;
+  std::println("rest     ", pointer(), " ", deduced(), " ", call(rest<Ps...>), " ", callAny(&rest<Ps...>), " ", callGiven<&rest<Ps...>>(), " call ", rest<Ps...>());
+}
+template<typename P> void one()
+{
+  std::println("which    ", call(&which<P>), " call ", which<P>());
+}
+template<typename... Ps> void only()
+{
+  auto deduced = &which<Ps...>;
+  std::println("which    ", call(&which<Ps...>), " ", deduced(), " ", callGiven<&which<Ps...>>(), " call ", which<Ps...>());
+}
+template<typename... Ps> void second()
+{
+  auto deduced = &both<i8, Ps...>;
+  std::println("both     ", call(&both<i8, Ps...>), " ", deduced(), " ", callAny(both<Ps..., i8>), " call ", both<i8, Ps...>(), " ", both<Ps..., i8>());
+}
+template<typename... Ps> void none() // (of an empty pack)
+{
+  auto deduced = &which<i16, Ps...>;
+  std::println("none     ", call(&which<i16, Ps...>), " ", deduced(), " ", callAny(&rest<i8, Ps...>), " call ", which<i16, Ps...>(), " ", rest<i8, Ps...>());
+}
+template<i32... Ns> void constants()
+{
+  auto deduced = &widths<Ns...>;
+  std::println("widths   ", call(&widths<Ns...>), " ", deduced(), " ", callGiven<&widths<Ns...>>(), " call ", widths<Ns...>());
+}
+template<i32... Ns> void constant()
+{
+  auto deduced = &width<Ns...>;
+  std::println("width    ", call(&width<Ns...>), " ", deduced(), " ", callAny(&width<Ns...>), " call ", width<Ns...>());
+}
+
+// A member function template, as a binder binds one.
+struct Context { i32 at = 3; };
+template<typename T> struct Param
+{
+  Param(const Context& c) : value(T(c.at)) {}
+  T value;
+};
+class Interface
+{
+public:
+  virtual ~Interface() = default;
+};
+class Smoke : public Interface
+{
+public:
+  template<typename Id> i32 position(Context& c)
+  {
+    Id id(c);
+    return i32(sizeof(id.value)) * 10 + i32(id.value);
+  }
+  template<typename Id, typename Time> i32 velocity(Context& c)
+  {
+    Id id(c);
+    Time time(c);
+    return i32(sizeof(id.value)) * 100 + i32(sizeof(time.value)) * 10 + i32(id.value);
+  }
+  template<typename Id, typename Time> static i32 count(Context& c)
+  {
+    Id id(c);
+    return i32(sizeof(Time)) * 100 + i32(sizeof(Id)) * 10 + i32(id.value);
+  }
+};
+template<typename C> i32 bind(C* object, i32 (C::*function)(Context&), Context& c) { return (object->*function)(c); }
+struct PositionBinder
+{
+  template<typename... Params> static i32 bindIn(Interface* in, Context& c) { return bind(static_cast<Smoke*>(in), &Smoke::position<Params...>, c); }
+};
+struct VelocityBinder
+{
+  template<typename... Params> static i32 bindIn(Interface* in, Context& c)
+  {
+    i32 (*count)(Context&) = &Smoke::count<Params...>;
+    return bind(static_cast<Smoke*>(in), &Smoke::velocity<Params...>, c) * 1000 + count(c);
+  }
+};
+
+i32 main()
+{
+  types<i8, i64>();
+  types<i16>();
+  one<i64>();
+  only<i64>();
+  second<i16>();
+  none<>();
+  constants<1, 2, 3>();
+  constant<7>();
+  i32& (*address)() = &counter<1, 2>;
+  counter<1, 2>() = 5;
+  std::println("counter  ", address(), " call ", counter<1, 2>());
+  Smoke smoke;
+  Context c;
+  std::println("members  ", PositionBinder::bindIn<Param<i16>>(&smoke, c), " ", PositionBinder::bindIn<Param<i64>>(&smoke, c), " ", VelocityBinder::bindIn<Param<i8>, Param<i16>>(&smoke, c));
+  return 0;
+}
