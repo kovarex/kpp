@@ -4535,7 +4535,7 @@ auto GlobalScope::Impl::variableInstanceValue(VariableDecl* source, Subst source
     {
       LocalStack own(source);
       pushEnclosingTemplateParams(source, own);
-      t = source->type ? convertType(source->type, contextOf(source, own, &sourceSubst), 1) : nullptr;
+      t = source->type ? writtenType(source, own, contextOf(source, own, &sourceSubst), 1) : nullptr;
       const Ty* object = t && t->isReference() ? t->inner : t;
       if (object && isVolatileObject(object))
         return refuseChangeable("read", object), std::nullopt;
@@ -4620,7 +4620,7 @@ auto GlobalScope::Impl::variableInstanceValue(VariableDecl* source, Subst source
   pushEnclosingTemplateParams(source, sourceOwn);
   TypeContext vctx = contextOf(source, sourceOwn, &sourceSubst);
   vctx.variableTemplate = source;
-  const Ty* declared = source->type ? convertType(source->type, vctx, 1) : nullptr;
+  const Ty* declared = source->type ? writtenType(source, sourceOwn, vctx, 1) : nullptr;
   // A class object's: as a variable's initializer makes it, its braces given to the class (`template<i32 N> constexpr
   // Point diagonal{N, N * 2};`), and without an initializer zero- and default-initialized as a const object of static
   // storage is (Unreal's `template <uint32 Index> inline constexpr TGetElementByIndex<Index> GetElementByIndex;`). Until

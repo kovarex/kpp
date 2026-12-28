@@ -128,6 +128,14 @@
     return TypeContext{lexicalScopeOf(d), &locals, subst, file ? file->tokens : nullptr, file ? file->text : std::string_view()};
   }
 
+  // The type that v's declaration writes, in inside, the context of that declaration (contextOf), whose locals own are: v's name in
+  // it is not v, which is declared after its type (`decltype(queue) queue;`, `Row<T, 2> Row;`).
+  const Ty* writtenType(const VariableDecl* v, LocalStack& own, const TypeContext& inside, int depth)
+  {
+    const Restore named(own.typeOf, std::exchange(own.typeOf, LocalStack::typedBy(v, v->type)));
+    return convertType(v->type, inside, depth);
+  }
+
   // The context the values of e's enumerators are evaluated in: e's own code, where its enumerators name one another.
   TypeContext enumeratorsContext(EnumDecl* e, LocalStack& locals)
   {
