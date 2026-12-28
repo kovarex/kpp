@@ -251,6 +251,9 @@ auto codegen::Emitter::forEachConstexprElement(ForConstexprStmt* f, const std::f
         t = elements[index], bound = true;
     if (!bound)
       elementArgs.pairs.push_back({var, elements[index]});
+    ElementRewrites rewrites;
+    Restore rewritesRestore(elementRewrites);
+    elementRewrites = &rewrites;
     retypeForElement(elementArgs, false, &path);
     currentArgs = &elementArgs;
     {
