@@ -7663,7 +7663,17 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         }
       if (sh.fullDebugInfo)
       {
-        (void)e.debugType(t); // (made again with this build's generation: Emitter::debugType)
+        try
+        {
+          (void)e.debugType(t); // (made again with this build's generation: Emitter::debugType)
+        }
+        catch (Emitter::Unsupported&)
+        {
+          // (as with the functions above, where no code asks for one of them: until 2026-12-30 nothing caught this, and the compile server
+          // ended in the middle of the build; spec kpp/server_enumerator_s_value_that_is_wrong_for_a_while_is_described_again)
+          out.declined = "the description of " + e.types.toString(t, &e.symbols) + ", an edited enumeration, a value of which cannot be computed now";
+          return out;
+        }
         holdersAgain({debugClassKey(t)});
       }
     }

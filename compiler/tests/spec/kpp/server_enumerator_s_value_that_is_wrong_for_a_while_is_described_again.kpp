@@ -1,0 +1,120 @@
+// spec: a value of an enumeration that an edit mistypes, or makes a division by zero, gives its error, and the compile server goes on, also where the only thing that the enumeration's values are written into again is its debug information (until 2026-12-30 the server ended in the middle of the build, "fatal: unknown exception", and the build began again in the client's process, as the next one did from scratch)
+// kpp: --debug-info
+//--- step: the program
+i32 main()
+{
+  show(Size::Large);
+  std::println("", beside(1));
+  return 0;
+}
+// expect: 6 3
+// expect: 2
+//--- file: beside.kpp
+i32 beside(i32 x) { return x + 1; }
+//--- file: level.kpp
+constexpr i32 level(i32 x) { return x * 3; }
+//--- file: size.kpp
+enum class Size : u8 { Small = u8(level(1)), Large = u8(level(2)) };
+//--- file: use.kpp
+void show(Size size)
+{
+  std::println("", i32(size), " ", i32(Size::Small));
+}
+//--- step: a function in a value is mistyped
+i32 main()
+{
+  show(Size::Large);
+  std::println("", beside(1));
+  return 0;
+}
+// error: size.kpp:1: error: 'levl' is not declared
+//--- file: beside.kpp
+i32 beside(i32 x) { return x + 1; }
+//--- file: level.kpp
+constexpr i32 level(i32 x) { return x * 3; }
+//--- file: size.kpp
+enum class Size : u8 { Small = u8(levl(1)), Large = u8(level(2)) };
+//--- file: use.kpp
+void show(Size size)
+{
+  std::println("", i32(size), " ", i32(Size::Small));
+}
+//--- step: an edit elsewhere, the name mistyped still
+i32 main()
+{
+  show(Size::Large);
+  std::println("", beside(1));
+  return 0;
+}
+// error: size.kpp:1: error: 'levl' is not declared
+//--- file: beside.kpp
+i32 beside(i32 x) { return x + 2; }
+//--- file: level.kpp
+constexpr i32 level(i32 x) { return x * 3; }
+//--- file: size.kpp
+enum class Size : u8 { Small = u8(levl(1)), Large = u8(level(2)) };
+//--- file: use.kpp
+void show(Size size)
+{
+  std::println("", i32(size), " ", i32(Size::Small));
+}
+//--- step: right again
+i32 main()
+{
+  show(Size::Large);
+  std::println("", beside(1));
+  return 0;
+}
+// expect: 6 3
+// expect: 3
+//--- file: beside.kpp
+i32 beside(i32 x) { return x + 2; }
+//--- file: level.kpp
+constexpr i32 level(i32 x) { return x * 3; }
+//--- file: size.kpp
+enum class Size : u8 { Small = u8(level(1)), Large = u8(level(2)) };
+//--- file: use.kpp
+void show(Size size)
+{
+  std::println("", i32(size), " ", i32(Size::Small));
+}
+//--- step: a division by zero in a value
+i32 main()
+{
+  show(Size::Large);
+  std::println("", beside(1));
+  return 0;
+}
+// error: size.kpp:1: error: the enumerator Small is no constant the compiler could evaluate: a division by zero (in main())
+// error: size.kpp:1: error: the enumerator Small is no constant the compiler could evaluate: a division by zero (in show(Size))
+//--- file: beside.kpp
+i32 beside(i32 x) { return x + 2; }
+//--- file: level.kpp
+constexpr i32 level(i32 x) { return x * 3; }
+//--- file: size.kpp
+enum class Size : u8 { Small = u8(level(1) / (level(0) * 2)), Large = u8(level(2)) };
+//--- file: use.kpp
+void show(Size size)
+{
+  std::println("", i32(size), " ", i32(Size::Small));
+}
+//--- step: right, with another value
+i32 main()
+{
+  show(Size::Large);
+  std::println("", beside(1));
+  return 0;
+}
+// expect: 6 5
+// expect: 3
+//--- file: beside.kpp
+i32 beside(i32 x) { return x + 2; }
+//--- file: level.kpp
+constexpr i32 level(i32 x) { return x * 3; }
+//--- file: size.kpp
+enum class Size : u8 { Small = u8(level(1) + 2), Large = u8(level(2)) };
+//--- file: use.kpp
+void show(Size size)
+{
+  std::println("", i32(size), " ", i32(Size::Small));
+}

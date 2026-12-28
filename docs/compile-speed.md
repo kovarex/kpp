@@ -780,9 +780,10 @@ cannot follow alone (a member function made for an edited function's lambda that
 static, a constructor or a member function template's instance) of a polymorphic class whose layout stays, as its
 vtable names it, a class an edit took out and made again under its name whose exception type information was made
 (thrown or caught, or a pointer to it: the handlers read its public bases there), an error's note at a statement an
-edit replaced, an object of a variable template that takes another specialization now, an error or a warning in an
-instance's copy that nothing uses now, a function whose definition an edit took out while its declaration stays and
-that a text still calls, a `--coverage` build).
+edit replaced, an object of a variable template that takes another specialization now, an edited enumeration that the
+debug information describes and a value of which cannot be computed now, an error or a warning in an instance's copy
+that nothing uses now, a function whose definition an edit took out while its declaration stays and that a text still
+calls, a `--coverage` build).
 
 Either way it lays out what a build from scratch lays out. Codegen lays out each type whose size, alignment or member
 offset a constant it evaluates takes (a class template instance's layout asks for its vtable's functions, and
