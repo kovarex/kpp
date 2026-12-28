@@ -958,6 +958,10 @@
   // element of the packs it names; null when they are not bound to packs, its pattern is a bare pack, or an element is
   // not known.
   const Ty* expandedPattern(ParamDecl* pd, const TypeContext& ctx, int depth);
+  // The packs of the templates around it that pattern names and ctx has no arguments for.
+  void openPacksNamedIn(Node* pattern, const TypeContext& ctx, std::vector<Decl*>& out);
+  // The first element of pack, of any where that is null, that t names (TypeTable::element); null: none.
+  static const Ty* elementIn(const Ty* t, const Decl* pack = nullptr, int depth = 0);
   // The expansion of a pattern whose declaration says that it is a pack's (ParamDecl::isPack, ClassDecl::Base::isPack), as a list
   // would write it: `const Box<Ts>&...`.
   static PackType expansionOf(Type* pattern, uint32_t token);
@@ -1083,6 +1087,16 @@
   // call's deduction) stays; what another place of the pattern deduced must be the same ([temp.deduct.type] 2), else out.failed:
   // `Two<T, const T>` takes no Two<const i32, const i32>, though it is what the first T, const i32, makes of the pattern.
   void bind(Subst& out, Decl* param, const Ty* type);
+  // The same for pattern, a parameter's own type or one element of a pack (TypeTable::element), whose others other patterns deduce: the
+  // pack has them as they are until then (openElement). And whether what pattern names was there before.
+  void bindNamed(Subst& out, const Ty* pattern, const Ty* type);
+  static bool namedGiven(const Subst& out, const Ty* pattern);
+  // What two deductions tell of a pack's elements together, each element from the one that has it: null where they differ. given: had is
+  // of explicit arguments, which may be the first elements alone.
+  const Ty* joinedElements(Decl* pack, const Ty* had, const Ty* more, bool given);
+  // Whether t is an element of pack that nothing has told yet, and the first such one of its argument (null: none).
+  static bool isElementOf(const Decl* pack, const Ty* t) { return t && t->isElement() && t->decl == pack; }
+  static const Ty* openElement(const Decl* pack, const Ty* elements);
   // The same for a pack's elements. Of a pack that explicit arguments gave its first elements the pattern gives the others
   // ([temp.arg.explicit] 9): `count<i32>(row)` of `count(Row<Ts...>)` given a Row<i32, i64>.
   void bindPack(Subst& out, Decl* pack, const Ty* elements);
@@ -1377,6 +1391,11 @@
   // (`AllocatorArgs&&... a` in a member template of `TSPtrG<T, AllowNull, A, AllocatorArgs...>`), which an instance's
   // function type has expanded with the class's elements, none for an empty pack; not one of the function's own.
   bool expandsEnclosingPack(ParamDecl* pd);
+  // The packs that a function parameter pack's pattern expands, as its function declares it: none where that is not known (a lambda's).
+  std::vector<Decl*> packsExpandedBy(ParamDecl* pd);
+  // How many parameters a function parameter pack is in its function's type under the arguments of the class around it: one for each element of
+  // the class's pack that it expands ([temp.variadic] 5). Nothing where it is a pack still, of the function's own elements.
+  std::optional<size_t> parametersOfPack(ParamDecl* pd, const Subst* around);
 
   // Applies a substitution to a canonical type.
   // An instantiation of a primary class template whose arguments pick a specialisation: that
@@ -1427,6 +1446,8 @@
   // where its packs are not bound.
   // orTemplate: each as typeOrTemplateUnder has it.
   const Ty* substituteExpansion(const Ty* t, const Subst& s, int depth, bool orTemplate = false);
+  // What s gives for one element of a pack (TypeTable::element): null where it does not tell.
+  const Ty* elementUnder(const Ty* element, const Subst& s);
   // A function's parameter of type t, as the function's type has it: an array is a pointer to its element, a function a pointer
   // to it ([dcl.fct] 5), also where a template's argument makes it one (`walk<void(i32)>(3, nullptr)` of `Fn callback`); of a
   // pack, each element.

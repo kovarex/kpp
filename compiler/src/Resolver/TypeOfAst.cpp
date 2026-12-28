@@ -169,7 +169,7 @@ auto GlobalScope::Impl::decidedByArguments(Node* n, Scope* scope, const LocalSta
     const Lookup l = lookupUnqualified(first.symbol, scope, own, 0, name.parts.size() > 1);
     Decl* d = throughUsing(l.decl, 0);
     decided = !d ? !builtinByName(first.symbol) && !isTypeTraitName(first.symbol) && !isBoolTraitName(first.symbol) // (a dependent base's)
-              : d->kind == NodeKind::TemplateParamDecl ? !bound || !bound->find(d)
+              : d->kind == NodeKind::TemplateParamDecl ? !bound || !bound->find(d) || bound->find(d)->isElement()
                                                        : l.found == Found::Local || declaredInFunction(d) || ofTemplate(d, bound, first.hasTemplateArgs);
   });
   return decided;

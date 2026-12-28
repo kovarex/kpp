@@ -202,6 +202,10 @@ public:
   // known (`Nums<i32(sizeof(Ts))...>`), a pack of elements itself; and the pattern of an expansion, any other type itself.
   const Ty* expansion(const Ty* pattern);
   const Ty* patternOf(const Ty* t);
+  // The element at index of a pack parameter that is not bound but has count elements, as the packs tell that one expansion expands
+  // beside it (`Both<Ts, Us>...` of a member template with Us, in an instance of Holder<Ts...>), and all of them as a pack.
+  const Ty* element(Decl* pack, uint32_t index, uint32_t count);
+  const Ty* elements(Decl* pack, uint32_t count);
   // t with another inner type and other arguments, all else (its kind, declaration, qualifiers) as it has it.
   const Ty* withParts(const Ty* t, const Ty* inner, Span<const Ty*> args);
   const Ty* vectorType(const Ty* element, uint32_t count); // SIMD vector: <count x element>

@@ -3578,7 +3578,9 @@ auto GlobalScope::Impl::appliedOpen(const Ty* bound, const std::vector<const Ty*
     if (!spliceIfPack(a, args))
       args.push_back(a);
   const Span<const Ty*> given{args.data(), uint32_t(args.size())};
-  return bound->isMemberTemplate() ? types.dependentMember(bound->inner, uint32_t(bound->value), given) : types.param(bound->decl, given);
+  return bound->isMemberTemplate() ? types.dependentMember(bound->inner, uint32_t(bound->value), given)
+         : bound->isElement()      ? types.withParts(bound, nullptr, given)
+                                   : types.param(bound->decl, given);
 }
 
 auto GlobalScope::Impl::appliedParameter(Decl* param, const NamePart& part, const TypeContext& ctx, int depth) -> const Ty*
@@ -4652,9 +4654,9 @@ auto GlobalScope::Impl::convertTypeNow(Type* t, const TypeContext& ctx, int dept
         {
           const Ty* bound = ctx.subst ? ctx.subst->find(l.decl) : nullptr;
           bound = bound ? elementOf(l.decl, bound, ctx) : nullptr;
-          if (!bound || (bound->kind == TyKind::Param && bound->decl))
+          if (!bound || (bound->kind == TyKind::Param && bound->decl && !bound->isElement()))
             return types.dependentArray(element, bound ? bound->decl : l.decl);
-          if (bound->kind == TyKind::DependentMember)
+          if (bound->kind == TyKind::DependentMember || bound->isElement())
             return types.computedArray(element, bound);
         }
       }
@@ -4986,12 +4988,24 @@ auto GlobalScope::Impl::forEachElement(Node* pattern, const TypeContext& ctx, co
     return false;
   }
   size_t n = whole.subst->find(packs[0])->args.size();
+  bool counted = true;
   for (Decl* pack : packs)
+  {
     if (whole.subst->find(pack)->args.size() != n)
       return std::nullopt;
+    counted = counted && countedPack(whole.subst->find(pack));
+  }
+  // The packs beside them that have no arguments yet have as many elements ([temp.variadic] 5), each of them a parameter of its own:
+  // `Both<Ts, Us>...` of a member template's Us in Holder<i8, i32>. (Until 2026-12-28 the whole of Us stood for each, so that it
+  // was never deduced and the call took another overload, silently.)
+  std::vector<Decl*> open;
+  if (counted)
+    openPacksNamedIn(pattern, whole, open);
   for (size_t i = 0; i < n; ++i)
   {
     Subst element = *whole.subst;
+    for (Decl* pack : open)
+      element.pairs.push_back({pack, types.element(pack, uint32_t(i), uint32_t(n)), types.elements(pack, uint32_t(n))});
     TypeContext ectx = whole;
     for (Subst::Pair& pair : element.pairs)
       if (std::find(packs.begin(), packs.end(), pair.param) != packs.end())
@@ -5004,6 +5018,29 @@ auto GlobalScope::Impl::forEachElement(Node* pattern, const TypeContext& ctx, co
     each(ectx);
   }
   return true;
+}
+
+auto GlobalScope::Impl::openPacksNamedIn(Node* pattern, const TypeContext& ctx, std::vector<Decl*>& out) -> void
+{
+  Subst open;
+  for (size_t i = 0; ctx.locals && i < ctx.locals->items.size(); ++i)
+    if (Decl* d = ctx.locals->items[i].decl; d && d->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(d)->isPack &&
+                                             !(ctx.subst && ctx.subst->find(d)))
+      open.pairs.push_back({d, types.pack({})});
+  if (!open.empty())
+    packsNamedIn(pattern, open, out, 0, ctx.locals, ctx.scope);
+}
+
+auto GlobalScope::Impl::elementIn(const Ty* t, const Decl* pack, int depth) -> const Ty*
+{
+  if (!t || depth > maxNestedLevels)
+    return nullptr;
+  if (t->isElement() && (!pack || t->decl == pack))
+    return t;
+  const Ty* found = elementIn(t->inner, pack, depth + 1);
+  for (size_t i = 0; !found && i < t->args.size(); ++i)
+    found = elementIn(t->args[i], pack, depth + 1);
+  return found;
 }
 
 auto GlobalScope::Impl::countFits(Span<Decl*> params, size_t count) -> bool
@@ -5054,10 +5091,21 @@ auto GlobalScope::Impl::expandedPattern(ParamDecl* pd, const TypeContext& ctx, i
     return nullptr;
   PackType expansion = expansionOf(pd->type, pd->token);
   const Ty* elements = partType(&expansion, ctx, depth + 1);
-  if (!elements || elements->kind != TyKind::Pack ||
-      !std::all_of(elements->args.begin(), elements->args.end(), [&](const Ty* e) { return e && e->isKnown() && !types.isDependent(e); }))
+  if (!elements || elements->kind != TyKind::Pack || std::any_of(elements->args.begin(), elements->args.end(), [](const Ty* e) { return !e || !e->isKnown(); }))
     return nullptr;
-  return elements;
+  if (std::none_of(elements->args.begin(), elements->args.end(), [&](const Ty* e) { return types.isDependent(e); }))
+    return elements;
+  // Elements that name what is deduced (`Both<Ts, Us>...`, `Both<Ts, U>...`) are parameters where a pack of the class gives them, or of
+  // another template around: it has no others, as the innermost template's own may have beside its explicit arguments.
+  std::vector<Decl*> packs;
+  packsNamedIn(pd->type, *ctx.subst, packs, 0, ctx.locals, ctx.scope);
+  const Decl* innermost = nullptr;
+  for (size_t i = ctx.locals ? ctx.locals->items.size() : 0; i-- > 0 && !innermost;)
+    if (const Decl* d = ctx.locals->items[i].decl; d && d->kind == NodeKind::TemplateParamDecl)
+      innermost = static_cast<const TemplateParamDecl*>(d)->of;
+  return std::all_of(packs.begin(), packs.end(), [&](Decl* pack) { return countedPack(ctx.subst->find(pack)); }) &&
+             std::any_of(packs.begin(), packs.end(), [&](Decl* pack) { return static_cast<TemplateParamDecl*>(pack)->of != innermost; })
+           ? elements : nullptr;
 }
 
 auto GlobalScope::Impl::expansionOf(Type* pattern, uint32_t token) -> PackType
@@ -7190,8 +7238,63 @@ auto GlobalScope::Impl::bind(Subst& out, Decl* param, const Ty* type) -> void
   const Subst::Pair* had = out.pairOf(param);
   if (!had)
     out.pairs.push_back({param, type});
+  else if (openElement(param, had->type) || openElement(param, type))
+  {
+    if (const Ty* both = joinedElements(param, had->type, type, out.wasGiven(param)))
+      out.pairs[size_t(had - out.pairs.begin())].type = both;
+    else
+      out.failed = true;
+  }
   else if (had >= out.pairs.begin() + out.given && !sameDeduction(param, had->type, type))
     out.failed = true;
+}
+
+auto GlobalScope::Impl::bindNamed(Subst& out, const Ty* pattern, const Ty* type) -> void
+{
+  if (!pattern->isElement())
+    return bind(out, pattern->decl, type);
+  std::vector<const Ty*> elements;
+  for (uint32_t i = 0; i < uint32_t(pattern->value); ++i)
+    elements.push_back(i + 1 == pattern->count ? type : types.element(pattern->decl, i, uint32_t(pattern->value)));
+  const Ty* pack = types.pack(Span<const Ty*>{elements.data(), uint32_t(elements.size())});
+  const Subst::Pair* had = out.pairOf(pattern->decl);
+  if (!had)
+    out.pairs.push_back({pattern->decl, pack});
+  else if (const Ty* both = joinedElements(pattern->decl, had->type, pack, out.wasGiven(pattern->decl)))
+    out.pairs[size_t(had - out.pairs.begin())].type = both;
+  else
+    out.failed = true;
+}
+
+auto GlobalScope::Impl::namedGiven(const Subst& out, const Ty* pattern) -> bool
+{
+  if (!out.wasGiven(pattern->decl))
+    return false;
+  const Ty* pack = pattern->isElement() ? out.find(pattern->decl) : nullptr;
+  return !pack || pack->kind != TyKind::Pack || (pattern->count <= pack->args.size() && !isElementOf(pattern->decl, pack->args[pattern->count - 1]));
+}
+
+auto GlobalScope::Impl::joinedElements(Decl* pack, const Ty* had, const Ty* more, bool given) -> const Ty*
+{
+  if (!had || !more || had->kind != TyKind::Pack || more->kind != TyKind::Pack ||
+      (had->args.size() != more->args.size() && !(given && had->args.size() < more->args.size())))
+    return nullptr;
+  std::vector<const Ty*> elements(more->args.begin(), more->args.end());
+  for (size_t i = 0; i < had->args.size(); ++i)
+    if (isElementOf(pack, elements[i]))
+      elements[i] = had->args[i];
+    else if (!isElementOf(pack, had->args[i]) && !sameDeduction(pack, had->args[i], elements[i]))
+      return nullptr;
+  return types.pack(Span<const Ty*>{elements.data(), uint32_t(elements.size())});
+}
+
+auto GlobalScope::Impl::openElement(const Decl* pack, const Ty* elements) -> const Ty*
+{
+  if (elements && elements->kind == TyKind::Pack)
+    for (const Ty* e : elements->args)
+      if (isElementOf(pack, e))
+        return e;
+  return nullptr;
 }
 
 auto GlobalScope::Impl::bindPack(Subst& out, Decl* pack, const Ty* elements) -> void
@@ -7361,7 +7464,10 @@ auto GlobalScope::Impl::deduceArgument(const Ty* pattern, const Ty* arg, Subst& 
 auto GlobalScope::Impl::deduceArgumentPart(const Ty* pattern, const Ty* arg, Subst& out, int depth) -> void
 {
   if (pattern && arg && pattern->kind == TyKind::Param && pattern->args.empty() && arg->isReference() && !pattern->isConst && !pattern->isVolatile)
-    bind(out, pattern->decl, arg);
+  {
+    if (!namedGiven(out, pattern))
+      bindNamed(out, pattern, arg);
+  }
   else
     deducePart(pattern, arg, out, depth);
 }
@@ -7447,7 +7553,7 @@ auto GlobalScope::Impl::deducePart(const Ty* pattern, const Ty* arg, Subst& out,
         out.failed = true;
         return;
       }
-      bind(out, pattern->decl, types.param(a->decl));
+      bindNamed(out, pattern, types.param(a->decl));
       // ([temp.deduct.type] 9: a pattern that is no expansion against one that is fails.)
       for (size_t i = 0; i < std::min(pattern->args.size(), a->args.size()); ++i)
         if (standsForAny(a->args[i]) && !standsForAny(pattern->args[i]))
@@ -7491,14 +7597,14 @@ auto GlobalScope::Impl::deducePart(const Ty* pattern, const Ty* arg, Subst& out,
     // `T value` takes the decayed argument; inside a pointer or a class (`T*`, `Vector<T>`) T
     // keeps the argument's qualifiers: `const int*` against `T*` makes T `const int`, but
     // against `const T*` int (the pattern's own qualifiers come off, as C++ deduces).
-    if (out.wasGiven(pattern->decl))
+    if (namedGiven(out, pattern))
       return;
     const Ty* bound = depth == 0 ? types.decay(arg) : types.stripRef(arg);
     if (depth > 0 && bound && (pattern->isConst || pattern->isVolatile))
       bound = types.qualified(types.unqualified(bound), bound->isConst && !pattern->isConst, bound->isVolatile && !pattern->isVolatile);
     if (depth > 0 && bound && bound->kind == TyKind::Array)
       bound = arrayQualifiersOff(bound, pattern->isConst, pattern->isVolatile);
-    bind(out, pattern->decl, bound);
+    bindNamed(out, pattern, bound);
     return;
   }
   if (pattern->isReference())
@@ -7512,7 +7618,7 @@ auto GlobalScope::Impl::deducePart(const Ty* pattern, const Ty* arg, Subst& out,
     if (pattern->inner->kind == TyKind::Param && pattern->inner->args.empty())
     {
       bool forwarding = pattern->kind == TyKind::RRef && !pattern->inner->isConst && depth == 0;
-      if (!out.wasGiven(pattern->inner->decl))
+      if (!namedGiven(out, pattern->inner))
       {
         // (of the argument's const and volatile what the parameter does not take itself: `const T&` given a volatile int is T volatile int)
         const Ty* bound = pattern->inner->isConst || pattern->inner->isVolatile ? types.qualified(types.unqualified(a), a->isConst && !pattern->inner->isConst, a->isVolatile && !pattern->inner->isVolatile) : a;
@@ -7520,7 +7626,7 @@ auto GlobalScope::Impl::deducePart(const Ty* pattern, const Ty* arg, Subst& out,
           bound = arrayQualifiersOff(bound, pattern->inner->isConst, pattern->inner->isVolatile);
         if (forwarding && (arg->kind == TyKind::LRef || a->kind == TyKind::Function))
           bound = types.lref(a); // (a function is an lvalue: T = int (&)(int) given fun)
-        bind(out, pattern->inner->decl, bound);
+        bindNamed(out, pattern->inner, bound);
       }
       return;
     }
@@ -7546,6 +7652,12 @@ auto GlobalScope::Impl::deducePart(const Ty* pattern, const Ty* arg, Subst& out,
     case TyKind::Array:
       if (a->kind == TyKind::Array || a->kind == TyKind::Pointer)
         deducePart(pattern->inner, a->inner, out, depth + 1);
+      if (const Ty* element = pattern->computedBound(); element && element->isElement() && a->kind == TyKind::Array && a->count > 0 && !namedGiven(out, element))
+      {
+        LocalStack ofParameter(element->decl);
+        const Ty* of = types.unqualified(typeOfConstantParam(static_cast<TemplateParamDecl*>(element->decl), ofParameter, nullptr, depth));
+        bindNamed(out, element, types.valueType(of && of->isKnown() ? of : types.sizeType(), int64_t(a->count)));
+      }
       if (!pattern->decl || a->kind != TyKind::Array || out.wasGiven(pattern->decl))
         break;
       if (a->count > 0)
@@ -7678,10 +7790,10 @@ auto GlobalScope::Impl::deduceInstance(const Ty* pattern, const Ty* a, Subst& ou
   const bool ofParameter = pattern->kind == TyKind::Param;
   auto deduceFrom = [&](const Ty* t, std::vector<const Ty*> given, Subst& to)
   {
-    if (ofParameter && !to.wasGiven(pattern->decl))
+    if (ofParameter && !namedGiven(to, pattern))
     {
       const Ty* primary = primaryInstance(t, depth + 1);
-      bind(to, pattern->decl, types.classType(primary->decl, Span<const Ty*>{primary->args.data, uint32_t(enclosingParamCount(primary->decl))}));
+      bindNamed(to, pattern, types.classType(primary->decl, Span<const Ty*>{primary->args.data, uint32_t(enclosingParamCount(primary->decl))}));
     }
     // (as a class's own arguments: until 2026-12-24 the T of `TT<T>` was i32 for a Box<i32&>, and `TT<Ts*...>` took one element
     // alone, so an overload that takes anything was called instead, silently)
@@ -7774,7 +7886,7 @@ auto GlobalScope::Impl::packParamOf(const Ty* t) -> Decl*
   for (int i = 0; t && i < 8; ++i)
   {
     if (t->kind == TyKind::Param)
-      return t->decl && t->decl->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(t->decl)->isPack ? t->decl : nullptr;
+      return !t->isElement() && t->decl && t->decl->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(t->decl)->isPack ? t->decl : nullptr;
     if (t->isReference())
       t = t->inner;
     else
@@ -7789,8 +7901,8 @@ auto GlobalScope::Impl::packParamsIn(const Ty* t, std::vector<Decl*>& out, int d
     return;
   // (Until 2026-12-26 not an array's bound: `Row<i8[Ns]...>` and `i8 (&... arrays)[Ns]` deduced nothing for two elements, and another
   // template, or `f(...)`, was taken, silently.)
-  if (Decl* param = t->namedParam(); param && param->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(param)->isPack &&
-                                     std::find(out.begin(), out.end(), param) == out.end())
+  if (Decl* param = t->isElement() ? nullptr : t->namedParam(); param && param->kind == NodeKind::TemplateParamDecl &&
+                                                                static_cast<TemplateParamDecl*>(param)->isPack && std::find(out.begin(), out.end(), param) == out.end())
     out.push_back(param);
   packParamsIn(t->inner, out, depth + 1);
   for (const Ty* a : t->args)
@@ -9178,7 +9290,8 @@ auto GlobalScope::Impl::deduceSignature(Span<Decl*> own, const Ty* result, Span<
   deduce(pattern, target, deduced, depth);
   // Each part of the two is one type, those that deduce nothing aside: `i64 f(T*, T)` is no `i64(const i32*, i32)`, whose first
   // parameter makes T a const i32 and whose second an i32.
-  if (deduced.failed || !sameWhereDeduced(pattern, substitute(pattern, deduced, depth), target))
+  if (deduced.failed || std::any_of(own.begin(), own.end(), [&](Decl* pack) { return openElement(pack, deduced.find(pack)); }) ||
+      !sameWhereDeduced(pattern, substitute(pattern, deduced, depth), target))
     return false;
   for (const Subst::Pair& q : given)
     if (const Ty* all = deduced.find(q.param); !all)
@@ -9200,8 +9313,13 @@ auto GlobalScope::Impl::mergeDeduction(Span<Decl*> own, const Subst& given, cons
     if (extended && q.type == given.pairs[k].type)
       continue;
     const Subst::Pair* had = out.pairOf(q.param);
+    const bool partly = had && (openElement(q.param, had->type) || openElement(q.param, q.type));
     if (!had)
       out.pairs.push_back(q);
+    else if (const Ty* both = partly ? joinedElements(q.param, had->type, q.type, extended && had->type == given.pairs[k].type) : nullptr)
+      out.pairs[size_t(had - out.pairs.begin())].type = both;
+    else if (partly)
+      other = other ? other : &q;
     else if (extended && had->type == given.pairs[k].type)
       out.pairs[size_t(had - out.pairs.begin())].type = q.type;
     else if (!other && std::find(own.begin(), own.end(), q.param) != own.end() && !types.isDependent(had->type) && !types.isDependent(q.type) &&
@@ -9209,6 +9327,12 @@ auto GlobalScope::Impl::mergeDeduction(Span<Decl*> own, const Subst& given, cons
       other = &q;
   }
   return other;
+}
+
+// Whether param is one of template d's own parameters.
+static bool ownsParam(const Decl* d, const Decl* param)
+{
+  return std::find(d->templateParams.begin(), d->templateParams.end(), param) != d->templateParams.end();
 }
 
 auto GlobalScope::Impl::deduceParams(Span<Decl*> own, Span<Decl*> params, Span<const Ty*> patterns, const std::vector<const Ty*>& argTypes, Subst& out,
@@ -9282,7 +9406,8 @@ auto GlobalScope::Impl::deduceParams(Span<Decl*> own, Span<Decl*> params, Span<c
     }
     std::vector<Decl*> packs;
     packParamsIn(pattern, packs);
-    const bool enclosing = packs.empty() || expandsEnclosingPack(pd);
+    const std::optional<size_t> ofClass = parametersOfPack(pd, &given);
+    const bool enclosing = ofClass || packs.empty() || expandsEnclosingPack(pd);
     // (`template<typename... As> f(As..., Ts...)` of a class whose Ts are none: As is the last)
     if (p + 1 < params.size() && (enclosing || i + 1 < patterns.size()))
     {
@@ -9299,9 +9424,10 @@ auto GlobalScope::Impl::deduceParams(Span<Decl*> own, Span<Decl*> params, Span<c
         // `static TSPtrG New(AllocatorArgsType&&... AllocatorArgs, CtorArgsType&&... CtorArgs)`, TSRef<T> giving no
         // allocator arguments, took CtorArgs's pattern for this pack's and left CtorArgs empty (until 2026-12-02 "a call
         // that did not resolve yet", spec templates/enclosing_pack_empty_before_a_deduced_pack).
-        size_t width = patterns.size() + 1 - std::min(params.size(), patterns.size() + 1);
+        size_t width = ofClass ? *ofClass : patterns.size() + 1 - std::min(params.size(), patterns.size() + 1);
+        // (`Both<Ts, Us>..., i32` with Us the function's own is a pack before other parameters still: nothing deduces Us)
         for (size_t k = 0; k < width && i < patterns.size(); ++k, ++i, ++a)
-          if (a < argTypes.size())
+          if (a < argTypes.size() && !elementIn(patterns[i]))
             deduceFrom(patterns[i], a);
         continue;
       }
@@ -9315,6 +9441,14 @@ auto GlobalScope::Impl::deduceParams(Span<Decl*> own, Span<Decl*> params, Span<c
       a += elements;
       ++i;
       continue;
+    }
+    // (the class's pack, which the function's type has expanded: each of its elements a parameter, `Both<Ts, U>...` in Holder<Ts...>)
+    if (ofClass || packs.empty())
+    {
+      for (; i < patterns.size(); ++i, ++a)
+        if (a < argTypes.size())
+          deduceFrom(patterns[i], a);
+      break;
     }
     // The last one: each argument left gives an element of its packs. One that explicit arguments gave its first elements takes
     // the further arguments as deduced elements after them ([temp.arg.explicit] 9): `count<i32, i64>(1, 2, 3.5, 'x')` has four.
@@ -9414,6 +9548,35 @@ auto GlobalScope::Impl::deduceParams(Span<Decl*> own, Span<Decl*> params, Span<c
         }
     break;
   }
+  // (beside a pack of the class that has no element, `Both<Ts, Us>...` in Holder<>: none)
+  for (Decl* p : params)
+    if (auto* pd = static_cast<ParamDecl*>(p); parametersOfPack(pd, &given) == std::optional<size_t>(0))
+      for (Decl* pack : packsExpandedBy(pd))
+        if (const Ty* elements = out.find(pack); ownsParam(pd->parent, pack) && (!elements || !elements->args.empty()))
+        {
+          if (!elements)
+            out.pairs.push_back({pack, types.pack({})});
+          else if (failure)
+            fail("its pack " + std::string(symbols.name(static_cast<TemplateParamDecl*>(pack)->name)) + " has the elements " + text(elements) +
+                   " beside a pack of the class that has none", false);
+          deduced = deduced && !elements;
+        }
+  // A pack beside one whose elements are known, `Both<Ts, Us>...` in an instance of Holder<Ts...>: as many, each of them deduced or given.
+  if (std::all_of(argTypes.begin(), argTypes.end(), [&](const Ty* t) { return t && (t->isKnown() || t->isFunctionSet()) && !types.isDependent(t) && t->kind != TyKind::Pack; }))
+    for (Decl* pack : own)
+    {
+      const Ty* element = nullptr;
+      for (size_t k = 0; static_cast<TemplateParamDecl*>(pack)->isPack && k < patterns.size() && !element; ++k)
+        element = elementIn(patterns[k], pack);
+      const Ty* elements = element ? out.find(pack) : nullptr;
+      if (!element || (elements && elements->kind == TyKind::Pack && int64_t(elements->args.size()) == element->value && !openElement(pack, elements)))
+        continue;
+      if (failure)
+        fail("its pack " + std::string(symbols.name(static_cast<TemplateParamDecl*>(pack)->name)) + " has " + std::to_string(element->value) +
+               (element->value == 1 ? " element" : " elements") + " beside a pack of the class, and the arguments do not give " + (element->value == 1 ? "it" : "them"),
+             false);
+      deduced = false;
+    }
   return deduced;
 }
 
@@ -9425,26 +9588,35 @@ auto GlobalScope::Impl::noDeductionText(const Ty* pattern, const Ty* arg, size_t
   return "argument " + std::to_string(at + 1) + " (" + types.toString(types.stripRef(arg), &symbols) + ") deduces no " + wanted;
 }
 
-auto GlobalScope::Impl::expandsEnclosingPack(ParamDecl* pd) -> bool
+auto GlobalScope::Impl::packsExpandedBy(ParamDecl* pd) -> std::vector<Decl*>
 {
+  std::vector<Decl*> packs;
   Decl* owner = pd ? pd->parent : nullptr;
   if (!owner || owner->kind != NodeKind::FunctionDecl)
-    return false;
+    return packs;
   auto* f = static_cast<FunctionDecl*>(owner);
   auto at = std::find(f->params.begin(), f->params.end(), static_cast<Decl*>(pd));
-  if (at == f->params.end())
-    return false;
   // The declaration's own type, under no substitution: a pattern for each parameter, the class's packs not expanded.
-  const Ty* declared = declaredTypeOf(f, nullptr, 0);
-  size_t index = size_t(at - f->params.begin());
-  if (!declared || declared->kind != TyKind::Function || index >= declared->args.size())
-    return false;
-  std::vector<Decl*> packs;
-  packParamsIn(declared->args[index], packs);
-  for (Decl* pack : packs)
-    if (std::find(f->templateParams.begin(), f->templateParams.end(), pack) != f->templateParams.end())
-      return false;
-  return !packs.empty();
+  const Ty* declared = at == f->params.end() ? nullptr : declaredTypeOf(f, nullptr, 0);
+  if (size_t index = size_t(at - f->params.begin()); declared && declared->kind == TyKind::Function && index < declared->args.size())
+    packParamsIn(declared->args[index], packs);
+  return packs;
+}
+
+auto GlobalScope::Impl::expandsEnclosingPack(ParamDecl* pd) -> bool
+{
+  const std::vector<Decl*> packs = packsExpandedBy(pd);
+  return !packs.empty() && std::none_of(packs.begin(), packs.end(), [&](Decl* pack) { return ownsParam(pd->parent, pack); });
+}
+
+auto GlobalScope::Impl::parametersOfPack(ParamDecl* pd, const Subst* around) -> std::optional<size_t>
+{
+  auto ofAnother = [&](const Subst::Pair& q) { return countedPack(q.type) && !ownsParam(pd->parent, q.param); };
+  if (around && pd->isPack && pd->parent && std::any_of(around->pairs.begin(), around->pairs.end(), ofAnother)) // (most have none)
+    for (Decl* pack : packsExpandedBy(pd))
+      if (const Ty* elements = ownsParam(pd->parent, pack) ? nullptr : around->find(pack); countedPack(elements))
+        return elements->args.size();
+  return std::nullopt;
 }
 
 // (whoever asks, from how deep: the match is computed as if asked from the top, CachedEvaluation;
@@ -9634,6 +9806,17 @@ auto GlobalScope::Impl::parameterType(const Ty* t) -> const Ty*
   return types.pack(Span<const Ty*>{elements.data(), uint32_t(elements.size())});
 }
 
+auto GlobalScope::Impl::elementUnder(const Ty* element, const Subst& s) -> const Ty*
+{
+  const Ty* pack = s.findWhole(element->decl);
+  if (!pack || pack->kind != TyKind::Pack)
+    return isPackParam(pack) ? types.element(pack->decl, element->count - 1, uint32_t(element->value)) : nullptr;
+  if (int64_t(pack->args.size()) > element->value)
+    return types.refused(); // ([temp.variadic] 5: packs of one length)
+  const Ty* at = element->count <= pack->args.size() ? pack->args[element->count - 1] : nullptr;
+  return standsForAny(at) ? nullptr : at;
+}
+
 auto GlobalScope::Impl::substituteExpansion(const Ty* t, const Subst& s, int depth, bool orTemplate) -> const Ty*
 {
   // (in the pattern of another, for one of its elements: the packs whole, which this one expands itself, [temp.variadic] 5)
@@ -9647,6 +9830,7 @@ auto GlobalScope::Impl::substituteExpansion(const Ty* t, const Subst& s, int dep
   packParamsIn(pattern, packs);
   size_t count = 0;
   bool open = packs.empty(); // (one of them not bound to its elements: an expansion still)
+  std::vector<const Ty*> wholes;
   for (size_t k = 0; k < packs.size(); ++k)
   {
     const Ty* given = s.findWhole(packs[k]);
@@ -9658,7 +9842,21 @@ auto GlobalScope::Impl::substituteExpansion(const Ty* t, const Subst& s, int dep
       return types.unknown(); // ([temp.variadic] 5: packs of one length)
     else
       count = given->args.size();
+    wholes.push_back(given);
   }
+  // Those that are not bound beside one whose elements are known have as many, each a parameter of its own (forEachElement).
+  if (open)
+    if (auto known = std::find_if(wholes.begin(), wholes.end(), countedPack); known != wholes.end())
+    {
+      count = (*known)->args.size();
+      for (const Ty* w : wholes)
+        if (w && w->kind == TyKind::Pack && countedPack(w) && w->args.size() != count)
+          return types.unknown();
+      open = std::any_of(wholes.begin(), wholes.end(), [](const Ty* w) { return w && w->kind == TyKind::Pack && !countedPack(w); });
+      for (size_t k = 0; k < packs.size() && !open; ++k)
+        if (!wholes[k] || wholes[k]->kind != TyKind::Pack)
+          wholes[k] = types.elements(wholes[k] ? wholes[k]->decl : packs[k], uint32_t(count));
+    }
   auto isPack = [&](Decl* d) { return std::find(packs.begin(), packs.end(), d) != packs.end(); };
   Subst others; // (the arguments of the other parameters, behind an element's)
   others.keepsMembers = s.keepsMembers;
@@ -9673,11 +9871,10 @@ auto GlobalScope::Impl::substituteExpansion(const Ty* t, const Subst& s, int dep
     Subst element;
     element.keepsMembers = s.keepsMembers;
     bool openElement = false;
-    for (Decl* pack : packs)
+    for (size_t k = 0; k < packs.size(); ++k)
     {
-      const Ty* whole = s.findWhole(pack);
-      openElement = openElement || standsForAny(whole->args[i]);
-      element.pairs.push_back({pack, types.patternOf(whole->args[i]), whole});
+      openElement = openElement || standsForAny(wholes[k]->args[i]);
+      element.pairs.push_back({packs[k], types.patternOf(wholes[k]->args[i]), wholes[k]});
     }
     for (const Subst::Pair& q : others.pairs)
       element.pairs.push_back(q);
@@ -9754,7 +9951,7 @@ auto GlobalScope::Impl::substitute(const Ty* t, const Subst& s, int depth) -> co
   switch (t->kind)
   {
     case TyKind::Param:
-      if (const Ty* r = s.find(t->decl))
+      if (const Ty* r = t->isElement() ? elementUnder(t, s) : s.find(t->decl))
       {
         if (isPackParam(r))
           r = types.patternOf(r); // (t an element of its pack, which is another template's here: that one's)
@@ -9791,7 +9988,7 @@ auto GlobalScope::Impl::substitute(const Ty* t, const Subst& s, int depth) -> co
         std::vector<const Ty*> args;
         for (const Ty* a : t->args)
           args.push_back(substitute(a, s, depth));
-        return types.qualified(types.param(t->decl, Span<const Ty*>{args.data(), uint32_t(args.size())}), t->isConst, t->isVolatile);
+        return types.withParts(t, nullptr, Span<const Ty*>{args.data(), uint32_t(args.size())});
       }
       return t;
     case TyKind::DependentMember:
@@ -9844,6 +10041,8 @@ auto GlobalScope::Impl::substitute(const Ty* t, const Subst& s, int depth) -> co
       {
         if (bound->kind == TyKind::Value && !bound->decl && bound->value > 0)
           return types.array(element, uint32_t(bound->value));
+        if (bound->isElement())
+          return types.computedArray(element, types.unqualified(bound));
         if (bound->kind == TyKind::Param && bound->decl && bound->args.empty())
           return types.dependentArray(element, bound->decl); // N bound to another parameter M: `T[M]`
         if (bound->kind == TyKind::DependentMember || !bound->isKnown())

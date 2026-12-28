@@ -80,6 +80,9 @@ struct Ty
   bool isDependentTrait() const { return kind == TyKind::DependentMember && count == 1; } // TypeTable::dependentTrait
   bool isAppliedMember() const { return kind == TyKind::DependentMember && count == 2; } // `T::template With<U>`: args are its arguments
   bool isMemberTemplate() const { return kind == TyKind::DependentMember && count == 3; } // `Take<T::template With>`: TypeTable::memberTemplate
+  // One element of a template's pack that is not bound, of known place and number (TypeTable::element): 1 + its place is count, value how
+  // many the pack has.
+  bool isElement() const { return kind == TyKind::Param && count != 0; }
   // The template parameter that this type itself names, beside those of inner and args: a parameter's own type, `T[N]`, `void () noexcept(N)`.
   Decl* namedParam() const { return kind == TyKind::Param || kind == TyKind::Array || kind == TyKind::Function ? decl : nullptr; }
 
