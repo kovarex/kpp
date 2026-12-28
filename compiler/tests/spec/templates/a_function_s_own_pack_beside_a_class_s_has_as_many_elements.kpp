@@ -1,0 +1,54 @@
+// spec: the pack of a function template beside one of the class around it, `Both<Ts, Us>...` in Holder<Ts...>, has as many elements, each deduced for itself or given, wherever the class's instance calls, names or orders the function ([temp.variadic] 5)
+// found 2026-12-28: the function's pack was never deduced, so that `each(a, b)`, `list`, `numbers`, `told` took the other overload (-1 for 28), silently, in constants too; the constructor and the function's address were errors
+template<typename... Ts> struct List { };
+template<typename U, typename V> struct Both { };
+template<typename T, i32 N> struct At { };
+template<i32 N> struct Num { static constexpr i32 value = N; };
+template<typename... Ts> struct Sizes { static constexpr i32 value = 0; };
+template<typename T, typename... Rest> struct Sizes<T, Rest...> { static constexpr i32 value = i32(sizeof(T)) + 10 * Sizes<Rest...>::value; };
+
+template<typename... Ts> struct Holder
+{
+  i32 made = -1;
+  Holder() = default;
+  template<typename... Us> Holder(i32 base, Both<Ts, Us>...) : made(base + Sizes<Us...>::value) { }
+  template<typename... Us> static constexpr i32 each(Both<Ts, Us>...) { return Sizes<Us...>::value; }
+  template<typename...> static constexpr i32 each(...) { return -1; }
+  template<typename... Us> static i32 list(const List<Both<Ts, Us>...>&) { return Sizes<Us...>::value; }
+  template<typename...> static i32 list(...) { return -1; }
+  template<typename... Us> static i32 function(void (*)(Both<Ts, Us>...)) { return Sizes<Us...>::value; }
+  template<typename...> static i32 function(...) { return -1; }
+  template<i32... Ns> static i32 numbers(At<Ts, Ns>...) { return (0 + ... + Ns); }
+  static i32 numbers(...) { return -1; }
+  template<typename... Us> static i32 told(List<Us...>, Both<Ts, Us>*...) { return Sizes<Us...>::value; }
+  static i32 told(...) { return -1; }
+  template<typename... Us> static List<Both<Ts, Us>...> result(Us...) { return {}; }
+  // One pattern for all, and an element's own for each: neither is before the other parameters' packs in the order of overloads.
+  template<typename U> static i32 ordered(Both<Ts, U>..., i32) { return i32(sizeof(U)); }
+  template<typename... Xs> static i32 ordered(const Xs&...) { return -2; }
+};
+
+template<typename H, typename... Args> bool allowed(Args... args) { return requires { H(1, args...); }; }
+template<typename A, typename B> void taken(A, B) { }
+
+i32 main()
+{
+  using Two = Holder<i8, i32>;
+  const Both<i8, i64> a; const Both<i32, i16> b;
+  std::println("each ", Two::each(a, b), " ", Two::each(a, a), " ", Two::each(a), " ", Two::each(a, b, b), " ", Holder<>::each(a));
+  std::println("given ", Two::each<i64>(a, b), " ", Two::each<i64, i16>(a, b), " ", Two::each<i16>(a, b), " ", Two::each<i64, i16, i8>(a, b));
+  std::println("list ", Two::list(List<Both<i8, i64>, Both<i32, i16>>()), " ", Two::list<i64>(List<Both<i8, i64>, Both<i32, i16>>()), " ", Two::list(List<Both<i8, i64>>()), " ", Two::list(List<Both<i8, i64>, Both<i8, i16>>()));
+  std::println("function ", Two::function(taken<Both<i8, i64>, Both<i32, i16>>), " ", Two::function(taken<Both<i8, i64>, Both<i16, i16>>));
+  std::println("numbers ", Two::numbers(At<i8, 5>(), At<i32, 70>()), " ", Two::numbers(At<i8, 5>(), At<i8, 70>()), " ", Two::numbers(At<i8, 5>()));
+  Both<i8, i64> c; Both<i32, i16> d;
+  std::println("told ", Two::told(List<i64, i16>(), &c, &d), " ", Two::told(List<i64>(), &c, &d), " ", Two::told(List<i64, i16>(), &c), " ", Two::told(List<i64, i8>(), &c, &d));
+  std::println("result ", std::isSame<decltype(Two::result(i64(1), i16(2))), List<Both<i8, i64>, Both<i32, i16>>>);
+  std::println("constructor ", Two(1000, a, b).made, " ", Holder<i8>(2000, a).made, " ", Holder<>(3000).made);
+  std::println("constant ", Num<Two::each(Both<i8, i64>(), Both<i32, i16>())>::value, " ", Num<Two::each(Both<i8, i64>())>::value);
+  std::println("requirement ", allowed<Two>(a, b), " ", allowed<Two>(b, a), " ", allowed<Two>(a), " ", allowed<Holder<i8>>(a), " ", allowed<Holder<>>());
+  std::println("ordered ", Two::ordered(Both<i8, i64>(), Both<i32, i64>(), 1), " ", Two::ordered(Both<i8, i64>(), Both<i32, i8>(), 1), " ", Holder<i8>::ordered(a, 1));
+  i32 (*pointed)(Both<i8, i64>, Both<i32, i16>) = &Two::each;
+  i32 (*named)(Both<i8, i64>, Both<i32, i16>) = Two::each<i64>;
+  std::println("address ", pointed({}, {}), " ", named({}, {}));
+  return 0;
+}
