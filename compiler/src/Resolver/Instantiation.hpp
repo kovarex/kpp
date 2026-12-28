@@ -416,6 +416,9 @@
   // that name's qualifier names, or that the code is in for a bare one, a specialization's where they pick one. named: that
   // class's type, null where the arguments here name none; the lookup is empty where it declares no such member.
   Lookup usingDeclaredMember(const QualifiedName& name, const Lookup& l, const TypeContext& ctx, int depth, const Ty*& named);
+  // The declaration that the using-declaration found for name names, through those that name it in turn (`using Base::index;` of a
+  // Base with `using Root<T>::index;`), under the arguments of the classes that they name; the last one that something here says.
+  Decl* namedThroughUsing(const QualifiedName& name, const Lookup& l, const TypeContext& ctx);
   // The class whose member a name written alone in ctx's code is, found in the scope in: in's class, or its instance among the bases of
   // the innermost class around the code that derives from it, under ctx's arguments with their packs whole. Null where none does.
   const Ty* memberClassAround(Scope* in, const TypeContext& ctx, int depth);

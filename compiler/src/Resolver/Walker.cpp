@@ -7060,18 +7060,21 @@ auto GlobalScope::Impl::Walker::resolveName(NameExpr* e) -> const Ty*
   // as its value is read (constOfUsingDeclaredMember). Until 2026-12-22 the one it names without them: none where only they
   // pick the class (`typedef typename dense_xpr_base<Derived>::type Base;`, "codegen does not support taking the address of
   // Rows yet"), the primary's where they pick a partial specialization, and an enumerator of the deriving class's arguments.
-  // (Named through a class, `XprType::IsRowMajor` with the same base, none until 2026-12-22 either.)
+  // (Named through a class, `XprType::IsRowMajor` with the same base, none until 2026-12-22 either. And in a class that is no
+  // instance: what its base has by a using-declaration of its own, `using Base::index;` of a Base with `using Root<T>::index;`,
+  // until 2026-12-28 the same error.)
   if (const bool alone = e->name.parts.size() == 1;
       l.decl && !l.ambiguousWith && l.found == Found::Member && l.foundIn && l.foundIn->kind == ScopeKind::Class && !e->name.parts.empty() &&
       !e->name.typeQualifier && (!e->name.last().hasTemplateArgs || !alone) &&
       (l.decl->kind == NodeKind::UsingNameDecl ||
-       (alone && (l.decl->kind == NodeKind::EnumeratorDecl || l.decl->kind == NodeKind::VariableDecl))) && (activeSubst || !alone))
+       (alone && activeSubst && (l.decl->kind == NodeKind::EnumeratorDecl || l.decl->kind == NodeKind::VariableDecl))))
   {
     const Ty* named = nullptr;
     if (const Lookup member = impl.usingDeclaredMember(e->name, l, ctx(), 0, named);
         declaringClass(member.decl) && member.foundIn && (alone || member.decl->kind != NodeKind::FunctionDecl) &&
         (!e->name.last().hasTemplateArgs || (member.decl->kind == NodeKind::VariableDecl && !member.decl->templateParams.empty()))) // (`Both::pair<i16>`)
     {
+      bareMemberRule(e, e->name, l, false); // (as the name finds it: what `using T::item;` names is each instance's)
       l = member;
       usingNames = named;
     }
@@ -7290,14 +7293,17 @@ auto GlobalScope::Impl::Walker::refuseNoValue(ArgumentKind kind, Decl* named, ui
   return true;
 }
 
-auto GlobalScope::Impl::bareNameOutside(const QualifiedName& name, const Lookup& l, Scope* scope, const LocalStack* locals, Decl** onlyMember) -> Lookup
+auto GlobalScope::Impl::bareNameOutside(const QualifiedName& name, const Lookup& l, Scope* scope, const LocalStack* locals, const Subst* subst,
+                                        Decl** onlyMember) -> Lookup
 {
   // (the mark is the program's own files only: the stdlib keeps the old meaning until --this-reference is the default, A's plan step 4)
   if (!name.requiresThis || l.found != Found::Member || !l.foundIn || l.foundIn->kind != ScopeKind::Class || !l.foundIn->owner)
     return l;
   Decl* d = l.decl;
-  if (d && d->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(d)->isEnum) // (`using Base::f;`, then `f()`)
-    d = usingTarget(static_cast<UsingNameDecl*>(d), 0).decl; // (none while it is looked up: `using BaseType::Base;`)
+  // (`using Base::f;`, then `f()`; the using-declaration itself while it is looked up: `using BaseType::Base;`. Until 2026-12-28
+  // what the base has by a using-declaration of its own was no member to this rule: `f()` called it, also beside a global f.)
+  if (d && d->kind == NodeKind::UsingNameDecl)
+    d = namedThroughUsing(name, l, TypeContext{scope, locals, subst});
   if (!d || (d->kind != NodeKind::VariableDecl && d->kind != NodeKind::FunctionDecl) || (d->flags & (DF_Typedef | DF_Constructor | DF_Destructor)))
     return l; // (types, enumerators and nested classes need no `this.`)
   const NamePart& part = name.parts[0];
@@ -7350,12 +7356,16 @@ auto GlobalScope::Impl::withoutLaterMembers(const QualifiedName& name, Lookup l,
 auto GlobalScope::Impl::Walker::bareMemberRule(const Node* n, const QualifiedName& qualified, const Lookup& l, bool called) -> Lookup
 {
   Decl* d = nullptr;
-  Lookup outside = impl.bareNameOutside(qualified, l, scope, &locals, &d);
+  Lookup outside = impl.bareNameOutside(qualified, l, scope, &locals, activeSubst, &d);
+  // What `using T::item;` names an instance alone tells: its error. (Any other member's is the template's own walk's.)
+  Decl* everywhere = nullptr;
+  if (d && activeSubst)
+    impl.bareNameOutside(qualified, l, scope, &locals, nullptr, &everywhere);
   // (a requires-expression's probe too: an error, never a requirement silently unmet; a name in a declared type has no mark, and the
   // arguments of a member variable template's specialization keep the bare name as that type does; not a substitution's, whose
   // expression is walked where it is written, a base clause's with what is written there: `This` is the class around no base clause)
   const ParsedFile* where = file ? file : probedFile;
-  if (d && where && !activeSubst && !substituting && declaredTypes == 0 && thisRuleNoted.insert(n).second)
+  if (d && where && !everywhere && !substituting && declaredTypes == 0 && thisRuleNoted.insert(n).second)
   {
     const NamePart& part = qualified.parts[0];
     uint32_t symbol = !part.special ? part.symbol : impl.opSymbols[part.opToken];
@@ -7365,8 +7375,14 @@ auto GlobalScope::Impl::Walker::bareMemberRule(const Node* n, const QualifiedNam
     bool isStatic = false;
     std::string qualifier = bareMemberQualifier(d, l, isStatic, called);
     if (name != "__tag") // (what the parser wrote for a union enum)
-      impl.reportCheckerError(where, n->token, name + " is a " + (isStatic ? "static member" : d->kind == NodeKind::FunctionDecl ? "member function" : "data member") +
-                                                  ": write `" + qualifier + old + "`, not `" + old + "` (design.md 23c)");
+    {
+      const std::string message = name + " is a " + (isStatic ? "static member" : d->kind == NodeKind::FunctionDecl ? "member function" : "data member") +
+                                  ": write `" + qualifier + old + "`, not `" + old + "` (design.md 23c)";
+      if (activeSubst)
+        reportInInstance(n->token, message);
+      else
+        impl.reportCheckerError(where, n->token, message);
+    }
   }
   return outside;
 }
@@ -7476,8 +7492,8 @@ auto GlobalScope::Impl::Walker::noteImplicitMember(const Node* n, const Qualifie
   if (substituting) // (as in bareMemberRule)
     return;
   Decl* d = l.decl;
-  if (d && d->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(d)->isEnum) // (`using Base::f;`, then `f()`)
-    d = impl.namedByUsing(static_cast<UsingNameDecl*>(d), 0).decl;
+  if (d && d->kind == NodeKind::UsingNameDecl) // (`using Base::f;`, then `f()`)
+    d = impl.namedThroughUsing(qualified, l, ctx());
   if (!d || (d->kind != NodeKind::VariableDecl && d->kind != NodeKind::FunctionDecl) || (d->flags & (DF_Typedef | DF_Constructor | DF_Destructor)))
     return; // (types, enumerators and nested classes need no `this.`: design.md 23c)
   // (`operator=(other)`: the operator's symbol; a destructor's or a conversion's name has none to give)
