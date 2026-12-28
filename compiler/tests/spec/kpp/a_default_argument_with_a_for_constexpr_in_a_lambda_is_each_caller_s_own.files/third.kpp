@@ -1,0 +1,13 @@
+void third()
+{
+  std::println(rows<0>());
+  std::println(rows<1>());
+  std::println(rows<2>());
+  std::println(rows<3>());
+  std::println(rows<4>());
+  std::println(rows<5>());
+  std::println(rows<6>());
+  std::println(rows<7>());
+  std::println(rows<8>());
+  std::println(rows<9>());
+}
