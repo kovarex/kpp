@@ -1,0 +1,53 @@
+// spec: a class, an enumeration or an alias that a lambda outside any function declares in its body is what the body names: in an alias, a declared type, a base class, an alignas, a default template argument, a constraint
+// found 2026-12-24: only a lambda in a variable's initializer or a default argument knew them; in any other place the program's class of the name was taken, 16 for 1, or there was none
+struct Box { i64 a = 0; i64 b = 0; };
+using Cell = i64;
+template<i32 N> struct Num { static constexpr i32 value = N; };
+using One = Num<[] { struct Box { i8 v = 1; }; Box box; return i32(sizeof(box)); }()>;
+Num<[] { using Cell = i16; Cell cell = 1; return i32(sizeof(cell)); }()> two;
+i32 row[([] { struct Box { i8 v[3] = {}; }; Box box; return i32(sizeof(box)); }())] = {4, 5, 6};
+Num<[] { struct Box { i8 v[4] = {}; }; Box box; return i32(sizeof(box)); }()> four() { return {}; }
+template<i32 N = [] { struct Box { i8 v[5] = {}; }; Box box; return i32(sizeof(box)); }()> struct Five { static constexpr i32 value = N; };
+template<typename T = Num<[] { struct Box { i8 v[6] = {}; }; Box box; return i32(sizeof(box)); }()>> struct Six { static constexpr i32 value = T::value; };
+template<i32 N = [] { struct Box { i8 v = 7; }; Box box; return i32(box.v); }()> i32 seven() { return N; }
+static_assert([] { struct Box { i8 v[8] = {}; }; Box box; return sizeof(box); }() == 8);
+template<typename T> requires ([] { struct Box { i8 v[9] = {}; }; Box box; return sizeof(box); }() == sizeof(T) + 8) i32 nine(T) { return 9; }
+template<typename T> i32 nine(T) { return 90; }
+template<i32 N> struct Special { static constexpr i32 value = 0; };
+template<> struct Special<[] { struct Box { i8 v[2] = {}; }; Box box; return i32(sizeof(box)); }()> { static constexpr i32 value = 22; };
+enum class Size : i32 { Small = [] { struct Box { i8 v = 1; }; Box box; return i32(sizeof(box)); }(), Next, Large = [] { enum class Of : i16 { First = 5 }; return i32(sizeof(Of)) * 10 + i32(Of::First); }() };
+i32 thrown() noexcept([] { struct Box { i8 v = 1; }; Box box; return box.v == 1; }()) { return 1; }
+struct Based : Num<[] { struct Box { i8 v[3] = {}; }; Box box; return i32(sizeof(box)); }()> {};
+struct alignas([] { struct Box { i8 v[32] = {}; }; Box box; return sizeof(box); }()) Aligned { i8 v = 1; };
+struct Members
+{
+  using One = Num<[] { struct Box { i8 v = 1; }; Box box; return i32(sizeof(box)); }()>;
+  enum class Of : i32 { Two = [] { using Cell = i16; Cell cell = 1; return i32(sizeof(cell)); }() };
+  i8 three[([] { struct Box { i8 v[3] = {}; }; Box box; return i32(sizeof(box)); }())] = {};
+  alignas([] { struct Box { i8 v[8] = {}; }; Box box; return sizeof(box); }()) i8 eight = 1;
+  static_assert([] { struct Box { i8 v = 1; }; Box box; return sizeof(box); }() == 1);
+  Num<[] { struct Box { i8 v[4] = {}; }; Box box; return i32(sizeof(box)); }()> four() const { return {}; }
+  template<i32 N = [] { struct Box { i8 v = 5; }; Box box; return i32(box.v); }()> i32 five() const { return N; }
+};
+template<typename T> struct InTemplate
+{
+  using Twice = Num<[] { struct Box { T v[2] = {}; }; Box box; return i32(sizeof(box)); }()>;
+  enum class Of : i32 { Once = [] { struct Box { T v = 1; }; Box box; return i32(sizeof(box)); }() };
+  T row[([] { struct Box { T v[3] = {}; }; Box box; return i32(sizeof(box)); }())] = {};
+  Num<[] { using Cell = T; Cell cells[4] = {}; return i32(sizeof(cells)); }()> four;
+};
+int main()
+{
+  std::println("types ", One::value, " ", two.value, " ", sizeof(row) / sizeof(row[0]), row[2], " ", four().value);
+  std::println("templates ", Five<>::value, " ", Six<>::value, " ", seven(), " ", nine(i8(1)), " ", nine(i32(1)), " ", Special<2>::value);
+  std::println("enumerators ", i32(Size::Small), " ", i32(Size::Next), " ", i32(Size::Large));
+  std::println("classes ", noexcept(thrown()), " ", Based::value, " ", alignof(Aligned));
+  Members members;
+  std::println("members ", Members::One::value, " ", i32(Members::Of::Two), " ", sizeof(members.three), " ", alignof(Members), " ", members.four().value, " ", members.five());
+  std::println("instances ", InTemplate<i8>::Twice::value, " ", i32(InTemplate<i8>::Of::Once), " ", sizeof(InTemplate<i8>().row), " ", InTemplate<i8>().four.value);
+  std::println("instances ", InTemplate<i32>::Twice::value, " ", i32(InTemplate<i32>::Of::Once), " ", sizeof(InTemplate<i32>().row), " ", InTemplate<i32>().four.value);
+  Box box;
+  Cell cell = 1;
+  std::println("outside ", sizeof(box), " ", sizeof(cell));
+  return 0;
+}

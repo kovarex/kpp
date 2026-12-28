@@ -1,0 +1,40 @@
+// spec: C++26 [temp.inst] 3, [class.local] 1, [basic.scope.block] 1: in each instance of a class template or a variable template a lambda in an initializer declares a class or an enumeration of its own, and every name of it in the body is that one, the type of a local variable as the expression that initializes it
+// found 2026-12-24 by a table of classes in lambdas: "a Row does not convert to Row: Row does not derive from Row, no constructor of Row takes it, and no conversion operator of Row gives one (in T = int32)" for `Row k = Row();`, and since the same day "a value of type Kind does not convert to the enumeration Kind without a cast" for `Kind k = Kind::Second;`
+struct Row { i64 a = 5; i64 b = 6; };
+enum class Kind : i64 { First, Second, Third };
+
+template<typename T> struct Holder
+{
+  i32 classes = [] { struct Row { T n = 1; }; Row k = Row(); Row l = k; Row* p = &l; return i32(sizeof(l)) * 10 + i32(p->n); }();
+  i32 enumerations = [] { enum class Kind : T { First, Second }; Kind k = Kind::Second; return i32(sizeof(k)) * 10 + i32(k); }();
+  i32 inner = [] {
+    struct Row { T n = 2; };
+    Row k = Row();
+    return [&] { Row l = k; Row cells[2] = {l, Row()}; return i32(sizeof(cells)) * 10 + i32(cells[0].n + cells[1].n); }();
+  }();
+  static constexpr i32 constant = [] { struct Row { T n = 3; }; Row k = Row(); const Row& r = k; return i32(sizeof(r)) * 10 + i32(r.n); }();
+  static i32 defined;
+};
+template<typename T> i32 Holder<T>::defined = [] {
+  struct Row { T n = 4; constexpr Row plus(T m) const { Row r = Row(); r.n = T(4 + m); return r; } };
+  enum class Kind : T { First, Second };
+  Row k = Row().plus(1);
+  Kind which = k.n > 4 ? Kind::Second : Kind::First;
+  return i32(sizeof(k)) * 100 + i32(k.n) * 10 + i32(which);
+}();
+
+template<typename T> constexpr i32 variable = [] { struct Row { T n = 6; }; enum class Kind : T { Second = 7 }; Row k = Row(); Kind which = Kind::Second; return i32(sizeof(k)) * 100 + i32(k.n) * 10 + i32(which); }();
+
+template<typename T> void show()
+{
+  Holder<T> holder;
+  std::println(holder.classes, " ", holder.enumerations, " ", holder.inner, " ", Holder<T>::constant, " ", Holder<T>::defined, " ", variable<T>);
+}
+
+i32 main()
+{
+  show<i8>();
+  show<i32>();
+  show<i64>();
+  return 0;
+}
