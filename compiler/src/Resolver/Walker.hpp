@@ -343,6 +343,13 @@
     // `types<A, B>`, the constants of `{1, 2}`, the descriptors of `alternatives(U)` and of
     // `members(T)`. False when one cannot be told yet.
     bool forConstexprElements(ForConstexprStmt* f, std::vector<const Ty*>& out);
+    void walkForConstexprList(ForConstexprStmt* f);
+    // The walk of a copy that constants run (Impl::constantsBody, constLambdaNodes; a retype besides, whose local types are kept):
+    // a `for constexpr` gets a body of nodes for each element, and what the nodes copied share with the copy is not walked.
+    bool elementCopies = false;
+    void walkForConstants() { retypingElements = localTypesKept = elementCopies = true; }
+    void walkElementCopies(ForConstexprStmt* f);
+    void noteConstLambda(LambdaExpr* l, const Ty* lambdaTy);
     bool reflectionElements(Node* list, std::vector<const Ty*>& out, bool& dependent);
     const Ty* reflectedType(Expr* subject);
     const Ty* typeOfReflectionIndex(IndexExpr* i);
@@ -3066,7 +3073,7 @@
       auto it = lambdaEnvs.find(lambdaTy);
       if (it == lambdaEnvs.end())
         return nullptr;
-      env = it->second;
+      env = it->second.now();
     }
     LambdaExpr* original = env.lambda;
     if (!original || !env.tokens || env.depth > 16)
@@ -3144,33 +3151,9 @@
     sub.lambdaCopy = l; // (its errors l's: until 2026-12-01 none was reported, `[](auto x) { Number n = x; }(1)` ran silently)
     sub.instantiationDepth = env.depth + 1;
     sub.constCopyCaptures = env.constCopies;
-    size_t ownLocals = sub.locals.mark();
-    sub.pushTemplateParams(l->templateParams);
-    // (Called in the walk of a function template as written, `[](auto) { struct Local { T c; }; ... }(1)`, its classes depend on what is
-    // unbound there: until 2026-12-25 `std::Vector<Local>` was an instance of T's own, whose `requires (isTriviallyDestructible<T>)`
-    // "cannot be evaluated for T = Local".)
-    if (!sub.inGenericTemplate())
-      copier.leavePattern();
     std::vector<const Ty*> params;
-    for (Decl* p : l->params)
-    {
-      sub.walkParam(static_cast<ParamDecl*>(p), true); // (its default argument's errors count where a call takes it)
-      const Ty* pt = declaredTypeOf(p, &of.args, 0);
-      if (!(static_cast<ParamDecl*>(p)->isPack && spliceIfPack(pt, params)))
-        params.push_back(pt);
-    }
-    sub.walkType(l->returnType, TypePlace{TypePlace::Type, "a function's result is a type", TypeRole::Result});
     const Ty* result = nullptr;
-    if (l->returnType)
-      result = sub.typeOf(l->returnType);
-    sub.returnFrames.push_back(nullptr);
-    sub.lambdaReturns.push_back({sub.returnFrames.size(), result && !containsAuto(result) ? result : nullptr, result, ownLocals});
-    sub.decltypeReturns.push_back(l->returnType && l->returnType->kind == NodeKind::AutoType && static_cast<AutoType*>(l->returnType)->isDecltypeAuto);
-    sub.walkStmt(l->body);
-    const Ty* deduced = sub.returnFrames.back();
-    sub.returnFrames.pop_back();
-    sub.lambdaReturns.pop_back();
-    sub.decltypeReturns.pop_back();
+    const Ty* deduced = walkCallOperator(sub, l, copier, of.args, params, result);
     if (Decl* code = const_cast<Decl*>(sub.locals.code); code && (accessWarnings || accessErrors)) // (the code it is written in)
     {
       Decl* cls = enclosingClassDecl(sub.scope);
@@ -3195,6 +3178,52 @@
     if (body)
       *body = l;
     return callTy;
+  }
+
+  // The variables of l's init-captures are its own for sub, a walk of l in env: the environment is of the walk that made the
+  // closure last, which may have been of another copy of the function around.
+  static void nameOwnCaptures(Walker& sub, const LambdaExpr* l, const LambdaEnv& env)
+  {
+    for (size_t i = 0; i < std::min(l->captures.size(), env.lambda->captures.size()); ++i)
+      if (Decl *own = l->captures[i].decl, *noted = env.lambda->captures[i].decl; own != noted)
+      {
+        for (LocalStack::Item& item : sub.locals.items)
+          if (item.decl == noted)
+            item.decl = own;
+        std::replace(sub.constCopyCaptures.begin(), sub.constCopyCaptures.end(), noted, own);
+      }
+  }
+
+  // Walks l, a generic lambda's call operator for the arguments args, a copy that copier made, in sub, a walk in the environment the
+  // lambda was written in: its parameters' types and its written result (null: none), and the type its returns deduce.
+  const Ty* walkCallOperator(Walker& sub, LambdaExpr* l, const InstanceCopier& copier, const Subst& args, std::vector<const Ty*>& params, const Ty*& result)
+  {
+    size_t ownLocals = sub.locals.mark();
+    sub.pushTemplateParams(l->templateParams);
+    // (Called in the walk of a function template as written, `[](auto) { struct Local { T c; }; ... }(1)`, its classes depend on what is
+    // unbound there: until 2026-12-25 `std::Vector<Local>` was an instance of T's own, whose `requires (isTriviallyDestructible<T>)`
+    // "cannot be evaluated for T = Local".)
+    if (!sub.inGenericTemplate())
+      copier.leavePattern();
+    for (Decl* p : l->params)
+    {
+      sub.walkParam(static_cast<ParamDecl*>(p), true); // (its default argument's errors count where a call takes it)
+      const Ty* pt = declaredTypeOf(p, &args, 0);
+      if (!(static_cast<ParamDecl*>(p)->isPack && spliceIfPack(pt, params)))
+        params.push_back(pt);
+    }
+    sub.walkType(l->returnType, TypePlace{TypePlace::Type, "a function's result is a type", TypeRole::Result});
+    if (l->returnType)
+      result = sub.typeOf(l->returnType);
+    sub.returnFrames.push_back(nullptr);
+    sub.lambdaReturns.push_back({sub.returnFrames.size(), result && !containsAuto(result) ? result : nullptr, result, ownLocals});
+    sub.decltypeReturns.push_back(l->returnType && l->returnType->kind == NodeKind::AutoType && static_cast<AutoType*>(l->returnType)->isDecltypeAuto);
+    sub.walkStmt(l->body);
+    const Ty* deduced = sub.returnFrames.back();
+    sub.returnFrames.pop_back();
+    sub.lambdaReturns.pop_back();
+    sub.decltypeReturns.pop_back();
+    return deduced;
   }
 
   // Types l, a copy of a lambda's parameters and body, or of its parameters alone (GlobalScope::privateLambdaInstance),
@@ -3223,16 +3252,7 @@
         sub.elementArgs = element;
     }
     sub.constCopyCaptures = env.constCopies;
-    // The variables of its init-captures are l's own: the environment is of the walk that made the closure last, which may have
-    // been of another copy of the function around.
-    for (size_t i = 0; i < std::min(l->captures.size(), env.lambda->captures.size()); ++i)
-      if (Decl *own = l->captures[i].decl, *noted = env.lambda->captures[i].decl; own != noted)
-      {
-        for (LocalStack::Item& item : sub.locals.items)
-          if (item.decl == noted)
-            item.decl = own;
-        std::replace(sub.constCopyCaptures.begin(), sub.constCopyCaptures.end(), noted, own);
-      }
+    nameOwnCaptures(sub, l, env);
     sub.pushTemplateParams(l->templateParams);
     if (element && l->body) // (Walker::typedAgain)
       sub.takeParams(l->params);
@@ -3255,7 +3275,7 @@
     auto it = lambdaEnvs.find(lambdaTy);
     if (it == lambdaEnvs.end() || !it->second.tokens)
       return false;
-    out = it->second;
+    out = it->second.now();
     return true;
   }
 

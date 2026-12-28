@@ -11468,8 +11468,16 @@ auto GlobalScope::Impl::constClosure(LambdaExpr* l, const Ty* type, const TypeCo
   const Ty* t = type ? types.unqualified(types.stripRef(type)) : nullptr;
   std::vector<ConstCapture> captures;
   const bool keeps = constTakeKeeps();
-  if (!t || t->kind != TyKind::Lambda || !l->body || !constClosureCaptures(l, t, captures) || !constMayMake(captures.size()))
+  // (which variables, as the closure's call reads them, constCallClosure; an init-capture's initializer is l's own)
+  LambdaExpr* const typed = t && t->kind == TyKind::Lambda ? constLambdaNodes(l, t) : nullptr;
+  if (!typed || !l->body || !constClosureCaptures(typed, t, captures) || !constMayMake(captures.size()))
     return std::nullopt;
+  for (size_t i = 0; typed != l && i < l->captures.size(); ++i)
+    if (l->captures[i].init)
+    {
+      captures[i].init = l->captures[i].init;
+      captures[i].decl = static_cast<VariableDecl*>(l->captures[i].decl);
+    }
   // An address of a place the run holds (by reference): what a reference capture keeps, to const where the code here names a
   // const object by it.
   auto addressOf = [&](const ConstPlace& p) -> std::optional<ConstValue> {
@@ -11705,9 +11713,9 @@ auto GlobalScope::Impl::constCallClosure(LambdaExpr* l, const ConstValue& closur
   // language/constant_written_above_one_whose_lambda_calls_its_own).
   if (auto made = constClosureMakers().find(closure.type ? types.unqualified(types.stripRef(closure.type)) : nullptr); made != constClosureMakers().end())
     l = made->second;
-  else if (!l->ty)
-    if (LambdaExpr* typed = constTypedCopyOf(l, closure.type))
-      l = typed;
+  l = constLambdaNodes(l, closure.type); // (typed, a `for constexpr` in its body with a body for each element)
+  if (!l)
+    return std::nullopt;
   std::vector<ConstCapture> captures;
   const bool variadic = std::any_of(l->params.begin(), l->params.end(), [](Decl* p) { return p->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(p)->isPack; });
   if (!l->body || (constGivenBy(c->args).count > l->params.size() && !variadic) || !closure.isObject() || !closure.parts ||
@@ -11718,6 +11726,7 @@ auto GlobalScope::Impl::constCallClosure(LambdaExpr* l, const ConstValue& closur
   // (checkLambdaInstance: its parameters and body copied and typed for them, its result deduced).
   // (It was no constant, without a reason.)
   LambdaExpr* run = l;
+  const LambdaExpr* checked = l; // (whose walk decided what run's body is)
   const Ty* instanceTy = nullptr;
   std::optional<ArgumentsOfCode> of;
   std::optional<Subst> written;
@@ -11752,8 +11761,9 @@ auto GlobalScope::Impl::constCallClosure(LambdaExpr* l, const ConstValue& closur
     if (!instanceTy || instanceTy->kind != TyKind::Function || !body || !body->body || body->params.size() != l->params.size() ||
         (instanceTy->args.size() != body->params.size() && !variadic)) // (its type lists a pack's elements)
       return std::nullopt;
-    run = body;
     useCopy(body); // (its errors count, as those of an instance's function do that a constant runs: ranBody)
+    checked = body;
+    run = constantsCallOperator(body, lambdaTy, own);
   }
   // One written in a template's instance, whoever calls it: that instance's arguments, by which its body names the template's
   // parameters (until 2026-12-23 a body that names one was no constant: `[] (i32 x) { return x + i32(sizeof(T)); }`), and for
@@ -11777,8 +11787,8 @@ auto GlobalScope::Impl::constCallClosure(LambdaExpr* l, const ConstValue& closur
   // kpp/server_constant_that_ran_a_generic_lambda_follows_what_its_copy_calls.)
   if (l->closure)
     readUnder(l->closure, l->ownFunction);
-  if (run != l)
-    ranLambda(run);
+  if (checked != l)
+    ranLambda(checked);
   std::vector<ConstValue> values;
   std::vector<std::optional<ConstPlace>> places; // what reference parameters refer to
   std::vector<uint8_t> categories;
@@ -11997,6 +12007,10 @@ auto GlobalScope::Impl::constCallLambda(LambdaExpr* l, CallExpr* c, const TypeCo
 {
   if (!l->body || !l->templateParams.empty() || !l->captures.empty() || l->defaultCapture || c->args.size() > l->params.size())
     return std::nullopt;
+  if (l->ty && mayHaveForConstexpr(l->body))
+    l = constLambdaNodes(l, l->ty); // (its loops with a body for each element)
+  if (!l)
+    return std::nullopt;
   std::vector<ConstValue> values;
   std::vector<std::optional<ConstPlace>> places;
   std::vector<uint8_t> categories;
@@ -12166,13 +12180,14 @@ auto GlobalScope::Impl::constEnumConstruct(const Ty* t, const std::vector<ConstV
   const Subst* around = instanceSubstOf(ctor); // (of an enumeration that a template's code declares: what the instance around it binds)
   TypeContext fctx = contextOf(ctor, params, around, def);
   TypeContext declared = contextOf(ctor, declaredParams, around); // (the default arguments written in the enum)
+  FunctionDecl* const code = constantsBody(def); // (what of it is run: its parameters and statements)
   std::vector<ConstBinding> env;
   ConstFrame frame(&env);
   ConstRunning running(def->file);
   fctx.env = declared.env = &env;
-  for (size_t i = 0; i < def->params.size(); ++i)
+  for (size_t i = 0; i < code->params.size(); ++i)
   {
-    auto* p = static_cast<ParamDecl*>(def->params[i]);
+    auto* p = static_cast<ParamDecl*>(code->params[i]);
     if (p->isPack)
       return none("a parameter pack");
     const Ty* type = constParameterType(p, fctx, depth + 1);
@@ -12188,7 +12203,7 @@ auto GlobalScope::Impl::constEnumConstruct(const Ty* t, const std::vector<ConstV
   env.back().writable = true;
   std::optional<ConstValue> result;
   struct BodyOf { const FunctionDecl* outer = constBodyOf; ~BodyOf() { constBodyOf = outer; } } bodyOf; constBodyOf = def; // (`caller` defaults of the calls in it: constCallerLocation)
-  ConstFlow flow = constStatement(def->body, fctx, env, result, depth + 1);
+  ConstFlow flow = constStatement(code->body, fctx, env, result, depth + 1);
   if (flow != ConstFlow::Next && flow != ConstFlow::Returned)
     return std::nullopt;
   ConstValue made = env[self].value;
@@ -12274,13 +12289,14 @@ auto GlobalScope::Impl::constEnumMethod(FunctionDecl* f, ConstValue& self, const
   const Subst* around = instanceSubstOf(f); // (of an enumeration that a template's code declares: what the instance around it binds)
   TypeContext fctx = contextOf(f, params, around, def);
   TypeContext declared = contextOf(f, declaredParams, around); // (the default arguments written in the enum)
+  FunctionDecl* const code = constantsBody(def); // (what of it is run: its parameters and statements)
   std::vector<ConstBinding> env;
   ConstFrame frame(&env);
   ConstRunning running(def->file);
   fctx.env = declared.env = &env;
-  for (size_t i = 0; i < def->params.size(); ++i)
+  for (size_t i = 0; i < code->params.size(); ++i)
   {
-    auto* p = static_cast<ParamDecl*>(def->params[i]);
+    auto* p = static_cast<ParamDecl*>(code->params[i]);
     if (p->isPack)
       return none("a parameter pack");
     const Ty* type = constParameterType(p, fctx, depth + 1);
@@ -12301,7 +12317,7 @@ auto GlobalScope::Impl::constEnumMethod(FunctionDecl* f, ConstValue& self, const
   fctx.returnPlace = refers ? &where : nullptr;
   std::optional<ConstValue> value;
   struct BodyOf { const FunctionDecl* outer = constBodyOf; ~BodyOf() { constBodyOf = outer; } } bodyOf; constBodyOf = def; // (`caller` defaults of the calls in it: constCallerLocation)
-  ConstFlow flow = constStatement(def->body, fctx, env, value, depth + 1);
+  ConstFlow flow = constStatement(code->body, fctx, env, value, depth + 1);
   if (flow != ConstFlow::Next && flow != ConstFlow::Returned)
     return std::nullopt;
   const std::optional<ConstValue> after = stands ? constRead(*stands) : std::optional<ConstValue>(env[at].value);
@@ -12392,10 +12408,12 @@ auto GlobalScope::Impl::constRunConstructor(FunctionDecl* ctor, const Ty* t, con
     constNamesOfSpecialization(ctor, fctx, ofDefinition);
   else if (declared)
     constNameDefinitionParameters(declared, definition, fctx, ofDefinition, definitionArguments);
+  FunctionDecl* const walked = ctor;
+  ctor = constantsBody(ctor); // (what of it is run: its parameters, initializers and statements)
   std::vector<ConstBinding> env;
   ConstFrame frame(&env);
   ConstRunning running(ctor->file);
-  ConstRunOf run(ctor, declared ? declared : definition, &subst, t);
+  ConstRunOf run(walked, declared ? declared : definition, &subst, t);
   fctx.env = &env;
   declaredCtx.env = &env;
   size_t taken = 0; // (the arguments of the parameters before, as constRunCall counts them)
@@ -12647,7 +12665,7 @@ auto GlobalScope::Impl::constRunConstructor(FunctionDecl* ctor, const Ty* t, con
       standing = nullptr;
       if (!whole || (!target && (made >= env.size() || env[made].symbol != constThisSymbol)))
         return std::nullopt;
-      return constRunBody(ctor, t, *whole, fctx, env, depth, target, made);
+      return constRunBody(walked, ctor->body, t, *whole, fctx, env, depth, target, made);
     }
   if (!constMayMake(nb + nf))
     return std::nullopt;
@@ -12756,11 +12774,11 @@ auto GlobalScope::Impl::constRunConstructor(FunctionDecl* ctor, const Ty* t, con
     return std::nullopt;
   std::vector<ConstValue> object(built->parts->begin(), built->parts->end());
   constFitBitFields(*layout, object);
-  return constRunBody(ctor, t, ConstValue::object(t, std::move(object)), fctx, env, depth, target, made);
+  return constRunBody(walked, ctor->body, t, ConstValue::object(t, std::move(object)), fctx, env, depth, target, made);
 }
 
-auto GlobalScope::Impl::constRunBody(FunctionDecl* ctor, const Ty* t, const ConstValue& object, TypeContext& fctx, std::vector<ConstBinding>& env, int depth, const ConstPlace* target, size_t made)
-  -> std::optional<ConstValue>
+auto GlobalScope::Impl::constRunBody(FunctionDecl* ctor, Stmt* body, const Ty* t, const ConstValue& object, TypeContext& fctx, std::vector<ConstBinding>& env, int depth, const ConstPlace* target,
+                                     size_t made) -> std::optional<ConstValue>
 {
   if (target)
   {
@@ -12784,7 +12802,7 @@ auto GlobalScope::Impl::constRunBody(FunctionDecl* ctor, const Ty* t, const Cons
   std::optional<ConstValue> result;
   ranBody(ctor);
   struct BodyOf { const FunctionDecl* outer = constBodyOf; ~BodyOf() { constBodyOf = outer; } } bodyOf; constBodyOf = ctor; // (`caller` defaults of the calls in it: constCallerLocation)
-  ConstFlow flow = constStatement(ctor->body, fctx, env, result, depth + 1);
+  ConstFlow flow = constStatement(body, fctx, env, result, depth + 1);
   if (flow != ConstFlow::Next && flow != ConstFlow::Returned)
     return std::nullopt;
   if (self >= env.size() || env[self].symbol != constThisSymbol)
@@ -16643,14 +16661,15 @@ auto GlobalScope::Impl::constRunCall(FunctionDecl* f, const std::vector<ConstVal
     }
     constNameDefinitionParameters(f, definition, fctx, ofDefinition, definitionArguments);
   }
+  FunctionDecl* const code = constantsBody(def);
   size_t taken = 0; // (the arguments of the parameters before: a pack's are as many as it has elements)
-  for (size_t i = 0; i < def->params.size(); ++i)
+  for (size_t i = 0; i < code->params.size(); ++i)
   {
-    auto* p = static_cast<ParamDecl*>(def->params[i]);
+    auto* p = static_cast<ParamDecl*>(code->params[i]);
     if (p->isPack)
     {
       keepTypes = false;
-      if (!constBindPackOf(p, i + 1 == def->params.size(), taken, args, fctx, depth, places, categories, env))
+      if (!constBindPackOf(p, i + 1 == code->params.size(), taken, args, fctx, depth, places, categories, env))
         return std::nullopt;
       continue;
     }
@@ -16696,11 +16715,11 @@ auto GlobalScope::Impl::constRunCall(FunctionDecl* f, const std::vector<ConstVal
     }
   fctx.returnType = returns;
   fctx.returnPlace = returnPlace; // (a reference result asked for as a place: constCallPlace)
-  fctx.namedReturn = returnPlace ? nullptr : constNamedReturn(def->body, returns, fctx, depth);
+  fctx.namedReturn = returnPlace ? nullptr : constNamedReturn(code->body, returns, fctx, depth);
   bool isVoid = (returns && types.unqualified(returns)->kind == TyKind::Void) || (f->flags & DF_Destructor);
   std::optional<ConstValue> result;
   struct BodyOf { const FunctionDecl* outer = constBodyOf; ~BodyOf() { constBodyOf = outer; } } bodyOf; constBodyOf = def; // (`caller` defaults of the calls in it: constCallerLocation)
-  ConstFlow flow = constStatement(def->body, fctx, env, result, depth + 1);
+  ConstFlow flow = constStatement(code->body, fctx, env, result, depth + 1);
   if (self && *self && selfAt < env.size() && env[selfAt].symbol == constThisSymbol)
     *self = selfPlace ? constRead(*selfPlace) : std::optional<ConstValue>(env[selfAt].value);
   if (!constEndLocals(env, 0, depth, flow != ConstFlow::Failed)) // the by-value parameters
@@ -17989,34 +18008,53 @@ auto GlobalScope::Impl::constForConstexpr(ForConstexprStmt* f, const TypeContext
   // as the code generator binds it; break and continue as there (kovarex, 2026-11-22: "The constexpr for should actually
   // be allowed in constexpr functions"; `for constexpr (auto m : members(T)) return std::isConvertible<m.type, T>;` made
   // its function no constant).
-  auto* v = static_cast<TemplateParamDecl*>(f->var);
-  std::vector<const Ty*> elements;
-  if (!v || !constForConstexprElements(f, ctx, elements, depth + 1))
-  {
-    if (constWhy().empty())
-      constWhy() = "a for constexpr whose elements are not known here";
+  std::vector<std::pair<const Ty*, Stmt*>> elements;
+  if (!constForConstexprBodies(f, ctx, elements, depth + 1))
     return ConstFlow::Failed;
-  }
-  Subst bound = ctx.subst ? *ctx.subst : Subst{};
-  bound.pairs.push_back({v, nullptr});
-  LocalStack locals = localsOf(ctx);
-  locals.push(v->name, v); // (`m.type`: the loop's variable, a template parameter bound to the element)
-  ConstHidden hidden(env); // (a variable of the run that has its name)
-  hidden.hide(v->name);
-  TypeContext inner = ctx;
-  inner.subst = &bound;
-  inner.locals = &locals;
-  bool copies = f->elementBodies.size() == elements.size();
-  for (size_t i = 0; i < elements.size(); ++i)
+  for (const auto& [element, body] : elements)
   {
-    bound.pairs.back().type = elements[i];
-    ConstFlow flow = constStatement(copies ? f->elementBodies[i] : f->body, inner, env, result, depth + 1);
+    ConstLoopElement round(*this, f, element, ctx, env);
+    ConstFlow flow = constStatement(body, round.ctx, env, result, depth + 1);
     if (flow == ConstFlow::Break)
       break;
     if (flow != ConstFlow::Next && flow != ConstFlow::Continue)
       return flow; // a return or a failure
   }
   return ConstFlow::Next;
+}
+
+auto GlobalScope::Impl::constForConstexprBodies(ForConstexprStmt* f, const TypeContext& ctx, std::vector<std::pair<const Ty*, Stmt*>>& out, int depth) -> bool
+{
+  std::vector<const Ty*> elements;
+  if (!f->var || !constForConstexprElements(f, ctx, elements, depth + 1))
+  {
+    if (constWhy().empty())
+      constWhy() = "a for constexpr whose elements are not known here";
+    return false;
+  }
+  const bool copies = f->elementBodies.size() == elements.size();
+  if (!copies && f->listed && elements.size() > 1)
+  {
+    // Its nodes hold the last element's types and functions: what runs here is no copy that constants run (constantsBody).
+    if (constWhy().empty())
+      constWhy() = "a for constexpr whose body is typed for another of its elements here";
+    return false;
+  }
+  for (size_t i = 0; i < elements.size(); ++i)
+    out.push_back({elements[i], copies ? f->elementBodies[i] : f->body});
+  return true;
+}
+
+GlobalScope::Impl::ConstLoopElement::ConstLoopElement(Impl& impl, const ForConstexprStmt* f, const Ty* element, const TypeContext& around,
+                                                      std::vector<ConstBinding>& env)
+  : bound(around.subst ? *around.subst : Subst{}), locals(impl.localsOf(around)), ctx(around), hidden(env)
+{
+  auto* v = static_cast<TemplateParamDecl*>(f->var);
+  bound.bind(v, element);
+  locals.push(v->name, v); // (`m.type`)
+  hidden.hide(v->name);
+  ctx.subst = &bound;
+  ctx.locals = &locals;
 }
 
 auto GlobalScope::Impl::constForConstexprElements(ForConstexprStmt* f, const TypeContext& ctx, std::vector<const Ty*>& out, int depth) -> bool

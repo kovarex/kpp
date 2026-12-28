@@ -191,6 +191,7 @@
   // own of; its local classes and enums given scopes of their own under scope, and the arguments around the loop (around)
   // with the variable bound to their element, as the classes of an instance's body have that instance's.
   void copyElementBodies(ForConstexprStmt* f, const std::vector<const Ty*>& elements, const Subst* around, Scope* scope, FunctionDecl* function);
+  static bool declaresOfEachElement(Stmt* body);
 
   // The scope of a class or enum defined in a function body, its members indexed in it.
   Scope* indexLocalType(Decl* d, Scope* scope);

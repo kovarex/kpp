@@ -797,6 +797,9 @@ public:
   void releaseAnswers();
   void beginRewalk(bool further = false); // (further: a further round of the same edit's)
   bool endRewalk(std::string& why, std::vector<const Decl*>& instancesOf, std::vector<const Ty*>& droppedClasses, DecidedAnew& anew);
+  // The copies of bodies with a `for constexpr` that constants run (Impl::constantsBodies, ConstLambda::nodes), forgotten: an
+  // edit moves the tokens of the nodes they are of, which they are not mapped with. A constant that needs one makes it anew.
+  void forgetConstantsCopies();
   void forgetWalks(const ParsedFile& file);
   std::vector<const void*> instancesWalksUse(const ParsedFile& file);
   // One function's walk, for a compile server's edit of its body alone (BodyGraft.cpp): whether its file's walk noted where it
