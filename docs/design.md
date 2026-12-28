@@ -3818,7 +3818,9 @@ A member is named through the class, so that a new local or global never changes
   setX(i32 x) { this.x = x; }` is the form, with no warning for the parameter beside the member. A bare name that would
   find only a member is the error "speed is a data member: write `this.speed`, not `speed`" ("write `This::count`, not
   `count`" for a static). A bare name with a member and a global of its spelling is the global, and no error (the
-  lookup is made again outside every class around the code, Walker::bareMemberRule).
+  lookup is made again outside every class around the code, Walker::bareMemberRule). A member that the class has by a
+  using-declaration is one too, also through a base's own (`using Base::count;` of a Base with `using Root::count;`).
+  What `using T::count;` names in a class template, each instance tells, and the error is the instance's.
 - **Where it does not apply** (a constructor's `:` list always means this object): the member a member initializer
   names (`: speed(speed)` is the member from the parameter), `using` declarations, and the types in declarations. The
   initializer's arguments, default member initializers and lambda bodies are code and need `this.` or `This::`. So are

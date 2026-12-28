@@ -1,0 +1,60 @@
+// cppinput: a call of a member function that the class has by a using-declaration of a base that only an instance knows, `using Base::same;` of a template parameter's class, is the object's, `this->same(other)`, also where a function outside the class has the name. Until 2026-12-30 the name stayed bare, which kpp takes for the function outside
+
+i32 same(i32 a) { return a + 1000; }
+
+struct Counter
+{
+  i32 at = 3;
+  bool same(const Counter& other) const { return this->at == other.at; }
+  i32 same(i32 x) const { return this->at + x; }
+  void next() { ++this->at; }
+  static i32 limit() { return 9; }
+};
+template <typename Base>
+class Walker : public Base
+{
+public:
+  bool operator==(const Walker& other) const { return this->same(other); }
+  i32 moved(i32 x)
+  {
+    this->next();
+    auto twice = [&] { return this->same(x) + this->same(x); };
+    return twice();
+  }
+  i32 outside(i32 x) const;
+  i32 most() const { return this->limit(); }
+
+protected:
+  using Base::limit;
+  using Base::next;
+  using Base::same;
+};
+template <typename Base>
+i32 Walker<Base>::outside(i32 x) const { return this->same(x) + ::same(x); }
+template <typename Base>
+class Hiding : public Base
+{
+  using Base::same;
+
+public:
+  i32 local(i32 x) const
+  {
+    using ::same;
+    return same(x);
+  }
+  i32 variable(i32 x) const
+  {
+    auto same = [](i32 y) { return y * 2; };
+    return same(x);
+  }
+};
+
+i32 main()
+{
+  Walker<Counter> a, b;
+  const bool equal = a == b;
+  const i32 moved = a.moved(10);
+  const Hiding<Counter> h;
+  std::print(i32(equal), " ", moved, " ", i32(a == b), " ", b.outside(1), " ", b.most(), " ", h.local(1), " ", h.variable(4), "\n");
+  return equal && moved == 28 && !(a == b) && b.outside(1) == 1005 && b.most() == 9 && h.local(1) == 1001 && h.variable(4) == 8 ? 0 : 1;
+}

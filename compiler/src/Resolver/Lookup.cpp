@@ -4289,7 +4289,7 @@ auto GlobalScope::Impl::lookupQualified(const QualifiedName& name, Scope* contex
     l.decl = en, l.overloads = nullptr, l.scope = nullptr;
   // Required `this.` (design.md 23c): here, for every reader of a marked name, the walk, the evaluator, a template
   // argument or a constant the parser read as a type (`Box<limit>`, `sizeof(limit)`).
-  return name.requiresThis   ? bareNameOutside(name, l, context, locals)
+  return name.requiresThis   ? bareNameOutside(name, l, context, locals, subst)
          : name.laterMembers ? withoutLaterMembers(name, l, context, locals)
                              : l;
 }

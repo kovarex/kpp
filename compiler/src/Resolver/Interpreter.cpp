@@ -2524,8 +2524,12 @@ auto GlobalScope::Impl::constOfUsingDeclaredMember(const QualifiedName& name, co
     usingTarget(l.decl->kind == NodeKind::UsingNameDecl ? static_cast<UsingNameDecl*>(l.decl) : usingDeclarationOf(l.foundIn, functionSymbol(name)), depth);
   const bool targetKnown = target.decl && target.foundIn;
   // (through a further using-declaration, `using Pair::Count;` with Pair's `using Base<i64>::Count;`: until 2026-12-25 no constant)
-  if (const Decl* names = targetKnown ? throughUsing(target.decl, depth) : nullptr;
-      names && names->kind != NodeKind::VariableDecl && names->kind != NodeKind::EnumeratorDecl)
+  // (and through `using T::Count;` of a base Mixin<Pair>, what its arguments say: until 2026-12-28 no constant)
+  bool dependent = false;
+  const Decl* names = targetKnown ? throughUsing(target.decl, depth, &dependent) : nullptr;
+  if (dependent || (names && names->kind == NodeKind::UsingNameDecl))
+    names = member.decl;
+  if (names && names->kind != NodeKind::VariableDecl && names->kind != NodeKind::EnumeratorDecl)
     return false;
   out = std::nullopt;
   if (!member.decl || !member.foundIn || (member.decl->kind != NodeKind::VariableDecl && member.decl->kind != NodeKind::EnumeratorDecl))

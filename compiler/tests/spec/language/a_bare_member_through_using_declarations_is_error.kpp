@@ -1,0 +1,63 @@
+// spec: design.md 23c: a bare name that finds only a member is an error, also a member that the class has by a using-declaration of what its base has by one of its own, and one that `using T::count;` names in an instance.
+// found 2026-12-28: "codegen does not support taking the address of count yet" for the plain class's variables, its functions were called without a word, and so was everything in the class template's instance.
+// error: a_bare_member_through_using_declarations_is_error.kpp:37: error: count is a data member: write `this.count`, not `count` (design.md 23c)
+// error: a_bare_member_through_using_declarations_is_error.kpp:38: error: made is a static member: write `This::made`, not `made` (design.md 23c)
+// error: a_bare_member_through_using_declarations_is_error.kpp:39: error: twice is a member function: write `this.twice`, not `twice` (design.md 23c)
+// error: a_bare_member_through_using_declarations_is_error.kpp:40: error: next is a static member: write `This::next`, not `next` (design.md 23c)
+// error: a_bare_member_through_using_declarations_is_error.kpp:51: error: count is a data member: write `this.count`, not `count` (design.md 23c) (in T = Root)
+// error: a_bare_member_through_using_declarations_is_error.kpp:52: error: made is a static member: write `This::made`, not `made` (design.md 23c) (in T = Root)
+// error: a_bare_member_through_using_declarations_is_error.kpp:53: error: twice is a member function: write `this.twice`, not `twice` (design.md 23c) (in T = Root)
+// error: a_bare_member_through_using_declarations_is_error.kpp:54: error: next is a static member: write `This::next`, not `next` (design.md 23c) (in T = Root)
+
+class Root
+{
+public:
+  i32 count = 41;
+  inline static i32 made = 42;
+  i32 twice(i32 n) const { return n * 2; }
+  static i32 next(i32 n) { return n + 1; }
+};
+
+class Middle : public Root
+{
+public:
+  using Root::count;
+  using Root::made;
+  using Root::twice;
+  using Root::next;
+};
+
+class Final : public Middle
+{
+public:
+  using Middle::count;
+  using Middle::made;
+  using Middle::twice;
+  using Middle::next;
+  i32 variable() const { return count; }
+  i32 shared() const { return made; }
+  i32 function() const { return twice(1); }
+  i32 plain() const { return next(1); }
+};
+
+template<typename T>
+class Mixin : public T
+{
+public:
+  using T::count;
+  using T::made;
+  using T::twice;
+  using T::next;
+  i32 variable() const { return count; }
+  i32 shared() const { return made; }
+  i32 function() const { return twice(1); }
+  i32 plain() const { return next(1); }
+};
+
+i32 main()
+{
+  Final f;
+  Mixin<Root> of;
+  std::println(f.variable() + f.shared() + f.function() + f.plain(), ' ', of.variable() + of.shared() + of.function() + of.plain());
+  return 0;
+}
