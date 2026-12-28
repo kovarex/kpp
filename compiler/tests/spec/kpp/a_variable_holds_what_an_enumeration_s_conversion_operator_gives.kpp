@@ -1,0 +1,63 @@
+// spec: a variable of static storage or a constexpr one that a kpp enumeration's value initializes holds what the enumeration's conversion operator gives (design.md 8.4), as any other variable: a global, a static member, a variable template, a static or constexpr local
+// found 2026-12-29 beside a compile server's spec of such an operator: the value stored was the number of the enumeration's own value, `static const Dir d = Side::Left;` was 1 for 4, silently
+enum class Dir : u8 { None = 0, North = 1, East = 2, South = 3, West = 4 };
+enum class Side : u8
+{
+  { Left = 1, Right = 2 }
+  constexpr implicit operator Dir() const { return this == Left ? Dir::West : Dir::East; }
+  constexpr implicit operator f64() const { return this == Left ? 0.25 : 0.75; }
+};
+enum Plain : i32
+{
+  { Low = 1, High = 4 }
+  constexpr implicit operator u8() const { return this == Low ? u8(200) : u8(100); }
+};
+class Level : explicit i32
+{
+  constexpr implicit operator i64() const { return i64(i32(this)) * 10; }
+};
+
+constexpr Dir fixed = Side::Left;
+const Dir constant = Side::Left;
+Dir current = Side::Left;
+private Dir own = Side::Right;
+thread_local Dir ofThread = Side::Left;
+const f64 share = Side::Right;
+u8 height = Low;
+i64 depth = Level(7);
+struct Held
+{
+  static constexpr Dir fixed = Side::Left;
+  static inline Dir current = Side::Right;
+  static const f64 share;
+};
+const f64 Held::share = Side::Left;
+template<typename T> constexpr Dir direction = Side::Left;
+template<typename T> i64 tenfold = Level(sizeof(T));
+
+[[noinline]] i32 read(const Dir& d) { return i32(d); }
+[[noinline]] f64 read(const f64& x) { return x; }
+[[noinline]] i32 read(const u8& x) { return i32(x); }
+[[noinline]] i64 read(const i64& x) { return x; }
+
+template<typename T> void local()
+{
+  constexpr Dir a = Side::Left;
+  static const Dir b = Side::Left;
+  static constexpr f64 c = Side::Right;
+  static Dir d = Side::Right;
+  static const i64 e = Level(sizeof(T));
+  const u8 f = High;
+  static const Dir several[2] = {Side::Right, Side::Left};
+  std::println("local ", read(a), " ", read(b), " ", read(c), " ", read(d), " ", read(e), " ", read(f), " ", read(several[0]), " ", read(several[1]));
+}
+
+i32 main()
+{
+  std::println("global ", read(fixed), " ", read(constant), " ", read(current), " ", read(own), " ", read(ofThread), " ", read(share), " ", read(height), " ", read(depth));
+  std::println("member ", read(Held::fixed), " ", read(Held::current), " ", read(Held::share));
+  std::println("template ", read(direction<i8>), " ", read(tenfold<i16>), " ", read(tenfold<i32>));
+  local<i8>();
+  local<i32>();
+  return 0;
+}

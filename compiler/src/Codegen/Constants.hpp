@@ -66,6 +66,9 @@
     // A folded value given type t (a declaration's): converted when t is an arithmetic or
     // enumeration type; kept for any other type, and for one not known here.
     std::optional<ConstValue> foldAs(std::optional<ConstValue> v, const Ty* t);
+    // What the constant expression e gives an object of the scalar type t that it initializes, `Dir d = Side::Left;`: converted as
+    // foldAs does, or by a conversion function that its enumeration declares for t (design.md 8.4).
+    std::optional<ConstValue> foldInitializer(Expr* e, const Ty* t);
 
     // A constant expression written in the declaration being folded (constContext) or the function
     // being emitted, read from currentFile, under the current arguments. A number or character

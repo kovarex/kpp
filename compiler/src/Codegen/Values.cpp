@@ -148,9 +148,11 @@ auto codegen::Emitter::subscriptIndex(IndexExpr* i, Node* at) -> Value
 {
   Value v = rvalue(i->args[0]);
   const Ty* baseTy = i->base->ty ? types.unqualified(types.stripRef(i->base->ty)) : nullptr;
+  if (types.unqualified(v.ty)->kind == TyKind::Enum && !scopedEnum(v.ty))
+    return operandAs(v, types.intType(64), at);
   if (!scopedEnum(v.ty) || !baseTy || baseTy->kind != TyKind::Array)
     return convert(v, types.intType(64), at);
-  Value index = convert(convert(v, enumUnderlying(types.unqualified(v.ty)), at, true), types.intType(64), at);
+  Value index = convert(operandAs(v, enumUnderlying(types.unqualified(v.ty)), at), types.intType(64), at);
   if (debug && baseTy->count)
   {
     std::string inside = newTemp(), okL = newLabel("index.ok"), failL = newLabel("index.fail");
@@ -163,6 +165,15 @@ auto codegen::Emitter::subscriptIndex(IndexExpr* i, Node* at) -> Value
     startBlock(okL);
   }
   return index;
+}
+
+auto codegen::Emitter::operandAs(Value v, const Ty* to, Node* at) -> Value
+{
+  const bool outer = operandConversion;
+  operandConversion = true;
+  v = convert(v, to, at);
+  operandConversion = outer;
+  return v;
 }
 
 // One declaration is one enumeration only when one side's instance is unknown (no arguments, or the pattern's own: an
@@ -237,8 +248,12 @@ auto codegen::Emitter::convert(Value v, const Ty* to, Node* at, bool explicitCas
   // its object: the value in a slot of its own, `this` there.
   // (An explicit type's cast to its underlying type is its value, never its own operator: `u32(this)` in its `implicit
   // operator u32()` would call itself, design.md 33.)
-  if (from->kind == TyKind::Enum && !(explicitCast && explicitType(from) && types.unqualified(to) == types.unqualified(enumUnderlying(explicitType(from)))))
-    if (FunctionDecl* op = global.enumConversion(from, to, explicitCast || context != ConversionContext::Copy))
+  // Not for what the language makes of the value itself (operandAs): a switch, `a < b` and an index used the number that an own
+  // `operator i32()` gives, silently, until 2026-12-28. One not marked implicit converts where the code asks for the type; where
+  // nobody says how a value is converted here, an `enum class` is, since it converts in no other way.
+  if (from->kind == TyKind::Enum && !operandConversion &&
+      !(explicitCast && explicitType(from) && types.unqualified(to) == types.unqualified(enumUnderlying(explicitType(from)))))
+    if (FunctionDecl* op = global.enumConversion(from, to, explicitCast || context == ConversionContext::Direct || (context == ConversionContext::Unknown && scopedEnum(from))))
     {
       const Ty* et = types.unqualified(from);
       std::string slot = newObjectSlot(et, at);

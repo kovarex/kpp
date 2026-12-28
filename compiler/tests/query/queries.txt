@@ -355,6 +355,8 @@ callers Lid::operator= Lid::~Lid
 callers "Lid::Lid(const Lid&)" Lid::~Lid Jars::half --runs
 callers Jar::size --runs
 callees Tests::helped Helper::help --depth 2
+# An enumeration's conversion function: run where the value is converted, not by a built-in operator, which reads its number.
+callees tierNumber tierAbove
 graph --under src/Unnamed.kpp --format jsonl
 graph --under src/nowhere/ --format jsonl
 # An explicit specialization is what a call of its arguments runs, never the template's own code (Specialized.kpp): of a member

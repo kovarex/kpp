@@ -3331,7 +3331,7 @@ auto codegen::Emitter::loadBitfield(const std::string& unitAddr, const BitfieldI
 auto codegen::Emitter::storeBitfield(Value v, const std::string& unitAddr, const BitfieldInfo& bits, Node* at) -> void
 {
   std::string addr = bitfieldAddress(unitAddr, bits), unitLl = llType(bits.unit, at);
-  Value asUnit = convert(v, bits.unit, at, true); // (the field's value, already of its type: an enum class one's too)
+  Value asUnit = operandAs(v, bits.unit, at); // (the field's value, already of its type: an enum class one's too)
   uint64_t mask = bits.width >= 64 ? ~0ull : ((1ull << bits.width) - 1);
   std::string old = newTemp(), cleared = newTemp(), masked = newTemp(), shifted = newTemp(), merged = newTemp();
   fn += "  " + old + " = load " + unitLl + ", ptr " + addr + (bits.bytes ? ", align 1" : alignedAccess(addr, bits.unit, at)) + "\n";
