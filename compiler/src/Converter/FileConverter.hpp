@@ -4220,7 +4220,10 @@
           ++e;
         std::string name = text.substr(s, e - s);
         // (Not a name that is the library's spelling of another std name, which the token pass wrote: `std::conjunction`,
-        // what `std::conjunction_v` is, where the class std::conjunction is the library's Conjunction.)
+        // what `std::conjunction_v` is, where the class std::conjunction is the library's Conjunction. Where it stands as the
+        // class alone does, it is a macro's text: until 2026-12-28 `std::conjunction<A, B>::value` stayed there, a member of a
+        // bool, abseil's ABSL_INTERNAL_ANY_INVOCABLE_NOEXCEPT_CONSTRAINT_true: cppinput
+        // std_class_of_a_logic_trait_in_a_macros_text.)
         static const std::set<std::string> librarySpellings = []
         {
           std::set<std::string> spellings;
@@ -4230,7 +4233,7 @@
                 spellings.insert(to.substr(5));
           return spellings;
         }();
-        if (librarySpellings.count(name))
+        if (librarySpellings.count(name) && !namesTraitClass(text, p, e))
           continue;
         auto it = stdNames.find(name);
         std::string to = it != stdNames.end() ? it->second : std::string();
@@ -4302,6 +4305,68 @@
         }
       }
       return text;
+    }
+
+    // Whether the name of a trait at [at, end) of text, `std::conjunction` with its arguments next, is C++'s class where the
+    // library's variable of that name is C++'s conjunction_v: a member is named after its arguments (`std::conjunction<A,
+    // B>::value`), an object of it is made (`std::conjunction<A, B>{}`), a class derives from it, or it is an argument of a trait
+    // that takes types.
+    static bool namesTraitClass(const std::string& text, size_t at, size_t end)
+    {
+      const size_t close = end < text.size() && text[end] == '<' ? closingAngle(text, end + 1) : std::string::npos;
+      if (close == std::string::npos)
+        return false;
+      if (const std::string made = text.substr(close + 1, 2); made == "{}" || made == "()")
+        return true;
+      const size_t next = text.find_first_not_of(" \t\r\n", close + 1);
+      if (next != std::string::npos && text.compare(next, 2, "::") == 0)
+        return true;
+      // (read backwards to the name before the `<` that encloses it, which this pass has renamed already, or to the class's head)
+      int angles = 0, parens = 0;
+      bool colon = false, value = false;
+      for (size_t k = at; k-- > 0;)
+      {
+        const char c = text[k];
+        if (c == ';' || c == '{' || c == '}')
+          return false;
+        if (c == ')' || c == ']')
+          ++parens;
+        else if ((c == '(' || c == '[') && parens-- == 0)
+          return false;
+        else if (c == '(' || c == '[' || parens > 0)
+          continue;
+        else if (c == '>')
+          angles += k == 0 || text[k - 1] != '-';
+        else if (c == '<' && angles-- == 0)
+        {
+          size_t start = k;
+          while (start > 0 && isIdentChar(text[start - 1]))
+            --start;
+          std::string name = text.substr(start, k - start);
+          if (!name.empty())
+            name[0] = char(tolower((unsigned char)name[0]));
+          return name == "conjunction" || name == "disjunction" || name == "negation" || name == "conjunction_v" ||
+                 name == "disjunction_v" || name == "negation_v" ||
+                 (name.compare(0, 2, "is") == 0 && start >= 5 && text.compare(start - 5, 5, "std::") == 0);
+        }
+        else if (angles > 0)
+          continue;
+        else if (c == ':' && k > 0 && text[k - 1] == ':')
+          --k;
+        else if (c == ':')
+          colon = true;
+        else if (c == '=' || c == '?')
+          value = true;
+        else if (isIdentChar(c))
+        {
+          const size_t last = k + 1;
+          while (k > 0 && isIdentChar(text[k - 1]))
+            --k;
+          if (const std::string word = text.substr(k, last - k); word == "struct" || word == "class")
+            return colon && !value;
+        }
+      }
+      return false;
     }
 
     // The string and character literals of a file's text, outside its comments, as [start, end) offsets: a raw string's

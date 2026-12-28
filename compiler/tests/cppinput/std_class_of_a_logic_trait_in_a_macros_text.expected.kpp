@@ -1,0 +1,22 @@
+// cppinput: std::conjunction, disjunction and negation in the text of a macro, which the converter writes at its use, are the library's classes where a member of them is named, an object of them is made, a class derives from them or a trait takes them, and its variables where C++ has the _v (abseil's any_invocable.h)
+
+template<typename T>
+struct AlwaysTrue : std::TrueType {};
+
+template<typename R> struct Plain { template<typename F> static constexpr bool both = std::conjunction<std::IsInvocable<F &>, std::Negation<std::IsSame<R, F>>>; template<typename F, typename = std::EnableIf<std::Disjunction<std::IsNothrowInvocableR<R, F &>, std::Conjunction<std::IsNothrowInvocable<F &>, std::IsSame<R, std::InvokeResult<F &>>>>::value>> static i32 call(F & f) { return i32(f()) + (both<F> ? 100 : 0); } static i32 call(...) { return -1; } };
+template<typename R> struct Constant { template<typename F> static constexpr bool both = std::conjunction<std::IsInvocable<F const&>, std::Negation<std::IsSame<R, F>>>; template<typename F, typename = std::EnableIf<std::Disjunction<std::IsNothrowInvocableR<R, F const&>, std::Conjunction<std::IsNothrowInvocable<F const&>, std::IsSame<R, std::InvokeResult<F const&>>>>::value>> static i32 call(F const& f) { return i32(f()) + (both<F> ? 100 : 0); } static i32 call(...) { return -1; } };
+
+template<typename T> struct Both : public std::Conjunction<std::IsSame<T, i32>, std::IsSame<T, i32>> {};
+
+i32 answer(std::TrueType) { return 1; }
+i32 answer(std::FalseType) { return 0; }
+i32 throwing() { return 5; }
+i32 silent() noexcept { return 7; }
+
+i32 main()
+{
+  std::print(i32(Plain<i32>::call(silent)), " ", i32(Plain<i32>::call(throwing)), " ", i32(Constant<i32>::call([]() noexcept { return 'a'; })), "\n");
+  std::print(i32(AlwaysTrue<std::EnableIf<std::Negation<std::IsSame<i32, char>>::value>>::value), "\n");
+  std::print(i32(Both<i32>::value), " ", i32(std::isBaseOf<std::TrueType, std::Disjunction<std::IsSigned<i32>, std::IsPointer<i32>>>), " ", i32(answer(std::Negation<std::IsSame<i32, i32>>{})), " ", i32(answer(std::Negation<std::IsSame<char, i32>>{})), "\n");
+  return 0;
+}
