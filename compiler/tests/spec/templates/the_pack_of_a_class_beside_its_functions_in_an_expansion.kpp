@@ -1,0 +1,25 @@
+// spec: in a member function template an expansion of the class's pack beside the function's own, `Both<Ts, Us>...` in Holder<Ts...>, is one parameter for each of the class's elements, each deducing one of the function's ([temp.deduct.type] 9)
+// found 2026-12-23 in a large converted program: the function's pack was never deduced, so that the call took another overload, silently
+template<typename... Ts> struct List { };
+template<typename U, typename V> struct Both { };
+template<typename U> struct Box { };
+template<typename... Ts> struct Holder
+{
+  template<typename... Us> static i32 two(Both<Ts, Us>...) { return (0 + ... + i32(sizeof(Us))); }
+  static i32 two(...) { return -1; }
+  template<typename... Us> static i32 pointers(Both<Ts, Us>*...) { return (0 + ... + i32(sizeof(Us))); }
+  static i32 pointers(...) { return -1; }
+  template<typename U> static i32 same(Both<Ts, U>...) { return i32(sizeof(U)); }
+  static i32 same(...) { return -1; }
+  template<typename... Us> static i32 after(i32, const Both<Us, Ts>&...) { return (0 + ... + i32(sizeof(Us))); }
+  static i32 after(...) { return -1; }
+};
+i32 main()
+{
+  std::println(Holder<i8, i32>::two(Both<i8, i64>(), Both<i32, i8>()), " ", Holder<i8, i32>::two(Both<i8, i64>(), Both<i8, i8>()), " ", Holder<i8, i32>::two(Both<i8, i64>()), " ", Holder<>::two(), " ", Holder<i16>::two(Both<i16, i16>()));
+  Both<i8, i64> a; Both<i32, i8> b;
+  std::println(Holder<i8, i32>::pointers(&a, &b), " ", Holder<i32, i8>::pointers(&a, &b));
+  std::println(Holder<i8, i8>::same(Both<i8, i64>(), Both<i8, i64>()), " ", Holder<i8, i8>::same(Both<i8, i64>(), Both<i8, i8>()));
+  std::println(Holder<i64, i8>::after(1, a, b), " ", Holder<i64>::after(1, a, b), " ", Holder<i64>::after(1, a));
+  return 0;
+}

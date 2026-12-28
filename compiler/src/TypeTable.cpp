@@ -444,6 +444,23 @@ const Ty* TypeTable::patternOf(const Ty* t)
   return intern(copy);
 }
 
+const Ty* TypeTable::element(Decl* pack, uint32_t index, uint32_t count)
+{
+  Ty t{TyKind::Param};
+  t.decl = pack;
+  t.count = index + 1;
+  t.value = count;
+  return intern(t);
+}
+
+const Ty* TypeTable::elements(Decl* pack, uint32_t count)
+{
+  std::vector<const Ty*> all;
+  for (uint32_t i = 0; i < count; ++i)
+    all.push_back(element(pack, i, count));
+  return this->pack(Span<const Ty*>{all.data(), count});
+}
+
 const Ty* TypeTable::withParts(const Ty* t, const Ty* inner, Span<const Ty*> args)
 {
   Ty copy = *t;
