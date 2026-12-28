@@ -1,0 +1,6 @@
+result true false true false
+parameter true false false true false false
+other true false true false true false
+count false true true false true
+chosen 30
+set 39 58 47

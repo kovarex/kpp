@@ -2258,14 +2258,15 @@
 
     const Ty* typeOfCallUnpacked(CallExpr* c);
 
+    // Whether each of given, a call's arguments, whose expressions are from, converts to its parameter: what a probe of a call of a
+    // function's value or of a lambda asks. One of a type that is not known here does.
+    bool argumentsConvert(Span<const Ty*> params, const std::vector<const Ty*>& given, const std::vector<Expr*>& from);
+
     // A call to a generic lambda: its template parameters are deduced from the arguments, its
     // body typed for them once per set of arguments (in the environment it was written in), and
     // the call has the result type found there. The deduced arguments are recorded on the call
     // for the code generator, as for function templates. Written arguments (`f.operator()<T>(x)`)
     // come first, the parameters deduce the rest.
-    // Whether each of argTypes that is a function set's converts to its parameter.
-    bool functionNamesConvert(Span<const Ty*> params, const std::vector<const Ty*>& argTypes);
-
     const Ty* genericLambdaCall(const Ty* t, CallExpr* c, const NamePart* written, const std::string& callee);
     // Whether the constraints of a lambda's call operator hold for own, its template parameters' arguments: `f(i64(1))` of
     // `[](Small auto x) {...}` is no call ([over.match.viable] 3), an error of c that says why ("no f takes (int64): with T =

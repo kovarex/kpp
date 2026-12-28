@@ -2493,7 +2493,7 @@ auto GlobalScope::Impl::Walker::checkRefQualifierMix(FunctionDecl* f) -> void
     if ((f->flags & DF_Conversion) && ft->inner != gt->inner)
       continue;
     // (nor two that their requires clauses tell apart, [over.load] 2)
-    if (!impl.sameConstraints(f, nullptr, g, nullptr))
+    if (!impl.writtenAlike(f, nullptr, g, nullptr))
       continue;
     impl.reportCheckerError(file, f->token, "the member function " + impl.namePartText(f->name.last()) +
                                               " has a ref qualifier and another overload of the same parameters has none");
@@ -5992,7 +5992,7 @@ auto GlobalScope::Impl::Walker::noteDeducedArguments(const FunctionDecl* f, cons
 {
   if (!notesAccess() || !fnTy || fnTy->kind != TyKind::Function || args.empty())
     return;
-  const Ty* made = impl.parametersUnder(f->templateParams, fnTy->args, s); // `store(text)` of a `store(T value)`
+  const Ty* made = impl.parametersFor(const_cast<FunctionDecl*>(f), f->templateParams, fnTy->args, s); // `store(text)` of a `store(T value)`
   if (made && impl.closesArguments(made->args, argTypesOf(args)))
     noteArguments(made->args, args);
 }
@@ -8038,7 +8038,7 @@ auto GlobalScope::Impl::Walker::withUsingOverloads(const Lookup& l, const Ty* t,
   // `Derived& operator=(const DenseBase<OtherDerived>&)`. Until 2026-12-13 only plain functions hid, and a
   // call of such a template was ambiguous:
   // classes/using_declaration_of_a_base_function_template_hidden_by_the_class_s_own. A function hides only one of the
-  // same constraints (sameConstraints); where they differ, both are candidates. Until 2026-12-25 a function hid the base's
+  // same constraints (writtenAlike); where they differ, both are candidates. Until 2026-12-25 a function hid the base's
   // whatever its own requires clause said: `i32 size() const requires (sizeof(T) < 8)` beside `using Base::size;` left the
   // class of an i64 no size at all, and a template of the same constraints as the base's hid it nowhere.
   Subst ownArgs = owner ? impl.substFor(owner) : t && cls ? Subst{} : instanceArgs;
@@ -8110,7 +8110,7 @@ auto GlobalScope::Impl::Walker::withUsingOverloads(const Lookup& l, const Ty* t,
       bool same = true;
       for (size_t a = 0; a < ot->args.size() && same; ++a)
         same = ot->args[a] == (asOwn.empty() ? bt->args[a] : impl.substitute(bt->args[a], asOwn));
-      if (same && impl.sameConstraints(own, &ownArgs, base, baseSubst))
+      if (same && impl.writtenAlike(own, &ownArgs, base, baseSubst))
         return true;
     }
     return false;
@@ -10103,7 +10103,7 @@ auto GlobalScope::Impl::Walker::returnTypeOfCall(FunctionDecl* f, const Subst* c
   {
     if ((!probing && !substituting) || !fnTy || fnTy->kind != TyKind::Function)
       return false;
-    const Ty* made = deduced ? impl.parametersUnder(f->templateParams, fnTy->args, *deduced) : fnTy;
+    const Ty* made = deduced ? impl.parametersFor(f, f->templateParams, fnTy->args, *deduced) : fnTy;
     return made && impl.argumentsRefusedInCall(made->args, argTypes());
   };
   if (f->templateParams.empty() && copiesRefused(impl.declaredTypeOf(f, classSubst ? classSubst : activeSubst, 0), nullptr))
@@ -16880,13 +16880,7 @@ auto GlobalScope::Impl::Walker::closureConstraintsHold(const Ty* closure, const 
   std::string with;
   for (const Subst::Pair& p : own.pairs)
     with += (with.empty() ? "with " : ", ") + impl.debugName(static_cast<TemplateParamDecl*>(p.param)->name) + " = " + types.toString(p.type, &symbols);
-  Impl::LambdaEnv env;
-  impl.lambdaEnvOf(call->closure, env);
-  Impl::FormingNote note;
-  std::string why = "its constraints are not satisfied";
-  if (impl.closureForms(*call, Impl::ArgumentsOfCode(env, own).args, &note) == Impl::Formed::No)
-    why = note.why.empty() ? "a constant or an alias template in its type does not form" : "its type does not form, as " + note.why;
-  reportNotTakenByLambda(closure, argTypes, with + (with.empty() ? "" : ", ") + why, c);
+  reportNotTakenByLambda(closure, argTypes, with + (with.empty() ? "" : ", ") + impl.closureRejection(*call, own), c);
   return false;
 }
 
@@ -16900,21 +16894,35 @@ auto GlobalScope::Impl::Walker::reportNotTakenByLambda(const Ty* closure, const 
                           Impl::placeFrom(file, call->decl.file, call->decl.token) + ")");
 }
 
-auto GlobalScope::Impl::Walker::functionNamesConvert(Span<const Ty*> params, const std::vector<const Ty*>& argTypes) -> bool
+auto GlobalScope::Impl::Walker::argumentsConvert(Span<const Ty*> params, const std::vector<const Ty*>& given, const std::vector<Expr*>& from) -> bool
 {
-  for (size_t i = 0; i < argTypes.size() && i < params.size(); ++i)
-    if (Impl::functionSetOf(argTypes[i]) && params[i] && impl.conversionRank(argTypes[i], params[i], 0) >= NotViable)
-      return false;
-  return true;
+  for (size_t i = 0; i < given.size() && i < params.size(); ++i)
+  {
+    const Ty* param = params[i];
+    if (!given[i] || (!given[i]->isKnown() && !Impl::functionSetOf(given[i])) || types.isDependent(given[i]) || given[i]->kind == TyKind::Pack || !param ||
+        !param->isKnown() || types.isDependent(param) || param->kind == TyKind::Pack || impl.conversionRank(given[i], param, 0) < NotViable)
+      continue;
+    Expr* x = from[i];
+    while (x && x->kind == NodeKind::ParenExpr)
+      x = static_cast<ParenExpr*>(x)->inner;
+    const Ty* target = types.unqualified(types.stripRef(param));
+    if (x && x->kind == NodeKind::LiteralExpr && static_cast<LiteralExpr*>(x)->literalKind == TokenKind::Number &&
+        isZeroLiteral(spelling(static_cast<LiteralExpr*>(x))) && (target->kind == TyKind::Pointer || target->kind == TyKind::MemberPointer))
+      continue;
+    return false;
+  }
+  return !impl.argumentsRefusedInCall(params, given); // (`take(n)` with a `void (*)(NoCopy)` take)
 }
 
 auto GlobalScope::Impl::Walker::genericLambdaCall(const Ty* t, CallExpr* c, const NamePart* written, const std::string& callee) -> const Ty*
 {
   t = types.unqualified(t); // `(*this->f)(x)` with a `const F*` f: the closure type the lambda's environment is kept for
   LambdaExpr* l = Impl::lambdaOf(t);
-  std::vector<const Ty*> argTypes = argTypesOf(c->args);
+  std::vector<Expr*> from;
+  std::vector<const Ty*> argTypes = argTypesOf(c->args, &from);
   Subst deduced;
-  std::vector<const Ty*> patterns(t->args.begin(), t->args.end());
+  const Span<const Ty*> parameters = impl.closureCall(t)->signature->args;
+  std::vector<const Ty*> patterns(parameters.begin(), parameters.end());
   if (written && written->hasTemplateArgs)
   {
     // (its parameters' types may name those of the function template that it is written in: `[]<E N>()`)
@@ -16940,6 +16948,10 @@ auto GlobalScope::Impl::Walker::genericLambdaCall(const Ty* t, CallExpr* c, cons
     reportNotTakenByLambda(t, argTypes, failure.why, c);
     return unknown(Why::Overload);
   }
+  // (`[](i32 x, auto... rest)` given nothing: x has no argument, though the pack may be empty. A body's call is the code generator's error.)
+  if ((probing || substituting) && !impl.takesArgumentCount(&impl.closureCall(t)->decl, argTypes.size()) &&
+      std::none_of(argTypes.begin(), argTypes.end(), [](const Ty* a) { return a && (a->kind == TyKind::Pack || Impl::standsForAny(a)); }))
+    return unknown(Why::Overload);
   std::optional<Subst> arguments = impl.closureTemplateArgs(t, deduced);
   if (!arguments)
     return unknown(Why::Deduction);
@@ -16948,9 +16960,9 @@ auto GlobalScope::Impl::Walker::genericLambdaCall(const Ty* t, CallExpr* c, cons
     return unknown(Why::Overload);
   if (!c->args.empty())
   {
-    const Ty* typed = impl.parametersUnder(l->templateParams, Span<const Ty*>{patterns.data(), uint32_t(patterns.size())}, own, t->variadic);
-    // (`[](auto x) {}(n)` of a NoCopy n: x a NoCopy, copied by its deleted constructor)
-    if ((probing || substituting) && (impl.argumentsRefusedInCall(typed->args, argTypes) || !functionNamesConvert(typed->args, argTypes)))
+    const Ty* typed = impl.parametersFor(&impl.closureCall(t)->decl, l->templateParams, Span<const Ty*>{patterns.data(), uint32_t(patterns.size())}, own, t->variadic);
+    // (`[](auto x, i32 n) {}(1, bare)`; `[](auto x) {}(n)` of a NoCopy n: x a NoCopy, copied by its deleted constructor)
+    if ((probing || substituting) && !argumentsConvert(typed->args, argTypes, from))
       return unknown(Why::Overload);
     checkValueArguments(callee, {l->params, typed}, c);
   }
@@ -16981,7 +16993,7 @@ auto GlobalScope::Impl::Walker::callResultOfValue(const Ty* t, CallExpr* c, cons
   // tag's fallback was chosen instead, silently (spec templates/call_of_a_function_value_given_a_pack_in_a_signature).
   // A body's call is the code generator's error, as before. A literal 0 still reaches a pointer. And an argument of a class
   // a parameter takes by value must be copied or moved by a constructor C++ lets the call use (argumentsRefusedInCall).
-  auto argumentsConvert = [&](Span<const Ty*> params, bool variadic, LambdaExpr* l)
+  auto takesArguments = [&](Span<const Ty*> params, bool variadic, LambdaExpr* l)
   {
     if (!c || (!probing && !substituting))
       return true;
@@ -17011,30 +17023,13 @@ auto GlobalScope::Impl::Walker::callResultOfValue(const Ty* t, CallExpr* c, cons
     }
     if (countKnown && ((given.size() > total && !variadic) || given.size() < required))
       return false;
-    if (l && !l->templateParams.empty())
-      return true; // (a generic lambda's parameter types are deduced: genericLambdaCall)
-    for (size_t i = 0; i < given.size() && i < params.size(); ++i)
-    {
-      const Ty* param = params[i];
-      if (!given[i] || (!given[i]->isKnown() && !Impl::functionSetOf(given[i])) || types.isDependent(given[i]) || given[i]->kind == TyKind::Pack || !param ||
-          !param->isKnown() || types.isDependent(param) || param->kind == TyKind::Pack || impl.conversionRank(given[i], param, 0) < NotViable)
-        continue;
-      Expr* x = from[i];
-      while (x && x->kind == NodeKind::ParenExpr)
-        x = static_cast<ParenExpr*>(x)->inner;
-      const Ty* target = types.unqualified(types.stripRef(param));
-      if (x && x->kind == NodeKind::LiteralExpr && static_cast<LiteralExpr*>(x)->literalKind == TokenKind::Number &&
-          isZeroLiteral(spelling(static_cast<LiteralExpr*>(x))) && (target->kind == TyKind::Pointer || target->kind == TyKind::MemberPointer))
-        continue;
-      return false;
-    }
-    return !impl.argumentsRefusedInCall(params, given); // (`take(n)` with a `void (*)(NoCopy)` take)
+    return (l && !l->templateParams.empty()) || argumentsConvert(params, given, from); // (a generic lambda's parameter types are deduced: genericLambdaCall)
   };
   if (const Ty* f = t->kind == TyKind::Pointer ? t->inner : t; f->kind == TyKind::Function)
   {
     if (c)
       checkValueArguments(calleeName(), {{}, f}, c); // `pointer(1, 2)` with an `int (*)(int)`, `pointer(d)` with a `void (*)(Base&&)`
-    return argumentsConvert(f->args, f->variadic, nullptr) ? f->inner : unknown(Why::Overload);
+    return takesArguments(f->args, f->variadic, nullptr) ? f->inner : unknown(Why::Overload);
   }
   if (t->kind == TyKind::Lambda)
   {
@@ -17042,10 +17037,10 @@ auto GlobalScope::Impl::Walker::callResultOfValue(const Ty* t, CallExpr* c, cons
     if (c && l && l->isMutable && t->isConst) // (until 2026-12-22 the body changed the copies of a const object, silently)
       reportCheck(c->token, "the call operator of a mutable lambda is not const, and the object it is called on is const");
     if (c && Impl::isGenericLambda(t))
-      return l && !argumentsConvert(t->args, t->variadic, l) ? unknown(Why::Overload) : genericLambdaCall(t, c, written, calleeName());
+      return l && !takesArguments(t->args, t->variadic, l) ? unknown(Why::Overload) : genericLambdaCall(t, c, written, calleeName());
     if (c && l)
       checkValueArguments(calleeName(), {l->params, types.function(t->inner ? t->inner : types.unknown(), t->args, t->variadic)}, c); // `lambda(d)` with `[](Base&& x)`
-    if (!argumentsConvert(t->args, t->variadic, l) || (c && l && l->requiresClause && !closureConstraintsHold(t, {}, argTypesOf(c->args), c)))
+    if (!takesArguments(t->args, t->variadic, l) || (c && l && l->requiresClause && !closureConstraintsHold(t, {}, argTypesOf(c->args), c)))
       return unknown(Why::Overload);
     return t->inner ? t->inner : unknown(Why::AutoReturn);
   }
@@ -19072,7 +19067,7 @@ auto GlobalScope::Impl::Walker::typeOfBinaryOperator(BinaryExpr* b, OperatorCall
     if (!ls->isKnown() || !rs->isKnown())
       return types.unknown();
     if (types.isDependent(ls) || types.isDependent(rs))
-      return types.param(ls->kind == TyKind::Param ? ls->decl : rs->decl);
+      return types.param(ls->kind == TyKind::Param ? ls->decl : rs->kind == TyKind::Param ? rs->decl : nullptr);
     if (op == P::Assign)
       checkClosureTo(b->rhs, l, b->token); // `later = [=] { ... text ... }`
     if (const Ty* t = overloadedOperator(op, l, argumentType(b->rhs, r, types), b->token, 2, false, argumentType(b->lhs, l, types), b->rhs))
@@ -19248,6 +19243,8 @@ auto GlobalScope::Impl::Walker::typeOfBinaryOperator(BinaryExpr* b, OperatorCall
   }
   if (ls->kind == TyKind::Param || rs->kind == TyKind::Param)
     return ls->kind == TyKind::Param ? ls : rs;
+  if ((ls->kind == TyKind::DependentMember || rs->kind == TyKind::DependentMember) && !isAssignmentOp(op))
+    return types.param(nullptr); // (`std::declval<T&>() + 1`: a class's operator may give any type)
   if ((ls->kind == TyKind::Enum || rs->kind == TyKind::Enum) && (op == P::EqEq || op == P::NotEq || op == P::Less || op == P::Greater ||
                                                                  op == P::LessEq || op == P::GreaterEq || op == P::Spaceship))
   {
@@ -21906,7 +21903,7 @@ auto GlobalScope::Impl::Walker::canThrow(Expr* e, std::string& unsupported) -> b
             own.pairs.push_back({f->templateParams[i], recorded[i]});
         bool any = canThrow(c->callee, unsupported);
         const Ty* taken = closure->signature;
-        taken = impl.parametersUnder(f->templateParams, taken->args, own, taken->variadic);
+        taken = impl.parametersFor(f, f->templateParams, taken->args, own, taken->variadic);
         any = callArgumentsThrow(f, taken, &own, c->args, unsupported) || any;
         return functionThrows(f, own.empty() ? nullptr : &own, unsupported) || any || temporaryThrows(e);
       }
@@ -26761,6 +26758,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         constCopies = constCopyCaptures;
       }
       size_t ownLocals = locals.mark();
+      const bool inTemplate = inGenericTemplate();
       pushTemplateParams(l->templateParams);
       std::vector<const Ty*> params;
       for (Decl* p : l->params)
@@ -26795,6 +26793,17 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         // of the pack's type: "codegen does not support the type int32&&, int32&& (a parameter pack) of LambdaExpr".
         if (pd->isPack && impl.spliceIfPack(t, params))
           continue;
+        // (what the arguments of a call of a generic one are matched with, as a function template's parameters are: asPattern. In a
+        // template's own code one that the template's parameters decide stays dependent on them.)
+        const bool told = types.isDependent(t) ? inTemplate && types.isDependentBeside(t, l->templateParams) : inTemplate || !Impl::mentionsUnknown(t);
+        if (generic && !told)
+        {
+          Subst storage;
+          TypeContext matching = ctx();
+          matching.matched = true;
+          const Ty* pattern = impl.parameterType(impl.partType(pd->type, pd->isPack ? Impl::expansionContext(matching, storage) : matching, 0));
+          t = Impl::mentionsUntold(pattern) ? pattern : t;
+        }
         params.push_back(t);
       }
       // (in an instance of the code around it, what a requires clause names is put in where a call asks whether it holds, and is no

@@ -859,14 +859,20 @@ namespace
     bool contains(Decl* d) const
     {
       for (const BoundParams* b = this; b; b = b->outer)
+      {
+        if (!d && b->ofClosure)
+          return true;
         for (Decl* p : b->params)
           if (p == d)
             return true;
+      }
       return false;
     }
 
     Span<Decl*> params;
     const BoundParams* outer;
+    // A lambda's own: a part of its type that only the arguments of a call tell (GlobalScope::Impl::asPattern) is its as well.
+    bool ofClosure = false;
   };
 
   // A class that the body of a template declares as written (a function template's, a member function's of a class
@@ -942,7 +948,7 @@ namespace
         return dependent(t->inner, bound) || (!t->args.empty() && dependent(t->args[0], bound));
       case TyKind::Lambda:
       {
-        BoundParams own{Span<Decl*>{}, bound};
+        BoundParams own{Span<Decl*>{}, bound, true};
         if (t->decl && t->decl->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(t->decl)->lambda)
           own.params = static_cast<ClassDecl*>(t->decl)->lambda->templateParams;
         if (dependent(t->inner, &own))

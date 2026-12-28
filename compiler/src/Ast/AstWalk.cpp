@@ -688,7 +688,7 @@ PackNames packNamesIn(LambdaExpr* lambda, const Decl* d)
 }
 
 std::string writtenText(Node* root, const std::function<void(const QualifiedName&, std::string&, std::unordered_set<const Node*>&)>& named,
-                        const std::function<void(uint32_t)>& declared, const std::function<const Ty*(Type*)>& typed)
+                        const std::function<void(uint32_t)>& declared, const std::function<bool(Node*, std::string&)>& told)
 {
   std::string out;
   std::unordered_set<const Node*> seenTo;
@@ -697,15 +697,17 @@ std::string writtenText(Node* root, const std::function<void(const QualifiedName
   {
     if (n->kind == NodeKind::ParenExpr || seenTo.count(n))
       return;
-    if (const Ty* t = typed && uint8_t(n->kind) <= uint8_t(NodeKind::PackType) ? typed(static_cast<Type*>(n)) : nullptr)
+    const bool asked = told && (uint8_t(n->kind) <= uint8_t(NodeKind::PackType) || n->kind == NodeKind::NameExpr || n->kind == NodeKind::LiteralExpr);
+    if (asked && told(n, out))
     {
-      number(uint64_t(NodeKind::NamedType)); // (as named adds a name that stands for a type)
-      out += "=" + std::to_string(uintptr_t(t)) + " ";
       seenTo.insert(n);
       return;
     }
-    // (a name alone is a type to the parser in some places and an expression in others)
-    number(uint64_t(n->kind == NodeKind::NameExpr ? NodeKind::NamedType : n->kind));
+    // (a name alone is a type to the parser in some places and an expression in others, and an object made of it, `X()`, a call)
+    auto* call = n->kind == NodeKind::CallExpr ? static_cast<CallExpr*>(n) : nullptr;
+    std::string type;
+    const bool makes = call && told && call->callee->kind == NodeKind::NameExpr && told(call->callee, type);
+    number(uint64_t(makes ? NodeKind::FunctionalCastExpr : n->kind == NodeKind::NameExpr ? NodeKind::NamedType : n->kind));
     switch (n->kind)
     {
       case NodeKind::NamedType: named(static_cast<NamedType*>(n)->name, out, seenTo); break;
@@ -759,10 +761,15 @@ std::string writtenText(Node* root, const std::function<void(const QualifiedName
       case NodeKind::FoldExpr: number(static_cast<FoldExpr*>(n)->op); number(static_cast<FoldExpr*>(n)->lhs ? 1 : 0); break;
       case NodeKind::NamedCastExpr: number(uint64_t(static_cast<NamedCastExpr*>(n)->castKind)); break;
       case NodeKind::SizeofExpr: number(uint64_t(static_cast<SizeofExpr*>(n)->sizeofKind)); number(static_cast<SizeofExpr*>(n)->isPack ? 1 : 0); break;
-      case NodeKind::CallExpr: number(static_cast<CallExpr*>(n)->args.size()); break;
+      case NodeKind::CallExpr: number(call->args.size() * (makes ? 2 : 1)); break;
       case NodeKind::IndexExpr: number(static_cast<IndexExpr*>(n)->args.size()); break;
       case NodeKind::BraceInitExpr: number(static_cast<BraceInitExpr*>(n)->args.size()); break;
-      case NodeKind::FunctionalCastExpr: number(static_cast<FunctionalCastExpr*>(n)->args.size()); break;
+      case NodeKind::FunctionalCastExpr:
+      {
+        auto* made = static_cast<FunctionalCastExpr*>(n);
+        number(made->args.size() * 2 + (made->braced ? 1 : 0));
+        break;
+      }
       case NodeKind::RequiresExpr:
       {
         auto* r = static_cast<RequiresExpr*>(n);

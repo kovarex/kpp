@@ -743,6 +743,15 @@
   // Whether a type that does not form (TypeTable::refused) is anywhere in t, `Take<typename T::Own>` for a T whose Own is a constant:
   // then t does not form either, where another unknown part says that nothing tells.
   static bool mentionsRefused(const Ty* t, int depth = 0);
+  // Whether t is made of a type to be deduced, wherever it stands (containsAuto: what t points to or refers to alone).
+  static bool mentionsAuto(const Ty* t, int depth = 0);
+  // Whether t is made of a type that nothing tells yet (TypeContext::matched).
+  static bool mentionsUntold(const Ty* t, int depth = 0);
+  // The type t as a pattern that arguments are matched with: what an expression of its template's parameters decides in it is unknown, as
+  // a value that they compute is, and typed again once they are known.
+  const Ty* asPattern(const Ty* t);
+  // Whether n names a template parameter that ctx binds to nothing, or a parameter or variable of a type that one decides.
+  bool namesOpen(Node* n, const TypeContext& ctx);
 
   // Replaces the Auto placeholder in `pattern` with the type deduced from an initializer.
   // `auto names = {"pipe", "pipe-to-ground"}`: the InitializerList<T> a brace list copy-initializing
@@ -935,6 +944,12 @@
   // template parameters, under the arguments s: a pack of parameters, whose pattern stands there (`Opt<Ts>... all`), is one for each
   // of its elements.
   const Ty* parametersUnder(Span<Decl*> own, Span<const Ty*> patterns, const Subst& s, bool variadic = false);
+  // The same for f's parameters in a call that gives it the arguments s. A pattern that has an unknown part, which an expression or a value
+  // of f's parameters decides (asPattern), is what f declares for these arguments.
+  const Ty* parametersFor(FunctionDecl* f, Span<Decl*> own, Span<const Ty*> patterns, const Subst& s, bool variadic = false);
+  // The types of the parameters that a function or a lambda declares, as ctx has them, into out: a pack whose elements ctx gives is one
+  // for each. Returns whether one is a pack still.
+  bool parameterTypes(Span<Decl*> params, const TypeContext& ctx, int depth, std::vector<const Ty*>& out);
   // Whether a pack has a known number of elements: not one with an expansion among them, such as the class's own `Ts...` in the
   // class template's own code, which stands for all of its elements.
   static bool countedPack(const Ty* pack);

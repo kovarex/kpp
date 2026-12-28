@@ -1,0 +1,64 @@
+// spec: a call is wrong whose argument does not convert to the type that an expression of the other arguments gives its parameter, and one that two function templates take which such an expression alone tells apart is ambiguous ([temp.deduct.type] 5.2, [temp.over.link] 5)
+// factorio: none; until 2026-12-28 kpp deduced the parameter from that type: the right argument was refused too
+// error: call_whose_argument_an_expression_s_type_does_not_take_is_error.kpp:47: error: no counted takes (Host, Same<int64>*): with T = Host, argument 2 (Same<int64>*) does not convert to Same<int32>* (line 27)
+// error: call_whose_argument_an_expression_s_type_does_not_take_is_error.kpp:48: error: no counted takes (Host, Same<int64>*): with T = Host, argument 2 (Same<int64>*) does not convert to Same<int32>* (line 27)
+// error: call_whose_argument_an_expression_s_type_does_not_take_is_error.kpp:49: error: the call of which with (Alike&, Same<int32>*&) is ambiguous
+// error: call_whose_argument_an_expression_s_type_does_not_take_is_error.kpp:50: error: the call of sized with (Alike&, Num<8>*&) is ambiguous
+// error: call_whose_argument_an_expression_s_type_does_not_take_is_error.kpp:55: error: a pointer (Same<int64>*) does not convert to Same<int32>* without a cast
+// error: call_whose_argument_an_expression_s_type_does_not_take_is_error.kpp:61: error: no lambda takes (Host, Same<int32>*): with __auto_0 = Host, the type of its parameter 2 does not form (line 60)
+template<typename T>
+struct Same {};
+template<i32 N>
+struct Num {};
+
+struct Host
+{
+  i32 count = 0;
+  i64 big = 0;
+};
+
+struct Alike
+{
+  i32 count = 0;
+  i32 big = 0;
+};
+
+template<typename T>
+i32 counted(T& h, Same<decltype(h.count)>*) { (void)h; return 1; }
+template<typename T>
+i32 which(T& h, Same<decltype(h.count)>*) { (void)h; return 1; }
+template<typename T>
+i32 which(T& h, Same<decltype(h.big)>*) { (void)h; return 2; }
+template<typename T>
+i32 sized(T&, Num<i32(sizeof(T))>*);
+template<typename T>
+i32 sized(T&, Num<i32(alignof(T) * 2)>*);
+template<typename T>
+i32 sized(T&, Num<i32(sizeof(T))>*) { return 1; }
+template<typename T>
+i32 sized(T&, Num<i32(alignof(T) * 2)>*) { return 2; }
+
+Host host;
+Alike alike;
+Same<i32>* four = nullptr;
+Same<i64>* eight = nullptr;
+Num<8>* bytes = nullptr;
+
+i32 deduced() { return counted(host, eight); }
+i32 given() { return counted<Host>(host, eight); }
+i32 ambiguous() { return which(alike, four); }
+i32 ambiguousValue() { return sized(alike, bytes); }
+
+i32 ofLambda()
+{
+  auto lambda = [](auto& x, Same<decltype(x.count)>*) { (void)x; return 1; };
+  return lambda(host, eight);
+}
+
+i32 unformed()
+{
+  auto lambda = [](auto& x, Same<decltype(x.size())>*) { (void)x; return 1; };
+  return lambda(host, four);
+}
+
+i32 main() { return deduced() + given() + ambiguous() + ambiguousValue() + ofLambda() + unformed(); }

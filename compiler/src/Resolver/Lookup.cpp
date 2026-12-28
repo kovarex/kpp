@@ -3224,7 +3224,7 @@ auto GlobalScope::Impl::parameterFor(Decl* primary, size_t i) -> Decl*
 
 auto GlobalScope::Impl::isPackParam(const Ty* t) -> bool
 {
-  return t && t->isExpansion && t->kind == TyKind::Param && t->args.empty() && !t->isConst && !t->isVolatile;
+  return t && t->isExpansion && t->kind == TyKind::Param && t->decl && t->args.empty() && !t->isConst && !t->isVolatile;
 }
 
 // The arguments that specialization c, a class template's or a variable template's, writes after its name.
@@ -3246,11 +3246,12 @@ auto GlobalScope::Impl::specializationPatterns(Decl* c, Decl* primary, std::vect
     params.pairs.push_back({p, types.param(p)});
   }
   TypeContext sctx = contextOf(c, own, nullptr);
+  sctx.matched = true;
   for (size_t i = 0; i < part.templateArgs.size(); ++i)
   {
     Node* a = part.templateArgs[i];
     EarlierArguments earlier = EarlierArguments::of(primary ? primary->templateParams : Span<Decl*>{}, Span<const Ty* const>{out.data(), uint32_t(out.size())});
-    const Ty* t = templateArgument(a, parameterFor(primary, i), sctx, depth, earlier.get());
+    const Ty* t = asPattern(templateArgument(a, parameterFor(primary, i), sctx, depth, earlier.get()));
     const bool known = t && t->isKnown();
     // `Width<T, EnableIfT<(sizeof(T) > 2)>>`, `Kind<T, Num<i32(sizeof(T))>>`: a value the parameters decide, which no type of the
     // template's own holds; matchPatterns, which asks for these, converts it once they are deduced (a non-deduced context).
@@ -3301,7 +3302,7 @@ auto GlobalScope::Impl::appendDefaultPatterns(Decl* primary, std::vector<const T
     }
     s.addAround(enclosing);
     TypeContext dctx = contextOf(holder, own, &s);
-    const Ty* t = defaultArgument(p, holder, dctx, depth + 1);
+    const Ty* t = asPattern(defaultArgument(p, holder, dctx, depth + 1));
     if (!t || !t->isKnown())
     {
       if (undecided)

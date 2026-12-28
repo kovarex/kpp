@@ -677,6 +677,11 @@
   // do (signatureForms).
   Formed closureForms(ClosureCall& call, const Subst& s, FormingNote* note = nullptr);
   bool closureTakes(ClosureCall& call, const Subst& s); // (its constraints hold too)
+  // The type of a generic lambda's call operator for the arguments s of its own parameters, as the lambda writes it: `auto` for a result
+  // that its body decides.
+  const Ty* closureSignature(ClosureCall& call, const Subst& s);
+  // Why such a lambda does not take the arguments that its own parameters are given in own (closureTakes): for an error's text.
+  std::string closureRejection(ClosureCall& call, const Subst& own);
 
   // An array bound computed in f's signature as written (its result or a parameter's type: `char (*)[B]`, `-> int32
   // (&)[!!(TModels_V<C, Args...>) * 2 - 1]`, Unreal's Refines) that is zero or negative under the deduced arguments, as
@@ -866,12 +871,23 @@
   // them) and its requires clause.
   std::string writtenConstraint(Span<Decl*> params, size_t first, const Expr* clause, bool qualified);
   // t, the type that n writes in template d's declaration with d's parameters as s has them, with a type of its own in the place of
-  // each value that they compute, `Num<i32(sizeof(T))>`'s, which t does not know: partial ordering's unique one ([temp.func.order]
-  // 3), a member of parameter `of`. Two values computed in the same words, of the same types, are one ([temp.over.link] 5).
+  // each value that they compute, `Num<i32(sizeof(T))>`'s, and of each type that an expression of them has, `Same<decltype(T::at(1))>`'s,
+  // which t does not know: partial ordering's unique one ([temp.func.order] 3), a member of parameter `of`. Two that are written in
+  // the same words, of the same types, are one ([temp.over.link] 5).
   const Ty* withComputedNamed(const Ty* t, Node* n, Decl* d, const Subst& s, Decl* of);
-  // Whether the constraints of two member functions say the same, as they are written, each with its class's arguments: a
-  // class's own function hides the one that a using-declaration brings in only where they do ([namespace.udecl] 14).
-  bool sameConstraints(FunctionDecl* a, const Subst* ofA, FunctionDecl* b, const Subst* ofB);
+  // What the name q in d's code names, for two texts that are compared by it (withComputedNamed, writtenAlike): null where a template's
+  // parameter decides it, `T::count`, whose parts say it.
+  const Decl* namedInText(const QualifiedName& q, Decl* d, const LocalStack& names);
+  // What n, a type, a name or a literal written in such a text, stands for in ctx where that is told, whatever its words are: a type
+  // (`X` in a class made for Host and `Host`) or the constant of a literal (`3`, as the `N` of a class made for 3 is); null for any
+  // other.
+  const Ty* toldInText(Node* n, const TypeContext& ctx);
+  // Whether two functions whose parameters have the same types say the same besides, as they are written, each with its class's
+  // arguments: their constraints, and the parameters whose types an expression or a value of their template parameters decides, which
+  // the types do not tell (asPattern). A class's own function hides the one that a using-declaration brings in only where they do
+  // ([namespace.udecl] 14), and a friend declaration of a function template declares only the one that does, its result (results)
+  // compared as its parameters are.
+  bool writtenAlike(FunctionDecl* a, const Subst* ofA, FunctionDecl* b, const Subst* ofB, bool results = false);
 
   // The definition that d says again, an earlier one of its name and scope ([basic.def.odr] 1), null where it says none: the
   // same specialization of a class, a variable or a function template, or the same function, d being a member defined outside its

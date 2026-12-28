@@ -1,0 +1,69 @@
+// spec: a generic lambda whose written result or parameter's type does not form for the arguments does not take them, nor does one whose other parameter an argument does not convert to or that has a parameter without one: `std::isInvocable`, a requirement and an overload set say so
+// factorio: none; until 2026-12-28 std::isInvocable said that the first lambda takes a Bare and that the second takes nothing, and a requirement that the others take any second argument and that the last one, `[](i32 n, auto... rest)`, takes nothing
+template<typename T>
+struct Same {};
+
+struct Host
+{
+  i32 size() const { return 3; }
+
+  i32 count = 5;
+};
+
+struct Bare {};
+
+template<typename... Fs>
+struct Overloads : Fs...
+{
+  using Fs::operator()...;
+};
+template<typename... Fs>
+Overloads(Fs...) -> Overloads<Fs...>;
+
+template<typename F, typename... Ts>
+constexpr bool takes() { return requires { std::declval<F&>()(std::declval<Ts>()...); }; }
+
+template<typename F, typename T>
+i32 sizeBy(const F& f, T& value)
+{
+  if constexpr (std::isInvocable<const F&, T&>)
+    return f(value);
+  else
+    return 0;
+}
+
+struct Otherwise
+{
+  i32 operator()(const Bare&) const { return 9; }
+  i32 operator()(const Bare&, void*) const { return 8; }
+  i32 operator()(Host&, Bare*) const { return 7; }
+};
+
+i32 main()
+{
+  Host host;
+  Bare bare;
+  auto sized = [](auto& x) -> decltype(x.size()) { return x.size(); };
+  auto counted = [](auto& x, Same<decltype(x.count)>*) { return x.count; };
+  auto added = [](auto x, i32 n) { (void)x; return n; };
+  auto kept = [](auto& x, i32& n) { (void)x; return ++n; };
+  auto first = [](i32 n, auto... rest) { return n + i32(sizeof...(rest)); };
+  std::println("result ", std::isInvocable<decltype(sized)&, Host&>, " ", std::isInvocable<decltype(sized)&, Bare&>, " ",
+               takes<decltype(sized), Host&>(), " ",
+               takes<decltype(sized), Bare&>());
+  std::println("parameter ", std::isInvocable<decltype(counted)&, Host&, Same<i32>*>, " ",
+               std::isInvocable<decltype(counted)&, Host&, Same<i64>*>, " ",
+               std::isInvocable<decltype(counted)&, Bare&, Same<i32>*>, " ", takes<decltype(counted), Host&, Same<i32>*>(), " ",
+               takes<decltype(counted), Host&, Same<i64>*>(), " ", takes<decltype(counted), Bare&, Same<i32>*>());
+  std::println("other ", std::isInvocable<decltype(added)&, Host, i32>, " ", std::isInvocable<decltype(added)&, Host, Bare>, " ",
+               takes<decltype(added), i32, i32>(), " ", takes<decltype(added), i32, Bare>(), " ",
+               takes<decltype(kept), Host&, i32&>(), " ", takes<decltype(kept), Host&, i32>());
+  std::println("count ", takes<decltype(first)>(), " ", takes<decltype(first), i32>(), " ", takes<decltype(first), i32, Bare>(), " ",
+               std::isInvocable<decltype(first)&>, " ", std::isInvocable<decltype(first)&, i32>);
+  std::println("chosen ", sizeBy(sized, host), sizeBy(sized, bare));
+  auto either = Overloads{sized, counted, added, Otherwise()};
+  Same<i32>* four = nullptr;
+  std::println("set ", either(host), either(bare), " ", either(host, four), either(bare, four), " ", either(bare, 4),
+               either(host, &bare));
+  return 0;
+}

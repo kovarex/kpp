@@ -454,6 +454,9 @@ auto GlobalScope::Impl::friendTakesAs(FunctionDecl* m, FunctionDecl* f, const Ty
       return false;
     if (s.pairs.empty() && !effectiveParams(owner).empty())
       return true; // (owner's arguments are not known)
+    // (as the template declares it: the types of the expressions in an instance's copy are the instance's)
+    if (const FunctionDecl* const source = f->attributes & ATTR_InstanceCopy ? copiedFrom(f) : nullptr)
+      f = const_cast<FunctionDecl*>(source);
     Subst parameters; // (f's own by m's)
     for (size_t i = 0; i < f->templateParams.size(); ++i)
       parameters.pairs.push_back({f->templateParams[i], types.param(m->templateParams[i])});
@@ -487,6 +490,10 @@ auto GlobalScope::Impl::friendTakesAs(FunctionDecl* m, FunctionDecl* f, const Ty
       if (!same(friendConverted(m, last.templateArgs[i], p, owner, s), its->find(p)))
         return false;
     }
+  // (a function template is told by its result too, and by what its types do not tell, [temp.over.link] 4 to 6)
+  if (everyInstance && !(f->attributes & ATTR_InstanceCopy) &&
+      (!same(a->inner, b->inner) || !writtenAlike(m, s.pairs.empty() ? nullptr : &s, f, nullptr, true)))
+    return false;
   // (a conversion function is named by its type)
   return last.special != 3 || !last.convType ||
          same(friendConverted(m, last.convType, nullptr, owner, s, of && of->kind == TyKind::Class ? classScopeOf(of) : nullptr), b->inner);

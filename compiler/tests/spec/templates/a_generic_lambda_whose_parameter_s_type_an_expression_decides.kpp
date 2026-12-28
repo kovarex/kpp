@@ -1,0 +1,75 @@
+// spec: a generic lambda whose parameter's type is that of an expression, `[](auto& x, Same<decltype(x.count)>* p)`, is an object of a known type: held, passed, called through a pointer or a std::Function, one of several functions, the argument that x takes deciding the type
+// factorio: none; until 2026-12-28 kpp deduced x's type from it: silently another function of a set was called, or the lambda was of an unknown type
+template<typename T>
+struct Same {};
+struct Part { i32 y = 0; };
+
+struct Host
+{
+  i32 at(i32 i) const { return i + this.count; }
+  Part made() const { return Part{}; }
+
+  i32 count = 5;
+  i64 big = 0;
+};
+
+struct Alike
+{
+  i64 count = 6;
+  i32 big = 0;
+};
+
+template<typename... Fs>
+struct Overloads : Fs...
+{
+  using Fs::operator()...;
+};
+template<typename... Fs>
+Overloads(Fs...) -> Overloads<Fs...>;
+
+template<typename F>
+struct Held
+{
+  Held(F f) : f(f) {}
+
+  F f;
+};
+
+template<typename F, typename... Ts>
+i32 passed(const F& f, Ts&&... values) { return f(std::forward<Ts>(values)...); }
+
+// In a template's code, its type naming the template's own parameter as well.
+template<typename T>
+i32 inTemplate(T& host, Same<i32>* four, Same<i64>* eight)
+{
+  auto chosen = Overloads{[](auto& x, Same<decltype(x.at(1))>*, Same<decltype(std::declval<T&>().big)>*) { return x.count; },
+                          [](T&, void*, void*) { return 2; }};
+  return chosen(host, four, eight) * 10 + chosen(host, eight, four);
+}
+
+i32 main()
+{
+  Host host;
+  Alike alike;
+  Same<i32>* four = nullptr;
+  Same<i64>* eight = nullptr;
+  auto counted = [](auto& x, Same<decltype(x.count)>*) { return i32(x.count); };
+  auto either = Overloads{counted, [](auto&, void*) { return 2; }};
+  std::println("chosen ", either(host, four), either(host, eight), either(alike, eight), either(alike, four));
+  auto called = Overloads{[](auto& x, Same<decltype(x.at(1))>*) { return x.at(1); }, [](Host&, void*) { return 2; }};
+  auto object = Overloads{[](const auto& x, Same<decltype(x.made())>*) { return x.made().y; },
+                          [](const Host&, void*) { return 2; }};
+  std::println("called ", called(host, four), called(host, eight), " ", object(host, (Same<Part>*)nullptr), object(host, four));
+  auto result = Overloads{[](auto& x, i32 n) -> decltype(x.at(n)) { return x.at(n); }, [](auto&, i64) { return 2; }};
+  std::println("result ", result(host, 3), result(alike, 3));
+  std::println("converted ", [](auto x, decltype(x) y) { return i32(sizeof(y)); }(i64(1), 2),
+               [](auto& x, decltype(x.big) y) { (void)x; return i32(sizeof(y)); }(host, 1));
+  Held held([](auto& x, Same<decltype(x.big)>*) { return i32(x.count) + 1; });
+  std::println("held ", held.f(host, eight), held.f(alike, four));
+  std::println("passed ", passed(counted, host, four), passed(either, host, eight), passed(either, alike, eight));
+  std::Function<i32(Host&, Same<i32>*)> function = counted;
+  i32 (*pointer)(Alike&, Same<i64>*) = counted;
+  std::println("stored ", function(host, four), pointer(alike, eight));
+  std::println("template ", inTemplate(host, four, eight));
+  return 0;
+}

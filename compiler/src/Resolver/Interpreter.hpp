@@ -66,6 +66,8 @@
   // at its place), which is the body an edit changes: the copy is made anew, and one kept does not move with its function's
   // lines (remapKeptFile). One not found beside its function is noted by its file (keptCopiesUnplaced).
   void ranForKept(const FunctionDecl* def, std::unordered_set<const Node*>& into);
+  // The function that an instance's copy copies, found beside it so: null where it is not.
+  static const FunctionDecl* copiedFrom(const FunctionDecl* copy);
 
   // The evaluator took t's layout (its size, its alignment, a member's offset: constSizeOf, constAlignOf, constFieldOffset):
   // into a cached answer's collection (USE_MeasuredLayout), and replayed through here for each asker it answers, so that the

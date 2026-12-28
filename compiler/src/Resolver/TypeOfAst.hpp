@@ -102,6 +102,11 @@
     bool ofPart = false;
     // What `this` is in the code of a walk that asks (Walker::ctx, its thisType). Null: what Impl::thisIn tells by the code.
     const Ty* thisType = nullptr;
+    // What is converted is a type that arguments are matched with, a function's parameter or a partial specialization's argument, or what
+    // an alias stands for there. An expression whose type a template's parameters decide has none yet and gives them nothing
+    // ([temp.deduct.type] 5.2): it is a parameter without a declaration, types.param(nullptr), where the template's own walk has a
+    // stand-in for it, T for the `h.count` of a `T& h`.
+    bool matched = false;
   };
 
   // The context of d's own code (its signature, its initializer, its body) under subst: where d is (lexicalScopeOf), d itself

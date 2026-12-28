@@ -1,0 +1,123 @@
+// spec: two function templates whose parameters' types differ in an expression or a value of the template's parameters alone are two: each definition is its own declaration's, a friend declaration lets in the one that it writes, and a class's own hides none of a base's ([temp.over.link] 5)
+// factorio: none; until 2026-12-28 kpp took the definitions of two such functions for one
+template<typename T>
+struct Same {};
+template<i32 N>
+struct Num {};
+
+struct Host
+{
+  i32 count = 0;
+  i64 big = 0;
+};
+
+// Declared, and defined in another order.
+template<typename T>
+i32 which(T& h, Same<decltype(h.count)>*);
+template<typename T>
+i32 which(T& h, Same<decltype(h.big)>*);
+template<typename T>
+i32 which(T& h, Same<decltype(h.big)>*) { (void)h; return 2; }
+template<typename T>
+i32 which(T& h, Same<decltype(h.count)>*) { (void)h; return 1; }
+template<typename T>
+i32 sized(T&, Num<i32(sizeof(T))>*);
+template<typename T>
+i32 sized(T&, Num<i32(alignof(T))>*);
+template<typename T>
+i32 sized(T&, Num<i32(alignof(T))>*) { return 2; }
+template<typename T>
+i32 sized(T&, Num<i32(sizeof(T))>*) { return 1; }
+
+template<typename T>
+struct Tool
+{
+  template<typename U>
+  i32 taken(U& u, Same<decltype(u.count)>*);
+  template<typename U>
+  i32 taken(U& u, Same<decltype(u.big)>*);
+};
+template<typename T>
+template<typename V>
+i32 Tool<T>::taken(V& v, Same<decltype(v.big)>*) { (void)v; return 2; }
+template<typename T>
+template<typename V>
+i32 Tool<T>::taken(V& v, Same<decltype(v.count)>*) { (void)v; return 1; }
+
+struct Shed
+{
+  template<typename U>
+  i32 opened(U& u, Same<decltype(u.big)>*);
+};
+
+// The friend of a class: the one that is written, whatever its parameters are called.
+class Closed
+{
+  template<typename U>
+  friend i32 opened(U& other, Same<decltype(other.big)>*);
+  template<typename U>
+  friend i32 opened(U&, Num<i32(sizeof(U))>*);
+  template<typename U> requires (sizeof(U) >= 4)
+  friend i32 limited(U&);
+  template<typename U>
+  friend auto read(U& other) -> decltype(other.big);
+  template<typename U>
+  friend i32 Shed::opened(U& other, Same<decltype(other.big)>*);
+
+  static constexpr i32 SECRET = 7;
+};
+template<typename U>
+i32 opened(U& u, Same<decltype(u.count)>*) { (void)u; return 1; }
+template<typename U>
+i32 opened(U& u, Same<decltype(u.big)>*) { (void)u; return Closed::SECRET; }
+template<typename U>
+i32 opened(U&, Num<i32(sizeof(U))>*) { return Closed::SECRET + 1; }
+template<typename U> requires (sizeof(U) < 4)
+i32 limited(U&) { return 1; }
+template<typename U> requires (sizeof(U) >= 4)
+i32 limited(U&) { return Closed::SECRET + 2; }
+template<typename U>
+auto read(U& u) -> decltype(u.big) { (void)u; return Closed::SECRET; }
+template<typename U>
+i32 Shed::opened(U& u, Same<decltype(u.big)>*) { (void)u; return Closed::SECRET; }
+
+// A class's own function beside the one that a using-declaration brings in.
+template<typename T>
+struct Base
+{
+  template<typename U>
+  i32 of(U& u, Same<decltype(u.count)>*) { (void)u; return 1; }
+  template<typename U>
+  i32 wide(U&, Num<i32(sizeof(U))>*) { return 1; }
+};
+template<typename T>
+struct Derived : Base<T>
+{
+  using Base<T>::of;
+  using Base<T>::wide;
+
+  template<typename U>
+  i32 of(U& u, Same<decltype(u.big)>*) { (void)u; return 2; }
+  template<typename V>
+  i32 wide(V&, Num<i32(sizeof(V))>*) { return 2; }
+  template<typename U>
+  i32 wide(U&, Num<i32(sizeof(U) * 2)>*) { return 3; }
+};
+
+i32 main()
+{
+  Host host;
+  Same<i32>* four = nullptr;
+  Same<i64>* eight = nullptr;
+  Num<16>* sixteen = nullptr;
+  std::println("declared ", which(host, four), which(host, eight), " ", sized(host, sixteen), sized(host, (Num<8>*)nullptr));
+  Tool<i8> tool;
+  std::println("members ", tool.taken(host, four), tool.taken(host, eight));
+  i8 small = 0;
+  std::println("friends ", opened(host, four), opened(host, eight), opened(host, sixteen), " ", limited(small), limited(host),
+               " ", read(host), Shed().opened(host, eight));
+  Derived<i8> derived;
+  std::println("using ", derived.of(host, four), derived.of(host, eight), " ", derived.wide(host, sixteen),
+               derived.wide(host, (Num<32>*)nullptr));
+  return 0;
+}

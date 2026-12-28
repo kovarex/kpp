@@ -1,0 +1,151 @@
+// spec: a parameter's type that writes `decltype(h.count)` of the template's own parameters gives them nothing: what the other arguments give decides it, and then the argument is converted to it ([temp.deduct.type] 5.2)
+// factorio: none; until 2026-12-28 kpp deduced T from it: the function beside ran, silently, or the call was an error
+template<typename T>
+struct Same {};
+struct Part { i32 y = 0; };
+
+struct Host
+{
+  struct Inner { i64 z = 0; };
+
+  i32 at(i32 i) const { return i; }
+  i64 operator()(i32) const { return 1; }
+  Part operator+(i32) const { return Part{}; }
+
+  i32 count = 0;
+  i64 big = 0;
+  Part part;
+};
+
+struct Alike
+{
+  i64 count = 0;
+  i32 big = 0;
+};
+
+template<typename T>
+T same(T value) { return value; }
+
+// The type stands beside a parameter that tells T.
+template<typename T>
+i32 member(T& h, Same<decltype(h.count)>*) { (void)h; return 1; }
+i32 member(Host&, void*) { return 2; }
+template<typename T>
+i32 called(T& h, Same<decltype(h.at(1))>*) { (void)h; return 1; }
+i32 called(Host&, void*) { return 2; }
+template<typename T>
+i32 object(T& h, Same<decltype(h(1))>*) { (void)h; return 1; }
+i32 object(Host&, void*) { return 2; }
+template<typename T>
+i32 operated(T& h, Same<decltype(h + 1)>*) { (void)h; return 1; }
+i32 operated(Host&, void*) { return 2; }
+template<typename T>
+i32 throughTemplate(T& h, Same<decltype(same(h.part))>*) { (void)h; return 1; }
+i32 throughTemplate(Host&, void*) { return 2; }
+template<typename T>
+i32 plain(T h, decltype(h.big) n) { (void)h; return i32(sizeof(n)); }
+
+// Before it, and in the result.
+template<typename T>
+i32 before(Same<decltype(std::declval<T&>().count)>*, T&) { return 1; }
+i32 before(void*, Host&) { return 2; }
+template<typename T>
+Same<decltype(std::declval<T&>().count)> made(T&) { return Same<decltype(std::declval<T&>().count)>{}; }
+i32 width(Same<i32>) { return 4; }
+i32 width(Same<i64>) { return 8; }
+
+// T is given.
+template<typename T>
+i32 given(Same<decltype(std::declval<T&>().count)>*) { return 1; }
+template<typename T>
+i32 given(void*) { return 2; }
+
+// Through an alias, and in a class template's members.
+template<typename T>
+using CountOf = decltype(std::declval<T&>().count);
+template<typename T>
+i32 aliased(T&, Same<CountOf<T>>*) { return 1; }
+i32 aliased(Host&, void*) { return 2; }
+
+template<typename T>
+struct Tool
+{
+  static i32 taken(Same<decltype(std::declval<T&>().count)>*) { return 1; }
+  static i32 taken(void*) { return 2; }
+  template<typename U>
+  static i32 both(U& u, Same<decltype(u.count)>*, Same<decltype(std::declval<T&>().big)>*) { (void)u; return 1; }
+  static i32 both(Host&, void*, void*) { return 2; }
+};
+
+// Two functions that differ in the expression alone are two, in their definitions too.
+template<typename T>
+i32 which(T& h, Same<decltype(h.count)>*);
+template<typename T>
+i32 which(T& h, Same<decltype(h.big)>*);
+template<typename T>
+i32 which(T& h, Same<decltype(h.big)>*) { (void)h; return 2; }
+template<typename T>
+i32 which(T& h, Same<decltype(h.count)>*) { (void)h; return 1; }
+
+// The more specialized of two that take the arguments.
+template<typename T>
+i32 ordered(T, Same<decltype(std::declval<T&>().count)>*) { return 1; }
+template<typename T>
+i32 ordered(T*, Same<decltype(std::declval<T*&>()->count)>*) { return 2; }
+struct Pointed { i32 count = 0; };
+
+// Each element of a pack has its own.
+template<typename... Ts>
+struct Row {};
+template<typename... Ts>
+i32 elements(Row<Ts...>*, Same<decltype(std::declval<Ts&>().count)>*...) { return i32(sizeof...(Ts)); }
+i32 elements(void*, void*, void*) { return 9; }
+
+// Nor does the member of a class tell T: `typename Id<Counter<T>>::Type` is no Counter<T> to deduce from (5.1).
+template<typename T>
+struct Id { using Type = T; };
+template<typename T, typename U = decltype(std::declval<T&>().count)>
+struct Counter {};
+template<typename T>
+i32 named(typename Id<Counter<T>>::Type*) { return 1; }
+i32 named(void*) { return 2; }
+template<typename T>
+i32 namedBeside(T&, typename Id<Counter<T>>::Type*) { return 1; }
+i32 namedBeside(Host&, void*) { return 2; }
+
+// A default argument, and a function's address.
+template<typename T, typename U = decltype(std::declval<T&>().count)>
+i32 defaulted(T&, Same<U>*) { return i32(sizeof(U)); }
+i32 defaulted(Host&, void*) { return 2; }
+template<typename T>
+i32 pointed(T& h, Same<decltype(h.count)>*) { (void)h; return 1; }
+
+i32 main()
+{
+  Host host;
+  Alike alike;
+  Same<i32>* four = nullptr;
+  Same<i64>* eight = nullptr;
+  std::println("beside ", member(host, four), member(host, eight), member(alike, eight), " ", called(host, four),
+               called(host, eight), " ",
+               object(host, eight), object(host, four), " ", operated(host, (Same<Part>*)nullptr), operated(host, four), " ",
+               throughTemplate(host, (Same<Part>*)nullptr), throughTemplate(host, four));
+  std::println("converted ", plain(host, 1), plain(alike, i8(1)));
+  std::println("before ", before(four, host), before(eight, host), before(eight, alike), " ", width(made(host)),
+               width(made(alike)));
+  std::println("given ", given<Host>(four), given<Host>(eight), given<Alike>(four), given<Alike>(eight));
+  std::println("aliased ", aliased(host, four), aliased(host, eight), aliased(alike, eight));
+  std::println("members ", Tool<Host>::taken(four), Tool<Host>::taken(eight), " ", Tool<Host>::both(alike, eight, eight),
+               Tool<Host>::both(host, four, eight),
+               Tool<Host>::both(host, four, four));
+  std::println("two ", which(host, four), which(host, eight), which(alike, eight), which(alike, four));
+  Pointed one;
+  std::println("ordered ", ordered(one, four), ordered(&one, four));
+  std::println("elements ", elements((Row<Host, Alike>*)nullptr, four, eight), elements((Row<Host, Alike>*)nullptr, eight, four));
+  std::println("defaulted ", defaulted(host, eight), defaulted(host, four));
+  std::println("named ", named((Counter<Host>*)nullptr), named<Host>((Counter<Host>*)nullptr), " ",
+               namedBeside(host, (Counter<Host>*)nullptr), namedBeside(host, (Counter<Host, i8>*)nullptr));
+  i32 (*function)(Host&, Same<i32>*) = &pointed;
+  std::println("address ", function(host, nullptr));
+  return 0;
+}

@@ -1,0 +1,37 @@
+// spec: two alias templates of one name are one that is declared again where they write the same, and an error where they write another expression or value of their parameters ([temp.alias] 1, [temp.over.link] 5)
+// factorio: none; until 2026-12-28 the first of two that differ in a decltype alone was both, silently
+// error: alias_template_that_another_expression_tells_apart_is_error.kpp:25: error: 'PartOf' is declared here and at
+// error: alias_template_that_another_expression_tells_apart_is_error.kpp:29: error: 'Called' is declared here and at
+template<i32 N>
+struct Num {};
+struct Host
+{
+  i32 count = 0;
+  i64 big = 0;
+};
+
+template<typename T>
+using CountOf = decltype(std::declval<T&>().count);
+template<typename U>
+using CountOf = decltype(std::declval<U&>().count);
+template<typename T>
+using Sized = Num<i32(sizeof(T))>;
+template<typename T>
+using Sized = Num<i32(sizeof(T))>;
+
+template<typename T>
+using PartOf = decltype(std::declval<T&>().count);
+template<typename T>
+using PartOf = decltype(std::declval<T&>().big);
+template<typename T>
+using Called = decltype(std::declval<T&>()(1));
+template<typename T>
+using Called = decltype(std::declval<T&>()(2));
+
+i32 main()
+{
+  CountOf<Host> n = 0;
+  Sized<Host> sized;
+  (void)sized;
+  return i32(n) + i32(sizeof(PartOf<Host>)) - 4;
+}

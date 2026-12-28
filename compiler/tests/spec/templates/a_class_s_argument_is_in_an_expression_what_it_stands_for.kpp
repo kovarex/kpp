@@ -1,0 +1,173 @@
+// spec: an expression or a value that two templates write is one where a parameter of the class around one of them stands for what the other names ([temp.over.link] 5): `Num<i32(sizeof(X) + sizeof(U))>` in a class made for Host is `Num<i32(sizeof(Host) + sizeof(T))>`, and `Row<U, Xs...>` is `Row<T, i32, i64>` in one made for these. A friend declaration lets in the function that says so, a class's own function hides such a one of its base, and of two partial specializations that of Host is the more specialized
+// factorio: none; until 2026-12-28 Order<Host, Host, Same<i32>> took the primary, the other specializations that Host, a Box or 3 chooses were called ambiguous, and the calls of called, made, cast, packed and of the base's other with six were refused
+template<i32 N>
+struct Num {};
+template<typename T>
+struct Same {};
+template<typename... Ts>
+struct Row {};
+template<typename T>
+struct Box
+{
+  static constexpr i32 COUNT = 2;
+
+  T held;
+};
+enum class Kind { First, Second };
+
+struct Host
+{
+  static i32 count() { return 3; }
+
+  using Own = i32;
+  static constexpr i32 COUNT = 2;
+  static constexpr i32 LIMIT = 3;
+  i32 held = 1;
+};
+
+template<typename X>
+class Closed
+{
+  template<typename U>
+  friend i32 sized(U, X*, Num<i32(sizeof(X) + sizeof(U))>*);
+  template<typename U>
+  friend i32 counted(U, X*, Num<i32(X::COUNT + sizeof(U))>*);
+  template<typename U>
+  friend i32 owned(U, X*, Num<i32(sizeof(typename X::Own) + sizeof(U))>*);
+  template<typename U>
+  friend i32 boxed(U, X*, Num<i32(Box<X>::COUNT + sizeof(U))>*);
+  template<typename U>
+  friend i32 called(U u, X*, Same<decltype(u.held + X::count())>*);
+  template<typename U>
+  friend i32 made(U u, X*, Same<decltype(u.held + X().held)>*);
+  template<typename U>
+  friend i32 cast(U u, X*, Same<decltype(u.held + static_cast<X*>(nullptr)->held)>*);
+  template<typename U>
+  friend auto resulting(U u, X* x) -> decltype(u.held + x->held);
+
+  static constexpr i32 SECRET = 1;
+};
+template<typename T>
+i32 sized(T, Host*, Num<i32(sizeof(Host) + sizeof(T))>*) { return Closed<Host>::SECRET; }
+template<typename T>
+i32 counted(T, Host*, Num<i32(Host::COUNT + sizeof(T))>*) { return Closed<Host>::SECRET + 1; }
+template<typename T>
+i32 owned(T, Host*, Num<i32(sizeof(i32) + sizeof(T))>*) { return Closed<Host>::SECRET + 2; }
+template<typename T>
+i32 boxed(T, Host*, Num<i32(Box<Host>::COUNT + sizeof(T))>*) { return Closed<Host>::SECRET + 3; }
+template<typename T>
+i32 called(T t, Host*, Same<decltype(t.held + Host::count())>*) { (void)t; return Closed<Host>::SECRET + 4; }
+template<typename T>
+i32 made(T t, Host*, Same<decltype(t.held + Host().held)>*) { (void)t; return Closed<Host>::SECRET + 5; }
+template<typename T>
+i32 cast(T t, Host*, Same<decltype(t.held + static_cast<Host*>(nullptr)->held)>*) { (void)t; return Closed<Host>::SECRET + 6; }
+template<typename T>
+auto resulting(T t, Host* h) -> decltype(t.held + h->held) { return t.held + h->held + Closed<Host>::SECRET + 5; }
+
+template<typename X, i32 N>
+class Chosen
+{
+  template<typename U>
+  friend i32 chosen(U, X, Num<i32(i32(X::Second) + N + sizeof(U))>*);
+
+  static constexpr i32 SECRET = 9;
+};
+template<typename T>
+i32 chosen(T, Kind, Num<i32(i32(Kind::Second) + 3 + sizeof(T))>*) { return Chosen<Kind, 3>::SECRET; }
+
+template<typename... Xs>
+class Several
+{
+  template<typename U>
+  friend i32 packed(U u, Row<Xs...>*, Same<decltype(u.held + i32(sizeof(Row<U, Xs..., i8>)))>*);
+
+  static constexpr i32 SECRET = 8;
+};
+template<typename T>
+i32 packed(T t, Row<i32, i64>*, Same<decltype(t.held + i32(sizeof(Row<T, i32, i64, i8>)))>*)
+{
+  (void)t;
+  return Several<i32, i64>::SECRET;
+}
+
+template<typename X>
+class Length
+{
+public:
+  X value = 1;
+
+  template<typename U>
+  friend auto operator+(const Length& a, const Length<U>& b) -> Length<decltype(X() + b.value)>;
+
+private:
+  static constexpr i32 SECRET = 5;
+};
+template<typename U>
+auto operator+(const Length<i32>& a, const Length<U>& b) -> Length<decltype(i32() + b.value)>
+{
+  Length<decltype(i32() + b.value)> sum;
+  sum.value = a.value + b.value + Length<i32>::SECRET;
+  return sum;
+}
+
+template<typename X>
+struct Base
+{
+  template<typename T>
+  i32 sized(T, Num<i32(sizeof(X) + sizeof(T))>*) { return 1; }
+  template<typename T>
+  i32 counted(T, Num<i32(X::COUNT + sizeof(T))>*) { return 1; }
+  template<typename T>
+  i32 other(T, Num<i32(X::COUNT + sizeof(T))>*) { return 1; }
+};
+struct Derived : Base<Host>
+{
+  using Base<Host>::sized;
+  using Base<Host>::counted;
+  using Base<Host>::other;
+
+  template<typename T>
+  i32 sized(T, Num<i32(sizeof(Host) + sizeof(T))>*) { return 2; }
+  template<typename T>
+  i32 counted(T, Num<i32(Host::COUNT + sizeof(T))>*) { return 2; }
+  template<typename T>
+  i32 other(T, Num<i32(Host::LIMIT + sizeof(T))>*) { return 2; }
+};
+
+template<typename T, typename U, typename V>
+struct Order { static constexpr i32 VALUE = 0; };
+template<typename T, typename U>
+struct Order<T, U, Num<i32(T::COUNT + sizeof(U))>> { static constexpr i32 VALUE = 1; };
+template<typename U>
+struct Order<Host, U, Num<i32(Host::COUNT + sizeof(U))>> { static constexpr i32 VALUE = 2; };
+template<typename V, typename U>
+struct Order<Box<V>, U, Num<i32(Box<V>::COUNT + sizeof(U))>> { static constexpr i32 VALUE = 3; };
+template<typename T, typename U>
+struct Order<T, U, Same<decltype(T().held + U().held)>> { static constexpr i32 VALUE = 4; };
+template<typename U>
+struct Order<Host, U, Same<decltype(Host().held + U().held)>> { static constexpr i32 VALUE = 5; };
+
+template<i32 N, typename U, typename V>
+struct Count { static constexpr i32 VALUE = 0; };
+template<i32 N, typename U>
+struct Count<N, U, Num<i32(N + sizeof(U))>> { static constexpr i32 VALUE = 1; };
+template<typename U>
+struct Count<3, U, Num<i32(3 + sizeof(U))>> { static constexpr i32 VALUE = 2; };
+
+i32 main()
+{
+  Host host;
+  Num<8>* eight = nullptr;
+  Num<6>* six = nullptr;
+  Same<i32>* number = nullptr;
+  std::println("friends ", sized(host, &host, eight), counted(host, &host, six), owned(host, &host, eight),
+               boxed(host, &host, six), " ", called(host, &host, number), made(host, &host, number), cast(host, &host, number),
+               resulting(host, &host), " ", chosen(host, Kind::First, eight), packed(host, (Row<i32, i64>*)nullptr, number),
+               (Length<i32>() + Length<i64>()).value);
+  Derived derived;
+  std::println("using ", derived.sized(host, eight), derived.counted(host, six), " ", derived.other(host, six),
+               derived.other(host, (Num<7>*)nullptr));
+  std::println("ordered ", Order<Host, Host, Num<6>>::VALUE, Order<Box<i8>, Host, Num<6>>::VALUE,
+               Order<Host, Host, Same<i32>>::VALUE, " ", Count<3, Host, Num<7>>::VALUE, Count<4, Host, Num<8>>::VALUE);
+  return 0;
+}

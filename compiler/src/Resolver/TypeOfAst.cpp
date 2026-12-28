@@ -5663,7 +5663,8 @@ auto GlobalScope::Impl::invocable(const Ty* f, const std::vector<const Ty*>& arg
     }
     // A generic lambda: its `auto` parameters deduce from the arguments, each of them (`[](auto x, auto y = 3)` takes no one alone).
     Subst deduced;
-    if (!deducesCall(l->templateParams, l->params, c->args, args, deduced))
+    const Span<const Ty*> patterns = closureCall(c)->signature->args;
+    if (!deducesCall(l->templateParams, l->params, patterns, args, deduced))
       return false;
     for (Decl* p : l->templateParams)
       if (auto* tp = static_cast<TemplateParamDecl*>(p); !tp->isPack && !tp->defaultArg && !deduced.find(p))
@@ -5671,14 +5672,15 @@ auto GlobalScope::Impl::invocable(const Ty* f, const std::vector<const Ty*>& arg
     size_t required = 0;
     for (Decl* p : l->params)
       required += !static_cast<ParamDecl*>(p)->isPack && !static_cast<ParamDecl*>(p)->defaultValue;
-    const Ty* made = parametersUnder(l->templateParams, c->args, deduced);
-    if (const std::optional<bool> taken = accepts(made->args, false, 0, required); !taken || !*taken)
-      return taken;
     const std::optional<Subst> own = closureTemplateArgs(c, deduced);
-    if (!own)
-      return std::nullopt;
-    if (constrainedCall && !constraintsHold(&constrainedCall->decl, *own))
+    const Ty* made = own ? parametersFor(&closureCall(c)->decl, l->templateParams, patterns, *own) : parametersUnder(l->templateParams, patterns, deduced);
+    const bool formed = !mentionsUnknown(made); // (one that does not: said by constraintsHold)
+    if (const std::optional<bool> taken = formed ? accepts(made->args, false, 0, required) : true; !taken || !*taken)
+      return taken;
+    if (own && constrainedCall && !constraintsHold(&constrainedCall->decl, *own))
       return false;
+    if (!own || !formed)
+      return std::nullopt;
     // (its result: that of its call operator for these arguments, its body typed for them, as genericLambdaCall has it)
     if (result)
       if (const Ty* callTy = checkLambdaInstance(c, *own, nullptr, nullptr); callTy && callTy->kind == TyKind::Function)

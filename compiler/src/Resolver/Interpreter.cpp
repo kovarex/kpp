@@ -97,6 +97,19 @@ auto GlobalScope::Impl::ranLambda(const LambdaExpr* copy) -> void
   }
 }
 
+auto GlobalScope::Impl::copiedFrom(const FunctionDecl* copy) -> const FunctionDecl*
+{
+  Span<Decl*> siblings = !copy->parent                                  ? (copy->file ? copy->file->decls : Span<Decl*>())
+                         : copy->parent->kind == NodeKind::ClassDecl     ? static_cast<const ClassDecl*>(copy->parent)->members
+                         : copy->parent->kind == NodeKind::EnumDecl      ? static_cast<const EnumDecl*>(copy->parent)->members
+                         : copy->parent->kind == NodeKind::NamespaceDecl ? static_cast<const NamespaceDecl*>(copy->parent)->decls
+                                                                         : Span<Decl*>();
+  for (const Decl* s : siblings)
+    if (s && s->kind == NodeKind::FunctionDecl && s->token == copy->token && s->file == copy->file && !(s->attributes & ATTR_InstanceCopy))
+      return static_cast<const FunctionDecl*>(s);
+  return nullptr;
+}
+
 auto GlobalScope::Impl::ranForKept(const FunctionDecl* def, std::unordered_set<const Node*>& into) -> void
 {
   if (!(def->attributes & ATTR_InstanceCopy))
@@ -106,19 +119,7 @@ auto GlobalScope::Impl::ranForKept(const FunctionDecl* def, std::unordered_set<c
   }
   auto [it, isNew] = keptCopySources.emplace(def, nullptr);
   if (isNew)
-  {
-    Span<Decl*> siblings = !def->parent                                  ? (def->file ? def->file->decls : Span<Decl*>())
-                           : def->parent->kind == NodeKind::ClassDecl     ? static_cast<const ClassDecl*>(def->parent)->members
-                           : def->parent->kind == NodeKind::EnumDecl      ? static_cast<const EnumDecl*>(def->parent)->members
-                           : def->parent->kind == NodeKind::NamespaceDecl ? static_cast<const NamespaceDecl*>(def->parent)->decls
-                                                                          : Span<Decl*>();
-    for (const Decl* s : siblings)
-      if (s && s->kind == NodeKind::FunctionDecl && s->token == def->token && s->file == def->file && !(s->attributes & ATTR_InstanceCopy))
-      {
-        it->second = s;
-        break;
-      }
-  }
+    it->second = copiedFrom(def);
   if (it->second)
     into.insert(it->second);
   else

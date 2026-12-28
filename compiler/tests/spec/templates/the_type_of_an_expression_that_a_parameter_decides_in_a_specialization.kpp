@@ -1,0 +1,125 @@
+// spec: a partial specialization, a constructor, a deduction guide or an aggregate that writes `decltype(std::declval<T&>().count)` deduces nothing from it: it is typed once T is known, and then compared or converted to ([temp.deduct.type] 5.2)
+// factorio: none; until 2026-12-28 kpp deduced T from it: silently the primary template or another specialization was taken, or a guide was none
+template<typename T>
+struct Same {};
+
+struct Host
+{
+  i32 at(i32 i) const { return i; }
+
+  i32 count = 0;
+  i64 big = 0;
+};
+
+struct Alike
+{
+  i64 count = 0;
+  i32 big = 0;
+};
+
+struct Neither {};
+
+template<typename T>
+using CountOf = decltype(std::declval<T&>().count);
+
+// Class templates and variable templates.
+template<typename T, typename U>
+struct Kind { static constexpr i32 VALUE = 0; };
+template<typename T>
+struct Kind<T, Same<decltype(std::declval<T&>().count)>*> { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct Kind<T, Same<decltype(std::declval<T&>().big)>*> { static constexpr i32 VALUE = 2; };
+
+template<typename T, typename U>
+struct Called { static constexpr i32 VALUE = 0; };
+template<typename T>
+struct Called<T, Same<decltype(std::declval<T&>().at(1))>> { static constexpr i32 VALUE = 1; };
+
+template<typename T, typename U>
+struct Aliased { static constexpr i32 VALUE = 0; };
+template<typename T>
+struct Aliased<T, CountOf<T>> { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct Aliased<T*, Same<CountOf<T>>> { static constexpr i32 VALUE = 2; };
+
+template<typename T, typename U>
+constexpr i32 WIDTH = 0;
+template<typename T>
+constexpr i32 WIDTH<T, decltype(std::declval<T&>().count)> = 1;
+template<typename T>
+constexpr i32 WIDTH<T, decltype(std::declval<T&>().big)*> = 2;
+
+// A pack's elements, and a specialization by a default argument.
+template<typename... Ts>
+struct Row {};
+template<typename T, typename U>
+struct Counts { static constexpr i32 VALUE = 0; };
+template<typename... Ts>
+struct Counts<Row<Ts...>, Row<decltype(std::declval<Ts&>().count)...>> { static constexpr i32 VALUE = i32(sizeof...(Ts)); };
+
+template<typename T, typename = void>
+struct HasCount { static constexpr bool VALUE = false; };
+template<typename T>
+struct HasCount<T, std::VoidT<decltype(std::declval<T&>().count)>> { static constexpr bool VALUE = true; };
+template<typename T, typename U = decltype(std::declval<T&>().count)>
+struct Defaulted { static constexpr i32 VALUE = 1; };
+template<typename T>
+struct Defaulted<T, i64> { static constexpr i32 VALUE = 2; };
+
+// What a class template's arguments are deduced from.
+template<typename T>
+struct Built
+{
+  Built(T& h, Same<decltype(h.count)>*) : text(1) { (void)h; }
+  Built(T&, void*) : text(2) {}
+
+  i32 text = 0;
+};
+
+template<typename T, typename U>
+struct Guided
+{
+  Guided(const T&, void*) {}
+
+  U number = 0;
+};
+template<typename T>
+Guided(T, Same<decltype(std::declval<T&>().count)>*) -> Guided<T, i8>;
+template<typename T>
+Guided(T, Same<decltype(std::declval<T&>().big)>*) -> Guided<T, i16>;
+
+template<typename T>
+struct Listed
+{
+  T object;
+  decltype(std::declval<T&>().count) number;
+};
+
+i32 main()
+{
+  std::println("class ", Kind<Host, Same<i32>*>::VALUE, Kind<Host, Same<i64>*>::VALUE, Kind<Host, Same<Host>*>::VALUE, " ",
+               Kind<Alike, Same<i32>*>::VALUE,
+               Kind<Alike, Same<i64>*>::VALUE, " ", Kind<Neither, Same<i32>*>::VALUE);
+  std::println("called ", Called<Host, Same<i32>>::VALUE, Called<Host, Same<Host>>::VALUE, Called<Alike, Same<i32>>::VALUE);
+  std::println("aliased ", Aliased<Host, i32>::VALUE, Aliased<Host, i64>::VALUE, Aliased<Host, Host>::VALUE, " ",
+               Aliased<Alike*, Same<i64>>::VALUE,
+               Aliased<Alike*, Same<Alike>>::VALUE);
+  std::println("variable ", WIDTH<Host, i32>, WIDTH<Host, i64*>, WIDTH<Host, Host>, WIDTH<Alike, i32*>, WIDTH<Neither, i32>);
+  std::println("pack ", Counts<Row<Host, Alike>, Row<i32, i64>>::VALUE, Counts<Row<Host, Alike>, Row<i64, i32>>::VALUE,
+               Counts<Row<Host>, Row<i32>>::VALUE,
+               Counts<Row<Host, Alike>, Row<Host, Alike>>::VALUE);
+  std::println("default ", HasCount<Host>::VALUE, " ", HasCount<Neither>::VALUE, " ", Defaulted<Host>::VALUE,
+               Defaulted<Alike>::VALUE);
+  Host host;
+  Alike alike;
+  Same<i32>* four = nullptr;
+  Same<i64>* eight = nullptr;
+  std::println("constructed ", Built(host, four).text, Built(host, eight).text, Built(alike, eight).text);
+  Guided byCount(host, four);
+  Guided byBig(host, eight);
+  Guided ofAlike(alike, four);
+  std::println("guided ", sizeof(byCount.number), sizeof(byBig.number), sizeof(ofAlike.number));
+  Listed listed{alike, 5};
+  std::println("listed ", sizeof(listed.number), " ", listed.number);
+  return 0;
+}

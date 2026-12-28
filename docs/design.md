@@ -263,6 +263,24 @@ Clang's model, one file at a time with every name declared before its use, canno
   `T[N]`), and neither more nor less than one with a number (`Num<4>`): ambiguous where both match. Two such values are
   the same where they are computed in the same words from the same types, so that `Kind<T*, Num<i32(sizeof(T*))>>` is
   more specialized than `Kind<T, Num<i32(sizeof(T))>>`, and of two alike the constraints decide.
+- **The type of an expression that a template's parameters decide** (`decltype(h.count)`, `Same<decltype(h.at(1))>*`)
+  deduces nothing either ([temp.deduct.type] 5.2). `f(T& h, Same<decltype(h.count)>*)` has its T from h alone; T gives
+  the second parameter its type, and an argument that does not convert to it makes f none of the call's candidates. A
+  partial specialization `P<T, Same<decltype(std::declval<T&>().count)>*>` is that of `P<Host, Same<i32>*>` where a
+  Host's count is an i32, and of no other type beside Host. So it is in a constructor, a deduction guide and an alias
+  template, for a function template that a function pointer takes, and for the parameters of a generic lambda,
+  `[](auto& x, Same<decltype(x.count)>* p)`: its calls, `std::isInvocable`, its conversion to a function pointer and to
+  a std::Function. A generic lambda whose written result or parameter's type does not form for the arguments, or one of
+  whose other parameters an argument does not convert to, does not take them: `std::isInvocable` is false, a requirement
+  that calls it is not met, and of several functions another is called.
+- **Two templates that differ in such an expression or value alone are two** ([temp.over.link] 4 to 6), as
+  `f(T& h, Same<decltype(h.count)>*)` and `f(T& h, Same<decltype(h.big)>*)` are, or `g(T, Num<i32(sizeof(T))>)` and
+  `g(T, Num<i32(alignof(T))>)`; what their parameters are called does not count, and a parameter of the class around one
+  is what it stands for: in a class made for Host, `Num<i32(X::COUNT + sizeof(U))>` is
+  `Num<i32(Host::COUNT + sizeof(T))>`. Each definition is its own declaration's, a call that both take is ambiguous, a
+  class's own function does not hide the other one that a using-declaration brings in, and two such alias templates of
+  one name are an error. A friend declaration of a function template lets in the one that it writes alone, with the
+  parameters, the result and the requires clause that it has there.
 - **What orders two function templates** is what their parameters deduce ([temp.deduct.partial]). A parameter, or the
   part of one, that deduces nothing counts for neither, but a template parameter that it names must be deduced by
   another: `f(T*, typename Id<T*>::Type)` is more specialized than `f(T, typename Id<T>::Type)`, while `f(A, B)` and

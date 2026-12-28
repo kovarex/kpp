@@ -1,0 +1,79 @@
+// spec: a friend declaration of a function template lets in the one that it writes alone: not another of the same name with another result, or whose requires clause or an expression or a value in whose type says something else ([temp.friend] 1, [temp.over.link] 4 to 6)
+// factorio: none; until 2026-12-28 kpp let all of them in but the first, silently
+// error: friend_function_template_that_another_expression_tells_apart_is_error.kpp:58: error: Closed::SECRET is private, named in the function decided, which is not the decided that the friend declaration at
+// error: friend_function_template_that_another_expression_tells_apart_is_error.kpp:60: error: Closed::SECRET is private, named in the function sized, which is not the sized that the friend declaration at
+// error: friend_function_template_that_another_expression_tells_apart_is_error.kpp:62: error: Closed::SECRET is private, named in the function limited, which is not the limited that the friend declaration at
+// error: friend_function_template_that_another_expression_tells_apart_is_error.kpp:64: error: Closed::SECRET is private, named in the function given, which is not the given that the friend declaration at
+// error: friend_function_template_that_another_expression_tells_apart_is_error.kpp:66: error: Closed::SECRET is private, named in the function read, which is not the read that the friend declaration at
+// error: friend_function_template_that_another_expression_tells_apart_is_error.kpp:68: error: Opened::SECRET is private, named in the function measured, which is not the measured that the friend declaration at
+// error: friend_function_template_that_another_expression_tells_apart_is_error.kpp:70: error: Opened::SECRET is private, named in the function numbered, which is not the numbered that the friend declaration at
+template<typename T>
+struct Same {};
+template<i32 N>
+struct Num {};
+
+struct Host
+{
+  i32 count = 0;
+  i64 big = 0;
+};
+
+class Closed
+{
+  template<typename U>
+  friend i32 decided(U& u, Same<decltype(u.big)>*);
+  template<typename U>
+  friend i32 sized(U&, Num<i32(sizeof(U) * 2)>*);
+  template<typename U> requires (sizeof(U) < 4)
+  friend i32 limited(U&);
+  template<typename U>
+  friend i64 given(U&);
+  template<typename U>
+  friend auto read(U& u) -> decltype(u.big);
+
+  static constexpr i32 SECRET = 7;
+};
+
+struct Other
+{
+  static constexpr i32 COUNT = 2;
+};
+template<typename T>
+struct Box
+{
+  static constexpr i32 COUNT = 2;
+};
+
+template<typename X>
+class Opened
+{
+  template<typename U>
+  friend i32 measured(U&, X*, Num<i32(sizeof(X) + sizeof(U))>*);
+  template<typename U>
+  friend i32 numbered(U&, X*, Num<i32(X::COUNT + sizeof(U))>*);
+
+  static constexpr i32 SECRET = 7;
+};
+template<typename U>
+i32 decided(U& u, Same<decltype(u.count)>*) { (void)u; return Closed::SECRET; }
+template<typename U>
+i32 sized(U&, Num<i32(sizeof(U))>*) { return Closed::SECRET; }
+template<typename U> requires (sizeof(U) >= 4)
+i32 limited(U&) { return Closed::SECRET; }
+template<typename U>
+i32 given(U&) { return Closed::SECRET; }
+template<typename U>
+auto read(U& u) -> decltype(u.count) { (void)u; return Closed::SECRET; }
+template<typename U>
+i32 measured(U&, Other*, Num<i32(sizeof(Box<i32>) + sizeof(U))>*) { return Opened<Other>::SECRET; }
+template<typename U>
+i32 numbered(U&, Box<i32>*, Num<i32(Box<i8>::COUNT + sizeof(U))>*) { return Opened<Box<i32>>::SECRET; }
+
+i32 main()
+{
+  Host host;
+  Other other;
+  Box<i32> box;
+  return decided(host, (Same<i32>*)nullptr) + sized(host, (Num<16>*)nullptr) + limited(host) + given(host) + read(host) +
+         measured(host, &other, (Num<17>*)nullptr) + numbered(host, &box, (Num<18>*)nullptr);
+}

@@ -2280,7 +2280,8 @@ std::vector<std::string> GlobalScope::topLevelClashes()
   Scope& root = impl->root;
   // Whether two free functions take the same parameters (the same function declared twice): the
   // same types, a template's parameters matched by position; never when a parameter type is
-  // unknown or either is constrained (constraints make overloads).
+  // unknown or either is constrained (constraints make overloads). A type that an expression or a value of a template's
+  // parameters decides (Impl::asPattern) is told by its words.
   auto sameParameters = [&](FunctionDecl* a, FunctionDecl* b)
   {
     // Declaring a function again is fine (`int printf(const char*, ...);`); defining it twice is not.
@@ -2297,13 +2298,16 @@ std::vector<std::string> GlobalScope::topLevelClashes()
     Subst s;
     for (size_t i = 0; i < a->templateParams.size(); ++i)
       s.pairs.push_back({b->templateParams[i], impl->types.param(a->templateParams[i])});
+    bool decided = false;
     for (size_t i = 0; i < ta->args.size(); ++i)
     {
       const Ty* pb = s.empty() ? tb->args[i] : impl->substitute(tb->args[i], s);
-      if (!ta->args[i] || !ta->args[i]->isKnown() || Impl::mentionsUnknown(ta->args[i]) || pb != ta->args[i])
+      const bool unknown = !ta->args[i] || Impl::mentionsUnknown(ta->args[i]);
+      if ((unknown && s.empty()) || pb != ta->args[i])
         return false;
+      decided = decided || unknown;
     }
-    return true;
+    return !decided || impl->writtenDifference(a, nullptr, ta, true) == impl->writtenDifference(b, nullptr, ta, true);
   };
   // The type a top-level declaration names (a class, an enum, an alias), or null: two declarations
   // naming one type are one name (`typedef struct LoadF {...} LoadF;`, an alias written in two files).
@@ -2323,14 +2327,14 @@ std::vector<std::string> GlobalScope::topLevelClashes()
   };
   // Whether two alias templates are one that is declared again ([temp.alias], as C++ takes it in one file too: Unreal's
   // `template<typename ShaderType> using TShaderRef = ...;` in four headers): parameters of the same kinds by position and
-  // the same type, b's parameters read as a's. One with a default argument, a constraint or a parameter that is itself a
-  // template is not compared: two templates.
+  // the same type, b's parameters read as a's, what an expression or a value of them decides told by its words. One with a default
+  // argument, a constraint or a parameter that is itself a template is not compared: two templates.
   auto sameAliasTemplate = [&](const Decl* a, const Decl* b)
   {
     if (a->kind != NodeKind::UsingAliasDecl || b->kind != NodeKind::UsingAliasDecl || a->templateParams.empty() ||
         a->templateParams.size() != b->templateParams.size())
       return false;
-    Subst s;
+    Subst s, itself;
     for (size_t i = 0; i < a->templateParams.size(); ++i)
     {
       auto* pa = static_cast<TemplateParamDecl*>(a->templateParams[i]);
@@ -2342,11 +2346,16 @@ std::vector<std::string> GlobalScope::topLevelClashes()
       if (!pa->isType && (!constant || !constant->isKnown() || constant != impl->constantParamType(pb, nullptr, nullptr, 0)))
         return false;
       s.pairs.push_back({pb, impl->types.param(pa)});
+      itself.pairs.push_back({pa, impl->types.param(pa)});
     }
-    const Ty* ta = impl->declaredTypeOf(const_cast<Decl*>(a), nullptr, 0);
-    const Ty* tb = impl->declaredTypeOf(const_cast<Decl*>(b), nullptr, 0);
-    return ta && tb && ta->isKnown() && tb->isKnown() && !Impl::mentionsUnknown(ta) && !Impl::mentionsUnknown(tb) &&
-           impl->substitute(tb, s) == ta;
+    auto written = [&](const Decl* d, const Subst& as) -> const Ty*
+    {
+      auto* alias = static_cast<UsingAliasDecl*>(const_cast<Decl*>(d));
+      const Ty* t = impl->asPattern(impl->declaredTypeOf(alias, nullptr, 0));
+      return t ? impl->withComputedNamed(impl->substitute(t, as), alias->type, alias, as, a->templateParams[0]) : nullptr;
+    };
+    const Ty* ta = written(a, itself);
+    return ta && ta == written(b, s);
   };
   // Two declarations of one name that are one entity, or one overload set: functions, two names of
   // one type, one alias template, or one constant written alike in two files (`const auto M_1_2_PI = 0.159154943091895335769;`
