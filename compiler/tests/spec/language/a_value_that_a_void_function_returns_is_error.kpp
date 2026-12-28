@@ -1,0 +1,92 @@
+// spec: a `return` with a value in a function that returns void is an error, and so is one without a value in a function that returns something: in a function, a template's instance, a constructor, a destructor, a lambda and an operator
+// found 2026-12-28: beside a function that calls itself: a void function's value was dropped, without a word
+// [stmt.return] 2
+// error: a_value_that_a_void_function_returns_is_error.kpp:21: error: the result of Box is void, and this `return` gives a value of type int32
+// error: a_value_that_a_void_function_returns_is_error.kpp:25: error: the result is void, and this `return` gives a value of type int32
+// error: a_value_that_a_void_function_returns_is_error.kpp:30: error: the result of set is void, and this `return` gives a value of type int32
+// error: a_value_that_a_void_function_returns_is_error.kpp:36: error: the result of get is int32, and this `return` gives no value
+// error: a_value_that_a_void_function_returns_is_error.kpp:45: error: the result of plain is void, and this `return` gives a value of type double
+// error: a_value_that_a_void_function_returns_is_error.kpp:52: error: the result of ofTemplate is void, and this `return` gives a value of type int8 (in T = int8)
+// error: a_value_that_a_void_function_returns_is_error.kpp:58: error: the result of given is int32, and this `return` gives no value (in T = int32)
+// error: a_value_that_a_void_function_returns_is_error.kpp:64: error: the result of reference is int32&, and this `return` gives no value
+// error: a_value_that_a_void_function_returns_is_error.kpp:69: error: the result of referred is auto&, and this `return` gives no value
+// error: a_value_that_a_void_function_returns_is_error.kpp:83: error: the result of the lambda is void, and this `return` gives a value of type int32
+// error: a_value_that_a_void_function_returns_is_error.kpp:88: error: the result of the lambda is int64, and this `return` gives no value (in __auto_0 = int32)
+struct Box
+{
+  i32 v = 0;
+  Box(i32 v) : v(v)
+  {
+    if (v < 0)
+      return v;
+  }
+  ~Box()
+  {
+    return this.v;
+  }
+  void set(i32 v)
+  {
+    if (v < 0)
+      return this.v;
+    this.v = v;
+  }
+  i32 get() const
+  {
+    if (this.v < 0)
+      return;
+    return this.v;
+  }
+};
+void none() {}
+void plain(i32 n)
+{
+  if (n < 0)
+    return none(); // (void too)
+  return n + 1.5;
+}
+template<typename T>
+void ofTemplate(T n)
+{
+  if (n < 0)
+    return;
+  return n;
+}
+template<typename T>
+T given(T n)
+{
+  if constexpr (std::isSame<T, i32>)
+    return;
+  else
+    return n;
+}
+i32& reference()
+{
+  return;
+}
+auto& referred(i32& n)
+{
+  if (n < 1)
+    return;
+  return n;
+}
+i32 main()
+{
+  Box box(4);
+  box.set(5);
+  plain(1);
+  ofTemplate(i8(2));
+  given(box.get());
+  given(1.5);
+  reference();
+  i32 n = 1;
+  referred(n);
+  auto lambda = [](i32 n) -> void { return n; };
+  lambda(1);
+  auto generic = [](auto n) -> i64
+  {
+    if (n < 0)
+      return;
+    return n;
+  };
+  return i32(generic(1));
+}
