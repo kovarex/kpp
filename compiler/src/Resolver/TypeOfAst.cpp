@@ -6354,12 +6354,16 @@ auto GlobalScope::Impl::forgetErrorsOf(const std::unordered_set<const void*>& un
       ++it;
   }
   std::erase_if(layoutAsserts, [&](const LayoutAssert& a) { return a.unit && units.count(a.unit); });
-  std::unique_lock constRanLock(constRanMutex);
-  for (auto it = constRanPlain.begin(); it != constRanPlain.end();)
+  for (ConstRuns::Shard& shard : constRuns.shards)
   {
-    std::erase_if(it->second, [&](const void* u) { return u && units.count(u); });
-    it = it->second.empty() ? constRanPlain.erase(it) : std::next(it);
+    std::lock_guard shardLock(shard.mutex);
+    for (auto it = shard.plain.begin(); it != shard.plain.end();)
+    {
+      std::erase_if(it->second, [&](const void* u) { return u && units.count(u); });
+      it = it->second.empty() ? shard.plain.erase(it) : std::next(it);
+    }
   }
+  constRuns.changed();
   constCountedStale = true;
 }
 

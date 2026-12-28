@@ -341,16 +341,55 @@
   // once the code generator emits it, as C++ warns in the instances it makes only (the checker walks
   // some that C++ never makes: a primary template's body for arguments an explicit specialization takes).
   std::unordered_map<const FunctionDecl*, std::vector<CheckerError>> instanceWarnings;
-  // (under constRanMutex) Template instances' copies (functions', and generic lambdas' for a call) that a constant evaluation of
-  // the checker ran (ranInChecker), counting as emitted functions do, as C++ instantiates a function a constant expression
-  // calls: for code whose errors count wherever (plain code's walk, a used member initializer's, the checks outside any walk),
-  // by the units whose walks asked (a compile server's edit takes a unit's back with its errors: forgetErrorsOf); for an
-  // instance's walk, by what that walk's errors belong to (an instance's function, a generic lambda's copy for a call, an
-  // instance's parameter for its default argument), counting where that does. The code generator's evaluations add to them as it
-  // emits: their own lock, which a run noted already takes for reading only; taken inside checkerErrorsMutex where both are held.
-  mutable std::shared_mutex constRanMutex;
-  std::unordered_map<const void*, std::vector<const void*>> constRanPlain;
-  std::unordered_map<const void*, std::unordered_set<const void*>> constRanIn;
+  // Template instances' copies (functions', and generic lambdas' for a call) that a constant evaluation of the checker ran
+  // (ranInChecker), counting as emitted functions do, as C++ instantiates a function a constant expression calls: for code whose
+  // errors count wherever (plain code's walk, a used member initializer's, the checks outside any walk), by the units whose walks
+  // asked (a compile server's edit takes a unit's back with its errors: forgetErrorsOf); for an instance's walk, by what that
+  // walk's errors belong to (an instance's function, a generic lambda's copy for a call, an instance's parameter for its default
+  // argument), counting where that does. The code generator's evaluations add to them as it emits. Every kept answer that is taken
+  // tells what it ran (replayUses), so they are in shards with a lock of their own, taken inside checkerErrorsMutex where both are
+  // held, behind what the thread noted lately (NotedLately). Until 2026-12-29 one lock held them all, for reading where a run was
+  // noted already, and its counter, which each reader writes, went from core to core: a program that uses Eigen in 48 files took
+  // 70 to 120 s of processor time in its instances with 32 threads, and 43 s with 16.
+  struct ConstRuns
+  {
+    struct alignas(64) Shard
+    {
+      std::mutex mutex;
+      std::unordered_map<const void*, std::vector<const void*>> plain;    // by the copy, the units
+      std::unordered_map<const void*, std::unordered_set<const void*>> in; // by what the walk's errors belong to, the copies
+    };
+    std::array<Shard, 256> shards;
+    std::atomic<uint64_t> number{nextCacheOwner()}; // (another one when anything is taken out of them: NotedLately)
+
+    Shard& of(const void* key) { return shards[(uint64_t(reinterpret_cast<uintptr_t>(key)) >> 4) * 0x9E3779B97F4A7C15ull >> 56]; }
+    void changed() { number.store(nextCacheOwner(), std::memory_order_relaxed); }
+    void forgetIn(const void* in)
+    {
+      Shard& shard = of(in);
+      std::lock_guard lock(shard.mutex);
+      if (shard.in.erase(in))
+        changed();
+    }
+    // All of them, for who reads them whole or moves what they hold (a thread that notes a run holds one shard alone).
+    struct Whole
+    {
+      explicit Whole(ConstRuns& of) : runs(of)
+      {
+        for (Shard& shard : runs.shards)
+          shard.mutex.lock();
+      }
+      ~Whole()
+      {
+        for (Shard& shard : runs.shards)
+          shard.mutex.unlock();
+      }
+      Whole(const Whole&) = delete;
+      Whole& operator=(const Whole&) = delete;
+      ConstRuns& runs;
+    };
+  };
+  mutable ConstRuns constRuns;
   // (r taken out by a compile server's edit, and with it what it checked of the initializers that constants read: under
   // checkerErrorsMutex)
   void forgetInitializerChecks(const InstanceRecord* r)
@@ -373,16 +412,15 @@
   {
     const FunctionDecl* body = r->body;
     const LambdaExpr* lambda = r->lambda;
-    std::unique_lock lock(constRanMutex);
-    constRanIn.erase(r);
+    constRuns.forgetIn(r);
     if (body)
     {
-      constRanIn.erase(body);
+      constRuns.forgetIn(body);
       for (Decl* p : body->params)
-        constRanIn.erase(p);
+        constRuns.forgetIn(p);
     }
     if (lambda)
-      constRanIn.erase(lambda);
+      constRuns.forgetIn(lambda);
     constCountedStale = true;
   }
   // The instances an edit copied anew, each old copy with its new one (under checkerErrorsMutex). What ran an old one and is not
@@ -399,27 +437,29 @@
       if (countedBefore.count(before))
         countedBefore.insert(now);
     }
-    std::unique_lock lock(constRanMutex);
+    const ConstRuns::Whole whole(constRuns);
     for (const auto& [before, now] : copies)
-      if (auto ran = constRanPlain.extract(before); !ran.empty())
+      if (auto ran = constRuns.of(before).plain.extract(before); !ran.empty())
       {
-        std::vector<const void*>& units = constRanPlain[now];
+        std::vector<const void*>& units = constRuns.of(now).plain[now];
         for (const void* unit : ran.mapped())
           if (std::find(units.begin(), units.end(), unit) == units.end())
             units.push_back(unit);
       }
-    for (auto& [in, ran] : constRanIn)
-    {
-      std::vector<const void*> old;
-      for (const void* copy : ran)
-        if (copies.count(copy))
-          old.push_back(copy);
-      for (const void* before : old)
+    for (ConstRuns::Shard& shard : constRuns.shards)
+      for (auto& [in, ran] : shard.in)
       {
-        ran.erase(before);
-        ran.insert(copies.at(before));
+        std::vector<const void*> old;
+        for (const void* copy : ran)
+          if (copies.count(copy))
+            old.push_back(copy);
+        for (const void* before : old)
+        {
+          ran.erase(before);
+          ran.insert(copies.at(before));
+        }
       }
-    }
+    constRuns.changed();
     constCountedStale = true;
   }
   // (under checkerErrorsMutex) The copies by whose use an error or a warning counted before the edit that is being built, taken by its
@@ -487,7 +527,7 @@
       return constCounted;
     constCountedStale = false;
     constCounted.clear();
-    std::shared_lock lock(constRanMutex);
+    const ConstRuns::Whole whole(constRuns);
     std::vector<const void*> counting; // (what counts: the copies its walks' evaluations ran count too)
     auto count = [&](const void* copy)
     {
@@ -500,20 +540,23 @@
     for (const auto& [read, check] : initializerChecks)
       if (usedCopies.contains(read))
         count(read);
-    for (const auto& [copy, units] : constRanPlain)
-      if (!units.empty())
-        count(copy);
+    for (const ConstRuns::Shard& shard : constRuns.shards)
+      for (const auto& [copy, units] : shard.plain)
+        if (!units.empty())
+          count(copy);
     // Those of the walks whose code counts: an emitted function's, an emitted lambda's, a used default argument's (each
     // looked up in the set by its address: a copy of the set took 0.11 s of the game's debug build, on one thread at the end
     // of code generation).
-    for (const auto& [in, ran] : constRanIn)
-      if (usedCopies.contains(in))
-        counting.push_back(in);
+    for (const ConstRuns::Shard& shard : constRuns.shards)
+      for (const auto& [in, ran] : shard.in)
+        if (usedCopies.contains(in))
+          counting.push_back(in);
     while (!counting.empty())
     {
       const void* in = counting.back();
       counting.pop_back();
-      if (auto it = constRanIn.find(in); it != constRanIn.end())
+      const ConstRuns::Shard& shard = constRuns.of(in);
+      if (auto it = shard.in.find(in); it != shard.in.end())
         for (const void* copy : it->second)
           count(copy);
     }
@@ -1858,8 +1901,17 @@
   // What else they read (GlobalScope::EnumeratorReads), by the enumeration: the classes measured (`Bytes = sizeof(Header)`) or
   // whose members were read or looked up, the declared types. Until 2026-12-24 nothing noted it: a compile server kept such a
   // value after an edit of Header, silently, in a switch, a template's argument, an array's bound.
-  std::mutex enumerationReadsMutex;
-  std::unordered_map<const EnumDecl*, std::set<CollectedUse>> enumerationReads; // (under enumerationReadsMutex)
+  // (In shards by the enumeration: a class template's own, one for each instance, are computed on every thread.)
+  struct alignas(64) EnumerationReadsShard
+  {
+    std::mutex mutex;
+    std::unordered_map<const EnumDecl*, std::set<CollectedUse>> reads;
+  };
+  EnumerationReadsShard enumerationReads[64];
+  EnumerationReadsShard& enumerationReadsOf(const EnumDecl* e)
+  {
+    return enumerationReads[(uint64_t(reinterpret_cast<uintptr_t>(e)) >> 4) * 0x9E3779B97F4A7C15ull >> 58];
+  }
   // Whether a type or an expression of a declaration holds what its walk types or resolves (a decltype, a value's name, a call): whoever
   // asks for its value takes the walk's answer. And whether a class's bases, its alignment or a specialization's arguments do.
   static bool typedByAWalk(Node* n);

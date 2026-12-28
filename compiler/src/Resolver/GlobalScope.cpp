@@ -1673,10 +1673,11 @@ std::vector<const void*> GlobalScope::countingUses(std::vector<const FunctionDec
   for (const auto& [read, check] : impl->initializerChecks)
     usersOf[check].push_back(read);
   {
-    std::shared_lock ran(impl->constRanMutex);
-    for (const auto& [in, copies] : impl->constRanIn)
-      for (const void* copy : copies)
-        usersOf[copy].push_back(in);
+    const Impl::ConstRuns::Whole ran(impl->constRuns);
+    for (const Impl::ConstRuns::Shard& shard : impl->constRuns.shards)
+      for (const auto& [in, copies] : shard.in)
+        for (const void* copy : copies)
+          usersOf[copy].push_back(in);
   }
   std::vector<const void*> out, pending(reached.begin(), reached.end());
   while (!pending.empty())
@@ -6854,8 +6855,9 @@ void GlobalScope::forgetEnumerators(EnumDecl* e)
     impl->enumeratorTables.erase(impl->types.enumType(e));
   }
   {
-    std::lock_guard lock(impl->enumerationReadsMutex);
-    impl->enumerationReads.erase(e);
+    Impl::EnumerationReadsShard& shard = impl->enumerationReadsOf(e);
+    std::lock_guard lock(shard.mutex);
+    shard.reads.erase(e);
   }
   impl->cacheOwner.store(Impl::nextCacheOwner(), std::memory_order_relaxed);
   // E::values, an array of count elements: its declared type made again (what read it is found as a changed declaration's type
@@ -7392,9 +7394,10 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
   {
     // (copied: a layout asked below may compute a type noted there)
     std::vector<std::pair<const EnumDecl*, std::set<CollectedUse>>> kept;
+    for (Impl::EnumerationReadsShard& shard : impl->enumerationReads)
     {
-      std::lock_guard lock(impl->enumerationReadsMutex);
-      kept.assign(impl->enumerationReads.begin(), impl->enumerationReads.end());
+      std::lock_guard lock(shard.mutex);
+      kept.insert(kept.end(), shard.reads.begin(), shard.reads.end());
     }
     const Impl::ByteLayoutScope scope;
     for (const auto& [e, uses] : kept)

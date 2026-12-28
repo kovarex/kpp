@@ -17,6 +17,43 @@ namespace
   }
 }
 
+// What this thread noted lately in lists that every asker of a kept answer adds to again (replayUses): what evaluations ran
+// (ranInChecker), and what was read where nothing else notes it (ranOutside, readByEnumerations, readByLayouts). What is noted
+// already takes no lock. By the lists' number (Impl::nextCacheOwner), another one where something is taken out of them.
+namespace
+{
+  struct NotedLately
+  {
+    struct Slot
+    {
+      const void* what;
+      uintptr_t by; // (a pointer and a bit, or a few bits alone)
+      uint64_t number;
+    };
+    Slot slots[512];
+
+    Slot& of(const void* what, uintptr_t by)
+    {
+      const uint64_t h = (uint64_t(reinterpret_cast<uintptr_t>(what)) >> 4) * 0x9E3779B97F4A7C15ull ^ (uint64_t(by) >> 4) * 0xC2B2AE3D27D4EB4Full;
+      return slots[(h * 0x9E3779B97F4A7C15ull) >> 55];
+    }
+  };
+  constinit thread_local NotedLately notedLately{};
+}
+
+auto GlobalScope::Impl::notedOutside(const Node* what, bool outside, bool enumeration, bool layout) -> bool
+{
+  NotedLately::Slot& slot = notedLately.of(what, 0);
+  const uint64_t number = cacheOwner.load(std::memory_order_relaxed);
+  const uintptr_t kinds = (outside ? 1 : 0) | (enumeration ? 2 : 0) | (layout ? 4 : 0);
+  if (slot.what != what || slot.number != number)
+    slot = {what, 0, number};
+  if ((slot.by & kinds) == kinds)
+    return true;
+  slot.by |= kinds;
+  return false;
+}
+
 auto GlobalScope::Impl::constWhy() -> std::string&
 {
   static thread_local std::string why;
@@ -67,12 +104,13 @@ auto GlobalScope::Impl::ranBody(const FunctionDecl* def) -> void
   // elements where a build from scratch has 9, and `valueOf<E::B>()` its instance for the old value, silently
   // (kpp/server_enumerator_values_that_ran_an_edited_function_are_computed_again).
   bool outside = !recordingInto && !constHooks();
-  if (outside || enumeratorValues || enumeratorsUnderWay || layoutsUnderWay)
+  const bool enumeration = enumeratorValues || enumeratorsUnderWay;
+  if ((outside || enumeration || layoutsUnderWay) && !notedOutside(def, outside, enumeration, layoutsUnderWay))
   {
     std::lock_guard lock(ranOutsideMutex);
     if (outside)
       ranOutside.insert(def);
-    if (enumeratorValues || enumeratorsUnderWay)
+    if (enumeration)
       ranForKept(def, readByEnumerations);
     if (layoutsUnderWay)
       ranForKept(def, readByLayouts);
@@ -150,11 +188,20 @@ GlobalScope::EnumeratorReads::~EnumeratorReads()
     return;
   // (The names found in a class's scope alone: one found by its symbol is also every other enumeration's enumerator of that
   // name, and who names an enumerator that an edit changes is found through its walk.)
-  std::lock_guard lock(noted->impl->enumerationReadsMutex);
-  for (const CollectedUse& u : noted->reads.uses)
-    if (u.first == USE_ClassMembers || u.first == USE_MeasuredLayout || u.first == USE_DeclaredType ||
-        (u.first == 0 && isMemberName(RecordedName(reinterpret_cast<uintptr_t>(u.second)))))
-      noted->impl->enumerationReads[noted->e].insert(u);
+  auto read = [](const CollectedUse& u)
+  {
+    return u.first == USE_ClassMembers || u.first == USE_MeasuredLayout || u.first == USE_DeclaredType ||
+           (u.first == 0 && isMemberName(RecordedName(reinterpret_cast<uintptr_t>(u.second))));
+  };
+  const std::vector<CollectedUse>& uses = noted->reads.uses;
+  if (std::none_of(uses.begin(), uses.end(), read))
+    return;
+  Impl::EnumerationReadsShard& shard = noted->impl->enumerationReadsOf(noted->e);
+  std::lock_guard lock(shard.mutex);
+  std::set<CollectedUse>& kept = shard.reads[noted->e];
+  for (const CollectedUse& u : uses)
+    if (read(u))
+      kept.insert(u);
 }
 
 // (the measurements of the class codegen lays out on this thread, the innermost: GlobalScope::MeasuredLayouts)
@@ -172,12 +219,13 @@ auto GlobalScope::Impl::readInitializer(const VariableDecl* def) -> void
   if (!recordingDependencies)
     return;
   bool outside = !recordingInto && !constHooks();
-  if (outside || enumeratorValues || enumeratorsUnderWay || layoutsUnderWay)
+  const bool enumeration = enumeratorValues || enumeratorsUnderWay;
+  if ((outside || enumeration || layoutsUnderWay) && !notedOutside(def, outside, enumeration, layoutsUnderWay))
   {
     std::lock_guard lock(ranOutsideMutex);
     if (outside)
       ranOutside.insert(def);
-    if (enumeratorValues || enumeratorsUnderWay)
+    if (enumeration)
       readByEnumerations.insert(def);
     if (layoutsUnderWay)
       readByLayouts.insert(def);
@@ -269,34 +317,30 @@ auto GlobalScope::Impl::ranInChecker(const void* copy) -> void
   Walker::ConstAsker asker = walkOnStack ? walkOnStack->constAsker() : Walker::ConstAsker{nullptr, true};
   if (!asker.plain && !asker.in)
     return; // (an `if constexpr` branch the walk could not decide, which may be the discarded one)
-  // (constRanMutex: most runs are noted already, which a read finds; only a new one takes it to write)
-  auto noted = [&]
+  const void* by = asker.plain ? reportingUnit : asker.in;
+  const uintptr_t byWhich = reinterpret_cast<uintptr_t>(by) | (asker.plain ? 1 : 0);
+  // (the number before the run is noted: one that is taken out meanwhile is noted again)
+  const uint64_t number = constRuns.number.load(std::memory_order_relaxed);
+  NotedLately::Slot& slot = notedLately.of(copy, byWhich);
+  if (slot.what == copy && slot.by == byWhich && slot.number == number)
+    return;
+  bool counts; // (a copy that plain code ran already counts, whichever unit's it is)
   {
+    ConstRuns::Shard& shard = constRuns.of(asker.plain ? copy : by);
+    std::lock_guard lock(shard.mutex);
     if (asker.plain)
     {
-      auto it = constRanPlain.find(copy);
-      return it != constRanPlain.end() && std::find(it->second.begin(), it->second.end(), reportingUnit) != it->second.end();
+      std::vector<const void*>& units = shard.plain[copy];
+      counts = units.empty();
+      if (std::find(units.begin(), units.end(), by) == units.end())
+        units.push_back(by);
     }
-    auto it = constRanIn.find(asker.in);
-    return it != constRanIn.end() && it->second.count(copy) > 0;
-  };
-  {
-    std::shared_lock lock(constRanMutex);
-    if (noted())
-      return;
+    else
+      counts = shard.in[by].insert(copy).second;
   }
-  std::unique_lock lock(constRanMutex);
-  if (asker.plain)
-  {
-    std::vector<const void*>& units = constRanPlain[copy];
-    if (std::find(units.begin(), units.end(), reportingUnit) == units.end())
-    {
-      units.push_back(reportingUnit);
-      constCountedChanged();
-    }
-  }
-  else if (constRanIn[asker.in].insert(copy).second)
+  if (counts)
     constCountedChanged();
+  slot = {copy, byWhich, number};
 }
 
 auto GlobalScope::Impl::forgetCachedAnswers(const std::function<bool(const CollectedUse&)>& changed) -> void

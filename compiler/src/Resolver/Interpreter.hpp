@@ -603,6 +603,9 @@
   // C++ instantiates a function a constant expression calls ([temp.inst] 8), until 2026-12-01 nowhere:
   // `static_assert(narrowed<i32>(5) == 5);` built silently, the instance's `i8 s{y};` unreported.
   void ranInChecker(const void* copy);
+  // Whether this thread noted what lately with each of the lists asked (ranOutside, readByEnumerations, readByLayouts), which only
+  // grow; if not, it is taken as noted: the caller does.
+  bool notedOutside(const Node* what, bool outside, bool enumeration, bool layout);
   static thread_local CallExpr* constSiteCall;
   static thread_local const TypeContext* constSiteCtx;
   static thread_local const ConstDefaultRun* constDefaultRun;
