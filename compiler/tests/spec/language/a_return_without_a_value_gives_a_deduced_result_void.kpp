@@ -1,0 +1,76 @@
+// spec: a `return` without a value gives a function with a deduced result void, and a call of the function by itself after it has that type
+// found 2026-12-28: beside a function that calls itself: "codegen does not support the type auto of FunctionDecl yet"
+// [dcl.spec.auto.general]
+void show(i32 n) { std::print(n, " "); }
+auto down(i32 n)
+{
+  if (n < 0)
+    return;
+  show(n);
+  return down(n - 1);
+}
+template<typename T>
+auto ofTemplate(T n)
+{
+  if (n < 0)
+    return;
+  show(n);
+  if constexpr (std::isSame<decltype(ofTemplate(n - 1)), void>)
+    show(7);
+  return ofTemplate(n - 1);
+}
+template<typename T>
+decltype(auto) named(T n)
+{
+  if (n < 0)
+    return;
+  show(n);
+  return n > 1 ? named(n - 1) : show(8);
+}
+struct Counter
+{
+  i32 calls = 0;
+  auto count(i32 n)
+  {
+    ++this.calls;
+    if (n < 1)
+      return;
+    return this.count(n - 1);
+  }
+};
+constexpr auto fill(i32* all, i32 n)
+{
+  if (n < 1)
+    return;
+  all[n - 1] = n * n;
+  return fill(all, n - 1);
+}
+constexpr i32 filled()
+{
+  i32 all[3] = {};
+  fill(all, 3);
+  return all[0] * 100 + all[1] * 10 + all[2];
+}
+i32 main()
+{
+  down(3);
+  std::println("");
+  ofTemplate(2);
+  std::println("");
+  named(3);
+  std::println("");
+  Counter counter;
+  counter.count(4);
+  constexpr i32 constant = filled();
+  std::println(counter.calls, " ", constant, " ", filled());
+  auto lambda = [](i32 n, auto&& self)
+  {
+    if (n < 0)
+      return;
+    show(n);
+    return self(n - 1, self);
+  };
+  lambda(3, lambda);
+  std::println("");
+  return 0;
+}
