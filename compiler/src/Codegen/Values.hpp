@@ -68,6 +68,9 @@
     // a scoped enum (design.md 8.4, "An enum indexes an array"), its number, checked against the array's bound in a
     // debug build.
     Value subscriptIndex(IndexExpr* i, Node* at);
+    // v converted to `to` for what the language makes of the value itself: a switch, an index, a comparison, a built-in operator.
+    // An enumeration's value is its number there, never what a conversion function of its own gives (design.md 8.4).
+    Value operandAs(Value v, const Ty* to, Node* at);
     // MMX's __m64 and a scalar (a conversion's, either way): an error unless it is a 64-bit integer.
     void oneLaneVectorScalar(const Ty* scalar, const Ty* vector, Node* at);
     // context: a class's conversion to bool, a condition's or a copy's (conversionOperator).

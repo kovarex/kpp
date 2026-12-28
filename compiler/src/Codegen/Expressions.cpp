@@ -2884,6 +2884,8 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
       number = arithmetic(P::Caret, number, Value{"-1", types.intType(32)}, u);
     return convert(convert(number, under, u, true), strong, u, true);
   }
+  // (an enumeration without `class` is promoted as its number, a scoped one has no such operator: an error)
+  auto promotedOperand = [&] { return scopedEnum(v.ty) ? convert(v, u->ty, u) : operandAs(v, u->ty, u); };
   switch (op)
   {
     case P::Bang:
@@ -2895,7 +2897,7 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
     }
     case P::Minus:
     {
-      Value c = convert(v, u->ty, u);
+      Value c = promotedOperand();
       std::string r = newTemp();
       if (const Ty* ct = types.unqualified(c.ty); ct->kind == TyKind::Vector)
       {
@@ -2922,10 +2924,10 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
         append(fn, "  ", r, " = sub ", llType(c.ty, u), " 0, ", c.text, "\n");
       return {r, c.ty};
     }
-    case P::Plus: return convert(v, u->ty, u);
+    case P::Plus: return promotedOperand();
     case P::Tilde:
     {
-      Value c = convert(v, u->ty, u);
+      Value c = promotedOperand();
       std::string r = newTemp();
       if (const Ty* ct = types.unqualified(c.ty); ct->kind == TyKind::Vector)
       {

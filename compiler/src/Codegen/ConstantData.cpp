@@ -1004,7 +1004,7 @@ auto codegen::Emitter::preEvaluateGlobal(VariableDecl* v, Node* at, const Ty* cl
   if (!object)
   {
     ConstContextScope context(*this, def);
-    pre.scalar = foldAs(foldConst(value), st);
+    pre.scalar = foldInitializer(value, st);
     if (pre.scalar && !pre.scalar->isScalar())
       pre.scalar.reset();
   }
@@ -1571,7 +1571,7 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
     else
     {
       ConstContextScope context(*this, def); // traits in the initializer resolve their names in the declaration's context
-      c = foldAs(foldConst(value), st);       // the value the emitted initialization would store
+      c = foldInitializer(value, st);         // the value the emitted initialization would store
       if (c && !c->isScalar())
         c.reset(); // an object or a pointer: built at startup (constant data comes later)
     }

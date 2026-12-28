@@ -1814,6 +1814,11 @@
   std::optional<ConstValue> constScalarOperand(Expr* e, const TypeContext& ctx, int depth, ConstOperand& operand);
   // Whether an operator that calls a function takes e so: of no class, or of a type that is not known here.
   bool constIsScalarOperand(const Expr* e);
+  // A value of an enumeration converted to t by a conversion function of its own (enumConversion, design.md 8.4): what that function
+  // gives, nothing inside where it is no constant. None where the enumeration declares none that converts here, whose value then
+  // converts as its number does. direct: the code asks for the type, so one that is not marked implicit converts too, and in every
+  // place for an `enum class`, which converts in no other way. cast: a cast, which gives an explicit type's own number.
+  std::optional<std::optional<ConstValue>> constEnumConversion(const ConstValue& v, const Ty* t, bool direct, int depth, bool cast = false);
   // A kpp enum's method (or member operator) f run on the value self with args (thread B, 2026-11-12: they were no
   // constant): its body with `this` that value, as constEnumConstruct runs a constructor's. self is then the value
   // `this` was left with (what a method that is not const changed, for its caller to write where it was called on).

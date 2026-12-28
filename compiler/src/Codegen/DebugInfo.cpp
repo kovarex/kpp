@@ -553,7 +553,7 @@ auto codegen::Emitter::staticConstant(VariableDecl* v, const Ty* t, const Templa
   ConstHooks hooks;
   hooks.ran = [&](const FunctionDecl*) { ran = true; };
   hooks.read = [&](const Decl* c) { constants.push_back(c); };
-  std::optional<ConstValue> value = global.evaluate(init, def->file, def, args, hooks);
+  std::optional<ConstValue> value = global.evaluateInitializer(t, init, def->file, def, args, hooks);
   GlobalScope::clearConstantReason();
   uint64_t bits = sizeOf(t, nullptr) * 8;
   if (ran || !value || value->kind != ConstValue::Kind::Int || bits == 0 || bits > 64)

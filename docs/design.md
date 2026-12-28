@@ -1209,10 +1209,15 @@ one is an error at its declaration, as is a member initializer (an enum has no m
 constructors and no default one keeps its implicit default constructor, which makes the zero value (29); `E() =
 default;` writes it out; a value made without an initializer of an enum whose default constructor is deleted is an
 error. A conversion operator converts the value as a class's converts its object (`operator bool() const`, explicit
-unless marked implicit). An enum's member operators are its operators, as a class's are: binary, compound (`a += b`
-changes a) and unary, ranked with the free ones as a class's are. The constant evaluation runs an enum's
-constructors, methods and operators as a class's, `this` the value: `E()`, `E(args)`, `{}` and a member without an
-initializer are constants, and a constant global holding one is constant data.
+unless marked implicit). What the language reads of the value itself is its number, whatever the enum's conversion
+operators give: a `switch`, an array's index, a bit field, `==`, `<` and `<=>` with a value of its own type and, of an
+enum without `class`, every built-in operator's operand and an argument for `...`. Such an enum also keeps C++'s
+conversion to a number where no conversion operator marked implicit gives that type (`i32 n = value;` is the number
+beside an unmarked `operator i32()`, `i32(value)` and `i32 n{value}` are what the operator gives). An enum's member
+operators are its operators, as a class's are: binary, compound (`a += b` changes a) and unary, ranked with the free
+ones as a class's are. The constant evaluation runs an enum's constructors, methods, conversion operators and
+operators as a class's, `this` the value: `E()`, `E(args)`, `{}` and a member without an initializer are constants,
+and a constant global holding one is constant data.
 
 Every kpp enum has these generated, each replaced by a hand-written one of its name:
 - `const char* enumeratorName() const`: the enumerator's name, or null for a value that is none (`str()` gives "?").
