@@ -154,6 +154,7 @@ class Runner:
     def cxxOutput(self, work, name, cppText, cflags, extraObjs=(), cxx=None):
         """The C++ build's output, cached by its source, flags and compiler (its output never changes)."""
         cxx = cxx or self.cxx
+        cflags = cflags + (['-O2'] if self.args.release else [])  # (a NaN's sign and payload may be the optimizer's)
         key = hashlib.sha256((cppText + '\0' + ' '.join(cflags) + '\0' + self.versions[cxx]).encode()).hexdigest()
         cached = os.path.join(self.cache, key + '.out')
         if os.path.exists(cached) and not extraObjs:
@@ -162,7 +163,6 @@ class Runner:
         open(cpp, 'w', encoding='utf-8', newline='\n').write(cppText)
         exe = os.path.join(work, name + '-c.exe')
         code, log = run([cxx, '-std=c++20', '-w', '-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH'] + cflags
-                        + (['-O2'] if self.args.release else [])
                         + (['-static'] if cxx == self.cxx2 else [])  # libc++'s DLL is not on PATH
                         + [cpp, '-o', exe], work)
         if code != 0:
