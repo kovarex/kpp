@@ -201,6 +201,10 @@
   // walk: a class with no scope is a mere declaration to it, and its definition the program's class of the name. f: copy itself,
   // where it is one of a function, for one instantiation of it: what its signature and its body declare.
   void indexCopy(const InstanceCopier& copier, Node* copy, Scope* scope, const Subst* instance, FunctionDecl* f = nullptr);
+  // Each lambda of a function in copy, an expression or a type copied without that function, gets a function that stands for its
+  // call operator (LambdaExpr::instanceFunction), which what its code declares belongs to. in: that of the lambda whose parameters
+  // copy is of.
+  void ownLambdaFunctions(Node* copy, Decl* in = nullptr);
   // What the index does for l, a copy of the lambda copied, for one instance of a generic lambda's call operator or to be typed
   // again (GlobalScope::privateLambdaInstance), whose code declares a class, an enumeration or a constant that a lambda in it may
   // read: a function of its own stands for the call operator (LambdaExpr::instanceFunction), as an instance's copy does for a
