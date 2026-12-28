@@ -1,0 +1,24 @@
+// cppinput: an unqualified name in a class that a function template declares, whose base is another class of the same
+// template: C++ looks it up in no base that depends on the template's parameters, so it is the enumerator, the type or the
+// function around the class; the same classes in a plain function find the base's own.
+enum { n = 9 };
+using X = i64;
+private i32 made() { return 7; }
+template<typename T>
+i32 inTemplate()
+{
+  struct Base { enum { n = 3 }; using X = i8; static i32 made() { return 1; } i32 cell = 5; };
+  struct Own : Base { static constexpr i32 at() { return i32(n) * 10 + i32(sizeof(X)); } static i32 call() { return made(); } i32 own() { return this->cell + Base::made(); } };
+  return Own::at() * 100 + Own::call() * 10 + Own().own();
+}
+i32 inPlain()
+{
+  struct Base { enum { n = 3 }; using X = i8; static i32 made() { return 1; } i32 cell = 5; };
+  struct Own : Base { static constexpr i32 at() { return i32(n) * 10 + i32(sizeof(X)); } static i32 call() { return made(); } i32 own() { return this->cell + Base::made(); } };
+  return Own::at() * 100 + Own::call() * 10 + Own().own();
+}
+i32 main()
+{
+  std::print(inTemplate<i32>(), " ", inPlain(), "\n");
+  return inTemplate<i32>() == 9876 && inPlain() == 3116 ? 0 : 1;
+}
