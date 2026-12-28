@@ -114,6 +114,9 @@
   // What the body of the lambda l sees of its own head: its template parameters, and its init-captures and parameters, all
   // of them where variables are asked for, else those that hide something (pushNamesOf).
   static void pushLambdaNames(LambdaExpr* l, LocalStack& out, bool variables);
+  // Those of the names that no function has which stands for l's call operator (FunctionDecl::lambda): its template parameters
+  // before the token `at`, and its init-captures.
+  static void pushLambdaHead(const LambdaExpr* l, uint32_t at, LocalStack& out);
 
   // `using enum UndoActionDescription::Type;` in a block: the enumeration's enumerators, as locals
   // of the block (C++20's using-enum-declaration).
