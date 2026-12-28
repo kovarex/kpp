@@ -661,13 +661,14 @@ auto codegen::Emitter::referenceTarget(const Ty* refTy, Expr* init, bool direct,
   if (given && types.isDependent(given))
     given = nullptr;
   // `const Sorted& r = path;`, `const String& s = "text";`, `const Label& l = wrapper;`: what a conversion function of the class of
-  // init refers to or gives, or the temporary that a converting constructor makes of it.
+  // init refers to or gives, or the temporary that a converting constructor makes of it (its error where none does: until
+  // 2026-12-25 a closure's bytes were read as the object, silently).
   if (given && isClass(target) && !(isClass(given) && (sameClass(given, target, at) || isOrDerivesFrom(given, target, at))))
   {
     if (isClass(given))
       if (std::optional<std::string> address = boundByConversion(refTy, init, direct, at, nullptr, kept))
         return *address;
-    if (typedUnionOf(target, at) || (!isClass(given) && findConstructor(target, {argumentType(init, init->ty, types)}, at)))
+    if (typedUnionOf(target, at) || !isClass(given))
       return convertedTemporary(target, init, at, kept);
   }
   if (!isClass(target) && !(isLambda(target) && given && isClass(given))) // (a class derived from a closure's type: its base's part)
@@ -675,6 +676,8 @@ auto codegen::Emitter::referenceTarget(const Ty* refTy, Expr* init, bool direct,
   Restore objects(extendingObjects);
   extendingObjects = kept ? boundObjects(init) : std::vector<const Expr*>();
   Value object = rvalue(init);
+  if (!isAggregate(object.ty))
+    unsupported(at, "binding a non-class to a class reference"); // (its value is no address of an object)
   std::string address = object.text;
   if (isClass(object.ty) && !types.isDependent(object.ty) && !sameClass(object.ty, target, at))
   {

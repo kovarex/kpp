@@ -40,7 +40,7 @@ struct Derived2 : Two { T c; };
 struct Arr { T a[3]; };
 Arr makeArr(int i) { return Arr{T(i), T(i + 1), T(i + 2)}; }
 union U { int i; double d; };
-struct Boom { int v; Boom(int x) : v(x) { if (x > 0) throw x; } };
+struct Boom { int v; IMPLICIT Boom(int x) : v(x) { if (x > 0) throw x; } };
 struct TB { T a; Boom b; T c; };
 T throwT(int x) { if (x > 0) throw x; return T(x); }
 struct DM { T a{1}; T b{a.id + 10}; int n = b.id * 2; };

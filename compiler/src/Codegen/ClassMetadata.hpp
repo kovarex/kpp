@@ -56,6 +56,11 @@
     };
     std::unordered_map<ObjectFromKey, GlobalScope::ObjectFrom, ObjectFromKeyHash> objectsFrom;
     const GlobalScope::ObjectFrom& objectFromOf(const Ty* t, const Ty* given, bool copyInit, Node* at);
+
+    // Whether a converting constructor, t's own or one that it inherits, makes a t of a value that presents itself as given
+    // where a reference or a parameter is bound to it (a copy-initialization).
+    bool madeByConstructor(const Ty* t, const Ty* given, Node* at);
+
     // What a reference of type t, to a class, is bound to for one object of another class (GlobalScope::referenceFrom), chosen once.
     std::unordered_map<ObjectFromKey, GlobalScope::ObjectFrom, ObjectFromKeyHash> referencesFrom;
     const GlobalScope::ObjectFrom& referenceFromOf(const Ty* t, const Ty* given, bool direct, Node* at);

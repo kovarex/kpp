@@ -1,0 +1,41 @@
+// spec: a lambda given where a class or a reference to one is wanted, none of whose constructors takes a lambda, is an error
+// factorio: none; until 2026-12-29 `const Number& number = lambda;` read the lambda's bytes as a Number, silently
+// error: a_lambda_given_where_no_constructor_takes_one_is_error.kpp:20: error: a lambda does not convert to int32: without captures it converts to a pointer to its function, and to nothing else (in bound())
+// error: a_lambda_given_where_no_constructor_takes_one_is_error.kpp:26: error: a lambda does not convert to int32: without captures it converts to a pointer to its function, and to nothing else (in held())
+// error: a_lambda_given_where_no_constructor_takes_one_is_error.kpp:32: error: a lambda does not convert to int32: without captures it converts to a pointer to its function, and to nothing else (in moved())
+extern "C" i32 printf(const char* format, ...);
+struct Number
+{
+  implicit Number(i32 given) : value(given) {}
+
+  i32 value;
+};
+struct Holder
+{
+  const Number& number;
+};
+void bound()
+{
+  auto lambda = [](i32 x) { return x + 2; };
+  const Number& number = lambda;
+  printf("%d\n", number.value);
+}
+void held()
+{
+  auto lambda = [](i32 x) { return x + 2; };
+  Holder holder{lambda};
+  printf("%d\n", holder.number.value);
+}
+void moved()
+{
+  auto lambda = [](i32 x) { return x + 2; };
+  Number&& number = lambda;
+  printf("%d\n", number.value);
+}
+i32 main()
+{
+  bound();
+  held();
+  moved();
+  return 0;
+}

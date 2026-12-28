@@ -3056,50 +3056,53 @@ auto codegen::Emitter::alternativeNamed(Expr* e) -> IndexExpr*
   return base && typedUnionOf(types.stripRef(base), e) ? static_cast<IndexExpr*>(e) : nullptr;
 }
 
-auto codegen::Emitter::assignedObject(const Ty* t, BinaryExpr* b) -> AssignedObject
+auto codegen::Emitter::assignedObject(const Ty* t, Expr* value, Node* at) -> AssignedObject
 {
-  const Ty* from = b->rhs->ty && b->rhs->ty->isKnown() ? types.stripRef(b->rhs->ty) : nullptr;
-  if (from && !isClass(from) && findConstructor(t, {argumentType(b->rhs, b->rhs->ty, types)}, b))
-    return {convertedTemporary(t, b->rhs, b)}; // `flag = InvertColors::True`: the converting constructor makes a temporary to assign from.
-  const bool otherClass = from && isClass(from) && classKey(from) != classKey(t) && !isOrDerivesFrom(from, t, b);
-  if (otherClass && !typedUnionOf(t, b))
+  const Ty* from = value->ty && value->ty->isKnown() ? types.stripRef(value->ty) : nullptr;
+  // `flag = InvertColors::True`: the converting constructor makes a temporary to assign from.
+  if (from && !isClass(from) && madeByConstructor(t, argumentType(value, value->ty, types), at))
+    return {convertedTemporary(t, value, at)};
+  const bool otherClass = from && isClass(from) && classKey(from) != classKey(t) && !isOrDerivesFrom(from, t, at);
+  if (otherClass && !typedUnionOf(t, at))
   {
     // `view = string`: the parameter of the implicit operator= is bound to what StringView's converting constructor makes, to
     // what string's conversion function gives, or to the object that function refers to, which is copied where it is.
     const Ty* reference = nullptr;
-    if (global.assignedFrom(canonicalClass(t, b), argumentType(b->rhs, withCurrentArgs(b->rhs->ty), types), reference).by == GlobalScope::ObjectFrom::By::Ambiguous)
-      fail(b, "the assignment of " + types.toString(from, &symbols) + " to " + types.toString(t, &symbols) +
+    const Ty* given = argumentType(value, withCurrentArgs(value->ty), types);
+    if (global.assignedFrom(canonicalClass(t, at), given, reference).by == GlobalScope::ObjectFrom::By::Ambiguous)
+      fail(at, "the assignment of " + types.toString(from, &symbols) + " to " + types.toString(t, &symbols) +
                 " is ambiguous: the implicit copy and move assignment take it by two conversions");
-    if (std::optional<std::string> bound = boundByConversion(reference, b->rhs, false, b))
+    if (std::optional<std::string> bound = boundByConversion(reference, value, false, at))
       return {*bound, reference->kind == TyKind::RRef ? Given::Ending : Given::ConstLvalue};
   }
-  if (otherClass && (conversionOperator(conversionObject(b->rhs), t, b) || findConstructor(t, {argumentType(b->rhs, b->rhs->ty, types)}, b) ||
-                     global.converts(argumentType(b->rhs, b->rhs->ty, types), t)))
-    return {convertedTemporary(t, b->rhs, b)}; // (a typed union from an alternative's value)
+  if (otherClass && (conversionOperator(conversionObject(value), t, at) ||
+                     findConstructor(t, {argumentType(value, value->ty, types)}, at) ||
+                     global.converts(argumentType(value, value->ty, types), t)))
+    return {convertedTemporary(t, value, at)}; // (a typed union from an alternative's value)
   // A temporary of the class, destroyed at the statement's end.
   auto temporary = [&](auto make) -> AssignedObject
   {
-    std::string made = newObjectSlot(t, b);
+    std::string made = newObjectSlot(t, at);
     make(made);
-    if (needsDestruction(t, b))
+    if (needsDestruction(t, at))
       statementTemps.push_back({made, t});
     return {made};
   };
   // `*this = {}`, `this->data = {a, b}`, `mode = {Mode::MinLinear, Mode::MagLinear}`: list-initialised as `T tmp = {...};` would be
   // (an InitializerList constructor first).
-  if (b->rhs->kind == NodeKind::BraceInitExpr)
-    return temporary([&](const std::string& made) { initializeFrom(made, t, b->rhs, b); });
-  Value r = rvalue(b->rhs);
+  if (value->kind == NodeKind::BraceInitExpr)
+    return temporary([&](const std::string& made) { initializeFrom(made, t, value, at); });
+  Value r = rvalue(value);
   // A vector the checker could not type (an SSE operation clang's intrin.h has as a macro, _mm_shuffle_ps) assigned to a class that
   // wraps it: made of it by the class's constructor (constructFromVector).
   if (r.ty && r.ty->kind == TyKind::Vector)
-    return temporary([&](const std::string& made) { constructFromVector(made, t, r, true, b); });
+    return temporary([&](const std::string& made) { constructFromVector(made, t, r, true, at); });
   if (!isClass(r.ty))
-    unsupported(b, "assigning a non-class to a class");
+    unsupported(at, "assigning a non-class to a class");
   std::string address = r.text;
-  if (classKey(r.ty) != classKey(t) && !baseAddress(r.ty, t, r.text, address, b))
-    unsupported(b, "assigning an unrelated class");
-  return {address, r.isTemporary || movable(b->rhs) ? Given::Ending : givenBy(b->rhs)};
+  if (classKey(r.ty) != classKey(t) && !baseAddress(r.ty, t, r.text, address, at))
+    unsupported(at, "assigning an unrelated class");
+  return {address, r.isTemporary || movable(value) ? Given::Ending : givenBy(value)};
 }
 
 auto codegen::Emitter::binary(BinaryExpr* b) -> Value
@@ -3405,7 +3408,7 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
     if (op == P::Assign)
     {
       verifyOperatorCall(b, OperatorCall::Builtin); // the implicit assignment
-      const AssignedObject source = assignedObject(types.unqualified(withCurrentArgs(lt)), b); // (first: [expr.ass] 1)
+      const AssignedObject source = assignedObject(types.unqualified(withCurrentArgs(lt)), b->rhs, b); // (first: [expr.ass] 1)
       Value l = rvalue(b->lhs);
       assignObject(l.text, source.address, l.ty, b, source.given);
       return l;
@@ -3857,19 +3860,14 @@ auto codegen::Emitter::rewrittenComparison(BinaryExpr* b, P op, const Ty* lt, co
     // (or a struct's implicit ==, design.md 31: two of one struct)
     if (!defaulted && !(sameClass && global.hasImplicitEquality(cls)))
       return std::nullopt;
-    if (!sameClass && !findConstructor(cls, {argumentType(otherSide, otherSide->ty, types)}, b))
-      return std::nullopt;
-    auto otherValue = [&]() -> std::string
+    if (!sameClass)
     {
-      if (sameClass)
-        return rvalue(otherSide).text;
-      std::string r = newObjectSlot(cls, b);
-      Expr* one = otherSide;
-      constructInto(r, cls, Span<Expr*>{&one, 1}, b);
-      if (needsDestruction(cls, b))
-        statementTemps.push_back({r, cls});
-      return r;
-    };
+      using By = GlobalScope::ObjectFrom::By;
+      const By by = objectFromOf(cls, argumentType(otherSide, otherSide->ty, types), true, b).by;
+      if (by == By::Nothing || by == By::Ambiguous)
+        return std::nullopt;
+    }
+    auto otherValue = [&] { return sameClass ? rvalue(otherSide).text : convertedTemporary(cls, otherSide, b); };
     // The operands in the order they are written.
     if (classOnRight)
     {

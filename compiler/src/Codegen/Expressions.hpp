@@ -235,14 +235,14 @@
     // Whether e names an alternative of a typed union, `p[Integer]`.
     IndexExpr* alternativeNamed(Expr* e);
 
-    // The object that b's right operand gives the implicit assignment operator of class t, a temporary made of it where it is of
-    // another type or a list, and how it presents itself.
+    // The object that a value gives the implicit assignment operator of class t, a temporary made of it where it is of another
+    // type or a list, and how it presents itself.
     struct AssignedObject
     {
       std::string address;
       Given given = Given::Ending;
     };
-    AssignedObject assignedObject(const Ty* t, BinaryExpr* b);
+    AssignedObject assignedObject(const Ty* t, Expr* value, Node* at);
 
     // --- three-way comparison ---
 

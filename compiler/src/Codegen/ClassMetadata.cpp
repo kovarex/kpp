@@ -59,6 +59,11 @@ auto codegen::Emitter::objectFromOf(const Ty* t, const Ty* given, bool copyInit,
   return objectsFrom.emplace(key, global.objectFrom(canonical, given, copyInit)).first->second;
 }
 
+auto codegen::Emitter::madeByConstructor(const Ty* t, const Ty* given, Node* at) -> bool
+{
+  return objectFromOf(t, given, true, at).by == GlobalScope::ObjectFrom::By::Constructor;
+}
+
 auto codegen::Emitter::referenceFromOf(const Ty* t, const Ty* given, bool direct, Node* at) -> const GlobalScope::ObjectFrom&
 {
   const Ty* bound = types.stripRef(t);

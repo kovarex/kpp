@@ -1,0 +1,42 @@
+// spec: a value compared with an object by a defaulted operator== or operator<=> becomes one by a constructor marked implicit, as an argument does
+// factorio: none; until 2026-12-29 by the best of all constructors: `level == true` was false and `level < true` true here, silently
+extern "C" i32 printf(const char* format, ...);
+struct Level
+{
+  constexpr Level(bool full) : value(full ? 50 : 60) {}
+  constexpr implicit Level(i16 number) : value(number + 1) {}
+  constexpr auto operator<=>(const Level& other) const = default;
+
+  i32 value;
+};
+struct Mark
+{
+  Mark(bool full) : value(full ? 50 : 60) {}
+  implicit Mark(i16 number) : value(number + 1) {}
+  ~Mark() { printf("~%d ", this.value); }
+  bool operator==(const Mark& other) const = default;
+
+  i32 value;
+};
+struct Holder
+{
+  implicit operator Level() const { return Level(this.number); }
+
+  i16 number;
+};
+static_assert(Level(i16(1)) == true && !(Level(i16(1)) < true));
+i32 main()
+{
+  Level level(i16(1));
+  printf("%d %d %d\n", level == true, true == level, level != true);
+  printf("%d %d %d %d\n", level < true, level >= true, true < level, true <= level);
+  Holder holder{1};
+  printf("%d %d %d\n", level == holder, holder == level, level < holder);
+  Mark mark(i16(1));
+  printf("%d ", mark == true);
+  printf("%d ", false != mark);
+  printf("%d ", mark.operator==(true));
+  mark = true;
+  printf("%d\n", mark.value);
+  return 0;
+}

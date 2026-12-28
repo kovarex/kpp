@@ -1,0 +1,79 @@
+// spec: a value given where a reference to a class is bound, assigned or cast makes an object by the converting constructor that the class inherits
+// factorio: none; until 2026-12-29 `const Label& label = "abc";` read the text's characters as the object, silently
+extern "C" i32 printf(const char* format, ...);
+struct Text
+{
+  implicit Text(i32 number) : first(number + 1) {}
+  implicit Text(const char* text) : first(text[0]) {}
+  ~Text() { printf("~%d ", this.first); }
+
+  i32 first;
+};
+struct Label : Text { using Text::Text; };
+struct Shown { const Label& label; };
+// A second constructor, not marked implicit, that takes a bool as well as the marked one does.
+struct Flag
+{
+  constexpr Flag(i64 number) : value(i32(number) + 100) {}
+  constexpr implicit Flag(i16 number) : value(number + 1) {}
+
+  i32 value;
+};
+const Label& outside = "global";
+constexpr i32 flagged(bool given)
+{
+  Flag&& flag = given;
+  return flag.value;
+}
+template<typename T> i32 held(T given)
+{
+  const Label& label = given;
+  Label other(0);
+  other = given;
+  return label.first + other.first;
+}
+i32 taken(const Label& label = "default") { return label.first; }
+i32 main()
+{
+  {
+    const Label& label = "abc";
+    Label&& number = 5;
+    static const Label& kept = "kept";
+    printf("%d %d %d %d ", label.first, number.first, kept.first, outside.first);
+  }
+  printf("\n");
+  {
+    Shown shown{"shown"};
+    printf("%d ", shown.label.first);
+    printf("%d ", taken());
+    printf("%d ", taken(8));
+  }
+  printf("\n");
+  const char* texts[]{"x", "y"};
+  for (const Label& label : texts)
+    printf("%d ", label.first);
+  for (Label&& label : {1, 2})
+    printf("%d ", label.first);
+  printf("\n");
+  printf("%d ", static_cast<const Label&>("cast").first);
+  printf("%d ", static_cast<Label&&>(7).first);
+  printf("\n");
+  {
+    Label label(0);
+    label = "assigned";
+    printf("%d ", label.first);
+    label = 9;
+    printf("%d ", label.first);
+    label.operator=("named");
+    printf("%d ", label.first);
+  }
+  printf("\n");
+  printf("%d ", held(3));
+  printf("%d\n", held("held"));
+  const Flag& flag = true;
+  Flag assigned(i16(5));
+  assigned = true;
+  constexpr i32 constant = flagged(true);
+  printf("%d %d %d %d\n", flag.value, assigned.value, flagged(false), constant);
+  return 0;
+}

@@ -1723,12 +1723,7 @@ auto codegen::Emitter::defaultedCall(FunctionDecl* f, const Ty* classTy, const s
           if (std::optional<std::string> bound = boundByConversion(parameter, args[0], false, at))
             return defaultedOperation(f, t, thisArg, *bound, at);
       }
-      std::string tmp = newObjectSlot(t, at);
-      Expr* one = args[0];
-      constructInto(tmp, t, Span<Expr*>{&one, 1}, at);
-      if (needsDestruction(t, at))
-        statementTemps.push_back({tmp, t}); // destroyed with the statement's other temporaries
-      return defaultedOperation(f, t, thisArg, tmp, at);
+      return defaultedOperation(f, t, thisArg, convertedTemporary(t, args[0], at), at);
     }
     Value v = rvalue(args[0]);
     if (!isClass(v.ty))
@@ -1753,12 +1748,7 @@ auto codegen::Emitter::defaultedCall(FunctionDecl* f, const Ty* classTy, const s
       // For defaulted comparisons (operator==, operator<=>), convert the scalar to
       // a temporary of the class type through its converting constructor, e.g. `fixedPoint == 0`.
       if (!(f->flags & (DF_Constructor | DF_Destructor)) && isClass(t))
-      {
-        std::string tmp = newObjectSlot(t, at);
-        Expr* one = args[0];
-        constructInto(tmp, t, Span<Expr*>{&one, 1}, at);
-        src = tmp;
-      }
+        src = convertedTemporary(t, args[0], at);
       else
         unsupported(at, "a defaulted function given a non-class");
     }
