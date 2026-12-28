@@ -1,0 +1,75 @@
+// spec: in the member functions of a class that a lambda's body declares a name is the class's own member before anything of that name in the lambda, wherever the lambda stands and also where its parameters are `auto`
+// found 2026-12-25: with a table of 30,000 small programs: 9068917 for 1318917 and 89 for 19 in lambdas with an `auto` parameter, 88 for 18 in one outside any function: the lambda's Item, limit and Part for the class's own, silently; a member of the name of the lambda's parameter was an error
+template<i32 N> struct Num { static constexpr i32 value = N; };
+
+constexpr i32 inFunction()
+{
+  return [](auto k) {
+    using Item = i64;
+    enum { limit = 9 };
+    struct Part { i64 all[2]; };
+    struct Own
+    {
+      using Item = i8;
+      enum { limit = 3 };
+      struct Part { i8 one; };
+      static constexpr i32 at() { return i32(sizeof(Item)) * 100 + limit * 10 + i32(sizeof(Part)); }
+    };
+    return Own::at() * 10000 + i32(sizeof(Item)) * 1000 + limit * 100 + i32(sizeof(Part)) + k;
+  }(1);
+}
+
+// (the lambda's parameter has the name)
+constexpr i32 parameter()
+{
+  return [](auto n) {
+    struct Own
+    {
+      enum { n = 3 };
+      static constexpr i32 at() { return i32(sizeof(n)) * 10 + Num<i32(n)>::value; }
+    };
+    return Own::at() * 10 + i32(n);
+  }(i64(5));
+}
+
+i32 outside = [](auto k) {
+  using Item = i64;
+  struct Own
+  {
+    using Item = i8;
+    static constexpr i32 at() { return i32(sizeof(Item)); }
+  };
+  return Own::at() * 10 + i32(sizeof(Item)) + k;
+}(1);
+
+i32 plain = [] {
+  using Item = i64;
+  struct Own
+  {
+    using Item = i8;
+    static constexpr i32 at() { return i32(sizeof(Item)); }
+  };
+  return Own::at() * 10 + i32(sizeof(Item));
+}();
+
+template<typename T> struct Holder
+{
+  i32 made = [](T n) {
+    struct Own
+    {
+      enum { n = 3 };
+      static constexpr i32 at() { return i32(sizeof(n)) * 10 + Num<i32(n)>::value; }
+    };
+    return Own::at() * 10 + i32(n);
+  }(T(5));
+};
+
+i32 main()
+{
+  constexpr i32 a = inFunction(), b = parameter();
+  std::println(a, " ", inFunction());
+  std::println(b, " ", parameter());
+  std::println(outside, " ", plain);
+  std::println(Holder<i64>().made, " ", Holder<i8>().made);
+  return 0;
+}
