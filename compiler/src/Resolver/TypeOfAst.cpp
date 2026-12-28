@@ -459,6 +459,7 @@ auto GlobalScope::Impl::writes(Decl* d, Decl* of, int depth) -> uint8_t
     case NodeKind::VariableDecl:
       for (Node* a : static_cast<VariableDecl*>(d)->name.last().templateArgs)
         look(a);
+      own.typeOf = LocalStack::typedBy(d, static_cast<VariableDecl*>(d)->type);
       found = uint8_t(found & ~WRITES_Judged) |
               (typeWrites(static_cast<VariableDecl*>(d)->type, params, scope, &own, depth) &
                        (WRITES_Forming | WRITES_Judged | WRITES_Compound | WRITES_MemberOf) ? WRITES_Judged : 0);
@@ -832,6 +833,7 @@ auto GlobalScope::Impl::computeUsedForms(const TemplateUse& use, FormingNote& no
       return;
     LocalStack own = parametersOf(code, parameter);
     const TypeContext inside = contextOf(code, own, &bound);
+    own.typeOf = LocalStack::typedBy(code, written);
     FormingNote why;
     why.asked(&note);
     Formed one = nameNotFormed(written, code->templateParams, inside) ? Formed::No
@@ -6271,7 +6273,7 @@ auto GlobalScope::Impl::traitObjectValue(const Ty* cls, int depth) -> std::optio
     nameDefinitionParameters(def, classParamsOf(v), sub, &ofDefinition);
   readInstanceInitializer(def, &sub);
   const Subst* bound = sub.pairs.empty() ? nullptr : &sub;
-  const Ty* declared = v->type ? convertType(v->type, contextOf(v, own, bound), depth + 1) : nullptr;
+  const Ty* declared = v->type ? writtenType(v, own, contextOf(v, own, bound), depth + 1) : nullptr;
   return constAsDeclared(constInitValue(def->init, contextOf(v, ofDefinition, bound, def), depth + 1, declared), declared);
 }
 

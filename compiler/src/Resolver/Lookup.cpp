@@ -1732,10 +1732,27 @@ auto GlobalScope::Impl::withInlineNamespaces(Scope* s, uint32_t symbol, Lookup& 
   return found;
 }
 
-// The name an alias or a typedef declares.
+// The name that an alias, a typedef or a variable declares.
 static uint32_t aliasName(const Decl* alias)
 {
   return alias->kind == NodeKind::UsingAliasDecl ? static_cast<const UsingAliasDecl*>(alias)->name : static_cast<const VariableDecl*>(alias)->name.last().symbol;
+}
+
+// What the type of self names by self's own name, of the declarations that its scope has of the name: another declaration of the
+// variable that self is, or else a class or an enumeration (C's `typedef struct Handle Handle;`). nullptr: none.
+static const Entry* besideOwn(const std::vector<Entry>* entries, const Decl* self)
+{
+  const bool ofVariable = !LocalStack::aliasOf(self);
+  const Entry* tag = nullptr;
+  if (entries)
+    for (const Entry& e : *entries)
+    {
+      if (ofVariable && e.decl != self && e.decl->kind == NodeKind::VariableDecl && !(e.decl->flags & DF_Typedef))
+        return &e;
+      if (!tag && (e.decl->kind == NodeKind::ClassDecl || e.decl->kind == NodeKind::EnumDecl))
+        tag = &e;
+    }
+  return tag;
 }
 
 auto GlobalScope::Impl::namesScope(const Decl* d) -> bool
@@ -1887,16 +1904,15 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
     return fileOfName;
   };
   auto inImportedC = [&] { return nameFile() && nameFile()->isImported; };
-  // The alias of the name in whose type the name is, and the scope that declares it (none for a block's, whose type sees the
-  // locals before it). Until 2026-12-22 the types passed it over themselves, where it was the whole type: a base class that
-  // depends on the class's parameters was looked into, silently, a using-directive of its namespace was not, and `using Node =
-  // Node::Child;` compiled without end.
+  // The alias or the variable of the name in whose type the name is, and the scope that declares it (none for a block's, whose
+  // type sees the locals before it). Until 2026-12-22 the types passed an alias over themselves, where it was the whole type: a
+  // base class that depends on the class's parameters was looked into, silently, a using-directive of its namespace was not, and
+  // `using Node = Node::Child;` compiled without end. Until 2026-12-28 a variable named itself, "a global of unknown type", where
+  // its other declaration was in a later file.
   const Decl* self = locals && locals->typeOf && aliasName(locals->typeOf) == symbol ? locals->typeOf : nullptr;
   Scope* const selfIn = self && !(self->parent && self->parent->kind == NodeKind::FunctionDecl) ? lexicalScopeOf(const_cast<Decl*>(self)) : nullptr;
-  auto isTag = [](const Entry& e) { return e.decl->kind == NodeKind::ClassDecl || e.decl->kind == NodeKind::EnumDecl; };
-  const std::vector<Entry>* besideSelf = selfIn ? selfIn->find(symbol) : nullptr;
-  // (whether the scope of the alias has nothing else of the name that its type could name: no class beside it)
-  const bool pastOwn = selfIn && !(besideSelf && std::any_of(besideSelf->begin(), besideSelf->end(), isTag));
+  // (whether that scope has nothing else of the name that its type could name)
+  const bool pastOwn = selfIn && !besideOwn(selfIn->find(symbol), self);
   // `This` in kpp code (design.md 23c): the class lexically around the code, as its injected name would be (a
   // class template's current instance, a base's member its base), or the enum around an enum's method. Nothing
   // may be named `This` there (Walker::checkNotThis); imported C keeps it a name. An enumerator's value is in no
@@ -2003,19 +2019,14 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
   {
     if (self && l.decl == self)
     {
-      // (C's `typedef struct Handle Handle;`: the class beside it)
-      const Entry* tag = nullptr;
-      if (l.overloads)
-        for (const Entry& e : *l.overloads)
-          if (!tag && isTag(e))
-            tag = &e;
-      if (!tag)
+      const Entry* beside = besideOwn(l.overloads, self);
+      if (!beside)
       {
         l = Lookup{};
         return false;
       }
-      l.decl = tag->decl;
-      l.scope = tag->scope ? tag->scope : scopeOfEntry(*tag, depth + 1);
+      l.decl = beside->decl;
+      l.scope = beside->scope ? beside->scope : scopeOfEntry(*beside, depth + 1);
     }
     if (namespaceOnly)
     {
@@ -4577,8 +4588,11 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
         lookupInScopeOrPrivate(current, context, part.symbol, found, depth, locals, scopesOnly);
         // `using Context = typename Decoder<T>::Context;` in Decoder: the class does not have the alias yet, whose type this is, so
         // the name is the member that it inherits ([basic.scope.pdecl] 3). (Until 2026-12-22 the alias itself, "nested more than
-        // 4096 deep": OpenImageIO's demosaicing.)
-        if (locals && locals->typeOf && found.decl == locals->typeOf && current->kind == ScopeKind::Class)
+        // 4096 deep": OpenImageIO's demosaicing.) And a variable's, `decltype(Net::queue) Net::queue;`, is its other declaration.
+        const bool own = locals && locals->typeOf && found.decl == locals->typeOf;
+        if (const Entry* beside = own && !LocalStack::aliasOf(found.decl) ? besideOwn(found.overloads, found.decl) : nullptr)
+          found.decl = beside->decl;
+        else if (own && current->kind == ScopeKind::Class)
         {
           found = Lookup{};
           ensureBases(current, depth);
