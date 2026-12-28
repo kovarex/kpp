@@ -1,0 +1,59 @@
+// spec: [expr.prim.req.simple] 1, [expr.prim.req.compound] 1: a requirement whose expression has a part that is none, `taken(t.size())` of a t without a size, does not hold, whatever stands around the part: in a concept, a requires clause, a function's body and a lambda's
+// factorio: none; until 2026-12-28 each requirement here held for Bare and for i32, silently, but the nested one for Bare (clang 19 and g++ 13 print what is expected here)
+struct Full
+{
+  i32 v = 0;
+
+  i32 size() const { return 1; }
+  i32 operator[](i32 i) const { return i; }
+  i32 operator()(i32 i) const { return i; }
+  implicit operator i32() const { return this.v; }
+};
+
+struct Bare { i32 v = 0; };
+
+i32 taken(i32 n) { return n; }
+template<typename... Ts> i32 all(Ts...) { return 1; }
+
+template<typename T> concept Called = requires (T t) { taken(t.size()); };
+template<typename T> concept Twice = requires (T t) { taken(taken(t)); };
+template<typename T> concept Second = requires (T t) { all(1, t[0]); };
+template<typename T> concept Negated = requires (T t) { !taken(t(1)); };
+template<typename T> concept Made = requires (T t) { new i32(taken(t)); };
+template<typename T> concept Chosen = requires (T t) { taken(t.size()) ? 1 : 2; };
+template<typename T> concept Compared = requires (T t) { taken(t[1]) == 1; };
+template<typename T> concept Kind = requires (T t) { { all(t.size()) } -> std::SameAs<i32>; };
+template<typename T> concept Quiet = requires (T t) { { noexcept(all(t.size())) } noexcept; };
+template<typename T> concept Nested = requires (T t) { requires sizeof(all(t.size())) == 4; };
+template<typename... Ts> concept Each = requires { all(std::declval<Ts&>().size()...); };
+
+template<typename T> i32 body([[maybe_unused]] T t)
+{
+  if constexpr (requires { taken(t.size()); })
+    return 1;
+  return 2;
+}
+
+template<typename T> i32 inLambda(T t)
+{
+  auto asked = [](auto u) { return requires { all(1, u[0]); } ? 1 : 2; };
+  return asked(t);
+}
+
+template<typename T> i32 clause(T t) requires requires { taken(taken(t)); } { return 1; }
+template<typename T> i32 clause(T) { return 2; }
+
+template<typename T> void concepts()
+{
+  std::println("concepts ", Called<T>, " ", Twice<T>, " ", Second<T>, " ", Negated<T>, " ", Made<T>, " ", Chosen<T>, " ",
+               Compared<T>, " ", Kind<T>, " ", Quiet<T>, " ", Nested<T>);
+  std::println("bodies ", body(T()), " ", inLambda(T()), " ", clause(T()));
+}
+
+i32 main()
+{
+  concepts<Full>();
+  concepts<Bare>();
+  concepts<i32>();
+  std::println("packs ", Each<>, " ", Each<Full>, " ", Each<Full, Bare>, " ", Each<Bare>, " ", Each<Full, Full>);
+}

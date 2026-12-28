@@ -1,0 +1,7 @@
+concepts true true true true true true true true true true
+bodies 1 1 1
+concepts false false false false false false false false false false
+bodies 2 2 2
+concepts false true false false true false false false false false
+bodies 2 2 1
+packs true true false false true

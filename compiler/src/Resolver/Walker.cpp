@@ -28022,6 +28022,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         uint32_t errorsBefore = probe.probeErrors;
         const Ty* ty = probe.walkExpr(copy);
         probe.checkFunctionNamesBound(0);
+        probe.checkUnevaluated(copy);
         if (!ty || !ty->isKnown() || probe.probeErrors != errorsBefore || probe.namesFunctionsWithoutTarget(copy) ||
             (!impl.types.isDependent(ty) && (!accessible(copy) || !forms(r->requirements[i]))))
           satisfied = false;

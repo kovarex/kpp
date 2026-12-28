@@ -455,12 +455,13 @@ Clang's model, one file at a time with every name declared before its use, canno
   `std::AddLvalueReference<void>` is void. A function is declared by the name of its type with `extern` alone:
   `extern "C" Unary abs;` of `using Unary = i32(i32);`.
 - **An expression that nothing evaluates is judged as one that is**: the operand of `decltype`, `sizeof`, `alignof`,
-  `noexcept` and `typeid`. One of its parts that is no expression leaves the whole without a type, whatever stands
-  around the part. `sizeof(twice(host[1]))` of a Host without an `operator[]` is an error, "Host has no operator[] that
-  takes (int32)", in an instance the instance's, "(in T = Host)". In a function's type, a default template argument, a
-  partial specialization or a requires clause such a part leaves the template out. A part of a constant that its value
-  does not need counts too: `Count<true ? 4 : sizeof(host[1])>` is no type. A requires clause's `&&` and `||` alone stop
-  at the condition that decides ([temp.constr.op]).
+  `noexcept` and `typeid`, and what a requirement writes. One of its parts that is no expression leaves the whole
+  without a type, whatever stands around the part. `sizeof(twice(host[1]))` of a Host without an `operator[]` is an
+  error, "Host has no operator[] that takes (int32)", in an instance the instance's, "(in T = Host)". In a function's
+  type, a default template argument, a partial specialization or a requires clause such a part leaves the template out,
+  and a requirement that writes one is not met: `requires (T t) { taken(t.size()); }` of a T without a `size`. A part of
+  a constant that its value does not need counts too: `Count<true ? 4 : sizeof(host[1])>` is no type. A requires
+  clause's `&&` and `||` alone stop at the condition that decides ([temp.constr.op]).
 - The template arguments that a call writes, and those of its class, are put into the parameters' types before the call
   deduces the others ([temp.arg.explicit] 3): `take<Host>(with)` of a `take(typename T::template With<U>*)` takes a
   `Host::With<i32>*` and makes U an i32.

@@ -4881,6 +4881,7 @@ auto GlobalScope::Impl::requirementsHold(RequiresExpr* r, Decl* owner, const Sub
     uint32_t errorsBefore = probe.probeErrors; // (an error C++ makes ill-formed: the requirement not met)
     const Ty* ty = probe.walkExpr(copy);
     probe.checkFunctionNamesBound(0); // (`{ f(over); }` whose f takes none of the functions over, or anything, `f(...)`)
+    probe.checkUnevaluated(copy);     // (`{ taken(t.size()); }` of a t without a size)
     if (!ty || !ty->isKnown() || probe.probeErrors != errorsBefore || probe.namesFunctionsWithoutTarget(copy))
       return false;
     if (types.isDependent(ty))
