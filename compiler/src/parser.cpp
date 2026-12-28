@@ -1580,10 +1580,12 @@ namespace
     }
 
     // Past a name: whether it is a constant parameter of a template being parsed (or a type parameter after a concept's
-    // name, which the parse does not tell from one), named alone: no member after a `.` or `->`, no `::` before it. It is no
-    // template, so a `<` after it opens no arguments: `std::conditional_t<Index < 0, Argument<void>, std::conditional_t<...>>`
-    // (Unreal's TypedElementQueryFunctionArguments.h, whose inner list took the outer one's `>` and which was "expected ';'
-    // (at '<')" until 2026-12-22).
+    // name, which the parse does not tell from one) or a constant of a block being parsed, named alone: no member after a `.`
+    // or `->`, no `::` before it. It is no template, so a `<` after it opens no arguments: `std::conditional_t<Index < 0,
+    // Argument<void>, std::conditional_t<...>>` (whose inner list took the
+    // outer one's `>` and which was "expected ';' (at '<')" until 2026-12-22), and `Helper<Next < Count ? Next : 0, Count>::sum()`
+    // after `constexpr int32 Next = At + 1;` ("'Helper' is a type, not a value" until
+    // 2026-12-28).
     bool atTemplateValueName() const
     {
       return atIdent(-1) && !(at(P::Dot, -2) || at(P::Arrow, -2) || at(P::ColonColon, -2) || at(Kw::template_, -2)) &&
@@ -3779,6 +3781,8 @@ namespace
         {
           auto* v = static_cast<VariableDecl*>(d);
           declareLocal(onlyName(v->name), (v->flags & DF_Typedef) != 0);
+          if (!(v->flags & DF_Typedef) && ((v->flags & DF_Constexpr) || (v->type && v->type->kind == NodeKind::ConstType)))
+            templateValueNames.push_back(onlyName(v->name));
           for (Expr* b : v->structuredBindings)
             if (b && b->kind == NodeKind::NameExpr)
               declareLocal(onlyName(static_cast<NameExpr*>(b)->name), false);
@@ -3792,6 +3796,8 @@ namespace
           return;
         case NodeKind::TemplateParamDecl:
           declareLocal(static_cast<TemplateParamDecl*>(d)->name, static_cast<TemplateParamDecl*>(d)->isType);
+          if (static_cast<TemplateParamDecl*>(d)->valueType)
+            templateValueNames.push_back(static_cast<TemplateParamDecl*>(d)->name);
           return;
         default:
           return;
@@ -3807,10 +3813,18 @@ namespace
     // Drops the local names declared after it was made, when it goes (a block's, a statement's, a lambda's).
     struct LocalNamesMark
     {
-      ~LocalNamesMark() { names.resize(mark); }
+      explicit LocalNamesMark(Parser& p) : parser(p), names(p.localNames.size()), values(p.templateValueNames.size()) {}
+      ~LocalNamesMark() { drop(); }
 
-      std::vector<std::pair<uint32_t, bool>>& names;
-      size_t mark;
+      void drop()
+      {
+        parser.localNames.resize(names);
+        parser.templateValueNames.resize(values);
+      }
+
+      Parser& parser;
+      size_t names;
+      size_t values;
     };
 
     void parseDeclarationInner(Scope scope, TemplateHeader templ)
@@ -5913,7 +5927,7 @@ namespace
         if (!accept(P::Ellipsis))
           h.param = parseParameter();
         expect(P::RParen, "expected ')'");
-        LocalNamesMark handlerNames{localNames, localNames.size()};
+        LocalNamesMark handlerNames(*this);
         declareLocal(h.param);
         h.body = parseBlock();
         handlers.push_back(h);
@@ -8984,14 +8998,14 @@ namespace
         return b;
       size_t mark = scratch.size();
       const size_t usingsBefore = usingNames;
-      LocalNamesMark blockNames{localNames, localNames.size()};
+      LocalNamesMark blockNames(*this);
       while (!at(P::RBrace) && !at(TokenKind::End))
       {
         Stmt* s = parseStatement();
         if (s)
           scratch.push_back(s);
         if (s && isKpp() && (s->kind == NodeKind::CaseStmt || s->kind == NodeKind::DefaultStmt))
-          localNames.resize(blockNames.mark); // each group is a scope of its own (design.md, No implicit fallthrough, rule 4)
+          blockNames.drop(); // each group is a scope of its own (design.md, No implicit fallthrough, rule 4)
       }
       if (usingNames > usingsBefore + 1)
         linkUsingDeclarations(mark);
@@ -9144,10 +9158,13 @@ namespace
       uint32_t start = pos;
       size_t mark = scratch.size();
       size_t everyMark = everyAlternative.size();
-      size_t namesMark = localNames.size();
+      size_t namesMark = localNames.size(), valuesMark = templateValueNames.size();
       Stmt* s = parseStatementInner();
       if (!s || s->kind != NodeKind::DeclStmt)
+      {
         localNames.resize(namesMark); // an if's, a for's, a handler's names are its own
+        templateValueNames.resize(valuesMark);
+      }
       if (!inRecovery && s && everyAlternative.size() > everyMark && !roles) // (format mode reads the statement as written)
       {
         // `u[]` (design.md 8.5): the statement once per alternative of the typed union u, in a switch on its tag. Its
@@ -12076,7 +12093,7 @@ namespace
         return l;
       }
       uint32_t bodyAt = pos;
-      LocalNamesMark lambdaNames{localNames, localNames.size()};
+      LocalNamesMark lambdaNames(*this);
       declareLocals(l->templateParams);
       declareLocals(l->params);
       for (const LambdaCapture& c : l->captures)
@@ -12445,7 +12462,8 @@ namespace
     std::vector<std::pair<uint32_t, Token>> splits; // '>>' tokens split in place, for undo on backtrack.
     std::vector<NamePart> partScratch; // Reused by parseQualifiedName (which may recurse).
     std::vector<uint32_t> templateTypeNames; // type parameters of the templates being parsed: known type names
-    std::vector<uint32_t> templateValueNames; // their parameters declared `type name`: names of no template
+    // Their parameters declared `type name`, and the constants of the blocks being parsed (declareLocal): names of no template.
+    std::vector<uint32_t> templateValueNames;
     // kpp's own sources: the names the blocks being parsed declare, in order, each a type (a local `using`, typedef, class
     // or enumeration, a type parameter of a lambda or a for constexpr) or not (a variable, a structured binding, a
     // lambda's parameter or init-capture, a handler's parameter, a for constexpr's value): `(SizeType)-1` casts where
