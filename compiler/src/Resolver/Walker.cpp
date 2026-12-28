@@ -538,8 +538,7 @@ auto GlobalScope::Impl::copyElementBodies(ForConstexprStmt* f, const std::vector
     indexLocalTypes(copy, scope, function);
     bodies.data[i] = copy;
   }
-  f->innerLoops = {arena.array(inner.data(), inner.size()), uint32_t(inner.size())};
-  f->elementBodies = bodies;
+  setElementBodies(f, bodies, {arena.array(inner.data(), inner.size()), uint32_t(inner.size())});
 }
 
 auto GlobalScope::Impl::Walker::walkForConstexprList(ForConstexprStmt* f) -> void
@@ -594,7 +593,7 @@ auto GlobalScope::Impl::Walker::walkElementCopies(ForConstexprStmt* f) -> void
       copier.forConstants = copier.keepClosures = true;
       body = copier.statement(f->body);
     }
-    f->elementBodies = bodies;
+    setElementBodies(f, bodies, {}); // (no copy's own mark is on anything in them)
   }
   Subst bound = activeSubst ? *activeSubst : Subst{};
   const Subst* const saved = activeSubst;
@@ -26432,11 +26431,11 @@ auto GlobalScope::Impl::Walker::noteUnderlying(EnumDecl* e) -> void
 // The type that this walk finds for v, whose declaration leaves it, or the names in it, to the walk. Where v is the copy of a variable of
 // a function that a constant calls before the function's own walk, it is that one's too: `for (auto x : all) { struct Local {
 // decltype(x) held; }; ... }` declares one Local, which the copy keeps (localTypesKept) and which names the function's x. (Not what one
-// element of a loop or of an expansion makes it.)
+// element of a loop or of an expansion makes it in nodes that all the elements share.)
 auto GlobalScope::Impl::Walker::typeVariable(VariableDecl* v, const Ty* t) -> void
 {
   v->cachedType.store(t, std::memory_order_release);
-  if (!originalVariables || probing || retypingElements || elementWalks || !expansionTrail.empty() || types.isDependent(t) || Impl::mentionsUnknown(t))
+  if (!originalVariables || probing || retypingElements || inPlaceWalks || !expansionTrail.empty() || types.isDependent(t) || Impl::mentionsUnknown(t))
     return;
   const auto it = originalVariables->find(v);
   if (it == originalVariables->end())
@@ -26828,7 +26827,9 @@ auto GlobalScope::Impl::Walker::walkStmtUnchecked(Stmt* s) -> void
           {
             const bool ownBody = i < f->elementBodies.size(); // (fewer copies: copyElementBodies)
             Restore kept(localTypesKept);
-            localTypesKept = localTypesKept && !ownBody; // (a copy that has types of its own)
+            localTypesKept = localTypesKept && (!ownBody || f->bodiesKept); // (else a copy that has types of its own)
+            Restore inPlace(inPlaceWalks);
+            inPlaceWalks += !ownBody;
             // (what the walk rewrites of a body that the next element's walks too is put back, the last one's as well: a
             // constant's run and the code generator type the body for each element again, from it as it is written)
             ElementRewrites rewrites;
