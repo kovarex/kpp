@@ -4390,7 +4390,7 @@ static void walkCodeOf(Impl& impl, Walker& w, FunctionDecl* f, const Arguments& 
 
 const Ty* GlobalScope::typeFunctionFor(FunctionDecl* f, FunctionDecl* nodes, const TemplateArgs& args, const Ty* objectType,
                                        const InstanceCopier* copier, bool retypingElements, bool keepBranches, const std::vector<Stmt*>* path,
-                                       bool checked, Rewrites* rewrites)
+                                       bool checked, Rewrites* rewrites, const Ty** result)
 {
   Impl& impl = *this->impl;
   if (!f->file || !f->file->tokens)
@@ -4418,13 +4418,9 @@ const Ty* GlobalScope::typeFunctionFor(FunctionDecl* f, FunctionDecl* nodes, con
   }
   if (copier)
     impl.indexCopy(*copier, nodes, w.scope, &of.args, nodes); // the copy's local classes and enums: scopes of their own members
-  w.returnFrames.push_back(nullptr);
-  w.walkDecl(nodes);
-  const Ty* deduced = w.returnFrames.back();
-  w.returnFrames.pop_back();
-  if (!deduced)
-    return nullptr;
-  return impl.deducedShape(nodes->returnType && !nodes->trailingReturn ? w.typeOf(nodes->returnType) : nullptr, deduced);
+  const Ty* own = nullptr;
+  w.walkInstance(nodes, result ? *result : own);
+  return result ? *result : own;
 }
 
 void GlobalScope::retypeFor(FunctionDecl* f, const TemplateArgs& args, const Ty* objectType, bool packElement, const std::vector<Stmt*>* path,
@@ -4633,7 +4629,7 @@ auto GlobalScope::Impl::functionInstance(FunctionDecl* f, const TemplateArgs& ar
   noteCopied(record);
   // (an instance that no walk asked for, as no call names it: a conversion function, a destructor, an operator that a defaulted
   // one calls. Its errors are said as those of the others, where code generation emits it.)
-  record->deducedReturn = outer->typeFunctionFor(f, copy, args, objectType, &copier, false, false, nullptr, true);
+  record->deducedReturn = outer->typeFunctionFor(f, copy, args, objectType, &copier, false, false, nullptr, true, nullptr, &record->deducedReturn);
   markBuilt(record->state);
   return record;
 }
@@ -6899,11 +6895,7 @@ void GlobalScope::Impl::checkAgain(InstanceRecord* r)
     member.rootToken = rc.rootToken;
     member.locals.items = rc.locals;
     member.locals.classFrames = rc.classFrames;
-    member.returnFrames.push_back(nullptr);
-    member.walkDecl(copy);
-    const Ty* deduced = member.returnFrames.back();
-    member.returnFrames.pop_back();
-    r->deducedReturn = deduced ? deducedShape(copy->returnType && !copy->trailingReturn ? member.typeOf(copy->returnType) : nullptr, deduced) : nullptr;
+    member.walkInstance(copy, r->deducedReturn);
     mine.instExprsTyped += mine.exprsTyped;
     mine.instExprsDependent += mine.exprsDependent;
     mine.instExprsUnknown += mine.exprsUnknown;

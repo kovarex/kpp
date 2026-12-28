@@ -1,0 +1,77 @@
+// spec: after the first `return` of a function with a deduced result a `requires` in it holds for what its own call gives, and an overload is chosen by whether that is an lvalue
+// found 2026-12-28: with a table of the uses of a function's own call: the lines were `class 0 0 number 0 pointer 1 2`, `reference 1 2` and `lambda 0 0`, silently, as the call had no type
+// [dcl.spec.auto.general]
+struct Turn
+{
+  i32 v = 1;
+  i32 w = 0;
+  Turn operator+(const Turn& o) const { return Turn{this.v + o.v, this.w}; }
+};
+struct Node
+{
+  Turn turn;
+  Node* next = nullptr;
+};
+i32 taken(const Node&) { return 1; }
+i32 taken(Node&&) { return 2; }
+
+template<typename T>
+auto ofClass(T n)
+{
+  if (n < 1)
+    return Turn{0, 0};
+  const i32 member = requires { ofClass(n - 1).v; } ? 1 : 0;
+  const i32 sum = requires { ofClass(n - 1) + ofClass(n - 2); } ? 1 : 0;
+  return Turn{member, sum};
+}
+template<typename T>
+auto ofNumber(T n)
+{
+  if (n < 1)
+    return 0;
+  if constexpr (requires { ofNumber(n - 1) + 1; } && !requires { ofNumber(n - 1).v; })
+    return 11;
+  return 0;
+}
+template<typename T>
+auto ofPointer(T* of)
+{
+  if (!of->next)
+    return of;
+  if constexpr (requires { ofPointer(of->next)->turn; } && requires { *ofPointer(of->next); })
+    of->turn.v = 11;
+  of->turn.w = taken(*ofPointer(of->next));
+  return ofPointer(of->next);
+}
+template<typename T>
+auto& ofReference(T& of)
+{
+  if (!of.next)
+    return of;
+  if constexpr (requires { ofReference(*of.next).turn; })
+    of.turn.v = 22;
+  of.turn.w = taken(ofReference(*of.next));
+  return ofReference(*of.next);
+}
+
+i32 main()
+{
+  Turn a = ofClass(3);
+  Node nodes[2];
+  nodes[0].next = &nodes[1];
+  ofPointer(&nodes[0]);
+  std::println("class ", a.v, " ", a.w, " number ", ofNumber(3), " pointer ", nodes[0].turn.v, " ", nodes[0].turn.w);
+  ofReference(nodes[0]);
+  std::println("reference ", nodes[0].turn.v, " ", nodes[0].turn.w);
+  auto lambda = [](i32 n, auto&& self)
+  {
+    if (n < 1)
+      return Turn{0, 0};
+    const i32 member = requires { self(n - 1, self).v; } ? 1 : 0;
+    const i32 sum = requires { self(n - 1, self) + self(n - 2, self); } ? 1 : 0;
+    return Turn{member, sum};
+  };
+  Turn b = lambda(3, lambda);
+  std::println("lambda ", b.v, " ", b.w);
+  return 0;
+}
