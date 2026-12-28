@@ -1,0 +1,24 @@
+// spec: a call of a parenthesised name of functions that a using-declaration brings to a namespace, `(twice)(4)`, chooses among them by its arguments as `twice(4)` does ([over.call.func]), beside the namespace's own functions too and through a private using-declaration
+// factorio: none; until 2026-12-28 "names several functions ..., and nothing here gives the type that chooses one of them"
+namespace lib
+{
+  i32 twice(i32 v) { return v * 2; }
+  f64 twice(f64 v) { return v * 2 + 0.5; }
+  i32 half(i32 v) { return v / 2; }
+}
+using lib::twice;
+private using lib::half;
+i32 half(const char*) { return 100; }
+
+namespace shop
+{
+  using lib::twice;
+  i32 twice(const char*) { return 7; }
+  i32 all() { return (twice)(4) + (twice)("a") + i32((twice)(1.0)); }
+}
+
+int main()
+{
+  std::println((twice)(4), " ", (twice)(1.0), " ", (half)(8), " ", (half)("a"), " ", ((twice))(5), " ", shop::all(), " ", (shop::twice)(3));
+  return 0;
+}

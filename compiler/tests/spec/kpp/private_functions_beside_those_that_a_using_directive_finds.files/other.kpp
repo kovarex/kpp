@@ -1,0 +1,7 @@
+// What another file declares: a call that the private function takes too, and this one better, is an error; here each takes its own.
+namespace lib
+{
+  i32 load(const Circle&) { return 5; }
+}
+private i32 pick(const char*) { return 7; }
+i32 otherPicks() { return pick("a") * 10 + pick(1); }

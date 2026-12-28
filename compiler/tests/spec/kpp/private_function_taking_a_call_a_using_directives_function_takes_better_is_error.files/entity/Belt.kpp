@@ -1,0 +1,2 @@
+private(package) i32 load(const Shape& s) { return s.id + 40; }
+i32 beltKinds() { return load(Circle()); }

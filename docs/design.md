@@ -2689,9 +2689,10 @@ Not built yet, in this order, each a change of its own:
   packages', its library's, then the namespace's; a package under another hides the other's name in turn. A
   scoped library's name is not found as `zlib::name` by its users either.
 - Functions join along the chain: a call in a package's files has the package's functions, its parent packages' and
-  its library's beside the program's of the name, each hiding the wider one of its parameters; a call that the
-  narrower function takes and a wider one takes better is the file's error, naming both ("takes the package's
-  private(package) int32(const Base&) ..., and the global int32(const Derived&) ... better").
+  its library's beside the program's of the name, and those that a using-directive finds there, each hiding the wider
+  one of its parameters, and so has a function pointer that the name is given to; a call that the narrower function
+  takes and a wider one takes better is the file's error, naming both ("takes the package's private(package)
+  int32(const Base&) ..., and the global int32(const Derived&) ... better").
 - A package's or a library's name is one entity in all its files: two of its files that define it are the clash
   error, as for the program's names, and its declarations state one audience ("'limit' is declared private(package)
   here and without private at PATH:LINE: in the files of its audience a name has one audience, which the other
@@ -2831,16 +2832,21 @@ by one, again at every upstream update.
   ("'geometry::helper' is private to PATH").
 - A private function is a candidate of its file's calls (`helper(x)`, `::helper(x)`; in a namespace also
   `geometry::helper(x)` and a call that finds it through an argument's namespace) beside the global functions of its
-  name (the namespace's), less a global one of its parameters, which it hides: the whole function overloading decides,
-  not the name alone, as C++ overloads a source file's static function with the functions its headers declare. The
-  private function is called where it takes the call best, a global one where the private one does not take it, and a
-  call the private one takes and a global one takes better is an error ("the call of kind with (const Derived&) takes
-  this file's private int32(const Base&) ..., and the global int32(const Derived&) ... better: rename the private
-  function, or convert the arguments to its parameters"): C++ calls that global function only where the source file
-  includes its declaration, which kpp, seeing every file's global names, cannot tell, so neither is called silently. Of
-  a private and a global function that one file declares, the better is called, as of any two. A
-  private and a global function that take a call equally well are ambiguous, as any two. Elsewhere the private function
-  still hides the global ones (`&helper`, its name as a value).
+  name (the namespace's) and those that a using-directive finds there, less one of its parameters, which it hides: the
+  whole function overloading decides, not the name alone, as C++ overloads a source file's static function with the
+  functions its headers declare. The private function is called where it takes the call best, a global one where the
+  private one does not take it, and a call the private one takes and a global one takes better is an error ("the call
+  of kind with (const Derived&) takes this file's private int32(const Base&) ..., and the global int32(const Derived&)
+  ... better: rename the private function, or convert the arguments to its parameters"): C++ calls that global
+  function only where the source file includes its declaration, which kpp, seeing every file's global names, cannot
+  tell, so neither is called silently. Of a private and a global function that one file declares, the better is
+  called, as of any two. A private and a global function that take a call equally well are ambiguous, as any two.
+- A function pointer, a reference to a function or a constant template parameter that the name is given to takes the
+  one of its type among the same functions: `i32 (*p)(i32) = helper;` is the global `i32 helper(i32)` beside a
+  `private i32 helper(f64)`. Where a private function template's instance has the type and another file's global
+  function too, it is an error, as such a call is ("`helper` names several functions (...), more than one of them a
+  int32(int32) ...: rename the private one"). Where nothing gives a type (`auto p = &helper;`), the private function
+  hides the global ones.
 - A private function template hides a global one of its template parameters, its parameters and its constraints, so a
   specialization in the file is of the private one. A private function that its file declares and never defines stays its
   file's: a use of it is an error ("plain is used, but no definition of it was found"), never a call of another file's

@@ -10964,7 +10964,7 @@ auto GlobalScope::Impl::recordedFunctionType(const NameExpr* n) -> const Ty*
 }
 
 auto GlobalScope::Impl::constFunctionOf(const std::vector<FunctionDecl*>& functions, const QualifiedName& name, const Decl* resolved, const TypeContext& ctx, int depth, const Ty* want,
-                                        bool toMember, bool address, bool& several) -> std::optional<ConstValue>
+                                        bool toMember, bool address, bool& several, const std::vector<Entry>* joined) -> std::optional<ConstValue>
 {
   several = false;
   if (!want && !name.last().hasTemplateArgs && !onlyFunction(functions))
@@ -10972,7 +10972,9 @@ auto GlobalScope::Impl::constFunctionOf(const std::vector<FunctionDecl*>& functi
   std::vector<FunctionOfTarget> matching;
   std::vector<ConstValue> addresses;
   bool twice = false; // (one that is two bases' functions of the type)
-  for (FunctionDecl* f : functions)
+  Lookup all;
+  all.overloads = want ? joined : nullptr;
+  for (FunctionDecl* f : all.overloads ? functionsNamed(all) : functions)
   {
     // (a function that is called on an object is a pointer to a member's alone, which its address is, never its name: [over.over] 3)
     const bool ofObjects = calledOnObject(f);
@@ -10995,6 +10997,9 @@ auto GlobalScope::Impl::constFunctionOf(const std::vector<FunctionDecl*>& functi
   else
     several = std::any_of(matching.begin(), matching.end(), [&](const FunctionOfTarget& m) { return m.function != matching[0].function && !sameFunction(matching[0].function, m.function); });
   several = several || twice;
+  if (all.overloads && best < matching.size())
+    for (const Entry& narrower : narrowerThan(all.overloads, matching[best].function))
+      several = several || std::any_of(matching.begin(), matching.end(), [&](const FunctionOfTarget& m) { return m.function == narrower.decl; });
   return best < matching.size() && !several ? std::optional<ConstValue>(std::move(addresses[best])) : std::nullopt;
 }
 
@@ -11016,7 +11021,8 @@ auto GlobalScope::Impl::constOverloadOfType(NameExpr* n, const Ty* want, const T
     if (FunctionDecl* only = onlyFunction(functions); only && only != n->resolved && !sameFunction(only, static_cast<FunctionDecl*>(n->resolved)))
       return std::nullopt;
   bool several = false;
-  std::optional<ConstValue> chosen = constFunctionOf(functions, n->name, n->resolved, ctx, depth, want, toMember, address, several);
+  std::optional<ConstValue> chosen = constFunctionOf(functions, n->name, n->resolved, ctx, depth, want, toMember, address, several,
+                                                     joinedAudiences(l, functionSymbol(n->name), depth + 1));
   return chosen || several ? std::optional<std::optional<ConstValue>>(std::move(chosen)) : std::nullopt;
 }
 
