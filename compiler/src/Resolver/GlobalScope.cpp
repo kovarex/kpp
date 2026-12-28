@@ -4176,6 +4176,20 @@ void GlobalScope::deduceArgs(FunctionDecl* f, const std::vector<const Ty*>& argT
   }
 }
 
+bool GlobalScope::bindWrittenIn(FunctionDecl* f, NameExpr* name, Decl* context, const TemplateArgs& args, TemplateArgs& bound)
+{
+  return withTypeContextOf(name, context, args, true, [&](const Impl::TypeContext& ctx)
+  {
+    Subst s = toSubst(bound);
+    if (!impl->bindWritten(f, name->name.last(), ctx, 0, s))
+      return false;
+    for (Decl* p : f->templateParams)
+      if (const Ty* given = s.find(p))
+        bound.pairs.push_back({p, given});
+    return true;
+  });
+}
+
 bool GlobalScope::deduceArgsFromType(FunctionDecl* f, const Ty* t, TemplateArgs& args)
 {
   Subst s = toSubst(args);
