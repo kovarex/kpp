@@ -470,11 +470,13 @@ auto GlobalScope::Impl::namesNoType(Type* t, const TypeContext& ctx) -> bool
   auto* named = t && t->kind == NodeKind::NamedType ? static_cast<NamedType*>(t) : nullptr;
   if (!named || named->name.empty())
     return false;
-  const Lookup l = lookupTypeName(named, ctx, 0);
+  const Lookup l = named->sizeofOperand ? Lookup{} : lookupTypeName(named, ctx, 0);
   if (l.found == Found::No && boolTraitPart(named->name, ctx.scope, ctx.locals, 0))
     return true; // (`Holder<i32(std::isSame<A, B>)>`)
   bool dependent = false;
-  Decl* d = l.ambiguousWith ? nullptr : throughUsing(l.decl, 0, &dependent); // (`using Base::LIMIT;` of a class)
+  Decl* d = named->sizeofOperand ? sizeofOperandDecl(named, ctx, 0) // (a parameter of the function too: `sizeof(x[N])`)
+            : l.ambiguousWith    ? nullptr
+                                 : throughUsing(l.decl, 0, &dependent); // (`using Base::LIMIT;` of a class)
   if (!d || dependent)
     return false;
   switch (d->kind)
@@ -506,15 +508,20 @@ auto GlobalScope::Impl::onlyCallReading(FunctionType* f, const TypeContext& ctx)
   return false;
 }
 
+auto GlobalScope::Impl::expressionReading(Node* n, const TypeContext& ctx) -> Expr*
+{
+  if (auto* called = n && n->kind == NodeKind::FunctionType ? static_cast<FunctionType*>(n) : nullptr)
+    return called->asCall && onlyCallReading(called, ctx) ? called->asCall : nullptr;
+  auto* indexed = n && n->kind == NodeKind::ArrayType ? static_cast<ArrayType*>(n) : nullptr;
+  return indexed && indexed->asIndex && namesNoType(indexed, ctx) ? indexed->asIndex : nullptr;
+}
+
 auto GlobalScope::Impl::openArgument(Node* a, const TypeContext& around, int depth) -> const Ty*
 {
   TypeContext ctx = around;
   ctx.ofPart = false; // (the parameter that it meets, a template's perhaps, is not known)
-  // (`table[2]` and `count(1)`, types to the parser: the constants that they are, where a name of the type is no type)
-  if (auto* indexed = a && a->kind == NodeKind::ArrayType ? static_cast<ArrayType*>(a) : nullptr; indexed && indexed->asIndex && namesNoType(indexed, ctx))
-    a = indexed->asIndex;
-  else if (auto* called = a && a->kind == NodeKind::FunctionType ? static_cast<FunctionType*>(a) : nullptr; called && called->asCall && onlyCallReading(called, ctx))
-    a = called->asCall;
+  if (Expr* read = expressionReading(a, ctx))
+    a = read;
   else if (auto* named = a && a->kind == NodeKind::NamedType ? static_cast<NamedType*>(a) : nullptr;
            named && !named->elaborated && !named->name.empty() && !named->name.last().hasTemplateArgs)
     if (const Lookup l = lookupTypeName(named, ctx, depth + 1); l.decl && !l.openPart)
@@ -6033,6 +6040,12 @@ auto GlobalScope::Impl::parameterPackNamed(const Node* n, const LocalStack* loca
   Decl* d = n->kind == NodeKind::NameExpr ? static_cast<const NameExpr*>(n)->resolved : static_cast<const NamedType*>(n)->resolved; // (`sizeof(ps)`: a type)
   if (!d && locals)
     d = locals->find(name.parts[0].symbol);
+  // (a function's own, named in its signature by a call above it, before a walk has bound the names there: `sizeof(ps)`, `ps.size`)
+  const Decl* code = !d && locals ? locals->code : nullptr;
+  if (code && code->kind == NodeKind::FunctionDecl && (n->kind == NodeKind::NameExpr || static_cast<const NamedType*>(n)->sizeofOperand))
+    for (Decl* p : static_cast<const FunctionDecl*>(code)->params)
+      if (p && p->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(p)->name == name.parts[0].symbol)
+        d = p;
   return d && d->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(d)->isPack ? d : nullptr;
 }
 

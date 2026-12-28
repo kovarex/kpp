@@ -5063,29 +5063,39 @@ auto GlobalScope::Impl::constrained(const FunctionDecl* f) -> bool
 
 auto GlobalScope::Impl::nonPositiveArrayBound(FunctionDecl* f, const Subst& deduced) -> std::optional<int64_t>
 {
-  std::vector<Expr*> bounds;
-  auto look = [&](Type* t) {
-    if (t)
-      forEachNode(t, [&](Node* n) {
-        if (Expr* size = n->kind == NodeKind::ArrayType ? static_cast<ArrayType*>(n)->size : nullptr; size && size->kind != NodeKind::LiteralExpr)
-          bounds.push_back(size);
-      });
-  };
-  look(f->returnType);
-  look(f->trailingReturn);
+  std::vector<Node*> written{f->returnType, f->trailingReturn};
   for (Decl* p : f->params)
-    if (p && p->kind == NodeKind::ParamDecl)
-      look(static_cast<ParamDecl*>(p)->type);
-  if (bounds.empty())
+    written.push_back(p && p->kind == NodeKind::ParamDecl ? static_cast<ParamDecl*>(p)->type : nullptr);
+  auto boundOf = [](Node* n) -> Expr* {
+    Expr* size = n->kind == NodeKind::ArrayType ? static_cast<ArrayType*>(n)->size : nullptr;
+    return size && size->kind != NodeKind::LiteralExpr ? size : nullptr;
+  };
+  bool computed = false;
+  for (Node* t : written)
+    if (t)
+      forEachNode(t, [&](Node* n) { computed = computed || boundOf(n); });
+  if (!computed)
     return std::nullopt;
   DeclContext dc;
   declContextFor(f, dc);
   TypeContext ctx{dc.scope, &dc.params, &deduced, f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view()};
   ctx.function = f; // (`char (&)[sizeof(t) / sizeof(t[0]) + 1]`: its parameters, sizeofOperandDecl)
-  for (Expr* size : bounds)
-    if (std::optional<int64_t> n = constEval(size, ctx); n && *n <= 0)
-      return n;
-  return std::nullopt;
+  std::optional<int64_t> wrong;
+  std::function<void(Node*)> look = [&](Node* root) {
+    forEachNodeExcept(root, [&](Node* n) {
+      if (wrong)
+        return;
+      if (Expr* read = expressionReading(n, ctx)) // (`Num<TABLE[N]>`, `sizeof(t[N])`: what stands in its brackets is no bound)
+        look(read);
+      else if (Expr* size = boundOf(n))
+        if (std::optional<int64_t> bound = constEval(size, ctx); bound && *bound <= 0)
+          wrong = bound;
+    }, [&](Node* n) { return expressionReading(n, ctx) != nullptr; });
+  };
+  for (Node* t : written)
+    if (t && !wrong)
+      look(t);
+  return wrong;
 }
 
 auto GlobalScope::Impl::constrainedName(const FunctionDecl* f) const -> std::string

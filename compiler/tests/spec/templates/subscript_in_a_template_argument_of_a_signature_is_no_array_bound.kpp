@@ -1,0 +1,59 @@
+// spec: `TABLE[N]` as a template argument is the constant that stands at N, whatever N is, 0 too, where a declaration writes it: in a function's parameters and result, an alias, a requires clause, a default argument, a pack; as an argument of a call there, `twice(TABLE[N])`, and in a partial specialization; an array's own bound of 0, `u8 (*)[N]`, makes no function of the template ([temp.deduct.general] 11)
+// factorio: none; until 2026-12-28 `Num<TABLE[N]>` with N = 0 was taken for an array of no length and its template left out: the function beside it ran, silently (2 for each 1 of the lines `0:` here)
+template<usize N> struct Num { static constexpr i32 VALUE = i32(N); };
+template<usize... Ns> struct Sum { static constexpr i32 VALUE = i32((Ns + ... + 0)); };
+constexpr usize TABLE[3] = {5, 6, 7};
+constexpr usize GRID[2][2] = {{1, 2}, {3, 4}};
+template<typename T> struct Host { static constexpr usize ROW[2] = {sizeof(T), 9}; };
+constexpr usize twice(usize n) { return n * 2; }
+
+template<i32 N> i32 given(Num<TABLE[N]>*) { return Num<TABLE[N]>::VALUE; }
+template<i32 N> i32 given(...) { return -1; }
+
+template<i32 N> i32 defaulted(i32, Num<GRID[N][N]>* = nullptr) { return Num<GRID[N][N]>::VALUE; }
+template<i32 N> i32 defaulted(...) { return -1; }
+
+template<i32 N, typename T> auto result(T) -> Num<Host<T>::ROW[N]> { return {}; }
+template<i32 N> Num<77> result(...) { return {}; }
+
+template<i32 N> i32 called(Num<twice(TABLE[N])>*) { return Num<twice(TABLE[N])>::VALUE; }
+template<i32 N> i32 called(...) { return -1; }
+
+template<i32 N> using At = Num<TABLE[N]>;
+template<i32 N> i32 alias(At<N>*) { return At<N>::VALUE; }
+template<i32 N> i32 alias(...) { return -1; }
+
+template<i32 N> requires (Num<TABLE[N]>::VALUE > 0) i32 clause(i32) { return Num<TABLE[N]>::VALUE; }
+template<i32 N> i32 clause(...) { return -1; }
+
+template<i32 N, usize M = TABLE[N]> i32 value(i32) { return i32(M); }
+template<i32 N> i32 value(...) { return -1; }
+
+template<i32... Is> i32 pack(Sum<TABLE[Is]...>*) { return Sum<TABLE[Is]...>::VALUE; }
+template<i32... Is> i32 pack(...) { return -1; }
+
+template<i32 N> i32 bound(u8 (*)[N]) { return N; }
+template<i32 N> i32 bound(...) { return -1; }
+
+template<i32 N, typename T> struct Pick { static constexpr i32 VALUE = -1; };
+template<i32 N> struct Pick<N, Num<TABLE[N]>> { static constexpr i32 VALUE = N; };
+
+struct Row
+{
+  template<i32 N> i32 at(Num<TABLE[N]>*) const { return Num<TABLE[N]>::VALUE; }
+  template<i32 N> i32 at(...) const { return -1; }
+};
+
+template<i32 N> void show()
+{
+  std::println(N, ": ", given<N>(nullptr), " ", defaulted<N>(1), " ", decltype(result<N>(i64(1)))::VALUE, " ",
+               called<N>(nullptr), " ", alias<N>(nullptr), " ", clause<N>(1), " ", value<N>(1), " ", pack<N, N>(nullptr), " ",
+               bound<N>(nullptr), " ", Pick<N, Num<TABLE[N]>>::VALUE, " ", Row().at<N>(nullptr));
+}
+
+i32 main()
+{
+  show<0>();
+  show<1>();
+  return 0;
+}

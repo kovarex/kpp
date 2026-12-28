@@ -107,7 +107,9 @@ Clang's model, one file at a time with every name declared before its use, canno
     drops it (`VoidT<Size<sizeof(T::field)>>`), and so does a template's own constant parameter: `f<300>(nullptr)` of a
     `template<i32 N> i32 f(Small<N>*)`, where Small's parameter is a u8. So it is in a constant parameter's type, a
     default template argument, a requirement, a partial specialization's pattern, a deduction guide, a constructor that
-    deduces its class's arguments and the signature of a generic lambda, which then takes no call.
+    deduces its class's arguments and the signature of a generic lambda, which then takes no call. What the parser reads
+    as an array's type and as a subscript is the subscript where its name is no type's, and no length is judged there:
+    `Num<TABLE[N]>` with an N of 0, `Num<twice(TABLE[N])>`, `sizeof(x[N])` of a parameter x.
   - So does a template argument written in an expression of the signature, a call's explicit one or a name's
     (`decltype(tag<typename T::Row>(0))`, `Holder<T::count>::value`): one that names nothing for the deduced arguments
     removes the candidate, and the call is never of another overload with the argument left out.

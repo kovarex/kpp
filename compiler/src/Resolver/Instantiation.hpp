@@ -528,6 +528,11 @@
   // what is no type (`Holder<std::size(values)>`): the call is all it can be.
   bool onlyCallReading(FunctionType* f, const TypeContext& ctx);
 
+  // The expression that the type node n is where a name in it is no type, for the parser read its tokens both ways: a template argument
+  // `table[2]` or `twice(N)`, the operand of `sizeof(x[N])` (ArrayType::asIndex, FunctionType::asCall). Null where it is the type: whoever
+  // judges a written type (its bounds, what its parts are) asks this first, for a subscript is no bound.
+  Expr* expressionReading(Node* n, const TypeContext& ctx);
+
   // The member template of the class in, or of a base's, applied to args; null where it has none.
   const Ty* memberApplied(const Ty* in, uint32_t symbol, const std::vector<const Ty*>& args, int depth);
   // The member template of the class in, or of a base's, itself (`Take<T::template With>`); null where it has none.
@@ -792,9 +797,9 @@
   // Whether a pack expansion's pattern is the pack alone (`Args...`).
   static bool isBarePack(const Type* pattern);
 
-  // The function's parameter pack that the name n is (`values`), as the walk bound it or else among locals; and whether an
-  // expression names one of which ctx binds one element (`f(values)`, `sizeof(values)`; not one that an expansion inside the
-  // expression expands, `f(values...)`, `sizeof...(values)`).
+  // The function's parameter pack that the name n is (`values`), as the walk bound it or else among locals and the parameters of the
+  // function whose code asks; and whether an expression names one of which ctx binds one element (`f(values)`, `sizeof(values)`; not one
+  // that an expansion inside the expression expands, `f(values...)`, `sizeof...(values)`).
   static Decl* parameterPackNamed(const Node* n, const LocalStack* locals);
   bool namesElement(Expr* e, const TypeContext& ctx);
 

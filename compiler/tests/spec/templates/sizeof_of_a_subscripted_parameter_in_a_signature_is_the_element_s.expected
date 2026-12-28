@@ -1,0 +1,6 @@
+above: 2 2, 12 12, 8 8, constant: 2 12 8
+result: 3 3 13 13, clause: 2 2, default: 12 12
+elements: 22 22
+below: 2 2, 12 12, 8 8, constant: 2 12 8
+result: 3 3 13 13, clause: 2 2, default: 12 12
+elements: 22 22

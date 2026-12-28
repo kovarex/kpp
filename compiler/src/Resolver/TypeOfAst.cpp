@@ -940,11 +940,15 @@ auto GlobalScope::Impl::writtenForms(Node* n, Decl* code, const Subst* naming, c
     case NodeKind::RRefType: part(TypeRole::Referenced, static_cast<RRefType*>(n)->referenced); return all;
     case NodeKind::ConstType: in(static_cast<ConstType*>(n)->inner); return all;
     case NodeKind::ArrayType:
+      if (Expr* read = expressionReading(n, ctx)) // (`Num<TABLE[N]>`, `sizeof(x[N])`: a subscript, which may be 0)
+        return expressionTypesForm(read, code, naming, ctx, depth, note);
       part(TypeRole::Element, static_cast<ArrayType*>(n)->element);
       if (Expr* size = static_cast<ArrayType*>(n)->size; size && size->kind != NodeKind::LiteralExpr)
         constantTaken(size, nullptr, 0, 0, code, naming, ctx, depth, note, all);
       return all;
     case NodeKind::FunctionType:
+      if (Expr* read = expressionReading(n, ctx)) // (`Num<twice(TABLE[N])>`: a call)
+        return expressionTypesForm(read, code, naming, ctx, depth, note);
       part(TypeRole::Result, static_cast<FunctionType*>(n)->result);
       for (Decl* p : static_cast<FunctionType*>(n)->params)
         if (auto* param = p && p->kind == NodeKind::ParamDecl ? static_cast<ParamDecl*>(p) : nullptr; param && param->isPack)
