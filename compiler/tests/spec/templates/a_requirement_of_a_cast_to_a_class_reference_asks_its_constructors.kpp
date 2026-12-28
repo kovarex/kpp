@@ -1,0 +1,69 @@
+// spec: a requirement of a cast to a reference to a class holds where a constructor marked implicit takes the operand, one alone, and holds for a const operand too: the reference is bound to the temporary it makes
+// factorio: none; until 2026-12-29 it held where two take it equally well and for a lambda or a function that none takes, and `static_cast<Number&&>(constNumber)` was an error
+extern "C" i32 printf(const char* format, ...);
+struct Number
+{
+  implicit Number(i32 given) : value(given) {}
+
+  i32 value;
+};
+struct Two
+{
+  implicit Two(i16 number) : value(number) {}
+  implicit Two(bool flag) : value(flag) {}
+
+  i32 value;
+};
+struct Id
+{
+  Id(i32 given) : value(given) {}
+
+  i32 value;
+};
+struct Callback
+{
+  implicit Callback(i32 (*given)(i32)) : value(given(1)) {}
+
+  i32 value;
+};
+struct Any
+{
+  template<typename T> implicit Any(const T& given) : value(i32(sizeof(given))) {}
+
+  i32 value;
+};
+template<typename C, typename T> concept ToConst = requires(T& t) { static_cast<const C&>(t); };
+template<typename C, typename T> concept ToRvalue = requires(T& t) { static_cast<C&&>(t); };
+template<typename C, typename T> concept Written = requires(T& t) { (C&&)t; };
+i32 plain(i32 x) { return x + 1; }
+template<typename C, typename T> void print(T& t)
+{
+  (void)t;
+  printf("%d%d ", ToConst<C, T>, ToRvalue<C, T>);
+}
+template<typename T> void each(T& t)
+{
+  print<Number>(t);
+  print<Two>(t);
+  print<Id>(t);
+  print<Callback>(t);
+  print<Any>(t);
+  printf("\n");
+}
+i32 main()
+{
+  i32 number = 5;
+  const i32 fixed = number;
+  i16 small = 6;
+  auto lambda = [](i32 x) { return x + 2; };
+  auto holding = [number](i32 x) { return x + number; };
+  each(number);
+  each(fixed);
+  each(small);
+  each(lambda);
+  each(holding);
+  each(plain);
+  static_assert(Written<Number, const i32> && Written<Any, const i32>);
+  printf("%d %d %d\n", static_cast<Number&&>(fixed).value, static_cast<const Any&>(small).value, static_cast<Two&&>(small).value);
+  return 0;
+}

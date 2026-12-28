@@ -1,0 +1,23 @@
+// spec: a cast to a reference to a class, whose operand converts to the class, is bound to the temporary that the constructor makes which a copy-initialization takes; two that take it equally well make it ambiguous
+// factorio: none; until 2026-12-29 `(const Two&)number` was code generation's error alone, and a requirement of it held
+// error: a_cast_to_a_reference_that_two_constructors_take_is_error.kpp:19: error: copy-initialising Two from int32 is ambiguous: more than one of its constructors takes it as well
+// error: a_cast_to_a_reference_that_two_constructors_take_is_error.kpp:20: error: copy-initialising Two from int32 is ambiguous: more than one of its constructors takes it as well
+// error: a_cast_to_a_reference_that_two_constructors_take_is_error.kpp:21: error: copy-initialising Two from int32 is ambiguous: more than one of its constructors takes it as well
+extern "C" i32 printf(const char* format, ...);
+class Two
+{
+public:
+  implicit Two(i16 number) : value(number) {}
+  implicit Two(bool flag) : value(flag) {}
+
+  i32 value;
+};
+i32 main()
+{
+  i32 number = 5;
+  const i32 fixed = number;
+  printf("%d\n", ((const Two&)number).value);
+  printf("%d\n", static_cast<const Two&>(number).value);
+  printf("%d\n", static_cast<Two&&>(fixed).value);
+  return 0;
+}

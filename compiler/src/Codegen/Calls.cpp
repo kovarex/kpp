@@ -2787,8 +2787,18 @@ auto codegen::Emitter::castConstructs(const Ty* to, Expr* operand, Node* at) -> 
 {
   const Ty* referenced = types.stripRef(to);
   const Ty* t = types.unqualified(referenced);
-  return (to->kind == TyKind::RRef || referenced->isConst) && isClass(t) && !types.isDependent(t) && !declaredOnly(t) && operand->ty && operand->ty->isKnown() &&
-         (typedUnionOf(t, at) || findConstructor(t, {argumentType(operand, operand->ty, types)}, at, {}, true));
+  if ((to->kind != TyKind::RRef && !referenced->isConst) || !isClass(t) || types.isDependent(t) || declaredOnly(t) ||
+      !operand->ty || !operand->ty->isKnown())
+    return false;
+  if (typedUnionOf(t, at))
+    return true;
+  using By = GlobalScope::ObjectFrom::By;
+  const Ty* given = argumentType(operand, operand->ty, types);
+  const By by = objectFromOf(t, given, true, at).by;
+  if (by == By::Ambiguous) // (until 2026-12-29 `(const T&)number` read the number's bytes as a T then, silently)
+    fail(at, "the construction of " + types.toString(t, &symbols) + " from (" + types.toString(given, &symbols) + ") " +
+               std::string(ambiguousConstruction));
+  return by == By::Constructor;
 }
 
 auto codegen::Emitter::convertedTemporary(const Ty* cls, Expr* arg, Node* at, bool kept) -> std::string

@@ -2359,6 +2359,7 @@ auto GlobalScope::Impl::Walker::checkCastConst(NamedCastExpr* c, const Ty* from,
   // bound to what converts the operand, not to it)
   if (const Ty* s = types.unqualified(source), *t = types.unqualified(target); c->castKind == Kw::static_cast_ && to->isReference())
     if ((s->kind == TyKind::Class && s != t && !impl.isBaseClass(s, t) && !impl.isBaseClass(t, s)) ||
+        (s->kind != TyKind::Class && t->kind == TyKind::Class && !impl.isBaseClass(s, t)) || // (until 2026-12-29 an error)
         ((s->isScalar() || s->kind == TyKind::Array || Impl::lambdaOf(s)) && t->isScalar() && !types.similar(s, t) &&
          (to->kind == TyKind::RRef || target->isConst)))
       return;
@@ -12065,12 +12066,18 @@ auto GlobalScope::Impl::Walker::castConstructs(const Ty* t, Expr* operand, const
     const Ty* given = typed ? argumentType(operand, operand->ty, types) : nullptr;
     const Ty* from = given ? types.unqualified(types.stripRef(given)) : nullptr;
     if (!from || c->kind != TyKind::Class || c->isBraceList() || Impl::lambdaOf(c) || typedUnionOf(c) || (c->decl && (c->decl->attributes & ATTR_Draft)) ||
-        !(from->isScalar() || from->kind == TyKind::Array) || (cStyle && given->kind == TyKind::LRef))
+        from->kind == TyKind::Class || from->kind == TyKind::Pack) // (a pack: the pattern of an expansion of no element)
       return true;
     if (!impl.bindsTemporary(t))
       return true; // (it binds none that a constructor makes: castFormed's error)
+    // The temporary that a converting constructor makes, by the choice that code generation makes (until 2026-12-29 a requirement
+    // held where two constructors take the operand equally well, and one of a lambda or a function that no constructor takes).
+    using By = GlobalScope::ObjectFrom::By;
+    const By by = impl.objectFrom(c, given, true).by;
+    if (cStyle && given->isReference() && by == By::Nothing)
+      return true; // (the operand's own bytes, [expr.cast] 4.4)
     if (probing || substituting)
-      return impl.conversionRank(given, c, 0) < NotViable;
+      return by != By::Nothing && by != By::Ambiguous;
     checkExplicitCopy(given, t, at->token, operand);
     return true;
   }
