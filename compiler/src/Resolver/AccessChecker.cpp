@@ -3058,22 +3058,21 @@ auto GlobalScope::Impl::constCastValue(Type* type, Expr* operand, const TypeCont
   return type ? constCastValue(convertType(type, ctx, depth + 1), operand, ctx, depth, form) : constValue(operand, ctx, depth + 1);
 }
 
-// Whether operand, a name or the address of one, is cast to a pointer or a reference to a function, or to a pointer to a member function: a
-// name of functions is the one of that type then ([over.over] 1).
-static bool castsFunctionName(const Ty* t, const Expr* operand)
+auto GlobalScope::Impl::castFunctionName(const Ty* t, Expr* operand, bool& address) -> NameExpr*
 {
-  auto inner = [](const Expr* e)
+  auto inner = [](Expr* e)
   {
     while (e && e->kind == NodeKind::ParenExpr)
-      e = static_cast<const ParenExpr*>(e)->inner;
+      e = static_cast<ParenExpr*>(e)->inner;
     return e;
   };
-  const Expr* e = inner(operand);
-  if (e && e->kind == NodeKind::UnaryExpr && !static_cast<const UnaryExpr*>(e)->isKeyword && !static_cast<const UnaryExpr*>(e)->postfix &&
-      P(static_cast<const UnaryExpr*>(e)->op) == P::Amp)
-    e = inner(static_cast<const UnaryExpr*>(e)->operand);
+  Expr* e = inner(operand);
+  address = e && e->kind == NodeKind::UnaryExpr && !static_cast<UnaryExpr*>(e)->isKeyword && !static_cast<UnaryExpr*>(e)->postfix &&
+            P(static_cast<UnaryExpr*>(e)->op) == P::Amp;
+  if (address)
+    e = inner(static_cast<UnaryExpr*>(e)->operand);
   const Ty* to = t && (t->kind == TyKind::Pointer || t->kind == TyKind::MemberPointer || t->isReference()) ? t->inner : nullptr;
-  return e && e->kind == NodeKind::NameExpr && to && to->kind == TyKind::Function;
+  return e && e->kind == NodeKind::NameExpr && to && to->kind == TyKind::Function ? static_cast<NameExpr*>(e) : nullptr;
 }
 
 auto GlobalScope::Impl::constCastValue(const Ty* t, Expr* operand, const TypeContext& ctx, int depth, CastForm form) -> std::optional<ConstValue>
@@ -3083,6 +3082,8 @@ auto GlobalScope::Impl::constCastValue(const Ty* t, Expr* operand, const TypeCon
     if (t && types.unqualified(t)->kind == TyKind::Int)
       if (std::optional<int64_t> offset = constMemberOffset(static_cast<UnaryExpr*>(operand)->operand, ctx, depth + 1))
         return constConverted(ConstValue::integer(*offset, types.intType(64, true)), t); // offsetof(T, member)
+  bool address = false;
+  NameExpr* const function = castFunctionName(t, operand, address);
   // `(T)x` and `static_cast<T>(x)` to a class: a temporary T direct-initialized from x ([expr.static.cast] 4, [expr.cast] 4),
   // as `T(x)` is: by T's copy constructor from an object of T, its base's part from an object of a derived class, else by
   // the constructor x chooses. Until 2026-12-01 a copy skipped T's copy constructor (`((Counter)c).n` 5 where run time and
@@ -3109,7 +3110,7 @@ auto GlobalScope::Impl::constCastValue(const Ty* t, Expr* operand, const TypeCon
   // `(u8)token`: its conversion function
   if (form != CastForm::Reinterpret && operand && t && !t->isReference() && types.unqualified(t)->isScalar() && constMayBeObject(operand))
     return constCastOf(operand, t, ctx, depth);
-  std::optional<ConstValue> v = castsFunctionName(t, operand) ? constInitValue(operand, ctx, depth + 1, t) : constValue(operand, ctx, depth + 1);
+  std::optional<ConstValue> v = function ? constInitValue(operand, ctx, depth + 1, t) : constValue(operand, ctx, depth + 1);
   if (!v)
   {
     // `(void)arg;` of a parameter or local of the function being run: a discarded value, which reads nothing

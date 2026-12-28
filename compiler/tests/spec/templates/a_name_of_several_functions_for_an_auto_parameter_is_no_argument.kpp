@@ -1,0 +1,94 @@
+// spec: a name of several functions, or of a function template without its arguments, is no argument of a `template<auto F>`, for nothing chooses: a requirement that writes it does not hold, and a function template or a partial specialization that does is none for it; cast to a function pointer's type it is the function of the type, in a requires clause too
+// factorio: none; until 2026-12-28 each of these lines but `partial` was an error, "cannot be evaluated" or "not a constant"
+i32 over(i32) { return 1; }
+i32 over(i64) { return 2; }
+
+struct Pool
+{
+  static i32 of(i32) { return 3; }
+  static i32 of(i64) { return 4; }
+  static i32 made() { return 5; }
+  i32 at() { return 6; }
+  i32 at() const { return 7; }
+  template<typename V> static i32 many(V) { return 8; }
+};
+
+struct Opened : Pool
+{
+  using Pool::of;
+  using Pool::made;
+  using Pool::at;
+  using Pool::many;
+};
+
+struct Alone
+{
+  static i32 of(i64) { return 9; }
+  static i32 made() { return 10; }
+  i32 at() const { return 11; }
+  static i32 many(i8) { return 12; }
+};
+
+template<auto F> struct Any {};
+template<auto* F> struct Pointer {};
+template<auto... Fs> struct All {};
+template<auto F> i32 given() { return 1; }
+
+template<typename T> i32 of(Any<&T::of>*) { return 1; }
+template<typename T> i32 of(...) { return 2; }
+template<typename T> i32 at(Any<&T::at>*) { return 1; }
+template<typename T> i32 at(...) { return 2; }
+template<typename T> i32 many(Any<&T::many>*) { return 1; }
+template<typename T> i32 many(...) { return 2; }
+template<typename T> i32 pointer(Pointer<&T::of>*) { return 1; }
+template<typename T> i32 pointer(...) { return 2; }
+template<typename T> i32 all(All<&T::made, &T::of>*) { return 1; }
+template<typename T> i32 all(...) { return 2; }
+template<typename T> i32 made(Any<&T::made>*) { return 1; }
+template<typename T> i32 made(...) { return 2; }
+template<typename T>
+void parameter()
+{
+  std::println("parameter ", of<T>(nullptr), at<T>(nullptr), many<T>(nullptr), pointer<T>(nullptr), all<T>(nullptr), made<T>(nullptr));
+}
+
+template<typename T> concept Of = requires { typename Any<&T::of>; };
+template<typename T> concept At = requires { typename Any<&T::at>; };
+template<typename T> concept Many = requires { typename Any<&T::many>; };
+template<typename T> concept Called = requires { given<&T::of>(); };
+template<typename T> concept Made = requires { typename Any<&T::made>; };
+
+template<typename T>
+void requirement()
+{
+  std::println("requirement ", Of<T>, At<T>, Many<T>, Called<T>, Made<T>);
+  std::println("body ", requires { typename Any<&T::of>; }, requires { typename Any<&T::at>; }, requires { given<&T::of>(); }, requires { typename Any<&T::made>; });
+}
+
+template<typename T, typename V = void> struct Kind { static constexpr i32 VALUE = 2; };
+template<typename T> struct Kind<T, std::VoidT<Any<&T::of>>> { static constexpr i32 VALUE = 1; };
+
+using Wide = i32 (*)(i64);
+template<typename T> requires (static_cast<Wide>(&T::of) != static_cast<Wide>(&over)) i32 cast(i32) { return 1; }
+template<typename T> i32 cast(...) { return 2; }
+template<typename T> requires (Wide(T::of) == nullptr) i32 castName(i32) { return 1; }
+template<typename T> i32 castName(...) { return 2; }
+template<typename T> requires (static_cast<i32 (T::*)() const>(&T::at) != nullptr) i32 castMember(i32) { return 1; }
+template<typename T> i32 castMember(...) { return 2; }
+
+template<typename T>
+void print()
+{
+  parameter<T>();
+  requirement<T>();
+  std::println("partial ", Kind<T>::VALUE);
+  std::println("cast ", cast<T>(1), castName<T>(1), castMember<T>(1));
+}
+
+i32 main()
+{
+  print<Pool>();
+  print<Opened>();
+  print<Alone>();
+  return 0;
+}

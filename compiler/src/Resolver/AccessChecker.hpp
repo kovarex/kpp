@@ -671,6 +671,10 @@
   enum class CastForm : uint8_t { Static, C, Reinterpret };
   std::optional<ConstValue> constCastValue(Type* type, Expr* operand, const TypeContext& ctx, int depth, CastForm form = CastForm::Static);
   std::optional<ConstValue> constCastValue(const Ty* t, Expr* operand, const TypeContext& ctx, int depth, CastForm form);
+  // The name that operand, a name or the address of one, is where it is cast to a pointer or a reference to a function, or to a pointer to
+  // a member function, null for any other cast: a name of functions is the one of that type then ([over.over] 1). address: whether an `&`
+  // stands before it.
+  static NameExpr* castFunctionName(const Ty* t, Expr* operand, bool& address);
 
   // Whether this thread's stack has room for more nested evaluation (a megabyte kept spare). Every
   // thread of the front end has the same large stack (host::compilerStack), so the bounds below

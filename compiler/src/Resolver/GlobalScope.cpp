@@ -4382,11 +4382,14 @@ auto GlobalScope::Impl::checkInitializer(VariableDecl* v, const Subst& args, Exp
     const Ty* declared = declaredTypeOf(v, &subst, 0);
     if (declared && declared->isKnown() && !containsAuto(declared) && !mentionsUnknown(declared))
     {
-      w.bindTemplateAddresses(copy, declared);
+      if (!astMentionsAuto(v->type)) // (a type that copy itself gives chooses nothing for it)
+        w.bindTemplateAddresses(copy, declared);
       w.checkInitialization(v, copy, copy->ty ? copy->ty : initTy, declared); // (the type of the function chosen)
       if (!v->parent || v->parent->kind != NodeKind::ClassDecl || (v->flags & DF_Static))
         w.noteDestroyed(copy, declared);
     }
+    // (until 2026-12-28 `static constexpr auto CALL = &T::over;` of several functions was the first of them, silently)
+    w.checkFunctionNamesBound(0);
     // And what it names against their access, in v's class under this instance's arguments, as walkDecl checks a plain
     // class's static member's initializer after it walks it ([class.access] 8: the initializer is in its member's scope).
     // Until 2026-12-02 no one checked an instance's copy: Counted<V>'s `static i32 total = T::secret() + 1;` called V's
