@@ -2232,10 +2232,13 @@
           counts.add("std names qualified with a namespace whose header's using-declaration or directive finds them written std's in a macro's text");
         }
         else if (const DirectiveRange* via = directiveFinding(name, offset, beforeColons, true);
-            via && (via->removed || (libraryTypes && libraryTypes->count(name)) || globalNamed(name)) && !declaredCloser(name, offset, via->at, true, beforeColons))
+            via && via->removed && !beforeColons && !declaredCloser(name, offset, via->at, true, false, true) &&
+            staysBare(name, offset, UINT32_MAX, a < s.size() && (s[a] == '(' || s[a] == '<'), *via))
+          continue;
+        else if (via && (via->removed || (libraryTypes && libraryTypes->count(name)) || globalNamed(name)) && !declaredCloser(name, offset, via->at, true, beforeColons))
         {
           out.append(s, written, start - written);
-          out += via->key;
+          out += namespaceWritten(*via, name);
           written = start;
           qualified = true;
           counts.add(via->removed ? "names of a removed using-directive qualified in a macro's text"
@@ -6637,6 +6640,7 @@
               removeStatementText(t.offset, endOffset(i));
             else
               replace(t.offset, endOffset(i) - t.offset, kept);
+            removedDirectives.push_back({t.offset, endOffset(i), kept, edits.back().offset, edits.back().length});
             continue;
           }
         }
@@ -6653,12 +6657,20 @@
           // until 2026-12-22 they were `metadata::assert(x)`, a call of the number.
           std::string name(spelling(i));
           const bool beforeColons = directiveNameAt(i) || (i + 1 < toks.size() && toks[i + 1].is(P::ColonColon));
-          if (const DirectiveRange* via = directiveFinding(name, t.offset, beforeColons, true);
-              via && (via->removed || (libraryTypes && libraryTypes->count(name)) || globalNamed(name)) &&
-              !declaredCloser(name, t.offset, via->at, true, beforeColons) && (!declaredNameAt(i) || elaboratedTypeUseAt(i)) &&
-              !declarationTypeQualifiers.count(i) && !enumeratorTokens.count(i)) // (qualified so above; an enumerator's own name)
+          const DirectiveRange* via = directiveFinding(name, t.offset, beforeColons, true);
+          if (via && ((declaredNameAt(i) && !elaboratedTypeUseAt(i)) || declarationTypeQualifiers.count(i) || enumeratorTokens.count(i)))
+            via = nullptr; // (qualified so above; an enumerator's own name)
+          if (via && via->removed && !beforeColons && !declaredCloser(name, t.offset, via->at, true, false, true) &&
+              staysBare(name, t.offset, i, bareCallAt.count(i) != 0, *via))
           {
-            insert(t.offset, writtenAt(via->key, t.offset));
+            keepBare(i);
+            continue;
+          }
+          if (via && (via->removed || (libraryTypes && libraryTypes->count(name)) || globalNamed(name)) &&
+              !declaredCloser(name, t.offset, via->at, true, beforeColons))
+          {
+            directiveNamesQualified.insert(t.offset);
+            insert(t.offset, writtenAt(namespaceWritten(*via, name), t.offset));
             counts.add(via->removed ? "names of a removed using-directive qualified" : "names clashing with a global one qualified by their namespace");
             continue;
           }
@@ -8126,6 +8138,8 @@
           }
         }
       }
+      noteDirectiveFunctionsOfMacros();
+      writeDirectiveFunctions();
       writeHiddenFunctionUsings();
       countUndecidedCalls();
     }
