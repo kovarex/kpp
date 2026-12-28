@@ -2901,7 +2901,9 @@ auto GlobalScope::Impl::deduceFromGuides(ClassDecl* cls, const std::vector<const
     // until 2026-11-08 they were never checked, G(2.5) took it.
     if (!constraintsHold(g, d))
       continue;
-    const Formed formed = signatureForms(g, d); // (its parameters' types and its target, as a function's signature)
+    // (its parameters' types and its target, as a function's type; until 2026-12-28 one that a trait or a member decides was not
+    // asked: `Box(C, i32, std::EnableIf<isText<C>, i32>* = nullptr) -> Box<i8>` took any C)
+    const Formed formed = typeForms(g, ft, d);
     if (formed == Formed::No)
       continue;
     // Its target and parameters as written, under the arguments deduced: a type transform of a parameter
@@ -3104,7 +3106,7 @@ auto GlobalScope::Impl::deduceClassArgs(const Ty* primary, const std::vector<con
       // until 2026-11-08 neither was checked.
       if (!classConstraintsHold(cls, d) || !constraintsHold(ctor, d))
         continue;
-      const Formed formed = signatureForms(ctor, d);
+      const Formed formed = typeForms(ctor, ft, d);
       if (formed == Formed::No)
         continue;
       // The better of all that take the arguments, as a call's functions ([over.match.class.deduct] 1). Until 2026-12-22 the

@@ -2224,6 +2224,11 @@ auto GlobalScope::Impl::constructorTakes(FunctionDecl* f, const std::vector<cons
     bindUndeducedPacksEmpty(f, d);
     if (!constraintsHold(f, d))
       return false;
+    // (nor one whose type does not form for them, `template<typename C> Host(C x, i32 y, typename C::type* = nullptr)` of a C
+    // that is a bool: until 2026-12-28 it took them, silently in a requirement)
+    const bool known = std::none_of(argTypes.begin(), argTypes.end(), [&](const Ty* t) { return !t || mentionsUnknown(t); });
+    if (known && typeForms(f, ft, d) == Formed::No)
+      return false;
     if (ft->kind == TyKind::Function)
       ft = parametersFor(f, f->templateParams, ft->args, d, ft->variadic);
   }
@@ -2495,11 +2500,11 @@ auto GlobalScope::Impl::convertsByConstructor(const Ty* arg, const Ty* p, int de
           elements && elements->kind == TyKind::Pack && !elements->args.empty() && !dependsOn(elements, f->templateParams))
         continue;
       Subst d = s;
-      if (!f->templateParams.empty())
+      const Ty* ft = f->templateParams.empty() ? nullptr : declaredTypeOf(f, &s, 0);
+      if (ft)
       {
         // `template<typename F> Function(F callable)`: F from the argument (as it is: an
         // lvalue for `template<class T> EntityAndIndex(T& entity)`).
-        const Ty* ft = declaredTypeOf(f, &s, 0);
         if (!deducesCall(f, ft, std::vector<const Ty*>{arg}, d))
           continue;
         if (isFunctionImpl(p) && !callableWith(a, p, depth))
@@ -2525,6 +2530,11 @@ auto GlobalScope::Impl::convertsByConstructor(const Ty* arg, const Ty* p, int de
         continue;
       if (!constraintsHold(f, d))
         continue; // `template<typename F> Wrapper(F f) requires(!isPointer<F>)` given a pointer: no conversion
+      // (nor by one whose type does not form for the argument, `template<typename F> Wrapper(F f, typename F::Result* =
+      // nullptr)`: until 2026-12-28 it was one, so that a call was ambiguous, or took the function for which there is no
+      // conversion)
+      if (ft && !mentionsUnknown(arg) && typeForms(f, ft, d) == Formed::No)
+        continue;
       const Ty* pt = declaredTypeOf(f->params[0], &d, 0);
       // A parameter pack (`template<typename... A> NotNull(A&&... args)`, Unreal's TNotNull): the one element
       // the argument deduced, `Mutex*&&` (the pack itself took nothing, and `Lock(&mutex)` with Lock's
@@ -6947,6 +6957,48 @@ auto GlobalScope::Impl::signatureForms(FunctionDecl* f, const Subst& s, FormingN
   return all;
 }
 
+auto GlobalScope::Impl::typeForms(FunctionDecl* f, const Ty* declared, const Subst& s, FormingNote* note) -> Formed
+{
+  // A result or parameter type (one no argument is given for too: `typename T::type* = nullptr`) that names a member its class
+  // does not have (`typename OnlyIf<sizeof(T) == 4, int>::type` for a double, OnlyIf<false> having no type), a member of a type
+  // that is no class (`typename T::type` with T = int), or has a decltype whose expression does not form (`-> decltype(t.size())`
+  // for an int), or a type trait that gives no type (`std::EnableIf<std::isIntegral<T>, bool>` for a float: until 2026-11-22 a
+  // candidate, Unreal's LWCSerializerPrivate::SerializeFromMismatchedTag ambiguous) does not form. Until 2026-11-10 the result's
+  // members only. So with an array bound computed from the arguments that is zero or negative (nonPositiveArrayBound: `char
+  // (*)[B]` with B false, Unreal's Refines for a concept not modelled; until 2026-11-30 a candidate, an array of unknown bound,
+  // silently).
+  if (nonPositiveArrayBound(f, s))
+    return Formed::No;
+  const auto trait = [&](uint32_t t) { return t != UINT32_MAX && isTypeTraitName(t); };
+  const auto computed = [&]
+  {
+    return signatureHasDecltype(f) || signatureNamesTrait(f, trait) || (writes(f) & WRITES_AliasOfTrait);
+  };
+  if (declared && declared->kind == TyKind::Function && (namesDependentMember(declared) || computed()))
+  {
+    // (typed again under the deduced arguments, as the call's result is: the declaration's own typing leaves a value such as
+    // `sizeof(T) == 4` uncomputed. So does an alias template of a trait, `Pres<A, U>*` with `using Pres =
+    // std::EnableIf<std::isBaseOf<U, S>>` (WRITES_AliasOfTrait): until 2026-12-21 never typed again, so a candidate whose
+    // EnableIf gives no type stayed one, and was called where C++ calls another, silently)
+    const Ty* typed = declaredTypeOf(f, &s, 0);
+    if (typed && typed->kind == TyKind::Function && (!typed->inner || mentionsUnknown(typed) || namesMissingMember(typed)))
+      return Formed::No; // (a member the class does not have types as no type at all, or as that member of the class)
+  }
+  // A qualified name that the type writes in a template argument list must name something too, though the type drops it
+  // (`VoidT<T::Special>*`, `typename AlwaysVoid<typename T::Special>::type*`, CWG 1558): until 2026-12-13 such a template was a
+  // candidate for a double, as the type was void whatever T was, and called where C++ calls another overload.
+  if (writtenNameNotFormed(f, s))
+    return Formed::No;
+  // So must a constant that it gives a template or an array: `Helper<Data (*)(), &T::info>*`, the older way to ask whether a
+  // class has such a member, `Size<sizeof(T::field)>*`, `Size<T::count + 1>*`. Until 2026-12-22 an argument that did not form
+  // left the parameter's type unknown, which took any argument, so that the template was a candidate whatever T was, and called
+  // where C++ calls the overload beside it (Unreal's GENERATE_MEMBER_FUNCTION_CHECK was always true). So must an alias template's
+  // type there, and what it names be accessible to f (signatureForms): until 2026-12-22 `InfoOf<T>*` with `using InfoOf =
+  // Helper<Data (*)(), &T::info>` took any class, silently, and `typename T::Id` of a class whose Id is private was an error
+  // where C++ calls another overload.
+  return signatureForms(f, s, note);
+}
+
 auto GlobalScope::Impl::undecidedConstant(FunctionDecl* f, const Subst& s) -> std::string
 {
   std::string with;
@@ -7977,51 +8029,15 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
     }
     if (ok && !constraintsHold(f, deduced))
       ok = false; // `requires isIntegral<T>`: the constraint fails for these arguments
-    // SFINAE on the function type ([temp.deduct] 7, 8): a template whose result or parameter type (one no argument
-    // is given for too: `typename T::type* = nullptr`), under the deduced arguments, names a member its class does
-    // not have (`typename OnlyIf<sizeof(T) == 4, int>::type` for a double, OnlyIf<false> having no type), a member of
-    // a type that is no class (`typename T::type` with T = int), or has a decltype whose expression does not form
-    // (`-> decltype(t.size())` for an int), or a type trait that gives no type (`std::EnableIf<std::isIntegral<T>, bool>` for a
-    // float: until 2026-11-22 a candidate, Unreal's LWCSerializerPrivate::SerializeFromMismatchedTag ambiguous), is no
-    // candidate. Until 2026-11-10 the result's members only. So is one whose array bound computed from them is zero or
-    // negative (nonPositiveArrayBound: `char (*)[B]` with B false, Unreal's Refines for a concept not modelled; until
-    // 2026-11-30 a candidate, an array of unknown bound, silently).
-    if (ok && argsConcrete && !f->templateParams.empty() && nonPositiveArrayBound(f, deduced))
-      ok = false;
-    if (ok && argsConcrete && !f->templateParams.empty() && ft && ft->kind == TyKind::Function &&
-        (namesDependentMember(ft) || signatureHasDecltype(f) || signatureNamesTrait(f, [&](uint32_t t) { return t != UINT32_MAX && isTypeTraitName(t); }) ||
-         (writes(f) & WRITES_AliasOfTrait)))
-    {
-      // (typed again under the deduced arguments, as the call's result is: the declaration's own
-      // typing leaves a value such as `sizeof(T) == 4` uncomputed. So does an alias template of a trait,
-      // `Pres<A, U>*` with `using Pres = std::EnableIf<std::isBaseOf<U, S>>` (WRITES_AliasOfTrait): until 2026-12-21
-      // never typed again, so a candidate whose EnableIf gives no type stayed one, and was called where C++ calls another,
-      // silently)
-      const Ty* typed = declaredTypeOf(f, &deduced, 0);
-      if (typed && typed->kind == TyKind::Function && (!typed->inner || mentionsUnknown(typed) || namesMissingMember(typed)))
-        ok = false; // (a member the class does not have types as no type at all, or as that member of the class)
-    }
-    // A qualified name that type writes in a template argument list must name something too, though the type drops it
-    // (`VoidT<T::Special>*`, `typename AlwaysVoid<typename T::Special>::type*`, CWG 1558): until 2026-12-13 such a template
-    // was a candidate for a double, as the type was void whatever T was, and called where C++ calls another overload.
-    if (ok && argsConcrete && !f->templateParams.empty() && writtenNameNotFormed(f, deduced))
-      ok = false;
-    // So must a constant that it gives a template or an array: `Helper<Data (*)(), &T::info>*`, the older way to ask whether
-    // a class has such a member, `Size<sizeof(T::field)>*`, `Size<T::count + 1>*`. Until 2026-12-22 an argument that did not
-    // form left the parameter's type unknown, which took any argument, so that the template was a candidate whatever T was,
-    // and called where C++ calls the overload beside it (Unreal's GENERATE_MEMBER_FUNCTION_CHECK was always true). So must
-    // an alias template's type there, and what it names be accessible to f (signatureForms): until 2026-12-22 `InfoOf<T>*`
-    // with `using InfoOf = Helper<Data (*)(), &T::info>` took any class, silently, and `typename T::Id` of a class whose Id is
-    // private was an error where C++ calls another overload.
     if (ok && argsConcrete && !f->templateParams.empty())
     {
       FormingNote note;
-      Formed formed = signatureForms(f, deduced, &note);
+      Formed formed = typeForms(f, ft, deduced, &note);
       if (formed == Formed::No && note.unreached && membersThroughBases)
       {
         note = {};
         note.throughBases = true;
-        formed = signatureForms(f, deduced, &note);
+        formed = typeForms(f, ft, deduced, &note);
         hidden = true;
       }
       ok = formed != Formed::No;

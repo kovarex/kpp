@@ -1,0 +1,81 @@
+// spec: a constructor template whose type does not form for an argument, or for the elements of a list, converts nothing: neither a call nor a requirement takes the function whose parameter it would make
+// factorio: none; until 2026-12-28 it converted what it deduced: a requirement held and a struct was made of its members instead (Held), silently; a call was ambiguous, or an error where another function takes the argument
+struct Named
+{
+  using Name = i32;
+};
+
+template<typename T>
+constexpr bool isSmall = sizeof(T) == 1;
+
+// Of a class that has a Name, of one that is small, of a constant's.
+class ByMember
+{
+public:
+  template<typename T>
+  implicit ByMember(T, typename T::Name* = nullptr) {}
+};
+class ByTrait
+{
+public:
+  template<typename T>
+  implicit ByTrait(const T&, std::EnableIf<isSmall<T>, i32>* = nullptr) {}
+};
+class ByBound
+{
+public:
+  template<typename T>
+  implicit ByBound(T, char (*)[isSmall<T> ? 1 : -1] = nullptr) {}
+};
+class ByPair
+{
+public:
+  template<typename T>
+  ByPair(T, i32, typename T::Name* = nullptr) {}
+};
+class Inherited : public ByTrait
+{
+public:
+  using ByTrait::ByTrait;
+};
+class Whole
+{
+public:
+  implicit Whole(i32) {}
+};
+struct Held
+{
+  template<typename T>
+  implicit Held(T, typename T::Name* = nullptr) {}
+  i32 value = 9;
+};
+
+i32 member(const ByMember&) { return 1; }
+i32 member(...) { return 2; }
+i32 trait(ByTrait) { return 1; }
+i32 trait(...) { return 2; }
+i32 bound(ByBound&&) { return 1; }
+i32 bound(...) { return 2; }
+i32 inherited(const Inherited&) { return 1; }
+i32 inherited(...) { return 2; }
+i32 pair(const ByPair&) { return 1; }
+i32 either(const ByMember&) { return 1; }
+i32 either(const Whole&) { return 2; }
+i32 held(const Held& h) { return h.value; }
+i32 held(...) { return 2; }
+
+template<typename T>
+constexpr bool byMember = requires(T given) { static_cast<i32 (*)(const ByMember&)>(&member)(given); };
+template<typename T>
+constexpr bool byList = requires(T given) { pair({given, 5}); };
+
+i32 main()
+{
+  const i32 number = 5;
+  std::println(member(number), " ", member(Named()), " ", trait(number), " ", trait(true), " ", bound(number), " ", bound(true), " ", inherited(number), " ",
+               inherited(true), " ", either(number), " ", either(Named()), " ", held(number), " ", held(Named()));
+  std::println(byMember<i32>, " ", byMember<Named>, " ", byList<i32>, " ", byList<Named>);
+  std::println(std::isConvertible<i32, ByMember>, " ", std::isConvertible<Named, ByMember>, " ", std::isConvertible<i32, ByTrait>, " ", std::isConvertible<bool, ByTrait>, " ",
+               std::isConvertible<i32, ByBound>, " ", std::isConvertible<bool, ByBound>);
+  return 0;
+}

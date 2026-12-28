@@ -1,0 +1,79 @@
+// spec: class template argument deduction leaves out a deduction guide and a constructor whose type does not form for the arguments, as a call leaves out a function: a member that a type does not have, a trait that gives none, an array of no elements
+// factorio: none; until 2026-12-28 those that a trait or a member decides were taken: `Box(3, 5)` was a Box<i8> by the guide below, silently
+struct Named
+{
+  using Name = i32;
+  i32 value = 0;
+};
+
+template<typename T>
+constexpr bool isSmall = sizeof(T) == 1;
+
+// The class's default where the guide is out.
+template<typename A = i64>
+class Box
+{
+public:
+  template<typename T>
+  Box(const T&, i32) {}
+  usize size = sizeof(A);
+};
+template<typename T>
+Box(T, i32, std::EnableIf<isSmall<T>, i32>* = nullptr) -> Box<i8>;
+
+template<typename A>
+class ByGuide
+{
+public:
+  template<typename T>
+  ByGuide(const T&, i32) {}
+  usize size = sizeof(A);
+};
+template<typename T>
+ByGuide(T, i32, std::EnableIf<isSmall<T>, i32>* = nullptr) -> ByGuide<i8>;
+template<typename T>
+ByGuide(T, i32, typename T::Name* = nullptr) -> ByGuide<i16>;
+template<typename T>
+ByGuide(T*, i32, char (*)[isSmall<T> ? 1 : -1] = nullptr) -> ByGuide<i32>;
+template<typename T>
+ByGuide(const T&, i64) -> ByGuide<i64>;
+
+template<typename A = i64>
+class ByConstructor
+{
+public:
+  template<typename T>
+  ByConstructor(T, const A*, std::EnableIf<isSmall<T>, i32>* = nullptr) {}
+  template<typename T>
+  ByConstructor(T*, const A*, typename T::Name* = nullptr) {}
+  ByConstructor(f64, const void*) {}
+  ByConstructor(const void*, const void*) {}
+  usize size = sizeof(A);
+};
+
+// The class's own parameter: a guide names another class for what its constructor takes.
+template<typename T>
+class ByOwn
+{
+public:
+  ByOwn(T, typename T::Name* = nullptr) {}
+  bool named = std::isSame<T, Named>;
+};
+struct Convertible : Named
+{
+  implicit Convertible(i32) {}
+};
+ByOwn(i64) -> ByOwn<Convertible>;
+
+i32 main()
+{
+  bool flag = true;
+  f64 real = 2.5;
+  Named named;
+  i16 few = 3;
+  std::println(Box(3, 5).size, " ", Box(flag, 5).size);
+  std::println(ByGuide(flag, 5).size, " ", ByGuide(real, 5).size, " ", ByGuide(named, 5).size, " ", ByGuide(&flag, 5).size, " ", ByGuide(&real, 5).size);
+  std::println(ByConstructor(flag, &few).size, " ", ByConstructor(real, &few).size, " ", ByConstructor(&named, &few).size, " ", ByConstructor(&real, &few).size);
+  std::println(ByOwn(named).named, " ", ByOwn(5).named);
+  return 0;
+}

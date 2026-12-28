@@ -370,6 +370,10 @@
   // Whether what function template f's result and parameter types write and that names one of its template parameters forms
   // (writtenForms) under the deduced arguments s: where it does not, f is no candidate.
   Formed signatureForms(FunctionDecl* f, const Subst& s, FormingNote* note = nullptr);
+  // Whether the type of f, a template that a call or a conversion may take, or a constructor or guide that deduces its class's
+  // arguments, forms under the arguments s, all of them known ([temp.deduct] 7, 8): where it does not, f is no candidate.
+  // declared: f's type before them.
+  Formed typeForms(FunctionDecl* f, const Ty* declared, const Subst& s, FormingNote* note = nullptr);
   // The error of a constant of f's type or of a default template argument, undecided under s (constWhy: the reason).
   std::string undecidedConstant(FunctionDecl* f, const Subst& s);
   // Whether a conversion operator of class a, or of one of its bases (under a's arguments: `Const<float> : Value<float>` with
