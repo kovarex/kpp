@@ -17895,6 +17895,8 @@ auto GlobalScope::Impl::constForConstexpr(ForConstexprStmt* f, const TypeContext
   bound.pairs.push_back({v, nullptr});
   LocalStack locals = localsOf(ctx);
   locals.push(v->name, v); // (`m.type`: the loop's variable, a template parameter bound to the element)
+  ConstHidden hidden(env); // (a variable of the run that has its name)
+  hidden.hide(v->name);
   TypeContext inner = ctx;
   inner.subst = &bound;
   inner.locals = &locals;
