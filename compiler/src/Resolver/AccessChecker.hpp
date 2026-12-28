@@ -762,13 +762,15 @@
     std::optional<std::map<std::pair<Decl*, std::vector<const Ty*>>, ConstValue>> globals; // the asker's, none when it had none
   };
   // Around a walk that is kept for whoever asks next (a function's, a class's or a lambda's instance, a constant's initializer), whoever
-  // asks first: an evaluation, whose budget is its own; a static_assert, which leaves a class's size to the code generator; or the walk
-  // of an expansion's pattern with its packs whole, whose classes are not the program's (TypeTable::patternWhole).
+  // asks first: an evaluation, whose budget is its own; a static_assert, which leaves a class's size to the code generator; the walk of
+  // an expansion's pattern with its packs whole, whose classes are not the program's (TypeTable::patternWhole); or a check of the
+  // compiler's own, which looks into none (TypeTable::checkAlone).
   struct KeptWalk
   {
     OwnBudget budget;
     OrdinaryLayout ordinary;
     Restore<bool> whole{TypeTable::patternWhole(), std::exchange(TypeTable::patternWhole(), false)};
+    Restore<bool> check{TypeTable::checkAlone(), std::exchange(TypeTable::checkAlone(), false)};
   };
   // A cached answer's computation (memberConstant, byteLayoutOf, resolveSpecialization,
   // traitValue, declaredTypeOf, variableTemplateValue, an alias template's type): how much deeper it nested (needed),

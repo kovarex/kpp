@@ -90,8 +90,17 @@
   void forgetComputedAnswers(const std::function<bool(const CollectedUse&)>& changed); // (both)
 
   // A cached answer's collected reads replayed (replayCollected), its body runs through ranBody, its constants' initializers
-  // read through readInitializer, the values it took through tookValue.
+  // read through readInitializer, the values it took through tookValue, the instances it left through lookInto.
   void replayUses(const std::vector<CollectedUse>& uses);
+  // The instance t is looked into for whoever asks (TypeTable::lookInto). Where that leaves it, a cached answer that is being computed
+  // tells its later askers. Until 2026-12-28 it did not: a static_assert that fails, in a class that a requires clause looks into, was
+  // not reported for the call that asks the clause where an expansion's pattern without elements had asked it first, SILENT (spec
+  // templates/a_class_that_a_check_leaves_is_looked_into_for_the_next_that_asks_is_error).
+  void lookInto(const Ty* t)
+  {
+    if (types.lookInto(t) && usesCollector && !collectedAlready({USE_LeftInstance, t}))
+      collect({USE_LeftInstance, t});
+  }
   // A value that a cached answer's computation took (USE_TakenValue), for an asker it answers: into a collection around it, and told to
   // the code generator's hooks (ConstHooks::variable, trait). Until 2026-12-23 only the asker that computed the answer told them, and the
   // code of a later one kept the value after an edit, SILENT: `i32(Has<Item>::Kind::First)`, with `First = Hides<T> ? 8 : 4`, in the

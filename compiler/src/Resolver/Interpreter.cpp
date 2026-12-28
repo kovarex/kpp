@@ -381,6 +381,8 @@ auto GlobalScope::Impl::replayUses(const std::vector<CollectedUse>& uses) -> voi
         measuredLayout(static_cast<const Ty*>(what)); // (and the layouts: collectMeasured)
       else if (kind == USE_UsedCopy)
         useCopy(what);
+      else if (kind == USE_LeftInstance)
+        lookInto(static_cast<const Ty*>(what));
     return;
   }
   for (const auto& [kind, what] : uses)
@@ -401,6 +403,8 @@ auto GlobalScope::Impl::replayUses(const std::vector<CollectedUse>& uses) -> voi
       useCopy(what);
     else if (kind == USE_TakenValue)
       tookValue(*static_cast<const TakenValue*>(what));
+    else if (kind == USE_LeftInstance)
+      lookInto(static_cast<const Ty*>(what));
   replayCollected(uses);
 }
 
@@ -575,7 +579,7 @@ auto GlobalScope::Impl::keptEnumerators(const Ty* enumType) -> std::shared_ptr<c
 auto GlobalScope::Impl::declaredUnderlying(const Ty* t, const Subst* local, bool* notKnown, const TypeContext* in) -> const Ty*
 {
   if (t)
-    types.lookInto(t); // (whoever asks: the kept answer may be one that its description for a debugger asked for first)
+    lookInto(t); // (whoever asks: the kept answer may be one that its description for a debugger asked for first)
   static thread_local ThreadCopy<const Ty*> copy;
   std::unordered_map<const Ty*, const Ty*>& mine = copy.of(cacheOwner.load(std::memory_order_relaxed));
   if (auto it = mine.find(t); it != mine.end())

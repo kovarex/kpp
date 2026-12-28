@@ -2431,7 +2431,7 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
       enumType = types.enumType(e);
       instance = nullptr;
     }
-    types.lookInto(enumType);
+    lookInto(enumType);
     // Named in the values of its own enumeration: a number, of the type it has there.
     if (const Ty* among = typeAmongItsOwn(d, ctx, instance, depth + 1))
     {

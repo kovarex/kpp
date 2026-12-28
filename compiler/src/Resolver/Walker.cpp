@@ -24388,7 +24388,7 @@ auto GlobalScope::Impl::checkInstanceDeclarations(const Ty* cls, Decl* c, const 
     while (part.held && t && t->kind == TyKind::Array)
       t = t->inner;
     if (part.held && t)
-      types.lookInto(t);
+      lookInto(t);
     // (past a bound of nesting: an error where it is written; a static_assert's condition says it itself)
     if (evaluationTrips != trips && !constWhy().empty() && part.code->kind != NodeKind::StaticAssertDecl)
     {

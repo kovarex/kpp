@@ -267,12 +267,12 @@ public:
   // The class template's instance t is looked into: a name in it, its bases, its layout. That is where C++ instantiates the class,
   // which has to be complete there, with the declarations of its members and its static_asserts ([temp.inst] 2, 3); a type that
   // only names it (`Node<T>* next;`, an argument of another's) does not. Likewise an instance's enumeration, whose members are
-  // declarations as a class's are (design.md 8.4). Many ask, most of them again.
-  void lookInto(const Ty* t)
+  // declarations as a class's are (design.md 8.4). Many ask, most of them again. True: this thread leaves it, for one of the three
+  // reasons below, and nobody has looked into it yet (GlobalScope::Impl::lookInto).
+  bool lookInto(const Ty* t)
   {
-    if ((t->kind == TyKind::Class || t->kind == TyKind::Enum) && !t->args.empty() &&
-        !std::atomic_ref<uint8_t>(t->lookedInto).load(std::memory_order_relaxed))
-      lookIntoFirst(t);
+    return (t->kind == TyKind::Class || t->kind == TyKind::Enum) && !t->args.empty() &&
+           !std::atomic_ref<uint8_t>(t->lookedInto).load(std::memory_order_relaxed) && !lookIntoFirst(t);
   }
   static bool isLookedInto(const Ty* t) { return std::atomic_ref<uint8_t>(t->lookedInto).load(std::memory_order_relaxed); }
   // Those looked into so far, without qualifiers, from the from-th on, in the order they first were.
@@ -291,7 +291,7 @@ public:
   static bool& checkAlone();
 private:
   const Ty* intern(const Ty& t);
-  void lookIntoFirst(const Ty* t);
+  bool lookIntoFirst(const Ty* t); // (whether anyone has looked into it now)
   struct Impl;
   Impl* impl;
   uint8_t cLongBits = 32;

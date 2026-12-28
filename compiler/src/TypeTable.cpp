@@ -250,17 +250,18 @@ bool& TypeTable::checkAlone()
   return alone;
 }
 
-void TypeTable::lookIntoFirst(const Ty* t)
+bool TypeTable::lookIntoFirst(const Ty* t)
 {
   const Ty* bare = unqualified(t);
   if (bare == described() || patternWhole() || checkAlone())
-    return;
+    return isLookedInto(bare);
   if (t != bare)
     std::atomic_ref<uint8_t>(t->lookedInto).store(1, std::memory_order_relaxed);
   if (std::atomic_ref<uint8_t>(bare->lookedInto).exchange(1, std::memory_order_relaxed))
-    return;
+    return true;
   std::lock_guard lock(impl->lookedIntoMutex);
   impl->lookedInto.push_back(bare);
+  return true;
 }
 
 std::vector<const Ty*> TypeTable::instancesLookedInto(size_t from)

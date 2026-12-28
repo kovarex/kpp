@@ -1,0 +1,71 @@
+// spec: an answer that is kept for a class template's instance, a requires clause's or a trait's, instantiates the class for whoever asks: also where one asked first for whom C++ does not instantiate it, the pattern of an expansion that has no elements or a template's own walk
+// factorio: none; until 2026-12-28 the kept answer hid the class from the next that asked, so that the static_assert that fails was not reported, SILENT
+// kpp: -j 1
+// error: a_class_that_a_check_leaves_is_looked_into_for_the_next_that_asks_is_error.kpp:11: error: static assertion failed: sizeof(T) > 4 (1 > 4) (in Emptied<int8>)
+// error: a_class_that_a_check_leaves_is_looked_into_for_the_next_that_asks_is_error.kpp:19: error: static assertion failed: sizeof(T) > 4 (1 > 4) (in Converted<int8>)
+// error: a_class_that_a_check_leaves_is_looked_into_for_the_next_that_asks_is_error.kpp:27: error: static assertion failed: sizeof(T) > 4 (1 > 4) (in Copied<int8>)
+
+template<typename T>
+class Emptied
+{
+  static_assert(sizeof(T) > 4);
+public:
+  implicit Emptied(T) {}
+};
+
+template<typename T>
+class Converted
+{
+  static_assert(sizeof(T) > 4);
+public:
+  implicit Converted(T) {}
+};
+
+template<typename T>
+class Copied
+{
+  static_assert(sizeof(T) > 4);
+public:
+  T value = 0;
+};
+
+template<template<typename> typename Asked>
+class Taker
+{
+public:
+  template<typename T> implicit Taker(T value) requires (std::isConvertible<T, Asked<T>>) : value(value) {}
+  i64 value;
+};
+
+class CopyTaker
+{
+public:
+  template<typename T> implicit CopyTaker(T value) requires (std::isTriviallyCopyable<Copied<T>>) : value(value) {}
+  i64 value;
+};
+
+i32 add(const Taker<Emptied>& taker, i32 more) { return i32(taker.value) + more; }
+
+// (no element: nothing in the pattern is instantiated)
+template<typename T, typename... Ts>
+i32 sum() { return (add(T(1), i32(sizeof(Ts))) + ... + 0); }
+
+template<typename T>
+i32 later() { return add(T(1), 2); }
+
+template<typename Tag>
+i32 take(const Taker<Converted>& taker) { return i32(taker.value) + i32(sizeof(Tag)); }
+
+template<typename Tag>
+i32 takeCopied(const CopyTaker& taker) { return i32(taker.value) + i32(sizeof(Tag)); }
+
+template<typename Tag>
+i32 give(i8 value) { return take<Tag>(value) + takeCopied<Tag>(value); }
+
+i32 main()
+{
+  std::println(sum<i8>());
+  std::println(later<i8>());
+  std::println(give<i32>(3));
+  return 0;
+}

@@ -2358,7 +2358,7 @@ auto GlobalScope::Impl::classDefinition(const Ty* t) -> ClassDecl*
 {
   if (!t || t->kind != TyKind::Class || !t->decl)
     return nullptr;
-  types.lookInto(t);
+  lookInto(t);
   Decl* def = t->decl;
   if (def->kind == NodeKind::ClassDecl && !def->ownScope)
   {
