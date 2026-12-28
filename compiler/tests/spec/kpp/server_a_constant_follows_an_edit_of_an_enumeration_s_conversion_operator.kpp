@@ -1,0 +1,97 @@
+// spec: a constant that converts an enumeration's value by its conversion operator follows an edit of that operator's body and of its mark in a compile server's build
+// steps: any
+//--- step: the operator gives west
+constexpr i32 taken(Dir d) { return i32(d); }
+constexpr Dir direction = Side::Left;
+constexpr i32 number = taken(Side::Left);
+constexpr bool flag = bool(Side::Left);
+i32 main()
+{
+  std::println(i32(direction), " ", number, " ", flag);
+  return 0;
+}
+// expect: 4 4 false
+//--- file: side.kpp
+enum class Dir : u8 { None = 0, North = 1, East = 2, South = 3, West = 4 };
+enum class Side : u8
+{
+  { Left = 1, Right = 2 }
+  constexpr implicit operator Dir() const { return this == Left ? Dir::West : Dir::East; }
+  constexpr operator bool() const { return this == Right; }
+};
+//--- step: the operator gives south
+constexpr i32 taken(Dir d) { return i32(d); }
+constexpr Dir direction = Side::Left;
+constexpr i32 number = taken(Side::Left);
+constexpr bool flag = bool(Side::Left);
+i32 main()
+{
+  std::println(i32(direction), " ", number, " ", flag);
+  return 0;
+}
+// expect: 3 3 false
+//--- file: side.kpp
+enum class Dir : u8 { None = 0, North = 1, East = 2, South = 3, West = 4 };
+enum class Side : u8
+{
+  { Left = 1, Right = 2 }
+  constexpr implicit operator Dir() const { return this == Left ? Dir::South : Dir::East; }
+  constexpr operator bool() const { return this == Right; }
+};
+//--- step: the truth of left is asked otherwise
+constexpr i32 taken(Dir d) { return i32(d); }
+constexpr Dir direction = Side::Left;
+constexpr i32 number = taken(Side::Left);
+constexpr bool flag = bool(Side::Left);
+i32 main()
+{
+  std::println(i32(direction), " ", number, " ", flag);
+  return 0;
+}
+// expect: 3 3 true
+//--- file: side.kpp
+enum class Dir : u8 { None = 0, North = 1, East = 2, South = 3, West = 4 };
+enum class Side : u8
+{
+  { Left = 1, Right = 2 }
+  constexpr implicit operator Dir() const { return this == Left ? Dir::South : Dir::East; }
+  constexpr operator bool() const { return this == Left; }
+};
+//--- step: the operator is no longer implicit
+constexpr i32 taken(Dir d) { return i32(d); }
+constexpr Dir direction = Side::Left;
+constexpr i32 number = taken(Side::Left);
+constexpr bool flag = bool(Side::Left);
+i32 main()
+{
+  std::println(i32(direction), " ", number, " ", flag);
+  return 0;
+}
+// error: server_a_constant_follows_an_edit_of_an_enumeration_s_conversion_operator.kpp:3: error: a value of type Side does not convert to the enumeration Dir without a cast
+//--- file: side.kpp
+enum class Dir : u8 { None = 0, North = 1, East = 2, South = 3, West = 4 };
+enum class Side : u8
+{
+  { Left = 1, Right = 2 }
+  constexpr operator Dir() const { return this == Left ? Dir::South : Dir::East; }
+  constexpr operator bool() const { return this == Left; }
+};
+//--- step: the operator is implicit again and gives north
+constexpr i32 taken(Dir d) { return i32(d); }
+constexpr Dir direction = Side::Left;
+constexpr i32 number = taken(Side::Left);
+constexpr bool flag = bool(Side::Left);
+i32 main()
+{
+  std::println(i32(direction), " ", number, " ", flag);
+  return 0;
+}
+// expect: 1 1 true
+//--- file: side.kpp
+enum class Dir : u8 { None = 0, North = 1, East = 2, South = 3, West = 4 };
+enum class Side : u8
+{
+  { Left = 1, Right = 2 }
+  constexpr implicit operator Dir() const { return this == Left ? Dir::North : Dir::East; }
+  constexpr operator bool() const { return this == Left; }
+};

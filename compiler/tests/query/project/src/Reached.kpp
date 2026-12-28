@@ -142,3 +142,18 @@ public:
 };
 
 void passNotice(Notified& notified) { notified.notify(); }
+
+// An enumeration's conversion function runs where its value is converted; a built-in operator reads the value's number.
+enum Tier : i32
+{
+  { Low = 1, High = 4 }
+  implicit operator i32() const { return this == Low ? 40 : 10; }
+};
+
+i32 tierNumber(Tier tier)
+{
+  i32 number = tier;
+  return number;
+}
+
+i32 tierAbove(Tier tier) { return tier < High ? tier + 1 : 0; }

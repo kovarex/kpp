@@ -1204,6 +1204,9 @@ auto GlobalScope::Impl::constAsDeclared(std::optional<ConstValue> v, const Ty* t
     case TyKind::Pointer: case TyKind::Nullptr:
       return constPointerTo(*v, u);
     default:
+      // (`Direction d = side;` with an `implicit operator Direction()` of Side's own; until 2026-12-28 side's number as a Direction, silently)
+      if (const std::optional<std::optional<ConstValue>> own = constEnumConversion(*v, u, false, 0))
+        return *own;
       return u->isArithmetic() || u->kind == TyKind::Enum ? constConverted(v, u) : v;
   }
 }
@@ -1907,6 +1910,8 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
       if (v && u->call == OperatorCall::Undecided && !verifyInterpreterDecisions())
         if (std::optional<std::optional<ConstValue>> called = constUndecidedEnumOperator(*op, {*v}, ctx, depth))
           return *called; // (an enumeration's operator function, where no walk decided this one: `Value<-S>`)
+      if (const std::optional<std::optional<ConstValue>> own = v && *op == P::Bang ? constEnumConversion(*v, types.boolType(), true, depth) : std::nullopt)
+        return *own && (*own)->isScalar() ? std::optional<ConstValue>(ConstValue::integer(!(*own)->truthy(), types.boolType())) : std::nullopt; // (its `operator bool`)
       v = constOperandValue(u->operand, v, ctx, depth); // (`-u3` with an `unsigned u3 : 3`: an int)
       return v ? constArith().unary(*op, *v) : std::nullopt;
     }
@@ -5259,6 +5264,8 @@ auto GlobalScope::Impl::constTruth(const ConstObject& o, int depth) -> std::opti
       constWhy() = ConstValue::unknownTruth;
     return std::nullopt;
   }
+  if (const std::optional<std::optional<ConstValue>> own = constEnumConversion(v, types.boolType(), true, depth))
+    return *own && (*own)->isScalar() ? std::optional<bool>((*own)->truthy()) : std::nullopt;
   if (v.isScalar() || v.isPointer() || v.isAddress() || v.isMemberPointer())
     return v.truthy();
   if (!v.isObject() || !v.type || v.type->isBraceList() || depth > maxNestedLevels)
@@ -5426,6 +5433,8 @@ auto GlobalScope::Impl::constCastOf(Expr* e, const Ty* t, const TypeContext& ctx
   if (own && own->kind == TyKind::Class && t && !t->isReference() && types.unqualified(t)->isScalar())
     return constScalarFrom(*given, t, depth, true);
   constTemporary(e, given->value);
+  if (const std::optional<std::optional<ConstValue>> own = constEnumConversion(given->value, t, true, depth, true))
+    return *own;
   std::optional<ConstValue> made = constConverted(given->value, t);
   return made ? made : constCastPointer(given->value, t);
 }
@@ -5441,6 +5450,12 @@ auto GlobalScope::Impl::constScalarInit(const Ty* t, Expr* init, bool direct, co
   }
   const Ty* given = init && init->kind != NodeKind::BraceInitExpr && u && u->isScalar() ? constGivenType(init) : nullptr;
   given = given ? types.unqualified(types.stripRef(given)) : nullptr;
+  if (given && given->kind == TyKind::Enum && direct && enumConversion(given, u, true))
+  {
+    const std::optional<ConstValue> value = constValue(init, ctx, depth + 1);
+    const std::optional<std::optional<ConstValue>> own = value ? constEnumConversion(*value, u, true, depth) : std::nullopt;
+    return !value || own ? Made(value ? *own : value) : std::nullopt;
+  }
   if (!given || given->kind != TyKind::Class || given->isBraceList())
     return std::nullopt;
   const std::optional<ConstObject> object = constGiven(init, ctx, depth);
@@ -5878,7 +5893,10 @@ auto GlobalScope::Impl::constBinaryValues(P op, const ConstValue& l, const Const
       return std::nullopt;
     return ConstValue::integer(op == P::AndAnd ? *a && *b : *a || *b, types.boolType());
   };
-  if (logical && !own && !(found && objects) && (l.isObject() || r.isObject() || l.isAddress() || r.isAddress() || l.isMemberPointer() || r.isMemberPointer()))
+  auto enumeration = [this](const ConstValue& v) { return v.type && types.unqualified(types.stripRef(v.type))->kind == TyKind::Enum; };
+  if (logical && !own && !(found && objects) && (l.isObject() || r.isObject() || l.isAddress() || r.isAddress() || l.isMemberPointer() || r.isMemberPointer() ||
+                                                 (!found && ((enumeration(l) && enumConversion(l.type, types.boolType(), true)) ||
+                                                             (enumeration(r) && enumConversion(r.type, types.boolType(), true))))))
     return truths();
   // `"de" + p`: two C texts the checker joins by the library's kppJoinCText (design.md 14), called as codegen calls
   // it, an array (a string literal's chars) given as the pointer to its first char.
@@ -5901,7 +5919,6 @@ auto GlobalScope::Impl::constBinaryValues(P op, const ConstValue& l, const Const
   // An enumeration operand of the node's operator (`P1 + P2` with an operator+(Plain, Plain)): the
   // operator function the checker chose for it (Walker::enumOperator) as codegen calls it, the
   // built-in operator only where it chose that (language/enum_operand_calls_user_defined_operator).
-  auto enumeration = [this](const ConstValue& v) { return v.type && types.unqualified(types.stripRef(v.type))->kind == TyKind::Enum; };
   bool enums = node && !l.isObject() && !r.isObject() && (enumeration(l) || enumeration(r)) && (own || found || !logical);
   if (enums && node->call == OperatorCall::Undecided && !verifyInterpreterDecisions())
     if (std::optional<std::optional<ConstValue>> called = constUndecidedEnumOperator(op, {l, r}, ctx, depth))
@@ -5953,6 +5970,18 @@ auto GlobalScope::Impl::constBinaryValues(P op, const ConstValue& l, const Const
   if (objects && node && node->lhs && node->call == OperatorCall::Rewritten && !verifyInterpreterDecisions())
     if (Subst args; FunctionDecl* f = constOperatorCallee(node, args, depth))
       return constRewrittenThrough(node, op, f, args, l, r, lo, ro, ctx, depth);
+  // An explicit type beside another type compares as what its implicit conversion gives (design.md 33), as code generation has it.
+  if (!objects && (op == P::EqEq || op == P::NotEq || op == P::Less || op == P::Greater || op == P::LessEq || op == P::GreaterEq || op == P::Spaceship) &&
+      (enumeration(l) || enumeration(r)) && !(node && node->call == OperatorCall::Function))
+  {
+    auto conversionOf = [&](const ConstValue& v) -> std::optional<std::optional<ConstValue>> {
+      const Ty* to = enumeration(v) ? implicitConversionOfExplicitType(types.unqualified(types.stripRef(v.type))) : nullptr;
+      return to ? constEnumConversion(v, to, false, depth) : std::nullopt;
+    };
+    if (!l.type || !r.type || types.unqualified(types.stripRef(l.type)) != types.unqualified(types.stripRef(r.type)))
+      if (const std::optional<std::optional<ConstValue>> a = conversionOf(l), b = conversionOf(r); a || b)
+        return (a && !*a) || (b && !*b) ? std::nullopt : constBinaryValues(op, a ? **a : l, b ? **b : r, ctx, depth + 1);
+  }
   // `this->items + N`: an array an operator meets is a pointer to its first element.
   auto decayed = [this](const ConstValue& v) -> std::optional<ConstValue> {
     const Ty* t = v.isObject() && v.type ? types.unqualified(types.stripRef(v.type)) : nullptr;
@@ -12071,6 +12100,21 @@ auto GlobalScope::Impl::constIsScalarOperand(const Expr* e) -> bool
 {
   const Ty* t = e && e->ty ? types.unqualified(types.stripRef(e->ty)) : nullptr;
   return t && (t->isArithmetic() || t->kind == TyKind::Enum || t->kind == TyKind::Pointer);
+}
+
+auto GlobalScope::Impl::constEnumConversion(const ConstValue& v, const Ty* t, bool direct, int depth, bool cast) -> std::optional<std::optional<ConstValue>>
+{
+  const Ty* from = v.kind == ConstValue::Kind::Int && v.type && t ? types.unqualified(types.stripRef(v.type)) : nullptr;
+  if (!from || from->kind != TyKind::Enum || !from->decl || from == types.unqualified(types.stripRef(t)))
+    return std::nullopt;
+  const EnumDecl* e = enumWithMembers(from);
+  if (!e || (cast && e->isExplicitType && types.unqualified(types.stripRef(t)) == types.unqualified(declaredUnderlying(from))))
+    return std::nullopt;
+  FunctionDecl* f = enumConversion(from, t, direct || e->isClass);
+  if (!f)
+    return std::nullopt;
+  ConstValue self = v;
+  return constEnumMethod(f, self, {}, depth + 1);
 }
 
 auto GlobalScope::Impl::constEnumMethod(FunctionDecl* f, ConstValue& self, const std::vector<ConstValue>& args, int depth, const ConstOperand* object, const std::vector<std::optional<ConstPlace>>* places,

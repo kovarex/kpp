@@ -1,0 +1,92 @@
+// spec: a kpp enumeration's conversion operator converts its value in a constant as at run time: in a copy, a call's argument, a `return`, an assignment, an aggregate's member and an array's element where it is marked implicit, and an unmarked one in a cast, a variable's parentheses and braces, a member initializer, a condition and under `!`, `&&`, `||` and `?:`; an explicit type's compares it with another type
+// found 2026-12-28 while a table of enumerations was read: a constant never called the operator but took the value's number, `constexpr Dir d = Side::Left` was 1 for 3 and `!Side::Left` false for true, silently; design.md 8.4 and 33
+template<i32 N> struct Num { static constexpr i32 value = N; };
+enum class Dir : u8 { None = 0, North = 1, East = 2, South = 3, West = 4 };
+enum class Side : u8
+{
+  { Left = 1, Right = 2 }
+  constexpr implicit operator Dir() const { return this == Left ? Dir::West : Dir::East; }
+  constexpr implicit operator bool() const { return this == Right; }
+};
+enum class Turn : i32
+{
+  { None = 0, Quarter = 1, Half = 2 }
+  constexpr operator Dir() const { return this == Quarter ? Dir::East : this == Half ? Dir::South : Dir::North; }
+  constexpr operator bool() const { return this == None; }
+  constexpr operator f64() const { return this == Quarter ? 90.5 : 180.5; }
+};
+enum Plain : i32
+{
+  { Low = 1, High = 4 }
+  constexpr implicit operator u8() const { return this == Low ? u8(200) : u8(100); }
+  constexpr operator bool() const { return this == High; }
+};
+class Level : explicit i32
+{
+  constexpr implicit operator i64() const { return i64(i32(this)) * 10; }
+};
+struct Row { Dir dir; bool flag; };
+struct Kept { Dir dir; bool flag; constexpr Kept(Turn t) : dir(t), flag(t) {} };
+
+constexpr i32 taken(Dir d) { return i32(d); }
+constexpr i32 referred(const Dir& d) { return i32(d); }
+constexpr Dir given(Side s) { return s; }
+constexpr i32 copies(Side s)
+{
+  Dir copy = s;
+  Dir later = Dir::None;
+  later = s;
+  Row row{s, s};
+  Dir all[2] = {s, Side::Right};
+  return i32(copy) * 100000 + i32(later) * 10000 + taken(s) * 1000 + referred(s) * 100 + i32(given(s)) * 10 + i32(row.dir) + i32(all[0]) + i32(all[1]) + (row.flag ? 5 : 0);
+}
+constexpr i32 asked(Turn t)
+{
+  Dir direct(t);
+  Dir braced{t};
+  Kept kept(t);
+  return i32(direct) * 1000 + i32(braced) * 100 + i32(Dir(t)) * 10 + i32(static_cast<Dir>(t)) + i32(kept.dir) * 10000 + (kept.flag ? 100000 : 0);
+}
+template<typename E> constexpr i32 conditions(E e)
+{
+  i32 n = 0;
+  if (e) n += 1;
+  if (!e) n += 10;
+  if (e && true) n += 100;
+  if (false || e) n += 1000;
+  n += e ? 10000 : 0;
+  while (e) { n += 100000; break; }
+  return n;
+}
+constexpr i32 plain(Plain p)
+{
+  u8 copy = p;
+  u8 braced{p};
+  i32 number = p;
+  return i32(copy) * 10000 + i32(braced) * 10 + number;
+}
+constexpr i32 compared(Level l) { return (l == i64(30) ? 1 : 0) + (l < i64(4) ? 10 : 0) + (i64(29) < l ? 100 : 0) + (l == Level(3) ? 1000 : 0); }
+constexpr i32 angle(Turn t) { return i32(f64(t) * 2); }
+
+constexpr Dir direction = Side::Left;
+constexpr bool flag = Side::Right;
+static_assert(!Side::Left);
+static_assert(Turn::None);
+
+i32 main()
+{
+  Side left = Side::Left, right = Side::Right;
+  Turn none = Turn::None, quarter = Turn::Quarter, half = Turn::Half;
+  Plain low = Low, high = High;
+  std::println("copies ", copies(left), " ", copies(right), " constant ", Num<copies(Side::Left)>::value, " ", Num<copies(Side::Right)>::value);
+  std::println("asked ", asked(none), " ", asked(quarter), " ", asked(half), " constant ", Num<asked(Turn::None)>::value, " ", Num<asked(Turn::Quarter)>::value, " ",
+               Num<asked(Turn::Half)>::value);
+  std::println("conditions ", conditions(left), " ", conditions(right), " ", conditions(none), " ", conditions(half), " ", conditions(low), " ", conditions(high));
+  std::println("constant ", Num<conditions(Side::Left)>::value, " ", Num<conditions(Side::Right)>::value, " ", Num<conditions(Turn::None)>::value, " ", Num<conditions(Turn::Half)>::value, " ",
+               Num<conditions(Low)>::value, " ", Num<conditions(High)>::value);
+  std::println("plain ", plain(low), " ", plain(high), " constant ", Num<plain(Low)>::value, " ", Num<plain(High)>::value);
+  std::println("compared ", compared(Level(3)), " constant ", Num<compared(Level(3))>::value);
+  std::println("angle ", angle(quarter), " ", angle(half), " constant ", Num<angle(Turn::Quarter)>::value, " ", Num<angle(Turn::Half)>::value);
+  std::println("global ", i32(direction), " ", flag);
+  return 0;
+}
