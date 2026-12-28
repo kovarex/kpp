@@ -467,6 +467,19 @@ static void clearSeen(Stmt* body)
   });
 }
 
+// Whether a `for constexpr`'s body declares what names can reach apart from the walk of it: a local class or enum, a static
+// or thread_local variable.
+auto GlobalScope::Impl::declaresOfEachElement(Stmt* body) -> bool
+{
+  bool declares = false;
+  forEachNode(body, [&](Node* n)
+  {
+    declares = declares || (n->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(n)->lambda) || n->kind == NodeKind::EnumDecl ||
+               (n->kind == NodeKind::VariableDecl && (static_cast<Decl*>(n)->flags & (DF_Static | DF_ThreadLocal)) && !(static_cast<Decl*>(n)->flags & DF_Typedef));
+  });
+  return declares;
+}
+
 auto GlobalScope::Impl::copyElementBodies(ForConstexprStmt* f, const std::vector<const Ty*>& elements, const Subst* around, Scope* scope, FunctionDecl* function) -> void
 {
   size_t count = elements.size();
@@ -526,12 +539,7 @@ auto GlobalScope::Impl::copyElementBodies(ForConstexprStmt* f, const std::vector
     copier.leavePattern();
     const uint32_t mark = elementMarkOf(f->elementMark, i); // (the same element type twice is two)
     Subst own = around ? *around : Subst{};
-    bool bound = false;
-    for (Subst::Pair& p : own.pairs)
-      if (p.param == f->var)
-        p.type = elements[i], bound = true;
-    if (!bound)
-      own.pairs.push_back({f->var, elements[i]});
+    own.bind(f->var, elements[i]);
     forEachNode(copy, [&](Node* n)
     {
       if (n->kind == NodeKind::ClassDecl || n->kind == NodeKind::EnumDecl || n->kind == NodeKind::VariableDecl)
@@ -553,6 +561,78 @@ auto GlobalScope::Impl::copyElementBodies(ForConstexprStmt* f, const std::vector
   }
   f->innerLoops = {arena.array(inner.data(), inner.size()), uint32_t(inner.size())};
   f->elementBodies = bodies;
+}
+
+auto GlobalScope::Impl::Walker::walkForConstexprList(ForConstexprStmt* f) -> void
+{
+  if (f->list && f->list->kind == NodeKind::NamedType && isTypesList(static_cast<NamedType*>(f->list)))
+    for (Node* arg : static_cast<NamedType*>(f->list)->name.parts[0].templateArgs)
+      walkTemplateArgument(arg); // `types<A, B>`: the elements; the list itself is the compiler's
+  else if (Expr* subject = reflectionSubject(f->list))
+    walkNamingType(subject); // `members(T)`: the type reflected on
+  else
+  {
+    PatternScope pattern(*this, true); // (`for constexpr (auto x : args)`: the body is its pattern, once per element)
+    walkNode(f->list);
+  }
+}
+
+// A loop of a copy that constants run: a body of nodes for each element, typed for it. Where the elements are not known, the body
+// as a template's own walk types it (not listed); where the loop has bodies for another number of them, none (constForConstexprBodies).
+auto GlobalScope::Impl::Walker::walkElementCopies(ForConstexprStmt* f) -> void
+{
+  size_t mark = locals.mark();
+  NamesScope names(*this, "the loop's variable");
+  auto* v = static_cast<TemplateParamDecl*>(f->var);
+  walkForConstexprList(f);
+  const bool generic = inGenericTemplate(); // (of what is around the loop)
+  locals.push(v->name, v);
+  std::vector<const Ty*> elements;
+  f->listed = !generic && forConstexprElements(f, elements);
+  if (!f->listed)
+  {
+    ++forConstexprDepth;
+    names.body(f->body);
+    --forConstexprDepth;
+    locals.pop(mark);
+    return;
+  }
+  if (elements.size() > 1 && f->elementBodies.size() != elements.size())
+  {
+    // (what a body declares for each element, the walk of the nodes copied gives a copy of its own: copyElementBodies)
+    if (!f->elementBodies.empty() || Impl::declaresOfEachElement(f->body))
+    {
+      locals.pop(mark);
+      return;
+    }
+    Arena& arena = impl.instanceArena();
+    Span<Stmt*> bodies;
+    bodies.data = static_cast<Stmt**>(arena.allocate(sizeof(Stmt*) * elements.size(), alignof(Stmt*)));
+    bodies.count = uint32_t(elements.size());
+    for (Stmt*& body : bodies)
+    {
+      InstanceCopier copier(arena);
+      copier.forConstants = copier.keepClosures = true;
+      body = copier.statement(f->body);
+    }
+    f->elementBodies = bodies;
+  }
+  Subst bound = activeSubst ? *activeSubst : Subst{};
+  const Subst* const saved = activeSubst;
+  plainElementWalks += !saved;
+  ++elementWalks;
+  activeSubst = &bound;
+  for (size_t i = 0; i < elements.size(); ++i)
+  {
+    bound.bind(v, elements[i]);
+    size_t inner = locals.mark();
+    names.body(i < f->elementBodies.size() ? f->elementBodies[i] : f->body);
+    locals.pop(inner);
+  }
+  --elementWalks;
+  activeSubst = saved;
+  plainElementWalks -= !saved;
+  locals.pop(mark);
 }
 
 auto GlobalScope::Impl::Walker::forConstexprElements(ForConstexprStmt* f, std::vector<const Ty*>& out) -> bool
@@ -26616,6 +26696,11 @@ auto GlobalScope::Impl::Walker::whenHolds(Decl* d) -> bool
 
 auto GlobalScope::Impl::Walker::walkLocalDecl(Decl* d) -> void
 {
+  if (elementCopies && InstanceCopier::sharedByConstants(d))
+  {
+    declareLocal(d); // (the declaration of the nodes copied, which their walk typed)
+    return;
+  }
   if (!whenHolds(d))
   {
     // Declared all the same, absent (whenKnown 0): a use of its name finds it, never a name of an
@@ -26730,6 +26815,48 @@ auto GlobalScope::Impl::Walker::checkKeptType(Decl* d) -> void
   declareLocal(copy);
   walkDecl(copy);
   locals.pop(mark);
+}
+
+// Of a lambda with a `for constexpr` in its body, walked as lambdaTy: where it is written, around the locals there
+// (Impl::constLambdas); of a copy that constants run, its nodes. What a walk of the code tells replaces what an earlier one did,
+// and the nodes typed by it; a walk of the closure's own nodes not what a copy's told, which no walk types again.
+auto GlobalScope::Impl::Walker::noteConstLambda(LambdaExpr* l, const Ty* lambdaTy) -> void
+{
+  if (elementCopies)
+  {
+    if (!probing)
+    {
+      std::unique_lock lock(impl.constLambdasMutex);
+      impl.constLambdas[lambdaTy].nodes = l;
+    }
+    return;
+  }
+  const bool ordinary = !probing && !substituting && !apart && !retypingElements;
+  const bool ofCopy = ordinary && static_cast<ClassDecl*>(l->closure)->lambda != l;
+  auto keepsThat = [&](const Impl::ConstLambda& c)
+  { return c.around.tokens && (!ordinary || (c.ofCopy && !ofCopy && !impl.rewalking.load(std::memory_order_relaxed))); };
+  {
+    std::shared_lock lock(impl.constLambdasMutex);
+    if (auto it = impl.constLambdas.find(lambdaTy); it != impl.constLambdas.end() && keepsThat(it->second))
+      return;
+  }
+  Impl::ConstLambda told;
+  told.around.lambda = l;
+  told.around.locals = locals;
+  told.around.constCopies = constCopyCaptures;
+  told.around.scope = scope;
+  told.around.thisType = thisType;
+  if (activeSubst)
+    told.around.subst = *activeSubst;
+  told.around.tokens = &tokens;
+  told.around.text = text;
+  told.around.file = l->closure->file;
+  told.around.depth = instantiationDepth;
+  told.ofCopy = ofCopy;
+  std::unique_lock lock(impl.constLambdasMutex);
+  Impl::ConstLambda& c = impl.constLambdas[lambdaTy];
+  if (!keepsThat(c))
+    c = std::move(told);
 }
 
 auto GlobalScope::Impl::Walker::walkStmt(Stmt* s) -> void
@@ -26940,20 +27067,16 @@ auto GlobalScope::Impl::Walker::walkStmtUnchecked(Stmt* s) -> void
       // The loop variable is a template parameter of the body: in the generic pass the body
       // depends on it; the code generator re-types it per element (as a pack expansion).
       auto* f = static_cast<ForConstexprStmt*>(s);
+      if (elementCopies)
+      {
+        walkElementCopies(f);
+        break;
+      }
       size_t mark = locals.mark();
       NamesScope names(*this, "the loop's variable");
       auto* v = static_cast<TemplateParamDecl*>(f->var);
       walkType(v->valueType, TypePlace{TypePlace::Deduced});
-      if (f->list && f->list->kind == NodeKind::NamedType && isTypesList(static_cast<NamedType*>(f->list)))
-        for (Node* arg : static_cast<NamedType*>(f->list)->name.parts[0].templateArgs)
-          walkTemplateArgument(arg); // `types<A, B>`: the elements; the list itself is the compiler's
-      else if (Expr* subject = reflectionSubject(f->list))
-        walkNamingType(subject);
-      else
-      {
-        PatternScope pattern(*this, true); // (`for constexpr (auto x : args)`: the body is its pattern, once per element)
-        walkNode(f->list);
-      }
+      walkForConstexprList(f);
       bool generic = inGenericTemplate(); // (of what is around the loop: its own variable makes the body generic, unbound)
       locals.push(v->name, v);
       ++forConstexprDepth;
@@ -28580,7 +28703,9 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         else
           impl.capturedAs.insert_or_assign(lambdaTy, std::move(seenAs));
       }
-      if (keepsEnvironment)
+      if (l->closure && Impl::mayHaveForConstexpr(l->body) && expansionTrail.empty())
+        noteConstLambda(l, lambdaTy); // (what a constant that calls it types its nodes with)
+      if (keepsEnvironment && !elementCopies)
       {
         Impl::LambdaEnv env;
         env.lambda = elementCopy ? elementCopy : l;

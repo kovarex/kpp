@@ -4849,6 +4849,10 @@ claim-once record keyed by (declaration, arguments in any order, `this` type), b
   default arguments (privateDefaultArguments), a lambda's call operator and default arguments (privateLambdaInstance).
   It is typed again there alone, never the function that uses it (Emitter::OwnNodes), and under the arguments of the
   instance that it is written in, whichever function calls (a lambda's: GlobalScope::closurePlace).
+- Impl::constantsBody and constantsCallOperator: what constants run of a function or a lambda with a `for constexpr` in
+  its body, a copy of the instantiation in which the loop has a body for each element, typed for it: the instantiation's
+  own nodes hold the types of one element at a time. Its closures, local classes and static variables are the
+  instantiation's.
 
 **Member bodies where they are used.** A class instance's member bodies are copied and typed where they are used, as
 C++ instantiates a member function's definition ([temp.inst] 11): a call, an operator, range-for's begin/end,
