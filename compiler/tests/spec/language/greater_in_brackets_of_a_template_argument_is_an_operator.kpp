@@ -1,0 +1,67 @@
+// spec: C++26 [temp.names] 4: the first `>` that is in no parentheses, brackets or braces ends a list of template arguments; inside of them `>`, `>>`, `>=` and `>>=` are operators, in a lambda's body, its captures, its default arguments and its conditions, in braces, a cast, a subscript, a requires expression and a noexcept
+// found 2026-12-24 by a table of loops in constants: `Num<[] { while (left > 0) ... }()>` was a parse error, "expected ')' (at '>')": only a parenthesized expression and a call's arguments made `>` an operator again
+template<i32 N> struct Num { static constexpr i32 value = N; };
+template<bool B, i32 N = 3> struct Chosen { static constexpr i32 value = B ? N : -N; };
+struct Pair { i32 a; i32 b; };
+constexpr i32 cells[] = {10, 20};
+
+i32 loops()
+{
+  return Num<[] { i32 left = 3, n = 0; while (left > 0) { --left; ++n; } return n; }()>::value * 100 + // (3)
+         Num<[] { i32 n = 0; for (i32 x = 8; x > 3; --x) ++n; return n; }()>::value * 10 +            // (5)
+         Num<[] { i32 x = 3; do --x; while (x > 1); return x; }()>::value;                             // (1)
+}
+
+i32 conditions()
+{
+  return Num<[] { i32 x = 3; if (x > 0) return 1; return 2; }()>::value * 1000 +
+         Num<[] { if (i32 x = 3; x > 5) return 3; return 4; }()>::value * 100 +
+         Num<[] { if constexpr (5 > 3) return 5; else return 6; }()>::value * 10 +
+         Num<[] { switch (1) { case 5 > 3: return 7; default: return 8; } }()>::value;
+}
+
+i32 values()
+{
+  return Num<[] { return 5 > 3; }()>::value * 100000 + Num<[] { bool more = 5 > 3; return more ? 2 : 3; }()>::value * 10000 +
+         Num<[] { return 5 > 3 ? 3 : 4; }()>::value * 1000 + Num<[] { i32 row[5 > 3 ? 4 : 5] = {}; return i32(sizeof(row) / sizeof(row[0])); }()>::value * 100 +
+         Num<[] { i32* p = new i32(5 > 3); i32 v = *p; delete p; return v + 4; }()>::value * 10 + Num<[] { static_assert(5 > 3); return 6; }()>::value;
+}
+
+i32 shifts()
+{
+  return Num<[] { return 64 >> 3; }()>::value * 1000 + Num<[] { i32 x = 32; x >>= 2; return x; }()>::value * 100 + Num<i32{64 >> 4}>::value * 10 +
+         Num<[] { return Num<8>::value >> 1; }()>::value;
+}
+
+i32 lambdas()
+{
+  return Num<[b = 5 > 3] { return b ? 1 : 2; }()>::value * 10000 + Num<[b{5 > 3}] { return b ? 2 : 3; }()>::value * 1000 +
+         Num<[](i32 y = 5 > 3 ? 3 : 4) { return y; }()>::value * 100 + Num<[]() noexcept(5 > 3) { return 4; }()>::value * 10 +
+         Num<[] { return [] { return 5 > 3 ? 5 : 6; }(); }()>::value;
+}
+
+i32 brackets()
+{
+  return Num<i32{5 > 3}>::value * 100000 + Num<static_cast<i32>(5 > 3)>::value * 10000 + Num<Pair{5 > 3, 2}.a>::value * 1000 +
+         Num<Pair{.a = 2, .b = 5 > 3}.b>::value * 100 + Num<cells[5 > 3]>::value + Num<(5 > 3) ? 2 : 3>::value;
+}
+
+// The list ends at the first `>` outside of them, whatever stands behind it.
+i32 ends()
+{
+  return i32(Chosen<noexcept(5 > 3)>::value > 2) * 100000 + Chosen<requires { requires 5 > 3; }, 2>::value * 10000 +
+         Chosen<requires (i32 x) { x > 3; }, 3>::value * 1000 + Chosen<requires (i32 x) { { x > 3 } noexcept; }, 4>::value * 100 +
+         i32(Num<cells[0]>::value > 3) * 10 + i32(sizeof(Num<[] { return 5 > 3; }()>) > 0);
+}
+
+i32 main()
+{
+  std::println(loops());
+  std::println(conditions());
+  std::println(values());
+  std::println(shifts());
+  std::println(lambdas());
+  std::println(brackets());
+  std::println(ends());
+  return 0;
+}
