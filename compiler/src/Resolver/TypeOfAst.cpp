@@ -1536,7 +1536,7 @@ auto GlobalScope::Impl::variableSpecialization(VariableDecl* primary, const std:
       continue;
     if (v->templateParams.empty())
     {
-      if (!specializedFor(v, primary, args, 0))
+      if (!specializedFor(v, primary, args, 0, enclosing))
         continue;
       out = {}; // (an explicit specialization is that instance: no partial one is asked)
       return v;
