@@ -5028,7 +5028,8 @@ auto GlobalScope::Impl::Walker::checkSpecializationTie(NamedType* t, const Looku
   TemplateParamDecl* undecided = nullptr; // (the first value parameter whose argument is no constant the checker could evaluate)
   bool told = false;                      // (by the template's instances)
   std::string why;
-  EarlierArguments earlier;
+  const Subst classes = impl.classArgumentsNamed(t->name, l, primary, ctx(), 0);
+  EarlierArguments earlier = EarlierArguments::of({}, {}, &classes);
   for (size_t i = 0; i < last.templateArgs.size(); ++i)
   {
     auto* p = static_cast<TemplateParamDecl*>(impl.parameterFor(primary, i));
@@ -5611,25 +5612,29 @@ auto GlobalScope::Impl::Walker::checkValueArgumentsFit(NamedType* t, const Looku
   if (std::none_of(params.begin() + std::min(first, params.size()), params.end(),
                    [](Decl* p) { return !static_cast<TemplateParamDecl*>(p)->isType && static_cast<TemplateParamDecl*>(p)->valueType; }))
     return;
+  // A member template's parameters behind those of the classes around it, which the types of its own may name,
+  // `Outer<f64>::Inner<&Field::pick>` of a `template<T (Field::*as)(T)> struct Inner`. (Until 2026-12-29 an alias's and a variable
+  // template's without them, and what probes such a name had none either: `Outer<u8>::Of<300>` of a `template <T V> using Of`
+  // was no error, and no argument of such a type was found to fit, so that what tests one took the other answer, silently.)
+  std::vector<Decl*> all;
+  if (def->kind == NodeKind::UsingAliasDecl || def->kind == NodeKind::VariableDecl)
+    if (const Span<Decl*> outside = Impl::parametersAround(def); !outside.empty())
+    {
+      all.assign(outside.begin(), outside.end());
+      all.insert(all.end(), params.begin(), params.end());
+      params = Span<Decl*>{all.data(), uint32_t(all.size())};
+      first = outside.size();
+    }
   // Each written argument as templateArgument makes it, before normalizeValueArgs converts it to its parameter's type
   // (the arguments before it bound, converted, as a later parameter's type may name them: `Constant<u8, 300>`).
   std::vector<const Ty*> args(first, nullptr);
-  Subst earlier;
+  Subst earlier = first ? impl.classArgumentsNamed(t->name, found, def, ctx(), 0) : Subst{};
   bool concrete = !probing &&
                   (!activeSubst || std::none_of(activeSubst->pairs.begin(), activeSubst->pairs.end(), [](const Subst::Pair& s) { return Impl::mentionsUnknown(s.type); }));
-  // (a member template's: the arguments of the instance around it, which its own parameters' types may name,
-  // `Outer<f64>::Inner<&Field::pick>` of a `template<T (Field::*as)(T)> struct Inner`)
-  if (first && concrete)
+  for (size_t i = 0; i < first; ++i)
   {
-    const Subst around = t->name.parts.size() > 1 || t->name.typeQualifier ? impl.qualifierSubst(t->name, ctx(), 0, found.foundIn) : Subst{};
-    for (size_t i = 0; i < first; ++i)
-    {
-      const Ty* bound = around.find(params[i]);
-      args[i] = bound || !activeSubst ? bound : activeSubst->find(params[i]);
-      if (args[i])
-        earlier.pairs.push_back({params[i], args[i]});
-      concrete = concrete && args[i] && !Impl::mentionsUnknown(args[i]);
-    }
+    args[i] = earlier.find(params[i]);
+    concrete = concrete && args[i] && !Impl::mentionsUnknown(args[i]);
   }
   const bool picks = def->kind == NodeKind::ClassDecl && (def->attributes & ATTR_Specialized) && found.overloads; // (checkSpecializationTie says it)
   for (Node* written : last.templateArgs)
@@ -6963,7 +6968,8 @@ auto GlobalScope::Impl::Walker::argumentsForm(const QualifiedName& name) -> bool
         return false;
       }
       const std::string why = constWhy();
-      EarlierArguments earlier;
+      const Subst around = primary ? impl.classArgumentsNamed(upTo, l, primary, ctx(), 0) : Subst{};
+      EarlierArguments earlier = EarlierArguments::of({}, {}, &around);
       for (size_t k = 0; k < i; ++k)
         earlier.add(parameterFor(primary, k), impl.templateArgument(args[k], parameterFor(primary, k), ctx(), 0, earlier.get()));
       const Ty* made = impl.templateArgument(args[i], param, ctx(), 0, earlier.get());
@@ -10955,8 +10961,8 @@ auto GlobalScope::Impl::Walker::bindExplicitArgs(Span<Decl*> templateParams, con
       break;
     }
   // The arguments before each one by their parameters, after the classes' around owner that s binds, for a constant
-  // parameter whose type names them (`template<typename Tspec, u16 (*F)(const Tspec*)>`: Impl::functionArgument); none
-  // after a pack's.
+  // parameter whose type names them (`template<typename Tspec, u16 (*F)(const Tspec*)>`: Impl::functionArgument); those
+  // before a pack for each of its elements (EarlierArguments::get).
   Subst earlier = owner ? Subst{} : s;
   for (Decl* d = owner ? owner->parent : nullptr; d; d = d->parent)
     for (Decl* tp : d->templateParams)
@@ -10967,7 +10973,7 @@ auto GlobalScope::Impl::Walker::bindExplicitArgs(Span<Decl*> templateParams, con
   {
     size_t before = given.size();
     Decl* param = n ? templateParams[std::min(std::min(before, n - 1), firstPack)] : nullptr;
-    const Ty* t = explicitArgument(written, param, aligned ? &earlier : nullptr);
+    const Ty* t = explicitArgument(written, param, &earlier);
     bool expansion = written && written->kind == NodeKind::PackType;
     // One whose type does not convert to its parameter's: as a narrowing (`which<Color::Red>()` beside `template<Color C> i32
     // which()` names no `template<i32 N> i32 which()`; until 2026-12-22 ambiguous, and alone the number, silently). Nor does
@@ -10976,7 +10982,7 @@ auto GlobalScope::Impl::Walker::bindExplicitArgs(Span<Decl*> templateParams, con
     if (auto* p = static_cast<TemplateParamDecl*>(param); p && written && !(narrowing && !narrowing->message.empty()))
     {
       std::string mismatch;
-      const bool forms = (inGenericTemplate() && !activeSubst) || explicitArgumentForms(written, t, p, aligned ? &earlier : nullptr, mismatch);
+      const bool forms = (inGenericTemplate() && !activeSubst) || explicitArgumentForms(written, t, p, &earlier, mismatch);
       if (!forms && (narrowing || !mismatch.empty()))
       {
         uint32_t symbol = owner && owner->kind == NodeKind::FunctionDecl ? impl.functionSymbol(static_cast<FunctionDecl*>(owner)->name) : UINT32_MAX;
@@ -10990,7 +10996,7 @@ auto GlobalScope::Impl::Walker::bindExplicitArgs(Span<Decl*> templateParams, con
       else if (const auto valued = [](const Ty* e) { return e && e->isKnown(); };
                !narrowing && !probing && !substituting &&
                (expansion ? t && t->kind == TyKind::Pack && !std::all_of(t->args.begin(), t->args.end(), valued) : !valued(t)))
-        checkValued(written, p, aligned ? &earlier : nullptr);
+        checkValued(written, p, &earlier);
     }
     if (expansion && t && t->kind == TyKind::Pack)
     {
