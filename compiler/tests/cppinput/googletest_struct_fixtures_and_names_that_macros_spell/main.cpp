@@ -1,5 +1,6 @@
 // cppinput: GoogleTest's macros hand their arguments on to macros of its own, so that a test's name may be a macro: its
-// text is the name. And a fixture that is a struct is a class in kpp, as every class with virtual functions is.
+// text is the name. And a fixture that is a struct is a class in kpp, as every class with virtual functions is. A test in
+// an anonymous namespace is a test as any other, never `private`.
 // found by Blender (Cycles' tests of half floats, `TEST(TEST_CATEGORY_NAME, float_to_half)`, and libmv's VectorTest)
 #include <gtest/gtest.h>
 
@@ -50,3 +51,12 @@ TEST_P(Doubled, CATEGORY)
 }
 
 INSTANTIATE_TEST_SUITE_P(CATEGORY, Doubled, testing::Values(1, 2));
+
+namespace {
+
+TEST(kept, half)
+{
+  EXPECT_EQ(WIDTH / 2, 4);
+}
+
+}  // namespace

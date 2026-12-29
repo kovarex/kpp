@@ -795,12 +795,14 @@
             }
             if ((f->flags & DF_Constructor) && !(f->flags & (DF_Explicit | DF_Implicit)) && convertingConstructor(f) && !implicitDroppedFor(f))
             {
-              insertFirst(toks[f->token].offset, toks[f->token].length, "implicit ");
+              const uint32_t at = specifiersStart(f);
+              insertFirst(toks[at].offset, toks[at].length, "implicit ");
               counts.add("implicit added");
             }
             if ((f->flags & DF_Conversion) && !(f->flags & (DF_Explicit | DF_Implicit)) && !implicitDroppedFor(f))
             {
-              insertFirst(toks[f->token].offset, toks[f->token].length, "implicit ");
+              const uint32_t at = specifiersStart(f);
+              insertFirst(toks[at].offset, toks[at].length, "implicit ");
               counts.add("implicit added");
             }
             if ((f->flags & (DF_Constructor | DF_Conversion)) && ((f->flags & DF_Explicit) || f->explicitCondition) && f->name.parts.size() == 1)
@@ -3757,11 +3759,42 @@
       return name != UINT32_MAX && macroUseAt(toks[name].offset);
     }
 
+    // The name in the macro's use that ends at token last and writes a template's header and nothing else, or UINT32_MAX.
+    uint32_t templateHeadMacroUse(uint32_t last) const
+    {
+      uint32_t name = last;
+      if (toks[last].is(P::RParen))
+      {
+        for (int depth = 1; depth > 0;)
+        {
+          if (name == 0 || toks[name - 1].is(P::Semi) || toks[name - 1].is(P::LBrace) || toks[name - 1].is(P::RBrace))
+            return UINT32_MAX;
+          --name;
+          depth += toks[name].is(P::RParen) ? 1 : toks[name].is(P::LParen) ? -1 : 0;
+        }
+        if (name-- == 0)
+          return UINT32_MAX;
+      }
+      if (toks[name].getKind() != TokenKind::Identifier)
+        return UINT32_MAX;
+      const std::string word(spelling(name));
+      const LocalMacro* called = name == last ? nullptr : localMacroAt(word, toks[name].offset);
+      const std::string* body = called ? &called->body : name == last ? objectMacroUseAt(word, toks[name].offset) : nullptr;
+      const size_t head = body ? body->find_first_not_of(" \t") : std::string::npos;
+      if (head == std::string::npos || body->compare(head, 8, "template") != 0 || body->find_first_of(";{}") != std::string::npos)
+        return UINT32_MAX;
+      const size_t open = body->find_first_not_of(" \t", head + 8), end = body->find_last_not_of(" \t");
+      const bool whole = open != std::string::npos && (*body)[open] == '<' &&
+                         ((*body)[end] == '>' || containsWord(*body, "requires"));
+      return whole ? name : UINT32_MAX;
+    }
+
     // Where the line starts of a `template<...>` header whose closing `>` is the last token before offset, with only white
     // space between them, and whose `template` starts its line: a header over several lines (UINT32_MAX: none such). One
     // with a requires clause too, whatever the clause ends in: Unreal's UE_REQUIRES written out ends in a concept's `>`,
     // whose `<` is no header's (the forward declarations of WeakFieldPtr.h's operator== left their headers to the class
-    // after them, "TWeakFieldPtr takes 7 template arguments").
+    // after them, "TWeakFieldPtr takes 7 template arguments"). And the use of a macro that writes such a header, alone on its
+    // line (toml++'s `TOML_CONSTRAINED_TEMPLATE(C, bool C = IsConst)`).
     uint32_t templateHeaderLineBefore(uint32_t offset) const
     {
       auto at = std::lower_bound(toks.begin(), toks.end(), offset, [](const Token& t, uint32_t o) { return t.offset < o; });
@@ -3783,6 +3816,8 @@
       };
       if (uint32_t head = constrainedTemplateHead(toks, close + 1); head != UINT32_MAX)
         return lineOf(head);
+      if (uint32_t use = templateHeadMacroUse(close); use != UINT32_MAX)
+        return lineOf(use);
       if (!toks[close].is(P::Greater) && !toks[close].is(P::Shr))
         return UINT32_MAX;
       uint32_t k = close;
@@ -4081,16 +4116,94 @@
       return names;
     }
 
+    // Whether a macro's text is specifiers of a declaration and nothing else, or nothing at all: words of storage, linkage and
+    // inlining, GNU's and Microsoft's attributes, and macros of such texts.
+    bool writesSpecifiersAlone(const std::string& body, uint32_t offset, int depth = 0) const
+    {
+      static const std::set<std::string_view> words = {"constexpr", "consteval", "constinit",    "inline",   "static",
+                                                       "extern",    "virtual",   "explicit",     "friend",   "thread_local",
+                                                       "__inline",  "__inline__", "__forceinline"};
+      for (size_t i = 0; i < body.size();)
+      {
+        if (isspace((unsigned char)body[i]))
+        {
+          ++i;
+          continue;
+        }
+        size_t end = i;
+        while (end < body.size() && isIdentChar(body[end]))
+          ++end;
+        const std::string word = body.substr(i, end - i);
+        if (word.empty() || depth > 8)
+          return false;
+        i = end;
+        const size_t open = body.find_first_not_of(" \t", end);
+        const size_t close = open != std::string::npos && body[open] == '(' ? closingParenthesis(body, open) : std::string::npos;
+        if (words.count(word))
+          continue;
+        const LocalMacro* called = close == std::string::npos ? nullptr : localMacroAt(word, offset);
+        const std::string* text = called ? &called->body : objectMacroUseAt(word, offset);
+        if (word != "__attribute__" && word != "__declspec" && !(text && writesSpecifiersAlone(*text, offset, depth + 1)))
+          return false;
+        if (called || !text)
+          i = close == std::string::npos ? end : close + 1;
+      }
+      return true;
+    }
+
+    // The place of `implicit` among the specifiers of f, a constructor or a conversion function: before them, but past what
+    // macros write there that is none, a template's head (`CONSTRAINED_TEMPLATE(C, bool C = IsConst) Iterator(const
+    // Iterator<false>& other)`), `[[nodiscard]]`, which kpp takes before `implicit` alone, or another member; also one of the
+    // converter's own table whose text there is an attribute (`ALWAYS_INLINE`, `[[forceinline]]`), and a function-like one,
+    // whose expansion takes the place of what is inserted at its use.
+    uint32_t specifiersStart(const FunctionDecl* f) const
+    {
+      const uint32_t own = f->name.last().symbol;
+      uint32_t start = f->token;
+      for (uint32_t k = f->token; k + 1 < toks.size();)
+      {
+        if (toks[k].is(P::LBracket) && toks[k + 1].is(P::LBracket))
+        {
+          uint32_t end = k + 2;
+          while (end + 1 < toks.size() && !(toks[end].is(P::RBracket) && toks[end + 1].is(P::RBracket)))
+            ++end;
+          k = start = end + 2;
+          continue;
+        }
+        if (toks[k].getKind() == TokenKind::Punctuator) // (past the function's own name, which a macro writes)
+          return f->token;
+        // (a name before the function's own, or `operator`, that qualifies nothing is a macro's)
+        if (toks[k].getKind() != TokenKind::Identifier || (own != UINT32_MAX && toks[k].id == own) ||
+            toks[k + 1].is(P::ColonColon) || toks[k + 1].is(P::Less))
+          return start;
+        const uint32_t close = toks[k + 1].is(P::LParen) ? closingParenToken(k + 1) : k;
+        if (close == UINT32_MAX)
+          return f->token;
+        const std::string name(spelling(k));
+        const LocalMacro* called = close == k ? nullptr : localMacroAt(name, toks[k].offset);
+        const std::string* body = called ? &called->body : objectMacroUseAt(name, toks[k].offset);
+        const auto known = ownMacro(name) ? knownMacros.end() : knownMacros.find(name);
+        k = close + 1;
+        if (called || (known != knownMacros.end() ? known->second.starts_with("[[")
+                                                  : body && !writesSpecifiersAlone(*body, toks[k].offset)))
+          start = k;
+      }
+      return f->token;
+    }
+
     // The `explicit` among f's specifiers, or UINT32_MAX: back from its name, past an `explicit(cond)`'s
     // parentheses, to the end of what precedes the declaration.
     uint32_t explicitToken(FunctionDecl* f)
     {
       // (forward from the declaration's first token to its name or `operator`)
-      for (uint32_t k = f->token; k < toks.size() && k < f->token + 16; ++k)
+      const uint32_t first = specifiersStart(f);
+      for (uint32_t k = first; k < toks.size() && k < first + 16; ++k)
       {
         if (toks[k].is(Kw::explicit_))
           return k;
-        if (toks[k].is(Kw::operator_) || toks[k].is(P::LParen) || toks[k].is(P::Semi) || toks[k].is(P::LBrace))
+        if (toks[k].is(P::LParen) && k > first && toks[k - 1].id != f->name.last().symbol && closingParenToken(k) != UINT32_MAX)
+          k = closingParenToken(k); // (a macro's arguments)
+        else if (toks[k].is(Kw::operator_) || toks[k].is(P::LParen) || toks[k].is(P::Semi) || toks[k].is(P::LBrace))
           break;
       }
       for (uint32_t k = f->token; k > 0 && f->token - k < 64;)

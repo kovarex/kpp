@@ -3920,7 +3920,8 @@
               // an assert in one and a check that aborts in the other; the use's offset is its id)
               if (convertMarks)
                 expansion = marked(use.begin, expansion);
-              // (C: a cast of the argument the use starts, cMathArguments', goes before its expansion, which would cancel it)
+              // (what goes before its expansion, which would cancel it: C's cast of the argument that the use starts,
+              // cMathArguments', and C++'s `private` of a declaration whose template header the use writes, writePrivate)
               if (auto before = cBeforeMacroUse.find(use.begin); before != cBeforeMacroUse.end())
                 expansion = before->second + expansion;
               edits.push_back({use.begin, end - use.begin, expansion});

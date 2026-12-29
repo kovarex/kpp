@@ -1,0 +1,97 @@
+// cppinput: a template's head that a macro writes is its declaration's, as one that is written out: `implicit` of a
+// constructor or a conversion function stands after it, and after a macro of an attribute, `explicit` behind it goes
+// (until 2026-12-29 the first was left out, or written before `[[nodiscard]]`, and the second stayed), `private` stands
+// before it (until then it was lost, or a `static` stayed), and a forward declaration goes with it.
+// macro written out at its uses: TEMPLATE_T
+// macro written out at its uses: NODISCARD
+// macro written out at its uses: NOTHING
+
+template <bool IsConst>
+struct Iterator
+{
+  const i32* at = nullptr;
+  i32 made = 0;
+
+  [[nodiscard]]
+  Iterator() noexcept = default;
+  [[nodiscard]]
+  Iterator(i32* p) noexcept : at(p), made(1) {}
+  template <bool C = IsConst, typename std::EnableIf<(C), i32> = 0> requires(C)
+  [[nodiscard]]
+  Iterator(const i32* p) noexcept : at(p), made(2) {}
+  template <bool C = IsConst, typename std::EnableIf<(C), i32> = 0> requires(C)
+  [[nodiscard]]
+  implicit Iterator(const Iterator<false>& other) noexcept : at(other.at), made(3) {}
+  template <typename T, std::EnableIf<sizeof(T) == 1, i32> = 0>
+  implicit  Iterator(T value) noexcept : made(i32(value)) {}
+  template <typename T> requires(sizeof(T) == 2)
+  Iterator(T value) noexcept : made(i32(value) * 2) {}
+  template <bool C = IsConst, typename std::EnableIf<(C), i32> = 0> requires(C)
+  implicit operator const i32*() const { return this->at; }
+  template <bool C = IsConst, std::EnableIf<!C, i32> = 0> [[forceinline]] implicit operator i32() const { return this->made; }
+  template <bool C = IsConst, std::EnableIf<!C, i32> = 0> operator bool() const { return this->at != nullptr; }
+};
+
+struct Number
+{
+  i32 value = 0, kind = 0;
+
+  Number() = delete;
+  template <typename T, std::EnableIf<std::isSame<T, i32>, i32> = 0>
+  implicit Number(T v);
+  template <typename T> Number(const T* v, i32 k);
+  [[nodiscard]] implicit Number(f64 v) : value(i32(v * 10)), kind(3) {}
+  [[forceinline]] Number(char c) : value(c), kind(4) {}
+  [[nodiscard]] implicit operator f64() const { return this->value / 10.0; }
+};
+template <typename T, std::EnableIf<std::isSame<T, i32>, i32>>
+implicit Number::Number(T v) : value(v), kind(1) {}
+template <typename T>
+Number::Number(const T* v, i32 k) : value(i32(*v)), kind(k) {}
+
+struct Held
+{
+  i32 value;
+
+  Held() = delete;
+  [[forceinline]] implicit Held(i32 v) : value(v) {}
+  __attribute__((noinline)) implicit Held(const char* text) : value(text[0]) {}
+  __attribute__((noinline)) Held(f64 v) : value(i32(v) * 2) {}
+  [[forceinline]] implicit operator i32() const { return this->value; }
+};
+
+private template <typename T, typename std::EnableIf<(sizeof(T) > 1), i32> = 0> requires(sizeof(T) > 1)
+[[nodiscard]] T twice(T v) { return v + v; }
+private template <typename T> T quadruple(T v) { return v * 4; }
+private template <typename T>
+T ten = T(10);
+i32 six() { return thrice(2); }
+template <typename T>
+inline T thrice(T v) { return v * 3; }
+template <typename T>
+struct Later
+{
+  T v;
+};
+
+private i32 madeOf(Iterator<true> it) { return it.made; }
+private i32 kindOf(const Number& n) { return n.kind * 100 + n.value; }
+private __attribute__((noinline)) i32 doubled(Held h) { return h + h; }
+
+i32 main()
+{
+  i32 v = 5;
+  const i32 c = 6;
+  Iterator<false> f(&v);
+  Iterator<true> a = f, b(&c);
+  a = f;
+  bool right = a.made == 3 && b.made == 2 && madeOf(f) == 3 && madeOf('a') == 97 && Iterator<false>(i16(9)).made == 18;
+  const i32* at = a;
+  i32 made = f;
+  right = right && at == &v && made == 1 && bool(f) && !std::isConvertible<const i32*, Iterator<true>>;
+  right = right && kindOf(23) == 123 && kindOf(2.5) == 325 && kindOf(Number(&v, 7)) == 705 && Number('a').kind == 4;
+  f64 tenth = Number(15);
+  right = right && twice(4) == 8 && quadruple(2) == 8 && ten<i32> == 10 && six() == 6 && Later<i32>{7}.v == 7;
+  right = right && doubled(4) == 8 && doubled("a") == 194 && Held(2.5) == 4;
+  return right && tenth == 1.5 ? 0 : 1;
+}

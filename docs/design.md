@@ -6513,7 +6513,8 @@ and insert ask). The errors name their fix, which the converter applies:
   yet.
 
 `--explicit-by-default` is accepted and does nothing. `--convert` reads its C++ as C++, an unmarked constructor
-converting: it marks such a constructor or conversion operator `implicit`, drops an `explicit` and writes
+converting: it marks such a constructor or conversion operator `implicit` (after an attribute and a template's head,
+which a macro may write, `LIB_TEMPLATE(typename T) LIB_NODISCARD Box(T v)`), drops an `explicit` and writes
 `explicit(condition)` as `implicit(!condition)`, also where a macro's expansion declares one in a class's body, or in a
 class the expansion defines.
 

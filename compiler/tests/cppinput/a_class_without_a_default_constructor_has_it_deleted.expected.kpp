@@ -188,7 +188,7 @@ struct Seconds { Seconds(i32 value = i32()) : value(value) {} i32 value; };
 struct Labelled
 {
   Labelled() = default; implicit Labelled(const char *text) : length(i32(sizeof(text))) {}
-  Labelled(i32 length) : length(length) {}
+  implicit Labelled(i32 length) : length(length) {}
   i32 length = 0;
 };
 

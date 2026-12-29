@@ -1495,9 +1495,26 @@
         }
       if (namespaceFirst && !rewritten)
         insertFirst(start, length, before + "private ");
+      // (before the use of a function-like macro that writes the declaration's template header or attributes, whose
+      // expansion takes the place of what is inserted at it)
+      else if (!in.c && macroUseBeginsDeclaration(start, first))
+        cBeforeMacroUse[start] += before + "private ";
       else
         cInsertBefore(start, before + "private ");
       counts.add(in.c ? "C names kept to their file written private" : "C++ names kept to their file written private");
+    }
+    // C++: whether a function-like macro's use at start, whose first token is first, writes the beginning of a declaration
+    // whose type or name follows it. Not one that writes the name too, `DEFINE(total) {...}` or GoogleTest's `TEST(Suite,
+    // Name) {...}`: whether another file names what it writes is not known, and a test is never private.
+    bool macroUseBeginsDeclaration(uint32_t start, uint32_t first) const
+    {
+      const LocalMacroUse* use = macroUseAt(start);
+      uint32_t after = first;
+      while (use && after < toks.size() && toks[after].offset < use->end)
+        ++after;
+      return use && after + 1 < toks.size() &&
+             (toks[after].getKind() == TokenKind::Identifier || toks[after].getKind() == TokenKind::Keyword ||
+              toks[after].is(P::ColonColon) || (toks[after].is(P::LBracket) && toks[after + 1].is(P::LBracket)));
     }
     // C++: a source file's own name that a header only it includes names (headerSharedNames) stays global, as the
     // header's own names do: its `static` goes, as writePrivate takes it, and no `private` comes.
