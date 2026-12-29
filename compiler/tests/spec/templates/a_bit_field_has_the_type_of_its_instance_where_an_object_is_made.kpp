@@ -1,0 +1,34 @@
+// spec: [class.bit], [dcl.init.aggr] 4: a bit field whose type is a template's parameter is initialized as one of the argument's type, wherever the object is made
+// found 2026-12-29: `Flags<u8> flags{5, 17};` of a `template <typename T> struct Flags { T low : 3; T high : 5; }` was an error outside a template, "codegen does not support the type T", and right in a constant
+enum class Kind : u8 { None, One, Two };
+template <typename T, typename U> struct Flags { T low : 3; T high : 5; U count = 7; };
+template <typename T> struct Preset { T low : 3 = 2; T high : 5 = 9; bool on : 1 = true; };
+template <typename T> struct Kinds { T kind : 2; T other : 2; u8 rest : 4; };
+template <typename T> struct Signed { T a : 4; T b : 4; };
+template <typename T> struct Made { T a : 4; T b : 12; constexpr Made(T given) : a(given), b(given * 3) {} };
+template <typename T> union Either { T low : 3; u8 all; };
+struct Held { Flags<u8, i32> flags; Kinds<Kind> kinds; };
+
+constexpr i32 one() { Flags<u8, i32> f{5, 17}; return i32(f.low) * 100 + i32(f.high) * 10 + f.count; }
+constexpr i32 two() { Signed<i8> s{-3, 5}; return s.a * 10 + s.b; }
+constexpr i32 three() { Kinds<Kind> k{Kind::Two, Kind::One, 9}; return i32(k.kind) * 100 + i32(k.other) * 10 + k.rest; }
+constexpr i32 four() { Preset<u8> w; Preset<u8> x{1}; return w.low * 1000 + w.high * 100 + x.low * 10 + x.high + (w.on ? 100000 : 0); }
+constexpr i32 five() { Flags<bool, i32> b{true, false}; return i32(b.low) * 10 + i32(b.high); }
+constexpr i32 six() { Held h{{1, 2, 3}, {Kind::One, Kind::Two, 4}}; return h.flags.low * 10000 + h.flags.high * 1000 + h.flags.count * 100 + i32(h.kinds.other) * 10 + h.kinds.rest; }
+constexpr i32 seven() { Held h{1, 2, 3, Kind::One, Kind::Two, 4}; return h.flags.low * 10000 + h.flags.high * 1000 + h.flags.count * 100 + i32(h.kinds.other) * 10 + h.kinds.rest; }
+constexpr i32 eight() { Made<u16> m(9); return m.a * 100 + m.b; }
+constexpr i32 nine() { Either<u8> e{6}; return e.low; }
+template <typename T> constexpr i32 inTemplate(T v) { Flags<T, i32> f{v, T(v + 1)}; return i32(f.low) * 100 + i32(f.high) * 10 + f.count; }
+
+i32 main()
+{
+  constexpr i32 a = one(), b = two(), c = three(), d = four(), e = five(), f = six(), g = seven(), h = eight(), i = nine(), j = inTemplate(u8(3));
+  std::println(a, " ", b, " ", c, " ", d, " ", e, " ", f, " ", g, " ", h, " ", i, " ", j);
+  std::println(one(), " ", two(), " ", three(), " ", four(), " ", five(), " ", six(), " ", seven(), " ", eight(), " ", nine(), " ", inTemplate(u8(3)));
+  auto* made = new Flags<u16, u8>{3, 21, 4};
+  static Signed<i32> once{-8, 7};
+  Kinds<Kind> several[2] = {{Kind::Two, Kind::One, 1}, {Kind::One, Kind::Two, 2}};
+  std::println(i32(made->low) + i32(made->high) + made->count, " ", once.a + once.b, " ", i32(several[1].other) * 10 + several[1].rest);
+  delete made;
+  return 0;
+}

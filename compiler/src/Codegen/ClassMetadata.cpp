@@ -2637,7 +2637,7 @@ auto codegen::Emitter::aggregateMemberType(const Ty* t, const StructInfo& info, 
 {
   const Ty* declared = d->kind == NodeKind::VariableDecl ? global.typeOfDecl(d) : nullptr;
   if (d->kind == NodeKind::VariableDecl && bitfieldIn(info, d))
-    return declared ? declared : types.intType(32); // (a scalar: one value)
+    return declared ? unionMemberType(t, d, at) : types.intType(32); // (a scalar: one value)
   if (declared && declared->isReference())
     return declared;
   return info.isUnion ? unionMemberType(t, d, at) : info.fieldTypes[fieldIndexOf(info, d)];
@@ -3367,7 +3367,9 @@ auto codegen::Emitter::initializeBitfield(const std::string& addr, const Ty* t, 
   std::string fieldAddr = gep(info.name, addr, index);
   if (zeroed.insert(index).second)
     zeroBitfieldUnit(fieldAddr, info.fieldTypes[index], at);
-  const Ty* memberTy = types.unqualified(types.stripRef(declType(v)));
+  // (of a template parameter's type, `T low : 3;`: t's own argument, whatever code makes the object; until 2026-12-29 an error outside the
+  // template)
+  const Ty* memberTy = types.unqualified(types.stripRef(unionMemberType(t, v, at)));
   auto storeInto = [&](Expr* e, Node* where)
   {
     if (e && e->kind == NodeKind::BraceInitExpr)
