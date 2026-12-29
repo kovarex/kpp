@@ -7057,6 +7057,7 @@
     // The C headers this file imports, in its include order: written once per library, in its
     // c-imports.kpp (writeLibraryImports), not in the file.
     std::vector<std::string> cImports;
+    bool callsToStringAsStd = false; // (stdToString)
     std::vector<std::string> todos; // "line: text"
     std::vector<std::string> errors; // "line: text": what the conversion has no kpp for, each an error of the conversion
     bool catchTests = false; // the file includes Catch2's header: its macros are seeded (seedHeaderMacros)

@@ -2416,8 +2416,9 @@ format), each conversion its argument as the piece that writes it:
   member, local or parameter hides.
 - std::to_string, written so or found by a using-declaration or using-directive, is chosen by the overload C++ calls
   for its argument: an integer's is `toString(x)`, a floating value's `toString(fixed(x, 6))` (std::to_string writes C's
-  `%f`), and a value whose type the converter does not know a template of the program's that picks among those by the
-  type the compiler knows.
+  `%f`). For a value whose type the converter does not know it is `toStringAsStd(x)`, a template that picks among those
+  by the type the compiler knows: the overrides' where they have one, else the one that the conversion writes into
+  `to-string-as-std.kpp`, beside the first file that calls it.
 - A program's own format functions (C-variadic, their last named parameter `format`, giving it to vsnprintf) take
   `Text text`, their bodies `toString(text)` where they called vsnprintf, so the text is still written only where the
   C++ wrote it; their calls, in macro expansions too, are pieces (a text-level rewrite of the expansion, each value

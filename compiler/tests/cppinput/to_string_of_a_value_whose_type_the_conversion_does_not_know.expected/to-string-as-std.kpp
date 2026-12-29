@@ -1,0 +1,19 @@
+// C++'s std::to_string of a value whose type kpp --convert did not know where it wrote the call:
+// C++'s text of it, by the type that the compiler knows here. A bool, a character and an enumeration
+// are the integer that they are promoted to (`1`, `65`), where kpp's text of them is `true`, the
+// character and the enumerator's name; a floating value has six decimals (`0.100000`), where kpp's is
+// the shortest text that reads back.
+template<typename T>
+std::String toStringAsStd(T value)
+{
+  if constexpr (std::isFloatingPoint<T>)
+    return std::toString(std::fixed(value, 6));
+  if constexpr (std::isEnum<T>)
+    return toStringAsStd(static_cast<std::UnderlyingType<T>>(value));
+  if constexpr (std::isSame<T, char>)
+    return std::toString(i32(value));
+  if constexpr (std::isSame<T, bool> || std::isSame<T, wchar_t> || std::isSame<T, char16_t> ||
+                std::isSame<T, char32_t>)
+    return std::toString(i64(value));
+  return std::toString(value);
+}

@@ -92,6 +92,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     std::string text;
     Counts counts;
     std::vector<std::string> cImports;
+    bool callsToStringAsStd = false;
     std::vector<std::string> todos;
     std::string source;
     bool header;
@@ -5734,6 +5735,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     piece.counts = fc.counts;
     piece.todos = fc.todos;
     piece.cImports = fc.cImports;
+    piece.callsToStringAsStd = fc.callsToStringAsStd;
     piece.source = in.path.string();
     piece.header = ext != ".cpp" && ext != ".cc" && ext != ".c";
     piece.scopeInterface = fc.isScopeHeader;
@@ -6062,6 +6064,13 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     for (const std::string& t : macroReview[key])
       report += "- TODO " + t + "\n";
   }
+  // The function that std::to_string of a value of an unknown type is written as (stdToString), in a file of its own beside
+  // the first file that calls it, unless the overrides have it. (Until 2026-12-29 they had to: any other program's
+  // `std::to_string(names.size())` named a function that nothing declared.)
+  auto definesToStringAsStd = [](const std::string& text) { return text.find("String toStringAsStd(") != std::string::npos; };
+  bool ownToStringAsStd = false;
+  for (const auto& [key, ov] : overrideFiles)
+    ownToStringAsStd = ownToStringAsStd || (ov && definesToStringAsStd(ov->appended));
   // Hand-written files with no C++ counterpart (overrides/added/...), written into the output at
   // their path below added/: the DirectX backend's COM interfaces and CComPtr.
   if (!overridesDir.empty())
@@ -6084,6 +6093,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           if (!readFile(entry.path(), addedText))
             continue;
           noteLibraryText(rootOf(addedKey), addedText);
+          ownToStringAsStd = ownToStringAsStd || definesToStringAsStd(addedText);
           std::filesystem::create_directories(target.parent_path(), ec);
           if (writeConvertedFile(target, addedText))
           {
@@ -6093,6 +6103,20 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           }
         }
   }
+  if (!ownToStringAsStd)
+    for (const auto& [key, pieces] : outputs)
+      if (std::any_of(pieces.begin(), pieces.end(), [](const Piece& p) { return p.callsToStringAsStd; }))
+      {
+        const std::string directory = rootOf(key);
+        const std::filesystem::path path = outputKey((directory.empty() ? directory : directory + "/") + "to-string-as-std.kpp");
+        std::error_code ec;
+        std::filesystem::create_directories((outDir / path).parent_path(), ec);
+        if (writeConvertedFile(outDir / path, toStringAsStdText(convertCharUnsigned())))
+          ++files;
+        total.add("std::to_string of a value of an unknown type written as a function of its own (to-string-as-std.kpp)");
+        report += "## " + path.generic_string() + "\n- the function toStringAsStd\n";
+        break;
+      }
   // Each library's C imports, once, in its c-imports.kpp: an import is the program's wherever it is
   // written (design.md 5), so its files start with their code. In the include order of its files,
   // not sorted: a Windows header may need another before it (dbghelp.h and psapi.h windows.h). The

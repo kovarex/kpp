@@ -1,0 +1,23 @@
+// cppinput: std::toString of a value whose type the conversion does not know calls toStringAsStd, which the conversion
+// writes into the program (until 2026-12-29 only the overrides of a program had it, and any other's call named no
+// function)
+
+enum Kind { First, Second };
+
+private template <typename T>
+std::String shown(T value) { return toStringAsStd(value); }
+private auto half(i32 x) { return x / 2.0; }
+
+i32 main()
+{
+  const std::Vector<i32> v = {1, 2, 3};
+  if (toStringAsStd(v.size()) + "," + toStringAsStd(half(5)) + "," + toStringAsStd(v.size() > 2) != "3,2.500000,1")
+    return 1;
+  if (shown(5) != "5" || shown(-5L) != "-5" || shown(5000000000ull) != "5000000000" || shown((i16)-300) != "-300")
+    return 2;
+  if (shown(0.1f) != "0.100000" || shown(2.5) != "2.500000" || shown(1.5L) != "1.500000")
+    return 3;
+  if (shown('A') != "65" || shown((u8)65) != "65" || shown((i8)-3) != "-3" || shown(true) != "1")
+    return 4;
+  return shown(Second) == "1" && shown(L'x') == "120" && shown(u'y') == "121" && shown(U'z') == "122" ? 0 : 5;
+}

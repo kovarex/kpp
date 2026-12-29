@@ -3313,6 +3313,34 @@ static bool sameButDefaults(const Type* alias, const Type* base, const SymbolTab
   return true;
 }
 
+// The function that std::to_string of a value is written as where the conversion does not know the value's type
+// (stdToString), a template's argument or a call's result: C++'s text of it. `unsignedChar`: the C++ build's char is
+// unsigned.
+static std::string toStringAsStdText(bool unsignedChar)
+{
+  return std::string("// C++'s std::to_string of a value whose type kpp --convert did not know where it wrote the call:\n"
+                     "// C++'s text of it, by the type that the compiler knows here. A bool, a character and an enumeration\n"
+                     "// are the integer that they are promoted to (`1`, `65`), where kpp's text of them is `true`, the\n"
+                     "// character and the enumerator's name; a floating value has six decimals (`0.100000`), where kpp's is\n"
+                     "// the shortest text that reads back.\n"
+                     "template<typename T>\n"
+                     "std::String toStringAsStd(T value)\n"
+                     "{\n"
+                     "  if constexpr (std::isFloatingPoint<T>)\n"
+                     "    return std::toString(std::fixed(value, 6));\n"
+                     "  if constexpr (std::isEnum<T>)\n"
+                     "    return toStringAsStd(static_cast<std::UnderlyingType<T>>(value));\n"
+                     "  if constexpr (std::isSame<T, char>)\n"
+                     "    return std::toString(i32(") +
+         (unsignedChar ? "u8(value)" : "value") +
+         "));\n"
+         "  if constexpr (std::isSame<T, bool> || std::isSame<T, wchar_t> || std::isSame<T, char16_t> ||\n"
+         "                std::isSame<T, char32_t>)\n"
+         "    return std::toString(i64(value));\n"
+         "  return std::toString(value);\n"
+         "}\n";
+}
+
 // Each class's own `using super = X;` (SuperAlias). X is the first base when it is written as the base's
 // type is (`using super = gui::Frame<Style>;` of `: public gui::Frame<Style>`), or as its last name alone,
 // in the class the injected class name of that base (`using super = LuaPrototypeTemplate;` of `: public

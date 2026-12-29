@@ -4515,8 +4515,9 @@
     // std::to_string(x) by x's type (toStringKind): an integer's is toString(x) (the std:: rename); a
     // floating value's is C's %f, six decimals (`0.100000`), where kpp's toString is the shortest
     // text (docs/stdlib/text.md), so toString(fixed(x, 6)), the fixed inside the call's own
-    // parentheses; the rest's is toStringAsStd(x) (overrides/added/CommonUtil/ToStringAsStd.kpp),
-    // which picks among those by the type the compiler knows. A call without `std::` is the library's too where a
+    // parentheses; the rest's is toStringAsStd(x), which picks among those by the type the compiler knows, a function that
+    // the conversion writes into the program (to-string-as-std.kpp) where no file of overrides/added/ has it (the game's
+    // CommonUtil/ToStringAsStd.kpp). A call without `std::` is the library's too where a
     // using-declaration, a using-directive or another namespace brings the name: where the rename has written
     // `std::toString` for it. (Until 2026-12-24 only `std::to_string` was read: Blender's Mantaflow says `using
     // std::to_string;`, and its scripts got a time step of 0.104166664 where C++ gives them 0.104167.)
@@ -4560,6 +4561,7 @@
         return;
       }
       rename->text = "toStringAsStd"; // (the program's name for the library's)
+      callsToStringAsStd = true;
       counts.add("std::to_string of a bool, char, enumeration or unknown type written toStringAsStd(x)");
     }
     // C: whether the name at token i is a macro where it is used, the file's own object-like one, a header's the
