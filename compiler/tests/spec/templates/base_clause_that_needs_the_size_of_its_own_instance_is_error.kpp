@@ -1,0 +1,28 @@
+// spec: a class template's instance whose base clause needs the instance's own size has the error also where the program asks for nothing but that size: the code generator, the first one to ask for its bases, has them as everybody else, not by the members that it has laid out so far
+// found by generated programs (2026-12-29): the instance had one byte there, no member being laid out yet, and got the base of that size, silently
+// error: base_clause_that_needs_the_size_of_its_own_instance_is_error.kpp:11: error: the base clause of Sized<int8> depends on Sized<int8> itself: a class is not complete in its own base clause
+// error: base_clause_that_needs_the_size_of_its_own_instance_is_error.kpp:19: error: the base clause of Around<int8> depends on Around<int8> itself: a class is not complete in its own base clause
+template<i32 N> struct Num
+{
+  i8 field[N];
+};
+
+template<typename T>
+struct Sized : Num<Sized<T>::count()>
+{
+  static constexpr i32 count() { return i32(sizeof(Sized<T>)) + 1; }
+};
+
+template<typename X> union Either { X own; i8 other; };
+
+template<typename T>
+struct Around : Num<Around<T>::count()>
+{
+  static constexpr i32 count() { return i32(sizeof(Either<Around<T>>)) + 1; }
+};
+
+i32 main()
+{
+  std::println(sizeof(Sized<i8>), " ", Around<i8>::count());
+  return 0;
+}

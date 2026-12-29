@@ -1,0 +1,46 @@
+// spec: a compile server's edit that gives a class template's instances bases without an end, a chain of them or a tree, is refused as a build from scratch refuses it, and the edit that ends them builds again
+// steps: any
+//--- step: instances that end
+template<i32 N> struct Row : Row<N - 1> { i32 at() const { return N; } };
+template<> struct Row<0> { i32 none = 5; };
+struct Table : Row<3> { i32 rows = 2; };
+i32 main()
+{
+  Table table;
+  std::println(table.at() + table.none + table.rows);
+  return 0;
+}
+// expect: 10
+//--- step: a chain without an end
+template<i32 N> struct Row : Row<N + 1> { i32 at() const { return N; } };
+template<> struct Row<0> { i32 none = 5; };
+struct Table : Row<3> { i32 rows = 2; };
+i32 main()
+{
+  Table table;
+  std::println(table.rows);
+  return 0;
+}
+// error: instances of Row are nested more than 1024 deep through their bases
+//--- step: a tree without an end
+template<i32 N> struct Row : Row<2 * N>, Row<2 * N + 1> { i32 at() const { return N; } };
+template<> struct Row<0> { i32 none = 5; };
+struct Table : Row<3> { i32 rows = 2; };
+i32 main()
+{
+  Table table;
+  std::println(table.rows);
+  return 0;
+}
+// error: Table has more than 16384 bases, theirs included
+//--- step: ended again
+template<i32 N> struct Row : Row<N - 1> { i32 at() const { return N; } };
+template<> struct Row<0> { i32 none = 6; };
+struct Table : Row<3> { i32 rows = 2; };
+i32 main()
+{
+  Table table;
+  std::println(table.at() + table.none + table.rows);
+  return 0;
+}
+// expect: 11

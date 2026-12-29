@@ -244,9 +244,13 @@
   bool closesObjectUncached(const Ty* t);
   // Whether a copy of an object of type t, its end or a conversion of it may be closed to some code, or that of a pointer to one to a base.
   bool closesUses(const Ty* t);
-  // Whether that is so of an argument of one of the types given, or of a parameter that takes them: what is written may be another
-  // type than what is given (`take<Shut>(3)`).
-  bool closesArguments(Span<const Ty*> parameters, const std::vector<const Ty*>& given);
+  // Whether that is so of an argument of one of the types given, or of the parameter that takes it: what is written may be another
+  // type than what is given (`take<Shut>(3)`). Not asked where that one takes it as it is, nor of what C's `...` takes where the call is
+  // not evaluated (Walker::unevaluated).
+  bool closesArguments(Span<const Ty*> parameters, const std::vector<const Ty*>& given, bool unevaluated);
+  // Whether an object or a reference of type to, made of a value of type given (an lvalue's a reference to it), is bound to it or is
+  // that value itself ([dcl.init] 17.6.1): no function and no base of its class is used.
+  bool takenAsItIs(const Ty* given, const Ty* to);
   // Whether the destructor of class t is closed to some code, or deleted.
   bool closesEnd(const Ty* t) { return traitValue("isDestructible", {t}) == std::optional<bool>(false); }
   // Whether a constructor or the destructor of a base or member of class t, or of one of an aggregate among them, may be closed to
@@ -434,10 +438,8 @@
   // make every layout edit of the class one.
   static bool declaresVirtual(ClassDecl* c, bool record = true);
 
-  bool polymorphicBase(ClassDecl* c, int depth) { return polymorphicBaseOf(c, depth); }
-
   // The base of c (a direct one) that declares a virtual function or has a base that does, or null.
-  ClassDecl* polymorphicBaseOf(ClassDecl* c, int depth, bool record = true);
+  ClassDecl* polymorphicBaseOf(ClassDecl* c, bool record = true);
 
   void structRule(Span<Decl*> decls, std::vector<std::string>& out, StructCounts& counts);
 
@@ -748,8 +750,8 @@
   static constexpr int maxArrowChain = 256; // operator-> returning a class with an operator-> (clang's -foperator-arrow-depth)
   static constexpr int maxInstanceBases = 1024; // class template instances each other's bases (clang's -ftemplate-depth)
   // Whether base, a direct base of the instance t, is an instance past that many: an error that directBases says, counted in
-  // endlessBases (which only grows). Nothing looks into it (checkFinalBases), and the checks of instances end with it
-  // (checkClassInstances).
+  // endlessBases (which only grows), as a class with too many bases is (checkOwnBase). Nothing looks into it (checkFinalBases), and
+  // the checks of instances end with it (checkClassInstances).
   static bool pastInstanceBases(const Ty* t, const Ty* base);
   static thread_local uint64_t endlessBases;
   static thread_local int nameEvaluations, cachedLevels;
@@ -921,6 +923,14 @@
   };
   static thread_local std::vector<TypeInProgress> typesInProgress;
   static thread_local int cycleCutAt;
+  // What began at that level, for the same arguments, is asked for again: a cycle, cut there. The base clauses that this thread has begun
+  // to read since are on the way round (goRound). (What is cut for another reason, a bound met or a lookup's guard, which
+  // knows a declaration alone, not its arguments, tells no cycle.)
+  void cutCycle(int level)
+  {
+    cycleCutAt = std::min(cycleCutAt, level);
+    goRound(level);
+  }
   // A lookup's guard cuts it short (lookupCuts): what it asks for began at that level, 0 where another thread decides that it is cut.
   static void cutLookup(int level)
   {

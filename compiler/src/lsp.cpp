@@ -655,27 +655,17 @@ namespace
         if (!named && m->kind == NodeKind::VariableDecl && symbolOf(m) == symbol)
           named = m;
       // (a base's name, its bases' too: `Wakeable(&this)` in a class whose base is StaticWakeable<3>)
-      std::function<Decl*(ClassDecl*, int)> baseNamed = [&](ClassDecl* of, int depth) -> Decl*
-      {
-        for (const ClassDecl::Base& b : of->bases)
-          if (b.type && b.type->kind == NodeKind::NamedType)
-            if (Decl* base = static_cast<NamedType*>(b.type)->resolved; base && symbolOf(base) == symbol)
-              return base;
-        if (depth < 32)
-          for (const ClassDecl::Base& b : of->bases)
-            if (b.type && b.type->kind == NodeKind::NamedType)
-              if (Decl* base = static_cast<NamedType*>(b.type)->resolved)
-              {
-                Decl* defined = global.definitionOf(base);
-                defined = defined ? defined : base;
-                if (defined->kind == NodeKind::ClassDecl)
-                  if (Decl* found = baseNamed(static_cast<ClassDecl*>(defined), depth + 1))
-                    return found;
-              }
-        return nullptr;
-      };
-      if (!named)
-        named = baseNamed(c, 0);
+      std::vector<const ClassDecl*> of{c}; // (each once: class templates may derive from one another)
+      for (size_t i = 0; i < of.size() && !named; ++i)
+        for (const ClassDecl::Base& b : of[i]->bases)
+          if (Decl* base = !named && b.type && b.type->kind == NodeKind::NamedType ? static_cast<NamedType*>(b.type)->resolved : nullptr)
+          {
+            if (symbolOf(base) == symbol)
+              named = base;
+            else if (Decl* defined = global.definitionOf(base); (defined ? defined : base)->kind == NodeKind::ClassDecl)
+              if (const auto* further = static_cast<const ClassDecl*>(defined ? defined : base); std::find(of.begin(), of.end(), further) == of.end())
+                of.push_back(further);
+          }
       // Searched from the `:` on: the parameters come first and may be named as the members.
       uint32_t colon = from;
       while (colon < end && !(tokens[colon].is(P::Colon) && colon + 1 < tokens.size() && tokens[colon + 1].getKind() == TokenKind::Identifier))

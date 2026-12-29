@@ -44,11 +44,15 @@
   // An error where the condition of f's `override(condition)` is no constant in class t, or says otherwise than overrides, which
   // tells whether f overrides a virtual function there; instance names a class template's instance.
   void checkOverrideCondition(FunctionDecl* f, const Ty* t, bool overrides, const ClassReport& report, const std::string& instance = {});
-  // What the bases of class t, def its definition, make wrong in it: a final base (checkFinalBases), a member that overrides a
-  // final function, one that returns other than the function it overrides (overrideResultError), one that says `override` and
-  // overrides none or overrides and does not say so (design.md 23b). For a class that is or is in a template's instance: a
-  // class template's (GlobalScope::checkClassInstances), one that an instance's code declares (the instance's walk); the walk
-  // checks any other class's members itself (Walker::checkOverride).
+  // No class is its own base, through a class template's instance either (`struct Own : Wrap<Own>` with `template<typename T>
+  // struct Wrap : T`): an error at the class of the cycle that comes first (closesBaseCycle), def the definition of that class t.
+  // So is one that has more than maxBasesOfOne bases, theirs included.
+  void checkOwnBase(const Ty* t, ClassDecl* def, const ClassReport& report);
+  // What the bases of class t, def its definition, make wrong in it: itself for one (checkOwnBase), a final one
+  // (checkFinalBases), a member that overrides a final function, one that returns other than the function it overrides
+  // (overrideResultError), one that says `override` and overrides none or overrides and does not say so (design.md 23b). For a
+  // class that is or is in a template's instance: a class template's (GlobalScope::checkClassInstances), one that an instance's
+  // code declares (the instance's walk); the walk checks any other class's members itself (Walker::checkOverride).
   void checkInstanceBases(const Ty* t, ClassDecl* def, const ClassReport& report);
 
   // Whether a class's bases, as its scope and its bases' scopes link them (once, without

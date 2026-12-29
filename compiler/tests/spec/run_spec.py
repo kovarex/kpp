@@ -106,6 +106,10 @@ program (a silent build from scratch is right and slow). `// steps: incremental 
 With `// kpp: --check` each step is an editor's check (kpp --lsp's): a step without `// error:` lines must
 find no error, and no program runs.
 
+On a Linux host each process of a run, its compilers and compile servers too, is stopped once it holds 8 GB of
+memory, and its snippet fails: a compiler that follows something without an end (a class that is its own base)
+is that snippet's failure, not the machine's.
+
 --out DIR and --snippets DIR replace build\\spec and compiler\\tests\\spec (tests\\specfiles.ps1 runs the
 runner itself on a snippet that passes and one that fails).
 
@@ -163,7 +167,7 @@ link command are written, or its link wrote a Mach-O executable; macos-known-fai
 that do not build yet, as freebsd-known-failures.txt does (`build area/name  why`), for both targets.
 Nothing runs (macOS programs run on CI's macOS runners, design.md Q5). Skipped as for FreeBSD.
 """
-import argparse, glob, hashlib, os, platform, re, shlex, shutil, subprocess, sys, concurrent.futures, threading, time
+import argparse, glob, hashlib, os, platform, re, shlex, shutil, signal, subprocess, sys, concurrent.futures, threading, time
 
 # Streaming's barrier check in codegen (KPP_CHECK_BARRIER, docs/compile-speed.md, "Codegen"), on for every
 # snippet built here, spec.cmd's or not, until program pieces rely on it. With it codegen also checks
@@ -457,6 +461,34 @@ def work_name(area, name):
     return f"{area}.{name[:32]}-{hashlib.sha256(name.encode('utf-8')).hexdigest()[:8]}"
 
 
+# On a Linux host each process of a run may hold this many bytes of memory (watch_memory): a compiler that follows
+# something without an end takes all there is within a minute, and the kernel then ends other programs for it. (No limit of
+# the process's own: kpp reserves a gigabyte of addresses for each thread's stack, which `ulimit -v` counts.)
+MEMORY_LIMIT = 8 << 30
+STOPPED = [] # the commands of the processes that held more
+def watch_memory(ended):
+    """Until `ended` is set: stops each process of this run, a compile server too, that holds more than MEMORY_LIMIT."""
+    page = os.sysconf("SC_PAGE_SIZE")
+    mark = f"KPP_SPEC_RUN={os.environ['KPP_SPEC_RUN']}".encode()
+    while not ended.wait(0.5):
+        for pid in filter(str.isdigit, os.listdir("/proc")):
+            try:
+                with open(f"/proc/{pid}/statm") as f:
+                    held = int(f.read().split()[1]) * page
+                if held <= MEMORY_LIMIT:
+                    continue
+                with open(f"/proc/{pid}/environ", "rb") as f:
+                    if mark not in f.read().split(b"\0"):
+                        continue
+                with open(f"/proc/{pid}/cmdline", "rb") as f:
+                    command = f.read().replace(b"\0", b" ").decode("utf-8", "replace").strip()
+                os.kill(int(pid), signal.SIGKILL)
+            except OSError:
+                continue # (it has ended, or is another user's)
+            STOPPED.append(command)
+            print(f"stopped, holding {held / 2**30:.1f} GB of memory: {command}", flush=True)
+
+
 def run_one(path):
     """Builds and runs a snippet in its own directory, which goes once the snippet passes (or, for
     FreeBSD, once its program and expected output are in the bundle)."""
@@ -465,6 +497,8 @@ def run_one(path):
     work = os.path.join(OUT, work_name(area, name))
     remove_tree(work)
     result = build_and_run(path, area, name, work)
+    if any(os.path.join(work, "") in command for command in STOPPED):
+        result["status"] = "FAIL"; result["note"] = f"stopped, holding more than {MEMORY_LIMIT >> 30} GB of memory"
     if result["status"] in ("pass", "built", "skip"):
         remove_tree(work)
     return result
@@ -1234,8 +1268,13 @@ def main():
     if shard:
         files = files[int(shard.group(1)) - 1::int(shard.group(2))]
     start = time.time()
+    ended = threading.Event()
+    if sys.platform == "linux":
+        os.environ["KPP_SPEC_RUN"] = str(os.getpid())
+        threading.Thread(target=watch_memory, args=(ended,), daemon=True).start()
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
         results = list(pool.map(run_one, files))
+    ended.set()
     elapsed = time.time() - start
     skipped = sum(1 for r in results if r["status"] == "skip")
     # docs/spec-status.md lists what Windows' debug run builds, by windows_runs: each snippet this run built

@@ -1668,6 +1668,7 @@ auto GlobalScope::Impl::compareInstanceChecks(GlobalScope& global) -> void
 std::vector<std::string> GlobalScope::checkerErrors(size_t instancesChecked, const std::vector<std::string>& codegenErrors)
 {
   checkInstanceStaticAsserts(instancesChecked);
+  impl->askQuestionsLeft();
   // By file, then line number, then text: as a build outside a compile server writes them, a
   // server's marked places too (plainDiagnostic, source.hpp).
   auto key = [](const std::string& marked)
@@ -3054,6 +3055,7 @@ thread_local GlobalScope::Impl::SubstTypeMemo* GlobalScope::Impl::substTypeMemo 
 thread_local GlobalScope::Impl::ArgumentsTold* GlobalScope::Impl::argumentsTold = nullptr;
 thread_local std::vector<GlobalScope::Impl::TypeInProgress> GlobalScope::Impl::typesInProgress;
 thread_local std::vector<GlobalScope::Impl::UseInProgress> GlobalScope::Impl::usesInProgress;
+thread_local std::vector<GlobalScope::Impl::BasesInProgress> GlobalScope::Impl::basesInProgress;
 thread_local int GlobalScope::Impl::cycleCutAt = INT_MAX;
 thread_local uint64_t GlobalScope::Impl::pointerComparisons = 0;
 thread_local uint64_t GlobalScope::Impl::placeRanWrites = 0;
@@ -4002,9 +4004,12 @@ const Ty* GlobalScope::memberQualifierIn(NamedType* qualifier, const Ty* object,
   return inTypeContextOf(qualifier, nullptr, false, context, args, true, nullptr, object);
 }
 
-const Ty* GlobalScope::baseTypeIn(Type* t, ClassDecl* c, const TemplateArgs& args)
+bool GlobalScope::basesOf(const Ty* cls, const ClassDecl* def, std::vector<Base>& out)
 {
-  return inTypeContextOf(t, nullptr, false, c, args, false);
+  const Impl::ClassBases bases = impl->classBases(cls, def->ownScope, 0);
+  for (const Impl::ClassBase& b : bases.list)
+    out.push_back({b.type, &def->bases[b.written]});
+  return bases.known;
 }
 
 bool GlobalScope::methodDescriptorsOf(const Ty* cls, std::vector<const Ty*>& out)
@@ -6669,8 +6674,8 @@ namespace
 void GlobalScope::Impl::checkAgain(InstanceRecord* r)
 {
   r->again = false;
-  r->owner = std::this_thread::get_id(); // (its own body asking for its result finds it being built, as in a build from scratch)
-  KeptWalk kept;                         // (an evaluation that needs the instance first may be who asks)
+  r->buildHere(); // (its own body asking for its result finds it being built, as in a build from scratch)
+  KeptWalk kept;  // (an evaluation that needs the instance first may be who asks)
   const FunctionDecl* bodyBefore = r->body;
   const LambdaExpr* lambdaBefore = r->lambda;
   auto failed = [&](const char* why) // (the edit is given up: what the walks still ask of it is the old copy's)
@@ -8038,7 +8043,7 @@ bool GlobalScope::virtualIntroduced(FunctionDecl* f, const std::unordered_set<co
     return why = "a virtual function of a class whose bases are not known here", false;
   if (!overridden.empty())
     return why = "a virtual function that overrides a base's without saying so", false;
-  if (impl->polymorphicBaseOf(owner, 0, false))
+  if (impl->polymorphicBaseOf(owner, false))
     return true;
   for (Decl* m : owner->members)
     if (m && m->kind == NodeKind::FunctionDecl && (saysVirtual(m) || (m->flags & (DF_Final | DF_Pure))) && !edited.count(m))
@@ -8135,6 +8140,12 @@ void GlobalScope::decideCasts(const ParsedFile& file, const std::vector<std::pai
   for (auto& [b, where] : casts)
     impl->castFromBinary(file, b, where);
 }
+
+bool GlobalScope::anyClassAsksItself() const { return impl->anyAsksItself.load(std::memory_order_acquire); }
+
+void GlobalScope::askBaseQuestionsLeft() { impl->askQuestionsLeft(); }
+
+bool GlobalScope::anyBaseQuestionLeft() const { return impl->anyQuestionLeft.load(std::memory_order_acquire); }
 
 std::vector<const Decl*> GlobalScope::walksReading(const std::vector<ChangedName>& changed)
 {

@@ -587,33 +587,20 @@ auto codegen::Emitter::draftHeld(const Ty* t) -> const Ty*
   return nullptr;
 }
 
-auto codegen::Emitter::basesOf(ClassDecl* c, const TemplateArgs& args, Node* at, std::vector<bool>* isPublic) -> std::vector<const Ty*>
+auto codegen::Emitter::basesOf(const Ty* cls, Node* at, std::vector<bool>* isPublic) -> std::vector<const Ty*>
 {
+  const ClassDecl* c = classDef(cls->decl, at);
+  std::vector<GlobalScope::Base> bases;
+  if (!global.basesOf(cls, c, bases))
+    unsupported(at, "the bases of " + types.toString(cls, &symbols) + ", which are nested too deep", !global.anyClassAsksItself());
   std::vector<const Ty*> out;
-  for (const ClassDecl::Base& b : c->bases)
+  for (const GlobalScope::Base& b : bases)
   {
-    // (Around the class, as the checker's lookups have its bases: until 2026-12-01 in its own scope, where a base's member of
-    // the name was found first. `struct Both : Holder, Counter` with Holder's `using Counter = Wider;` laid Wider out as Both's
-    // base, sizeof(Both) 24 where C++ has 8 and its Counter at 8 where it is at 0, silently; OpenTTD's `struct Town :
-    // Pool<Town, TownId>::PoolItem<&_town_pool>`, whose PoolItem declares `typedef struct Pool<...> Pool;`, had no base.)
-    const Ty* bt = global.baseTypeIn(b.type, c, args);
-    bool baseIsPublic = b.access == Access::Public || (b.access == Access::Default && c->keyword != Kw::class_);
-    if (!b.isPack)
-    {
-      out.push_back(bt);
-      if (isPublic)
-        isPublic->push_back(baseIsPublic);
-      continue;
-    }
-    // `struct overloaded : Ts...` (the visitor idiom): a base per element of the pack, in order.
-    if (!bt || bt->kind != TyKind::Pack)
-      unsupported(at, "a pack of base classes whose pack is not known here (" + (bt ? types.toString(bt, &symbols) : std::string("?")) + ")");
-    for (const Ty* element : bt->args)
-    {
-      out.push_back(element);
-      if (isPublic)
-        isPublic->push_back(baseIsPublic);
-    }
+    if (b.written->isPack && (!b.type || !b.type->isKnown()))
+      unsupported(at, "a pack of base classes whose pack is not known here (" + (b.type ? types.toString(b.type, &symbols) : std::string("?")) + ")");
+    out.push_back(b.type);
+    if (isPublic)
+      isPublic->push_back(b.written->access == Access::Public || (b.written->access == Access::Default && c->keyword != Kw::class_));
   }
   return out;
 }
@@ -884,7 +871,7 @@ auto codegen::Emitter::buildStruct(const Ty* key, Node* at, StructInfo& info, st
   info.name = irTypeName("%struct.", key);
   // Bases first (resolved before deciding on the vtable pointer).
   std::vector<const Ty*> baseKeys;
-  for (const Ty* bt : basesOf(c, args, at, &info.basePublic))
+  for (const Ty* bt : basesOf(key, at, &info.basePublic))
   {
     // (a closure as a base, the overload-set idiom's `struct Overload : Ts...` given lambdas: laid
     // out as buildStruct lays a closure out)

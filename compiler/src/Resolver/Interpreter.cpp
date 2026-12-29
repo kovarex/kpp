@@ -405,7 +405,16 @@ auto GlobalScope::Impl::forgetComputedAnswers(const std::function<bool(const Col
   forgetIn(constLayouts, [&](ConstLayoutShard& shard) { std::erase_if(shard.layouts, [&](const auto& e) { return meets(e.second->uses); }); });
   for (ConstAnswers* kept : {&copyRunsCode, &hasConstructorTemplate, &assignRunsCode, &declaresOtherAssignment, &holdsMutable})
     forgetIn(kept->shards, answers);
-  forgetIn(directBasesShards, answers);
+  forgetIn(directBasesShards, [&](DirectBasesShard& shard)
+  {
+    std::erase_if(shard.answers, [&](const auto& e)
+    {
+      const bool forgotten = meets(e.second.uses);
+      if (forgotten)
+        std::atomic_ref<const void*>(e.first.first->derived.bases).store(nullptr, std::memory_order_relaxed);
+      return forgotten;
+    });
+  });
   forgetIn(traitShards, [&](TraitShard& shard)
   {
     for (auto it = shard.uses.begin(); it != shard.uses.end();)
@@ -418,6 +427,8 @@ auto GlobalScope::Impl::forgetComputedAnswers(const std::function<bool(const Col
         ++it;
   });
   parallelFor(parts.size(), std::max(1u, std::thread::hardware_concurrency()), [&](size_t i) { parts[i](); });
+  for (const Ty* t : std::exchange(basesEndKept, {}))
+    std::atomic_ref<uint8_t>(t->basesEnd).store(0, std::memory_order_relaxed);
   constLayoutsNumber = ++constLayoutNumbers; // (no thread's constLayoutOf or constAnswer answers with one now)
   std::lock_guard lock(constLayoutsMutex);
   uncachedConstLayouts.clear(); // (no asker finds one again)
@@ -609,7 +620,7 @@ auto GlobalScope::Impl::enumValueRange(const Ty* t) -> std::optional<std::pair<i
   for (const EnumeratorValues* f = enumeratorValues; f; f = f->outer)
     if (f->e == e)
     {
-      cycleCutAt = std::min(cycleCutAt, f->level);
+      cutCycle(f->level);
       return std::nullopt;
     }
   int64_t low = 0, high = 0;
@@ -721,7 +732,7 @@ auto GlobalScope::Impl::declaredUnderlying(const Ty* t, const Subst* local, Enum
     for (const EnumeratorValues* f = enumeratorValues; f; f = f->outer)
       if (f->e == e && (f->type == t || types.isDependent(t)))
       {
-        cycleCutAt = std::min(cycleCutAt, f->level);
+        cutCycle(f->level);
         if (found)
           found->notKnown = true;
         return nullptr;
@@ -3736,6 +3747,23 @@ auto GlobalScope::Impl::constCallerLocation(CallerExpr* e) -> std::optional<Cons
   return ConstValue::object(types.classType(location, {}), std::move(fields));
 }
 
+// Whether a walk is choosing the function that a call calls: until it has, the call names the first one of the name. The choice may need the
+// call's own value: `struct Own : Pick<lib::isHas((Own*)nullptr), Has, Lacks>::Type {};`, where only Own's bases tell whether an Own*
+// converts to a Has*. (Until 2026-12-29 the value was the first one's, silently.) named: what the call names. The walk that checks a
+// consteval call has chosen and has yet to type it (chosenCall): what it names is it.
+static bool walkIsChoosing(CallExpr* c, Decl** named = nullptr)
+{
+  // (the type first: a walk, which may run on another thread, sets it once it has chosen)
+  const Ty* typed = std::atomic_ref<const Ty*>(c->ty).load(std::memory_order_acquire);
+  Decl* d = !c->callee                                ? nullptr
+            : c->callee->kind == NodeKind::NameExpr   ? static_cast<NameExpr*>(c->callee)->resolved
+            : c->callee->kind == NodeKind::MemberExpr ? static_cast<MemberExpr*>(c->callee)->resolved
+                                                      : nullptr;
+  if (named)
+    *named = d;
+  return !typed && c != chosenCall && d && d->kind == NodeKind::FunctionDecl;
+}
+
 auto GlobalScope::Impl::constOfInstance(Expr* e, const TypeContext& ctx) -> Expr*
 {
   if (!ctx.subst || ctx.subst->empty())
@@ -3748,6 +3776,8 @@ auto GlobalScope::Impl::constOfInstance(Expr* e, const TypeContext& ctx) -> Expr
       return x && x->kind == NodeKind::LambdaExpr && !x->ty;
     };
     auto* c = e->kind == NodeKind::CallExpr ? static_cast<CallExpr*>(e) : nullptr;
+    if (c && walkIsChoosing(c))
+      return constTyped(e, ctx);
     return c && (unmet(c->callee) || std::any_of(c->args.begin(), c->args.end(), unmet)) ? constTyped(e, ctx) : e;
   }
   // What the walk without the arguments could not type depends on them too, without naming a parameter: `Own()` of a class's
@@ -3813,7 +3843,7 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
 {
   if (c->literalForms == 1)
     chooseLiteralForm(c, ctx.scope, ctx.locals, depth); // (`"ab"_id` no walk met: its form, as a walk chooses it)
-  if (!c->ofInstance)
+  if (!c->ofInstance || walkIsChoosing(c))
   {
     Expr* typed = constOfInstance(c, ctx);
     if (!typed)
@@ -3953,7 +3983,9 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
     return fn ? constCallThrough(*fn, c, ctx, depth, returnPlace) : std::nullopt;
   }
   auto* callee = static_cast<NameExpr*>(c->callee);
-  Decl* d = callee->resolved;
+  Decl* d = nullptr;
+  if (walkIsChoosing(c, &d))
+    return constCall(c, ctx, depth, returnPlace); // (another thread's, begun since the call was looked at above)
   // `f(v)` with f a parameter, local or constant holding a function's address, or a constant template parameter given a
   // function (`make()` of `template<i32 (*make)()>`, its value the function's address: until 2026-12-01 no constant, so that
   // `template<i32 (*make)()> constexpr i32 made = make();` was "a variable template whose value is not a constant").
@@ -4008,15 +4040,19 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
   if (!d || d->kind == NodeKind::TemplateParamDecl)
   {
     d = throughNamespaceUsing(lookupQualified(callee->name, ctx, depth + 1), depth).decl;
-    // A function where no walk has been yet (a template argument asked for before it): the one a walk now chooses.
-    if (d && d->kind == NodeKind::FunctionDecl)
+    // A function where no walk has been yet (a template argument asked for before it): the one a walk now chooses, and so for a name
+    // that only the arguments' classes and namespaces have (`Num<key(lib::Mark{}, (Own*)nullptr)>` in Own's base clause).
+    if (d ? d->kind == NodeKind::FunctionDecl
+          : !c->ty && !callee->name.qualified() && !c->args.empty() && !builtinByName(callee->name.parts[0].symbol))
     {
       auto* typed = static_cast<CallExpr*>(constTyped(c, ctx));
-      if (!typed || typed->callee->kind != NodeKind::NameExpr)
-        return std::nullopt;
-      c = typed;
-      callee = static_cast<NameExpr*>(c->callee);
-      if (!(d = callee->resolved))
+      if (typed && typed->callee->kind == NodeKind::NameExpr && static_cast<NameExpr*>(typed->callee)->resolved)
+      {
+        c = typed;
+        callee = static_cast<NameExpr*>(c->callee);
+        d = callee->resolved;
+      }
+      else if (d)
         return std::nullopt;
     }
     // (and an object's operator(), or what a constant function pointer points at. Until 2026-12-23 no constant there)
@@ -4438,12 +4474,15 @@ auto GlobalScope::Impl::constMemberCall(CallExpr* c, const TypeContext& ctx, int
   constSiteCall = c;
   constSiteCtx = &ctx;
   auto* m = static_cast<MemberExpr*>(c->callee);
+  Decl* named = nullptr;
+  if (walkIsChoosing(c, &named))
+    return constCall(c, ctx, depth, returnPlace); // (another thread's, begun since constCall looked)
   // `object.A::f()` (named with its class): the function the walk chose, run on the object's part of
   // its class, no virtual call ([class.virtual] 16).
   bool qualified = m->member.parts.size() > 1;
-  if (!m->base || m->dynamicMember || m->member.parts.empty() || (qualified && !(m->resolved && m->resolved->kind == NodeKind::FunctionDecl)))
+  if (!m->base || m->dynamicMember || m->member.parts.empty() || (qualified && !(named && named->kind == NodeKind::FunctionDecl)))
     return std::nullopt;
-  if (!qualified && m->op == P::Arrow && m->resolved && m->resolved->kind == NodeKind::VariableDecl && !(m->resolved->flags & (DF_Static | DF_Typedef)))
+  if (!qualified && m->op == P::Arrow && named && named->kind == NodeKind::VariableDecl && !(named->flags & (DF_Static | DF_Typedef)))
     return constCallObject(m, c, ctx, depth, returnPlace); // `handle->hasher(key)`
   if (!qualified && m->member.parts[0].special == 1 && c->args.empty())
   {
@@ -4491,14 +4530,14 @@ auto GlobalScope::Impl::constMemberCall(CallExpr* c, const TypeContext& ctx, int
   const Ty* of = m->base->ty ? types.unqualified(types.stripRef(m->base->ty)) : nullptr;
   if (of && m->op == P::Arrow)
     of = of->kind == TyKind::Pointer && of->inner ? types.unqualified(of->inner) : nullptr;
-  if (of && of->kind == TyKind::Enum && m->resolved && m->resolved->kind == NodeKind::FunctionDecl && !(m->resolved->flags & DF_Static))
-    return calledOnEnum(static_cast<FunctionDecl*>(m->resolved));
+  if (of && of->kind == TyKind::Enum && named && named->kind == NodeKind::FunctionDecl && !(named->flags & DF_Static))
+    return calledOnEnum(static_cast<FunctionDecl*>(named));
   // The same in a body no walk has typed yet, whose names name nothing: an enum's method written below the constant that runs
   // it (`constexpr Dir turnedEast = Dir::East.turned();` above `enum class Dir`, whose turned() calls `copy.turn()` or
   // `this.after()`). The method is the one of its name in the enum of the value the base holds, a base read with no side
   // effect, whose parameters the call's arguments fill. Until 2026-12-13 such a call was no constant, while the enum written
   // above the constant built (kpp's names are seen in any order).
-  if (!qualified && m->op == P::Dot && (!m->base->ty || !m->resolved) && constPure(m->base))
+  if (!qualified && m->op == P::Dot && (!m->base->ty || !named) && constPure(m->base))
     if (std::optional<ConstValue> peek = constValue(m->base, ctx, depth + 1))
       if (const Ty* et = peek->type ? types.unqualified(types.stripRef(peek->type)) : nullptr;
           et && et->kind == TyKind::Enum && et->decl)
@@ -4572,8 +4611,8 @@ auto GlobalScope::Impl::constMemberCall(CallExpr* c, const TypeContext& ctx, int
     auto* fd = d && d->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(d) : nullptr;
     return fd && constDefinition(fd) && constTakes(fd, written);
   };
-  if (m->resolved && m->resolved->kind == NodeKind::FunctionDecl)
-    f = fills(m->resolved) ? static_cast<FunctionDecl*>(m->resolved) : nullptr;
+  if (named && named->kind == NodeKind::FunctionDecl)
+    f = fills(named) ? static_cast<FunctionDecl*>(named) : nullptr;
   else if (l.overloads)
   {
     int fitting = 0;
@@ -6789,14 +6828,15 @@ auto GlobalScope::Impl::constLayoutOf(const Ty* t, int /*depth*/) -> const Const
     DeclContext dc;
     declContextFor(cls, dc);
     TypeContext bctx{dc.scope, &dc.params, sp, cls->file ? cls->file->tokens : nullptr, cls->file ? cls->file->text : std::string_view()};
-    for (const ClassDecl::Base& b : cls->bases)
-      for (const Ty* bt : baseInstances(b.type, bctx, 1)) // (a pack of bases: each element)
-      {
-        bt = bt ? types.unqualified(bt) : nullptr;
-        if (!isObjectType(bt) || types.isDependent(bt)) // (a closure: `struct Overload : Ts...`)
-          layout->ok = false;
-        layout->bases.push_back(bt);
-      }
+    const ClassBases bases = classBases(t, s, 1);
+    layout->ok = bases.known;
+    for (const ClassBase& b : bases.list)
+    {
+      const Ty* bt = b.type ? types.unqualified(b.type) : nullptr;
+      if (!isObjectType(bt) || types.isDependent(bt)) // (a closure: `struct Overload : Ts...`)
+        layout->ok = false;
+      layout->bases.push_back(bt);
+    }
     for (Decl* m : membersRead(cls))
     {
       if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor))

@@ -82,6 +82,7 @@
 
   // Maps the template parameters of `cls` to the arguments of an instantiation type.
   Subst substFor(const Ty* classTy);
+  Subst argumentsOf(const Ty* classTy); // the same, and classTy is not looked into
 
   // What an explicit instantiation instantiates (GlobalScope::explicitInstantiationsOf), its names looked up in ctx, its
   // static data member as its walk resolved it; cls null where it names no instance of a class template.
@@ -129,7 +130,7 @@
   const Ty* instantiationOfBase(const Ty* t, Scope* cls, Scope* in, int depth, bool unqualified = false);
   // The bases of class type t (scope cls) that a name written bare in its code is looked for in: those that do not depend on the
   // parameters of its template ([temp.dep] 3; ensureBases' baseScopeDependent), whatever a dependent one is in t.
-  std::vector<const Ty*> basesOfBareNames(const Ty* t, Scope* cls, int depth);
+  std::vector<const Ty*> basesOfBareNames(const Ty* t, Scope* cls, int depth, const BaseQuestion& question);
 
   // l, the lookup of symbol in the scope of class type t (t's arguments known), made right for
   // t's bases as its arguments pick them: a member found in a base class template's primary
@@ -204,31 +205,142 @@
   // the whole object, the binding's.
   const Ty* sizeofOperandType(Decl* d, const NamedType* named, const Subst* subst, const TypeContext& ctx, int depth);
 
-  // The classes a base written as b names under ctx: itself, or each element of the pack a base
-  // like `Ts...` expands to (`struct Overload : Ts...` with Ts = (F, G) has the bases F and G).
+  // A direct base of a class type: its type, and which of the bases that the class's base clause writes gives it (Scope::baseTypes,
+  // ClassDecl::bases), a pack's one for each element (`struct Overload : Ts...` with Ts = (F, G) has the bases F and G).
+  struct ClassBase
+  {
+    const Ty* type;
+    uint32_t written;
+  };
+  struct ClassBases
+  {
+    std::vector<ClassBase> list; // in order
+    bool known = true;           // false: nested too deep to say
+    bool kept = true;            // false: another asker may be given others (writtenBases)
+    bool leftOut = false;        // none, as they are asked for in the class's own base clause (BaseQuestion)
+  };
+  // The direct bases of class type t, whose class's scope is cls, under t's arguments. Every reader of them asks here, or for their
+  // types alone, directBaseInstances: a base that would make a class its own (closesBaseCycle) is none of them, of those without
+  // an end (BASES_Endless) only the first one is, and a class with too many (BASES_Many) has none, so whatever follows bases
+  // reaches an end. (Until 2026-12-28 a dozen readers worked them out by themselves, and `struct Own : Wrap<Own>` with
+  // `template<typename T> struct Wrap : T` had them go round until the machine had no memory left.)
+  ClassBases classBases(const Ty* t, Scope* cls, int depth, const BaseQuestion& question = wholeBases);
+  std::vector<const Ty*> directBaseInstances(const Ty* t, Scope* cls, int depth, const BaseQuestion& question = wholeBases);
+  const Ty* classOfBase(const ClassBase& b); // null for a closure's type and for one that is not known
+  // Those that the base clause gives, one that makes the class its own included (baseInstances of each written base): computed once
+  // per (t, cls) as a cached answer is (CachedEvaluation: as if asked from the top, what it read replayed to each asker), for a
+  // static_assert and for the code generator as for anybody else (OrdinaryLayout). What a base clause may ask about its own class:
+  // BaseQuestion.
+  // Not kept: one that tripped or was cut from outside, as one of its lookups may be (lookupCutAt); and before the
+  // index is complete, or in a function, that of a type which depends on a template's parameters or has a part that is not known. A
+  // base that is not known is kept as such: in a chain of instances, each of which names two members of the one before in its base
+  // clause, each would compute the one before twice as often (`struct Level : Mix<typename Level<N - 1>::First, typename Level<N -
+  // 1>::Second>` whose Level<0> has no First). Deduction against a class template's pattern walks the argument's bases for every
+  // candidate (instantiationsOfBase): converting each base anew was four fifths of the front end's samples converting Unreal's Core
+  // (2026-11-30). A template's own walk asks for the bases of its classes at each member that it names: until 2026-12-29 they were
+  // converted anew each time, those of one class 1,188 times in a program of Eigen's.
+  ClassBases writtenBases(const Ty* t, Scope* cls, int depth, const BaseQuestion& question = wholeBases);
+  // A question about a class that was answered with no without its bases.
+  struct NotedQuestion
+  {
+    bool operator==(const NotedQuestion&) const = default;
+
+    BaseQuestion question;
+    // (of a call, Friend's and Function's: the functions that it finds without them, or the classes whose friends they are; and the types
+    // of its arguments)
+    std::vector<const void*> found;
+    std::vector<const Ty*> argTypes;
+  };
+  // The class types whose base clauses this thread is reading, each with its computation's level (TypeInProgress).
+  struct BasesInProgress
+  {
+    const Ty* type;
+    Scope* cls;
+    int level;
+    BaseQuestion::Of asked;                        // what the clause is read for
+    uint32_t unit;                                 // RecordInto::depth: what is asked deeper is part of what is kept, a function's instance
+    bool leftOut = false;                          // whoever asked goes on without the bases (goOnWithout)
+    std::vector<NotedQuestion> questions{};        // about the class, asked in the clause
+    const std::vector<ClassBase>* given = nullptr; // the bases, while these are asked again
+  };
+  static thread_local std::vector<BasesInProgress> basesInProgress;
+  bool readingBasesOf(const Ty* t); // whether this thread is, t's own not being known yet
+  // Whether the scopes link class type t, whose scope is cls, to its base `in` by way of a class whose clause this thread is reading: that
+  // has no bases there, whatever the scopes link it to, so the bases as types tell.
+  bool linkedInClause(const Ty* t, Scope* cls, Scope* in);
+  // The clause whose reading is basesInProgress[i] is asked for in there: a question about its class is answered with no and noted, where
+  // no further clause is on the way (Associated and Nothing: also where some are). Else either whoever asked for one of those goes on
+  // without it, or each of the clauses depends on its own class.
+  void askedInItself(size_t i, const BaseQuestion& question, ClassBases& out);
+  // What began at that level is asked for again: the clauses begun since, if there are any, are on the way round. Whoever asked for the
+  // bases of one of them is given none, its question being noted, if it is one that can be answered so; else each depends on its own class.
+  // Of several clauses that is argument-dependent lookup's or Nothing's, as the answer of the others would tell by who asked first.
+  void goRound(int level);
+  bool goOnWithout(size_t first, bool alone);
+  static bool canGoWithout(const BasesInProgress& b, bool inItself); // (inItself: the clause that leads to b's is its own class's)
+  static size_t begunSince(const std::vector<BasesInProgress>& reading, int level);
+  // Whether a clause of t decides anything: not that of a template's own class, or of one with a part that is not known.
+  bool decidesBases(const Ty* t);
+  // The question of t, answered with no, is asked again with t's bases: at the end of the clause that this thread reads, or, where the
+  // answer is part of what is kept beyond it (a function's instance, or one that needs the clause itself), once every walk is done.
+  void noteQuestion(const Ty* t, const BaseQuestion& question, std::vector<const void*> found = {}, std::vector<const Ty*> argTypes = {});
+  bool answersInClause(size_t i); // the first, for the one whose clause's reading is basesInProgress[i]
+  bool answersHold(const std::vector<ClassBase>& bases); // those of basesInProgress.back(), whose bases these are
+  bool allDecided(const std::vector<ClassBase>& bases);  // (one that is not known rests on such an answer: `Num<Own::value>`)
+  bool basesHave(const std::vector<ClassBase>& bases, const NotedQuestion& noted);
+  void leaveQuestion(const Ty* t, const NotedQuestion& noted);
+  void askQuestionsLeft();
+  std::atomic<bool> anyQuestionLeft{false}; // (it stays: a compile server builds the next edit from scratch)
+  std::mutex questionsLeftMutex;
+  std::unordered_map<const Ty*, std::vector<NotedQuestion>> questionsLeft;
+  // The class types whose own base clauses depend on them (`struct Own : Num<(HasValue<Own> ? 2 : 1)>` of a Num that has a value): an
+  // error, said here, and a base that is not known for whoever asks (classBases).
+  void clauseAsksItself(const Ty* t, const Scope* cls);
+  // Whether the scopes link cls, a class outside templates, to a class that is none of its bases: `struct Own : Pick<HasTag<Own>,
+  // Small, Tagged>::Type` was linked to Tagged, as Own had no bases while they were looked for (ensureBases), and a lookup in Own,
+  // which goes by the scopes and asks for no base clause, finds the Tag that picks Small.
+  bool linkedToOthers(const Scope* cls, const std::vector<ClassBase>& bases);
+  bool asksItselfInClause(const Ty* t);
+  std::atomic<bool> anyAsksItself{false};
+  // Whether t's bases, and theirs, come to an end. Kept in the type until an edit (basesEndKept: the types that have it), where all
+  // of theirs are (ClassBases::kept).
+  enum BasesEnd : uint8_t
+  {
+    BASES_NotKnown = 0, // the index is not complete
+    BASES_End = 1,
+    BASES_Cycle = 2,   // a class on the way is its own base
+    BASES_Endless = 3, // each instance has another for its base, more than maxInstanceBases of them (nestedInstance's error)
+    BASES_Many = 4     // more than maxBasesOfOne in all, theirs included (checkOwnBase's error)
+  };
+  static constexpr size_t maxBasesOfOne = 16384;
+  BasesEnd basesEnd(const Ty* t);
+  static BasesEnd basesEndKnown(const Ty* t); // as kept
+  std::mutex basesEndMutex;
+  std::vector<const Ty*> basesEndKept;
+  // Whether base, a direct base of t as its base clause has it, closes a cycle: t is a base of base in turn, directly or not. Of the
+  // classes of a cycle that is said of one alone, the one that comes first (cycleStartsBefore), so that the others keep their
+  // bases, and it is said whoever asks and on whichever thread.
+  bool closesBaseCycle(const Ty* t, const Ty* base);
+  // The order of a cycle's classes: a class of the program before an instance of a template, then as they are declared, then two
+  // instances of one template by their names. The error is at the first one (checkOwnBase).
+  bool cycleStartsBefore(const Ty* a, const Ty* b);
+  // The classes from `from` down the bases to one that has `to` for a base, `from` the first of them, the shortest way there is
+  // through classes that do not come before `from`; empty where there is none. whole: through each class whose bases end too, for
+  // what that reads, which an edit may change (checkOwnBase).
+  std::vector<const Ty*> wayThroughBases(const Ty* from, const Ty* to, bool whole);
+  // The classes a base written as b names under ctx: itself, or each element of the pack a base like `Ts...` expands to.
   std::vector<const Ty*> baseInstances(Type* b, const TypeContext& ctx, int depth);
-  // The direct bases of class type t, whose class's scope is cls, under t's arguments (baseInstances of each written
-  // base, in order): computed once per (t, cls) as a cached answer is (CachedEvaluation: as if asked from the top, what it
-  // read replayed to each asker), a static_assert's (exactLayoutOnly) as its own. Not kept: one that tripped or was cut from
-  // outside, as one of its lookups may be (lookupCutAt); and before the index is complete, or in a function,
-  // that of a type which depends on a template's parameters or has a part that is not known. A base that is not known is
-  // kept as such: in a chain of instances, each of which names two members of the one before in its base clause, each would
-  // compute the one before twice as often (`struct Level : Mix<typename Level<N - 1>::First, typename Level<N - 1>::Second>`
-  // whose Level<0> has no First). Deduction against a class template's pattern walks the argument's bases for every
-  // candidate (instantiationsOfBase): converting each base anew was four fifths of the front end's samples converting
-  // Unreal's Core (2026-11-30). A template's own walk asks for the bases of its classes at each member that it names: until
-  // 2026-12-29 they were converted anew each time, those of one class 1,188 times in a program of Eigen's.
-  std::vector<const Ty*> directBaseInstances(const Ty* t, Scope* cls, int depth);
   struct DirectBases
   {
-    std::vector<const Ty*> bases;
+    std::vector<ClassBase> bases;
     std::vector<CollectedUse> uses;
     Nesting needed;
+    const Scope* cls;
   };
   struct DirectBasesShard
   {
     std::shared_mutex mutex;
-    std::map<std::tuple<const Ty*, const Scope*, bool>, DirectBases> answers; // (the bool: a static_assert's)
+    std::map<std::pair<const Ty*, const Scope*>, DirectBases> answers; // (the type has the first one for itself: Ty::Derived::bases)
   };
   DirectBasesShard directBasesShards[64];
 
@@ -264,8 +376,8 @@
   std::string valueSubstNarrowing(Span<Decl*> params, const Subst& s, int depth, size_t& at);
 
   // Whether class type t (scope cls) is, or derives from, the class instance `base` exactly,
-  // through any of its bases as their arguments make them.
-  bool derivesFromInstance(const Ty* t, Scope* cls, const Ty* base, int depth);
+  // through any of its bases as their arguments make them. leftOut: set where a class on the way has none yet (ClassBases).
+  bool derivesFromInstance(const Ty* t, Scope* cls, const Ty* base, int depth, bool* leftOut = nullptr);
 
   // The substitution a member found in scope foundIn sees through class type t: that of the
   // base instantiation the member is declared in (`ItemPrototype::IDType` with `using IDType =
@@ -279,8 +391,12 @@
   // one of the class's base classes (`const_iterator(*this)` in a member of ParticleSurface :
   // InfiniteRectangle<ParticleChunk*>, the iterator a nested class of the base template): that
   // base's substitution, so the name has its arguments; empty when the name was found elsewhere or
-  // the base is no template.
-  Subst baseSubstForUnqualified(const Lookup& l, const TypeContext& ctx, int depth);
+  // the base is no template. named: the name, where it is a type's, which the base may have no part in (sameWithoutBase).
+  Subst baseSubstForUnqualified(const Lookup& l, const TypeContext& ctx, int depth, const NamePart* named = nullptr);
+  // Whether the class that part names, found in a base as that one's own name, is the same without the base: a class that is no
+  // instance, or a class template of the program, a namespace's or a function's, written with arguments. While a base clause is read
+  // (basesInProgress): where the name finds it around the class that has the base, too.
+  bool sameWithoutBase(const Lookup& l, const NamePart& part, const TypeContext& ctx, int depth);
 
   // The instance of class scope `in` that a class around `scope` derives from: the innermost class
   // around it whose bases reach `in`, as an unqualified name's lookup goes out through the classes
@@ -1086,8 +1202,9 @@
   // the one base, direct or not, that the pattern makes ([temp.deduct.call] 4.3: of two of them, one deriving from the other, it is
   // that one).
   void deduceInstance(const Ty* pattern, const Ty* a, Subst& out, int depth);
-  // The bases of class type t that fits holds for, each once: in each branch the first, whose own bases are not asked.
-  void nearestBases(const Ty* t, int depth, const std::function<bool(const Ty*)>& fits, std::vector<const Ty*>& out);
+  // The bases of class type t that fits holds for, instances that the pattern may stand for, each once: in each branch the first, whose
+  // own bases are not asked.
+  void nearestBases(const Ty* t, const Ty* pattern, int depth, const std::function<bool(const Ty*)>& fits, std::vector<const Ty*>& out);
   // The elements of the packs that expansion's pattern names, one from each of args, and what these give its other parameters,
   // alike; out.failed where one of args is not what the pattern makes.
   void deduceExpansion(const Ty* expansion, Span<const Ty*> args, Subst& out, int depth);

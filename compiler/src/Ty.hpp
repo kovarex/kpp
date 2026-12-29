@@ -108,6 +108,12 @@ struct Ty
   // and in the next two bits the same where a draft counts as one. No part of the type's identity. Written from several threads,
   // through atomic_ref.
   mutable uint8_t unknownIn = 0;
+  // A class: whether its bases, and theirs, come to an end (GlobalScope::Impl::basesEnd, BasesEnd): 0 not worked out yet. No part of
+  // the type's identity. Written from several threads, through atomic_ref.
+  mutable uint8_t basesEnd = 0;
+  // A class: 1 once its own base clause is found to depend on it (GlobalScope::Impl::clauseAsksItself), which stays. No part of the
+  // type's identity. Written from several threads, through atomic_ref.
+  mutable uint8_t asksItself = 0;
   int64_t value = 0; // Value kinds; a brace list's designators (TypeTable::designatorsOf)
   const Ty* inner = nullptr;
   Span<const Ty*> args;
@@ -128,6 +134,9 @@ struct Ty
     const Ty* rref = nullptr;
     const Ty* constQualified = nullptr;
     const Ty* unqualified = nullptr;
+    // A class: its direct bases as they are kept (GlobalScope::Impl::DirectBases), null until then and once an edit forgets them. Each
+    // lookup in a class asks for them, on every thread, and a lock, though shared, has all of them write one line of memory in turns.
+    const void* bases = nullptr;
   };
   mutable Derived derived;
 };

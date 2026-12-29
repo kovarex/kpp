@@ -2313,8 +2313,7 @@ auto codegen::Emitter::instantiationIn(const Ty* cls, Decl* owner, Node* at, int
   ClassDecl* def = classDef(c->decl, at);
   if (def == classDef(owner, at))
     return c;
-  TemplateArgs args = global.classArgsOf(c);
-  for (const Ty* bt : basesOf(def, args, at))
+  for (const Ty* bt : basesOf(c, at))
     if (bt && isClass(bt) && !types.isDependent(bt))
       if (const Ty* found = instantiationIn(bt, owner, at, depth + 1))
         return found;
@@ -2333,8 +2332,7 @@ auto codegen::Emitter::instantiationsIn(const Ty* cls, Decl* owner, Node* at, st
       found.push_back(c);
     return;
   }
-  const TemplateArgs args = global.classArgsOf(c);
-  for (const Ty* bt : basesOf(def, args, at))
+  for (const Ty* bt : basesOf(c, at))
     if (bt && isClass(bt) && !types.isDependent(bt))
       instantiationsIn(bt, owner, at, found, depth + 1);
 }

@@ -1,8 +1,9 @@
-// spec: class templates whose instances derive from one another without an end are errors at 1024 instances, each told once, whatever else their declarations name: a member that points to the next one, a chain through two templates, one through a type argument. The checks of a chain's instances end with it, so such a program is refused at once
+// spec: class templates whose instances derive from one another without an end are errors at 1024 instances, each told once, whatever else their declarations name: a member that points to the next one, a chain through two templates, one through a type argument; and one whose instances each have two more for their bases is at 16384 of them. The checks of a chain's instances end with it, so such a program is refused at once
 // factorio: none
-// error: endless_chains_of_bases_are_errors.kpp:7: error: instances of Pointer are nested more than 1024 deep through their bases
-// error: endless_chains_of_bases_are_errors.kpp:14: error: instances of Even are nested more than 1024 deep through their bases
-// error: endless_chains_of_bases_are_errors.kpp:22: error: instances of Nest are nested more than 1024 deep through their bases
+// error: endless_chains_of_bases_are_errors.kpp:8: error: instances of Pointer are nested more than 1024 deep through their bases
+// error: endless_chains_of_bases_are_errors.kpp:15: error: instances of Even are nested more than 1024 deep through their bases
+// error: endless_chains_of_bases_are_errors.kpp:23: error: instances of Nest are nested more than 1024 deep through their bases
+// error: endless_chains_of_bases_are_errors.kpp:27: error: Tree<1> has more than 16384 bases, theirs included
 template<i32 N>
 struct Pointer : Pointer<N + 1>
 {
@@ -22,13 +23,19 @@ template<typename T>
 struct Nest : Nest<Nest<T>*>
 {
 };
+template<i32 N>
+struct Tree : Tree<2 * N>, Tree<2 * N + 1>
+{
+};
 i32 main()
 {
   Pointer<0> pointer;
   Even<0> even;
   Nest<i32> nest;
+  Tree<1> tree;
   (void)pointer;
   (void)even;
   (void)nest;
+  (void)tree;
   return 0;
 }

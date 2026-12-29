@@ -979,6 +979,15 @@ public:
   // The declarations whose walks read one of the names (nothing forgotten): the callers of an edited
   // function, whose code may hold its body (codegen inlines trivial functions).
   std::vector<const Decl*> walksReading(const std::vector<ChangedName>& changed);
+  // Whether the base clause of some class asks about the class itself, which is an error (Impl::clauseAsksItself). That it was said, and
+  // that nobody is given the class's bases, stays: a compile server builds the next edit from scratch.
+  bool anyClassAsksItself() const;
+  // Asks what the base clauses asked of their own classes again, now that the bases are known (Impl::askQuestionsLeft): after the walks, so
+  // that an error is said before any code is generated. checkerErrors() asks what the code generator's instances left.
+  void askBaseQuestionsLeft();
+  // Whether what a build kept rests on an answer that a class's own base clause gave without its bases (Impl::questionsLeft): only a build
+  // from scratch asks it again, so a compile server builds the next edit so.
+  bool anyBaseQuestionLeft() const;
   // A body a compile server's build grafted into a kept function (BodyGraft's graftBodies): its local classes and enumerations
   // get their scopes, as the file's index gave its old body's (Indexer's indexLocalTypes), an out-of-line member's seeing its
   // class (finishIndex's localTypesOfOutOfLine). Its old body's keep theirs: nothing reaches them now.
@@ -1429,10 +1438,15 @@ public:
   // The type that the qualifier of a member named through an object names (`Kind` of `object.Kind::value()`, `Base` of
   // `object.Base::~Base()`), looked up in the class of the object (its type) first, then as typeOfAstIn does.
   const Ty* memberQualifierIn(NamedType* qualifier, const Ty* object, Decl* context, const TemplateArgs& args);
-  // A base class written in c's base clause (c->bases[i].type) under args: its names looked up around c, with c's template
-  // parameters, as the checker's lookups and layouts do and C++ does, never among c's members or its bases' (a member of a
-  // base named as the base, typeOfAstIn's scope for a type written inside c).
-  const Ty* baseTypeIn(Type* t, ClassDecl* c, const TemplateArgs& args);
+  // The direct bases of class type cls, whose definition is def, in order, as the checker's lookups and layouts have them: each with
+  // the base that def's base clause writes which gives it (`struct Overload : Ts...`: one for each element of the pack). False
+  // where they are not known.
+  struct Base
+  {
+    const Ty* type;
+    const ClassDecl::Base* written;
+  };
+  bool basesOf(const Ty* cls, const ClassDecl* def, std::vector<Base>& out);
   // The template parameter packs a written type names that args bind to packs, as the walk finds those a pack parameter's
   // pattern expands (packsNamedIn): `ToString<Decay<Ps>>... in` names Ps, where its declared type, a decltype its template's
   // parameters decide, names none.

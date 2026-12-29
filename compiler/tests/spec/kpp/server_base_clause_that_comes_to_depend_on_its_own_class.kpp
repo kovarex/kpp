@@ -1,0 +1,50 @@
+// spec: a compile server's edit that makes a base clause depend on its own class, in the clause or in what it asks, is refused as a build from scratch refuses it, and the edit that takes it back builds what a build from scratch builds
+// steps: any
+//--- step: the clause asks another class
+template<i32 N> struct Num { static constexpr i32 value = N; i8 field[N]; };
+template<typename X> concept HasValue = requires { X::value; };
+template<typename X> constexpr i32 pick() { return i32(sizeof(X)); }
+struct Other : Num<3> {};
+struct Own : Num<(HasValue<Other> ? 2 : 1) + pick<i16>()> {};
+i32 main()
+{
+  std::println(Own::value, " ", sizeof(Own), " ", HasValue<Own>, " ", pick<Own>());
+  return 0;
+}
+// expect: 4 4 true 4
+//--- step: its own class
+template<i32 N> struct Num { static constexpr i32 value = N; i8 field[N]; };
+template<typename X> concept HasValue = requires { X::value; };
+template<typename X> constexpr i32 pick() { return i32(sizeof(X)); }
+struct Other : Num<3> {};
+struct Own : Num<(HasValue<Own> ? 2 : 1) + pick<i16>()> {};
+i32 main()
+{
+  std::println(Own::value, " ", sizeof(Own), " ", HasValue<Own>, " ", pick<Own>());
+  return 0;
+}
+// error: the base clause of Own depends on Own itself: a class is not complete in its own base clause
+//--- step: another one again, and the function that it calls asks for the size of its class
+template<i32 N> struct Num { static constexpr i32 value = N; i8 field[N]; };
+template<typename X> concept HasValue = requires { X::value; };
+template<typename X> constexpr i32 pick() { return i32(sizeof(X) + sizeof(Own)); }
+struct Other : Num<3> {};
+struct Own : Num<(HasValue<Other> ? 2 : 1) + pick<i16>()> {};
+i32 main()
+{
+  std::println(Own::value, " ", sizeof(Own), " ", HasValue<Own>, " ", pick<Own>());
+  return 0;
+}
+// error: the base clause of Own depends on Own itself: a class is not complete in its own base clause
+//--- step: taken back
+template<i32 N> struct Num { static constexpr i32 value = N; i8 field[N]; };
+template<typename X> concept HasValue = requires { X::value; };
+template<typename X> constexpr i32 pick() { return i32(sizeof(X)) + 1; }
+struct Other : Num<3> {};
+struct Own : Num<(HasValue<Other> ? 2 : 1) + pick<i16>()> {};
+i32 main()
+{
+  std::println(Own::value, " ", sizeof(Own), " ", HasValue<Own>, " ", pick<Own>());
+  return 0;
+}
+// expect: 5 5 true 6

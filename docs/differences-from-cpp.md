@@ -1318,6 +1318,21 @@ static_assert(twice(4) == 8);
   what happened to be made first would make an answer depend on which thread asked first.
 - **See:** [compile-time evaluation][dconst].
 
+### A base clause does not depend on its own class (built)
+
+- **C++:** a class is not complete in its own base clause: `struct Own : Num<(HasValue<Own> ? 2 : 1)>` takes Own for a
+  class without members. Where the complete class would give another answer, the program is ill-formed, and no compiler
+  has to say so: the clause's answer is everyone's, or the clause is told what somebody was who asked before.
+- **kpp:** the clause finds the members that the class itself declares, as the order of declarations does not matter,
+  and no others: a question about its bases is answered as of a class without any, and asked again once they are known.
+  Where they change the answer, the clause is an error at the class: "the base clause of Own depends on Own itself: a
+  class is not complete in its own base clause". So is one that asks for the size of its class, and one that asks
+  another class whose own clause asks this one.
+- **Why:** kpp's declarations have no order, so no asker is the first one, and a base must not depend on which thread
+  asked.
+- **See:** [instantiations][dinst]; specs `templates/base_clause_that_depends_on_its_own_class_is_error`,
+  `templates/its_own_base_clause_finds_a_class_without_bases`, `templates/what_a_base_clause_asks_of_its_own_class`.
+
 ### A class template's name with its namespace is its instance in its own code (built)
 
 - **C++:** in a class template's code its name alone is the injected class name, the instance whose code it is;
@@ -1728,6 +1743,7 @@ specs say which compiler's output they hold):
 [dglobal]: design.md#one-global-scope-so-clashes-are-errors
 [dstruct]: design.md#struct-and-class
 [dconst]: design.md#compile-time-evaluation-one-interpreter
+[dinst]: design.md#instantiations-own-their-typed-bodies
 [dv0]: design.md#the-core-language
 [dbinds]: design.md#what-a-reference-binds-and-how-long-a-temporary-lives
 [dtargets]: design.md#targets-and-hosts

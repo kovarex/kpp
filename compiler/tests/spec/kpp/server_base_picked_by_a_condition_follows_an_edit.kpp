@@ -1,0 +1,245 @@
+// spec: a class whose base is picked by a condition gets the other base when an edit changes what the condition asks: a constant, a function, a class's members or its size, a variable template, an alias
+// steps: any
+//--- step: each has the first base
+struct One { static constexpr i32 IS = 1; using Tag = i8; i8 one[1]; };
+struct Two { static constexpr i32 IS = 2; i8 two[2]; };
+template<bool C, typename X, typename Y> struct Pick { using Type = X; };
+template<typename X, typename Y> struct Pick<false, X, Y> { using Type = Y; };
+template<typename T> concept HasTag = requires { typename T::Tag; };
+template<typename T> constexpr bool large = sizeof(T) > 1;
+
+constexpr i32 LIMIT = 3;
+constexpr i32 half(i32 n) { return n / 2; }
+struct Asked { using Tag = i8; i8 a[4]; };
+using Named = One;
+struct ByConstant : Pick<(LIMIT > 2), One, Two>::Type {};
+struct ByCall : Pick<(half(8) > 2), One, Two>::Type {};
+struct ByConcept : Pick<HasTag<Asked>, One, Two>::Type {};
+struct BySize : Pick<(sizeof(Asked) > 1), One, Two>::Type {};
+struct ByVariable : Pick<large<i16>, One, Two>::Type {};
+struct ByAlias : Named {};
+struct Host { struct Inner : Pick<(LIMIT > 2), One, Two>::Type {}; };
+i32 main()
+{
+  struct Local : Pick<(LIMIT > 2), One, Two>::Type {};
+  std::println(ByConstant::IS, sizeof(ByConstant), " ", ByCall::IS, sizeof(ByCall), " ", ByConcept::IS, sizeof(ByConcept), " ", BySize::IS, sizeof(BySize), " ", ByVariable::IS, sizeof(ByVariable), " ",
+               ByAlias::IS, sizeof(ByAlias), " ", Host::Inner::IS, sizeof(Host::Inner), " ", Local::IS, sizeof(Local));
+  return 0;
+}
+// expect: 11 11 11 11 11 11 11 11
+//--- step: the constant
+struct One { static constexpr i32 IS = 1; using Tag = i8; i8 one[1]; };
+struct Two { static constexpr i32 IS = 2; i8 two[2]; };
+template<bool C, typename X, typename Y> struct Pick { using Type = X; };
+template<typename X, typename Y> struct Pick<false, X, Y> { using Type = Y; };
+template<typename T> concept HasTag = requires { typename T::Tag; };
+template<typename T> constexpr bool large = sizeof(T) > 1;
+
+constexpr i32 LIMIT = 1;
+constexpr i32 half(i32 n) { return n / 2; }
+struct Asked { using Tag = i8; i8 a[4]; };
+using Named = One;
+struct ByConstant : Pick<(LIMIT > 2), One, Two>::Type {};
+struct ByCall : Pick<(half(8) > 2), One, Two>::Type {};
+struct ByConcept : Pick<HasTag<Asked>, One, Two>::Type {};
+struct BySize : Pick<(sizeof(Asked) > 1), One, Two>::Type {};
+struct ByVariable : Pick<large<i16>, One, Two>::Type {};
+struct ByAlias : Named {};
+struct Host { struct Inner : Pick<(LIMIT > 2), One, Two>::Type {}; };
+i32 main()
+{
+  struct Local : Pick<(LIMIT > 2), One, Two>::Type {};
+  std::println(ByConstant::IS, sizeof(ByConstant), " ", ByCall::IS, sizeof(ByCall), " ", ByConcept::IS, sizeof(ByConcept), " ", BySize::IS, sizeof(BySize), " ", ByVariable::IS, sizeof(ByVariable), " ",
+               ByAlias::IS, sizeof(ByAlias), " ", Host::Inner::IS, sizeof(Host::Inner), " ", Local::IS, sizeof(Local));
+  return 0;
+}
+// expect: 22 11 11 11 11 11 22 22
+//--- step: the function
+struct One { static constexpr i32 IS = 1; using Tag = i8; i8 one[1]; };
+struct Two { static constexpr i32 IS = 2; i8 two[2]; };
+template<bool C, typename X, typename Y> struct Pick { using Type = X; };
+template<typename X, typename Y> struct Pick<false, X, Y> { using Type = Y; };
+template<typename T> concept HasTag = requires { typename T::Tag; };
+template<typename T> constexpr bool large = sizeof(T) > 1;
+
+constexpr i32 LIMIT = 1;
+constexpr i32 half(i32 n) { return n / 4; }
+struct Asked { using Tag = i8; i8 a[4]; };
+using Named = One;
+struct ByConstant : Pick<(LIMIT > 2), One, Two>::Type {};
+struct ByCall : Pick<(half(8) > 2), One, Two>::Type {};
+struct ByConcept : Pick<HasTag<Asked>, One, Two>::Type {};
+struct BySize : Pick<(sizeof(Asked) > 1), One, Two>::Type {};
+struct ByVariable : Pick<large<i16>, One, Two>::Type {};
+struct ByAlias : Named {};
+struct Host { struct Inner : Pick<(LIMIT > 2), One, Two>::Type {}; };
+i32 main()
+{
+  struct Local : Pick<(LIMIT > 2), One, Two>::Type {};
+  std::println(ByConstant::IS, sizeof(ByConstant), " ", ByCall::IS, sizeof(ByCall), " ", ByConcept::IS, sizeof(ByConcept), " ", BySize::IS, sizeof(BySize), " ", ByVariable::IS, sizeof(ByVariable), " ",
+               ByAlias::IS, sizeof(ByAlias), " ", Host::Inner::IS, sizeof(Host::Inner), " ", Local::IS, sizeof(Local));
+  return 0;
+}
+// expect: 22 22 11 11 11 11 22 22
+//--- step: the class that a concept asks about
+struct One { static constexpr i32 IS = 1; using Tag = i8; i8 one[1]; };
+struct Two { static constexpr i32 IS = 2; i8 two[2]; };
+template<bool C, typename X, typename Y> struct Pick { using Type = X; };
+template<typename X, typename Y> struct Pick<false, X, Y> { using Type = Y; };
+template<typename T> concept HasTag = requires { typename T::Tag; };
+template<typename T> constexpr bool large = sizeof(T) > 1;
+
+constexpr i32 LIMIT = 1;
+constexpr i32 half(i32 n) { return n / 4; }
+struct Asked { i8 a[4]; };
+using Named = One;
+struct ByConstant : Pick<(LIMIT > 2), One, Two>::Type {};
+struct ByCall : Pick<(half(8) > 2), One, Two>::Type {};
+struct ByConcept : Pick<HasTag<Asked>, One, Two>::Type {};
+struct BySize : Pick<(sizeof(Asked) > 1), One, Two>::Type {};
+struct ByVariable : Pick<large<i16>, One, Two>::Type {};
+struct ByAlias : Named {};
+struct Host { struct Inner : Pick<(LIMIT > 2), One, Two>::Type {}; };
+i32 main()
+{
+  struct Local : Pick<(LIMIT > 2), One, Two>::Type {};
+  std::println(ByConstant::IS, sizeof(ByConstant), " ", ByCall::IS, sizeof(ByCall), " ", ByConcept::IS, sizeof(ByConcept), " ", BySize::IS, sizeof(BySize), " ", ByVariable::IS, sizeof(ByVariable), " ",
+               ByAlias::IS, sizeof(ByAlias), " ", Host::Inner::IS, sizeof(Host::Inner), " ", Local::IS, sizeof(Local));
+  return 0;
+}
+// expect: 22 22 22 11 11 11 22 22
+//--- step: its size
+struct One { static constexpr i32 IS = 1; using Tag = i8; i8 one[1]; };
+struct Two { static constexpr i32 IS = 2; i8 two[2]; };
+template<bool C, typename X, typename Y> struct Pick { using Type = X; };
+template<typename X, typename Y> struct Pick<false, X, Y> { using Type = Y; };
+template<typename T> concept HasTag = requires { typename T::Tag; };
+template<typename T> constexpr bool large = sizeof(T) > 1;
+
+constexpr i32 LIMIT = 1;
+constexpr i32 half(i32 n) { return n / 4; }
+struct Asked { i8 a; };
+using Named = One;
+struct ByConstant : Pick<(LIMIT > 2), One, Two>::Type {};
+struct ByCall : Pick<(half(8) > 2), One, Two>::Type {};
+struct ByConcept : Pick<HasTag<Asked>, One, Two>::Type {};
+struct BySize : Pick<(sizeof(Asked) > 1), One, Two>::Type {};
+struct ByVariable : Pick<large<i16>, One, Two>::Type {};
+struct ByAlias : Named {};
+struct Host { struct Inner : Pick<(LIMIT > 2), One, Two>::Type {}; };
+i32 main()
+{
+  struct Local : Pick<(LIMIT > 2), One, Two>::Type {};
+  std::println(ByConstant::IS, sizeof(ByConstant), " ", ByCall::IS, sizeof(ByCall), " ", ByConcept::IS, sizeof(ByConcept), " ", BySize::IS, sizeof(BySize), " ", ByVariable::IS, sizeof(ByVariable), " ",
+               ByAlias::IS, sizeof(ByAlias), " ", Host::Inner::IS, sizeof(Host::Inner), " ", Local::IS, sizeof(Local));
+  return 0;
+}
+// expect: 22 22 22 22 11 11 22 22
+//--- step: the variable template
+struct One { static constexpr i32 IS = 1; using Tag = i8; i8 one[1]; };
+struct Two { static constexpr i32 IS = 2; i8 two[2]; };
+template<bool C, typename X, typename Y> struct Pick { using Type = X; };
+template<typename X, typename Y> struct Pick<false, X, Y> { using Type = Y; };
+template<typename T> concept HasTag = requires { typename T::Tag; };
+template<typename T> constexpr bool large = sizeof(T) > 2;
+
+constexpr i32 LIMIT = 1;
+constexpr i32 half(i32 n) { return n / 4; }
+struct Asked { i8 a; };
+using Named = One;
+struct ByConstant : Pick<(LIMIT > 2), One, Two>::Type {};
+struct ByCall : Pick<(half(8) > 2), One, Two>::Type {};
+struct ByConcept : Pick<HasTag<Asked>, One, Two>::Type {};
+struct BySize : Pick<(sizeof(Asked) > 1), One, Two>::Type {};
+struct ByVariable : Pick<large<i16>, One, Two>::Type {};
+struct ByAlias : Named {};
+struct Host { struct Inner : Pick<(LIMIT > 2), One, Two>::Type {}; };
+i32 main()
+{
+  struct Local : Pick<(LIMIT > 2), One, Two>::Type {};
+  std::println(ByConstant::IS, sizeof(ByConstant), " ", ByCall::IS, sizeof(ByCall), " ", ByConcept::IS, sizeof(ByConcept), " ", BySize::IS, sizeof(BySize), " ", ByVariable::IS, sizeof(ByVariable), " ",
+               ByAlias::IS, sizeof(ByAlias), " ", Host::Inner::IS, sizeof(Host::Inner), " ", Local::IS, sizeof(Local));
+  return 0;
+}
+// expect: 22 22 22 22 22 11 22 22
+//--- step: a specialization of it
+struct One { static constexpr i32 IS = 1; using Tag = i8; i8 one[1]; };
+struct Two { static constexpr i32 IS = 2; i8 two[2]; };
+template<bool C, typename X, typename Y> struct Pick { using Type = X; };
+template<typename X, typename Y> struct Pick<false, X, Y> { using Type = Y; };
+template<typename T> concept HasTag = requires { typename T::Tag; };
+template<typename T> constexpr bool large = sizeof(T) > 2;
+template<> constexpr bool large<i16> = true;
+constexpr i32 LIMIT = 1;
+constexpr i32 half(i32 n) { return n / 4; }
+struct Asked { i8 a; };
+using Named = One;
+struct ByConstant : Pick<(LIMIT > 2), One, Two>::Type {};
+struct ByCall : Pick<(half(8) > 2), One, Two>::Type {};
+struct ByConcept : Pick<HasTag<Asked>, One, Two>::Type {};
+struct BySize : Pick<(sizeof(Asked) > 1), One, Two>::Type {};
+struct ByVariable : Pick<large<i16>, One, Two>::Type {};
+struct ByAlias : Named {};
+struct Host { struct Inner : Pick<(LIMIT > 2), One, Two>::Type {}; };
+i32 main()
+{
+  struct Local : Pick<(LIMIT > 2), One, Two>::Type {};
+  std::println(ByConstant::IS, sizeof(ByConstant), " ", ByCall::IS, sizeof(ByCall), " ", ByConcept::IS, sizeof(ByConcept), " ", BySize::IS, sizeof(BySize), " ", ByVariable::IS, sizeof(ByVariable), " ",
+               ByAlias::IS, sizeof(ByAlias), " ", Host::Inner::IS, sizeof(Host::Inner), " ", Local::IS, sizeof(Local));
+  return 0;
+}
+// expect: 22 22 22 22 11 11 22 22
+//--- step: the alias
+struct One { static constexpr i32 IS = 1; using Tag = i8; i8 one[1]; };
+struct Two { static constexpr i32 IS = 2; i8 two[2]; };
+template<bool C, typename X, typename Y> struct Pick { using Type = X; };
+template<typename X, typename Y> struct Pick<false, X, Y> { using Type = Y; };
+template<typename T> concept HasTag = requires { typename T::Tag; };
+template<typename T> constexpr bool large = sizeof(T) > 2;
+template<> constexpr bool large<i16> = true;
+constexpr i32 LIMIT = 1;
+constexpr i32 half(i32 n) { return n / 4; }
+struct Asked { i8 a; };
+using Named = Two;
+struct ByConstant : Pick<(LIMIT > 2), One, Two>::Type {};
+struct ByCall : Pick<(half(8) > 2), One, Two>::Type {};
+struct ByConcept : Pick<HasTag<Asked>, One, Two>::Type {};
+struct BySize : Pick<(sizeof(Asked) > 1), One, Two>::Type {};
+struct ByVariable : Pick<large<i16>, One, Two>::Type {};
+struct ByAlias : Named {};
+struct Host { struct Inner : Pick<(LIMIT > 2), One, Two>::Type {}; };
+i32 main()
+{
+  struct Local : Pick<(LIMIT > 2), One, Two>::Type {};
+  std::println(ByConstant::IS, sizeof(ByConstant), " ", ByCall::IS, sizeof(ByCall), " ", ByConcept::IS, sizeof(ByConcept), " ", BySize::IS, sizeof(BySize), " ", ByVariable::IS, sizeof(ByVariable), " ",
+               ByAlias::IS, sizeof(ByAlias), " ", Host::Inner::IS, sizeof(Host::Inner), " ", Local::IS, sizeof(Local));
+  return 0;
+}
+// expect: 22 22 22 22 11 22 22 22
+//--- step: all at once, back
+struct One { static constexpr i32 IS = 1; using Tag = i8; i8 one[1]; };
+struct Two { static constexpr i32 IS = 2; i8 two[2]; };
+template<bool C, typename X, typename Y> struct Pick { using Type = X; };
+template<typename X, typename Y> struct Pick<false, X, Y> { using Type = Y; };
+template<typename T> concept HasTag = requires { typename T::Tag; };
+template<typename T> constexpr bool large = sizeof(T) > 1;
+
+constexpr i32 LIMIT = 3;
+constexpr i32 half(i32 n) { return n / 2; }
+struct Asked { using Tag = i8; i8 a[4]; };
+using Named = One;
+struct ByConstant : Pick<(LIMIT > 2), One, Two>::Type {};
+struct ByCall : Pick<(half(8) > 2), One, Two>::Type {};
+struct ByConcept : Pick<HasTag<Asked>, One, Two>::Type {};
+struct BySize : Pick<(sizeof(Asked) > 1), One, Two>::Type {};
+struct ByVariable : Pick<large<i16>, One, Two>::Type {};
+struct ByAlias : Named {};
+struct Host { struct Inner : Pick<(LIMIT > 2), One, Two>::Type {}; };
+i32 main()
+{
+  struct Local : Pick<(LIMIT > 2), One, Two>::Type {};
+  std::println(ByConstant::IS, sizeof(ByConstant), " ", ByCall::IS, sizeof(ByCall), " ", ByConcept::IS, sizeof(ByConcept), " ", BySize::IS, sizeof(BySize), " ", ByVariable::IS, sizeof(ByVariable), " ",
+               ByAlias::IS, sizeof(ByAlias), " ", Host::Inner::IS, sizeof(Host::Inner), " ", Local::IS, sizeof(Local));
+  return 0;
+}
+// expect: 11 11 11 11 11 11 11 11

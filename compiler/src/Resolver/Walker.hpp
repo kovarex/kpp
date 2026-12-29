@@ -121,6 +121,9 @@
     // Of an expression typed apart from the function it is written in (Impl::typeOfSignatureExpression): the locals around it
     // are not all known, nor how the code there sees them (Impl::capturedAs).
     bool apart = false;
+    // In an operand that is not evaluated: a decltype's, a sizeof's, a noexcept's or a requirement. What C's `...` takes there is not
+    // copied ([conv.lval] 2), whether its class closes its copies or is not complete, in its own base clause.
+    bool unevaluated = false;
     // Of that re-typing for one element of a parameter pack (to emit its expansion's pattern): an
     // if constexpr keeps the branch the instance took with the whole pack, which one element
     // would decide anew (`isConstructible<T, Input&, Args&&...>`, false for each element alone).
@@ -1230,10 +1233,6 @@
     // Inside a class's base clause, where `This` is that class and a member of the class around it is named by that
     // class's own name (design.md 23c).
     bool inBaseClause = false;
-    // How the class cls reaches the class scope target, itself or a base's: 0 not at all, 1 through bases
-    // that do not depend on a template parameter, 2 only through one that does.
-    int reachThroughBases(Scope* cls, Scope* target, int depth);
-
     // `L::operator()` of a lambda's closure type L (`decltype(&T::operator())` with T a lambda's type, Unreal's
     // TCallableInfo): the call operator, the one member a closure has (impl.closureCall), of the type a member function's
     // name has, `R(A...) const` (not const for a mutable lambda); a generic lambda's, a template, names no one function.
@@ -1333,7 +1332,7 @@
     const Ty* namedClass(MemberExpr* m, const Ty* object);
 
     // True if the class or one of its bases has a base type that could not be resolved.
-    bool hasUnknownBase(const Ty* t, int depth = 0);
+    bool hasUnknownBase(const Ty* t);
 
     const Ty* typeOfMember(MemberExpr* m);
     // The type of what r found in object, as m names it: a data member of a const object is const (of a volatile one
@@ -1342,8 +1341,8 @@
 
     // --- calls ---
 
-    // Whether target is cls or one of its bases, directly or not.
-    bool reachesClassScope(Scope* cls, Scope* target, int depth);
+    // Whether target is cls or one of its bases, directly or not, as the scopes link them.
+    bool reachesClassScope(Scope* cls, Scope* target) { return cls == target || impl.isBaseScope(target, cls); }
     // Whether target is the class of `this` or one of its bases: as the scopes link them, or, for a base the
     // template's arguments give (`template<typename P> class Top : public P`), as the instance walked has it.
     bool thisReachesClassScope(Scope* target);

@@ -209,6 +209,8 @@ const Ty* TypeTable::intern(const Ty& t)
   owned->dependence = 0; // (t may be a copy of another type, changed; Ty::derived is never copied)
   owned->lookedInto = 0;
   owned->unknownIn = 0;
+  owned->basesEnd = 0;
+  owned->asksItself = 0;
   if (!t.args.empty())
   {
     // Copy the argument list so the caller's storage can be temporary.
