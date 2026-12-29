@@ -1023,6 +1023,16 @@
     const ParsedFile* rootFile = nullptr; // Walker::rootFile
     uint32_t rootToken = UINT32_MAX;
   };
+  // What a check of a class template's instance, or of a member of it, needs: the class, and the walk that asked for it.
+  struct ClassInstanceTask
+  {
+    const Ty* classTy = nullptr;
+    const ParsedFile* requestFile = nullptr;
+    uint32_t requestToken = UINT32_MAX;
+    int depth = 0;
+    const ParsedFile* rootFile = nullptr; // Walker::rootFile
+    uint32_t rootToken = UINT32_MAX;
+  };
   struct InstanceRecord
   {
     // How it was checked, for checking it again when its template's body changes (a compile
@@ -1073,7 +1083,7 @@
     const ParsedFile* rootFile = nullptr;
     uint32_t rootToken = UINT32_MAX;
     std::unique_ptr<FunctionInstanceTask> task;
-    const Ty* memberOf = nullptr; // a member's queued check (no task): its class instance (demandMember)
+    std::unique_ptr<ClassInstanceTask> memberTask; // a member's queued check, until it runs (demandMember)
     FunctionDecl* body = nullptr;
     const Ty* deducedReturn = nullptr; // what the body's returns deduced, for an `auto` function
     Expr* init = nullptr;              // for a variable: its initializer's copy (GlobalScope::instanceInitializer)

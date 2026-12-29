@@ -1832,6 +1832,16 @@ public:
   // member bodies as tasks when they run out of files (queued by the files' walks instead of
   // checked by the asking walk; a task may queue more), until nothing is left.
   void resolveAll(size_t count, unsigned threads, const std::function<void(size_t)>& resolveOne);
+  // From here on a walk queues the checks of the instances that it asks for and needs no result of, while `threads` threads are at
+  // work, each of which calls typeQueuedInstances once it has no more of its own; 0: no longer, each walk makes the checks itself.
+  // The files' walks do so (resolveAll), and code generation's levels: a function that no walk asked for, as no call names it (a
+  // destructor, a conversion, what a defaulted operator calls), is typed where its code is emitted, and so was each function that it
+  // called and no walk had asked for, one after the other. Until 2026-12-29 three threads typed such functions for 2 s of a build of
+  // Blender in kpp from scratch, while 29 waited.
+  void queueInstances(unsigned threads);
+  // Makes the queued checks until none is left and no thread may queue one more: true. With more than `most` waiting for a thread it
+  // is false: enough of them to have others help (queueInstances, with their number).
+  bool typeQueuedInstances(size_t most = SIZE_MAX);
   // The places in a file each instance walk's own statistics name ("first at"), to move with its tokens.
   void forEachInstanceStatsPlace(uint32_t fileIndex, const ParsedFile* file, const std::function<void(uint32_t& token)>& visit);
   // The token a compile server's edit gives such a place in a body it replaced (no token of the new text is it): an

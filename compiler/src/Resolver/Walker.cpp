@@ -3609,13 +3609,10 @@ auto GlobalScope::Impl::Walker::instantiateClass(const Ty* classTy, bool allMemb
   {
     // While the files are resolved: the instance's member bodies a task for whichever worker
     // is free (Impl::MemberTask), not a weight on the thread that happened to ask first.
-    const ParsedFile* askedIn = current && file ? file : nullptr;
-    uint32_t askedAt = askedIn ? current->token : UINT32_MAX;
-    Impl::MemberTask task{classTy, nullptr, askedIn, askedAt, instantiationDepth};
-    task.rootFile = activeSubst ? rootFile : askedIn;
-    task.rootToken = activeSubst ? rootToken : askedAt;
+    Impl::MemberTask task;
+    task.ofClass = taskOfClass(classTy);
     task.allMembers = allMembers;
-    impl.queueMemberBody(task);
+    impl.queueMemberBody(std::move(task));
     if (producer)
     {
       markBuilt(inst->state);
@@ -3685,13 +3682,12 @@ auto GlobalScope::Impl::Walker::demandMember(FunctionDecl* f, const Subst* class
   Subst subst = impl.substFor(classTy);
   bool producer;
   Impl::InstanceRecord* record = impl.claimInstance(def, memberInstanceSubst(def, cls, subst), types.pointer(classTy), producer);
-  const ParsedFile* askedIn = current && file ? file : nullptr;
-  const uint32_t askedAt = askedIn ? current->token : UINT32_MAX;
   if (!producer)
   {
     if (record->late && impl.rewalking.load(std::memory_order_relaxed))
     {
-      Impl::LateAsked asked{record, nullptr, askedIn, askedAt, activeSubst ? rootFile : askedIn, activeSubst ? rootToken : askedAt};
+      const Impl::ClassInstanceTask at = taskOfClass(classTy);
+      Impl::LateAsked asked{record, nullptr, at.requestFile, at.requestToken, at.rootFile, at.rootToken};
       if (Impl::typedUnchecked(*record))
         asked.memberOf = classTy, asked.depth = instantiationDepth;
       impl.askedLate(asked);
@@ -3703,18 +3699,18 @@ auto GlobalScope::Impl::Walker::demandMember(FunctionDecl* f, const Subst* class
     // Queued for whichever worker is free; a walk that needs it first (a constant evaluation of
     // the member, instantiateFunction) takes it over by its queued flag, never waits for a task
     // no worker may reach (each worker could be the one waiting).
-    record->memberOf = classTy;
-    record->owner.store(std::thread::id()); // no thread's until one takes it over (instantiateFunction's recursion check)
-    record->queued.store(1);
-    Impl::MemberTask task{classTy, def, askedIn, askedAt, instantiationDepth};
-    task.rootFile = activeSubst ? rootFile : askedIn;
-    task.rootToken = activeSubst ? rootToken : askedAt;
-    task.claimedMember = record;
-    impl.queueMemberBody(task);
-    impl.takeoverTestQueued(record);
+    record->memberTask = std::make_unique<Impl::ClassInstanceTask>(taskOfClass(classTy));
+    impl.queueInstance(record);
     return;
   }
-  checkDemandedMember(def, classTy, record);
+  subCheck(cls, subst, cls->ownScope, types.pointer(classTy), [&](Walker& sub) { checkMemberBody(sub, def, subst, record); });
+}
+
+auto GlobalScope::Impl::Walker::taskOfClass(const Ty* classTy) const -> Impl::ClassInstanceTask
+{
+  const ParsedFile* askedIn = current && file ? file : nullptr;
+  const uint32_t askedAt = askedIn ? current->token : UINT32_MAX;
+  return {classTy, askedIn, askedAt, instantiationDepth, activeSubst ? rootFile : askedIn, activeSubst ? rootToken : askedAt};
 }
 
 // A constructor of a class template's instance that a construction chose: its member initializers and body are checked in that
@@ -3889,13 +3885,6 @@ auto GlobalScope::Impl::Walker::demandDefaultConstructed(FunctionDecl* f, const 
       }
 }
 
-auto GlobalScope::Impl::Walker::checkDemandedMember(FunctionDecl* def, const Ty* classTy, Impl::InstanceRecord* record) -> void
-{
-  Decl* cls = classTy->decl;
-  Subst subst = impl.substFor(classTy);
-  subCheck(cls, subst, cls->ownScope, types.pointer(classTy), [&](Walker& sub) { checkMemberBody(sub, def, subst, record); });
-}
-
 auto GlobalScope::Impl::Walker::instantiateFunction(FunctionDecl* f, const Subst& subst, bool needReturn, const Subst* classSubst, const Ty* objectType, Impl::InstanceRecord** record) -> const Ty*
 {
   for (Decl* p : f->templateParams)
@@ -4033,9 +4022,7 @@ auto GlobalScope::Impl::Walker::instantiateFunction(FunctionDecl* f, const Subst
       // this walk takes the check over (never waits for a task no worker may have reached).
       if (inst->queued.exchange(0) == 1)
       {
-        if (inst->task)
-          return runFunctionInstance(inst, *inst->task);
-        checkDemandedMember(const_cast<FunctionDecl*>(static_cast<const FunctionDecl*>(inst->of)), inst->memberOf, inst); // a member a use queued (demandMember)
+        impl.runQueuedInstance(inst);
         return inst->deducedReturn;
       }
       if (!impl.waitForInstance(inst))
@@ -4050,14 +4037,7 @@ auto GlobalScope::Impl::Walker::instantiateFunction(FunctionDecl* f, const Subst
     // While the files are resolved: a check nobody waits for is a task for whichever worker
     // is free (docs/compile-speed.md, "The front end in parallel"), not a weight on the file that asked first.
     inst->task = std::make_unique<Impl::FunctionInstanceTask>(std::move(task));
-    // No thread's until one takes it over (above: the recursion check). The claim named this thread, and a
-    // worker that takes it over names itself only once it runs it: in between, this thread asking for its
-    // result (a constant evaluation of the call this walk typed) took it for its own recursion, and the
-    // evaluator ran the template's own body, whose `requires { T::mark; }` is no instance's.
-    inst->owner.store(std::thread::id());
-    inst->queued.store(1);
-    impl.queueMemberBody({nullptr, nullptr, nullptr, 0, 0, inst});
-    impl.takeoverTestQueued(inst);
+    impl.queueInstance(inst);
     return nullptr;
   }
   return runFunctionInstance(inst, task);
@@ -23616,8 +23596,9 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
       impl.queueMemberBodies.load(std::memory_order_relaxed) && !signatureFromWalk(static_cast<FunctionDecl*>(d)))
   {
     auto dw = std::make_shared<Impl::DeclWalk>(Impl::DeclWalk{static_cast<FunctionDecl*>(d), scope, thisType, locals, file, &stats});
-    Impl::MemberTask task{nullptr, nullptr, nullptr, 0, 0, nullptr, std::move(dw)};
-    impl.queueMemberBody(task);
+    Impl::MemberTask task;
+    task.declWalk = std::move(dw);
+    impl.queueMemberBody(std::move(task));
     return;
   }
   // A declaration's walk outside any other unit (a function's body, a variable's initializer, a

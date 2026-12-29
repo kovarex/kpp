@@ -18,17 +18,10 @@
   };
   struct MemberTask
   {
-    const Ty* classTy;
-    FunctionDecl* f;
-    const ParsedFile* requestFile;
-    uint32_t requestToken;
-    int depth;
-    InstanceRecord* functionInstance = nullptr; // or a function instance's queued check (its record holds the task)
-    std::shared_ptr<DeclWalk> declWalk;         // or a template function's own walk
-    const ParsedFile* rootFile = nullptr;       // Walker::rootFile
-    uint32_t rootToken = UINT32_MAX;
-    bool allMembers = false;                    // the whole instance: every member (an explicit instantiation), not those checked with the class
-    InstanceRecord* claimedMember = nullptr;    // f's record, claimed by the use that queued it (Walker::demandMember)
+    ClassInstanceTask ofClass;          // a class instance's check: of the members that are checked with the class
+    bool allMembers = false;            // or of every member (an explicit instantiation)
+    InstanceRecord* instance = nullptr; // or the check of an instance that a walk claimed and queued (queueInstance): its record holds what it takes
+    std::shared_ptr<DeclWalk> declWalk; // or a template function's own walk
   };
   // The statistics of the queued walks, added to their files' once every worker is done (adding is
   // order-independent: the counts sum, a first occurrence is the earliest place).
@@ -38,9 +31,22 @@
   std::mutex memberTaskMutex;
   std::condition_variable memberTaskCv;
   std::deque<MemberTask> memberTasks;
-  int memberTasksRunning = 0;
-  void queueMemberBody(const MemberTask& t);
+  int memberTasksRunning = 0; // the threads that may queue more: at work of their own (GlobalScope::queueInstances), or at a task
+  void memberTaskDone() // (one of them, under memberTaskMutex: with the last of them, those that wait for a task see that none comes)
+  {
+    if (--memberTasksRunning == 0)
+      memberTaskCv.notify_all();
+  }
+  void queueMemberBody(MemberTask t);
   void runMemberTask(const MemberTask& t);
+  // The check of an instance that the asking walk claimed (its record has its task or memberTask): queued for whichever thread is free,
+  // and what runs it, by the thread that took it from the queue, or that needs what it makes first (its flag queued exchanged to 0).
+  void queueInstance(InstanceRecord* inst);
+  void runQueuedInstance(InstanceRecord* inst);
+  // Runs check(w, sub, subst) in the class instance that t names, as the walk that asked for it would, whoever runs it: sub walks in
+  // the class, for the instance's arguments subst.
+  template<typename F>
+  void checkInClass(const ClassInstanceTask& t, F&& check);
   // KPP_TEST_TAKEOVER=NAME, a test of the take-over (the spec snippet kpp/queued_check_taken_over_by_another_thread_is_
   // waited_for): the queued check of an instance of a function named NAME is taken over by another thread before the
   // thread that queued it goes on (or a second has passed: no thread was free), and the thread that took it over waits

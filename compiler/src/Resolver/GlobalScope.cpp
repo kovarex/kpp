@@ -1978,67 +1978,73 @@ bool GlobalScope::missingNameReported(const FunctionDecl* in, const LambdaExpr* 
 
 void GlobalScope::resolveAll(size_t count, unsigned threads, const std::function<void(size_t)>& resolveOne)
 {
-  Impl& im = *impl;
-  im.queueMemberBodies.store(true);
+  // A worker takes the next file while there is one, then what the walks queued.
   std::atomic<size_t> next{0};
-  // Running work: files being resolved and tasks being checked; either may queue tasks. A
-  // worker takes the next file while there is one, then tasks, and is done when nothing is
-  // queued and nothing runs.
-  im.memberTasksRunning = 0;
-  auto finishOne = [&]
-  {
-    bool finished;
-    {
-      std::lock_guard lock(im.memberTaskMutex);
-      --im.memberTasksRunning;
-      finished = im.memberTasks.empty() && im.memberTasksRunning == 0 && next.load() >= count;
-    }
-    if (finished)
-      im.memberTaskCv.notify_all(); // the waiting workers see that nothing is left
-  };
   auto worker = [&]
   {
-    for (;;)
-    {
-      {
-        std::lock_guard lock(im.memberTaskMutex);
-        ++im.memberTasksRunning; // counted before taking a file: a worker waiting for tasks must not see zero meanwhile
-      }
-      size_t i = next.fetch_add(1);
-      if (i < count)
-      {
-        resolveOne(i);
-        finishOne();
-        continue;
-      }
-      finishOne();
-      Impl::MemberTask task;
-      {
-        std::unique_lock lock(im.memberTaskMutex);
-        im.memberTaskCv.wait(lock, [&] { return !im.memberTasks.empty() || im.memberTasksRunning == 0; });
-        if (im.memberTasks.empty())
-        {
-          im.memberTaskCv.notify_all(); // none left and none running: every worker is done
-          return;
-        }
-        task = im.memberTasks.front();
-        im.memberTasks.pop_front();
-        ++im.memberTasksRunning;
-      }
-      im.runMemberTask(task); // may queue more (each push wakes a waiting worker)
-      finishOne();
-    }
+    for (size_t i; (i = next.fetch_add(1)) < count;)
+      resolveOne(i);
+    typeQueuedInstances();
   };
+  threads = std::max(1u, threads);
+  queueInstances(threads);
   std::vector<std::thread> pool;
   for (unsigned t = 1; t < threads; ++t)
     pool.emplace_back(worker);
   worker();
   for (auto& t : pool)
     t.join();
-  im.queueMemberBodies.store(false);
-  for (auto& [into, stats] : im.deferredStats)
+  queueInstances(0);
+  for (auto& [into, stats] : impl->deferredStats)
     into->add(*stats);
-  im.deferredStats.clear();
+  impl->deferredStats.clear();
+}
+
+void GlobalScope::queueInstances(unsigned threads)
+{
+  std::lock_guard lock(impl->memberTaskMutex);
+  impl->memberTasksRunning = int(threads);
+  impl->queueMemberBodies.store(threads != 0);
+  if (threads == 0)
+    impl->memberTasks.clear(); // (none is left, but of a build that ran out of memory)
+}
+
+bool GlobalScope::typeQueuedInstances(size_t most)
+{
+  Impl& im = *impl;
+  // This thread at a task, which may queue more: counted among those at work, and the queue not held.
+  struct AtTask
+  {
+    AtTask(Impl& of, std::unique_lock<std::mutex>& held) : im(of), lock(held)
+    {
+      ++im.memberTasksRunning;
+      lock.unlock();
+    }
+    ~AtTask()
+    {
+      lock.lock();
+      im.memberTaskDone();
+    }
+    AtTask(const AtTask&) = delete;
+    AtTask& operator=(const AtTask&) = delete;
+
+    Impl& im;
+    std::unique_lock<std::mutex>& lock;
+  };
+  std::unique_lock lock(im.memberTaskMutex);
+  im.memberTaskDone(); // (what it had of its own)
+  for (;;)
+  {
+    im.memberTaskCv.wait(lock, [&] { return !im.memberTasks.empty() || im.memberTasksRunning == 0; });
+    if (im.memberTasks.empty())
+      return true;
+    if (im.memberTasks.size() > most)
+      return false;
+    const Impl::MemberTask task = std::move(im.memberTasks.front());
+    im.memberTasks.pop_front();
+    const AtTask at(im, lock);
+    im.runMemberTask(task);
+  }
 }
 
 void GlobalScope::resolveFile(ParsedFile& file, const std::vector<Token>& tokens, std::string_view text, ResolveStats& stats)
@@ -4020,7 +4026,12 @@ auto GlobalScope::Impl::functionInstance(FunctionDecl* f, const TemplateArgs& ar
   InstanceRecord* record = claimInstance(f, subst, thisType, producer);
   if (!producer)
   {
-    waitForInstance(record); // (asked for again while being typed: what exists so far)
+    // (queued by a walk, and not started: its code is needed now, so it is typed here, not waited for, as the threads that would
+    // type it may each wait here for another. GlobalScope::queueInstances)
+    if (record->state.load(std::memory_order_acquire) != 2 && record->queued.exchange(0) == 1)
+      runQueuedInstance(record);
+    else
+      waitForInstance(record); // (asked for again while being typed: what exists so far)
     return record;
   }
   RecordInto into(&record->deps); // what typing the instance reads is its own
@@ -5061,9 +5072,8 @@ bool GlobalScope::Impl::checkLateAsked(std::string& why, std::vector<const Decl*
       if (!producer)
         continue;
       RecordInto into(&made->deps);
-      MemberTask task{made->classTy, nullptr, b.requestFile, b.requestToken, 1};
-      task.rootFile = b.rootFile;
-      task.rootToken = b.rootToken;
+      MemberTask task;
+      task.ofClass = {made->classTy, b.requestFile, b.requestToken, 1, b.rootFile, b.rootToken};
       runMemberTask(task);
       markBuilt(made->state);
     }
@@ -5113,18 +5123,11 @@ bool GlobalScope::Impl::checkLateAsked(std::string& why, std::vector<const Decl*
         std::erase_if(instanceContributions, [&](const InstanceContribution& c) { return c.owner == &r; });
       }
       r.late = r.left = false;
-      r.queued.store(1);
-      MemberTask task{a.memberOf, static_cast<FunctionDecl*>(const_cast<Decl*>(r.of)), a.requestFile, a.requestToken, a.depth};
-      task.rootFile = a.rootFile;
-      task.rootToken = a.rootToken;
       if (a.task)
-      {
         r.task = std::make_unique<FunctionInstanceTask>(*a.task);
-        task.functionInstance = &r;
-      }
       else
-        task.claimedMember = &r;
-      runMemberTask(task);
+        r.memberTask = std::make_unique<ClassInstanceTask>(ClassInstanceTask{a.memberOf, a.requestFile, a.requestToken, a.depth, a.rootFile, a.rootToken});
+      runQueuedInstance(&r);
       if (r.body != before)
       {
         copyReplaced(before, r.body);

@@ -1,0 +1,77 @@
+// spec: the instances that code generation alone asks for, as no call names them (what a defaulted operator calls), are typed by every thread that has no code left to write, and one whose code a thread needs before another has begun it is typed there (KPP_TEST_TAKEOVER makes another thread take over the check of sameRare first)
+// env: KPP_TEST_TAKEOVER=sameRare
+// Row<0, 128>'s operator== is written member for member, and no walk sees what it calls: 128 operators of Leaf, all in one step of
+// code generation, each of which asks for functions of its own. Until 2026-12-29 the thread that wrote such an operator typed all that
+// it calls, and what that calls, one after the other.
+template<typename T>
+i32 weight(const T& of)
+{
+  return of.value * 2 + i32(sizeof(T));
+}
+
+template<typename T>
+bool heavier(const T& a, const T& b)
+{
+  return weight(a) > weight(b);
+}
+
+template<typename T>
+bool same(const T& a, const T& b)
+{
+  return !heavier(a, b) && !heavier(b, a);
+}
+
+template<typename T>
+bool sameRare(const T& a, const T& b)
+{
+  return weight(a) == weight(b);
+}
+
+template<i32 AT>
+struct Leaf
+{
+  i32 value = AT;
+};
+
+template<i32 AT>
+bool operator==(const Leaf<AT>& a, const Leaf<AT>& b)
+{
+  if constexpr (AT == 5)
+    return sameRare(a, b);
+  else
+    return same(a, b);
+}
+
+template<i32 FIRST, i32 COUNT>
+struct Row
+{
+  bool operator==(const Row& other) const = default;
+
+  Row<FIRST, COUNT / 2> front;
+  Row<FIRST + COUNT / 2, COUNT / 2> back;
+};
+
+template<i32 FIRST>
+struct Row<FIRST, 1>
+{
+  bool operator==(const Row& other) const = default;
+
+  Leaf<FIRST> leaf;
+};
+
+i32 main()
+{
+  Row<0, 128> a;
+  Row<0, 128> b;
+  std::println(a == b);
+  b.back.front.front.front.front.front.front.leaf.value = 7;
+  std::println(a == b);
+  b.back.front.front.front.front.front.front.leaf.value = 64;
+  std::println(a == b);
+  b.front.front.front.front.front.back.back.leaf.value = 0;
+  std::println(a == b);
+  b.front.front.front.front.back.front.back.leaf.value = 1;
+  b.front.front.front.front.front.back.back.leaf.value = 3;
+  std::println(a == b, " ", b.front.front.front.front.back.front.back.leaf.value);
+  return 0;
+}

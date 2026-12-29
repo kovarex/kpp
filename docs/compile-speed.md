@@ -144,6 +144,13 @@ share (a class's destructor or copy helper) is claimed under the shared lock and
 class writes it with its own copy of that layout, whichever thread publishes one first); a lambda's closure is laid out
 without it and published under it; and a module's vtables and descriptors are added under a lock of the module's.
 
+A function that no walk asked for, as no call names it (a destructor, a conversion, what a defaulted operator calls),
+is typed where its code is written. The instances that its body asks for, and those that they ask for, are queued as
+the resolver's are, and the threads that have no code of the level left to write type them
+(GlobalScope::typeQueuedInstances), so that a level ends with every instance typed that the next one writes. A thread
+that needs one before (a call written as its callee's body) types it itself, or waits for the thread that is typing
+it.
+
 After the last level, the parts that prepare the modules' texts run side by side: the three shared texts are sorted at
 once, the scans of the shared declarations and of the constants homed in one module run on threads of their own beside
 the classes' debug definitions, and the debugger's names of the classes and the classes that have a `debugValue` are

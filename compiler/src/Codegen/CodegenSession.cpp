@@ -2359,21 +2359,45 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
       std::atomic<size_t> next{0};
       size_t head = startupCount; // the startup globals, before level 0's functions (once)
       startupCount = 0;
-      auto work = [&](unsigned i) {
+      auto orOutOfMemory = [&](const auto& part)
+      {
         try
         {
-          for (size_t k; !outOfMemory && (k = next++) < head + level.size();)
-            if (k < head)
-              emitStartup(*emitters[i], k);
-            else
-              emitOne(*emitters[i], level[k - head]);
+          part();
         }
         catch (const std::bad_alloc&)
         {
           outOfMemory = true;
         }
       };
-      onThreads(head + level.size() < 64 ? 1 : threads, work);
+      // (a level of few functions is one thread's, which the others help where these ask for many instances)
+      const unsigned used = head + level.size() < 64 ? 1 : threads;
+      bool forOthers = false;
+      auto work = [&](unsigned i)
+      {
+        orOutOfMemory([&]
+        {
+          for (size_t k; !outOfMemory && (k = next++) < head + level.size();)
+            if (k < head)
+              emitStartup(*emitters[i], k);
+            else
+              emitOne(*emitters[i], level[k - head]);
+        });
+        orOutOfMemory([&]
+        {
+          if (!global.typeQueuedInstances(used == 1 ? 16 : SIZE_MAX))
+            forOthers = true;
+        });
+      };
+      auto help = [&](unsigned) { orOutOfMemory([&] { global.typeQueuedInstances(); }); };
+      global.queueInstances(used);
+      onThreads(used, work);
+      if (forOthers)
+      {
+        global.queueInstances(threads);
+        onThreads(threads, help);
+      }
+      global.queueInstances(0);
       emitted += level.size();
       nextLevel();
       if (!sh.barrierTaken && sh.moduleCount > 1 && sh.importableModules == 0 && !outOfMemory)

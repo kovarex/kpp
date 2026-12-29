@@ -748,9 +748,8 @@
     // used here, classSubst its class's arguments: its body checked once, by the record its class's
     // check would make (claimInstance under the declaring instance's `this`, checkMemberBody).
     void demandMember(FunctionDecl* f, const Subst* classSubst);
-    // The check of def, a member of the class instance classTy, whose record (claimed by a use) is
-    // record: queued by demandMember, or taken over by a walk that needs it now (instantiateFunction).
-    void checkDemandedMember(FunctionDecl* def, const Ty* classTy, Impl::InstanceRecord* record);
+    // What a check of the class instance classTy, or of a member of it, takes of this walk, which asks for it.
+    Impl::ClassInstanceTask taskOfClass(const Ty* classTy) const;
 
     // Checks a function template body for one set of deduced arguments, once. Returns the
     // deduced return type when the function returns `auto` (waiting for another producer).
