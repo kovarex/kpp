@@ -2197,6 +2197,9 @@
 
     // The same of a construction that is no call, `EditForceGui gui(0, &EditorAction::SetForceFriend, ...)`, `new EditForceGui(...)`.
     void bindFunctionNamesOfConstruction(const Ty* t, const Span<Expr*>& args);
+    // The function's name operand of a cast to t bound to the function of t's type ([over.over] 1); of a cast to a class, to the parameter
+    // of the constructor that makes the object, an explicit one too ([expr.static.cast] 4).
+    void bindCastOperand(Expr* operand, const Ty* t);
 
     // `(ImU32)(255)`: a parenthesised name of a type before a parenthesised operand, which the
     // parser reads as a call (it cannot tell types from functions). C++ reads a cast. The name
