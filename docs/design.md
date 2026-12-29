@@ -2423,7 +2423,8 @@ format), each conversion its argument as the piece that writes it:
   `Text text`, their bodies `toString(text)` where they called vsnprintf, so the text is still written only where the
   C++ wrote it; their calls, in macro expansions too, are pieces (a text-level rewrite of the expansion, each value
   with its type written). A function of such a name and shape whose definition gives its format to no vsnprintf stays
-  C-variadic, its calls too. A format chosen at run time passes as one piece of a run-time formatting call, or the
+  C-variadic, its calls too, and so does one declared with C's linkage (`extern "C" int printf(const char* format,
+  ...);`). A format chosen at run time passes as one piece of a run-time formatting call, or the
   format alone as C text.
 - Left as C writes them, each counted in the conversion report: a write into a buffer (`snprintf`, `sprintf`), a
   conversion without a piece (the `'` flag, `#` of a floating conversion, `%E` `%G` `%a`, `%Lf`), and calls inside
@@ -3859,10 +3860,10 @@ several bases kpp's is the first.
 - Not for a base that is a pack's expansion (`struct overloaded : Ts...`), and not in imported C. `super` where no
   class around the code has a base is "`super` names the first base of the class it is in, and this code is in no
   class with a base".
-- The converter drops `using super = X;`. Where X is the first base (the same tokens, or its last name alone, the
-  injected class name) nothing else changes; where X is another class (a second base, a grandparent) the class's uses
-  of `super`, in its body and its member functions defined outside it, are written as X (`MainGuiWindow::update()`,
-  `using X::Name;` for `using super::super;`).
+- The converter drops `using super = X;` and `typedef X super;`. Where X is the first base (the same tokens, or its last
+  name alone, the injected class name) nothing else changes; where X is another class (a second base, a grandparent) the
+  class's uses of `super`, in its body and its member functions defined outside it, are written as X
+  (`MainGuiWindow::update()`, `using X::Name;` for `using super::super;`).
 
 It is built in the parser (Parser::implicitSuper), so a template's dependent base, instantiation, hover and
 go-to-definition treat it as the alias it stands for.

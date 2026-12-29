@@ -1,0 +1,50 @@
+// cppinput: `typedef Base super;` is `using super = Base;`: kpp's own super where Base is the first base, else its uses
+// name the class (until 2026-12-29 the typedef stayed, and kpp lets nothing declare super)
+class Base
+{
+public:
+  Base() = delete;
+  implicit Base(i32 number) : number(number) {}
+  virtual ~Base() = default;
+  virtual i32 value() const { return this->number; }
+  i32 number;
+};
+struct Second
+{
+  i32 value() const { return 100; }
+};
+class Heir : public Base
+{
+public:
+  Heir() = delete;
+  implicit Heir(i32 number) : super(number + 1) {}
+  i32 value() const override { return super::value() * 2; }
+};
+class Both : public Heir, public Second
+{
+public:
+  Both() : Heir(3) {}
+  i32 value() const override { return Second::value() + Heir::value(); }
+};
+template <typename T>
+class Of : public T
+{
+public:
+  Of() : super(20) {}
+  i32 value() const override { return super::value() + 1; }
+};
+class Grandchild : public Heir
+{
+public:
+  Grandchild() : Heir(1) {}
+  i32 value() const override { return Base::value(); }
+};
+
+i32 main()
+{
+  Heir heir(4);
+  Both both;
+  Of<Heir> of;
+  Grandchild grandchild;
+  return heir.value() == 10 && both.value() == 108 && of.value() == 43 && grandchild.value() == 2 ? 0 : 1;
+}

@@ -822,6 +822,8 @@
           case NodeKind::VariableDecl:
           {
             auto* v = static_cast<VariableDecl*>(d);
+            if (removeSuperAlias(v))
+              break;
             if (namespaceScope)
               writeWeak(v);
             recordVariantDeclaration(d, true);
@@ -839,35 +841,8 @@
             // with the namespace the directive names (with `::` when there is none).
             auto* a = static_cast<UsingAliasDecl*>(d);
             Type* t = a->type;
-            if (const SuperAlias* sa = superAliasOf(a))
-            {
-              // `using super = X;` in a class: kpp has a built-in super, the class's first base, which
-              // nothing may declare (design.md 23f, kovarex 2026-11-10). Naming the first base, the
-              // alias goes; naming another class (a second base, a grandparent), it goes and the
-              // class's uses of super name that class (renameSuper).
-              uint32_t semi = t->token;
-              while (semi < toks.size() && !toks[semi].is(P::Semi))
-                ++semi;
-              if (semi < toks.size())
-              {
-                removeWholeLine(toks[a->token].offset, endOffset(semi));
-                if (sa->firstBase)
-                  counts.add("using super = FirstBase; removed (kpp's built-in super)");
-                else
-                {
-                  // The class's own body, its nested classes' and the alias itself left out (each
-                  // nested class has its own super).
-                  auto* owner = static_cast<ClassDecl*>(a->parent);
-                  std::vector<std::pair<uint32_t, uint32_t>> skip{{a->token, semi + 1}};
-                  for (Decl* m : owner->members)
-                    if (m->kind == NodeKind::ClassDecl && m->endToken > m->token)
-                      skip.push_back({m->token, m->endToken});
-                  renameSuper(*sa, owner->token, owner->endToken, skip);
-                  counts.add("using super = X; of another class than the first base removed, its uses naming X");
-                }
-                break;
-              }
-            }
+            if (removeSuperAlias(a))
+              break;
             bool ownName = t && t->token + 1 < toks.size() && toks[t->token].getKind() == TokenKind::Identifier &&
                            spelling(t->token) == symbols.name(a->name) && toks[t->token + 1].is(P::Semi) &&
                            !(t->token > 0 && toks[t->token - 1].is(P::ColonColon));
@@ -3176,11 +3151,17 @@
       counts.add("allocator template parameters dropped", (int)dropped);
     }
 
-    // The class's own `using super = X;` when d is that alias (collectSuperAliases).
+    // The class's own `using super = X;` or `typedef X super;` when d is that alias (collectSuperAliases).
     const SuperAlias* superAliasOf(const Decl* d) const
     {
-      if (!superAliases || !d || d->kind != NodeKind::UsingAliasDecl || !d->parent || static_cast<const UsingAliasDecl*>(d)->name == UINT32_MAX ||
-          symbols.name(static_cast<const UsingAliasDecl*>(d)->name) != "super")
+      if (!superAliases || !d || !d->parent)
+        return nullptr;
+      uint32_t name = UINT32_MAX;
+      if (d->kind == NodeKind::UsingAliasDecl)
+        name = static_cast<const UsingAliasDecl*>(d)->name;
+      else if (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef) && !static_cast<const VariableDecl*>(d)->name.empty())
+        name = static_cast<const VariableDecl*>(d)->name.last().symbol;
+      if (name == UINT32_MAX || symbols.name(name) != "super")
         return nullptr;
       auto it = superAliases->find(d->parent);
       return it == superAliases->end() ? nullptr : &it->second;
@@ -3193,6 +3174,35 @@
         return nullptr;
       auto it = superAliases->find(cls);
       return it == superAliases->end() || it->second.firstBase ? nullptr : &it->second;
+    }
+
+    // Takes out the class's `using super = X;` or `typedef X super;`, where d is that (superAliasOf). kpp has a built-in super,
+    // the class's first base, which nothing may declare (design.md 23f, kovarex 2026-11-10). Naming the first base, the alias
+    // goes; naming another class (a second base, a grandparent), it goes and the class's uses of super name that class
+    // (renameSuper).
+    bool removeSuperAlias(const Decl* d)
+    {
+      const SuperAlias* sa = superAliasOf(d);
+      uint32_t semi = d->token;
+      while (sa && semi < toks.size() && !toks[semi].is(P::Semi))
+        ++semi;
+      if (!sa || semi >= toks.size())
+        return false;
+      removeWholeLine(toks[d->token].offset, endOffset(semi));
+      if (sa->firstBase)
+      {
+        counts.add("using super = FirstBase; removed (kpp's built-in super)");
+        return true;
+      }
+      // The class's own body, its nested classes' and the alias itself left out (each nested class has its own super).
+      auto* owner = static_cast<ClassDecl*>(d->parent);
+      std::vector<std::pair<uint32_t, uint32_t>> skip{{d->token, semi + 1}};
+      for (Decl* m : owner->members)
+        if (m->kind == NodeKind::ClassDecl && m->endToken > m->token)
+          skip.push_back({m->token, m->endToken});
+      renameSuper(*sa, owner->token, owner->endToken, skip);
+      counts.add("using super = X; of another class than the first base removed, its uses naming X");
+      return true;
     }
 
     // Each `super` of tokens [from, to) but those in skip, written as what the class's alias named

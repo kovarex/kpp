@@ -1,0 +1,142 @@
+// cppinput: std's names of errors (bad_cast, bad_variant_access), scans, shifts, for_each_n,
+// lexicographical_compare_three_way and a ratio's arithmetic are the library's
+
+class Base
+{
+public:
+  virtual ~Base() = default;
+};
+class Heir : public Base
+{
+public:
+  i32 own = 5;
+};
+class Other : public Base
+{
+public:
+  i32 own = 6;
+};
+
+private i32 cast(Base& base)
+{
+  try
+  {
+    return dynamic_cast<Other&>(base).own;
+  }
+  catch (const std::BadCast&)
+  {
+    return -1;
+  }
+}
+
+private f32 number(const IntOrFloat& either)
+{
+  try
+  {
+    if (!((either) == ::IntOrFloat::Float))
+      throw std::BadVariantAccess();
+    return (either)[::IntOrFloat::Float];
+  }
+  catch (const std::BadVariantAccess&)
+  {
+    return -2.0f;
+  }
+}
+
+private bool are(const std::Vector<i32>& values, const std::Vector<i32>& wanted) { return values == wanted; }
+
+using Half = std::Ratio<1, 2>;
+using Third = std::Ratio<1, 3>;
+using Sum = std::RatioAdd<Half, Third>;
+using Difference = std::RatioSubtract<Half, Third>;
+using Product = std::RatioMultiply<Half, Third>;
+using Quotient = std::RatioDivide<Half, Third>;
+static_assert(Sum::num == 5 && Sum::den == 6 && Difference::num == 1 && Difference::den == 6);
+static_assert(Product::num == 1 && Product::den == 6 && Quotient::num == 3 && Quotient::den == 2);
+static_assert(std::ratioEqual<Half, std::Ratio<2, 4>> && std::ratioNotEqual<Half, Third> &&
+              std::ratioLess<Third, Half>);
+static_assert(std::ratioLessEqual<Half, Half> && std::ratioGreater<Half, Third> &&
+              std::ratioGreaterEqual<Half, Third>);
+static_assert(std::SizedSentinelFor<std::Vector<i32>::iterator, std::Vector<i32>::iterator>);
+static_assert(std::isSame<std::UnwrapRefDecay<std::ReferenceWrapper<i32>>, i32&>);
+
+i32 main()
+{
+  Heir heir;
+  Other other;
+  if (cast(heir) != -1 || cast(other) != 6 || heir.own != 5)
+    return 1;
+  if (number(IntOrFloat(5)) != -2.0f || number(IntOrFloat(1.5f)) != 1.5f)
+    return 2;
+  const std::Vector<i32> v = {1, 2, 3, 4, 5};
+  std::Vector<i32> out(5);
+  const auto add = [](i32 a, i32 b) { return a + b; };
+  const auto multiply = [](i32 a, i32 b) { return a * b; };
+  const auto square = [](i32 x) { return x * x; };
+  std::exclusiveScan(v.begin(), v.end(), out.begin(), 10);
+  if (!are(out, {10, 11, 13, 16, 20}))
+    return 3;
+  std::exclusiveScan(v.begin(), v.end(), out.begin(), 2, multiply);
+  if (!are(out, {2, 2, 4, 12, 48}))
+    return 4;
+  std::inclusiveScan(v.begin(), v.end(), out.begin());
+  if (!are(out, {1, 3, 6, 10, 15}))
+    return 5;
+  std::inclusiveScan(v.begin(), v.end(), out.begin(), multiply, 3);
+  if (!are(out, {3, 6, 18, 72, 360}))
+    return 6;
+  std::transformExclusiveScan(v.begin(), v.end(), out.begin(), 1, add, square);
+  if (!are(out, {1, 2, 6, 15, 31}))
+    return 7;
+  std::transformInclusiveScan(v.begin(), v.end(), out.begin(), add, square, 1);
+  if (!are(out, {2, 6, 15, 31, 56}))
+    return 8;
+  std::Vector<i32> shifted = v;
+  shifted.erase(std::shiftLeft(shifted.begin(), shifted.end(), 2), shifted.end());
+  if (!are(shifted, {3, 4, 5}))
+    return 9;
+  shifted = v;
+  shifted.erase(shifted.begin(), std::shiftRight(shifted.begin(), shifted.end(), 2));
+  if (!are(shifted, {1, 2, 3}))
+    return 10;
+  i32 sum = 0;
+  if (*std::forEachN(v.begin(), 3, [&sum](i32 x) { sum += x; }) != 4 || sum != 6)
+    return 11;
+  const std::Vector<i32> bigger = {1, 2, 4};
+  if (!(std::lexicographicalCompareThreeWay(v.begin(), v.end(), bigger.begin(), bigger.end()) < 0))
+    return 12;
+  return 0;
+}
+
+union enum IntOrFloat
+{
+  { {Int, i32}, {Float, f32} }
+  template<typename Other> requires (std::isSame<Other, IntOrFloat>)
+  bool operator==(const Other& other) const
+  {
+    for constexpr (auto a : alternatives(IntOrFloat))
+      if (*this == a.tag)
+        return other == a.tag && (*this)[a] == other[a];
+    return false;
+  }
+  template<typename T>
+  T& get() { for constexpr (auto a : alternatives(IntOrFloat)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+  template<typename T>
+  const T& get() const { for constexpr (auto a : alternatives(IntOrFloat)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+  template<typename T>
+  bool holds() const { for constexpr (auto a : alternatives(IntOrFloat)) if constexpr (std::isSame<a.type, T>) return *this == a.tag; return false; }
+  template<typename T>
+  T* getIf() { for constexpr (auto a : alternatives(IntOrFloat)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+  template<typename T>
+  const T* getIf() const { for constexpr (auto a : alternatives(IntOrFloat)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+  template<typename T, typename... Args>
+  T& emplace(Args&&... args) { for constexpr (auto a : alternatives(IntOrFloat)) if constexpr (std::isSame<a.type, T>) { this->~IntOrFloat(); new (this) IntOrFloat(a.tag, T(std::forward<Args>(args)...)); return (*this)[a]; } }
+  usize index() const { return usize(this->tag()); }
+  static constexpr i32 size = 2;
+  template<i32 I>
+  std::VariantAlternative<I, IntOrFloat>& get() & { for constexpr (auto a : alternatives(IntOrFloat)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+  template<i32 I>
+  const std::VariantAlternative<I, IntOrFloat>& get() const& { for constexpr (auto a : alternatives(IntOrFloat)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+  template<i32 I>
+  std::VariantAlternative<I, IntOrFloat>&& get() && { for constexpr (auto a : alternatives(IntOrFloat)) if constexpr (i32(a.tag) == I) return std::move((*this)[a]); }
+};

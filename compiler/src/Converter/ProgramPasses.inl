@@ -3341,9 +3341,9 @@ static std::string toStringAsStdText(bool unsignedChar)
          "}\n";
 }
 
-// Each class's own `using super = X;` (SuperAlias). X is the first base when it is written as the base's
-// type is (`using super = gui::Frame<Style>;` of `: public gui::Frame<Style>`), or as its last name alone,
-// in the class the injected class name of that base (`using super = LuaPrototypeTemplate;` of `: public
+// Each class's own `using super = X;` or `typedef X super;` (SuperAlias). X is the first base when it is written as the
+// base's type is (`using super = gui::Frame<Style>;` of `: public gui::Frame<Style>`), or as its last name alone, in the
+// class the injected class name of that base (`using super = LuaPrototypeTemplate;` of `: public
 // LuaPrototypeTemplate<LuaAchievementPrototype, ...>`, `using super = HorizontalFlow;` of `: public
 // agui::HorizontalFlow`), or with the template's default arguments written out (sameButDefaults). Anything
 // else is another class (a second base, a grandparent).
@@ -3366,20 +3366,30 @@ static void collectSuperAliases(Span<Decl*> decls, const ConvertInput& in, const
     collectSuperAliases(c->members, in, symbols, out, depth + 1);
     for (Decl* m : c->members)
     {
-      if (m->kind != NodeKind::UsingAliasDecl || !m->templateParams.empty())
+      const bool typeDefinition = m->kind == NodeKind::VariableDecl && (m->flags & DF_Typedef);
+      if ((m->kind != NodeKind::UsingAliasDecl && !typeDefinition) || !m->templateParams.empty())
         continue;
-      auto* a = static_cast<UsingAliasDecl*>(m);
-      if (a->name == UINT32_MAX || symbols.name(a->name) != "super" || !a->type || a->type->token >= toks.size())
+      auto* v = static_cast<VariableDecl*>(m);
+      const uint32_t name = !typeDefinition    ? static_cast<UsingAliasDecl*>(m)->name
+                            : v->name.empty() ? UINT32_MAX
+                                              : v->name.last().symbol;
+      Type* type = typeDefinition ? v->type : static_cast<UsingAliasDecl*>(m)->type;
+      if (name == UINT32_MAX || symbols.name(name) != "super" || !type || type->token >= toks.size())
         continue;
-      uint32_t from = a->type->token, semi = from;
+      uint32_t from = type->token, semi = from;
       while (semi < toks.size() && !toks[semi].is(P::Semi))
         ++semi;
-      if (semi >= toks.size() || semi == from)
+      if (semi >= toks.size())
+        continue;
+      // (a typedef's name stands at its end)
+      if (typeDefinition && spell(--semi) != "super")
+        continue;
+      if (semi <= from)
         continue;
       SuperAlias alias;
       alias.written = std::string(in.text.substr(toks[from].offset, toks[semi - 1].offset + toks[semi - 1].length - toks[from].offset));
-      alias.last = a->type->kind == NodeKind::NamedType && !static_cast<NamedType*>(a->type)->name.empty()
-                     ? std::string(symbols.name(static_cast<NamedType*>(a->type)->name.last().symbol))
+      alias.last = type->kind == NodeKind::NamedType && !static_cast<NamedType*>(type)->name.empty()
+                     ? std::string(symbols.name(static_cast<NamedType*>(type)->name.last().symbol))
                      : alias.written;
       if (!c->bases.empty() && !c->bases[0].isPack && c->bases[0].type && c->bases[0].type->token < toks.size())
       {
@@ -3395,7 +3405,7 @@ static void collectSuperAliases(Span<Decl*> decls, const ConvertInput& in, const
           alias.firstBase = !bn.empty() && symbols.name(bn.last().symbol) == spell(from) && (bn.last().hasTemplateArgs || bn.parts.size() > 1);
         }
         if (!alias.firstBase)
-          alias.firstBase = sameButDefaults(a->type, c->bases[0].type, symbols);
+          alias.firstBase = sameButDefaults(type, c->bases[0].type, symbols);
       }
       out[c] = alias;
     }

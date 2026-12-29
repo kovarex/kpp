@@ -4147,9 +4147,11 @@
                                                        "make", "printf", "TagWriter"};
       return names.count(name) > 0;
     }
+    // (Not a function of C's linkage, `extern "C" int printf(const char* format, ...);`, whose caller or definition may be C's:
+    // until 2026-12-29 its declaration took a std::Text, which kpp passes to no C function.)
     bool isFormatFunction(Decl* d) const
     {
-      if (!d || d->kind != NodeKind::FunctionDecl || !(d->flags & DF_Variadic))
+      if (!d || d->kind != NodeKind::FunctionDecl || !(d->flags & DF_Variadic) || (d->flags & DF_ExternC))
         return false;
       auto* f = static_cast<FunctionDecl*>(d);
       if (f->name.empty() || f->name.last().symbol == UINT32_MAX || f->params.empty() || !isFormatFunctionName(symbols.name(f->name.last().symbol)))
