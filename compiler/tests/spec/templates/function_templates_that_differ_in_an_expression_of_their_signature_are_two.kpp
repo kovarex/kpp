@@ -1,0 +1,101 @@
+// spec: templates/function_templates_that_differ_in_an_expression_of_their_signature_are_two -- two declared function templates of one type that write different expressions, constants or constraints of their parameters are two functions
+// found 2026-12-29: the second was taken for the first one declared again, so that `&measure<T>` was a function for the T of the first alone, silently, and the definitions that follow were errors
+struct Crate { using Weight = i32; i32 weight; };
+struct Tank { using Level = i32; i32 level; };
+struct Barrel { using Weight = i32; using Level = i32; i32 weight; i32 level; };
+struct Nothing { };
+template <typename T> struct Held { };
+template <usize N> struct Num { };
+
+template <typename T> auto measure(const T& t) -> decltype(t.weight);
+template <typename T> auto measure(const T& t) -> decltype(t.level);
+template <typename T> auto room(const T& t) -> decltype(void(t.weight), i64());
+template <typename T> auto room(const T& t) -> decltype(void(t.level), i64());
+template <typename T> i32 mark(const T& t, decltype(t.weight) = 0);
+template <typename T> i32 mark(const T& t, decltype(t.level) = 0);
+template <typename T, decltype(&T::weight) = nullptr> i32 field(const T& t);
+template <typename T, decltype(&T::level) = nullptr> i32 field(const T& t);
+template <typename T, std::EnableIf<(sizeof(T) > 4), i32> = 0> i32 grade(const T& t);
+template <typename T, std::EnableIf<(sizeof(T) <= 4), i32> = 0> i32 grade(const T& t);
+template <typename T, typename T::Weight = 0> i32 named(const T& t);
+template <typename T, typename T::Level = 0> i32 named(const T& t);
+// (these three are ambiguous for every T)
+template <typename T, i32 = 0> i32 constant(const T& t);
+template <typename T, i8 = 0> i32 constant(const T& t);
+template <typename T, typename = i32> i32 kind(const T& t);
+template <typename T, i32 = 0> i32 kind(const T& t);
+template <typename T, template <typename> typename = Held> i32 templated(const T& t);
+template <typename T, template <usize> typename = Num> i32 templated(const T& t);
+namespace depot { template <typename T> requires requires (T t) { t.weight; } i32 shelf(const T& t); }
+namespace depot { template <typename T> requires requires (T t) { t.level; } i32 shelf(const T& t); }
+template <typename T> auto operator+(Nothing, const T& t) -> decltype(t.weight);
+template <typename T> auto operator+(Nothing, const T& t) -> decltype(t.level);
+
+struct Scale
+{
+  template <typename T> static auto of(const T& t) -> decltype(t.weight);
+  template <typename T> static auto of(const T& t) -> decltype(t.level);
+  template <typename T, decltype(&T::weight) = nullptr> i32 read(const T& t) const;
+  template <typename T, decltype(&T::level) = nullptr> i32 read(const T& t) const;
+};
+
+// Whether one function of the name is &NAME<T>.
+template <typename T> concept Measure = requires { &measure<T>; };
+template <typename T> concept Room = requires { &room<T>; };
+template <typename T> concept Mark = requires { &mark<T>; };
+template <typename T> concept Field = requires { &field<T>; };
+template <typename T> concept Grade = requires { &grade<T>; };
+template <typename T> concept Named = requires { &named<T>; };
+template <typename T> concept Constant = requires { &constant<T>; };
+template <typename T> concept Kind = requires { &kind<T>; };
+template <typename T> concept Templated = requires { &templated<T>; };
+template <typename T> concept Shelf = requires { &depot::shelf<T>; };
+template <typename T> concept Plus = requires { &operator+ <T>; };
+template <typename T> concept Of = requires { &Scale::template of<T>; };
+template <typename T> concept Read = requires { &Scale::template read<T>; };
+
+template <typename T> void show()
+{
+  std::println(Measure<T>, " ", Room<T>, " ", Mark<T>, " ", Field<T>, " ", Grade<T>, " ", Named<T>, " | ", Constant<T>, " ", Kind<T>, " ", Templated<T>, " | ",
+               Shelf<T>, " ", Plus<T>, " ", Of<T>, " ", Read<T>);
+}
+
+i32 main()
+{
+  show<Crate>();
+  show<Tank>();
+  show<Barrel>();
+  show<Nothing>();
+  const Crate crate{2};
+  const Tank tank{3};
+  std::println(measure(crate), " ", measure(tank), " ", room(crate), " ", room(tank), " ", mark(crate), " ", mark(tank), " ", field(crate), " ", field(tank), " ", named(crate), " ",
+               named(tank));
+  std::println(grade(crate), " ", grade(Barrel{4, 5}), " ", depot::shelf(crate), " ", depot::shelf(tank), " ", Nothing() + crate, " ", Nothing() + tank);
+  std::println(Scale::of(crate), " ", Scale::of(tank), " ", Scale().read(crate), " ", Scale().read(tank));
+  auto ofTank = &measure<Tank>;
+  auto ofCrate = &measure<Crate>;
+  std::println(ofTank(tank), " ", ofCrate(crate));
+  return 0;
+}
+
+// Each definition is the one of the declaration that says the same, in another order and with other names.
+template <typename U> auto measure(const U& u) -> decltype(u.level) { return u.level + 10; }
+template <typename U> auto measure(const U& u) -> decltype(u.weight) { return u.weight + 20; }
+template <typename U> auto room(const U& u) -> decltype(void(u.level), i64()) { return u.level + 30; }
+template <typename U> auto room(const U& u) -> decltype(void(u.weight), i64()) { return u.weight + 40; }
+template <typename U> i32 mark(const U& u, decltype(u.level)) { return u.level + 50; }
+template <typename U> i32 mark(const U& u, decltype(u.weight)) { return u.weight + 60; }
+template <typename U, decltype(&U::level)> i32 field(const U& u) { return u.level + 70; }
+template <typename U, decltype(&U::weight)> i32 field(const U& u) { return u.weight + 80; }
+template <typename U, std::EnableIf<(sizeof(U) <= 4), i32>> i32 grade(const U&) { return 90; }
+template <typename U, std::EnableIf<(sizeof(U) > 4), i32>> i32 grade(const U&) { return 100; }
+template <typename U, typename U::Level> i32 named(const U& u) { return u.level + 110; }
+template <typename U, typename U::Weight> i32 named(const U& u) { return u.weight + 120; }
+namespace depot { template <typename U> requires requires (U u) { u.level; } i32 shelf(const U& u) { return u.level + 130; } }
+template <typename U> requires requires (U u) { u.weight; } i32 depot::shelf(const U& u) { return u.weight + 140; }
+template <typename U> auto operator+(Nothing, const U& u) -> decltype(u.level) { return u.level + 150; }
+template <typename U> auto operator+(Nothing, const U& u) -> decltype(u.weight) { return u.weight + 160; }
+template <typename U> auto Scale::of(const U& u) -> decltype(u.level) { return u.level + 170; }
+template <typename U> auto Scale::of(const U& u) -> decltype(u.weight) { return u.weight + 180; }
+template <typename U, decltype(&U::level)> i32 Scale::read(const U& u) const { return u.level + 190; }
+template <typename U, decltype(&U::weight)> i32 Scale::read(const U& u) const { return u.weight + 200; }
