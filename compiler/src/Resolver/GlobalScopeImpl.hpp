@@ -898,14 +898,16 @@ namespace resolver_detail
   }
 
   // The arguments written before each one of a template's, by their parameters, for a constant parameter whose type
-  // names them (`u16 (*F)(const Tspec*)` of `template<typename Tspec, ...>`: GlobalScope::Impl::functionArgument); none
-  // from a pack's on, whose elements shift the parameters.
+  // names them (`u16 (*F)(const Tspec*)` of `template<typename Tspec, ...>`: GlobalScope::Impl::functionArgument): those
+  // before the first pack, whose elements shift the parameters.
   struct EarlierArguments
   {
     Subst before;
-    bool aligned = true;
+    bool aligned = true; // (whether the next one's parameter is known by its place: not behind an expansion or a pack's)
 
-    const Subst* get() const { return aligned ? &before : nullptr; }
+    // (Those before a pack for each of its elements. Until 2026-12-29 for the first alone: the second function of `Calls<i32, &one,
+    // &two>`, `template <typename T, i32 (*... Fs)(T)> struct Calls`, was no argument where several have the name.)
+    const Subst* get() const { return &before; }
 
     // Those of params given args so far, one each in order (`args[k]` for `params[k]`), after those of the class around a
     // member template, whose parameters a constant parameter's type may name as well.

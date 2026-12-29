@@ -1,0 +1,87 @@
+// spec: the type of a member template's constant parameter may name the parameters of the classes around it (`template <T N> using In = Held<N>;` in Outer<T>): in every use of an alias template, a class template, a variable template and a function template it is the type that the instance gives, so that `Outer<i64>::In<5>` holds an i64, and a test whether one forms is answered for that type ([temp.param] 4, [temp.arg.nontype] 2, [temp.deduct.general] 8)
+// found 2026-12-29: `Outer<i64>::In<5>` held an i32, a test by an alias template or by `T U::*` took a member of any type, silently, and one by a class template that takes a function was an error, "this constant in the type of test cannot be evaluated" (Unreal's TNetAnalyticsAggregatorData asks so whether its data has a commit of itself)
+template <auto V> struct Held { static constexpr i32 SIZE = sizeof(V); static constexpr i64 VALUE = i64(V); };
+
+template <typename T> struct Outer
+{
+  using Value = T;
+  template <T N> using In = Held<N>;
+  template <Value N = 5> using With = Held<N>;
+  template <T N = 5> struct Class { static constexpr i32 SIZE = sizeof(N); };
+  template <T N = 5> static constexpr i32 WIDTH = sizeof(N);
+  template <T N = 5> static i32 size() { return sizeof(N); }
+  static i32 inside() { i32 width = This::WIDTH<3>; return In<3>::SIZE * 1000 + Class<3>::SIZE * 100 + width * 10 + This::size<3>(); }
+  static i32 byDefault() { i32 width = This::WIDTH<>; return With<>::SIZE * 1000 + Class<>::SIZE * 100 + width * 10 + This::size<>(); }
+};
+
+template <typename T> struct Outer<T*>
+{
+  template <T N> using In = Held<N>;
+  template <T N> struct Class { static constexpr i32 SIZE = 10 + sizeof(N); };
+};
+
+struct Derived : public Outer<i64>
+{
+  static i32 inside() { i32 width = This::WIDTH<3>; return In<3>::SIZE * 1000 + Class<3>::SIZE * 100 + width * 10 + This::size<3>(); }
+};
+
+template <typename T> struct Named : public Outer<T>
+{
+  using Super = Outer<T>;
+  static i32 inside() { return Super::template In<3>::SIZE * 10 + Super::template Class<3>::SIZE; }
+};
+
+template <typename T> struct Two
+{
+  template <typename U> struct Mid
+  {
+    template <U N, T M> using In = Held<N>;
+    template <U N, T M> struct Class { static constexpr i32 SIZE = sizeof(N) * 10 + sizeof(M); };
+  };
+};
+
+template <typename T> struct Kept { T value; };
+template <typename T> struct Members
+{
+  template <decltype(T::value) N> using In = Held<N>;
+};
+
+// Whether U has a member count of type T, and a commit that takes a T&, by a template of each kind that the class has.
+template <typename T> struct Asks
+{
+  template <typename U, T U::*> struct Data;
+  template <typename U, T U::*> using DataAlias = i32;
+  template <typename U, void (U::*)(T&)> struct Function;
+  template <typename U, void (U::*)(T&)> using FunctionAlias = i32;
+  template <typename U> static i8 data(Data<U, &U::count>*);
+  template <typename U> static i32 data(...);
+  template <typename U> static i8 dataAlias(DataAlias<U, &U::count>*);
+  template <typename U> static i32 dataAlias(...);
+  template <typename U> static i8 function(Function<U, &U::commit>*);
+  template <typename U> static i32 function(...);
+  template <typename U> static auto functionAlias(i32*) -> decltype(sizeof(FunctionAlias<U, &U::commit>), i8());
+  template <typename U> static i32 functionAlias(...);
+  template <typename U> static i32 answers()
+  {
+    return i32(sizeof(This::data<U>(nullptr)) == 1) * 1000 + i32(sizeof(This::dataAlias<U>(nullptr)) == 1) * 100 +
+           i32(sizeof(This::function<U>(nullptr)) == 1) * 10 + i32(sizeof(This::functionAlias<U>(nullptr)) == 1);
+  }
+};
+
+struct Vars { i32 count = 3; void commit(Vars& to) { to.count += 1; } };
+struct Wide { i64 count = 4; void commit(Vars& to) { to.count += 2; } void commit(i32& to) { to += 3; } };
+struct Empty {};
+
+i32 main()
+{
+  std::println(Outer<i64>::In<5>::SIZE, " ", Outer<i8>::In<5>::SIZE, " ", Outer<i64>::Class<5>::SIZE, " ", Outer<i8>::Class<5>::SIZE);
+  std::println(Outer<i64>::WIDTH<5>, " ", Outer<i8>::WIDTH<5>, " ", Outer<i64>::size<5>(), " ", Outer<i8>::size<5>());
+  std::println(Outer<i64>::inside(), " ", Outer<i8>::inside(), " ", Outer<i64>::byDefault(), " ", Outer<i8>::byDefault());
+  std::println(Outer<i64*>::In<5>::SIZE, " ", Outer<i8*>::In<5>::SIZE, " ", Outer<i64*>::Class<5>::SIZE, " ", Outer<i8*>::Class<5>::SIZE);
+  std::println(Derived::inside(), " ", Named<i64>::inside(), " ", Named<i8>::inside());
+  std::println(Two<i64>::Mid<i8>::In<1, 2>::SIZE, " ", Two<i8>::Mid<i64>::In<1, 2>::SIZE, " ", Two<i64>::Mid<i8>::Class<1, 2>::SIZE);
+  std::println(Members<Kept<i64>>::In<5>::SIZE, " ", Members<Kept<i8>>::In<5>::SIZE);
+  std::println(Asks<i32>::answers<Vars>(), " ", Asks<i64>::answers<Vars>(), " ", Asks<Vars>::answers<Vars>(), " ", Asks<Vars>::answers<Empty>());
+  std::println(Asks<i32>::answers<Wide>(), " ", Asks<i64>::answers<Wide>(), " ", Asks<Vars>::answers<Wide>(), " ", Asks<Wide>::answers<Wide>());
+  return 0;
+}
