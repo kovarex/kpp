@@ -1818,6 +1818,7 @@
       const Ty* wanted = nullptr; // a target's function type none of them has, or several
       bool several = false;
       bool ofTemplate = false; // written in a template's code, as its own walk or an instance's walk of a template in it met it
+      std::shared_ptr<const Subst> element; // in an expansion's pattern: the arguments of the element that it is about
     };
     std::vector<FunctionNameUse> functionNameUses;
     bool walkingTemplateArgument = false;
@@ -1887,13 +1888,22 @@
     // reference to a function, or a pointer to a member function. The name is the function of that type (Impl::constFunctionOf), a
     // template's instance whose arguments are the written ones and those that the type gives, and is typed as it (which the code
     // generator takes the address of). An object of a class that a constructor makes of the function: that constructor's parameter.
-    void bindTemplateAddress(Expr* a, const Ty* target);
+    // Returns the type that a has then; null where no function is chosen for it.
+    const Ty* bindTemplateAddress(Expr* a, const Ty* target);
 
     // The functions' names among what initializes an object of type target, bound to the function pointer types they
     // initialize (bindTemplateAddress): through brace lists, a pointer's own, an InitializerList's elements, an array's and an
     // aggregate's parts (listedParts), its members by their names, a constructor's parameters
     // (`InitializerList<OperationTestCase<...>>{{"abs", constructExpression<Abs>, ...}}`).
-    void bindTemplateAddresses(Expr* e, const Ty* target, int depth = 0);
+    // Returns the type of e then, where it is a function's name and one is chosen for it, else null.
+    const Ty* bindTemplateAddresses(Expr* e, const Ty* target, int depth = 0);
+    // The same for the values that initialize targets, one each, null where nothing says it: from has the expression of each, an
+    // expansion for each of its elements (argTypesOf).
+    void bindEachAddress(const std::vector<Expr*>& from, const std::vector<const Ty*>& targets, int depth);
+    // The same for each element of the expansion u, whose pattern names a function (`&Traits<Ts>::get...`): the function that the
+    // element's own target chooses among those that the pattern names for that element. The elements share the pattern's nodes, so
+    // u's type, a pack's, says which each is.
+    void bindExpandedAddresses(UnaryExpr* u, const std::vector<const Ty*>& targets, int depth);
     // The same for v's initializer in the instance subst: init, its copy there.
     void bindInitializerAddresses(VariableDecl* v, Expr* init, const Subst& subst);
     // The same of the elements of a list that makes a t, an array or an aggregate: each for the part that it initializes
@@ -2777,6 +2787,11 @@
     // results (Args = (int, String&): (int&&, String&)). Null when the pattern names no pack
     // parameter bound to a pack here.
     const Ty* typeOfExpansion(UnaryExpr* u);
+    // Runs walk for each element of the expansion that repeats pattern, the packs that it expands bound to that element, as the code
+    // generator binds them (typePacksIn); returns how many there are, or nothing where they are not known, as in a template's own
+    // walk. resolveNames: of no element the names in pattern are resolved all the same, for the code generator, which finds the pack
+    // through them.
+    std::optional<size_t> forEachElementOf(Expr* pattern, const std::function<void(size_t)>& walk, bool resolveNames = false);
 
     // The type of `op operand`, and what the operator calls recorded on u (design.md 24).
     const Ty* typeOfUnary(UnaryExpr* u);

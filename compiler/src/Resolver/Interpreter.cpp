@@ -2885,7 +2885,7 @@ auto GlobalScope::Impl::constPacksIn(Expr* pattern, const TypeContext& ctx) -> s
 }
 
 auto GlobalScope::Impl::constExpand(Expr* pattern, const TypeContext& ctx, int depth, std::vector<std::optional<ConstPlace>>* places, std::vector<uint8_t>* categories, std::vector<const Ty*>* elementTypes, bool backwards, const std::function<bool(const ConstValue&)>* each,
-                                    const std::vector<const Ty*>* parameters, size_t firstParameter, size_t first)
+                                    const std::vector<const Ty*>* parameters, size_t firstParameter, size_t first, const Ty* given)
   -> std::optional<std::vector<ConstValue>>
 {
   if (!pattern || depth > 512)
@@ -2894,6 +2894,8 @@ auto GlobalScope::Impl::constExpand(Expr* pattern, const TypeContext& ctx, int d
   if (!packs || !constMayMake(packs->count))
     return std::nullopt;
   const size_t count = packs->count;
+  if (Expr* address = nullptr; !given || given->kind != TyKind::Pack || given->args.size() != count || !functionNamed(pattern, address))
+    given = nullptr;
   // The pattern typed for each element, as the code generator retypes it (forEachPackElement): a call's overload, a
   // constructor, a member function chosen by that element's types. The walk typed the pattern once with the whole pack,
   // each argument a Pack of every element's type, and recorded one choice for every element: `code(forward<Args>(args))...`
@@ -2924,7 +2926,7 @@ auto GlobalScope::Impl::constExpand(Expr* pattern, const TypeContext& ctx, int d
       captured = true;
       ownOperators(b.type);
     }
-  bool retype = (captured || !elementPacks.empty()) && ctx.subst && constChoosesPerElement(pattern, own);
+  bool retype = !given && (captured || !elementPacks.empty()) && ctx.subst && constChoosesPerElement(pattern, own);
   LocalStack runLocals = LocalStack::unknown();
   std::vector<std::pair<size_t, const Ty*>> capturedItems;
   if (retype)
@@ -2992,7 +2994,8 @@ auto GlobalScope::Impl::constExpand(Expr* pattern, const TypeContext& ctx, int d
           category = 1; // (`U&&` of U = T&)
     }
     bool ranForNothing = referenceCall && !called && !calledValue && constCallPlaceRan;
-    std::optional<ConstValue> v = ranForNothing ? std::nullopt : called ? constPartOrUnset(*called) : calledValue ? calledValue : constValue(pattern, ectx, depth + 1);
+    std::optional<ConstValue> v = ranForNothing ? std::nullopt : called ? constPartOrUnset(*called) : calledValue ? calledValue
+                                : given ? constInitValue(pattern, ectx, depth + 1, given->args[k]) : constValue(pattern, ectx, depth + 1);
     if (v && (places || categories))
     {
       // `forward<Args>(args)...`: an rvalue (moved from) unless Args is an lvalue reference;
@@ -3019,7 +3022,7 @@ auto GlobalScope::Impl::constExpand(Expr* pattern, const TypeContext& ctx, int d
     {
       // What this element presents to deduction: the pattern as typed for it (`forward<U>(x)`: U&& collapsed), a
       // parameter pack's name an lvalue of its element's type.
-      const Ty* t = nullptr;
+      const Ty* t = given ? argumentType(pattern, given->args[k], types) : nullptr;
       if (pattern != written && pattern->ty && pattern->ty->isKnown() && !types.isDependent(pattern->ty))
         t = argumentType(pattern, pattern->ty, types);
       else if (pattern->kind == NodeKind::NameExpr && elementType && elementType->isKnown() && !types.isDependent(elementType))
@@ -3445,7 +3448,7 @@ auto GlobalScope::Impl::constArguments(Span<Expr*> args, const TypeContext& ctx,
       std::vector<uint8_t> elementCategories;
       std::vector<const Ty*> expandedTypes;
       std::optional<std::vector<ConstValue>> expanded = constExpand(static_cast<UnaryExpr*>(a)->operand, ctx, depth, &elementPlaces, &elementCategories, &expandedTypes,
-                                                                    false, nullptr, parameters, values.size());
+                                                                    false, nullptr, parameters, values.size(), 0, a->ty);
       if (!expanded)
         return false;
       for (size_t k = 0; k < expanded->size(); ++k)
