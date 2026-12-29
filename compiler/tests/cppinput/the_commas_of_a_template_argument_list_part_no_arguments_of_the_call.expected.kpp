@@ -1,0 +1,90 @@
+// cppinput: a call's arguments are parted by its own commas alone, by none of a template argument list, `digits<4, 2>()`, nor of a lambda's template parameters: a 64-bit conversion's cast stands around its own argument, a printf with such an argument is a print of pieces, std::toString of a double written so has its six decimals, and std::get, std::visit and std::bind take the whole argument. Until 2026-12-29 the list's commas parted arguments: `digits<4, i64(2>())`, and "0.5" for the 0.500000 of `std::toString(mean<int, long long>(5, -4))`
+
+extern "C" int snprintf(char* buffer, size_t size, const char* format, ...);
+
+template<typename... Ts>
+std::String text(const char* format, Ts... values)
+{
+  char out[200];
+  snprintf(out, sizeof(out), format, values...);
+  return out;
+}
+
+template<i32 A, i32 B, i32 C>
+i32 digits() { return A * 100 + B * 10 + C; }
+template<typename A, typename B>
+auto sum(A a, B b) { return a + b; }
+template<typename A, typename B>
+f64 mean(A a, B b) { return f64(a + b) / 2; }
+template<bool Less, i32 N>
+struct Flag { static constexpr i32 value = Less ? N : -N; };
+template<typename A, typename B>
+struct Both
+{
+  static usize size() { return sizeof(A) + sizeof(B); }
+  static i32 parts() { return 2; }
+};
+
+union enum Value
+{
+  { {Int, i32}, {String, std::String} }
+  template<typename Other> requires (std::isSame<Other, Value>)
+  bool operator==(const Other& other) const
+  {
+    for constexpr (auto a : alternatives(Value))
+      if (*this == a.tag)
+        return other == a.tag && (*this)[a] == other[a];
+    return false;
+  }
+  template<typename T>
+  T& get() { for constexpr (auto a : alternatives(Value)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+  template<typename T>
+  const T& get() const { for constexpr (auto a : alternatives(Value)) if constexpr (std::isSame<a.type, T>) return (*this)[a]; }
+  template<typename T>
+  bool holds() const { for constexpr (auto a : alternatives(Value)) if constexpr (std::isSame<a.type, T>) return *this == a.tag; return false; }
+  template<typename T>
+  T* getIf() { for constexpr (auto a : alternatives(Value)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+  template<typename T>
+  const T* getIf() const { for constexpr (auto a : alternatives(Value)) if constexpr (std::isSame<a.type, T>) return *this == a.tag ? &(*this)[a] : nullptr; return nullptr; }
+  template<typename T, typename... Args>
+  T& emplace(Args&&... args) { for constexpr (auto a : alternatives(Value)) if constexpr (std::isSame<a.type, T>) { this->~Value(); new (this) Value(a.tag, T(std::forward<Args>(args)...)); return (*this)[a]; } }
+  usize index() const { return usize(this->tag()); }
+  static constexpr i32 size = 2;
+  template<i32 I>
+  std::VariantAlternative<I, Value>& get() & { for constexpr (auto a : alternatives(Value)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+  template<i32 I>
+  const std::VariantAlternative<I, Value>& get() const& { for constexpr (auto a : alternatives(Value)) if constexpr (i32(a.tag) == I) return (*this)[a]; }
+  template<i32 I>
+  std::VariantAlternative<I, Value>&& get() && { for constexpr (auto a : alternatives(Value)) if constexpr (i32(a.tag) == I) return std::move((*this)[a]); }
+};
+template<typename A, typename B>
+Value made(A a, B b) { return Value(i32(a + b)); }
+template<typename A, typename B>
+const Value& same(const Value& v) { return v; }
+i32 joined(i32 a, i32 b, i32 c) { return a * 100 + b * 10 + c; }
+template<typename F, typename... Args>
+auto later(F f, Args... args) { return [bound0 = f, ...bound1 = sum<i32, Args>(1, args)](auto&&...) mutable -> decltype(auto) { return std::invoke(bound0, bound1...); }; }
+
+i32 main()
+{
+  i64 a = 3, b = -4;
+  i32 n = 5, m = 9;
+  std::Vector<std::Pair<i32, std::Pair<i32, i32>>> cells(3);
+  i32 failures = text("%d %lld %lld", digits<4, 0, 2>(), a, i64(n)) != "402 3 5";
+  failures += text("%zu %d %lld", Both<i32, i64>::size(), Both<i32, char>::parts(), i64(m)) != "12 2 9";
+  failures += text("%lld %lld", i64(Both<i32, char>::parts()), i64(sum<i32, i64>(n, b))) != "2 1";
+  failures += text("%d %zu %d", std::Pair<i32, i32>(3, 4).second, usize(cells.size()), n) != "4 3 5";
+  failures += text("%d %zu", n, usize(std::Vector<std::Pair<i32, std::Pair<i32, i32>>>(2).size())) != "5 2";
+  failures += text("%d %lld", Flag<(3 > 2), 6>::value, i64(n)) != "6 5";
+  failures += text("%d %d %lld", n < m, m > n, i64(n)) != "1 1 5";
+  failures += text("%d %lld", []<i32 A, i32 B>(std::Pair<i32, i32> p) { return A * p.first + B * p.second; }.operator()<10, 1>({7, 8}), i64(n)) != "78 5";
+  failures += std::toString(std::fixed(mean<i32, i64>(n, b), 6)) != "0.500000";
+  Value name = std::String("name");
+  failures += (made<i32, long>(3, 4))[::Value::Int] != 7;
+  failures += (same<i32, char>(name))[::Value::String] != "name" || ((same<i32, char>(name)) == ::Value::Int);
+  failures += [](auto&& visitor, auto&& value) -> decltype(auto) { switch (value) { case ::Value::Int: return visitor(value[::Value::Int]); case ::Value::String: return visitor(value[::Value::String]); } }([](const auto& value) { return sizeof(value) == sizeof(i32); }, same<i32, char>(name));
+  failures += later(joined, 1, 2, 3)() != 234;
+  std::print(digits<4, 0, 2>(), " ", a, " ", i32(std::Pair<i32, i32>(3, 4).second), "\n");
+  std::print(std::zeroPadded(digits<1, 2, 3>(), 5), "|", Both<i32, i64>::size(), "\n");
+  return failures;
+}

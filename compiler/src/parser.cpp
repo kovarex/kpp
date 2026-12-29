@@ -311,6 +311,8 @@ namespace
         for (uint32_t i = save; i < pos && i < toks.size(); ++i)
           (*roles)[toks[i].offset] = 0;
       pos = save;
+      while (!out.templateLists.empty() && out.templateLists.back().close >= save)
+        out.templateLists.pop_back();
       while (!splits.empty() && splits.back().first >= save)
       {
         uint32_t at = splits.back().first;
@@ -442,7 +444,8 @@ namespace
     // The `>>` splits made at or after token `from` (acceptTemplateClose), and the same ones made again after a
     // restore to `from` undid them and another reading made splits of its own: a template argument read as a type
     // (`i32(const Pair<i32, Pair<f32, f32>>)`, split), then as a call that fails early (no split), then taken as the
-    // type, from the position the type's reading ended at, which counts the split.
+    // type, from the position the type's reading ended at, which counts the split. So the template argument lists that the
+    // type's reading had (ParsedFile::templateLists).
     std::vector<std::pair<uint32_t, Token>> splitsFrom(uint32_t from) const
     {
       std::vector<std::pair<uint32_t, Token>> taken;
@@ -451,7 +454,12 @@ namespace
           taken.push_back(s);
       return taken;
     }
-    void redoSplits(uint32_t from, const std::vector<std::pair<uint32_t, Token>>& taken)
+    std::vector<ParsedFile::TemplateList> listsFrom(uint32_t from) const
+    {
+      auto first = std::find_if(out.templateLists.begin(), out.templateLists.end(), [&](const ParsedFile::TemplateList& l) { return l.open >= from; });
+      return {first, out.templateLists.end()};
+    }
+    void redoSplits(uint32_t from, const std::vector<std::pair<uint32_t, Token>>& taken, const std::vector<ParsedFile::TemplateList>& lists)
     {
       restore(from);
       for (const auto& [index, original] : taken)
@@ -465,6 +473,7 @@ namespace
         toks[index].id = uint32_t(P::Greater);
         toks.insert(toks.begin() + index + 1, rest);
       }
+      out.templateLists.insert(out.templateLists.end(), lists.begin(), lists.end());
     }
 
     bool isAllCaps(std::string_view s) const
@@ -1706,7 +1715,7 @@ namespace
         ok = false;
       // The list's `>` the first half of a `>>` (or `>>=`): `x < y >> 2`.
       bool closedBySplit = ok && splits.size() > splitsBefore;
-      bool ambiguousShift = false;
+      bool ambiguousShift = false, logical = false;
       if (ok && !typeContext)
       {
         // In expression context, `a < b > c` style ambiguities are resolved towards comparison
@@ -1761,8 +1770,7 @@ namespace
           ok = false;
           ambiguousShift = true;
         }
-        if (ok && logicalList && !typeOnly)
-          out.logicalArgumentLists.push_back(save);
+        logical = logicalList && !typeOnly;
       }
       if (!ok)
       {
@@ -1778,6 +1786,8 @@ namespace
       part.templateArgs = makeSpan<Node*>(mark);
       noteRole(save, FormatTemplateOpen);
       noteRole(closeAt, FormatTemplateClose);
+      if (dialect == Dialect::Cpp)
+        out.templateLists.push_back({save, closeAt, logical});
     }
 
     // Whether e is `x[]` or an index of it, `x[][4]`.
@@ -1836,13 +1846,14 @@ namespace
             uint32_t after = pos;
             size_t savedDiagnostics = out.diagnostics.size();
             std::vector<std::pair<uint32_t, Token>> typeSplits = splitsFrom(save);
+            std::vector<ParsedFile::TemplateList> typeLists = listsFrom(save);
             restore(save);
             bool logical = false;
             Expr* call = parseExpressionNoGreater(logical);
             if (!inRecovery && pos == after && call && (call->kind == NodeKind::CallExpr || call->kind == NodeKind::FunctionalCastExpr))
               f->asCall = call;
             else
-              redoSplits(save, typeSplits);
+              redoSplits(save, typeSplits, typeLists);
             inRecovery = false;
             out.diagnostics.resize(savedDiagnostics);
             allErrors.resize(savedErrorsForArg);
@@ -1866,6 +1877,7 @@ namespace
           {
             uint32_t after = pos;
             std::vector<std::pair<uint32_t, Token>> typeSplits = splitsFrom(save);
+            std::vector<ParsedFile::TemplateList> typeLists = listsFrom(save);
             restore(save);
             bool logical = false;
             Expr* index = parseExpressionNoGreater(logical);
@@ -1874,7 +1886,7 @@ namespace
             if (!inRecovery && pos == after && index && index->kind == NodeKind::IndexExpr && !indexesNothing(index))
               static_cast<ArrayType*>(array)->asIndex = index;
             else
-              redoSplits(save, typeSplits);
+              redoSplits(save, typeSplits, typeLists);
             inRecovery = false;
             out.diagnostics.resize(savedDiagnostics);
             allErrors.resize(savedErrorsForArg);
@@ -12066,6 +12078,7 @@ namespace
       if (at(P::Less))
       {
         noteRole(pos, FormatTemplateOpen);
+        const uint32_t headerAt = pos;
         advance();
         size_t mark = scratch.size();
         while (!at(P::Greater) && !at(TokenKind::End))
@@ -12081,7 +12094,9 @@ namespace
         if (!l->templateParams.empty())
           out.templateLambdas.push_back(l); // (`[]<u32 N>`: N a constant, which the resolver tells: ParsedFile::templateLambdas)
         noteRole(pos, FormatTemplateClose);
-        acceptTemplateClose();
+        const uint32_t closeAt = pos;
+        if (acceptTemplateClose() && dialect == Dialect::Cpp)
+          out.templateLists.push_back({headerAt, closeAt, false});
         if (at(Kw::requires_))
         {
           advance();
