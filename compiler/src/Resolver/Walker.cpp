@@ -4303,8 +4303,8 @@ auto GlobalScope::Impl::Walker::runFunctionInstance(Impl::InstanceRecord* inst, 
   // its file reached it (for its `auto` return): its lambdas, and the classes and enumerations it declares, are the
   // types that walk gives them, which the code generator emits (`chunkLineByLineScan(...)`'s TransformView).
   const bool typesKept = t.full.pairs.empty();
-  InstanceCopier::Variables untyped;
-  FunctionDecl* copy = impl.copyInstance(t.def, t.bodyScope, t.full, typesKept, &untyped);
+  InstanceCopier::Variables originals;
+  FunctionDecl* copy = impl.copyInstance(t.def, t.bodyScope, t.full, typesKept, &originals);
   inst->body = copy;
   inst->rootFile = t.rootFile;
   inst->rootToken = t.rootToken;
@@ -4320,9 +4320,10 @@ auto GlobalScope::Impl::Walker::runFunctionInstance(Impl::InstanceRecord* inst, 
     sub.rootFile = t.rootFile;
     sub.rootToken = t.rootToken;
     sub.localTypesKept = typesKept;
-    sub.untypedVariables = &untyped;
+    sub.originalVariables = &originals;
     sub.returnFrames.push_back(nullptr);
     sub.walkDecl(copy);
+    impl.noteTypesGiven(inst, std::move(sub.typesGiven));
     deduced = sub.returnFrames.back();
     sub.returnFrames.pop_back();
     if (copy->returnType && !copy->trailingReturn)
@@ -26127,10 +26128,15 @@ auto GlobalScope::Impl::Walker::noteUnderlying(EnumDecl* e) -> void
 auto GlobalScope::Impl::Walker::typeVariable(VariableDecl* v, const Ty* t) -> void
 {
   v->cachedType.store(t, std::memory_order_release);
-  if (!untypedVariables || probing || retypingElements || elementWalks || !expansionTrail.empty() || types.isDependent(t) || Impl::mentionsUnknown(t))
+  if (!originalVariables || probing || retypingElements || elementWalks || !expansionTrail.empty() || types.isDependent(t) || Impl::mentionsUnknown(t))
     return;
-  if (auto it = untypedVariables->find(v); it != untypedVariables->end() && !it->second->cachedType.load(std::memory_order_acquire))
+  const auto it = originalVariables->find(v);
+  if (it == originalVariables->end())
+    return;
+  if (!it->second->cachedType.load(std::memory_order_acquire))
     it->second->cachedType.store(t, std::memory_order_release);
+  if (recordingDependencies)
+    typesGiven.emplace_back(it->second, t);
 }
 
 // The class template that a variable's type names alone, its arguments left to the initializer (`const Pair first(1, 2);`); null for any

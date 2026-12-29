@@ -5491,6 +5491,24 @@ void GlobalScope::forgetWalk(const FunctionDecl* f)
   });
 }
 
+// (Until 2026-12-29 nobody gave them before the function's own walk: a constant in a file or on a line before it, `using Held =
+// Array<i32, measured()>;`, whose evaluation measures such a class was "a constant the compiler could not evaluate" after an edit elsewhere in
+// the function's file, for a right program: spec kpp/server_local_class_of_a_function_a_constant_runs_keeps_its_variables_types.)
+void GlobalScope::giveTypesAgain(const std::vector<FunctionDecl*>& changed, const std::vector<const void*>& readers)
+{
+  std::lock_guard lock(impl->typesGivenMutex);
+  std::erase_if(impl->typesGiven, [](const auto& given) { return !given.first->key; }); // (taken out)
+  if (impl->typesGiven.empty())
+    return;
+  std::unordered_set<const void*> stale(readers.begin(), readers.end());
+  stale.insert(changed.begin(), changed.end());
+  for (const auto& [by, given] : impl->typesGiven)
+    if (!stale.count(by) && !stale.count(by->of))
+      for (const auto& [v, type] : given)
+        if (!v->cachedType.load(std::memory_order_acquire))
+          v->cachedType.store(type, std::memory_order_release);
+}
+
 std::vector<const void*> GlobalScope::instancesWalkUses(const FunctionDecl* f)
 {
   std::vector<const void*> out;

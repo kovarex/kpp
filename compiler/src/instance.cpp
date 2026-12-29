@@ -204,8 +204,8 @@ Decl* InstanceCopier::decl(const Decl* d)
         if (keepClosures && (constant || (c->flags & (DF_Static | DF_ThreadLocal))))
           sharedLocals.emplace_back(c, const_cast<VariableDecl*>(static_cast<const VariableDecl*>(d)));
       }
-      if (keepClosures && !d->cachedType.load(std::memory_order_acquire))
-        untyped.emplace(c, const_cast<VariableDecl*>(static_cast<const VariableDecl*>(d)));
+      if (keepClosures)
+        originals.emplace(c, const_cast<VariableDecl*>(static_cast<const VariableDecl*>(d)));
       c->templateParams = declList(c->templateParams); // (a member template's of a class that the body declares)
       c->type = type(c->type);
       c->name = name(c->name);

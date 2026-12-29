@@ -2255,9 +2255,10 @@
     // environment of a generic lambda, in which its call operator is typed for each call, stays that of the walk of the nodes
     // copied, where there was one: a private copy is typed again in place.
     bool localTypesKept = false;
-    // Where such a copy is typed before the nodes copied are (a function that a constant above it calls): their variables, by the
-    // copy's, which take the types that this walk finds (typeVariable).
-    const InstanceCopier::Variables* untypedVariables = nullptr;
+    // In the walk of such a copy: the variables copied, by the copy's. They take the types that this walk finds (typeVariable) where it
+    // comes before that of the nodes copied (a function that a constant above it calls). And those types.
+    const InstanceCopier::Variables* originalVariables = nullptr;
+    TypesGiven typesGiven;
     // A generic lambda's call operator for one call's arguments (runLambdaInstance): the copy of its body, whose errors are
     // that instance's, counting once code generation emits it (reportInInstance; GlobalScope::lambdaInstance).
     LambdaExpr* lambdaCopy = nullptr;
@@ -3488,7 +3489,7 @@
         w.locals.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
     pushEnclosingLocals(key, w.locals); // (a data member's of a class a function's body declares, an enumerator's there)
     w.localTypesKept = copier.keepClosures;
-    w.untypedVariables = &copier.untyped;
+    w.originalVariables = &copier.originals;
     if (key->kind == NodeKind::EnumeratorDecl)
     {
       pushEnumeratorsBefore(static_cast<const EnumDecl*>(key->parent), key, w.locals);
@@ -3524,6 +3525,8 @@
       record->init = nullptr;
       record->forItsAsker = true;
     }
+    else
+      noteTypesGiven(record, std::move(w.typesGiven));
     markBuilt(record->state);
     return copy;
   }

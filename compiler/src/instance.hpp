@@ -108,10 +108,9 @@ public:
   // With keepClosures: each static local and each constant copied, by its copy. It is one variable, which code outside its function
   // (a member function of a class kept, a lambda) names by its first declaration (GlobalScope::sharedLocalOf).
   std::vector<std::pair<VariableDecl*, VariableDecl*>> sharedLocals;
-  // With keepClosures: each variable copied that has no type yet, by its copy. It is the one that the classes kept name
-  // (Walker::typeVariable).
+  // With keepClosures: each variable copied, by its copy. It is the one that the classes kept name (Walker::typeVariable).
   using Variables = std::unordered_map<const VariableDecl*, VariableDecl*>;
-  Variables untyped;
+  Variables originals;
 private:
   template<typename T>
   T* raw(const T* n);

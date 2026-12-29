@@ -883,6 +883,11 @@ public:
   // Their declared types forgotten (with what computing them read): after their walks, typeOfDecl gives them anew, and a build
   // that changed one is built from scratch.
   void forgetTypesFromWalks(const std::vector<const Decl*>& decls);
+  // After forgetWalks and forgetWalk, before the walks: the types that the evaluator's copy of a function that is no template, or of a
+  // constant's initializer, gave the variables that it is a copy of, given again where the copy stands: it is not one of readers (the
+  // instances that read a change) nor of a function in changed, which are checked again and give the types that they find then. The classes
+  // that the function declares are the copy's too, and name those variables (`struct Sample { decltype(reading) whole; };`).
+  void giveTypesAgain(const std::vector<FunctionDecl*>& changed, const std::vector<const void*>& readers);
   // What the walks and the instances' checks that read a change decided in their nodes, before they are walked and checked
   // again: the declaration each name and member was found to be, the function each operator, call of an object and subscript
   // calls, each call's template arguments (the walk's annotations). Another computation reads such a decision without a

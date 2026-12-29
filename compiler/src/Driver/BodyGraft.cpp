@@ -3683,6 +3683,7 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     global.forgetWalk(alone[n]);
   }
   global.forgetTypesFromWalks(typedByWalk);
+  global.giveTypesAgain(templateBodies, readingInstances);
   global.beginRewalk();
   // What the index told by the declared types that the edit gives functions: a build from scratch where another is right now, or where it
   // says an error. (Until 2026-12-29 nothing asked again. `i32 Plain::size() const { ... }`, declared `Size size() const;`, was built

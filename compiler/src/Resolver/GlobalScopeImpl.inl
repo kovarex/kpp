@@ -1167,6 +1167,21 @@
   };
   static constexpr size_t instanceShardCount = 64;
   InstanceShard instanceShards[instanceShardCount];
+  // In a compile server, the types that the walk of a copy which keeps the classes declared in it (InstanceCopier::keepClosures) gave the
+  // variables copied (Walker::typeVariable), by the copy's record: GlobalScope::giveTypesAgain.
+  using TypesGiven = std::vector<std::pair<VariableDecl*, const Ty*>>;
+  std::mutex typesGivenMutex;
+  std::unordered_map<const InstanceRecord*, TypesGiven> typesGiven;
+  void noteTypesGiven(const InstanceRecord* by, TypesGiven given)
+  {
+    if (!recordingDependencies)
+      return;
+    std::lock_guard lock(typesGivenMutex);
+    if (given.empty())
+      typesGiven.erase(by); // (a copy made again, of a function that an edit changed)
+    else
+      typesGiven[by] = std::move(given);
+  }
   // An initializer that a constant evaluation reads in an instance (readInstanceInitializer), of that no walk need have checked:
   // of's, a variable's, or the default argument of its parameter, where of declares a function whose definition stands elsewhere
   // (the instance that runs is the definition's, which has none). One for each and the instance's arguments, whose address the
@@ -1378,8 +1393,8 @@
   // A copy of f's own nodes for one instantiation, its local classes and enums given scopes of
   // their own under scope (the copy is typed next). An out-of-line definition takes `static` and
   // `virtual` from its declaration first, so that the copy has them. keepTypes: f is no template's, and the types that its code
-  // declares are the copy's too (InstanceCopier::keepClosures); untyped takes f's variables (InstanceCopier::untyped).
-  FunctionDecl* copyInstance(FunctionDecl* f, Scope* scope, const Subst& subst, bool keepTypes = false, InstanceCopier::Variables* untyped = nullptr)
+  // declares are the copy's too (InstanceCopier::keepClosures); originals takes f's variables (InstanceCopier::originals).
+  FunctionDecl* copyInstance(FunctionDecl* f, Scope* scope, const Subst& subst, bool keepTypes = false, InstanceCopier::Variables* originals = nullptr)
   {
     declarationOfDefinition(f);
     InstanceCopier copier(instanceArena());
@@ -1388,8 +1403,8 @@
     noteSharedLocals(copier);
     copy->instanceMark = instanceMarkOf(subst);
     indexCopy(copier, copy, scope, &subst, copy);
-    if (untyped)
-      *untyped = std::move(copier.untyped);
+    if (originals)
+      *originals = std::move(copier.originals);
     return copy;
   }
 

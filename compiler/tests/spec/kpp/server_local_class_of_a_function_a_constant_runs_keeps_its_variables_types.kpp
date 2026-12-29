@@ -1,0 +1,394 @@
+// spec: a compile server's build after an edit evaluates a constant that measures a class, declared in the function or the lambda that the constant runs, whose declaration names a variable around it (`struct Sample { decltype(reading) whole; };`), as a build from scratch does, also where the constant stands above the function and the edit is of another function (docs/compile-speed.md, "What an edit builds again")
+// factorio: none; until 2026-12-29 the variables had lost their types, which the function's walk gives them again only after that: "the argument for N of Size is a constant the compiler could not evaluate" for a right program, until the function was edited
+//--- step: the start
+using Element = i16;
+template<i32 N> struct Size { static constexpr i32 VALUE = N; };
+using Edited = Size<edited(1)>;
+using Whole = Size<whole(1)>;
+using Member = Size<member(1)>;
+using Loop = Size<loop(1)>;
+using InLambda = Size<inLambda(1)>;
+using OfConstant = Size<CONSTANT>;
+template<typename T> struct Reading { T value = 0; };
+constexpr i32 edited(i8 given) { return given + 1; }
+constexpr i32 whole(i8 given)
+{
+  Reading reading{given};
+  struct Sample { decltype(reading) whole; };
+  return i32(sizeof(Sample));
+}
+constexpr i32 member(i8 given)
+{
+  Reading reading{given};
+  struct Sample { i32 size() const { return i32(sizeof(reading)); } };
+  return Sample().size() + 10;
+}
+constexpr i32 loop(i8 given)
+{
+  Element all[3] = {1, 2, 3};
+  i32 sum = given;
+  for (auto one : all)
+  {
+    struct Sample { decltype(one) whole; };
+    sum += i32(sizeof(Sample)) + i32(one);
+  }
+  return sum;
+}
+constexpr i32 inLambda(i8 given)
+{
+  auto made = [](i8 inner)
+  {
+    Reading reading{inner};
+    struct Sample { decltype(reading) whole; };
+    return i32(sizeof(Sample)) + 20;
+  };
+  return made(given);
+}
+constexpr i32 CONSTANT = [](i8 inner)
+{
+  Reading reading{inner};
+  struct Sample { decltype(reading) whole; };
+  return i32(sizeof(Sample)) + 30;
+}(1);
+i32 main()
+{
+  std::println(Edited::VALUE, " ", Whole::VALUE, " ", Member::VALUE, " ", Loop::VALUE, " ", InLambda::VALUE, " ", OfConstant::VALUE);
+  return 0;
+}
+// expect: 2 1 11 13 21 31
+//--- step: a function that names none of them edited
+using Element = i16;
+template<i32 N> struct Size { static constexpr i32 VALUE = N; };
+using Edited = Size<edited(1)>;
+using Whole = Size<whole(1)>;
+using Member = Size<member(1)>;
+using Loop = Size<loop(1)>;
+using InLambda = Size<inLambda(1)>;
+using OfConstant = Size<CONSTANT>;
+template<typename T> struct Reading { T value = 0; };
+constexpr i32 edited(i8 given) { return given + 2; }
+constexpr i32 whole(i8 given)
+{
+  Reading reading{given};
+  struct Sample { decltype(reading) whole; };
+  return i32(sizeof(Sample));
+}
+constexpr i32 member(i8 given)
+{
+  Reading reading{given};
+  struct Sample { i32 size() const { return i32(sizeof(reading)); } };
+  return Sample().size() + 10;
+}
+constexpr i32 loop(i8 given)
+{
+  Element all[3] = {1, 2, 3};
+  i32 sum = given;
+  for (auto one : all)
+  {
+    struct Sample { decltype(one) whole; };
+    sum += i32(sizeof(Sample)) + i32(one);
+  }
+  return sum;
+}
+constexpr i32 inLambda(i8 given)
+{
+  auto made = [](i8 inner)
+  {
+    Reading reading{inner};
+    struct Sample { decltype(reading) whole; };
+    return i32(sizeof(Sample)) + 20;
+  };
+  return made(given);
+}
+constexpr i32 CONSTANT = [](i8 inner)
+{
+  Reading reading{inner};
+  struct Sample { decltype(reading) whole; };
+  return i32(sizeof(Sample)) + 30;
+}(1);
+i32 main()
+{
+  std::println(Edited::VALUE, " ", Whole::VALUE, " ", Member::VALUE, " ", Loop::VALUE, " ", InLambda::VALUE, " ", OfConstant::VALUE);
+  return 0;
+}
+// expect: 3 1 11 13 21 31
+//--- step: the type of a loop's elements is another, by its alias
+using Element = i64;
+template<i32 N> struct Size { static constexpr i32 VALUE = N; };
+using Edited = Size<edited(1)>;
+using Whole = Size<whole(1)>;
+using Member = Size<member(1)>;
+using Loop = Size<loop(1)>;
+using InLambda = Size<inLambda(1)>;
+using OfConstant = Size<CONSTANT>;
+template<typename T> struct Reading { T value = 0; };
+constexpr i32 edited(i8 given) { return given + 2; }
+constexpr i32 whole(i8 given)
+{
+  Reading reading{given};
+  struct Sample { decltype(reading) whole; };
+  return i32(sizeof(Sample));
+}
+constexpr i32 member(i8 given)
+{
+  Reading reading{given};
+  struct Sample { i32 size() const { return i32(sizeof(reading)); } };
+  return Sample().size() + 10;
+}
+constexpr i32 loop(i8 given)
+{
+  Element all[3] = {1, 2, 3};
+  i32 sum = given;
+  for (auto one : all)
+  {
+    struct Sample { decltype(one) whole; };
+    sum += i32(sizeof(Sample)) + i32(one);
+  }
+  return sum;
+}
+constexpr i32 inLambda(i8 given)
+{
+  auto made = [](i8 inner)
+  {
+    Reading reading{inner};
+    struct Sample { decltype(reading) whole; };
+    return i32(sizeof(Sample)) + 20;
+  };
+  return made(given);
+}
+constexpr i32 CONSTANT = [](i8 inner)
+{
+  Reading reading{inner};
+  struct Sample { decltype(reading) whole; };
+  return i32(sizeof(Sample)) + 30;
+}(1);
+i32 main()
+{
+  std::println(Edited::VALUE, " ", Whole::VALUE, " ", Member::VALUE, " ", Loop::VALUE, " ", InLambda::VALUE, " ", OfConstant::VALUE);
+  return 0;
+}
+// expect: 3 1 11 31 21 31
+//--- step: the first function edited again
+using Element = i64;
+template<i32 N> struct Size { static constexpr i32 VALUE = N; };
+using Edited = Size<edited(1)>;
+using Whole = Size<whole(1)>;
+using Member = Size<member(1)>;
+using Loop = Size<loop(1)>;
+using InLambda = Size<inLambda(1)>;
+using OfConstant = Size<CONSTANT>;
+template<typename T> struct Reading { T value = 0; };
+constexpr i32 edited(i8 given) { return given + 3; }
+constexpr i32 whole(i8 given)
+{
+  Reading reading{given};
+  struct Sample { decltype(reading) whole; };
+  return i32(sizeof(Sample));
+}
+constexpr i32 member(i8 given)
+{
+  Reading reading{given};
+  struct Sample { i32 size() const { return i32(sizeof(reading)); } };
+  return Sample().size() + 10;
+}
+constexpr i32 loop(i8 given)
+{
+  Element all[3] = {1, 2, 3};
+  i32 sum = given;
+  for (auto one : all)
+  {
+    struct Sample { decltype(one) whole; };
+    sum += i32(sizeof(Sample)) + i32(one);
+  }
+  return sum;
+}
+constexpr i32 inLambda(i8 given)
+{
+  auto made = [](i8 inner)
+  {
+    Reading reading{inner};
+    struct Sample { decltype(reading) whole; };
+    return i32(sizeof(Sample)) + 20;
+  };
+  return made(given);
+}
+constexpr i32 CONSTANT = [](i8 inner)
+{
+  Reading reading{inner};
+  struct Sample { decltype(reading) whole; };
+  return i32(sizeof(Sample)) + 30;
+}(1);
+i32 main()
+{
+  std::println(Edited::VALUE, " ", Whole::VALUE, " ", Member::VALUE, " ", Loop::VALUE, " ", InLambda::VALUE, " ", OfConstant::VALUE);
+  return 0;
+}
+// expect: 4 1 11 31 21 31
+//--- step: a variable of another type in one of them
+using Element = i64;
+template<i32 N> struct Size { static constexpr i32 VALUE = N; };
+using Edited = Size<edited(1)>;
+using Whole = Size<whole(1)>;
+using Member = Size<member(1)>;
+using Loop = Size<loop(1)>;
+using InLambda = Size<inLambda(1)>;
+using OfConstant = Size<CONSTANT>;
+template<typename T> struct Reading { T value = 0; };
+constexpr i32 edited(i8 given) { return given + 3; }
+constexpr i32 whole(i8 given)
+{
+  Reading reading{i32(given)};
+  struct Sample { decltype(reading) whole; };
+  return i32(sizeof(Sample));
+}
+constexpr i32 member(i8 given)
+{
+  Reading reading{given};
+  struct Sample { i32 size() const { return i32(sizeof(reading)); } };
+  return Sample().size() + 10;
+}
+constexpr i32 loop(i8 given)
+{
+  Element all[3] = {1, 2, 3};
+  i32 sum = given;
+  for (auto one : all)
+  {
+    struct Sample { decltype(one) whole; };
+    sum += i32(sizeof(Sample)) + i32(one);
+  }
+  return sum;
+}
+constexpr i32 inLambda(i8 given)
+{
+  auto made = [](i8 inner)
+  {
+    Reading reading{inner};
+    struct Sample { decltype(reading) whole; };
+    return i32(sizeof(Sample)) + 20;
+  };
+  return made(given);
+}
+constexpr i32 CONSTANT = [](i8 inner)
+{
+  Reading reading{inner};
+  struct Sample { decltype(reading) whole; };
+  return i32(sizeof(Sample)) + 30;
+}(1);
+i32 main()
+{
+  std::println(Edited::VALUE, " ", Whole::VALUE, " ", Member::VALUE, " ", Loop::VALUE, " ", InLambda::VALUE, " ", OfConstant::VALUE);
+  return 0;
+}
+// expect: 4 4 11 31 21 31
+//--- step: the first function edited once more
+using Element = i64;
+template<i32 N> struct Size { static constexpr i32 VALUE = N; };
+using Edited = Size<edited(1)>;
+using Whole = Size<whole(1)>;
+using Member = Size<member(1)>;
+using Loop = Size<loop(1)>;
+using InLambda = Size<inLambda(1)>;
+using OfConstant = Size<CONSTANT>;
+template<typename T> struct Reading { T value = 0; };
+constexpr i32 edited(i8 given) { return given + 4; }
+constexpr i32 whole(i8 given)
+{
+  Reading reading{i32(given)};
+  struct Sample { decltype(reading) whole; };
+  return i32(sizeof(Sample));
+}
+constexpr i32 member(i8 given)
+{
+  Reading reading{given};
+  struct Sample { i32 size() const { return i32(sizeof(reading)); } };
+  return Sample().size() + 10;
+}
+constexpr i32 loop(i8 given)
+{
+  Element all[3] = {1, 2, 3};
+  i32 sum = given;
+  for (auto one : all)
+  {
+    struct Sample { decltype(one) whole; };
+    sum += i32(sizeof(Sample)) + i32(one);
+  }
+  return sum;
+}
+constexpr i32 inLambda(i8 given)
+{
+  auto made = [](i8 inner)
+  {
+    Reading reading{inner};
+    struct Sample { decltype(reading) whole; };
+    return i32(sizeof(Sample)) + 20;
+  };
+  return made(given);
+}
+constexpr i32 CONSTANT = [](i8 inner)
+{
+  Reading reading{inner};
+  struct Sample { decltype(reading) whole; };
+  return i32(sizeof(Sample)) + 30;
+}(1);
+i32 main()
+{
+  std::println(Edited::VALUE, " ", Whole::VALUE, " ", Member::VALUE, " ", Loop::VALUE, " ", InLambda::VALUE, " ", OfConstant::VALUE);
+  return 0;
+}
+// expect: 5 4 11 31 21 31
+//--- step: back
+using Element = i16;
+template<i32 N> struct Size { static constexpr i32 VALUE = N; };
+using Edited = Size<edited(1)>;
+using Whole = Size<whole(1)>;
+using Member = Size<member(1)>;
+using Loop = Size<loop(1)>;
+using InLambda = Size<inLambda(1)>;
+using OfConstant = Size<CONSTANT>;
+template<typename T> struct Reading { T value = 0; };
+constexpr i32 edited(i8 given) { return given + 1; }
+constexpr i32 whole(i8 given)
+{
+  Reading reading{given};
+  struct Sample { decltype(reading) whole; };
+  return i32(sizeof(Sample));
+}
+constexpr i32 member(i8 given)
+{
+  Reading reading{given};
+  struct Sample { i32 size() const { return i32(sizeof(reading)); } };
+  return Sample().size() + 10;
+}
+constexpr i32 loop(i8 given)
+{
+  Element all[3] = {1, 2, 3};
+  i32 sum = given;
+  for (auto one : all)
+  {
+    struct Sample { decltype(one) whole; };
+    sum += i32(sizeof(Sample)) + i32(one);
+  }
+  return sum;
+}
+constexpr i32 inLambda(i8 given)
+{
+  auto made = [](i8 inner)
+  {
+    Reading reading{inner};
+    struct Sample { decltype(reading) whole; };
+    return i32(sizeof(Sample)) + 20;
+  };
+  return made(given);
+}
+constexpr i32 CONSTANT = [](i8 inner)
+{
+  Reading reading{inner};
+  struct Sample { decltype(reading) whole; };
+  return i32(sizeof(Sample)) + 30;
+}(1);
+i32 main()
+{
+  std::println(Edited::VALUE, " ", Whole::VALUE, " ", Member::VALUE, " ", Loop::VALUE, " ", InLambda::VALUE, " ", OfConstant::VALUE);
+  return 0;
+}
+// expect: 2 1 11 13 21 31
