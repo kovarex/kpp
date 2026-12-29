@@ -1,0 +1,33 @@
+// spec: each constant given to a pack has the type that the arguments before the pack, or the class around the template, give (`Calls<i64, &run, &stop>` of `template <typename T, i32 (*... Fs)(T)> struct Calls`): of the functions of a name it is the one of that type ([temp.param] 17, [over.over])
+// found 2026-12-29: the first alone; the second was no argument, "a class not instantiated yet"
+constexpr i32 run(i32) { return 1; }
+constexpr i32 run(i64) { return 2; }
+constexpr i32 stop(i32) { return 3; }
+constexpr i32 stop(i64) { return 4; }
+
+template <i32 N> struct Num { static constexpr i32 value = N; };
+
+template <typename T, i32 (*... Fs)(T)> struct Calls
+{
+  static constexpr i32 all() { i32 sum = 0; ((sum = sum * 10 + Fs(T(0))), ...); return sum; }
+};
+
+template <typename T, i32 (*... Fs)(T)> constexpr i32 calls() { i32 sum = 0; ((sum = sum * 10 + Fs(T(0))), ...); return sum; }
+
+template <typename T> struct Outer
+{
+  template <i32 (*... Fs)(T)> struct In { static constexpr i32 all() { i32 sum = 0; ((sum = sum * 10 + Fs(T(0))), ...); return sum; } };
+  template <i32 (*... Fs)(T)> static constexpr i32 calls() { i32 sum = 0; ((sum = sum * 10 + Fs(T(0))), ...); return sum; }
+  static constexpr i32 inside() { return In<&run, &stop, &run>::all() * 1000 + Calls<T, &stop, &run, &run>::all(); }
+  static constexpr i32 inCalls() { return This::calls<&run, &stop, &run>() * 1000 + ::calls<T, &stop, &run, &run>(); }
+};
+
+i32 main()
+{
+  std::println(Calls<i32, &run, &stop, &run>::all(), " ", Calls<i64, &run, &stop, &run>::all(), " ", calls<i32, &run, &stop, &run>(), " ", calls<i64, &run, &stop, &run>());
+  std::println(Outer<i32>::In<&run, &stop>::all(), " ", Outer<i64>::In<&run, &stop>::all(), " ", Outer<i32>::calls<&stop, &run>(), " ", Outer<i64>::calls<&stop, &run>());
+  std::println(Outer<i32>::inside(), " ", Outer<i64>::inside(), " ", Outer<i32>::inCalls(), " ", Outer<i64>::inCalls());
+  std::println(Num<Calls<i64, &run, &stop, &run>::all()>::value, " ", Num<calls<i64, &run, &stop, &run>()>::value, " ", Num<Outer<i64>::In<&run, &stop>::all()>::value, " ", Num<Outer<i64>::calls<&stop, &run>()>::value);
+  std::println(Num<Outer<i32>::inside()>::value, " ", Num<Outer<i64>::inside()>::value, " ", Num<Outer<i32>::inCalls()>::value, " ", Num<Outer<i64>::inCalls()>::value);
+  return 0;
+}
