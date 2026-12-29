@@ -1,0 +1,14 @@
+struct Render { i32 width = 4, height = 3; };
+namespace strokes
+{
+i32 scale(const Render* re)
+{
+  using namespace lib;
+  return std::max(re->width, re->height);
+}
+}
+i32 main()
+{
+  Render re;
+  return strokes::scale(&re) == 4 && drawn(1, 2) == 20 ? 0 : 1;
+}

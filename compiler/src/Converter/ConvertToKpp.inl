@@ -4108,6 +4108,32 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     collectOwnFunctions(inputs, includedInputs, namespaceFunctionDecls, outOfTheirBlocks, namespaceNameFiles, globalFunctionFiles, scopeNames, symbols);
   collectHidingTypes(inputs, includedInputs, namespaceFiles, namespaceNameFiles, globalFunctionFiles, symbols, ownTypes);
   const std::set<const Decl*> foundByArgument = collectFoundByArgument(inputs, includedInputs, namespaceFunctionDecls, ownTypes, symbols);
+  // The names of the program's functions that the library has functions of too (FileConverter::functionsNamedAsLibrarys).
+  std::unordered_set<std::string> functionsNamedAsLibrarys;
+  auto noteNamedAsLibrarys = [&](const std::string& qualified)
+  {
+    const size_t colons = qualified.rfind("::");
+    const std::string name = colons == std::string::npos ? qualified : qualified.substr(colons + 2);
+    const auto known = stdNames.find(name);
+    const std::string_view inKpp = known == stdNames.end() ? std::string_view() : known->second;
+    const size_t colonsInKpp = inKpp.rfind("::");
+    // (std's functions begin with a small letter in kpp, `std::lowerBound`, its types with a capital one)
+    if (cStandardLibraryName(name) || !posixHeadersOf(name).empty() || (colonsInKpp != std::string_view::npos && islower((unsigned char)inKpp[colonsInKpp + 2])))
+      functionsNamedAsLibrarys.insert(name);
+  };
+  // (not a declaration of C's own function, `extern "C" int printf(const char*, ...);`, which is no other one beside it)
+  auto ofCsLibrary = [&](const std::string& qualified, const std::vector<const FunctionDecl*>& functions)
+  {
+    const size_t colons = qualified.rfind("::");
+    const std::string name = colons == std::string::npos ? qualified : qualified.substr(colons + 2);
+    return (cStandardLibraryName(name) || !posixHeadersOf(name).empty()) &&
+           std::all_of(functions.begin(), functions.end(), [](const FunctionDecl* f) { return (f->flags & DF_ExternC) != 0; });
+  };
+  for (const auto& [name, functions] : namespaceFunctionDecls)
+    if (!ofCsLibrary(name, functions))
+      noteNamedAsLibrarys(name);
+  for (const auto& name : macroNamespaceFunctions)
+    noteNamedAsLibrarys(name);
   const std::unordered_set<std::string> namesDeclaredAround = collectNamesDeclaredAround(namespaceNameFiles, globalFunctionFiles, usingDeclarationTargets);
   const PrivateNames privateNames = collectPrivateNames(inputs, namesDeclaredAround, ownTypes, ownConstants, symbols);
   DefinitionDefaults definitionDefaults;
@@ -4217,6 +4243,14 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   for (const auto& [scope, names] : writtenDirectives)
     scopeNames[scope];
   NamespaceDirectives namespaceDirectives = resolveNamespaceDirectives(writtenDirectives, namespaceFiles, inlineNamespaces);
+  // (which files write each, for what C++'s translation units find through them)
+  NamespaceDirectiveFiles namespaceDirectiveFiles;
+  for (const auto* directives : {&headerDirectives, &sourceDirectives})
+    for (const auto& [in, written] : *directives)
+      if (!written.empty())
+        for (const auto& [scope, keys] : resolveNamespaceDirectives(written, namespaceFiles, inlineNamespaces, &namespaceDirectives))
+          for (const std::string& key : keys)
+            namespaceDirectiveFiles[{scope, key}].push_back(uint32_t(in - inputs.data()));
   // What a header's `using namespace std;` or `using std::NAME;` outside functions and classes brings in, in the header
   // and in every file that includes it, directly or not, as C++'s translation units have it (FileConverter::stdFoundBare;
   // a source file's are its own: FileConverter::collectStdDirectiveRanges, stdUsingNames). And in the files an includer
@@ -5560,6 +5594,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     fc.inputOfParsed = &inputOfParsed;
     fc.namespaceFunctionDecls = &namespaceFunctionDecls;
     fc.macroNamespaceFunctions = &macroNamespaceFunctions;
+    fc.functionsNamedAsLibrarys = &functionsNamedAsLibrarys;
+    fc.externalIncludes = &externalIncludes;
     fc.inlineNamespaces = &inlineNamespaces;
     fc.namespaceAliases = &namespaceAliases;
     fc.variableTemplateNames = &variableTemplateNames;
@@ -5595,6 +5631,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     fc.readBeforeInEveryUnit = &readBeforeInEveryUnit;
     fc.inputIndex = size_t(&in - inputs.data());
     fc.namespaceDirectives = &namespaceDirectives;
+    fc.namespaceDirectiveFiles = &namespaceDirectiveFiles;
     NamespaceDirectives withOwnDirectives;
     if (auto own = sourceDirectives.find(&in); own != sourceDirectives.end() && !own->second.empty())
     {

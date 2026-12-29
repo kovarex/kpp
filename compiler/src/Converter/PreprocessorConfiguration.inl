@@ -117,6 +117,8 @@
   // {"UE::Math::"}, Unreal's GeometryCore): a name that a directive naming the first finds may be the second's
   // ([namespace.udir] 4: the directives of a directive's namespace come with it).
   using NamespaceDirectives = std::map<std::string, std::set<std::string>>;
+  // The files that write each of them: the namespace that has it and the one that it names.
+  using NamespaceDirectiveFiles = std::map<std::pair<std::string, std::string>, std::vector<uint32_t>>;
   // What a header's `using namespace std;` (all) or `using std::NAME;`s (names; `using ::int64_t;` too) outside functions and
   // classes bring into the namespace they are written in (key, a ScopeNames key; "" the global one), where C++ finds the
   // library's names bare in every file that includes the header (FileConverter::stdFoundBare), and qualified with that
