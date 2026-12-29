@@ -1,0 +1,18 @@
+// spec: a variable's definition that names the variable itself in `decltype` has the type that another declaration of it gives, as in C++: `extern i32 count; decltype(count) count = 5;`
+// factorio: none; a guard: release 0.2.3595 takes this too
+struct Data { i32 x = 0; };
+
+extern i32 count;
+decltype(count) count = 5;
+
+extern Data shared;
+decltype(shared) shared = Data{6};
+
+extern const i64 LIMIT;
+extern decltype(LIMIT) LIMIT = 7;
+
+i32 main()
+{
+  std::println("count ", count, ", shared ", shared.x, ", limit ", LIMIT, ", sizes ", sizeof(count), " ", sizeof(shared), " ", sizeof(LIMIT));
+  return 0;
+}

@@ -1,0 +1,28 @@
+// spec: a declaration whose type asks for the type of what it declares has none, and the error says so: `decltype(count) count;`, by itself or through another declaration, of a variable, a member, a function's result; C++ has no such name there yet, or an earlier declaration's
+// factorio: none; until 2026-12-29 nothing was said where nothing used the variable, and release 0.2.3609 says "an expression here has no type"
+// error: a_type_that_is_made_of_itself_is_error.kpp:10: error: the type of count is not known here: its own declaration asks for it
+// error: a_type_that_is_made_of_itself_is_error.kpp:12: error: the type of amount is not known here: its own declaration asks for it
+// error: a_type_that_is_made_of_itself_is_error.kpp:14: error: the type of second is not known here
+// error: a_type_that_is_made_of_itself_is_error.kpp:19: error: the type of kept is not known here: its own declaration asks for it
+// error: a_type_that_is_made_of_itself_is_error.kpp:20: error: the type of This::SIZE is not known here: its own declaration asks for it
+// error: a_type_that_is_made_of_itself_is_error.kpp:23: error: the type of made is not known here: its own declaration asks for it
+// error: a_type_that_is_made_of_itself_is_error.kpp:26: error: boxed<int32>: the type of boxed is not known here: its own declaration asks for it
+decltype(count) count;
+
+decltype(amount + 1) amount = 5;
+
+decltype(second) first = 1;
+decltype(first) second = 1;
+
+struct Held
+{
+  decltype(kept) kept;
+  static constexpr auto SIZE = This::SIZE + 1;
+};
+
+decltype(made(1)) made(i32 n) { return n; }
+
+template<typename T> decltype(boxed<T>) boxed = 5;
+i32 useBoxed() { return boxed<i32>; }
+
+i32 main() { return i32(Held::SIZE); }

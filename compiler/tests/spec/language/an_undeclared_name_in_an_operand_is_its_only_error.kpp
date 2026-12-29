@@ -1,0 +1,49 @@
+// spec: an undeclared name in an operand that nothing evaluates, or in a constant, is one error, where it is written: beside it nothing says that another part of the operand has no type (`__has_trivial_copy(i32)`, whose argument is a type), nor does an operand elsewhere that names what has its type from there, a variable or function declared `auto`, a parameter of an undeclared type
+// factorio: none; release 0.2.3609 gave nine errors more here, "an expression here has no type" and "? has no member 'x'"
+// error: an_undeclared_name_in_an_operand_is_its_only_error.kpp:16: error: '__has_trivial_destructor' is not declared
+// error: an_undeclared_name_in_an_operand_is_its_only_error.kpp:18: error: '__has_trivial_copy' is not declared
+// error: an_undeclared_name_in_an_operand_is_its_only_error.kpp:21: error: 'missing' is not declared
+// error: an_undeclared_name_in_an_operand_is_its_only_error.kpp:25: error: 'absent' is not declared
+// error: an_undeclared_name_in_an_operand_is_its_only_error.kpp:28: error: 'Missing' is not declared
+// error: an_undeclared_name_in_an_operand_is_its_only_error.kpp:32: error: 'nowhere' is not declared
+// error: an_undeclared_name_in_an_operand_is_its_only_error.kpp:43: error: 'Absent' is not declared
+// no-warning: has no type
+// no-warning: has no member
+// no-warning: is not known here
+// no-warning: codegen does not support
+template<bool B> struct Flag { static constexpr bool value = B; };
+
+static_assert(__has_trivial_destructor(i32), "no");
+
+bool given() { return Flag<(__has_trivial_copy(i32) && true)>::value; }
+
+// What has its type from there.
+auto made = missing(5);
+decltype(made) first = 5;
+decltype(made + 1) second = 5;
+
+auto make() { return absent(6); }
+decltype(make()) third = 5;
+
+i32 measured(Missing m) { return i32(sizeof(m.x)); }
+
+i32 local()
+{
+  auto v = nowhere(7);
+  decltype(v) w = 5;
+  return noexcept(v + 1) ? w : 0;
+}
+
+i32 caught()
+{
+  try
+  {
+    return 0;
+  }
+  catch (Absent& a)
+  {
+    return i32(sizeof(a.x));
+  }
+}
+
+i32 main() { return given() + local() + caught() + first + second + third; }

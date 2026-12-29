@@ -1554,7 +1554,9 @@ auto codegen::Emitter::globalForOnce(VariableDecl* v, Node* at, const Ty* classT
       // a global initialized before it reads as zero.
       if (!evaluated && requiredConstant)
       {
-        if (!global.checkerErrorWithin(def->file, def->token, def->token))
+        uint32_t first = def->token, last = def->token; // (the initializer's too, in which the checker may have said why it has no value)
+        forEachNode(def->init, [&](Node* n) { first = std::min(first, n->token), last = std::max(last, n->token); });
+        if (!global.checkerErrorWithin(def->file, first, last))
           error(def, std::string(((v->flags | def->flags) & DF_Constexpr) ? "the constexpr variable " : "the static member ") + sym(def->name.last().symbol) +
                        (classTy ? " of " + types.toString(classTy, &symbols) : std::string()) +
                        (((v->flags | def->flags) & DF_Constexpr) ? std::string() : std::string(", whose initializer in its class is a constant expression,")) +

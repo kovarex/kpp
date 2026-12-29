@@ -36,7 +36,7 @@ i32 main()
   std::println(Total<Yes, No>::value);
   return 0;
 }
-// error: total.kpp:10: error: the constexpr variable value of Total<Yes, No> is no constant the compiler could evaluate
+// error: total.kpp:10: error: Yes has no member 'size' (in B = Yes, No)
 //--- file: total.kpp
 struct No
 {

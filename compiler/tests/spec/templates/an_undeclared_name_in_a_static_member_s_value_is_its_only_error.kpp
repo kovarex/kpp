@@ -1,0 +1,17 @@
+// spec: an undeclared name in the value of a class template's static member is one error of the instance, where it is written: beside it nothing says that another part of the value has no type (`__has_trivial_constructor(T)`, whose argument is a type), nor that the member is no constant
+// factorio: none; release 0.2.3609 gave two errors more for each of the first two, "an expression here has no type" among them, release 0.2.3595 one more
+// error: an_undeclared_name_in_a_static_member_s_value_is_its_only_error.kpp:9: error: '__has_trivial_constructor' is not declared (in T = int32)
+// error: an_undeclared_name_in_a_static_member_s_value_is_its_only_error.kpp:11: error: '__has_trivial_assign' is not declared (in T = int32)
+// error: an_undeclared_name_in_a_static_member_s_value_is_its_only_error.kpp:13: error: 'std::missing' is not declared
+// error: an_undeclared_name_in_a_static_member_s_value_is_its_only_error.kpp:15: error: 'absent' is not declared (in T = int32)
+// no-warning: has no type
+// no-warning: is no constant
+template<typename T> struct Built { static constexpr bool value = __has_trivial_constructor(T); };
+
+template<typename T> struct BuiltOr { static constexpr bool value = sizeof(T) > 4 || __has_trivial_assign(T); };
+
+template<typename T> struct Qualified { static constexpr bool value = std::missing<T>::value; };
+
+template<typename T> struct Called { static constexpr i32 value = absent(T()) + 1; };
+
+i32 main() { return Built<i32>::value + BuiltOr<i32>::value + Qualified<i32>::value + Called<i32>::value; }

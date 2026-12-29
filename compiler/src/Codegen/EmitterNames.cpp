@@ -118,8 +118,10 @@ auto codegen::Emitter::llType(const Ty* t, Node* at) -> std::string
               fail(at, "the type " + types.toString(t, &symbols) + ": " + which + ", which picks among " + name + "'s specializations, is " +
                            (p && p->isType ? "a type the compiler could not resolve" : "a constant the compiler could not evaluate"), shown);
             }
+      // (an `auto` result is not known where the checker reported an error in the function)
       unsupported(at, "the type " + types.toString(t, &symbols) + (t->kind == TyKind::Pack ? " (a parameter pack)" : t->kind == TyKind::Param ? " (a template parameter)" : "") +
-                        (at ? std::string(" of ") + nodeKindName(at->kind) : std::string()), !followsUndeclared(t));
+                        (at ? std::string(" of ") + nodeKindName(at->kind) : std::string()),
+                  !followsUndeclared(t) && !(t->kind == TyKind::Auto && at && at->kind == NodeKind::FunctionDecl && global.checkerErrorIn(static_cast<FunctionDecl*>(at))));
   }
 }
 

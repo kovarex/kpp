@@ -1,13 +1,12 @@
 // spec: a template that a class template's declarations name has its constraints asked for the instance's arguments, a requires clause, a concept on its parameter, an alias template's and a variable template's too: one that does not hold is an error with the instance
 // factorio: none; until 2026-12-26 only the constant's value was an error
-// error: constraint_of_a_template_named_in_a_class_template_is_asked_is_error.kpp:30: error: Asked<int64>: the requires clause of Asked is not satisfied
-// error: constraint_of_a_template_named_in_a_class_template_is_asked_is_error.kpp:33: error: Constrained<int64>: T = int64 does not satisfy Small
-// error: constraint_of_a_template_named_in_a_class_template_is_asked_is_error.kpp:39: error: Pointer<int64>: T = int64 does not satisfy Small
-// error: constraint_of_a_template_named_in_a_class_template_is_asked_is_error.kpp:44: error: the constraints of count are not satisfied for T = int64 (in T = int64)
-// error: constraint_of_a_template_named_in_a_class_template_is_asked_is_error.kpp:49: error: Asked<int64>: the requires clause of Asked is not satisfied
-// error: constraint_of_a_template_named_in_a_class_template_is_asked_is_error.kpp:49: error: Constrained<int64>: T = int64 does not satisfy Small
-// error: constraint_of_a_template_named_in_a_class_template_is_asked_is_error.kpp:54: error: Asked<int64>: the requires clause of Asked is not satisfied
-// error: constraint_of_a_template_named_in_a_class_template_is_asked_is_error.kpp:44: error: the constexpr variable all of Counted<int64> is no constant the compiler could evaluate
+// error: constraint_of_a_template_named_in_a_class_template_is_asked_is_error.kpp:29: error: Asked<int64>: the requires clause of Asked is not satisfied
+// error: constraint_of_a_template_named_in_a_class_template_is_asked_is_error.kpp:32: error: Constrained<int64>: T = int64 does not satisfy Small
+// error: constraint_of_a_template_named_in_a_class_template_is_asked_is_error.kpp:38: error: Pointer<int64>: T = int64 does not satisfy Small
+// error: constraint_of_a_template_named_in_a_class_template_is_asked_is_error.kpp:43: error: the constraints of count are not satisfied for T = int64 (in T = int64)
+// error: constraint_of_a_template_named_in_a_class_template_is_asked_is_error.kpp:48: error: Asked<int64>: the requires clause of Asked is not satisfied
+// error: constraint_of_a_template_named_in_a_class_template_is_asked_is_error.kpp:48: error: Constrained<int64>: T = int64 does not satisfy Small
+// error: constraint_of_a_template_named_in_a_class_template_is_asked_is_error.kpp:53: error: Asked<int64>: the requires clause of Asked is not satisfied
 template<typename T> concept Small = sizeof(T) <= 4;
 
 template<typename T> requires Small<T> struct Asked

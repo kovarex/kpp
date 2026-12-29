@@ -172,7 +172,7 @@ auto GlobalScope::Impl::Walker::checkUnevaluated(Expr* operand) -> bool
   if ((probing || substituting) && !usedError)
     ++probeErrors; // (nobody asks for its words)
   else
-    reportCheck(part->token, untypedText(part), part, false, true);
+    reportCheck(part->token, untypedText(part), operand, false, true); // (nothing beside another error of the operand)
   return false;
 }
 
@@ -298,16 +298,28 @@ auto GlobalScope::Impl::Walker::untypedText(const Expr* e) const -> std::string
       all += (all.empty() ? "" : ", ") + text(a);
     return "(" + all + ")";
   };
+  // (a variable or function whose declaration gives no type: `decltype(x) x;`, where C++ takes the type of a declaration of x before it)
+  const auto withoutType = [&](const Decl* d, const std::string& name)
+  {
+    return "the type of " + name + " is not known here" + (locals.code == d ? ": its own declaration asks for it" : "");
+  };
   switch (e->kind)
   {
     case NodeKind::NameExpr:
-      if (const Decl* named = static_cast<const NameExpr*>(e)->resolved; named && named->kind == NodeKind::EnumeratorDecl && named->parent && named->parent->kind == NodeKind::EnumDecl)
+    {
+      const auto* n = static_cast<const NameExpr*>(e);
+      if (const Decl* named = n->resolved; named && named->kind == NodeKind::EnumeratorDecl && named->parent && named->parent->kind == NodeKind::EnumDecl)
         if (const auto* enumerator = static_cast<const EnumeratorDecl*>(named); needsItself(enumerator))
           return "the enumerator " + impl.debugName(enumerator->name) + " has no value: it needs its own";
+      if (n->resolved && (n->resolved->kind == NodeKind::VariableDecl || n->resolved->kind == NodeKind::FunctionDecl))
+        return withoutType(n->resolved, partsText(n->name));
       break;
+    }
     case NodeKind::MemberExpr:
     {
       const auto* m = static_cast<const MemberExpr*>(e);
+      if (m->resolved && m->resolved->kind == NodeKind::VariableDecl)
+        return withoutType(m->resolved, impl.namePartText(m->member.last()));
       const Ty* object = made(m->base);
       const bool arrow = m->op == P::Arrow || m->op == P::SafeArrow;
       const bool pointer = object->kind == TyKind::Pointer || object->kind == TyKind::Array;
@@ -334,6 +346,9 @@ auto GlobalScope::Impl::Walker::untypedText(const Expr* e) const -> std::string
         called = static_cast<const ParenExpr*>(called)->inner;
       if (called && called->kind == NodeKind::MemberExpr && !callee->isKnown() && !static_cast<const MemberExpr*>(called)->resolved)
         return untypedText(called); // (`n.size()` of a number)
+      if (called && called->kind == NodeKind::NameExpr && static_cast<const NameExpr*>(called)->resolved &&
+          static_cast<const NameExpr*>(called)->resolved->kind == NodeKind::FunctionDecl)
+        return untypedText(called);
       if (!callee->isKnown() || callee->kind == TyKind::Function)
         break;
       return callee->kind == TyKind::Class ? text(c->callee) + " has no operator() that takes " + given(c->args) : text(c->callee) + " is called, and is no function";

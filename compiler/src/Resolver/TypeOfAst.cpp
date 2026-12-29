@@ -6310,9 +6310,10 @@ auto GlobalScope::Impl::errorOn(const ParsedFile* file, Node* n, const ErrorList
     {
       case NodeKind::VariableDecl:
         text(static_cast<const VariableDecl*>(named)->type);
-        if (named->flags & (DF_Constexpr | DF_Const))
+        if ((named->flags & (DF_Constexpr | DF_Const)) || astMentionsAuto(static_cast<const VariableDecl*>(named)->type)) // (its type is its value's)
           text(static_cast<const VariableDecl*>(named)->init);
         break;
+      case NodeKind::ParamDecl: text(static_cast<const ParamDecl*>(named)->type); break;
       case NodeKind::EnumeratorDecl: // (one without a value of its own has the one's before it and 1)
         if (named->parent && named->parent->kind == NodeKind::EnumDecl)
           for (Decl* e : static_cast<const EnumDecl*>(named->parent)->enumerators)
@@ -6321,7 +6322,7 @@ auto GlobalScope::Impl::errorOn(const ParsedFile* file, Node* n, const ErrorList
       case NodeKind::UsingAliasDecl: text(static_cast<const UsingAliasDecl*>(named)->type); break;
       case NodeKind::FunctionDecl:
         text(static_cast<const FunctionDecl*>(named)->returnType);
-        if (named->flags & DF_Constexpr)
+        if ((named->flags & DF_Constexpr) || astMentionsAuto(static_cast<const FunctionDecl*>(named)->returnType)) // (its type is its body's)
           text(static_cast<const FunctionDecl*>(named)->body);
         break;
       case NodeKind::ClassDecl:
