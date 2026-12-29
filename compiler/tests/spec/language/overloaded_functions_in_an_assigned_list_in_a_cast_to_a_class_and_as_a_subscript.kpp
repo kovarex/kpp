@@ -1,0 +1,64 @@
+// spec: [over.over] 1, [expr.ass] 8.2, [expr.static.cast] 4: `handlers = {&open, &close};` takes the functions of the types of the class's members, `static_cast<Holder>(&open)` and a template's `T(&open)` those that a constructor takes, `table[&open]` that of the operator's parameter
+// found 2026-12-29: "`open` names several functions, and nothing here gives the type that chooses one of them", where an initializer or a call's argument chose
+using Fn = i32 (*)(i32);
+constexpr i32 open(f64 k) { return i32(k) + 20; }
+constexpr i32 open(i32 k) { return k + 10; }
+constexpr i32 close(f64 k) { return i32(k) + 30; }
+constexpr i32 close(i32 k) { return k + 40; }
+template <typename T> constexpr i32 made(T k) { return i32(k) + 10 * i32(sizeof(T)); }
+struct Handlers
+{
+  Fn first = nullptr;
+  i32 (*second)(f64) = nullptr;
+  constexpr i32 run() const { return this.first(1) * 100 + this.second(2.0); }
+};
+struct Nested { i32 v = 0; Handlers inner; Fn last = nullptr; };
+struct Made
+{
+  i32 v = 0;
+  constexpr Made() = default;
+  constexpr Made(Fn a, i32 (*b)(f64)) : v(a(3) * 100 + b(4.0)) {}
+};
+struct Table
+{
+  i32 v = 6;
+  constexpr i32 operator[](Fn f) const { return this.v * 100 + f(5); }
+  constexpr i32 operator[](i32 (*f)(i8, i8)) const { return this.v * 1000 + f(6, 7); }
+};
+struct Holder
+{
+  Fn f;
+  constexpr Holder(Fn f) : f(f) {}
+  constexpr i32 operator()(i32 k) const { return this.f(k) + 100; }
+};
+constexpr i32 classes()
+{
+  Handlers h;
+  h = {&open, &close};
+  i32 v = h.run();
+  h = {close, open};
+  v = v * 10000 + h.run();
+  h = {&made, &made};
+  return v - h.run();
+}
+constexpr i32 nested()
+{
+  Nested n;
+  n = {7, {&open, &close}, &close};
+  return n.v * 100000 + n.inner.run() * 100 + n.last(1);
+}
+constexpr i32 constructed() { Made m; m = {&open, &close}; return m.v; }
+constexpr i32 subscripts() { Table t; return t[&open] * 10000 + t[close] + t[&made]; }
+template <typename T> constexpr i32 casts()
+{
+  return T(&open)(1) + 7 * T(open)(2) + 100 * static_cast<T>(&open)(3) + 1000 * ((T)open)(4) + 10000 * T{&open}(5);
+}
+template <typename T> constexpr i32 inTemplate(T k) { Handlers h; h = {&close, &open}; return h.run() + i32(k) + Table()[&open]; }
+i32 main()
+{
+  constexpr i32 a = classes(), b = nested(), c = constructed(), d = subscripts(), e = inTemplate(i8(1));
+  constexpr i32 f = casts<Fn>(), g = casts<Holder>();
+  std::println("constant ", a, " ", b, " ", c, " ", d, " ", e, " ", f, " ", g);
+  std::println("run ", classes(), " ", nested(), " ", constructed(), " ", subscripts(), " ", inTemplate(i8(1)), " ", casts<Fn>(), " ", casts<Holder>());
+  return 0;
+}
