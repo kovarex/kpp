@@ -276,13 +276,8 @@ namespace
       char c = text[k];
       if (size_t comment = commentEnd(text, k); comment != std::string_view::npos)
         k = comment - 1;
-      else if (size_t raw = rawStringEnd(text, k); raw != std::string_view::npos)
-        k = raw - 1;
-      else if (c == '"' || (c == '\'' && !isDigitSeparator(text, k)))
-      {
-        for (++k; k < text.size() && text[k] != c && text[k] != '\n'; ++k)
-          k += text[k] == '\\';
-      }
+      else if (size_t literal = quotedEnd(text, k); literal != std::string_view::npos)
+        k = literal - 1;
       else if (c == '(' || c == '[' || c == '{')
         ++unpaired.open;
       else if (c == ')' || c == ']' || c == '}')
@@ -315,13 +310,10 @@ namespace
         size_t e = text.find("*/", i + 2);
         i = e == std::string_view::npos ? text.size() : e + 2;
       }
-      else if (text[i] == '"' || (text[i] == '\'' && !isDigitSeparator(text, i)))
+      else if (size_t literal = quotedEnd(text, i); literal != std::string_view::npos)
       {
-        char quote = text[i];
-        for (++i; i < text.size() && text[i] != quote && text[i] != '\n'; ++i)
-          i += text[i] == '\\';
-        last = quote;
-        ++i;
+        last = text[i];
+        i = literal;
       }
       else
       {
@@ -425,10 +417,9 @@ namespace
           k = end - 1;
           continue;
         }
-        if (c == '"' || (c == '\'' && !isDigitSeparator(text, k)))
+        if (size_t literal = quotedEnd(text, k); literal != std::string::npos)
         {
-          for (++k; k < text.size() && text[k] != c; ++k)
-            k += text[k] == '\\';
+          k = literal - 1;
           continue;
         }
         depth += c == '(' || c == '{';
@@ -448,9 +439,8 @@ namespace
       {
         if (size_t end = commentEnd(text, k); end != std::string::npos)
           k = end - 1;
-        else if (text[k] == '"' || (text[k] == '\'' && !isDigitSeparator(text, k)))
-          for (char quote = text[k++]; k < text.size() && text[k] != quote; ++k)
-            k += text[k] == '\\';
+        else if (size_t literal = quotedEnd(text, k); literal != std::string::npos)
+          k = literal - 1;
         else if (text[k] == '(' || text[k] == '{')
         {
           k = matching(k);
@@ -545,10 +535,9 @@ namespace
         continue;
       }
       char c = head[k];
-      if (c == '"' || (c == '\'' && !isDigitSeparator(head, k)))
+      if (size_t literal = quotedEnd(head, k); literal != std::string_view::npos)
       {
-        for (++k; k < head.size() && head[k] != c; ++k)
-          k += head[k] == '\\';
+        k = literal - 1;
         continue;
       }
       if (c == '(' || c == '[' || c == '{')
@@ -614,11 +603,9 @@ namespace
         continue;
       }
       char c = text[i];
-      if (c == '"' || (c == '\'' && !isDigitSeparator(text, i)))
+      if (size_t literal = quotedEnd(text, i); literal != std::string::npos)
       {
-        for (++i; i < text.size() && text[i] != c && text[i] != '\n'; ++i)
-          i += text[i] == '\\';
-        ++i;
+        i = literal;
         continue;
       }
       if (c == '{' && depth == 0)
@@ -924,15 +911,7 @@ namespace
             ++i;
         }
         else if (value[i] == '"')
-        {
-          // (a string literal: ApplicationVersion's PLATFORM, "win64" or "linux64")
-          for (++i; i < value.size() && value[i] != '"'; ++i)
-            if (value[i] == '\\')
-              ++i;
-          if (i >= value.size())
-            return false;
-          ++i;
-        }
+          i = quotedEnd(value, i); // (a string literal: ApplicationVersion's PLATFORM, "win64" or "linux64")
         else if (strchr(" \t+-()!?:&|=", value[i]))
           ++i;
         else
@@ -1009,8 +988,6 @@ namespace
     for (size_t k = open; k < code.size(); ++k)
     {
       char c = code[k];
-      if (c == 'R' && k + 1 < code.size() && code[k + 1] == '"')
-        return false;
       if (code.compare(k, 2, "//") == 0)
         k = std::min(code.find('\n', k), code.size());
       else if (code.compare(k, 2, "/*") == 0)
@@ -1020,13 +997,8 @@ namespace
           return false;
         k = e + 1;
       }
-      else if (c == '"' || (c == '\'' && !isDigitSeparator(code, k)))
-      {
-        for (++k; k < code.size() && code[k] != c; ++k)
-          k += code[k] == '\\';
-        if (k >= code.size())
-          return false;
-      }
+      else if (size_t literal = quotedEnd(code, k); literal != std::string_view::npos)
+        k = literal - 1;
       else if (c == '{')
         ++depth;
       else if (c == '}' && --depth == 0)
@@ -1071,13 +1043,25 @@ namespace
     auto block = [&](const std::string& text)
     {
       std::string out = indent + "{\n";
+      size_t read = 0, literal = 0; // (the scan's place, and where the last literal before it ends)
       for (size_t start = 0; start < text.size();)
       {
         size_t e = text.find('\n', start);
         if (e == std::string::npos)
           e = text.size();
         std::string line = text.substr(start, e - start);
-        out += (line.find_first_not_of(" \t\r") == std::string::npos ? std::string() : "  " + line) + "\n";
+        if (start < literal)
+          out += line + "\n"; // (a raw string's: the line starts in its text)
+        else
+          out += (line.find_first_not_of(" \t\r") == std::string::npos ? std::string() : "  " + line) + "\n";
+        for (; read < e; ++read)
+          if (size_t comment = commentEnd(text, read); comment != std::string::npos)
+            read = comment - 1;
+          else if (size_t quoted = quotedEnd(text, read); quoted != std::string::npos)
+          {
+            literal = quoted;
+            read = quoted - 1;
+          }
         start = e + 1;
       }
       return out + indent + "}\n";
@@ -1181,11 +1165,20 @@ namespace
     auto spaced = [](std::string_view text)
     {
       std::string words;
-      for (char c : text)
-        if (!isspace((unsigned char)c))
-          words += c;
+      for (size_t k = 0, comment = 0; k < text.size(); ++k)
+      {
+        if (size_t end = k < comment ? std::string_view::npos : commentEnd(text, k); end != std::string_view::npos)
+          comment = end;
+        if (size_t literal = k < comment ? std::string_view::npos : quotedEnd(text, k); literal != std::string_view::npos)
+        {
+          words += text.substr(k, literal - k);
+          k = literal - 1;
+        }
+        else if (!isspace((unsigned char)text[k]))
+          words += text[k];
         else if (!words.empty() && words.back() != ' ')
           words += ' ';
+      }
       if (!words.empty() && words.back() == ' ')
         words.pop_back();
       return words;
@@ -1316,12 +1309,8 @@ namespace
     {
       // (comments and literals as they are: an `assert(` in them is none, and a quote in a comment opens no literal)
       size_t skipped = commentEnd(debug, i);
-      if (skipped == std::string::npos && (debug[i] == '"' || (debug[i] == '\'' && !isDigitSeparator(debug, i))))
-      {
-        for (skipped = i + 1; skipped < debug.size() && debug[skipped] != debug[i];)
-          skipped += debug[skipped] == '\\' ? 2 : 1;
-        skipped = std::min(skipped + 1, debug.size());
-      }
+      if (skipped == std::string::npos)
+        skipped = quotedEnd(debug, i);
       if (skipped != std::string::npos)
       {
         stripped.append(debug, i, skipped - i);
@@ -1346,11 +1335,9 @@ namespace
           k = end - 1;
           continue;
         }
-        if (debug[k] == '"' || (debug[k] == '\'' && !isDigitSeparator(debug, k)))
+        if (size_t literal = quotedEnd(debug, k); literal != std::string::npos)
         {
-          char quote = debug[k];
-          for (++k; k < debug.size() && debug[k] != quote; ++k)
-            k += debug[k] == '\\';
+          k = literal - 1;
           continue;
         }
         depth += debug[k] == '(';
@@ -1466,18 +1453,10 @@ namespace
         size_t e = text.find("*/", i + 2);
         i = e == std::string::npos ? text.size() : e + 2;
       }
-      else if (text[i] == '"' || (text[i] == '\'' && !isDigitSeparator(text, i)))
+      else if (size_t literal = quotedEnd(text, i); literal != std::string::npos)
       {
-        char quote = text[i];
-        out += text[i++];
-        while (i < text.size() && text[i] != quote && text[i] != '\n')
-        {
-          if (text[i] == '\\' && i + 1 < text.size())
-            out += text[i++];
-          out += text[i++];
-        }
-        if (i < text.size())
-          out += text[i++];
+        out.append(text, i, literal - i);
+        i = literal;
       }
       else if (isspace((unsigned char)text[i]))
         ++i;
@@ -1755,11 +1734,9 @@ namespace
           continue;
         }
         char c = all[at];
-        if (c == '"' || (c == '\'' && !isDigitSeparator(all, at)))
+        if (size_t literal = quotedEnd(all, at); literal != std::string::npos)
         {
-          for (++at; at < all.size() && all[at] != c && all[at] != '\n'; ++at)
-            at += all[at] == '\\';
-          ++at;
+          at = literal;
           continue;
         }
         if (c == '(' || c == '[' || c == '{')

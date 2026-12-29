@@ -23,7 +23,8 @@
 # file, for FreeBSD too (tools\ports\freebsd-predefines.txt), and that conversion made one with Linux's by
 # config::platform before Windows' merge (Windows against Linux,FreeBSD), as convert.cmd and tools\ports\convert.py
 # merge three platforms. The merged files must be, on each of the platforms, its own conversion
-# (tools\ports\check-merge.py). A case with
+# (tools\ports\check-merge.py). A C++ case with a NAME.configurations file is converted for debug and for release,
+# whose macros the file defines, with marks, and the two made one (--convert-merge), as the game is. A case with
 # NAME.uses\LIB\ directories uses the scoped libraries LIB, each one's kpp files as a converted C library's are
 # (its interface files begin with the interface's line): it is converted with --convert-library LIB, and built
 # with --library-root LIB. A case with a NAME.libraries file uses those of kpp's own libraries (libraries\) that it names,
@@ -166,6 +167,13 @@ $runCase =
       $names = @($own | Select-Object -Skip 1)
       $log += & python -I (Join-Path $root '..\..\tools\ports\check-merge.py') $out "$out-$($own[0])" @names 2>&1 | ForEach-Object { "$_" } | Out-String
     }
+  }
+  elseif (Test-Path (Join-Path $root "cppinput\$name.configurations"))
+  {
+    $release = @('--convert-predefines', (Join-Path $root "cppinput\$name.configurations"))
+    $log = & $KppExe --no-std --quiet --convert-marks @overridesOption @usesOption --convert "$out-debug" --ext $extensions @options $in 2>&1 | ForEach-Object { "$_" } | Out-String
+    if ($LASTEXITCODE -eq 0) { $log += & $KppExe --no-std --quiet --convert-marks @release @overridesOption @usesOption --convert "$out-release" --ext $extensions @options $in 2>&1 | ForEach-Object { "$_" } | Out-String }
+    if ($LASTEXITCODE -eq 0) { $log += & $KppExe --convert-merge "$out-debug" "$out-release" $out 2>&1 | ForEach-Object { "$_" } | Out-String }
   }
   elseif ($c -and $sourceFiles.Count) { $log = & $KppExe --no-std --quiet --c-sources @overridesOption @usesOption @baseOption --convert $out --ext .c,.h @options @sourceFiles 2>&1 | ForEach-Object { "$_" } | Out-String }
   elseif ($c) { $log = & $KppExe --no-std --quiet --c-sources @overridesOption @usesOption --convert $out --ext .c,.h @options $in 2>&1 | ForEach-Object { "$_" } | Out-String }
