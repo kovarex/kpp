@@ -1,0 +1,16 @@
+#pragma once
+#include "names.h"
+#include "box.h"
+#undef LIBRARY_JOIN_
+#undef LIBRARY_JOIN
+#undef LIBRARY_CHECKED
+#undef LIBRARY_INLINE
+#undef LIBRARY_TEMPLATE
+#undef LIBRARY_COUNT
+#undef LIBRARY_LIMIT
+#undef LIBRARY_NAME
+#undef LIBRARY_IS_BIG
+#undef LIBRARY_SPACE
+#undef LIBRARY_CAST
+#undef LIBRARY_ID
+#undef LIBRARY_ENABLED

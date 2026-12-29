@@ -1701,6 +1701,8 @@ struct SourceConfiguration::Impl
   // with one text in one translation unit and with another, or none, in another.
   std::vector<std::vector<GivenMacro>> givenMacros;
   std::set<std::string> macrosByPlace;
+  // By file, the macros of one text that some file #undefs and that hold at each use in it.
+  std::vector<std::set<std::string>> heldAtUses;
   struct ReadTwoWays
   {
     // A reading of the file: the translation unit's file, the #include line that does it (none, SIZE_MAX, where the file is
@@ -1717,6 +1719,11 @@ struct SourceConfiguration::Impl
   };
   std::vector<ReadTwoWays> macrosReadTwoWays;
   void findGivenMacros();
+  bool isHeldAtUses(const std::filesystem::path& p, const std::string& name) const
+  {
+    const size_t i = indexOf(p);
+    return i < heldAtUses.size() && heldAtUses[i].count(name) != 0;
+  }
   const std::vector<GivenMacro>* givenMacrosOf(const std::filesystem::path& p) const
   {
     const size_t i = indexOf(p);

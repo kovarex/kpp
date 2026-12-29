@@ -3166,9 +3166,12 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // on this platform, between `struct` and PoolID). Converted once, the header gets those that hold in every such file
   // and that no file can give another meaning: a macro the header names, a function-like one called (or the text of one
   // it gets names), defined once in the program's configured text and never #undefined, by a file that every source file
-  // reaching the header has read to its end before including the header first; an object-like one where the converter
-  // writes it out at its uses (a constant made of one is a name every file sees). (What a file defines before its line
-  // including the header is not looked at: includerContext reads a source file's own for its one header.)
+  // reaching the header has read to its end before including the header first, or #undefined after the header's uses of it
+  // (toml.hpp's TOML_PUSH_WARNINGS, which preprocessor.hpp defines, header_start.hpp uses and toml.hpp #undefs with the
+  // library's other helpers at its end: until 2026-12-29 left a name, an error; SourceConfiguration's heldAtUses); an
+  // object-like one where the converter writes it out at its uses (a constant made of one is a name every file sees). (What a
+  // file defines before its line including the header and never #undefs is not looked at: includerContext reads a source
+  // file's own for its one header.)
   std::vector<std::vector<std::pair<std::string, size_t>>> commonCalled; // (by the header: the macro and its one definer)
   std::vector<std::vector<char>> commonHeld; // (and whether each source file reaching it had read the definer: empty if none)
   bool commonRead = false;
@@ -3227,9 +3230,13 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
                                                      [&](const auto& d) { return d.second.count(name) != 0; });
     };
     // (nor one the converter rewrites, nor one of the macro headers' strings and names, which every file gets too)
+    std::set<std::string> heldSomewhere;
+    if (configuration)
+      for (const std::set<std::string>& held : configuration->impl->heldAtUses)
+        heldSomewhere.insert(held.begin(), held.end());
     std::set<std::string, std::less<>> candidates;
     for (const auto& [name, count] : definitions)
-      if (count == 1 && !undefined.count(name) && !givenEverywhere(name) &&
+      if (count == 1 && (!undefined.count(name) || heldSomewhere.count(name)) && !givenEverywhere(name) &&
           (!knownMacros.count(name) || ownMacroIn(definer.at(name), name)) && !headerObjects.count(name))
         candidates.insert(name);
     // (an object-like macro's text where the converter writes it out at its uses: a string, a name, text it splices)
@@ -3314,6 +3321,10 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         state[k] = 1;
         visit(k);
       }
+    for (const auto& [key, h] : inputByPath)
+      for (size_t n = 0; n < commonHeld[h].size(); ++n)
+        if (const std::string& name = commonCalled[h][n].first; undefined.count(name))
+          commonHeld[h][n] = configuration->impl->isHeldAtUses(inputs[h].path, name);
   };
   // Whether h is a C++ header that is not one source file's own: several files include it, or a header does.
   auto sharedHeader = [&](size_t h)

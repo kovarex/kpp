@@ -1,0 +1,1 @@
+i32 other() { return library::twice(20) + library::Box<i32>(2).value; }

@@ -1,0 +1,8 @@
+// names.h: the library's helper macros, which library.h undefines at its end.
+// macro written out at its uses: LIBRARY_CHECKED
+// macro written out at its uses: LIBRARY_INLINE
+const auto LIBRARY_LIMIT = 12;
+const auto LIBRARY_NAME = "box";
+const auto LIBRARY_IS_BIG = (LIBRARY_LIMIT > 10);
+// macro written out at its uses: LIBRARY_SPACE
+const auto LIBRARY_ENABLED = 1;

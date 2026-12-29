@@ -1,0 +1,23 @@
+namespace library
+{
+  inline i32 failed = 0;
+  inline i32 first_id = static_cast<i32>(2.5);
+  [[nodiscard]] inline i32 limit() { return LIBRARY_LIMIT; }
+  template<typename T> [[nodiscard]] T twice(T v)
+  {
+    if (!(v < 100)) ++library::failed;
+    return v + v;
+  }
+  inline i32 nameSize() { return static_cast<i32>(sizeof("box" " of")); }
+  inline i32 big() { return LIBRARY_IS_BIG ? 1 : 2; }
+  inline i32 enabled() { return 7; }
+
+  template<typename T>
+  struct Box
+  {
+    Box() = delete;
+    [[nodiscard]] Box(T v) : value(v) {}
+    [[nodiscard]] i32 size() const { return static_cast<i32>(sizeof(T)) + LIBRARY_LIMIT; }
+    T value;
+  };
+}

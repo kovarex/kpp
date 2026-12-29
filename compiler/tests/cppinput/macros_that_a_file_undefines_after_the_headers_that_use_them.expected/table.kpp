@@ -1,0 +1,8 @@
+// table.h: a header that takes its size and its text from the file that includes it.
+
+struct Table
+{
+  i32 values[3] = {};
+  i32 size() const { return 3; }
+  i32 textSize() const { return i32(sizeof("ab")); }
+};

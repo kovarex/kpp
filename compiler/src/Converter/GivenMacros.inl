@@ -14,16 +14,25 @@
 void SourceConfiguration::Impl::findGivenMacros()
 {
   givenMacros.assign(results.size(), {});
+  heldAtUses.assign(results.size(), {});
   macrosByPlace.clear();
   macrosReadTwoWays.clear();
 
-  // The names that the #define and #undef lines of several files have, with more than one text or an #undef: read quickly, a
-  // #define's text to the end of its line, in every #if branch and in comments too.
+  // The names that the #define and #undef lines of several files have, or of one around an #include, whose header reads what
+  // the first ones say, with more than one text or an #undef: read quickly, a #define's text to the end of its line, in every
+  // #if branch and in comments too.
   struct Named
   {
     size_t file = SIZE_MAX; // the last file with a line of it
+    size_t at = 0;          // (the line's place there)
     std::string_view text;  // the first #define's
-    bool defined = false, several = false, differs = false;
+    bool defined = false, several = false, differs = false, around = false;
+  };
+  auto includesBetween = [&](size_t i, size_t from, size_t to)
+  {
+    auto line = std::lower_bound(includeLines[i].begin(), includeLines[i].end(), from,
+                                 [](const auto& include, size_t at) { return include.first < at; });
+    return line != includeLines[i].end() && line->first < to;
   };
   std::unordered_map<std::string_view, Named> named;
   std::vector<std::vector<std::string_view>> namesIn(results.size());
@@ -32,9 +41,12 @@ void SourceConfiguration::Impl::findGivenMacros()
       forEachMacroLine(texts[i], [&](std::string_view name, std::string_view text, bool undefines)
       {
         Named& n = named[name];
+        const size_t at = size_t(name.data() - texts[i].data());
         n.several = n.several || (n.file != SIZE_MAX && n.file != i);
+        n.around = n.around || (n.file == i && includesBetween(i, n.at, at));
         n.differs = n.differs || undefines || (n.defined && n.text != text);
         n.file = i;
+        n.at = at;
         namesIn[i].push_back(name);
         if (undefines)
           return;
@@ -77,6 +89,7 @@ void SourceConfiguration::Impl::findGivenMacros()
   };
   std::vector<std::vector<Line>> lines(results.size());
   std::vector<std::string> names, definitions;
+  std::vector<char> around; // (by the name's number: Named::around)
   std::unordered_map<std::string, size_t> numbers;
   std::unordered_map<std::string, int> definitionNumbers;
   for (size_t i = 0; i < results.size(); ++i)
@@ -84,7 +97,7 @@ void SourceConfiguration::Impl::findGivenMacros()
     auto isAsked = [&](std::string_view name)
     {
       const Named& n = named.find(name)->second;
-      return n.defined && n.several && n.differs;
+      return n.defined && (n.several || n.around) && n.differs;
     };
     if (std::none_of(namesIn[i].begin(), namesIn[i].end(), isAsked))
       continue;
@@ -116,7 +129,10 @@ void SourceConfiguration::Impl::findGivenMacros()
       }
       auto [number, added] = numbers.emplace(macro.name, names.size());
       if (added)
+      {
         names.push_back(macro.name);
+        around.push_back(n->second.around);
+      }
       lines[i].push_back({uint32_t(macro.at), uint32_t(std::min(logicalLineEnd(texts[i], macro.at, false) + 1, texts[i].size())),
                           number->second, definition, macro.fallback, group});
     }
@@ -187,7 +203,8 @@ void SourceConfiguration::Impl::findGivenMacros()
     uint32_t change = 0;
   };
   const std::vector<char> units = translationUnits();
-  // (a line of one file on a name that another file's line was the last to change there; and one on a macro of another's)
+  // (a line of one file on a name that another file's line was the last to change there, or its own before an #include; and
+  // one on a macro of another's)
   std::vector<char> crossed(names.size(), 0), changed(names.size(), 0);
   auto readUnits = [&](const std::function<void(size_t unit, bool crossed)>& read)
   {
@@ -290,7 +307,7 @@ void SourceConfiguration::Impl::findGivenMacros()
             definedIn[line.name] = unit;
           if (line.definition == h.definition)
             continue;
-          if (h.file != SIZE_MAX && h.file != i)
+          if (h.file != SIZE_MAX && (h.file != i || around[line.name]))
           {
             crossed[line.name] = crossedHere = true;
             changed[line.name] = changed[line.name] || h.definition >= 0;
@@ -541,6 +558,18 @@ void SourceConfiguration::Impl::findGivenMacros()
         const uint32_t at = first == given.end() ? 0 : first->at;
         given.insert(first == given.end() ? given.begin() : first + 1, {at, name, "#define " + name + " " + of.first});
       }
+  }
+
+  // (a name of one definition that all uses in the file have, though a file #undefs it after them)
+  for (size_t i = 0; i < results.size(); ++i)
+  {
+    std::set<size_t> otherwise;
+    for (const Use& use : uses[i])
+      if (use.definition < 0 || use.other != -2)
+        otherwise.insert(use.name);
+    for (const Use& use : uses[i])
+      if (!byPlace[use.name] && !otherwise.count(use.name))
+        heldAtUses[i].insert(names[use.name]);
   }
 
   // A use of a macro that the headers' one preprocessing has otherwise than C++ (Preprocessed::includerErrors) is no error

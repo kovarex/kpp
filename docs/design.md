@@ -2949,14 +2949,15 @@ by one, again at every upstream update.
 - C++ and C: a macro that the files of the program give each other with more than one text is, at each use, the one
   whose line C++ read last there: a header's `#undef CHECK` and `#define CHECK(x) ...` after the header that defines it
   first, a header's `#ifndef LIMIT` read with the LIMIT of the file before it, a file's `#undef` of a macro that a
-  header included after it defines again. The conversion reads each translation unit in the order of its #include
-  lines, a header with a guard or `#pragma once` the first time alone, and converts a file whose own lines do not say
-  what such a name is at a use as if the #define or the #undef stood in it: after the #include that changes the macro,
-  or at the file's start where its includer's line does. The macro is written out at its uses in every file, through
-  other macros' texts (`#define TOTAL (LIMIT * 2)`) and under another name too (`#define NOTE CHECK`); one with a single
-  text, which no code names after its #undef, stays a constant. A header that C++ reads with two texts of one, each at
-  another #include, is an error that names both places, as a header is converted once: in-place-includes.txt writes
-  such a header at each of its #includes.
+  header included after it defines again, and the macros that a file defines for the headers that it includes next and
+  #undefs after them (a library's helper macros, toml++'s `#undef TOML_NODISCARD` in its last header), which its headers
+  read there. The conversion reads each translation unit in the order of its #include lines, a header with a guard or
+  `#pragma once` the first time alone, and converts a file whose own lines do not say what such a name is at a use as if
+  the #define or the #undef stood in it: after the #include that changes the macro, or at the file's start where its
+  includer's line does. The macro is written out at its uses in every file, through other macros' texts (`#define TOTAL
+  (LIMIT * 2)`) and under another name too (`#define NOTE CHECK`); one with a single text, which no code names after its
+  #undef, stays a constant. A header that C++ reads with two texts of one, each at another #include, is an error that
+  names both places, as a header is converted once: in-place-includes.txt writes such a header at each of its #includes.
 - C++: a macro constant (`const auto NAME = value;`, `private` in a source file, at its top level and in its namespaces'
   blocks, as no other file sees its macros) is the rest of its file's and its includers', as the preprocessor makes it
   every later line's, not its scope's alone. One defined in a namespace or among a function's statements, whose value is
