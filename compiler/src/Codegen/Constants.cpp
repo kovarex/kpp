@@ -2595,6 +2595,10 @@ auto codegen::Emitter::finishProgramExitRuntime() -> void
   ensureMalloc();
   if (declaredNames.claim("@atexit"))
     decls += "declare i32 @atexit(ptr)\n";
+  // (kpp_exit_one's own, as markEH declares a function's: until 2026-12-29 only that did, and a program without the standard library, none
+  // of whose functions catches or cleans up, did not compile: "use of undefined value '@__C_specific_handler'")
+  if (declaredNames.claim(personality()))
+    append(decls, "declare i32 ", personality(), "(...)\n");
   append(shared, sharedComdat("@kpp.exit.list"), "@kpp.exit.list = linkonce_odr global ptr null, comdat\n");
   append(shared, sharedComdat("@kpp_exit_one"),
             "define linkonce_odr void @kpp_exit_one() comdat personality ptr ", personality(), " {\nentry:\n  br label %pop\n"
