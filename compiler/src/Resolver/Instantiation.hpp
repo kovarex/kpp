@@ -1389,12 +1389,13 @@
   // parameter's type, and how well (conversionRank), and what a template's parameter deduces from it (deducePart).
   struct FunctionSet
   {
-    Expr* argument = nullptr; // as it is written: the name, the `&` before it and the parentheses around either
+    Expr* argument = nullptr; // as it is written: the name, the `&` before it and the parentheses around either; an expansion's pattern
     NameExpr* name = nullptr;
     bool address = false;     // whether an `&` stands before the name
     std::vector<FunctionDecl*> functions; // that the name finds (functionsNamed)
     const std::vector<Entry>* joined = nullptr; // with those of wider audiences, among which a target chooses (joinedAudiences)
     TypeContext ctx;          // what is around it
+    std::shared_ptr<const Subst> element; // of an expansion's pattern, for one element: the arguments that ctx has
     // Of a name whose written template arguments, with the defaults, give one specialization whole, which it then is where nothing
     // chooses ([temp.arg.explicit] 4), and of one whose only function has wider audiences' beside it: its type as an argument, a
     // pointer's under `&`.
