@@ -6585,6 +6585,11 @@
             counts.add("std names of using-declarations renamed");
             continue;
           }
+        if (libraryDirectives.count(i) && privateStandsAt(t.offset))
+        {
+          insertBefore(t.offset, "private ");
+          counts.add("using-directives of a library's namespace written private");
+        }
         if (t.is(Kw::using_) && toks[i + 1].is(Kw::namespace_) && !directiveRanges.empty())
         {
           auto removed = std::find_if(directiveRanges.begin(), directiveRanges.end(), [&](const DirectiveRange& r) { return r.begin == t.offset && r.removed; });

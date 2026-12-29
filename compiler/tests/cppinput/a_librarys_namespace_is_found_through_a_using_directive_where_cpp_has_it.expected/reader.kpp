@@ -1,0 +1,2 @@
+private using namespace std::filesystem;
+std::String Up(const std::String& name) { return path(name).parent_path().string(); }

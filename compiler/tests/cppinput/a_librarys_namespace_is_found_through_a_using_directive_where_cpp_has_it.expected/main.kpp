@@ -1,0 +1,7 @@
+namespace files = std::filesystem;
+private using namespace files;
+
+i32 main()
+{
+  return Up("a/b/c.txt") == "a/b" && Stem("a/b/c.txt") == "c" && !exists(path("/no/such/file")) && Steps() == 3 ? 0 : 1;
+}

@@ -375,6 +375,10 @@
         out[prefix].insert(nameText(static_cast<UsingDirectiveDecl*>(d)->name, symbols));
   }
 
+  // The namespaces of std's that kpp has under C++'s names, as a using-directive writes them without a leading `::`: the directive
+  // stays. One of std itself goes, and one of std::chrono or of the literal operators': the conversion writes their names itself.
+  bool keptNamespaceOfStd(std::string_view name) { return name == "std::filesystem" || name == "std::ranges"; }
+
   // The namespace aliases of the program's namespaces (`namespace OIIO = OpenImageIO;`), each by the key a namespace of its
   // name would have, with the namespace it stands for as written: a name looked up in it is looked up there, as one in a
   // namespace whose using-directive names it (resolveNamespaceDirectives). The parse reads one as a type's alias.
