@@ -580,6 +580,13 @@ auto codegen::Emitter::initializeClosure(const std::string& addr, const Ty* t, E
     constructClosure(t, static_cast<FunctionalCastExpr*>(inner)->args, addr, at); // `D copy = D{f};`
     return;
   }
+  if (inner && inner->kind == NodeKind::BraceInitExpr)
+  {
+    // `D f = {};`, a member's `f({})`, `return {};`: the closure of a lambda without captures ([expr.prim.lambda.closure] 15), or
+    // the one that the braces hold. Until 2026-12-29 "codegen does not support the expression kind BraceInitExpr yet".
+    constructClosure(t, Span<Expr*>{&inner, 1}, addr, at);
+    return;
+  }
   auto closureOf = [&](Expr* x)
   {
     return x && x->ty && withCurrentArgs(types.unqualified(types.stripRef(x->ty))) == withCurrentArgs(types.unqualified(t));

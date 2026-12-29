@@ -2201,6 +2201,11 @@ auto codegen::Emitter::argumentText(const Ty* pt, Expr* arg, Node* at) -> std::s
         refuseTemporary("a braced list");
         return "ptr " + convertedTemporary(cls, arg, at); // `f({a, b, c})` with `f(const Rect&)`
       }
+      if (arg->kind == NodeKind::BraceInitExpr && isLambda(cls))
+      {
+        refuseTemporary("a braced list");
+        return "ptr " + constructClosure(cls, Span<Expr*>{&arg, 1}, "", at).text; // `f({})` with `f(const decltype(compare)&)`
+      }
       const Ty* argTy = arg->ty && arg->ty->isKnown() && types.stripRef(arg->ty)->isKnown() && !types.isDependent(arg->ty) ? types.stripRef(arg->ty) : nullptr;
       if (argTy && isClass(cls) && !isClass(argTy))
       {
@@ -2353,7 +2358,9 @@ auto codegen::Emitter::argumentText(const Ty* pt, Expr* arg, Node* at) -> std::s
       initializeFrom(copy, pt, arg, at, ConversionContext::Copy);
       return parameter(copy);
     }
-    Value v = rvalue(arg);
+    // (`{}` for a parameter of a lambda's type, `Query<T, decltype([](T) {})>(radius, {})`: its closure)
+    const bool closureListed = arg->kind == NodeKind::BraceInitExpr && isLambda(pt);
+    Value v = closureListed ? constructClosure(pt, Span<Expr*>{&arg, 1}, "", at) : rvalue(arg);
     if (arg->ty && arg->ty->isReference())
       v.isTemporary = false; // (`take(static_cast<const T&>(make()))`: an lvalue, which the parameter is a copy of)
     if (!isAggregate(v.ty))

@@ -1,0 +1,74 @@
+// spec: the braces of an argument whose parameter has a lambda's type name none (design.md "Explicit by default", rule 1): no code can write that type. `{}` is the closure of a lambda without captures, there and wherever an object of its type is made
+// found by Blender's kd-tree (BLI_kdtree_new.hh), whose C++ says `RadiusQuery<value_type, decltype([](int, value_type) {})> query(radius * radius, {});`: until 2026-12-29 an error without a fix, and "codegen does not support the expression kind BraceInitExpr yet" of `Twice f{};`
+extern "C" i32 printf(const char* format, ...);
+
+template<typename T, typename F>
+class Query
+{
+public:
+  Query(T radius, F filter)
+    : radius(radius)
+    , filter(filter)
+  {}
+
+  T run(T value) const { return this.filter(value, this.radius); }
+
+private:
+  T radius;
+  F filter;
+};
+
+template<typename T>
+T within(T radius, T value)
+{
+  const Query<T, decltype([](T value, T radius) { return value < radius ? value : radius; })> query(radius, {});
+  return query.run(value);
+}
+
+private auto twice = [](i32 value) { return value * 2; };
+using Twice = decltype(twice);
+private i32 apply(i32 value, Twice f) { return f(value); }
+private i32 applied(const Twice& f, i32 value = 7) { return f(value); }
+private i32 moved(Twice&& f, i32 value = 8) { return f(value); }
+private i32 defaulted(i32 value, Twice f = {}) { return f(value); }
+private Twice made() { return {}; }
+
+template<typename T>
+i32 thrice(T value, decltype([](T v) { return i32(v * 3); }) f) { return f(value); }
+
+struct Has
+{
+  i32 count;
+  Twice f;
+};
+
+class Holds
+{
+public:
+  Holds(i32 count) : count(count), f({}), all{{}, {}} {}
+  i32 run() const { return this.f(this.count) + this.all[1](1); }
+
+private:
+  i32 count;
+  Twice f;
+  Twice all[2];
+};
+
+i32 main()
+{
+  printf("%d %d %g\n", within(5, 3), within(5, 8), within(1.5, 2.5));
+  printf("%d %d %d %d %d %d\n", apply(4, {}), apply(5, twice), applied({}), moved({}), defaulted(9), made()(10));
+  printf("%d %d\n", thrice(5, {}), thrice(1.5, {}));
+
+  Twice f{};
+  Twice g = {};
+  const Twice& bound = {};
+  const Has has{3, {}};
+  auto* onHeap = new Twice{};
+  f = {};
+  printf("%d %d %d %d %d %d\n", f(1), g(2), bound(3), has.f(has.count), (*onHeap)(5), Holds(6).run());
+  delete onHeap;
+  auto call = [](Twice f, i32 value) { return f(value); };
+  printf("%d\n", call({}, 11));
+  return 0;
+}

@@ -647,7 +647,7 @@ auto codegen::Emitter::referenceTarget(const Ty* refTy, Expr* init, bool direct,
   const Ty* target = types.unqualified(types.stripRef(refTy));
   // `const P& x = {6, 1};`, `P&& y = {7, 2};`, `const i32 (&r)[3] = {1, 2, 3};`: the list initializes a temporary of the type
   // referred to ([dcl.init.list] 3.10).
-  if (target->kind == TyKind::Array ? isArrayBraces(init) : isClass(target) && init->kind == NodeKind::BraceInitExpr)
+  if (target->kind == TyKind::Array ? isArrayBraces(init) : isAggregate(target) && init->kind == NodeKind::BraceInitExpr)
   {
     const std::string slot = temporarySlot(target, kept, at);
     if (target->kind == TyKind::Array)
