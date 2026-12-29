@@ -1,0 +1,10 @@
+struct directory_entry
+{
+  i32 steps;
+};
+
+i32 Steps()
+{
+  directory_entry entry = {3};
+  return entry.steps;
+}
