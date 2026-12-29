@@ -1,0 +1,55 @@
+// cppinput: a function of the program's with the name of one of kpp's library, which C++'s std has none of: a call with
+// an argument of std's is the program's, and kpp would find the library's too, by the argument ([basic.lookup.argdep]),
+// so the function's namespace is written before it (until 2026-12-29 `toString(name)` was the library's `toString(const
+// String&)`, without a word, and `eraseIf(list, isOdd)` was ambiguous).
+
+std::String toString(std::StringView text) { return "own " + std::String(text); }
+std::String toString(bool value) { return value ? "yes" : "no"; }
+
+template <typename List, typename What>
+i32 eraseIf(List& from, What what)
+{
+  i32 left = 0;
+  for (i32 value : from)
+    left += what(value) ? 0 : 1;
+  return left;
+}
+private bool isOdd(i32 value) { return value % 2 != 0; }
+
+namespace app
+{
+  std::String toLower(std::StringView text) { return "app " + std::String(text); }
+  std::String shown(const std::String& name) { return toLower(name); }
+}
+// The same name in two namespaces: each call is the one's that the name finds there.
+namespace left
+{
+  std::String alignLeft(const std::String& text, i32 width) { return text + std::String(usize(width), '<'); }
+  std::String three(const std::String& text) { return left::alignLeft(text, 3); }
+}
+namespace right
+{
+  std::String alignLeft(const std::String& text, i32 width) { return std::String(usize(width), '>') + text; }
+  std::String three(const std::String& text) { return right::alignLeft(text, 3); }
+}
+
+template <typename T>
+std::String twice(const T& value) { return ::toString(value) + ::toString(value); }
+
+struct Named
+{
+  std::String name;
+  std::String toString() const { return this->name; }
+  std::String text() const { return this->toString(); } // (the class's own)
+};
+
+i32 main()
+{
+  const std::String name = "Name";
+  std::Vector<i32> list{1, 2, 3, 4, 5};
+  bool right = ::toString(name) == "own Name" && twice(name) == "own Nameown Name" && toString(list.empty()) == "no";
+  right = right && ::eraseIf(list, isOdd) == 2;
+  right = right && app::shown(name) == "app Name" && left::three(name) == "Name<<<" && ::right::three(name) == ">>>Name";
+  right = right && Named{"n"}.text() == "n";
+  return right ? 0 : 1;
+}

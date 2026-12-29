@@ -90,6 +90,15 @@
     std::map<std::string, std::set<std::string>> enumerators;
   };
 
+  // A name that the program's functions share with the library's: the namespace that declares them (its ScopeNames key, ""
+  // for the global one), whether others do too, or a class as a friend of its own, and how many arguments the library's take.
+  struct LibraryNamesake
+  {
+    std::string space;
+    std::vector<std::pair<size_t, size_t>> counts;
+    bool several = false;
+  };
+
   struct FileConverter
   {
     // C: a struct each driver of the library completes in its own files, as a file sees it (cDriverTags): its driver's
@@ -6563,6 +6572,178 @@
           out.byArgument = out.byArgument || !argumentKnownFor(name, argument);
       }
       return out;
+    }
+    // The program's functions that have the name of one of the library's which C++'s std has none of (convertToKpp).
+    const std::map<std::string, LibraryNamesake>* libraryNamesakes = nullptr;
+    // Whether argument-dependent lookup may look in std for an argument of type t ([basic.lookup.argdep] 3): its class is std's,
+    // or a base or a template argument of it is. One that the conversion does not know may be, a template's parameter too.
+    bool mayBringStd(Type* t, int depth = 0) const
+    {
+      auto anyOf = [&](const NamePart& part)
+      {
+        return std::any_of(part.templateArgs.begin(), part.templateArgs.end(), [&](Node* argument)
+        {
+          return argument && argument->kind <= NodeKind::PackType && mayBringStd(static_cast<Type*>(argument), depth + 1);
+        });
+      };
+      for (; t && depth < 16; ++depth)
+        switch (t->kind)
+        {
+          case NodeKind::ConstType: t = static_cast<ConstType*>(t)->inner; break;
+          case NodeKind::LRefType: t = static_cast<LRefType*>(t)->referenced; break;
+          case NodeKind::RRefType: t = static_cast<RRefType*>(t)->referenced; break;
+          case NodeKind::PointerType: t = static_cast<PointerType*>(t)->pointee; break;
+          case NodeKind::ArrayType: t = static_cast<ArrayType*>(t)->element; break;
+          case NodeKind::BuiltinType: return false;
+          case NodeKind::NamedType:
+          {
+            auto* named = static_cast<NamedType*>(t);
+            Decl* d = global.throughUsing(named->resolved);
+            if (!d)
+              return exactIntegerName(named).empty();
+            if (std::any_of(named->name.parts.begin(), named->name.parts.end(), anyOf))
+              return true;
+            if (d->kind == NodeKind::UsingAliasDecl)
+              t = static_cast<UsingAliasDecl*>(d)->type;
+            else if (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))
+              t = static_cast<VariableDecl*>(d)->type;
+            else if (d->kind == NodeKind::ClassDecl)
+            {
+              Decl* definition = global.definitionOf(d);
+              auto* c = static_cast<ClassDecl*>(definition ? definition : d);
+              for (const ClassDecl::Base& base : c->bases)
+                if (mayBringStd(base.type, depth + 1))
+                  return true;
+              return std::any_of(c->templateParams.begin(), c->templateParams.end(), [&](Decl* p)
+              {
+                Node* given = p->kind == NodeKind::TemplateParamDecl ? static_cast<TemplateParamDecl*>(p)->defaultArg : nullptr;
+                return given && given->kind <= NodeKind::PackType && mayBringStd(static_cast<Type*>(given), depth + 1);
+              });
+            }
+            else
+              return d->kind != NodeKind::EnumDecl;
+            break;
+          }
+          default: return true;
+        }
+      return true;
+    }
+    bool mayBringStd(Expr* e, int depth = 0)
+    {
+      while (e && e->kind == NodeKind::ParenExpr)
+        e = static_cast<ParenExpr*>(e)->inner;
+      if (!e || depth > 16)
+        return true;
+      switch (e->kind)
+      {
+        case NodeKind::LiteralExpr:
+        {
+          // (`"text"s` and `5ms` are std's)
+          const std::string_view text = spelling(e->token);
+          return text.find('"') != std::string_view::npos ? text.back() != '"'
+                                                          : isdigit((unsigned char)text[0]) && strchr("snh", text.back());
+        }
+        case NodeKind::LambdaExpr:
+        case NodeKind::SizeofExpr:
+        case NodeKind::NoexceptExpr:
+        case NodeKind::RequiresExpr: return false;
+        case NodeKind::UnaryExpr:
+          if (auto* unary = static_cast<UnaryExpr*>(e); !unary->isKeyword)
+            return P(unary->op) != P::Bang && mayBringStd(unary->operand, depth + 1);
+          break;
+        case NodeKind::BinaryExpr:
+          if (auto* binary = static_cast<BinaryExpr*>(e); !binary->isKeyword)
+            switch (P(binary->op))
+            {
+              case P::EqEq:
+              case P::NotEq:
+              case P::Less:
+              case P::Greater:
+              case P::LessEq:
+              case P::GreaterEq:
+              case P::AndAnd:
+              case P::OrOr: return false;
+              case P::Comma: return mayBringStd(binary->rhs, depth + 1);
+              default: return mayBringStd(binary->lhs, depth + 1) || mayBringStd(binary->rhs, depth + 1);
+            }
+          break;
+        case NodeKind::ConditionalExpr:
+          return mayBringStd(static_cast<ConditionalExpr*>(e)->then, depth + 1) ||
+                 mayBringStd(static_cast<ConditionalExpr*>(e)->else_, depth + 1);
+        case NodeKind::NameExpr:
+          if (Decl* d = global.throughUsing(static_cast<NameExpr*>(e)->resolved); d && d->kind == NodeKind::EnumeratorDecl)
+            return false;
+          break;
+        case NodeKind::CallExpr:
+          // A std container's or string's count, and its text: numbers and characters.
+          if (Expr* callee = static_cast<CallExpr*>(e)->callee;
+              callee->kind == NodeKind::MemberExpr && !static_cast<MemberExpr*>(callee)->resolved)
+          {
+            static const std::set<std::string_view> plain = {"size", "length", "empty", "count", "capacity", "max_size", "c_str"};
+            const QualifiedName& member = static_cast<MemberExpr*>(callee)->member;
+            if (member.parts.size() == 1 && member.parts[0].symbol != UINT32_MAX &&
+                plain.count(symbols.name(member.parts[0].symbol)))
+              return false;
+          }
+          break;
+        default: break;
+      }
+      return mayBringStd(plainTypeOf(e), depth + 1);
+    }
+    // The namespace, as it is written before the name, that the bare call of name at token i needs: the one of the program's
+    // function that it calls in C++, where kpp finds the library's function of the name too, by an argument of std's
+    // ([basic.lookup.argdep]). C++'s std has none of that name. (Until 2026-12-29 the call of a program's own `std::string
+    // toString(std::string_view)` with a std::string was the library's `String toString(const String&)`, without a word; one
+    // that both take alike, `eraseIf(list, isOdd)`, was ambiguous.) "" for a call that stays bare: one that the library's
+    // cannot take, and one whose name several namespaces of the program declare, where an argument may bring another's function
+    // than the one that the name alone finds.
+    std::string besideLibrarys(const std::string& name, uint32_t i)
+    {
+      if (in.c || !libraryNamesakes)
+        return {};
+      auto own = libraryNamesakes->find(name);
+      auto call = bareCallAt.find(i);
+      if (own == libraryNamesakes->end() || call == bareCallAt.end())
+        return {};
+      const Decl* callee = global.throughUsing(static_cast<const NameExpr*>(call->second->callee)->resolved);
+      if (callee && (callee->kind != NodeKind::FunctionDecl ||
+                     (callee->parent && callee->parent->kind != NodeKind::NamespaceDecl)))
+        return {}; // (a class's member, a variable, a type)
+      const Span<Expr*>& args = call->second->args;
+      const bool expands = std::any_of(args.begin(), args.end(), [](const Expr* e)
+      {
+        return e && e->kind == NodeKind::UnaryExpr && static_cast<const UnaryExpr*>(e)->op == uint32_t(P::Ellipsis);
+      });
+      const size_t given = args.size() - (expands ? 1 : 0);
+      auto takesThem = [&](const std::pair<size_t, size_t>& taken)
+      {
+        return given <= taken.second && (expands || given >= taken.first);
+      };
+      if (std::none_of(own->second.counts.begin(), own->second.counts.end(), takesThem) ||
+          std::none_of(args.begin(), args.end(), [&](Expr* e) { return mayBringStd(e); }))
+        return {};
+      std::string space = own->second.space;
+      if (own->second.several)
+      {
+        space.clear();
+        if (callee)
+          for (const std::string& around : namespaceNamesAround(callee, symbols))
+            space += around.empty() ? around : around + "::";
+        std::vector<BroughtFunction> brought;
+        argumentFoundFunction(name, i, &brought);
+        auto isAnothers = [&](const BroughtFunction& b)
+        {
+          return b.space != (space.empty() ? "::" : space);
+        };
+        if (!callee || std::any_of(args.begin(), args.end(), [&](Expr* e) { return !argumentKnownFor(name, e); }) ||
+            std::any_of(brought.begin(), brought.end(), isAnothers))
+        {
+          counts.add("bare calls of a function named as one of the library's, which an argument of std's finds too, left as "
+                     "written: an argument may bring another namespace's");
+          return {};
+        }
+      }
+      return space.empty() ? "::" : writtenAt(space, toks[i].offset);
     }
     // The namespaces whose own declarations of `name` a using-directive naming the namespace of the ScopeNames key finds, as
     // namespaceFinds looks for one (with unit, those of this file's translation unit).

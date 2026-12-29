@@ -1,9 +1,46 @@
 // ProgramPasses.inl: whole-program passes: library names, inline bodies, macro classes, scoped names.
 // Part of convert.cpp, included where it stood (a file of its own since 2026-11-05, moved without a change).
 
+// The least and the most arguments that a function takes whose parameter list opens at text[open] (SIZE_MAX: a pack's).
+static std::pair<size_t, size_t> parameterCounts(std::string_view text, size_t open)
+{
+  std::pair<size_t, size_t> counts{0, 0};
+  int depth = 0;
+  bool written = false, optional = false, pack = false; // (the parameter that i is in)
+  for (size_t i = open + 1; i < text.size(); ++i)
+  {
+    const char c = text[i];
+    if (depth == 0 && (c == ',' || c == ')'))
+    {
+      if (written)
+      {
+        counts.first += !optional && !pack;
+        counts.second = pack || counts.second == SIZE_MAX ? SIZE_MAX : counts.second + 1;
+      }
+      if (c == ')')
+        break;
+      written = optional = pack = false;
+    }
+    else if (size_t end = quotedEnd(text, i); end != std::string_view::npos)
+      i = end - 1;
+    else if (c == '(' || c == '[' || c == '{' || c == '<')
+      ++depth;
+    else if (c == ')' || c == ']' || c == '}' || (c == '>' && text[i - 1] != '-'))
+      --depth;
+    else
+    {
+      written = written || !isspace((unsigned char)c);
+      optional = optional || (depth == 0 && c == '=');
+      pack = pack || (depth == 0 && text.compare(i, 3, "...") == 0);
+    }
+  }
+  return counts;
+}
 // The names of the standard library's free functions: a top-level declaration line (no
 // indentation) with a name before its parameter list, `void sort(It first, It last, F less)`.
-std::set<std::string> libraryFunctionNames(const std::filesystem::path& libraryDir)
+// With counts, how many arguments those take that another file's call may find (parameterCounts).
+std::set<std::string> libraryFunctionNames(const std::filesystem::path& libraryDir,
+                                           std::map<std::string, std::vector<std::pair<size_t, size_t>>>* counts = nullptr)
 {
   std::set<std::string> names;
   std::error_code ec;
@@ -39,8 +76,11 @@ std::set<std::string> libraryFunctionNames(const std::filesystem::path& libraryD
       if (b == e || b == 0 || line[b - 1] == ':' || line[b - 1] == '.')
         continue; // no name, or a qualified one (an out-of-line member)
       std::string name(line.substr(b, e - b));
-      if (!notNames.count(name))
-        names.insert(name);
+      if (notNames.count(name))
+        continue;
+      names.insert(name);
+      if (counts && line.rfind("private ", 0) != 0 && line.rfind("extern ", 0) != 0)
+        (*counts)[name].push_back(parameterCounts(text, size_t(line.data() - text.data()) + paren));
     }
   }
   return names;

@@ -4637,7 +4637,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // A source file's static function named as one of the library's free functions (ltablib.c's
   // `static int sort (lua_State *L)`, beside the library's sort): file-local in C and C++, a
   // program-wide name in kpp, which the library's has already, so it gets its file's name after it.
-  std::set<std::string> libraryNames = libraryFunctionNames(libraryDir);
+  std::map<std::string, std::vector<std::pair<size_t, size_t>>> libraryCounts;
+  std::set<std::string> libraryNames = libraryFunctionNames(libraryDir, &libraryCounts);
   std::set<std::string> libraryTypes = libraryTypeNames(libraryDir);
   for (const ConvertInput& in : inputs)
   {
@@ -4859,6 +4860,40 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
             if (auto* f = static_cast<const FunctionDecl*>(m); m && m->kind == NodeKind::FunctionDecl && (m->flags & DF_Friend) && !f->name.empty() &&
                                                                f->name.last().special == 0 && f->name.last().symbol != UINT32_MAX && takesClass(f))
               argumentFunctionNames.insert(std::string(symbols.name(f->name.last().symbol)));
+  }
+  // The program's functions that have the name of one of the library's which C++'s std has none of: those with a capital
+  // in the name, and a few more (FileConverter::libraryNamesakes).
+  std::map<std::string, LibraryNamesake> libraryNamesakes;
+  {
+    static const std::set<std::string> lowerCase = {"address", "binary",  "columns",  "compare",    "huge",
+                                                   "octal",   "pointer", "relocate", "significant"};
+    for (const auto& [qualified, declarations] : namespaceFunctionDecls)
+    {
+      const std::string name = lastComponent(qualified);
+      auto counts = libraryCounts.find(name);
+      if (counts == libraryCounts.end() ||
+          (!lowerCase.count(name) && std::none_of(name.begin(), name.end(), [](unsigned char c) { return isupper(c) != 0; })))
+        continue;
+      const std::string space = qualified.substr(0, qualified.size() - name.size());
+      LibraryNamesake& own = libraryNamesakes.try_emplace(name, LibraryNamesake{space, counts->second}).first->second;
+      own.several = own.several || own.space != space;
+    }
+    auto noteOther = [&](const std::string& name)
+    {
+      if (auto own = libraryNamesakes.find(name); own != libraryNamesakes.end())
+        own->second.several = true;
+    };
+    for (const std::string& name : macroNamespaceFunctions)
+      noteOther(lastComponent(name));
+    // (a friend that its class defines, which only an argument finds)
+    for (const auto& [name, declarations] : classesByName)
+      for (const Decl* c : declarations)
+        if (c->kind == NodeKind::ClassDecl && !libraryNamesakes.empty())
+          for (const Decl* m : static_cast<const ClassDecl*>(c)->members)
+            if (auto* f = static_cast<const FunctionDecl*>(m);
+                m && m->kind == NodeKind::FunctionDecl && (m->flags & DF_Friend) && f->body && !f->name.empty() &&
+                f->name.last().special == 0 && f->name.last().symbol != UINT32_MAX)
+              noteOther(std::string(symbols.name(f->name.last().symbol)));
   }
   // {fmt}'s formatters of the program's types (FileConverter::fmtFormatterShape) are their appendTo: after the member
   // function a formatter's value is (`t.base()`), each class it formats gets `void appendTo(std::String &out) const { out
@@ -5444,6 +5479,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     fc.fmtRuntimeParameters = &fmtRuntimeParameters;
     fc.classesByName = &classesByName;
     fc.argumentFunctionNames = &argumentFunctionNames;
+    fc.libraryNamesakes = &libraryNamesakes;
     fc.fmtTextMembers = &fmtTextMembers;
     fc.fmtFormatAsMembers = &fmtFormatAsMembers;
     fc.fmtFormatters = &fmtFormatters;

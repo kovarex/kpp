@@ -3291,6 +3291,10 @@ are in clib/, global as C has them, and C's `isnan`, `isinf`, `isfinite` and `si
 written `std::isnan`. In a C source (`--c-sources`) C's math functions stay C's, bare, with each float argument
 converted to double as C converts it: `std::sqrt` is C++'s overloads, a float for a float.
 
+A bare call of the program's own function that is named as one of kpp's library alone (`toString`, `eraseIf`,
+`durationCast`), with an argument of std's, by which kpp finds the library's too, is written with its namespace:
+`::toString(view)`.
+
 ### 17. A self-contained release
 
 A kpp release compiles and links a program with nothing else installed: on Windows no Visual Studio, no Build Tools,

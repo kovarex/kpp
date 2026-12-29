@@ -6645,6 +6645,12 @@
                               ";` for it; here it has no place for one");
             continue;
           }
+          if (const std::string space = besideLibrarys(name, i); !space.empty())
+          {
+            insert(t.offset, space);
+            counts.add("bare calls of a function named as one of the library's, which an argument of std's finds too, qualified");
+            continue;
+          }
         }
         if (t.getKind() == TokenKind::Identifier && i + 2 < toks.size() && toks[i + 1].is(P::LParen) && toks[i + 2].is(P::RParen) &&
             (spelling(i) == "__builtin_LINE" || spelling(i) == "__builtin_FILE" || spelling(i) == "__builtin_COLUMN" || spelling(i) == "__builtin_FUNCTION"))
