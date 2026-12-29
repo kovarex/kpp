@@ -1,0 +1,83 @@
+// spec: kpp / a running compile server checks the instance of an empty pack once an edit looks into it, and no more once an edit takes that out
+// found 2026-12-29: `Row<>` was never checked, in no build
+// steps: any
+//--- step: the instance is only named
+template <typename... Ts>
+struct Row
+{
+  static_assert(sizeof...(Ts) > 0, "a row holds something");
+  i32 count = i32(sizeof...(Ts));
+};
+
+i32 look(const Row<>* row)
+{
+  return row == nullptr ? 1 : 2;
+}
+
+i32 main()
+{
+  Row<i32, i8> two;
+  std::println(look(nullptr), " ", two.count);
+  return 0;
+}
+// expect: 1 2
+//--- step: a member of it is read
+template <typename... Ts>
+struct Row
+{
+  static_assert(sizeof...(Ts) > 0, "a row holds something");
+  i32 count = i32(sizeof...(Ts));
+};
+
+i32 look(const Row<>* row)
+{
+  return row == nullptr ? 1 : row->count;
+}
+
+i32 main()
+{
+  Row<i32, i8> two;
+  std::println(look(nullptr), " ", two.count);
+  return 0;
+}
+// error: 4: error: static assertion failed: "a row holds something" (0 > 0) (in Row)
+//--- step: the member is not read any more
+template <typename... Ts>
+struct Row
+{
+  static_assert(sizeof...(Ts) > 0, "a row holds something");
+  i32 count = i32(sizeof...(Ts));
+};
+
+i32 look(const Row<>* row)
+{
+  return row == nullptr ? 3 : 2;
+}
+
+i32 main()
+{
+  Row<i32, i8> two;
+  std::println(look(nullptr), " ", two.count);
+  return 0;
+}
+// expect: 3 2
+//--- step: the template takes an empty pack, and the member is read again
+template <typename... Ts>
+struct Row
+{
+  static_assert(sizeof...(Ts) < 3, "a row holds two at most");
+  i32 count = i32(sizeof...(Ts));
+};
+
+i32 look(const Row<>* row)
+{
+  return row == nullptr ? 4 : row->count;
+}
+
+i32 main()
+{
+  Row<i32, i8> two;
+  std::println(look(nullptr), " ", two.count);
+  return 0;
+}
+// expect: 4 2

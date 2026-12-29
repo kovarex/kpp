@@ -2742,7 +2742,7 @@ auto GlobalScope::Impl::listTargetsOrder(const Ty* list, const Ty* paramA, const
 // Whether t is an instance that nothing has looked into yet.
 static bool isUnseenInstance(const Ty* t)
 {
-  return (t->kind == TyKind::Class || t->kind == TyKind::Enum) && !t->args.empty() && !t->isBraceList() && !TypeTable::isLookedInto(t);
+  return (t->kind == TyKind::Class || t->kind == TyKind::Enum) && t->decl && TypeTable::ofInstance(t) && !TypeTable::isLookedInto(t);
 }
 
 auto GlobalScope::Impl::mayInstantiate(const Ty* arg, const Ty* param) -> bool
