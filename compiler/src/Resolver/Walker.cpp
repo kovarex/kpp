@@ -12627,7 +12627,7 @@ auto GlobalScope::Impl::Walker::namesMemberOfObject(const NameExpr* n, const Dec
 
 auto GlobalScope::Impl::Walker::memberPointerClass(NameExpr* n, Decl* d) -> const Ty*
 {
-  const Ty* owner = impl.selfType(d->parent);
+  const Ty* owner = impl.selfType(Impl::namedClass(d->parent));
   if (types.isDependent(owner))
   {
     QualifiedName qualifier = n->name;
