@@ -4926,9 +4926,9 @@ GlobalScope::LambdaNames GlobalScope::closureNames(LambdaExpr* l, const Ty* clos
   return impl->closureNames(l, closure);
 }
 
-GlobalScope::LambdaNames GlobalScope::namesOfLambda(LambdaExpr* l)
+GlobalScope::LambdaNames GlobalScope::namesOfLambda(LambdaExpr* l, bool everyBranch)
 {
-  return impl->namesOfLambda(l);
+  return impl->namesOfLambda(l, everyBranch);
 }
 
 std::optional<GlobalScope::ClosureMaker> GlobalScope::closureMaker(const Ty* closure)
