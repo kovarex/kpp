@@ -4943,9 +4943,10 @@ constant runs or reads it, one of plain code or of an instance's copy that is us
 **A class's instance where something looks into it.** An instance of a class template is checked (its static_asserts,
 the names in its declarations, their arguments and their access, its overrides, the values of its unscoped enumerations)
 once something looks into it: a name in it, its bases, its layout. That is where C++ instantiates the class, which has
-to be complete there ([temp.inst] 2). One that is only named is not checked: a pointer's or a reference's (`Node<T>*
-next;`), an argument of another instance, the class that std::Conditional did not choose, a member function's parameter
-or result. A reference given on as one to the same class looks into nothing either, nor does one that a reinterpret_cast
+to be complete there ([temp.inst] 2). The instance of an empty pack is one like every other (`Row<>`), the template that
+is itself an argument (`Of<Row>`) is none. One that is only named is not checked: a pointer's or a reference's
+(`Node<T>* next;`), an argument of another instance, the class that std::Conditional did not choose, a member function's
+parameter or result. A reference given on as one to the same class looks into nothing either, nor does one that a reinterpret_cast
 or a const_cast makes. What is wrong in such a class for its arguments is no error, and a class whose declarations name
 further instances of itself (`typename Sized<List<List<T>>, 4>::Type` in List<T>) has an end. Nor is one made of a
 closure or of a class that a template's body declares, as the template is written (`Box<decltype(f)>` of a lambda f that
