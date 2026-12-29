@@ -436,11 +436,12 @@
 
   // The classes, enumerations and lambdas associated with an argument of type t ([basic.lookup.argdep] 3), each once: its own,
   // the class that it is a member of, its bases, direct and indirect, and those associated with the types among its own
-  // template arguments (a template among them: itself, and the class that it is a member of); those of the types of a
-  // function's parameters and result, and of a pointer to a member's class and member. Not what is around the class around
-  // it or around a base, nor what these are given: `Table<Key>::Iter` has nothing to do with Key.
-  void associatedTypes(const Ty* t, std::vector<const Ty*>& out);
-  void associatedTypes(const Ty* t, std::vector<const Ty*>& out, std::vector<const Ty*>& visited, int depth);
+  // template arguments (a template among them: the class that it is a member of, and itself, into templates where that is asked:
+  // it brings its namespace alone); those of the types of a function's parameters and result, and of a pointer to a member's
+  // class and member. Not what is around the class around it or around a base, nor what these are given: `Table<Key>::Iter` has
+  // nothing to do with Key.
+  void associatedTypes(const Ty* t, std::vector<const Ty*>& out, std::vector<const Ty*>* templates = nullptr);
+  void associatedTypes(const Ty* t, std::vector<const Ty*>& out, std::vector<const Ty*>* templates, std::vector<const Ty*>& visited, int depth);
   // The namespaces argument-dependent lookup searches for an argument of type t: the innermost one around each class,
   // enumeration and lambda associated with it, the global one too (around a private class's names, and around an inline one,
   // the next). unnamed: the unnamed namespaces (not inline) among them, which kpp has in the namespace around each (Indexer),

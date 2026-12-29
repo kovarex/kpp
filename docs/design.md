@@ -5327,7 +5327,8 @@ What the sections above leave as C++ has it, and the rules kpp adds there:
   to members), with the one around it where it is an inline one, of its bases and of the types and templates among a class
   instance's own arguments, those that an explicit or a partial specialization stands for too, the global namespace
   included, and the hidden friends of the associated classes ("struct and class"). A base's arguments and those of the
-  class around bring none. What a
+  class around bring none, and a template among the arguments (`Of<Row>`) neither its friends nor its bases: its
+  namespace alone, and the class that it is a member of. What a
   using-declaration of such a namespace names is its own; what a using-directive there nominates is not, nor what a
   namespace around it declares. A file's `private` functions join, as ordinary lookup has them (section 15), for a class
   private to the file too. The functions found both ways are one overload set. It does not apply when ordinary lookup
