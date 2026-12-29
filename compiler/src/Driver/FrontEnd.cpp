@@ -699,6 +699,7 @@ void reportResolve(Build& build)
     report("  most common unresolved names:\n");
   std::vector<std::pair<uint32_t, uint32_t>> top(total.unresolvedSymbols.begin(), total.unresolvedSymbols.end());
   std::sort(top.begin(), top.end(), [&](auto& a, auto& b) { return a.second != b.second ? a.second > b.second : symbols.name(a.first) < symbols.name(b.first); }); // ties by name: symbol ids depend on the threads
+  global.askBaseQuestionsLeft();
   // (no code generated: no function counts as emitted, as in a build from scratch, whatever a kept
   // program's last code generator emitted)
   if (build.parseErrors && generatesCode(options))
@@ -719,6 +720,16 @@ void reportResolve(Build& build)
     // (the fix passes' warnings, as below: until 2026-12-01 none here, so OpenTTD's conversion, whose headers declare
     // the typedefs Node and Edge twice, had its `this` pass qualify no bare static member: language/
     // this_warnings_beside_a_name_declared_twice)
+    reportPassWarnings(options);
+    build.codegenBehind = true;
+  }
+  else if (generatesCode(options) && !options.keepGoing && global.anyClassAsksItself())
+  {
+    // (nobody is told the bases of a class whose base clause depends on it: what codegen made of it would only add errors that
+    // follow from that one. With --keep-going it runs, as below)
+    global.setCodeGenerated(false);
+    size_t errors = reportCheckerErrors(global);
+    fprintf(stderr, "error: %zu error(s) before code generation: no code generated\n", errors);
     reportPassWarnings(options);
     build.codegenBehind = true;
   }

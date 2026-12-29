@@ -1133,6 +1133,12 @@
 
     std::atomic<int> state{0}; // 1 being built (by owner), 2 built
     std::atomic<std::thread::id> owner; // who builds it: its claimer, or whoever takes its queued check over (none while queued)
+    int level = 0;                      // cachedLevels as its owner began
+    void buildHere()
+    {
+      this->level = cachedLevels;
+      this->owner = std::this_thread::get_id();
+    }
     std::atomic<int> queued{0};         // 1: its check is queued, not started; taken by whoever exchanges it to 0 first
     bool again = false;                 // a server's edit checks it again, and has not yet (GlobalScope::recheckInstancesOf, checkAgain)
     bool late = false;                  // made after the resolve (by codegen): a clean resolve may not make it (step 3b)
@@ -1390,7 +1396,7 @@
       std::lock_guard made(rewalkMadeMutex);
       rewalkRecords.push_back(slot.get());
     }
-    slot->owner = std::this_thread::get_id();
+    slot->buildHere();
     slot->state.store(1, std::memory_order_relaxed);
     producer = true;
     recordUse(USE_Instance, slot.get());
@@ -1844,13 +1850,119 @@
   void takeOutLate(std::unordered_set<InstanceRecord*>& drop);
   void checkAgain(InstanceRecord* r);
   std::string againFailed; // why checkAgain could not check one
+  // The wait for a state that the thread builder is building (markBuilt). False, at once, where the wait would never end: that thread
+  // waits itself, or a thread it waits for does, for what this one builds. The asker answers then as it answers a thread that asks
+  // for what it is building itself, which is what one thread alone meets here. Until 2026-12-24 it waited: `auto even(i32 n)` and
+  // `auto odd(i32 n)` that call each other, their results asked for by two files at the same time, and the build never ended, for
+  // a small program of four files 7 times in 60 (spec language/functions_that_deduce_their_results_from_each_other).
+  // level: cachedLevels as the builder began, null for what tells no cycle. The base clauses that each of those threads has begun to
+  // read since are on the way round, as one thread alone would find them (goRound). Where one of them is another thread's to go on
+  // without, that thread stops waiting, and this one waits for what it builds.
+  bool waitBuilt(std::atomic<int>& state, const std::atomic<std::thread::id>& builder, const int* level)
+  {
+    if (state.load(std::memory_order_acquire) == 2)
+      return true;
+    struct Wait
+    {
+      std::atomic<int>* state;
+      const std::atomic<std::thread::id>* builder;
+      const int* level;
+      std::vector<BasesInProgress>* reading; // the clauses that the waiting thread reads
+      bool over = false;                     // it is to go on without what it waits for
+    };
+    static std::mutex mutex;
+    static std::unordered_map<std::thread::id, Wait> waits; // what each waiting thread waits for
+    const std::thread::id self = std::this_thread::get_id();
+    const Wait own{&state, &builder, level, &basesInProgress};
+    struct OnRound
+    {
+      Wait* wait;
+      size_t first; // of its clauses that are on the way round
+    };
+    std::vector<OnRound> round;
+    bool closed = false, clausesTold = true;
+    Wait here = own;
+    {
+      // (A waiting thread waits for one state, which one thread builds: the way from here ends at a thread that works, or here.
+      // The last thread of such a circle finds it, as the others have told what they wait for.)
+      std::lock_guard lock(mutex);
+      for (Wait next = own; !closed && next.state->load(std::memory_order_acquire) != 2;)
+      {
+        const std::thread::id by = next.builder->load(std::memory_order_acquire);
+        closed = by == self;
+        const auto it = waits.find(by);
+        if (!closed && (it == waits.end() || it->second.over))
+          break;
+        Wait* const waiting = closed ? &here : &it->second;
+        clausesTold = clausesTold && next.level;
+        round.push_back({waiting, next.level ? begunSince(*waiting->reading, *next.level) : 0});
+        if (!closed)
+          next = it->second;
+      }
+      if (closed && clausesTold)
+      {
+        // (the others wait until this thread goes on: what they read stays as it is)
+        struct Clause
+        {
+          Wait* wait;
+          BasesInProgress* reading;
+        };
+        std::vector<Clause> clauses; // each asks for the one behind it, the last one for the first
+        for (const OnRound& r : round)
+          for (size_t i = r.first; i < r.wait->reading->size(); ++i)
+            if (decidesBases((*r.wait->reading)[i].type))
+              clauses.push_back({r.wait, &(*r.wait->reading)[i]});
+        // (this thread's own first. Two threads may each read the clause of one class: the one that the other's leads to is asked for in
+        // its own clause, as one thread alone would find it, askedInItself)
+        const Clause* without = nullptr;
+        for (size_t i = clauses.size(); !without && i > 0; --i)
+          if (const Clause& from = clauses[i > 1 ? i - 2 : clauses.size() - 1]; canGoWithout(*clauses[i - 1].reading, from.reading->type == clauses[i - 1].reading->type))
+            without = &clauses[i - 1];
+        if (without)
+          without->reading->leftOut = true;
+        else
+          for (const Clause& c : clauses)
+            clauseAsksItself(c.reading->type, c.reading->cls);
+        if (without && without->wait != &here)
+        {
+          // (a wait ends where the state is another: 3 and all above are being built as 1 is, markBuilt's 2 stays)
+          closed = false;
+          without->wait->over = true;
+          std::atomic<int>& waitedFor = *without->wait->state;
+          for (int seen = waitedFor.load(); seen != 2 && !waitedFor.compare_exchange_weak(seen, std::max(seen, 2) + 1);)
+          {
+          }
+          waitedFor.notify_all();
+        }
+      }
+      if (!closed)
+        waits[self] = own;
+    }
+    if (closed)
+      return false;
+    for (int seen = state.load(std::memory_order_acquire); seen != 2; seen = state.load(std::memory_order_acquire))
+    {
+      {
+        std::lock_guard lock(mutex);
+        if (const auto it = waits.find(self); it->second.over)
+        {
+          waits.erase(it);
+          return false;
+        }
+      }
+      state.wait(seen, std::memory_order_acquire); // blocks (C++20 atomic wait) instead of spinning on yield
+    }
+    std::lock_guard lock(mutex);
+    waits.erase(self);
+    return true;
+  }
   // Waits until r is built (waitBuilt). One that an edit checks again, whose turn has not come, is checked here, as a build from scratch
   // has the walk that needs an instance's result take its check over.
   bool waitForInstance(InstanceRecord* r)
   {
     if (r->again)
       checkAgain(r);
-    const bool built = waitBuilt(r->state, r->owner);
+    const bool built = waitBuilt(r->state, r->owner, &r->level);
     if (!built)
       cycleCutAt = std::min(cycleCutAt, 0); // (what this thread computes on the way in rests on what is not there yet: no answer to keep)
     return built;

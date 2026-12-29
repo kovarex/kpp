@@ -306,8 +306,10 @@
   // Looks a symbol up in one scope: its own entries (but for pastOwn), using-enums, bases, then (withTemplateParams) a class
   // template's parameters, which a member of a base hides ([temp.local] 9). scopesOnly: a name before a `::`, for which only what may
   // name a scope counts (mayNameScope), in the scope as in its bases and in the namespaces that it sees.
+  // answers: what the bases that may be met again on the way down (Scope::mayBeItsOwnBase) have, each asked once.
+  using BaseAnswers = std::unordered_map<const Scope*, std::pair<bool, Lookup>>;
   bool lookupInScope(Scope* s, uint32_t symbol, Lookup& out, int depth, bool withUsing = true, bool skipDependentBases = false,
-                     bool withTemplateParams = true, bool pastOwn = false, bool scopesOnly = false);
+                     bool withTemplateParams = true, bool pastOwn = false, bool scopesOnly = false, BaseAnswers* answers = nullptr);
   // r, what a further base of class scope cls has of the name symbol, beside out, what those before it have ([class.member.lookup]):
   // one member reached through two bases is one for a static member, a type or an enumerator (twiceIn where the instances of a class
   // template share it), as one that two using-declarations name (membersNamed) is; anything else two bases have is ambiguous.
@@ -315,6 +317,30 @@
   // l, or where it found one using-declaration of a class, the member that this names ([class.member.lookup] 3), unless what a
   // template's parameter names.
   Lookup membersNamed(const Lookup& l, int depth);
+  // Whether f holds of a class scope that cls derives from, directly or not, as the scopes link them; dependent: through a base too
+  // that a class's template parameters decide; past: bases that are not asked, nor what they derive from. Each that may be met again
+  // on the way down is asked once. (Until 2026-12-28 whatever followed the scopes went every way through them: a program with
+  // `template<i32 N> struct A : B<N - 1>, C<N - 1>`, a B and a C that derive from the other two and a specialization that ends them
+  // never finished compiling.)
+  template<typename F>
+  bool anyBaseScope(Scope* cls, int depth, const F& f, bool dependent = true, std::initializer_list<const Scope*> past = {},
+                    std::unordered_set<const Scope*>* met = nullptr)
+  {
+    if (depth > maxNestedLevels || cls->baseTypes.empty())
+      return false;
+    ensureBases(cls, depth);
+    std::optional<std::unordered_set<const Scope*>> own;
+    if (!met && cls->mayBeItsOwnBase())
+      met = &own.emplace();
+    for (size_t i = 0; i < cls->baseScopes.size(); ++i)
+    {
+      Scope* b = cls->baseScopes[i];
+      if ((dependent || !cls->baseScopeDependent[i]) && std::find(past.begin(), past.end(), b) == past.end() &&
+          (!met || !b->mayBeItsOwnBase() || met->insert(b).second) && (f(b) || anyBaseScope(b, depth + 1, f, dependent, past, met)))
+        return true;
+    }
+    return false;
+  }
   // An unqualified name in the class scope s around it: s's own and its bases' that do not depend on its parameters
   // ([temp.dep] 3), each base's as that instance has it (basesVaryByInstance), before any scope around s.
   // instance: the one whose member's explicit specialization the name is in (instanceOfMemberSpecialization), whose bases are
@@ -414,14 +440,17 @@
   // the class that it is a member of, its bases, direct and indirect, and those associated with the types among its own
   // template arguments (a template among them: itself, and the class that it is a member of); those of the types of a
   // function's parameters and result, and of a pointer to a member's class and member. Not what is around the class around
-  // it or around a base, nor what these are given: `Table<Key>::Iter` has nothing to do with Key.
-  void associatedTypes(const Ty* t, std::vector<const Ty*>& out);
-  void associatedTypes(const Ty* t, std::vector<const Ty*>& out, std::vector<const Ty*>& visited, int depth);
+  // it or around a base, nor what these are given: `Table<Key>::Iter` has nothing to do with Key. without gets the classes whose bases
+  // are not among them as their own base clauses ask (BaseQuestion): what the call finds is noted (noteCall).
+  void associatedTypes(const Ty* t, std::vector<const Ty*>& out, std::vector<const Ty*>* without = nullptr);
+  void associatedTypes(const Ty* t, std::vector<const Ty*>& out, std::vector<const Ty*>& visited, int depth, std::vector<const Ty*>* without);
   // The namespaces argument-dependent lookup searches for an argument of type t: the innermost one around each class,
   // enumeration and lambda associated with it, the global one too (around a private class's names, and around an inline one,
   // the next). unnamed: the unnamed namespaces (not inline) among them, which kpp has in the namespace around each (Indexer),
   // for keepArgumentDependent.
-  void associatedNamespaces(const Ty* t, std::vector<Scope*>& out, std::vector<const NamespaceDecl*>* unnamed = nullptr);
+  void associatedNamespaces(const Ty* t, std::vector<Scope*>& out, std::vector<const NamespaceDecl*>* unnamed = nullptr,
+                            std::vector<const Ty*>* without = nullptr);
+  void namespacesAround(const Ty* associated, std::vector<Scope*>& out, std::vector<const NamespaceDecl*>* unnamed); // (one's)
   // l, which argument-dependent lookup found in a namespace, without the functions of an unnamed namespace in it (not
   // inline) that is none of `unnamed`, the arguments' (associatedNamespaces): an unnamed namespace's names are the
   // namespace around it's by a using-directive ([namespace.unnamed] 1), which argument-dependent lookup does not
@@ -450,7 +479,7 @@
     const std::vector<Entry>* entries;
     const Ty* cls;
   };
-  void hiddenFriends(const Ty* t, uint32_t symbol, std::vector<HiddenFriends>& out);
+  void hiddenFriends(const Ty* t, uint32_t symbol, std::vector<HiddenFriends>& out, std::vector<const Ty*>* without = nullptr);
   // The class instance declaring f, a hidden friend that a call with arguments of these types runs (GlobalScope::hiddenFriendClass).
   const Ty* hiddenFriendClass(FunctionDecl* f, const std::vector<const Ty*>& argTypes);
 
@@ -579,6 +608,10 @@
     void add(const Lookup& look); // look's functions, each once
   };
   FreeCandidates freeCandidates(uint32_t symbol, const std::vector<const Ty*>& argTypes, Scope* scope, const LocalStack* locals);
+  // The functions of the name symbol that a call from file's code with arguments of these types finds, where `without` are the classes that
+  // it did not look into the bases of (associatedTypes): the call is asked about again with these bases (noteQuestion).
+  void noteCall(const std::vector<const Ty*>& without, uint32_t symbol, const ParsedFile* file, const std::vector<Entry>& found,
+                const std::vector<const Ty*>& argTypes);
 
   // l, the lookup of an unqualified call's name in the code at scope (locals: whose code it is), with the functions of the
   // name that the namespaces associated with the argument types declare (associatedNamespaces) added, those the code sees

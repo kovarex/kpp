@@ -99,7 +99,11 @@ auto GlobalScope::Impl::byteLayoutOf(const Ty* t, int depth) -> std::shared_ptr<
   static thread_local std::vector<std::pair<const Ty*, int>> underWay; // (each with its level, cachedLevels)
   for (const auto& [measured, level] : underWay)
     if (measured == t)
-      return cutLookup(level), nullptr;
+    {
+      cutLookup(level);
+      goRound(level);
+      return nullptr;
+    }
   underWay.push_back({t, cachedLevels});
   std::optional<ByteLayout> l = t->kind == TyKind::Lambda ? closureByteLayout(t, depth) : classByteLayout(t, depth);
   underWay.pop_back();
@@ -493,17 +497,20 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
   int64_t bitFieldAlign = 0;
   bool anyBitField = false;
   std::vector<const Ty*> baseKeys;
-  for (const ClassDecl::Base& b : c->bases)
-    for (const Ty* bt : baseInstances(b.type, ctx, 0)) // (a pack of bases: each element)
-    {
-      if (!bt || (bt->kind != TyKind::Class && !(bt->kind == TyKind::Lambda && bt->decl)) || types.isDependent(bt))
-        return std::nullopt;
-      const Ty* baseKey = layoutClassKey(bt);
-      std::shared_ptr<const ByteLayout> bl = baseKey ? byteLayoutOf(baseKey, depth + 1) : nullptr;
-      if (!bl || bl->flexible)
-        return std::nullopt; // (a base with a flexible array member: the code generator's error)
-      baseKeys.push_back(baseKey);
-    }
+  const ClassBases written = classBases(key, c->ownScope, 0);
+  if (!written.known)
+    return std::nullopt;
+  for (const ClassBase& b : written.list)
+  {
+    const Ty* bt = b.type;
+    if (!bt || (bt->kind != TyKind::Class && !(bt->kind == TyKind::Lambda && bt->decl)) || types.isDependent(bt))
+      return std::nullopt;
+    const Ty* baseKey = layoutClassKey(bt);
+    std::shared_ptr<const ByteLayout> bl = baseKey ? byteLayoutOf(baseKey, depth + 1) : nullptr;
+    if (!bl || bl->flexible)
+      return std::nullopt; // (a base with a flexible array member: the code generator's error)
+    baseKeys.push_back(baseKey);
+  }
   auto layoutOf = [&](const Ty* x) { return byteLayoutOf(x, depth + 1); };
   // The primary base is the first polymorphic one, at offset 0; a polymorphic class without one has a vtable pointer of
   // its own there. Polymorphic bases are laid out first, then the others (MSVC's order, design.md section 9).

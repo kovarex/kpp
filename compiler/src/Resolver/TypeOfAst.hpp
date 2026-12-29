@@ -470,9 +470,42 @@
   // The definition of a class type (the declaration it names may be a forward one), or null.
   ClassDecl* classDefinition(const Ty* t);
 
+  // What is asked about the bases of a class. In the class's own base clause they are not known yet, and a question that has the answer no
+  // is answered so there, as in C++, where the class is not complete: it has no such member, it is not derived from that class. The
+  // question is asked again once the bases are known (noteQuestion). A clause whose bases change an answer, or that needs the bases
+  // themselves (All), depends on its own class, which is an error (clauseAsksItself). So no answer rests on who asked first.
+  struct BaseQuestion
+  {
+    enum class Of : uint8_t
+    {
+      All,        // the bases themselves: the class's layout, the parts of an aggregate, a member's type
+      Nothing,    // whether they come to an end, or are all known: the class's own check asks that again
+      Associated, // the classes associated with an argument (associatedTypes); what a call did not find is noted as one of the next two
+      Friend,     // whether one defines a friend function named symbol that takes the call
+      Function,   // whether a namespace around one has such a function that the code of file `what` sees
+      Member,     // whether one has a member named symbol
+      Class,      // whether one is the class `what` (a Ty)
+      Scoped,     // whether one has the scope `what`: is that class, or an instance of that class template or that specialization
+      Instance,   // whether one is an instance of the class template `what` (a Decl), by a specialization too
+      Fitting,    // whether one is what the pattern `what` (a Ty), `Box<T>` or `TT<T>` of a call's parameter, stands for
+      Conversion  // whether one has a conversion function
+    };
+    bool operator==(const BaseQuestion&) const = default;
+
+    Of of;
+    uint32_t symbol;
+    const void* what;
+  };
+  static constexpr BaseQuestion wholeBases{BaseQuestion::Of::All, 0, nullptr};
+  static constexpr BaseQuestion whetherBasesEnd{BaseQuestion::Of::Nothing, 0, nullptr};
+  static constexpr BaseQuestion associatedBases{BaseQuestion::Of::Associated, 0, nullptr};
+  static constexpr BaseQuestion conversionsOfBases{BaseQuestion::Of::Conversion, 0, nullptr};
+  static BaseQuestion memberOfBases(uint32_t symbol) { return {BaseQuestion::Of::Member, symbol, nullptr}; }
+
   // The direct bases of a class type, with its template arguments substituted, and the access of each, public, protected or
-  // private; false when one is not known.
-  bool directBases(const Ty* t, ClassDecl* def, std::vector<const Ty*>& out, std::vector<Access>* accesses = nullptr);
+  // private; false when one is not known. leftOut: whether they are none only as its own base clause asks for them (BaseQuestion).
+  bool directBases(const Ty* t, ClassDecl* def, std::vector<const Ty*>& out, std::vector<Access>* accesses = nullptr,
+                   const BaseQuestion& question = wholeBases, bool* leftOut = nullptr);
 
   // The types of the non-static data members, with the class's template arguments substituted;
   // false when one is not known.

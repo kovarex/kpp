@@ -1,0 +1,46 @@
+// spec: a compile server's edit that makes a class its own base through a class template is refused as a build from scratch refuses it, and the edit that takes it back builds again
+// steps: any
+//--- step: a class deriving from another through a template
+template<typename T> struct Wrap : T { i32 wrapped() const { return this.count + 1; } };
+struct Counter { i32 count = 4; };
+struct Own : Wrap<Counter> { i32 own = 2; };
+i32 main()
+{
+  Own own;
+  std::println(own.wrapped() + own.own);
+  return 0;
+}
+// expect: 7
+//--- step: from itself
+template<typename T> struct Wrap : T { i32 wrapped() const { return this.count + 1; } };
+struct Counter { i32 count = 4; };
+struct Own : Wrap<Own> { i32 own = 2; };
+i32 main()
+{
+  Own own;
+  std::println(own.wrapped() + own.own);
+  return 0;
+}
+// error: Own derives from itself (Own : Wrap<Own> : Own): a class is not complete where it is its own base
+//--- step: the class it derives from, from itself instead
+template<typename T> struct Wrap : T { i32 wrapped() const { return this.count + 1; } };
+struct Counter : Wrap<Own> { i32 count = 4; };
+struct Own : Wrap<Counter> { i32 own = 2; };
+i32 main()
+{
+  Own own;
+  std::println(own.wrapped() + own.own);
+  return 0;
+}
+// error: Counter derives from itself (Counter : Wrap<Own> : Own : Wrap<Counter> : Counter): a class is not complete where it is its own base
+//--- step: taken back
+template<typename T> struct Wrap : T { i32 wrapped() const { return this.count + 1; } };
+struct Counter { i32 count = 5; };
+struct Own : Wrap<Counter> { i32 own = 2; };
+i32 main()
+{
+  Own own;
+  std::println(own.wrapped() + own.own);
+  return 0;
+}
+// expect: 8

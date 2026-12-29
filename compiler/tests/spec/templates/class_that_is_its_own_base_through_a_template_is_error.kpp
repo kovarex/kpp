@@ -1,0 +1,75 @@
+// spec: a class is no base of its own through a class template either, whose instance derives from the class that is its argument: an error at the class, whether anything uses it or not (C++: the class is incomplete there). The message names the way back to it. Two such classes have one, at the class declared first
+// found by random edits of the suite's snippets (2026-12-25 and 2026-12-28): kpp followed the bases round and round, until the machine had no memory left
+// error: class_that_is_its_own_base_through_a_template_is_error.kpp:23: error: Own derives from itself (Own : Wrap<Own> : Own): a class is not complete where it is its own base
+// error: class_that_is_its_own_base_through_a_template_is_error.kpp:28: error: Unused derives from itself (Unused : Wrap<Unused> : Unused): a class is not complete where it is its own base
+// error: class_that_is_its_own_base_through_a_template_is_error.kpp:33: error: First derives from itself (First : Wrap<Second> : Second : Wrap<First> : First): a class is not complete where it is its own base
+// error: class_that_is_its_own_base_through_a_template_is_error.kpp:40: error: Listed derives from itself (Listed : All<Plain, Listed> : Listed): a class is not complete where it is its own base
+// error: class_that_is_its_own_base_through_a_template_is_error.kpp:45: error: Twice derives from itself (Twice : Wrap<Twice> : Twice): a class is not complete where it is its own base
+// error: class_that_is_its_own_base_through_a_template_is_error.kpp:50: error: Named derives from itself (Named : NamedBase : Named): a class is not complete where it is its own base
+// error: class_that_is_its_own_base_through_a_template_is_error.kpp:58: error: Inner derives from itself (Inner : Wrap<Inner> : Inner): a class is not complete where it is its own base
+template<typename T>
+struct Wrap : T
+{
+};
+template<typename... Ts>
+struct All : Ts...
+{
+};
+struct Plain
+{
+  i32 plain = 0;
+};
+
+struct Own : Wrap<Own>
+{
+  i32 count = 1;
+};
+
+struct Unused : Wrap<Unused>
+{
+  i32 count = 1;
+};
+
+struct First : Wrap<struct Second>
+{
+};
+struct Second : Wrap<First>
+{
+};
+
+struct Listed : All<Plain, Listed>
+{
+  i32 count = 1;
+};
+
+struct Twice : Wrap<Twice>, All<Twice, Plain>
+{
+  i32 count = 1;
+};
+
+struct Named : NamedBase
+{
+  i32 count = 1;
+};
+using NamedBase = Wrap<Named>;
+
+struct Outer
+{
+  struct Inner : Wrap<Inner>
+  {
+    i32 count = 1;
+  };
+  i32 count = 1;
+};
+
+i32 main()
+{
+  Own own;
+  First first;
+  Listed listed;
+  Twice twice;
+  Named named;
+  Outer::Inner inner;
+  (void)first;
+  return own.count + listed.count + listed.plain + twice.count + named.count + inner.count;
+}

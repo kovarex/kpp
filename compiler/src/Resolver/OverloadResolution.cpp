@@ -239,41 +239,63 @@ auto GlobalScope::Impl::checkFinalBases(const Ty* t, ClassDecl* def, const Class
   bool ownDestructor = false;
   for (Decl* m : membersRead(def))
     ownDestructor = ownDestructor || (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Destructor));
-  DeclContext dc;
-  declContextFor(def, dc);
-  Subst s = substFor(t);
-  TypeContext ctx{dc.scope, &dc.params, s.pairs.empty() ? nullptr : &s, def->file->tokens, def->file->text};
-  for (const ClassDecl::Base& b : def->bases)
+  for (const ClassBase& b : classBases(t, def->ownScope, 0).list)
   {
-    const Ty* bt = b.type ? convertType(b.type, ctx, 0) : nullptr;
-    std::vector<const Ty*> each; // (`struct overloaded : Ts...`: each element)
-    if (b.isPack && bt && bt->kind == TyKind::Pack)
-      each.assign(bt->args.begin(), bt->args.end());
-    else if (bt)
-      each.push_back(bt);
-    for (const Ty* e : each)
-    {
-      const bool known = e && e->kind == TyKind::Class && e->isKnown() && !types.isDependent(e);
-      ClassDecl* bd = known && !pastInstanceBases(t, e) ? classDefinition(e) : nullptr;
-      if (!bd)
-        continue;
-      Decl* closed = bd->isFinal ? bd : nullptr;
-      if (!closed && !ownDestructor)
-        for (Decl* m : membersRead(bd))
-          if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Destructor) && (m->flags & DF_Final))
-            closed = m;
-      if (!closed)
-        continue;
-      std::string name = !t->args.empty() ? types.toString(t, &symbols) : def->name.empty() ? std::string("this class") : namePartText(def->name.last());
-      report(b.type->token, name + " derives from " + types.toString(e, &symbols) +
-                                (closed == bd ? ", which is final (" : ", whose destructor is final (") +
-                                placeFrom(def->file, closed->file, closed->token) + "): remove that `final`, or derive from another class");
-    }
+    const Ty* e = b.type;
+    const bool known = e && e->kind == TyKind::Class && e->isKnown() && !types.isDependent(e);
+    ClassDecl* bd = known && !pastInstanceBases(t, e) ? classDefinition(e) : nullptr;
+    if (!bd)
+      continue;
+    Decl* closed = bd->isFinal ? bd : nullptr;
+    if (!closed && !ownDestructor)
+      for (Decl* m : membersRead(bd))
+        if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Destructor) && (m->flags & DF_Final))
+          closed = m;
+    if (!closed)
+      continue;
+    std::string name = !t->args.empty() ? types.toString(t, &symbols) : def->name.empty() ? std::string("this class") : namePartText(def->name.last());
+    report(def->bases[b.written].type->token, name + " derives from " + types.toString(e, &symbols) +
+                                                  (closed == bd ? ", which is final (" : ", whose destructor is final (") +
+                                                  placeFrom(def->file, closed->file, closed->token) + "): remove that `final`, or derive from another class");
   }
+}
+
+auto GlobalScope::Impl::checkOwnBase(const Ty* t, ClassDecl* def, const ClassReport& report) -> void
+{
+  if (!t || !def || !def->ownScope || def->bases.empty())
+    return;
+  // (its base clause read, whoever else asks for it: one that asks about the class itself is said there, clauseAsksItself)
+  (void)writtenBases(t, def->ownScope, 0);
+  if (def->ownScope->basesLinked || asksItselfInClause(t))
+    return;
+  const BasesEnd end = basesEnd(t);
+  if (end == BASES_Endless || (end == BASES_End && !recordingInto))
+    return;
+  t = types.unqualified(t);
+  // (what the bases on the way read is read by the class's walk, so that an edit which makes it its own base finds it)
+  const std::vector<const Ty*> way = wayThroughBases(t, t, recordingInto != nullptr);
+  auto name = [&](const Ty* cls)
+  {
+    const std::string text = types.toString(cls, &symbols);
+    return text.size() > 200 ? text.substr(0, 200) + "..." : text;
+  };
+  if (end == BASES_Many)
+  {
+    ++endlessBases; // (each of its bases may have as many: the checks of instances end with it)
+    report(def->token, name(t) + " has more than " + std::to_string(maxBasesOfOne) + " bases, theirs included");
+  }
+  if (end == BASES_Many || way.empty())
+    return;
+  std::string chain;
+  for (size_t i = 0; i < way.size() && i < 8; ++i)
+    chain += name(way[i]) + " : ";
+  report(def->token, name(t) + " derives from itself (" + chain + (way.size() > 8 ? "... : " : "") + name(t) +
+                       "): a class is not complete where it is its own base");
 }
 
 auto GlobalScope::Impl::checkInstanceBases(const Ty* t, ClassDecl* def, const ClassReport& report) -> void
 {
+  checkOwnBase(t, def, report);
   checkFinalBases(t, def, report);
   // Only a class with a virtual function, its own or a base's, or a member that says `override` (of nothing, a mixin over a
   // plain base) has anything to check: most (Vector<int>) have neither, and the check's overrideKey types each member (0.7 s
@@ -346,7 +368,8 @@ auto GlobalScope::Impl::isBaseClass(const Ty* base, const Ty* derived) -> bool
     return !types.isDependent(t) && t->decl &&
            (!t->args.empty() || (t->decl->templateParams.empty() && (outsideTemplates(t->decl) || instanceSubstOf(t->decl))));
   };
-  const bool linked = isBaseScope(in, cls);
+  const bool inClause = !basesInProgress.empty() && (readingBasesOf(derived) || linkedInClause(derived, cls, in));
+  const bool linked = !inClause && isBaseScope(in, cls);
   if (linked && !(told(base) && told(derived) && (replaceableBySpecialisation(in->owner) || replaceableBefore(cls, in, 0))))
   {
     // The scopes link a class template's instances as one: `IsPtr<int> : Constant<bool, false>`
@@ -354,8 +377,11 @@ auto GlobalScope::Impl::isBaseClass(const Ty* base, const Ty* derived) -> bool
     // (when they can be told).
     if (base->kind != TyKind::Class || base->args.empty() || !base->decl || !base->decl->ownScope || types.isDependent(base) || types.isDependent(derived))
       return true;
-    if (derivesFromInstance(derived, cls, base, 0))
+    bool leftOut = false;
+    if (derivesFromInstance(derived, cls, base, 0, &leftOut))
       return true;
+    if (leftOut) // (its base clause asks for this, by way of what asks here: it has none yet, whatever the scopes link)
+      return false;
     const Ty* actual = instantiationOfBase(derived, cls, base->decl->ownScope, 0);
     return !actual || !actual->isKnown() || types.isDependent(actual) || mentionsUnknown(actual);
   }
@@ -366,31 +392,24 @@ auto GlobalScope::Impl::isBaseClass(const Ty* base, const Ty* derived) -> bool
   // An instantiation, or a class whose chain of bases, as the scopes link them (without
   // arguments), loses one (`class UtilitySprite : public UtilitySpriteInstance<Sprite>` with
   // `template<class T> class UtilitySpriteInstance : public T`): the bases as types.
-  return (linked || !derived->args.empty() || hasUnlinkedBase(cls)) && derivesFrom(derived, base);
+  return (linked || inClause || !derived->args.empty() || hasUnlinkedBase(cls)) && derivesFrom(derived, base);
 }
 
 auto GlobalScope::Impl::hasUnlinkedBase(Scope* cls, int depth, const Scope* in, const Scope* also) -> bool
 {
-  if (!cls || depth > maxNestedLevels || cls->baseTypes.empty())
-    return false;
-  ensureBases(cls, depth);
-  if (cls->baseScopes.size() < cls->baseTypes.size())
-    return true;
-  for (Scope* b : cls->baseScopes)
-    if (b != in && b != also && (replaceableBySpecialisation(b->owner) || hasUnlinkedBase(b, depth + 1, in, also)))
-      return true;
-  return false;
+  auto unlinked = [&](Scope* s)
+  {
+    if (s->baseTypes.empty())
+      return false;
+    ensureBases(s, depth);
+    return s->baseScopes.size() < s->baseTypes.size();
+  };
+  return cls && (unlinked(cls) || anyBaseScope(cls, depth, [&](Scope* b) { return replaceableBySpecialisation(b->owner) || unlinked(b); }, true, {in, also}));
 }
 
 auto GlobalScope::Impl::isBaseScope(Scope* base, Scope* derived, int depth) -> bool
 {
-  if (!base || !derived || depth > maxNestedLevels)
-    return false;
-  ensureBases(derived, depth);
-  for (Scope* b : derived->baseScopes)
-    if (b == base || isBaseScope(base, b, depth + 1))
-      return true;
-  return false;
+  return base && derived && anyBaseScope(derived, depth, [&](Scope* b) { return b == base; });
 }
 
 auto GlobalScope::Impl::classScopeOf(const Ty* t) -> Scope*
@@ -1513,7 +1532,7 @@ auto GlobalScope::Impl::hasConversionOperator(const Ty* k, int level) -> bool
     if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Conversion))
       return true;
   std::vector<const Ty*> bases;
-  if (directBases(k, kd, bases))
+  if (directBases(k, kd, bases, nullptr, conversionsOfBases))
     for (const Ty* b : bases)
       if (hasConversionOperator(b, level + 1))
         return true;
@@ -1620,7 +1639,7 @@ auto GlobalScope::Impl::conversionsFound(const Ty* cls, Candidate&& candidate, b
     }
     at.hiding.insert(at.hiding.end(), own.begin(), own.end());
     std::vector<const Ty*> bases;
-    if (directBases(at.cls, def, bases))
+    if (directBases(at.cls, def, bases, nullptr, conversionsOfBases))
       for (const Ty* b : bases)
         classes.push_back({types.unqualified(b), at.hiding, at.named || named});
   }
@@ -3690,7 +3709,7 @@ auto GlobalScope::Impl::convertsByOperator(const Ty* a, const Ty* param, int dep
         if (m->kind == NodeKind::FunctionDecl && (m->flags & DF_Conversion))
           return true;
       std::vector<const Ty*> bases;
-      if (directBases(k, kd, bases))
+      if (directBases(k, kd, bases, nullptr, conversionsOfBases))
         for (const Ty* b : bases)
           if (any(b, level + 1))
             return true;
@@ -3985,6 +4004,9 @@ auto GlobalScope::Impl::baseClauseLocals(const Scope* cls) -> LocalStack
   LocalStack locals = namesAround(cls->owner);
   if (!declaredInFunction(cls->owner))
     pushEnclosingTemplateParams(cls->owner->parent, locals);
+  // (the name of one that a function's body declares, as Walker::walkLocalDecl has it there: any other's is its scope's)
+  else if (cls->owner->parent->kind == NodeKind::FunctionDecl && cls->owner->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(cls->owner)->name.empty())
+    locals.push(static_cast<ClassDecl*>(cls->owner)->name.last().symbol, cls->owner);
   for (Decl* p : cls->templateParams)
     locals.push(static_cast<TemplateParamDecl*>(p)->name, p);
   pushHeaderNames(cls, locals);
@@ -4215,7 +4237,11 @@ auto GlobalScope::Impl::constraintValue(Expr* e, Decl* f, const Subst& s, int de
       bool orOp = b->isKeyword ? Kw(b->op) == Kw::or_ : P(b->op) == P::OrOr;
       if (!andOp && !orOp)
         break;
-      std::optional<bool> l = constraintValue(b->lhs, f, s, depth + 1, local, failed), r = constraintValue(b->rhs, f, s, depth + 1, local, failed);
+      // (the second only where the first does not decide, [temp.constr.op] 2 and 3; both in a `!`, which is one constraint)
+      const std::optional<bool> l = constraintValue(b->lhs, f, s, depth + 1, local, failed);
+      if (l && !failed && *l == orOp)
+        return l;
+      const std::optional<bool> r = constraintValue(b->rhs, f, s, depth + 1, local, failed);
       if (andOp)
         return (l && !*l) || (r && !*r) ? std::optional<bool>(false) : (l && r ? std::optional<bool>(true) : std::nullopt);
       return (l && *l) || (r && *r) ? std::optional<bool>(true) : (l && r ? std::optional<bool>(false) : std::nullopt);
@@ -4564,7 +4590,7 @@ auto GlobalScope::Impl::variableInstanceValue(VariableDecl* source, Subst source
   for (const ValueInProgress& p : valuesInProgress)
     if (Span<const void* const> a = arguments(*p.key), b = arguments(key); std::equal(a.begin(), a.end(), b.begin(), b.end()))
     {
-      cycleCutAt = std::min(cycleCutAt, p.level);
+      cutCycle(p.level);
       ++valueCycles;
       return std::nullopt;
     }
@@ -4819,7 +4845,7 @@ auto GlobalScope::Impl::requirementsHold(RequiresExpr* r, Decl* owner, const Sub
   for (const InProgress& p : inProgress)
     if (p.r == r && std::equal(p.pairs.begin(), p.pairs.end(), s.pairs.begin(), s.pairs.end()))
     {
-      cycleCutAt = std::min(cycleCutAt, p.level);
+      cutCycle(p.level);
       return false;
     }
   if (inProgress.size() >= 16)
@@ -4843,6 +4869,7 @@ auto GlobalScope::Impl::requirementsHold(RequiresExpr* r, Decl* owner, const Sub
   probe.scope = lexicalScopeOf(owner);
   probe.activeSubst = &s;
   probe.probing = true;
+  probe.unevaluated = true;
   probe.asksAccess = true;
   probe.probedBody = owner->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(owner) : nullptr;
   for (Decl* p : r->params)
@@ -5059,6 +5086,7 @@ auto GlobalScope::Impl::walkInSignature(Node* written, const TypeContext& ctx, N
   probe.asksAccess = through != nullptr;
   probe.usedError = words;
   probe.unmade = ofDecltype ? Walker::madeLast(typed) : nullptr;
+  probe.unevaluated = ofDecltype || operandOf == OperandOf::Sizeof;
   probe.expandable = SIZE_MAX; // (whether the pack that e names stands in an expansion's pattern, the walk of what e is written in says)
   probe.apart = true;
   // `noexcept(noexcept(this.v = x))` in a member, `using Container = decltype(this.tasks);` in a class: its object, the
@@ -6284,7 +6312,7 @@ auto GlobalScope::Impl::deducedClassFits(const Ty* written, const Ty* substitute
   if (mentionsUnknown(p))
   {
     std::vector<const Ty*> bases;
-    nearestBases(a, 0, [&](const Ty* base) { return mayBeSame(p, base); }, bases);
+    nearestBases(a, p, 0, [&](const Ty* base) { return mayBeSame(p, base); }, bases);
     return !bases.empty();
   }
   if (resolveSpecialization(a, 0) == resolveSpecialization(p, 0))

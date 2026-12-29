@@ -4817,6 +4817,30 @@ declaration alone has no end (`using Next = typename Chain<Chain<T>>::Next;` in 
 instance's check meets a bound of the compile-time evaluation (below) and says so there; the thousands of instances it
 looked into on its way are not checked.
 
+**No class is its own base.** `struct Own : Wrap<Own>` with `template<typename T> struct Wrap : T` makes Own one, which
+only the instance shows. That is an error at the class of the cycle that comes first (one of the program before an
+instance of a template, then as they are declared), whichever of them the program names: "Own derives from itself (Own :
+Wrap<Own> : Own)". This class does without the base in every other check, so whatever follows bases comes to an end. So
+it does where each instance has another for its base: more than 1024 of them, one the base of the next, are an error,
+and so is a class with more than 16384 bases, theirs included (`template<i32 N> struct Tree : Tree<2 * N>, Tree<2 * N +
+1>`).
+
+**No base clause depends on its own class.** A class is not complete in its own base clause. What asks there about its
+bases, for a member by a name that the class does not declare itself, for a conversion to a base or for a function that
+argument-dependent lookup finds through one, is answered as of a class without bases, as in C++: `struct Own :
+Pick<HasName<Own>, Named, Plain>::Type` derives from Plain where Own declares no NAME. Each such question is asked again
+once the bases are known, and a clause whose bases change the answer is an error at the class: `struct Own :
+Num<(HasValue<Own> ? 2 : 1)>` of a Num that has a value, "the base clause of Own depends on Own itself: a class is not
+complete in its own base clause". So is a clause that needs the bases themselves, for the size of its class, if only in
+the body of a function that it calls, and one that depends on another class's, which depends on it. C++ takes the first
+answer for everyone, or tells the clause what somebody was told before ([temp.constr.atomic] 3 and [temp.point] 7:
+ill-formed, no diagnostic required, where the complete class would give another answer). In kpp no order says which
+asker is the first, so whoever asks, and on whichever thread, finds the way round (Impl::BaseQuestion, Impl::goRound),
+and every other check takes a class with that error for one with a base that is not known. The members that the class
+itself declares may be asked for, and so may its pointers and references, its name as an argument (CRTP), and in its
+members' code the class or the class template that is its base, by a name that means the same around the class: `Num<3>`
+in a function of `struct Own : Num<Own::count()>`.
+
 **Codegen on all threads.** Codegen emits level by level (the program's functions, then each round of the
 instantiations they asked for), the emitters sharing layouts, closures, globals and the output under one lock and
 keeping their own caches. Its output does not depend on the threads or on timing: struct, closure and constant names

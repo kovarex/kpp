@@ -666,7 +666,7 @@ auto GlobalScope::Impl::toldOfUse(const TemplateUse& use, UseAsked asked, const 
   for (const UseInProgress& u : usesInProgress)
     if (u.asked == asked && u.use->of == use.of && u.use->written == use.written && sameArguments(&u.use->subst, &use.subst))
     {
-      cycleCutAt = std::min(cycleCutAt, u.level);
+      cutCycle(u.level);
       return cut;
     }
   LayoutOfItsOwn layout;
@@ -1369,22 +1369,22 @@ auto GlobalScope::Impl::variableSpecialization(VariableDecl* primary, const std:
   // where `template<> constexpr i32 width<f64> = 8;` gives 8, silently).
   std::vector<Decl*> beside;
   forEachDeclarationOf(primary, primary->name.last().symbol, [&](Decl* d) { beside.push_back(d); });
+  std::erase_if(beside, [&](Decl* d)
+                { return !d || d == primary || d->kind != NodeKind::VariableDecl || static_cast<VariableDecl*>(d)->name.empty() ||
+                         !static_cast<VariableDecl*>(d)->name.last().hasTemplateArgs; });
+  for (Decl* d : beside)
+    if (d->templateParams.empty() && specializedFor(d, primary, args, 0))
+    {
+      out = {}; // (an explicit specialization is that instance: no partial one is asked, matchSpecialization)
+      return static_cast<VariableDecl*>(d);
+    }
   std::vector<Decl*> partials;
   std::vector<std::vector<const Ty*>> arguments; // (the arguments deduced for the parameters of each)
   for (Decl* d : beside)
   {
-    if (!d || d == primary || d->kind != NodeKind::VariableDecl)
+    if (d->templateParams.empty())
       continue;
     auto* v = static_cast<VariableDecl*>(d);
-    if (v->name.empty() || !v->name.last().hasTemplateArgs)
-      continue;
-    if (v->templateParams.empty())
-    {
-      if (!specializedFor(v, primary, args, 0))
-        continue;
-      out = {}; // (an explicit specialization is that instance: no partial one is asked)
-      return v;
-    }
     // As a class template's partial specializations ([temp.spec.partial] is of both). Until 2026-12-26 by a matching of its own:
     // `template<typename T> constexpr i32 v<T*> = 2;` of a `template<typename T, typename U = i32> constexpr i32 v = 1;` was
     // never taken, nor one with an expansion such as `v<Opt<Ts>...>`, silently.
@@ -1771,7 +1771,7 @@ auto GlobalScope::Impl::derivesFrom(const Ty* derived, const Ty* base, int depth
     return false;
   // The bases as the instantiation's arguments make them (`Const<Color> : Conditional<..., Value<T>, T>`
   // derives from Color, which the class template alone cannot tell).
-  for (const Ty* bt : directBaseInstances(types.unqualified(derived), def->ownScope, 0)) // (a pack of bases: each element)
+  for (const Ty* bt : directBaseInstances(types.unqualified(derived), def->ownScope, 0, {BaseQuestion::Of::Class, 0, base})) // (a pack of bases: each element)
     if (bt && derivesFrom(bt, base, depth + 1))
       return true;
   return false;
@@ -2443,7 +2443,8 @@ auto GlobalScope::Impl::pastInstanceBases(const Ty* t, const Ty* base) -> bool
          std::atomic_ref<uint16_t>(t->instanceBases).load(std::memory_order_relaxed) >= maxInstanceBases;
 }
 
-auto GlobalScope::Impl::directBases(const Ty* t, ClassDecl* def, std::vector<const Ty*>& out, std::vector<Access>* accesses) -> bool
+auto GlobalScope::Impl::directBases(const Ty* t, ClassDecl* def, std::vector<const Ty*>& out, std::vector<Access>* accesses, const BaseQuestion& question,
+                                    bool* leftOut) -> bool
 {
   // `template<int N> struct G : G<N + 1> {}` has no end: each instance's base is a new instance. A number of its own, far below the
   // classes' 4096, so that it is an error as soon as the walk gets there, not after every class has walked to the limit.
@@ -2457,10 +2458,8 @@ auto GlobalScope::Impl::directBases(const Ty* t, ClassDecl* def, std::vector<con
       std::string name = types.toString(t, &symbols);
       if (name.size() > 200)
         name = name.substr(0, 200) + "...";
-      reportCheckerError(def->file, def->token,
-                         base == t ? name + " derives from itself"
-                                   : "instances of " + std::string(debugName(def->name.last().symbol)) + " are nested more than " +
-                                         std::to_string(maxInstanceBases) + " deep through their bases, the last one " + name);
+      reportCheckerError(def->file, def->token, "instances of " + std::string(debugName(def->name.last().symbol)) + " are nested more than " +
+                                                  std::to_string(maxInstanceBases) + " deep through their bases, the last one " + name);
       return false;
     }
     const int depth = std::atomic_ref<uint16_t>(t->instanceBases).load(std::memory_order_relaxed) + 1;
@@ -2471,37 +2470,18 @@ auto GlobalScope::Impl::directBases(const Ty* t, ClassDecl* def, std::vector<con
     }
     return true;
   };
-  Subst s = substFor(t);
-  if (def->bases.empty())
-    return true;
-  DeclContext dc;
-  declContextFor(def, dc);
-  TypeContext ctx{dc.scope, &dc.params, s.pairs.empty() ? nullptr : &s, def->file ? def->file->tokens : nullptr,
-                  def->file ? def->file->text : std::string_view()};
-  for (const ClassDecl::Base& b : def->bases)
+  const ClassBases bases = classBases(t, def->ownScope, 0, question);
+  if (leftOut)
+    *leftOut = bases.leftOut;
+  for (const ClassBase& base : bases.list)
   {
-    const Ty* bt = convertType(b.type, ctx, 0);
-    const Access access = publicBase(def, b) ? Access::Public : b.access == Access::Protected ? Access::Protected : Access::Private;
-    // `struct overloaded : Ts...`: a base per element.
-    if (b.isPack && bt && bt->kind == TyKind::Pack)
-    {
-      for (const Ty* element : bt->args)
-      {
-        if (!element || !element->isKnown() || types.isDependent(element) || !nestedInstance(element))
-          return false;
-        out.push_back(element);
-        if (accesses)
-          accesses->push_back(access);
-      }
-      continue;
-    }
-    if (b.isPack || !bt || !bt->isKnown() || types.isDependent(bt) || !nestedInstance(bt))
+    if (!base.type || !base.type->isKnown() || types.isDependent(base.type) || !nestedInstance(base.type))
       return false;
-    out.push_back(bt);
-    if (accesses)
-      accesses->push_back(access);
+    out.push_back(base.type);
+    if (const ClassDecl::Base& b = def->bases[base.written]; accesses)
+      accesses->push_back(publicBase(def, b) ? Access::Public : b.access == Access::Protected ? Access::Protected : Access::Private);
   }
-  return true;
+  return bases.known;
 }
 
 auto GlobalScope::Impl::fieldTypes(const Ty* t, ClassDecl* def, std::vector<const Ty*>& out) -> bool
@@ -2989,31 +2969,18 @@ auto GlobalScope::Impl::publicBaseOf(const Ty* derived, const Ty* base, int dept
   ClassDecl* def = classDefinition(derived);
   if (!def)
     return std::nullopt;
-  DeclContext dc;
-  declContextFor(def, dc);
-  Subst s = substFor(derived);
-  TypeContext ctx{dc.scope, &dc.params, s.pairs.empty() ? nullptr : &s, def->file ? def->file->tokens : nullptr,
-                  def->file ? def->file->text : std::string_view()};
-  bool undecided = false;
-  for (const ClassDecl::Base& b : def->bases)
+  const ClassBases bases = classBases(derived, def->ownScope, 0, {BaseQuestion::Of::Class, 0, base});
+  bool undecided = !bases.known;
+  for (const ClassBase& b : bases.list)
   {
-    if (!publicBase(def, b))
+    if (!publicBase(def, def->bases[b.written]))
       continue; // (another way to the base may be public)
-    const Ty* bt = convertType(b.type, ctx, 0);
-    std::vector<const Ty*> each;
-    if (bt && bt->kind == TyKind::Pack)
-      each.assign(bt->args.begin(), bt->args.end());
-    else
-      each.push_back(bt);
-    for (const Ty* e : each)
-    {
-      if (!e || types.unqualified(e)->kind != TyKind::Class || (types.unqualified(e) != base && !isBaseClass(base, e)))
-        continue;
-      std::optional<bool> r = publicBaseOf(e, base, depth + 1);
-      if (r && *r)
-        return true;
-      undecided = undecided || !r;
-    }
+    if (!b.type || types.unqualified(b.type)->kind != TyKind::Class || (types.unqualified(b.type) != base && !isBaseClass(base, b.type)))
+      continue;
+    std::optional<bool> r = publicBaseOf(b.type, base, depth + 1);
+    if (r && *r)
+      return true;
+    undecided = undecided || !r;
   }
   return undecided ? std::nullopt : std::optional<bool>(false);
 }
@@ -5844,7 +5811,7 @@ auto GlobalScope::Impl::invocable(const Ty* f, const std::vector<const Ty*>& arg
       if (!out.empty())
         return true;
       std::vector<const Ty*> bases;
-      if (!directBases(cls, def, bases))
+      if (!directBases(cls, def, bases, nullptr, memberOfBases(opSymbols[uint32_t(P::LParen)])))
         return false;
       for (const Ty* b : bases)
       {
@@ -6224,6 +6191,7 @@ bool CheckerError::missesName() const
                             holds(" names no function: ") || holds(", and nothing here gives the type that chooses ") ||
                             holds(" is ambiguous: both bases ") || holds(" is ambiguous: two bases ") || holds("' is ambiguous: the one declared at ") ||
                             said.starts_with("`this` in ") || holds(", and this call gives it none") || said.starts_with("there is no ") ||
+                            said.ends_with(" itself: a class is not complete in its own base clause") ||
                             said.starts_with("a function cannot return ") || said.starts_with("new makes no object of "));
 }
 

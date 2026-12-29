@@ -1,0 +1,37 @@
+// spec: two of the compiler's threads may read one base clause at the same time, each waiting for a function that the other one types: a question about the class in there is answered as one thread alone answers it, without its bases, and is an error only where they change the answer (KPP_TEST_TAKEOVER makes the second thread type isShape<Own> every time)
+// env: KPP_TEST_TAKEOVER=isShape
+// The first thread types Own::kind, looks for isShape in the bases of Own, so it reads the clause of Mix<Own>, which needs the value of
+// Own::kind, so of isShape<Own>. The second one types that, asks whether Own is a Shape, so it reads the clause too, and waits for
+// Own::kind.
+template<bool C, typename X, typename Y> struct Pick
+{
+  using Type = X;
+};
+template<typename X, typename Y> struct Pick<false, X, Y>
+{
+  using Type = Y;
+};
+struct Shape
+{
+  i8 shape[3];
+};
+struct Other
+{
+  i8 other[5];
+};
+constexpr i32 shape(const Shape*) { return 2; }
+constexpr i32 shape(const void*) { return 3; }
+template<typename X> constexpr i32 isShape(X* x) { return shape(x); }
+
+constexpr i32 early = Own::kind();
+template<typename D> struct Mix : Pick<(D::kind() == 3), Other, Shape>::Type {};
+struct Own : Mix<Own>
+{
+  static constexpr i32 kind() { return isShape((Own*)nullptr); }
+};
+
+i32 main()
+{
+  std::println(early, " ", sizeof(Own), " ", isShape((Own*)nullptr), " ", isShape((Shape*)nullptr));
+  return 0;
+}

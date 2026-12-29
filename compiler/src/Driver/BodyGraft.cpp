@@ -3299,6 +3299,11 @@ bool incrementalBuild(Build& kept, Build& now, const std::vector<size_t>& keptAt
     logBuildNote("not incremental: a C header the program imports changed");
     return false;
   }
+  if (kept.global && (kept.global->anyClassAsksItself() || kept.global->anyBaseQuestionLeft()))
+  {
+    logBuildNote("not incremental: the base clause of a class asks about the class itself");
+    return false;
+  }
   size_t sources = 0; // the kept files without the C import, which the request's files have not yet
   for (const auto& p : kept.parsed)
     sources += !p->isImported;

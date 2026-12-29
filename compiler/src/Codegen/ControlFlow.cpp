@@ -40,7 +40,7 @@ auto codegen::Emitter::collectMembers(const Ty* cls, std::vector<const Ty*>& out
   if (!def)
     unsupported(at, "members(T) of a class without a definition");
   TemplateArgs classArgs = global.classArgsOf(cls);
-  for (const Ty* written : withBases ? basesOf(def, classArgs, at) : std::vector<const Ty*>{}) // (ownMembers(T): none)
+  for (const Ty* written : withBases ? basesOf(cls, at) : std::vector<const Ty*>{}) // (ownMembers(T): none)
   {
     const Ty* bt = written ? types.unqualified(types.stripRef(written)) : nullptr;
     if (!isClass(bt))
