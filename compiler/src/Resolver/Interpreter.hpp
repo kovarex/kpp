@@ -445,9 +445,13 @@
     std::vector<std::pair<Decl*, const Ty*>> types;
     std::vector<size_t> values;
   };
-  std::optional<ConstPacks> constPacksIn(Expr* pattern, const TypeContext& ctx);
+  std::optional<ConstPacks> constPacksIn(Node* pattern, const TypeContext& ctx);
   // Element k of the pack that env binds at pack, as the pattern names it: a binding over the pack's.
   ConstBinding constPackElement(std::vector<ConstBinding>& env, size_t pack, size_t k);
+  // Makes elementCtx, a copy of ctx, one for element k of packs: with substitution, ctx's with the template parameter packs bound
+  // to that element, and with the parameter packs' elements over the run's bindings, which the caller takes off again. The type
+  // of the first of those elements; null where packs has none.
+  const Ty* constBindElement(const ConstPacks& packs, size_t k, const TypeContext& ctx, Subst& substitution, TypeContext& elementCtx);
   // The values a pack expansion's pattern gives (a fold's operands too): the pattern once per element, each template
   // parameter pack it names bound to that element's type and each function parameter pack to that element's value. each: is
   // given an element's value as it is evaluated (its place and category last in places and categories), and says whether to
