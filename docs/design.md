@@ -300,10 +300,14 @@ Clang's model, one file at a time with every name declared before its use, canno
   their declarations on, as `f(T& h, Same<decltype(h.count)>*)` and `f(T& h, Same<decltype(h.big)>*)` are, or
   `g(T, Num<i32(sizeof(T))>)` and `g(T, Num<i32(alignof(T))>)`; what their parameters are called does not count, nor an
   alias for what it names, and a parameter of the class around one is what it stands for: in a class made for Host,
-  `Num<i32(X::COUNT + sizeof(U))>` is `Num<i32(Host::COUNT + sizeof(T))>`. Each definition is its own declaration's, a
-  call that both take is ambiguous, a class's own function does not hide the other one that a using-declaration brings
-  in, and two such alias templates of one name are an error. A friend declaration of a function template lets in the one
-  that it writes alone, with the parameters, the result and the requires clause that it has there.
+  `Num<i32(X::COUNT + sizeof(U))>` is `Num<i32(Host::COUNT + sizeof(T))>`. A name counts by what it names, with more or
+  fewer namespaces before it (`shop::Priced<T>` and `::shop::Priced<T>` are the same, `yard::Priced<T>` another), but a
+  function that a call names alone, with an argument that the parameters decide, by the name as it is written, since the
+  argument may bring other functions of it: `decltype(weigh(v))` and `decltype(::weigh(v))` are two. Each definition is
+  its own declaration's, a call that both take is ambiguous, a class's own function does not hide the other one that a
+  using-declaration brings in, and two such alias templates of one name are an error. A friend declaration of a function
+  template lets in the one that it writes alone, with the parameters, the result and the requires clause that it has
+  there.
 - **A plain function and a template of its type are two as well**, and so are two templates whose headers have other
   parameters: `static i32 make();` and `template <typename T> static i32 make();` of one class have each the definition
   that has its header.
