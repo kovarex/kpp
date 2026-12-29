@@ -372,7 +372,11 @@ auto GlobalScope::Impl::indexDecl(Decl* d, Scope* scope) -> void
             return own;
           });
           if (made)
+          {
             ++scopes;
+            std::lock_guard lock(deferredMutex);
+            namespaces.push_back(target);
+          }
         }
       }
       // An anonymous namespace is flattened into the parent; a named inline one is a namespace of

@@ -24,6 +24,7 @@
   };
   Scope root{ScopeKind::Namespace, nullptr, nullptr, 256};
   std::mutex deferredMutex;
+  std::vector<Scope*> namespaces; // every namespace's scope, as the index's threads made them: in no order that two runs share
   std::vector<std::pair<const ParsedFile*, Scope*>> privateScopes; // each file's private names (design.md 15), as indexFile made them
   // Each file's private names in a namespace (design.md 15), as the index made them (namespacePrivateScopeMade).
   std::vector<std::pair<const ParsedFile*, Scope*>> namespacePrivateScopes;
@@ -53,8 +54,8 @@
   std::vector<ParsedFile*> elaboratedFiles; // files with ParsedFile::elaboratedNames, for finishIndex (declareElaborated)
   std::unordered_set<uint32_t> elaboratedSymbols; // the names of those, for a compile server's graft (namedByElaborated)
   std::unordered_set<uint32_t> importedTags; // the names the imported C headers write `struct NAME` (ParsedFile::tagNames)
-  std::vector<std::pair<FunctionDecl*, FunctionDecl*>> externCRedeclarations; // (extern "C" declaration, a later one): sortEntries, decided by finishIndex
-  std::unordered_map<uint32_t, std::vector<FunctionDecl*>> cFunctions; // C functions by name, in every namespace: sortEntries, compared by finishIndex
+  std::vector<std::pair<FunctionDecl*, FunctionDecl*>> externCRedeclarations; // (extern "C" declaration, a later one): linkName, decided by finishIndex
+  std::unordered_map<uint32_t, std::vector<FunctionDecl*>> cFunctions; // C functions declared more than once by name, in every namespace: takeCNames, compared by finishIndex
   std::unordered_map<uint32_t, std::vector<VariableDecl*>> cVariables; // C variables likewise, each declaration: linkCVariables
 
   // `(HANDLE) -1` (also `(T) +x`, `(T) *p`, `(T) &x`), which the parser read as `(HANDLE) - 1`:
@@ -196,7 +197,7 @@
           e.decl = v;
         else if (scope->kind == ScopeKind::Namespace && e.decl && e.decl->kind == NodeKind::VariableDecl &&
                  (e.decl->flags & DF_Extern) && !static_cast<VariableDecl*>(e.decl)->init && !variableDefinitions.count(e.decl))
-          variableDefinitions[e.decl] = v; // `extern Box box;` before it: its definition (as sortEntries links)
+          variableDefinitions[e.decl] = v; // `extern Box box;` before it: its definition (as linkName links)
       }
     Span<Decl*> siblings = f->parent && f->parent->kind == NodeKind::NamespaceDecl ? static_cast<NamespaceDecl*>(f->parent)->decls
                            : f->file ? f->file->decls : Span<Decl*>{};
@@ -621,7 +622,7 @@
   std::deque<NamePart> tagNames; // their names' storage (under draftStorageMutex)
   std::unordered_set<uint32_t> templateParamNames;
   // What each name is declared as anywhere in the program, by its symbol, while finishIndex runs (collectTemplateParamNames).
-  enum : uint8_t { NAMED_Type = 1, NAMED_Concept = 2 };
+  enum : uint8_t { NAMED_Type = 1, NAMED_Concept = 2, NAMED_Parameter = 4 };
   std::vector<uint8_t> namedAs;
   // The template parameters that the parser left open (classifyTemplateParam), for classifyOpenParams: the scope that the name
   // of the type or of the concept is looked up from, and the parameters of the same list.
@@ -632,79 +633,93 @@
     Span<Decl*> siblings;
   };
   std::vector<OpenParam> openParams;
+  // What one thread finds of them, and the names of the template parameters that no other thread found before.
+  struct TemplateNames
+  {
+    std::vector<OpenParam> open;
+    std::vector<uint32_t> parameters;
+  };
   // The scopes of the classes that functions declare with templates among their members (indexFunctionLocalTypes), until those
   // templates' parameters are told (classifyLocalTemplates).
   std::vector<Scope*> localTemplateScopes;
 
-  void noteOpenParams(Span<Decl*> params, Scope* scope)
+  void noteOpenParams(Span<Decl*> params, Scope* scope) { noteOpenParams(openParams, params, scope); }
+  void noteOpenParams(std::vector<OpenParam>& open, Span<Decl*> params, Scope* scope)
   {
     for (Decl* d : params)
     {
       auto* p = static_cast<TemplateParamDecl*>(d);
       if (!p->innerParams.empty() || (p->isType && p->valueType))
-        openParams.push_back({p, scope, params});
+        open.push_back({p, scope, params});
       else if (p->isType)
         noteNamed(p->name, NAMED_Type); // (`template<typename E> struct Bits { template<E Mask> struct Id; };`)
     }
   }
 
-  void noteNamed(uint32_t symbol, uint8_t as)
+  // Whether it was not noted before (several threads note names at once).
+  bool noteNamed(uint32_t symbol, uint8_t as)
   {
-    if (symbol < namedAs.size())
-      namedAs[symbol] |= as;
+    if (symbol >= namedAs.size())
+      return true;
+    std::atomic_ref<uint8_t> named(namedAs[symbol]);
+    return !(named.load(std::memory_order_relaxed) & as) && !(named.fetch_or(as, std::memory_order_relaxed) & as);
   }
 
   // A file's private names are in its own scope, which no entry of the global scope reaches: their templates' parameters
   // too (until 2026-11-30 `private template<i32 N>` kept N a constrained type parameter, so `times<5>(2)` had no candidate,
   // "a call that did not resolve": Unreal's UnrealNames.cpp, CompareDifferentIdsAlphabetically<ESearchCase::IgnoreCase>).
-  void collectTemplateParamNames()
+  void collectTemplateParamNames(unsigned threads)
   {
     namedAs.resize(symbols.size());
-    collectTemplateParamNames(&root);
-    for (auto& [file, own] : privateScopes)
-      collectTemplateParamNames(own);
-    for (auto& [file, own] : namespacePrivateScopes)
-      collectTemplateParamNames(own);
-    for (auto& [audience, own] : audienceScopes)
-      collectTemplateParamNames(own);
+    collectTemplateParamNames(programScopes(), threads);
   }
 
-  // What scope and the scopes inside it declare: the names of the template parameters, those left open, and each name that is a
+  // What these scopes and the scopes inside them declare: the names of the template parameters, those left open, and each name that is a
   // type's or a concept's.
-  void collectTemplateParamNames(Scope* scope)
+  void collectTemplateParamNames(const std::vector<Scope*>& scopes, unsigned threads)
   {
-    auto collect = [&](const Decl* d)
+    auto names = [&](TemplateNames& found, Span<Decl*> params)
     {
-      for (Decl* p : d->templateParams)
-        templateParamNames.insert(static_cast<TemplateParamDecl*>(p)->name);
-      noteOpenParams(d->templateParams, scope);
+      for (Decl* p : params)
+        if (const uint32_t name = static_cast<TemplateParamDecl*>(p)->name; noteNamed(name, NAMED_Parameter))
+          found.parameters.push_back(name);
     };
-    for (Decl* p : scope->templateParams)
-      templateParamNames.insert(static_cast<TemplateParamDecl*>(p)->name);
-    for (Decl* p : scope->headerParams)
-      templateParamNames.insert(static_cast<TemplateParamDecl*>(p)->name);
-    // A class's constructors, conversion functions and friends are no names of its scope (they are reached
-    // through the class): their template parameters are classified here, or `template<Size N>
-    // View(T (&a)[N])` kept N a constrained type parameter and the bound of its array no bound.
-    if (scope->kind == ScopeKind::Class && scope->owner && scope->owner->kind == NodeKind::ClassDecl)
-      for (Decl* m : static_cast<ClassDecl*>(scope->owner)->members)
-        if ((m->flags & DF_Friend) || (m->kind == NodeKind::FunctionDecl && (m->flags & (DF_Constructor | DF_Conversion))))
-          collect(m);
-    for (uint32_t i = 0; i < scope->shardCount; ++i)
-      for (auto& [sym, entries] : scope->shards[i].map)
-        for (const Entry& e : entries)
-        {
-          if (e.decl->kind == NodeKind::ClassDecl || e.decl->kind == NodeKind::EnumDecl || e.decl->kind == NodeKind::UsingAliasDecl ||
-              (e.decl->kind == NodeKind::VariableDecl && (e.decl->flags & DF_Typedef)))
-            noteNamed(sym, NAMED_Type);
-          else if (conceptOf(e.decl))
-            noteNamed(sym, NAMED_Concept);
-          collect(e.decl);
-          if (e.scope && e.scope != scope)
-            collectTemplateParamNames(e.scope); // not a local class's own name in its scope
-        }
-    for (FunctionDecl* f : scope->outOfLineMembers)
-      noteOpenParams(f->templateParams, lexicalScopeOf(f));
+    auto collect = [&](TemplateNames& found, const Decl* d, Scope* scope)
+    {
+      names(found, d->templateParams);
+      noteOpenParams(found.open, d->templateParams, scope);
+    };
+    auto ofName = [&](TemplateNames& found, Scope* scope, uint32_t symbol, const std::vector<Entry>& entries)
+    {
+      for (const Entry& e : entries)
+      {
+        if (e.decl->kind == NodeKind::ClassDecl || e.decl->kind == NodeKind::EnumDecl || e.decl->kind == NodeKind::UsingAliasDecl ||
+            (e.decl->kind == NodeKind::VariableDecl && (e.decl->flags & DF_Typedef)))
+          noteNamed(symbol, NAMED_Type);
+        else if (conceptOf(e.decl))
+          noteNamed(symbol, NAMED_Concept);
+        collect(found, e.decl, scope);
+      }
+    };
+    auto ofScope = [&](TemplateNames& found, Scope* scope)
+    {
+      names(found, scope->templateParams);
+      names(found, scope->headerParams);
+      // A class's constructors, conversion functions and friends are no names of its scope (they are reached
+      // through the class): their template parameters are classified here, or `template<Size N>
+      // View(T (&a)[N])` kept N a constrained type parameter and the bound of its array no bound.
+      if (scope->kind == ScopeKind::Class && scope->owner && scope->owner->kind == NodeKind::ClassDecl)
+        for (Decl* m : static_cast<ClassDecl*>(scope->owner)->members)
+          if ((m->flags & DF_Friend) || (m->kind == NodeKind::FunctionDecl && (m->flags & (DF_Constructor | DF_Conversion))))
+            collect(found, m, scope);
+      for (FunctionDecl* f : scope->outOfLineMembers)
+        noteOpenParams(found.open, f->templateParams, lexicalScopeOf(f));
+    };
+    for (const TemplateNames& found : walkScopes<TemplateNames>(scopes, threads, true, ofName, ofScope))
+    {
+      openParams.insert(openParams.end(), found.open.begin(), found.open.end());
+      templateParamNames.insert(found.parameters.begin(), found.parameters.end());
+    }
   }
 
   // Tells the parameters left open apart, by their names alone (constantByName) all that these tell, before any lookup: one that
@@ -716,6 +731,10 @@
   void classifyOpenParams()
   {
     std::erase_if(openParams, [&](const OpenParam& o) { return classifyTemplateParam(o.param, o.scope, o.siblings, {}, true); });
+    classifyByLookup();
+  }
+  void classifyByLookup()
+  {
     std::stable_sort(openParams.begin(), openParams.end(), [](const OpenParam& a, const OpenParam& b) { return declaredBefore(a.param, b.param); });
     for (const OpenParam& o : openParams)
       classifyTemplateParam(o.param, o.scope, o.siblings);
@@ -728,12 +747,9 @@
   void classifyLocalTemplates()
   {
     std::sort(localTemplateScopes.begin(), localTemplateScopes.end(), [](const Scope* a, const Scope* b) { return declaredBefore(a->owner, b->owner); });
-    for (Scope* s : localTemplateScopes)
-      collectTemplateParamNames(s);
+    collectTemplateParamNames(localTemplateScopes, 1);
     localTemplateScopes.clear();
-    for (const OpenParam& o : openParams)
-      classifyTemplateParam(o.param, o.scope, o.siblings);
-    openParams.clear();
+    classifyByLookup();
   }
 
   // Whether a parameter whose type or concept is written so is a constant one, where the names of the program's types and concepts
@@ -742,7 +758,7 @@
   std::optional<bool> constantByName(const QualifiedName& name) const
   {
     const uint32_t symbol = name.last().symbol;
-    const uint8_t as = symbol < namedAs.size() ? namedAs[symbol] : 0;
+    const uint8_t as = symbol < namedAs.size() ? namedAs[symbol] & (NAMED_Type | NAMED_Concept) : 0;
     if (as)
       return as == (NAMED_Type | NAMED_Concept) ? std::nullopt : std::optional<bool>(as == NAMED_Type);
     return !namedAs.empty() && name.parts.size() == 1 && !name.last().hasTemplateArgs && builtinByName(symbol) ? std::optional<bool>(true) : std::nullopt;

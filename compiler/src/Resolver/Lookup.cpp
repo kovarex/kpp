@@ -48,7 +48,36 @@ auto GlobalScope::Impl::constantSpelling(const Decl* d) -> std::vector<std::stri
   return std::vector<std::string>{};
 }
 
-auto GlobalScope::Impl::sortName(Scope* scope, uint32_t symbol, std::vector<Entry>& entries, bool orderOnly) -> void
+auto GlobalScope::Impl::programScopes() -> std::vector<Scope*>
+{
+  std::vector<Scope*> scopes{&root};
+  scopes.insert(scopes.end(), namespaces.begin(), namespaces.end());
+  for (const auto& [file, own] : privateScopes)
+    scopes.push_back(own);
+  for (const auto& [file, own] : namespacePrivateScopes)
+    scopes.push_back(own);
+  for (const auto& [audience, own] : audienceScopes)
+    scopes.push_back(own);
+  return scopes;
+}
+
+auto GlobalScope::Impl::namePieces(const std::vector<Scope*>& scopes) -> std::vector<NamePiece>
+{
+  std::vector<NamePiece> pieces;
+  for (Scope* s : scopes)
+  {
+    size_t names = 0;
+    for (uint32_t i = 0; i < s->shardCount; ++i)
+      names += s->shards[i].map.size();
+    // (about 128 names each: a thread takes hundreds of pieces, and none is long)
+    const uint32_t step = uint32_t(std::clamp<size_t>(size_t(s->shardCount) * 128 / std::max<size_t>(names, 1), 1, s->shardCount));
+    for (uint32_t i = 0; i < s->shardCount; i += step)
+      pieces.push_back({s, i, std::min(i + step, s->shardCount)});
+  }
+  return pieces;
+}
+
+auto GlobalScope::Impl::putInOrder(std::vector<Entry>& entries) -> void
 {
   if (entries.size() > 1)
     std::stable_sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b)
@@ -56,8 +85,10 @@ auto GlobalScope::Impl::sortName(Scope* scope, uint32_t symbol, std::vector<Entr
       const bool last = isClassSpecialization(b.decl);
       return isClassSpecialization(a.decl) != last ? last : declaredBefore(a.decl, b.decl);
     });
-  if (orderOnly)
-    return;
+}
+
+auto GlobalScope::Impl::linkName(NameLinks& links, Scope* scope, uint32_t symbol, const std::vector<Entry>& entries) -> void
+{
   if (entries.size() > 1 && scope->kind == ScopeKind::Namespace)
   {
     // `extern T name;` and `T name;` in one namespace are one variable: the declaration's
@@ -83,7 +114,7 @@ auto GlobalScope::Impl::sortName(Scope* scope, uint32_t symbol, std::vector<Entr
         if (std::vector<std::string> written; !same && !(written = constantSpelling(e.decl)).empty())
           same = written == constantSpelling(definition);
         if (same)
-          variableDefinitions[e.decl] = definition;
+          links.definitions.push_back({e.decl, definition});
       }
     // `extern "C" TValue* index2addr(lua_State*, int);` then `TValue* index2addr(...) {...}`:
     // a later declaration of a function declared extern "C" with the same parameter types
@@ -98,23 +129,51 @@ auto GlobalScope::Impl::sortName(Scope* scope, uint32_t symbol, std::vector<Entr
           if (e.decl && e.decl != c.decl && e.decl->kind == NodeKind::FunctionDecl && !(e.decl->flags & DF_ExternC) &&
               e.decl->templateParams.empty() &&
               static_cast<FunctionDecl*>(e.decl)->params.size() == static_cast<FunctionDecl*>(c.decl)->params.size())
-            externCRedeclarations.push_back({static_cast<FunctionDecl*>(c.decl), static_cast<FunctionDecl*>(e.decl)});
+            links.redeclarations.push_back({static_cast<FunctionDecl*>(c.decl), static_cast<FunctionDecl*>(e.decl)});
   }
   if (scope->kind == ScopeKind::Namespace)
     for (const Entry& e : entries)
       if (e.decl && e.decl->kind == NodeKind::FunctionDecl && e.decl->templateParams.empty() && isCFunction(static_cast<FunctionDecl*>(e.decl)))
-        cFunctions[symbol].push_back(static_cast<FunctionDecl*>(e.decl));
+        links.cFunctions.push_back({symbol, static_cast<FunctionDecl*>(e.decl)});
   if (scope->kind == ScopeKind::Namespace && std::any_of(entries.begin(), entries.end(), [](const Entry& e)
       { return e.decl && e.decl->kind == NodeKind::VariableDecl && (e.decl->flags & DF_ExternC) && !(e.decl->flags & DF_Typedef); }))
     for (const Entry& e : entries)
       if (e.decl && e.decl->kind == NodeKind::VariableDecl)
-        cVariables[symbol].push_back(static_cast<VariableDecl*>(e.decl));
+        links.cVariables.push_back({symbol, static_cast<VariableDecl*>(e.decl)});
   // A class template's specialisations among them: its instances may be one (resolveSpecialization).
   if (std::any_of(entries.begin(), entries.end(), [](const Entry& e)
                   { return e.decl && e.decl->kind == NodeKind::ClassDecl && (e.decl->flags & DF_Specialization); }))
     for (const Entry& e : entries)
       if (e.decl && e.decl->kind == NodeKind::ClassDecl && !(e.decl->flags & DF_Specialization))
-        e.decl->attributes |= ATTR_Specialized;
+        std::atomic_ref(e.decl->attributes).fetch_or(ATTR_Specialized, std::memory_order_relaxed);
+}
+
+auto GlobalScope::Impl::takeLinks(const NameLinks& links) -> void
+{
+  for (auto [declaration, definition] : links.definitions)
+    variableDefinitions[declaration] = definition;
+  externCRedeclarations.insert(externCRedeclarations.end(), links.redeclarations.begin(), links.redeclarations.end());
+}
+
+auto GlobalScope::Impl::takeCNames(const std::vector<const NameLinks*>& parts) -> void
+{
+  // (Only the names with several declarations: the C headers that a program imports have tens of thousands of functions, nearly each
+  // declared once.)
+  auto take = [&](auto list, auto& table)
+  {
+    std::vector<uint8_t> declared(symbols.size()); // each name's declarations, 2 for more
+    for (const NameLinks* links : parts)
+      for (const auto& [symbol, d] : links->*list)
+        declared[symbol] = std::min(declared[symbol] + 1, 2);
+    for (const NameLinks* links : parts)
+      for (const auto& [symbol, d] : links->*list)
+        if (declared[symbol] > 1)
+          table[symbol].push_back(d);
+    for (auto& [symbol, declarations] : table)
+      std::sort(declarations.begin(), declarations.end(), declaredBefore);
+  };
+  take(&NameLinks::cFunctions, cFunctions);
+  take(&NameLinks::cVariables, cVariables);
 }
 
 auto GlobalScope::Impl::linkCVariables() -> void
@@ -122,9 +181,6 @@ auto GlobalScope::Impl::linkCVariables() -> void
   std::vector<std::pair<VariableDecl*, VariableDecl*>> twice; // a second definition and the first one
   for (auto& [symbol, declarations] : cVariables)
   {
-    if (declarations.size() < 2)
-      continue;
-    std::sort(declarations.begin(), declarations.end(), declaredBefore);
     auto declares = [](const VariableDecl* v) { return (v->flags & DF_Extern) && !v->init; };
     VariableDecl* definition = nullptr;
     for (VariableDecl* v : declarations)
@@ -137,7 +193,7 @@ auto GlobalScope::Impl::linkCVariables() -> void
       else if (lexicalScopeOf(v) == lexicalScopeOf(definition))
         ; // (topLevelClashes')
       else if (std::vector<std::string> written = constantSpelling(v); !written.empty() && written == constantSpelling(definition))
-        variableDefinitions[v] = definition; // one constant written alike in two places (as sortName links)
+        variableDefinitions[v] = definition; // one constant written alike in two places (as linkName links)
       else if (!v->when && !definition->when)
         twice.push_back({v, definition});
     }
@@ -168,19 +224,15 @@ auto GlobalScope::Impl::sortRelations(Scope* scope) -> void
             [&](const Scope* a, const Scope* b) { return symbols.name(a->name) < symbols.name(b->name); });
 }
 
-auto GlobalScope::Impl::sortEntries(Scope* scope, std::unordered_set<Scope*>& seen, bool orderOnly) -> void
+auto GlobalScope::Impl::sortEntries(const std::vector<Scope*>& scopes) -> void
 {
-  if (!seen.insert(scope).second)
-    return;
-  for (uint32_t i = 0; i < scope->shardCount; ++i)
-    for (auto& [symbol, entries] : scope->shards[i].map)
-    {
-      sortName(scope, symbol, entries, orderOnly);
-      for (const Entry& e : entries)
-        if (e.scope && e.scope->kind != ScopeKind::Enum)
-          sortEntries(e.scope, seen, orderOnly);
-    }
-  sortRelations(scope);
+  auto ofName = [&](NameLinks& links, Scope* scope, uint32_t symbol, std::vector<Entry>& entries)
+  {
+    putInOrder(entries);
+    linkName(links, scope, symbol, entries);
+  };
+  for (const NameLinks& links : walkScopes<NameLinks>(scopes, 1, false, ofName, [&](NameLinks&, Scope* scope) { sortRelations(scope); }))
+    takeLinks(links);
 }
 
 auto GlobalScope::Impl::sortAdded(const std::vector<std::pair<Scope*, uint32_t>>& added, const std::vector<FunctionDecl*>& attached) -> void
@@ -189,13 +241,18 @@ auto GlobalScope::Impl::sortAdded(const std::vector<std::pair<Scope*, uint32_t>>
   std::sort(names.begin(), names.end()); // (each name once: what sorting one does, no other's order changes)
   names.erase(std::unique(names.begin(), names.end()), names.end());
   std::vector<Scope*> scopes;
+  NameLinks links;
   for (auto [scope, symbol] : names)
   {
     Scope::Shard& shard = scope->shardFor(symbol);
     if (auto it = shard.map.find(symbol); it != shard.map.end())
-      sortName(scope, symbol, it->second, false);
+    {
+      putInOrder(it->second);
+      linkName(links, scope, symbol, it->second);
+    }
     scopes.push_back(scope);
   }
+  takeLinks(links);
   for (FunctionDecl* f : attached)
     if (auto it = outOfLineScope.find(f); it != outOfLineScope.end())
       scopes.push_back(it->second);
@@ -1025,12 +1082,9 @@ auto GlobalScope::Impl::ensureBases(Scope* cls, int depth) -> void
     ++lookupCuts;
 }
 
-auto GlobalScope::Impl::breakBaseCycles(const std::unordered_set<Scope*>& scopes) -> void
+auto GlobalScope::Impl::breakBaseCycles(std::vector<Scope*> classes) -> void
 {
-  std::vector<Scope*> classes;
-  for (Scope* s : scopes)
-    if (s->kind == ScopeKind::Class && !s->baseTypes.empty() && s->owner && s->owner->kind == NodeKind::ClassDecl && !(s->owner->file && s->owner->file->isImported))
-      classes.push_back(s);
+  std::erase_if(classes, [](const Scope* s) { return !s->owner || s->owner->kind != NodeKind::ClassDecl || (s->owner->file && s->owner->file->isImported); });
   std::sort(classes.begin(), classes.end(), [](Scope* a, Scope* b) { return declaredBefore(a->owner, b->owner); });
   // A template's instances can end the cycle where one of them is a specialization of its own.
   auto hasSpecialization = [&](Scope* c)
@@ -1169,12 +1223,12 @@ auto GlobalScope::Impl::ensureUsing(Scope* ns, int depth) -> void
   ++lookupCuts;
 }
 
-auto GlobalScope::Impl::resolveUsingDirectives(const std::unordered_set<Scope*>& scopes) -> void
+auto GlobalScope::Impl::resolveUsingDirectives(const std::vector<Scope*>& scopes) -> void
 {
   std::vector<Scope*> namespaces;
   std::vector<std::pair<UsingDirectiveDecl*, Scope*>> left;
   for (Scope* s : scopes)
-    if (s->kind == ScopeKind::Namespace && s->usingState.load(std::memory_order_relaxed) == 0)
+    if (s->usingState.load(std::memory_order_relaxed) == 0)
       for (UsingDirectiveDecl* u : s->usingDirectives)
         left.push_back({u, s});
   std::sort(left.begin(), left.end(), [](const auto& a, const auto& b) { return declaredBefore(a.first, b.first); });
@@ -4118,45 +4172,37 @@ auto GlobalScope::Impl::lookupInScopeOrPrivate(Scope* s, Scope* context, uint32_
   return true;
 }
 
-auto GlobalScope::Impl::everyNamespace() -> std::vector<Scope*>
+auto GlobalScope::Impl::reportSpecializationsOfNothing(std::vector<std::pair<Scope*, uint32_t>> names) -> void
 {
-  std::vector<Scope*> namespaces{&root};
-  std::unordered_set<Scope*> listed{&root};
-  for (size_t n = 0; n < namespaces.size(); ++n)
-    for (uint32_t i = 0; i < namespaces[n]->shardCount; ++i)
-      for (const auto& [symbol, entries] : namespaces[n]->shards[i].map)
-        for (const Entry& e : entries)
-          if (e.scope && e.scope->kind == ScopeKind::Namespace && e.scope->parent == namespaces[n] && listed.insert(e.scope).second)
-            namespaces.push_back(e.scope);
-  return namespaces;
-}
-
-auto GlobalScope::Impl::reportSpecializationsOfNothing() -> void
-{
-  auto isSpecialization = [](const Entry& e) { return e.decl && e.decl->kind == NodeKind::ClassDecl && (e.decl->flags & DF_Specialization); };
+  // (a private name's scope is no namespace of the program's: a specialization there may be one of a wider name's template)
+  std::erase_if(names, [](const auto& name)
+  {
+    const Scope* s = name.first;
+    while (s && !s->privateTo && !s->audience)
+      s = s->parent;
+    return s != nullptr;
+  });
+  auto first = [](const auto& name) { return name.first->find(name.second)->front().decl; };
+  std::sort(names.begin(), names.end(), [&](const auto& a, const auto& b) { return declaredBefore(first(a), first(b)); });
   std::vector<std::pair<Scope*, uint32_t>> ofNothing;
-  for (Scope* ns : everyNamespace())
-    for (uint32_t i = 0; i < ns->shardCount; ++i)
-      for (auto& [symbol, entries] : ns->shards[i].map)
+  for (auto [ns, symbol] : names)
+  {
+    // (one in a named inline namespace of this one is its too)
+    if (Lookup l; std::any_of(ns->inlineScopes.begin(), ns->inlineScopes.end(), [&](Scope* s) { return lookupInScope(s, symbol, l, 0); }))
+      continue;
+    std::string name(symbols.name(symbol));
+    for (const Entry& e : *ns->find(symbol))
+      if (e.decl->file && !e.decl->file->isLibrary && !e.decl->file->isImported)
       {
-        if (entries.empty() || !std::all_of(entries.begin(), entries.end(), isSpecialization))
-          continue;
-        // (one in a named inline namespace of this one is its too)
-        if (Lookup l; std::any_of(ns->inlineScopes.begin(), ns->inlineScopes.end(), [&](Scope* s) { return lookupInScope(s, symbol, l, 0); }))
-          continue;
-        std::string name(symbols.name(symbol));
-        for (const Entry& e : entries)
-          if (e.decl->file && !e.decl->file->isLibrary && !e.decl->file->isImported)
-          {
-            // (private to another file, or to an audience this one is not in, design.md 15)
-            std::string hidden = hiddenBy(symbol, e.decl->file, nullptr, ns);
-            reportCheckerError(e.decl->file, e.decl->token,
-                               "'" + name + "' is " + (hidden.empty() ? "not declared" : "private to " + hidden) +
-                                 (ns == &root && stdScope && stdScope->find(symbol) ? "; did you mean std::" + name + "?" : "") +
-                                 " (a specialization names its template)");
-            ofNothing.push_back({ns, symbol});
-          }
+        // (private to another file, or to an audience this one is not in, design.md 15)
+        std::string hidden = hiddenBy(symbol, e.decl->file, nullptr, ns);
+        reportCheckerError(e.decl->file, e.decl->token,
+                           "'" + name + "' is " + (hidden.empty() ? "not declared" : "private to " + hidden) +
+                             (ns == &root && stdScope && stdScope->find(symbol) ? "; did you mean std::" + name + "?" : "") +
+                             " (a specialization names its template)");
+        ofNothing.push_back({ns, symbol});
       }
+  }
   // (they name nothing: the template that another file or a list of functions and classes has of the name stays alone for its code)
   for (auto [ns, symbol] : ofNothing)
     ns->shardFor(symbol).map.erase(symbol);

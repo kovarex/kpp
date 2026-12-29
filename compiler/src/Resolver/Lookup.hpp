@@ -10,17 +10,73 @@
   // keywords, punctuation: nothing in it means something else in another file), or nothing.
   static std::vector<std::string> constantSpelling(const Decl* d);
 
+  // The global scope, every namespace's, and those of the private names that files, packages, libraries and lists of functions and
+  // classes have, in no order that two runs share: the entries of these lead to every scope that a name of the program has.
+  std::vector<Scope*> programScopes();
+  // Some of a scope's names, those of its shards from `from` to before `to`: what a thread takes at once of a walk over scopes.
+  struct NamePiece
+  {
+    Scope* scope;
+    uint32_t from, to;
+  };
+  static std::vector<NamePiece> namePieces(const std::vector<Scope*>& scopes);
+  // Goes over these scopes and those that their entries lead to, the enumerations' only if asked, each once, on up to `threads` threads:
+  // ofName(found, scope, symbol, entries) with each name of a scope, ofScope(found, scope) once with the scope. What is found is
+  // given in parts, one for each piece, in the order of `scopes`. Until 2026-12-29 the index's end went over all names six times on one
+  // thread: with what it does at each, 0.23 s of the 4.7 s that a program of 4,600 files takes to build from scratch on 32 threads.
+  template<typename Found, typename OfName, typename OfScope>
+  std::vector<Found> walkScopes(const std::vector<Scope*>& scopes, unsigned threads, bool enumerations, const OfName& ofName, const OfScope& ofScope)
+  {
+    const uint32_t walk = ++scopeWalks;
+    for (Scope* s : scopes)
+      s->walked.store(walk, std::memory_order_relaxed);
+    const std::vector<NamePiece> pieces = namePieces(scopes);
+    std::vector<Found> out(pieces.size());
+    parallelFor(pieces.size(), threads, [&](size_t i)
+    {
+      Found found;
+      auto over = [&](const auto& self, const NamePiece& piece) -> void
+      {
+        for (uint32_t k = piece.from; k < piece.to; ++k)
+          for (auto& [symbol, entries] : piece.scope->shards[k].map)
+          {
+            ofName(found, piece.scope, symbol, entries);
+            for (const Entry& e : entries)
+              if (e.scope && (enumerations || e.scope->kind != ScopeKind::Enum) && e.scope->walked.exchange(walk, std::memory_order_relaxed) != walk)
+                self(self, {e.scope, 0, e.scope->shardCount});
+          }
+        if (piece.to == piece.scope->shardCount)
+          ofScope(found, piece.scope);
+      };
+      over(over, pieces[i]);
+      out[i] = std::move(found);
+    });
+    return out;
+  }
+  uint32_t scopeWalks = 0;
+
   // Puts what the parallel index phase appended in declaration order: the entries of each name
-  // (so that pick() and overload ties do not depend on which thread got there first), the
-  // using-directives, `using enum`s and out-of-line members. orderOnly does only that, which a second
-  // call repeats unchanged; without it the entries of a namespace are also read once (one variable's
-  // declarations, a C function's redeclarations, the C functions, the specialised templates).
-  void sortEntries(Scope* scope, std::unordered_set<Scope*>& seen, bool orderOnly = false);
-  // One name's part of it, but for the scopes the name's entries own, and one scope's, but for its names.
-  void sortName(Scope* scope, uint32_t symbol, std::vector<Entry>& entries, bool orderOnly);
+  // (so that pick() and overload ties do not depend on which thread got there first), and a scope's
+  // using-directives, `using enum`s and out-of-line members. A second call changes nothing.
+  static void putInOrder(std::vector<Entry>& entries);
   void sortRelations(Scope* scope);
+  // What the entries of a name, in their order, say of the program: one variable's declarations, a C function's redeclarations, the C
+  // functions and variables. (And the specialized templates, marked at once.) Taken into the tables by one thread, takeLinks.
+  struct NameLinks
+  {
+    std::vector<std::pair<Decl*, VariableDecl*>> definitions;            // for variableDefinitions
+    std::vector<std::pair<FunctionDecl*, FunctionDecl*>> redeclarations; // for externCRedeclarations
+    std::vector<std::pair<uint32_t, FunctionDecl*>> cFunctions;          // for takeCNames
+    std::vector<std::pair<uint32_t, VariableDecl*>> cVariables;
+  };
+  void linkName(NameLinks& links, Scope* scope, uint32_t symbol, const std::vector<Entry>& entries);
+  void takeLinks(const NameLinks& links);
+  // The C functions and variables that have several declarations, wherever these are: each name's in the order of the declarations.
+  void takeCNames(const std::vector<const NameLinks*>& parts);
+  // All of it for scopes that an edit indexed, on this thread.
+  void sortEntries(const std::vector<Scope*>& scopes);
   // A variable of C linkage is one variable whatever namespaces declare it (C++ [dcl.link] 6), as a C function is one function:
-  // each declaration of the name is linked to the definition that another namespace has (definitionOf), as sortName links those
+  // each declaration of the name is linked to the definition that another namespace has (definitionOf), as linkName links those
   // of one namespace. Until 2026-12-23 a declaration without one in its own namespace was taken for a C library's variable, and
   // clang refused a module that had both: a release build, whose modules define what they read (Blender's bpy.cc and
   // space_sequencer.cc). A second definition is an error.
@@ -214,13 +270,13 @@
   // A class that is its own base (`struct A : B {}; struct B : A {};`, C++'s incomplete base) is an error at the class, and
   // that base goes, so that what follows bases reaches an end; of the classes the index reached, single-threaded, at
   // the index's end. A cycle through a plain class only: of templates alone, the instances made say so (directBases' limit).
-  void breakBaseCycles(const std::unordered_set<Scope*>& scopes);
+  void breakBaseCycles(std::vector<Scope*> classes);
 
   void ensureUsing(Scope* ns, int depth);
   // Every namespace's using-directives, resolved before anything else looks a name up (finishIndex, single-threaded): each
   // directive's name through the directives found so far, in declaration order, and those that name nothing again until
   // nothing more is found (`using namespace outer; using namespace inner;` with outer::inner).
-  void resolveUsingDirectives(const std::unordered_set<Scope*>& scopes);
+  void resolveUsingDirectives(const std::vector<Scope*>& scopes);
   // The namespaces that s's using-directives nominate (while resolveUsingDirectives runs, those found so far).
   const std::vector<Scope*>& nominatedBy(Scope* s, int depth);
   // The namespace that a using-directive's name names from context ([basic.lookup.udir] 1: only namespaces are considered, so
@@ -801,10 +857,9 @@
   // the lookup from context is made for declares there (design.md 15), which hide the others there.
   bool lookupInScopeOrPrivate(Scope* s, Scope* context, uint32_t symbol, Lookup& out, int depth, const LocalStack* locals = nullptr);
 
-  // A class specialization whose template nothing in its namespace declares: an error (one in std is std::X).
-  void reportSpecializationsOfNothing();
-  // The global scope and every namespace in it, each one scope however many blocks open it (not the private names' scopes).
-  std::vector<Scope*> everyNamespace();
+  // A class specialization whose template nothing in its namespace declares: an error (one in std is std::X). names: those that only
+  // specializations have, with their scopes.
+  void reportSpecializationsOfNothing(std::vector<std::pair<Scope*, uint32_t>> names);
 
   Lookup lookupWritten(const QualifiedName& name, Scope* context, const LocalStack* locals, int depth, const Subst* subst = nullptr,
                        const std::vector<Decl*>* elementPacks = nullptr, uint32_t elementIndex = 0);

@@ -166,10 +166,6 @@ struct Scope
       NotedEntries::now->push_back({this, symbol});
     return ns;
   }
-  Scope* getOrCreateNamespace(uint32_t symbol, Decl* owner)
-  {
-    return getOrCreateNamespaceWith(symbol, [owner](Scope*) { return owner; });
-  }
 
   ScopeKind kind;
   Scope* parent;
@@ -181,6 +177,7 @@ struct Scope
   uint32_t id = nextScopeId.fetch_add(1, std::memory_order_relaxed); // what a lookup in it is recorded with (memberName)
   std::unique_ptr<Shard[]> shards;
   uint32_t shardCount;
+  std::atomic<uint32_t> walked{0}; // The number of the last walk over scopes that came here (GlobalScope::Impl::walkScopes).
 
   // Lazily resolved relations (phase 2).
   // A member class's that is defined outside its class template: its definition's own header, whose names stand for the

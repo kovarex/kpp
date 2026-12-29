@@ -467,13 +467,17 @@ public:
   void traceLine(const std::string& fileSuffix, uint32_t line);
 
   // Phase 1, thread-safe: index all top-level declarations of one file.
-  void indexFile(ParsedFile& file);
-  // After all files are indexed: attach out-of-line class definitions (`struct A::B {}`).
-  void finishIndex();
+  void indexFile(ParsedFile& file, size_t count = SIZE_MAX); // (count: of its declarations only the first count, the others by indexImported)
+  // The declarations [from, to) of the C headers' file, which are all global: a program's index takes that file in pieces, on several
+  // threads (a program of 4,600 files imports 93,000 declarations, which one thread indexed for 50 ms after the last other file).
+  void indexImported(ParsedFile& file, size_t from, size_t to);
+  // After all files are indexed: attach out-of-line class definitions (`struct A::B {}`). On up to `threads` threads where it goes over
+  // every name.
+  void finishIndex(unsigned threads = 1);
   // After finishIndex: the errors for top-level names the program declares again although the
   // standard library declares them (design.md, "One global scope, so clashes are errors"), one
   // `path:line: error: ...` line each, sorted.
-  std::vector<std::string> topLevelClashes();
+  std::vector<std::string> topLevelClashes(unsigned threads = 1);
   // Phase 2, thread-safe and read-only on the scope tree: resolve and type one file.
   void resolveFile(ParsedFile& file, const std::vector<Token>& tokens, std::string_view text, ResolveStats& stats);
   // After the checker (and the code generator, which asks it for instance bodies) is done: the

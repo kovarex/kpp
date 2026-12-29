@@ -55,7 +55,13 @@ GlobalScope::~GlobalScope()
   delete impl;
 }
 
-void GlobalScope::indexFile(ParsedFile& file)
+void GlobalScope::indexImported(ParsedFile& file, size_t from, size_t to)
+{
+  for (size_t i = from; i < std::min<size_t>(to, file.decls.size()); ++i)
+    impl->indexDecl(file.decls[i], &impl->root);
+}
+
+void GlobalScope::indexFile(ParsedFile& file, size_t count)
 {
   // A file's private names (design.md 15) are a scope of their own, the file's view of the global scope, which the
   // lookups made for the file reach first (ParsedFile::privateScope); every other declaration is global.
@@ -82,9 +88,12 @@ void GlobalScope::indexFile(ParsedFile& file)
     ns->decls = file.decls;
     for (Decl* d : file.decls)
       d->parent = ns;
-    top = impl->root.getOrCreateNamespace(file.libraryScope, ns);
+    bool made = false;
+    top = impl->root.getOrCreateNamespaceWith(file.libraryScope, [&](Scope*) -> Decl* { return made = true, ns; });
     ns->ownScope = top;
     std::lock_guard lock(impl->deferredMutex);
+    if (made)
+      impl->namespaces.push_back(top);
     if (!top->library)
     {
       top->library = true; // (whichever namespace of the name came first: the program's is an error, topLevelClashes)
@@ -127,7 +136,7 @@ void GlobalScope::indexFile(ParsedFile& file)
   file.audience = impl->audienceOf(file);
   for (ParsedFile::AudienceList& list : file.audienceLists)
     list.audience = nullptr; // (a file indexed again, by another program)
-  for (Decl* d : file.decls)
+  for (Decl* d : Span<Decl*>{file.decls.data, uint32_t(std::min<size_t>(count, file.decls.size()))})
     impl->indexDecl(d, d->filePrivate ? file.privateScope : d->audience ? impl->audienceScopeMade(impl->audienceMade(d, top), top) : top);
   if (!file.audienceLists.empty())
   {
@@ -236,7 +245,7 @@ static bool headerIsSpecializations(const ClassDecl* c, Span<Decl*> outer)
   return true;
 }
 
-void GlobalScope::finishIndex()
+void GlobalScope::finishIndex(unsigned threads)
 {
   // The index phase appended to these from several threads: in declaration order, what follows
   // is the same in every run.
@@ -251,17 +260,25 @@ void GlobalScope::finishIndex()
   // first entry (with several threads indexing, the first to arrive; a qualified class defined in a class template's
   // partial specialization went to that one: a name in its body found that entry's member in one run and nothing in the
   // next, kpp's check of Blender's conversion, Eigen's SparseBlock).
+  auto joined = [](const std::vector<std::vector<Scope*>>& parts)
   {
-    std::unordered_set<Scope*> ordered;
-    impl->sortEntries(&impl->root, ordered, true);
-    for (auto& [file, own] : impl->privateScopes)
-      impl->sortEntries(own, ordered, true);
-    for (auto& [file, own] : impl->namespacePrivateScopes)
-      impl->sortEntries(own, ordered, true);
-    for (auto& [audience, own] : impl->audienceScopes)
-      impl->sortEntries(own, ordered, true);
-    impl->resolveUsingDirectives(ordered);
-  }
+    std::vector<Scope*> all;
+    for (const std::vector<Scope*>& part : parts)
+      all.insert(all.end(), part.begin(), part.end());
+    return all;
+  };
+  auto inOrder = [&] // (gives the namespaces with using-directives)
+  {
+    auto ofName = [](std::vector<Scope*>&, Scope*, uint32_t, std::vector<Entry>& entries) { Impl::putInOrder(entries); };
+    auto ofScope = [&](std::vector<Scope*>& nominating, Scope* s)
+    {
+      impl->sortRelations(s);
+      if (s->kind == ScopeKind::Namespace && !s->usingDirectives.empty())
+        nominating.push_back(s);
+    };
+    return joined(impl->walkScopes<std::vector<Scope*>>(impl->programScopes(), threads, false, ofName, ofScope));
+  };
+  impl->resolveUsingDirectives(inOrder());
   // `struct A::B { ... }`: resolve A, then index B inside it. Repeat for nested chains.
   for (int round = 0; round < 4 && !impl->deferredQualified.empty(); ++round)
   {
@@ -423,17 +440,8 @@ void GlobalScope::finishIndex()
                            std::string_view(audience.root), placeOf(a.second));
   };
   std::sort(impl->audienceScopes.begin(), impl->audienceScopes.end(), [&](const auto& a, const auto& b) { return orderOf(a) < orderOf(b); });
-  {
-    std::unordered_set<Scope*> ordered;
-    impl->sortEntries(&impl->root, ordered, true);
-    for (auto& [file, own] : impl->privateScopes)
-      impl->sortEntries(own, ordered, true);
-    for (auto& [file, own] : impl->namespacePrivateScopes)
-      impl->sortEntries(own, ordered, true);
-    for (auto& [audience, own] : impl->audienceScopes)
-      impl->sortEntries(own, ordered, true);
-  }
-  impl->collectTemplateParamNames();
+  inOrder();
+  impl->collectTemplateParamNames(threads);
   for (auto& [f, context] : impl->deferredFunctions)
     impl->noteOpenParams(f->templateParams, impl->lexicalScopeOf(f));
   for (auto& [v, context] : impl->deferredVariables)
@@ -601,21 +609,52 @@ void GlobalScope::finishIndex()
     for (LambdaExpr* l : file->typedLambdas)
       impl->indexOwnFunction(l);
   impl->resolveAudienceLists();
-  impl->reportSpecializationsOfNothing();
-  std::unordered_set<Scope*> seen;
-  impl->sortEntries(&impl->root, seen);
+  // The names in order once more, with what was indexed since, and what their entries say.
+  struct Sorted
+  {
+    Impl::NameLinks links;
+    std::vector<Scope*> nominating, derived;                  // the namespaces with using-directives, the classes with bases
+    std::vector<std::pair<Scope*, uint32_t>> specializations; // the names that only specializations of class templates have
+  };
+  auto ofName = [&](Sorted& found, Scope* s, uint32_t symbol, std::vector<Entry>& entries)
+  {
+    Impl::putInOrder(entries);
+    impl->linkName(found.links, s, symbol, entries);
+    if (s->kind == ScopeKind::Namespace && !entries.empty() && isClassSpecialization(entries.front().decl))
+      found.specializations.push_back({s, symbol});
+  };
+  auto ofScope = [&](Sorted& found, Scope* s)
+  {
+    impl->sortRelations(s);
+    if (s->kind == ScopeKind::Namespace && !s->usingDirectives.empty())
+      found.nominating.push_back(s);
+    if (s->kind == ScopeKind::Class && !s->baseTypes.empty())
+      found.derived.push_back(s);
+  };
+  const std::vector<Sorted> sorted = impl->walkScopes<Sorted>(impl->programScopes(), threads, false, ofName, ofScope);
+  std::vector<const Impl::NameLinks*> links;
+  std::vector<Scope*> withUsings, derived;
+  std::vector<std::pair<Scope*, uint32_t>> specializations;
+  for (const Sorted& part : sorted)
+  {
+    links.push_back(&part.links);
+    impl->takeLinks(part.links);
+    withUsings.insert(withUsings.end(), part.nominating.begin(), part.nominating.end());
+    derived.insert(derived.end(), part.derived.begin(), part.derived.end());
+    specializations.insert(specializations.end(), part.specializations.begin(), part.specializations.end());
+  }
+  std::sort(impl->externCRedeclarations.begin(), impl->externCRedeclarations.end(), [](const auto& a, const auto& b)
+  {
+    return a.first != b.first ? Impl::declaredBefore(a.first, b.first) : Impl::declaredBefore(a.second, b.second);
+  });
+  impl->takeCNames(links);
+  impl->reportSpecializationsOfNothing(std::move(specializations));
   std::sort(impl->libraryScopes.begin(), impl->libraryScopes.end(),
             [&](const Scope* a, const Scope* b) { return impl->symbols.name(a->name) < impl->symbols.name(b->name); });
   std::sort(impl->programNamespaces.begin(), impl->programNamespaces.end(),
             [](const NamespaceDecl* a, const NamespaceDecl* b) { return std::make_pair(a->file->index, a->token) < std::make_pair(b->file->index, b->token); });
-  for (auto& [file, own] : impl->privateScopes)
-    impl->sortEntries(own, seen);
-  for (auto& [file, own] : impl->namespacePrivateScopes)
-    impl->sortEntries(own, seen);
-  for (auto& [audience, own] : impl->audienceScopes)
-    impl->sortEntries(own, seen);
   impl->linkCVariables();
-  impl->collectTemplateParamNames();
+  impl->collectTemplateParamNames(threads);
   // An out-of-line static data member of a class template (`template <typename E, E First> i32 Range<E, First>::count =
   // ...;`), which no scope's entry is: its constant parameters of a named type, as a member function's (outOfLineMembers);
   // until 2026-12-01 First stayed a type parameter constrained by E.
@@ -631,10 +670,6 @@ void GlobalScope::finishIndex()
   impl->scopesWithUsingEnums.clear();
   // `using namespace X;` in namespaces likewise: resolved lazily, a lookup on another thread while
   // they were being resolved went on without them (a name found in one run and not the next).
-  std::vector<Scope*> withUsings;
-  for (Scope* s : seen)
-    if (s->kind == ScopeKind::Namespace && !s->usingDirectives.empty())
-      withUsings.push_back(s);
   std::sort(withUsings.begin(), withUsings.end(), [](Scope* a, Scope* b)
   {
     return a->owner && b->owner ? Impl::declaredBefore(a->owner, b->owner) : !a->owner && b->owner;
@@ -653,7 +688,7 @@ void GlobalScope::finishIndex()
       impl->declareElaborated(*file, e);
   }
   impl->elaboratedFiles.clear();
-  impl->breakBaseCycles(seen);
+  impl->breakBaseCycles(std::move(derived));
   // Deduction guides, by the class template each names: a function (template) of the guide's
   // parameters returning the class it gives, for class template argument deduction to try.
   std::stable_sort(impl->deferredGuides.begin(), impl->deferredGuides.end(), byDecl);
@@ -2304,7 +2339,7 @@ namespace
   }
 }
 
-std::vector<std::string> GlobalScope::topLevelClashes()
+std::vector<std::string> GlobalScope::topLevelClashes(unsigned threads)
 {
   std::vector<std::string> out;
   Scope& root = impl->root;
@@ -2448,117 +2483,118 @@ std::vector<std::string> GlobalScope::topLevelClashes()
         break;
       }
   // The global namespace and every namespace in it (each one scope however many blocks open it):
-  // a namespace's members are names of the program as the global ones are.
-  std::vector<Scope*> namespaces = impl->everyNamespace();
-  // Each file's private names (design.md 15), among themselves: they hide the global ones and never
-  // meet another file's.
-  for (auto& [file, own] : impl->privateScopes)
-    namespaces.push_back(own);
-  for (auto& [file, own] : impl->namespacePrivateScopes)
-    namespaces.push_back(own);
-  // Each package's and library's (design.md 15), likewise: two files' of one package clash, two packages' never meet.
-  for (auto& [audience, own] : impl->audienceScopes)
-    namespaces.push_back(own);
-  for (Scope* scope : namespaces)
-    for (uint32_t i = 0; i < scope->shardCount; ++i)
-      for (const auto& [symbol, entries] : scope->shards[i].map)
+  // a namespace's members are names of the program as the global ones are. Each file's private names
+  // (design.md 15), among themselves: they hide the global ones and never meet another file's. Each package's
+  // and library's, likewise: two files' of one package clash, two packages' never meet.
+  const std::vector<Impl::NamePiece> pieces = Impl::namePieces(impl->programScopes());
+  std::vector<std::vector<std::pair<uint32_t, const std::vector<Entry>*>>> declaredAgain(pieces.size()); // the names with several entries
+  parallelFor(pieces.size(), threads, [&](size_t i)
+  {
+    std::vector<std::pair<uint32_t, const std::vector<Entry>*>> found;
+    for (uint32_t k = pieces[i].from; k < pieces[i].to; ++k)
+      for (const auto& [symbol, entries] : pieces[i].scope->shards[k].map)
+        if (entries.size() > 1)
+          found.push_back({symbol, &entries});
+    declaredAgain[i] = std::move(found);
+  });
+  for (const auto& names : declaredAgain)
+    for (const auto& [symbol, declared] : names)
+    {
+      const std::vector<Entry>& entries = *declared;
+      const Decl* library = nullptr;
+      for (const Entry& e : entries)
+        if (!library && e.decl->file && e.decl->file->isLibrary && claimsTopLevelName(e.decl))
+          library = e.decl;
+      // A using-declaration of a declaration of the name in this same scope declares it again, no other entity
+      // (gflags' DEFINE_string: `namespace fLS { extern clstring& FLAGS_x; using fLS::FLAGS_x; clstring& FLAGS_x =
+      // ...; }`; a converted `using FILE;` of C's FILE), and one that names nothing is an error of its own.
+      auto again = [&](const Decl* d)
       {
-        if (entries.size() < 2)
+        if (d->kind != NodeKind::UsingNameDecl)
+          return false;
+        const Decl* target = impl->throughUsing(const_cast<Decl*>(d), 0);
+        return target == d || std::any_of(entries.begin(), entries.end(), [&](const Entry& o) { return o.decl == target; });
+      };
+      // The program's own declarations of the name, in source order (the order of indexing varies).
+      std::vector<const Decl*> program;
+      for (const Entry& e : entries)
+        if (e.decl->file && !e.decl->file->isLibrary && !e.decl->file->isImported && claimsTopLevelName(e.decl) && !again(e.decl))
+          program.push_back(e.decl);
+      // (an unscoped library's first: the program's is the one in the error, design.md 16)
+      std::sort(program.begin(), program.end(), [](const Decl* a, const Decl* b)
+                { return std::make_tuple(a->file->library.empty(), std::string_view(a->file->path), a->token) <
+                         std::make_tuple(b->file->library.empty(), std::string_view(b->file->path), b->token); });
+      // Two of the standard library's own that are two entities (`const InPlaceTag inPlace;` in Optional.kpp and a
+      // second inPlace in another of its files): each file's uses took the first indexed, silently, since a clash was
+      // looked for only where the program declares the name. The second, in source order, is the error, as the program's.
+      std::vector<const Decl*> ofLibrary;
+      for (const Entry& e : entries)
+        if (e.decl->file && e.decl->file->isLibrary && claimsTopLevelName(e.decl) && !again(e.decl))
+          ofLibrary.push_back(e.decl);
+      std::sort(ofLibrary.begin(), ofLibrary.end(), [](const Decl* a, const Decl* b)
+                { return std::make_tuple(std::string_view(a->file->path), a->token) < std::make_tuple(std::string_view(b->file->path), b->token); });
+      for (size_t k = 1; k < ofLibrary.size(); ++k)
+        for (size_t j = 0; j < k; ++j)
+          if (!together(ofLibrary[j], ofLibrary[k]))
+          {
+            out.push_back(whereIs(ofLibrary[k]) + ": error: '" + std::string(impl->symbols.name(symbol)) +
+                          "' is declared here and at " + whereIs(ofLibrary[j]) +
+                          ", both in the standard library; top-level names are global, rename one of them");
+            break;
+          }
+      // The imported C headers' (`extern "C" import`) of the name, which every file sees as the
+      // program's own are.
+      std::vector<const Decl*> imported;
+      for (const Entry& e : entries)
+        if (e.decl->file && e.decl->file->isImported && claimsTopLevelName(e.decl))
+          imported.push_back(e.decl);
+      for (size_t k = 0; k < program.size(); ++k)
+      {
+        const Decl* d = program[k];
+        if (library)
+        {
+          if (library->kind == NodeKind::FunctionDecl && d->kind == NodeKind::FunctionDecl)
+          {
+            // Overloads of one function; but the parameters of one of the library's is that function
+            // declared again (`gcd(long long, long long)`), which the program cannot have twice.
+            // (a replacement of the library's allocation functions, `void* operator new(size_t)`, is no
+            // second definition: the program's replaces it, design.md "Allocation functions")
+            for (const Entry& l : entries)
+              if (l.decl->kind == NodeKind::FunctionDecl && l.decl->file && l.decl->file->isLibrary && claimsTopLevelName(l.decl) &&
+                  !impl->replacedAllocation(static_cast<FunctionDecl*>(l.decl)) &&
+                  sameParameters(static_cast<FunctionDecl*>(l.decl), static_cast<FunctionDecl*>(const_cast<Decl*>(d))))
+              {
+                out.push_back(whereIs(d) + ": error: '" + std::string(impl->symbols.name(symbol)) +
+                              "' with these parameters is defined here and in the standard library (" + whereIs(l.decl) +
+                              "); top-level names are global, rename one of them");
+                break;
+              }
+            continue;
+          }
+          clash(d, symbol, library);
           continue;
-        const Decl* library = nullptr;
-        for (const Entry& e : entries)
-          if (!library && e.decl->file && e.decl->file->isLibrary && claimsTopLevelName(e.decl))
-            library = e.decl;
-        // A using-declaration of a declaration of the name in this same scope declares it again, no other entity
-        // (gflags' DEFINE_string: `namespace fLS { extern clstring& FLAGS_x; using fLS::FLAGS_x; clstring& FLAGS_x =
-        // ...; }`; a converted `using FILE;` of C's FILE), and one that names nothing is an error of its own.
-        auto again = [&](const Decl* d)
-        {
-          if (d->kind != NodeKind::UsingNameDecl)
-            return false;
-          const Decl* target = impl->throughUsing(const_cast<Decl*>(d), 0);
-          return target == d || std::any_of(entries.begin(), entries.end(), [&](const Entry& o) { return o.decl == target; });
-        };
-        // The program's own declarations of the name, in source order (the order of indexing varies).
-        std::vector<const Decl*> program;
-        for (const Entry& e : entries)
-          if (e.decl->file && !e.decl->file->isLibrary && !e.decl->file->isImported && claimsTopLevelName(e.decl) && !again(e.decl))
-            program.push_back(e.decl);
-        // (an unscoped library's first: the program's is the one in the error, design.md 16)
-        std::sort(program.begin(), program.end(), [](const Decl* a, const Decl* b)
-                  { return std::make_tuple(a->file->library.empty(), std::string_view(a->file->path), a->token) <
-                           std::make_tuple(b->file->library.empty(), std::string_view(b->file->path), b->token); });
-        // Two of the standard library's own that are two entities (`const InPlaceTag inPlace;` in Optional.kpp and a
-        // second inPlace in another of its files): each file's uses took the first indexed, silently, since a clash was
-        // looked for only where the program declares the name. The second, in source order, is the error, as the program's.
-        std::vector<const Decl*> ofLibrary;
-        for (const Entry& e : entries)
-          if (e.decl->file && e.decl->file->isLibrary && claimsTopLevelName(e.decl) && !again(e.decl))
-            ofLibrary.push_back(e.decl);
-        std::sort(ofLibrary.begin(), ofLibrary.end(), [](const Decl* a, const Decl* b)
-                  { return std::make_tuple(std::string_view(a->file->path), a->token) < std::make_tuple(std::string_view(b->file->path), b->token); });
-        for (size_t k = 1; k < ofLibrary.size(); ++k)
-          for (size_t j = 0; j < k; ++j)
-            if (!together(ofLibrary[j], ofLibrary[k]))
-            {
-              out.push_back(whereIs(ofLibrary[k]) + ": error: '" + std::string(impl->symbols.name(symbol)) +
-                            "' is declared here and at " + whereIs(ofLibrary[j]) +
-                            ", both in the standard library; top-level names are global, rename one of them");
-              break;
-            }
-        // The imported C headers' (`extern "C" import`) of the name, which every file sees as the
-        // program's own are.
-        std::vector<const Decl*> imported;
-        for (const Entry& e : entries)
-          if (e.decl->file && e.decl->file->isImported && claimsTopLevelName(e.decl))
-            imported.push_back(e.decl);
-        for (size_t k = 0; k < program.size(); ++k)
-        {
-          const Decl* d = program[k];
-          if (library)
-          {
-            if (library->kind == NodeKind::FunctionDecl && d->kind == NodeKind::FunctionDecl)
-            {
-              // Overloads of one function; but the parameters of one of the library's is that function
-              // declared again (`gcd(long long, long long)`), which the program cannot have twice.
-              // (a replacement of the library's allocation functions, `void* operator new(size_t)`, is no
-              // second definition: the program's replaces it, design.md "Allocation functions")
-              for (const Entry& l : entries)
-                if (l.decl->kind == NodeKind::FunctionDecl && l.decl->file && l.decl->file->isLibrary && claimsTopLevelName(l.decl) &&
-                    !impl->replacedAllocation(static_cast<FunctionDecl*>(l.decl)) &&
-                    sameParameters(static_cast<FunctionDecl*>(l.decl), static_cast<FunctionDecl*>(const_cast<Decl*>(d))))
-                {
-                  out.push_back(whereIs(d) + ": error: '" + std::string(impl->symbols.name(symbol)) +
-                                "' with these parameters is defined here and in the standard library (" + whereIs(l.decl) +
-                                "); top-level names are global, rename one of them");
-                  break;
-                }
-              continue;
-            }
-            clash(d, symbol, library);
-            continue;
-          }
-          // A C header's name is the program's unless the program's is that entity too (a function
-          // the header declares, or overloads of it; an alias of the header's type; a constant
-          // written alike); otherwise one of the two silently stood for the other in every file (a
-          // struct of another layout, whose sizeof the header's own users then got). Every one of
-          // the header's: its `typedef struct X X;` names the program's X when both define X, so
-          // that one alone would excuse the header's own definition (a forward declaration's
-          // typedef, kpp_directx.h's COM interfaces, is the only one there).
-          if (!imported.empty() && !std::all_of(imported.begin(), imported.end(), [&](const Decl* c) { return together(c, d); }))
-          {
-            clash(d, symbol, imported[0]);
-            continue;
-          }
-          // Two of the program's: the second is the error, at the first that is another entity.
-          for (size_t j = 0; j < k; ++j)
-            if (!together(program[j], d))
-            {
-              clash(d, symbol, program[j]);
-              break;
-            }
         }
+        // A C header's name is the program's unless the program's is that entity too (a function
+        // the header declares, or overloads of it; an alias of the header's type; a constant
+        // written alike); otherwise one of the two silently stood for the other in every file (a
+        // struct of another layout, whose sizeof the header's own users then got). Every one of
+        // the header's: its `typedef struct X X;` names the program's X when both define X, so
+        // that one alone would excuse the header's own definition (a forward declaration's
+        // typedef, kpp_directx.h's COM interfaces, is the only one there).
+        if (!imported.empty() && !std::all_of(imported.begin(), imported.end(), [&](const Decl* c) { return together(c, d); }))
+        {
+          clash(d, symbol, imported[0]);
+          continue;
+        }
+        // Two of the program's: the second is the error, at the first that is another entity.
+        for (size_t j = 0; j < k; ++j)
+          if (!together(program[j], d))
+          {
+            clash(d, symbol, program[j]);
+            break;
+          }
       }
+    }
   // Every declaration of one entity says private alike (design.md 15): a file's private declaration and its declaration
   // without private of one function (the same parameters), class, enumeration or variable, in the same namespace, are one
   // entity in C++ (`int f(); static int f() {...}` is its error), and in kpp a name of its file and the program's at once.
@@ -6911,8 +6947,7 @@ void GlobalScope::indexEnumerators(EnumDecl* e, const std::vector<EnumeratorDecl
     ++impl->entries;
     impl->indexLambdasIn(en);
   }
-  std::unordered_set<Scope*> seen;
-  impl->sortEntries(e->ownScope, seen); // in declaration order, as finishIndex leaves them
+  impl->sortEntries({e->ownScope}); // in declaration order, as finishIndex leaves them
   impl->forgetMergedOverloads();
 }
 
@@ -7241,8 +7276,6 @@ bool GlobalScope::indexFunctions(const std::vector<FunctionDecl*>& added)
     whole = whole && impl->declarationOfDefinition(f);
   }
   impl->sortAdded(names, attached); // in declaration order, as finishIndex leaves them
-  impl->cFunctions.clear();
-  impl->cVariables.clear();
   impl->forgetMergedOverloads();
   return whole;
 }

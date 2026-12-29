@@ -3601,13 +3601,13 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
              kept.finishTime, kept.indexScopes, kept.indexEntries);
     kept.indexLine = line;
     if (kept.options.convertDir.empty())
-      kept.clashes = global.topLevelClashes();
+      kept.clashes = global.topLevelClashes(kept.options.threads);
   }
   // No declaration added or taken out: the names declared twice are the ones they were, each at the line where its
   // declarations are now (a comment added in a struct or a function's body above them moves them). (Until 2026-12-14 they
   // were reported at the lines they had: kpp/server_name_declared_twice_is_reported_at_its_lines_after_an_edit_moves_them.)
   else if (kept.options.convertDir.empty() && !kept.clashes.empty())
-    kept.clashes = global.topLevelClashes();
+    kept.clashes = global.topLevelClashes(kept.options.threads);
   // Walked again: what they read recorded anew, and nothing instantiated that a resolve from
   // scratch would count differently.
   // A file whose changes are function bodies alone, and nothing else read a change in it, walks those functions alone, each

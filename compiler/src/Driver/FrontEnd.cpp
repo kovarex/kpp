@@ -473,10 +473,22 @@ void runResolve(Build& build)
   // statistics, and a total made again from what each kept (step 4) must have it.
   GlobalScope::recordDependencies(servingBuild() || getenv("KPP_DEPENDENCY_STATS"));
   auto start = Clock::now();
-  parallelFor(parsed.size(), options.threads, [&](size_t i) { global.indexFile(*parsed[i]); });
+  constexpr size_t PIECE = 4096; // of the C headers' declarations (GlobalScope::indexImported)
+  std::vector<std::pair<size_t, size_t>> pieces; // a file, and the first declaration of its piece
+  for (size_t i = 0; i < parsed.size(); ++i)
+    for (size_t from = 0; from == 0 || (parsed[i]->isImported && from < parsed[i]->decls.size()); from += PIECE)
+      pieces.push_back({i, from});
+  parallelFor(pieces.size(), options.threads, [&](size_t k)
+  {
+    auto [i, from] = pieces[k];
+    if (from)
+      global.indexImported(*parsed[i], from, from + PIECE);
+    else
+      global.indexFile(*parsed[i], parsed[i]->isImported ? PIECE : SIZE_MAX);
+  });
   double indexTime = seconds(Clock::now() - start);
   start = Clock::now();
-  global.finishIndex();
+  global.finishIndex(options.threads);
   double finishTime = seconds(Clock::now() - start);
   char indexLine[256];
   snprintf(indexLine, sizeof indexLine, "index:   %.3f s  (+%.3f s for out-of-line class definitions): %zu scopes, %zu entries\n", indexTime,
@@ -489,7 +501,7 @@ void runResolve(Build& build)
   report("%s", indexLine);
   // (kpp's one global scope: not the rule of the C++ a conversion reads, whose names local to their file are)
   if (options.convertDir.empty())
-    build.clashes = global.topLevelClashes();
+    build.clashes = global.topLevelClashes(options.threads);
   for (const std::string& clash : build.clashes)
   {
     fprintf(stderr, "%s\n", clash.c_str());
