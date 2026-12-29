@@ -1,0 +1,132 @@
+// spec: [expr.prim.lambda.capture] 7: a lambda with a capture-default captures what the instantiations of a pattern in it name, of every element: with an `if constexpr` in the pattern also what only the first elements' branches name (design.md 23d)
+// found 2026-12-29: such a lambda was given what the last element's branch names alone: `use(2.5, i8(3))` was "a closure made for element 0 of the parameter pack ? built where no element is bound yet", another variable "a capture of a variable the function being emitted does not have yet", and `Holder().member<i8, f64>(3)` a crash of the compiler
+template <typename... Ts> i64 use(Ts... ts)
+{
+  return [&]()
+  {
+    i64 sum = 0;
+    ([&] { if constexpr (sizeof(Ts) > 2) sum = sum * 1000 + i64(ts) * 10 + i64(sizeof(ts)); }(), ...);
+    return sum;
+  }();
+}
+
+template <typename... Ts> i64 either(i64 wide, i64 narrow)
+{
+  return [&]()
+  {
+    i64 sum = 0;
+    ([&] { if constexpr (sizeof(Ts) > 2) sum = sum * 10 + wide; else sum = sum * 10 + narrow; }(), ...);
+    return sum;
+  }();
+}
+
+// The lambda in the pattern has a variable and a lambda of its own, so each element has a copy of its code.
+template <typename... Ts> i64 deeper(i64 more, Ts... ts)
+{
+  return [&]()
+  {
+    i64 sum = 0;
+    ([&]
+     {
+       auto inner = [&]() -> i64
+       {
+         if constexpr (sizeof(Ts) > 2)
+           return i64(ts) + more;
+         else
+           return 1;
+       };
+       sum = sum * 1000 + inner();
+     }(),
+     ...);
+    return sum;
+  }();
+}
+
+// A copy that the closure holds is made, and destroyed with it.
+struct Counted
+{
+  i64 value;
+  static i32 live;
+  static i32 made;
+  Counted(i64 given) : value(given) { ++This::live; ++This::made; }
+  Counted(const Counted& other) : value(other.value) { ++This::live; ++This::made; }
+  ~Counted() { --This::live; }
+};
+i32 Counted::live = 0;
+i32 Counted::made = 0;
+
+template <typename... Ts> i64 copied(i64 a, i64 b)
+{
+  Counted wide(a);
+  Counted narrow(b);
+  Counted unused(9);
+  auto run = [=]()
+  {
+    i64 sum = 0;
+    ([&] { if constexpr (sizeof(Ts) > 2) sum = sum * 10 + wide.value; else sum = sum * 10 + narrow.value; }(), ...);
+    return sum;
+  };
+  return run() * 10 + Counted::live;
+}
+
+struct Pair { i64 first; i64 second; };
+
+struct Holder
+{
+  i64 kept = 8;
+  template <typename... Ts> i64 member(i64 narrow)
+  {
+    return [&]()
+    {
+      i64 sum = 0;
+      ([&] { if constexpr (sizeof(Ts) > 2) sum = sum * 10 + this.kept; else sum = sum * 10 + narrow; }(), ...);
+      return sum;
+    }();
+  }
+};
+
+template <typename... Ts> i64 bindings()
+{
+  Pair pair{6, 9};
+  auto [wide, narrow] = pair;
+  return [=]()
+  {
+    i64 sum = 0;
+    ([&] { if constexpr (sizeof(Ts) > 2) sum = sum * 10 + wide; else sum = sum * 10 + narrow; }(), ...);
+    return sum;
+  }();
+}
+
+// In the pattern of another expansion: each element's closure holds what its own walk of the inner pattern names, no more.
+template <typename... Outer> struct Sizes
+{
+  template <typename... Inner> static i64 of(i64 a, f64 b)
+  {
+    i64 all = 0;
+    ((all = all * 1000 + [=]
+      {
+        using Around = Outer;
+        auto run = [=]()
+        {
+          i64 sum = 0;
+          ([&] { if constexpr (sizeof(Inner) > sizeof(Around)) sum = sum * 10 + a; else if constexpr (sizeof(Inner) < sizeof(Around)) sum = sum * 10 + i64(b); }(), ...);
+          return sum;
+        };
+        return run() * 10 + i64(sizeof(run)) / 8;
+      }()),
+     ...);
+    return all;
+  }
+};
+
+i32 main()
+{
+  std::println("use      ", use(2.5, i8(3)), " ", use(i8(3), 2.5), " ", use(2.5, i8(3), i32(4)));
+  std::println("either   ", either<i32, i8, i64>(1, 2), " ", either<i8, i32>(1, 2), " ", either<i32, i8>(1, 2));
+  std::println("deeper   ", deeper(4, 2.5, i8(3)), " ", deeper(4, i8(3), 2.5));
+  std::println("copied   ", copied<f64, i8>(1, 2), " ", copied<f64, i32>(1, 2), " ", copied<i8, f64>(1, 2), " live ", Counted::live, " made ", Counted::made);
+  std::println("member   ", Holder().member<f64, i8>(3), " ", Holder().member<i8, f64>(3));
+  std::println("bindings ", bindings<f64, i8>(), " ", bindings<i8, f64>());
+  std::println("sizes    ", Sizes<i8, i32, i64>::of<i64, i8>(5, 7.0), " ", Sizes<i64, i32, i8>::of<i8, i32>(5, 7.0));
+  return 0;
+}
