@@ -1,0 +1,122 @@
+// spec: a lambda written in a decltype has one closure type in each instance of the template around it, whoever asks for the type: a variable and its value, the members of a class and an alias for it, a function's parameter, its result and what a call gives for them ([expr.prim.lambda.closure] 1)
+// found by Blender's kd-tree (BLI_kdtree_new.hh: `RadiusQuery<value_type, decltype([](int, value_type) {})> query(radius * radius, {});` in a member function of a template): until 2026-12-29 the variable and its value had two closure types, "no constructor of UniquePtr takes (UniquePtr<…>)" of `auto two = std::move(one);`, and `std::isSame<typename Named<T>::Rule, …>` of a member of it was false without an error
+extern "C" i32 printf(const char* format, ...);
+
+template<typename T, typename F>
+struct Two
+{
+  T first;
+  F second;
+};
+
+private i32 freed = 0;
+
+template<typename T>
+i32 owned(T value)
+{
+  freed = 0;
+  {
+    std::UniquePtr<T, decltype([](T* p) { freed += i32(sizeof(T)); delete p; })> one(new T(value));
+    std::UniquePtr<T, decltype([](T* p) { freed += 100; delete p; })> two(new T(value));
+    auto three = std::move(one);
+    three.reset(new T(value));
+    if (one || !two)
+      return -1;
+  }
+  return freed;
+}
+
+template<typename T>
+struct Named
+{
+  using Rule = decltype([](T a, T b) { return a < b; });
+  Rule rule;
+  static bool apply(Rule rule, T a, T b) { return rule(a, b); }
+  Rule given() const { return this.rule; }
+};
+
+template<typename T>
+struct Asks
+{
+  static constexpr bool same = std::isSame<typename Named<T>::Rule, decltype(std::declval<Named<T>>().rule)>;
+  static constexpr bool given = std::isSame<typename Named<T>::Rule, decltype(std::declval<Named<T>>().given())>;
+  static constexpr bool apart = std::isSame<typename Named<T>::Rule, typename Named<T*>::Rule>;
+};
+
+template<typename T>
+i32 members(T value)
+{
+  Named<T> named;
+  Named<T> again;
+  again.rule = named.rule;
+  typename Named<T>::Rule rule;
+  named.rule = rule;
+  return named.given()(value, T(5)) * 10 + Named<T>::apply(rule, T(5), value);
+}
+
+// each type of a list and each element of a pack has its own
+template<typename T>
+i32 looped(T value)
+{
+  i32 result = 0;
+  for constexpr (typename U : types<i8, i32, i64>)
+  {
+    Two<U, decltype([](U a, T b) { return i32(sizeof(a)) * 10 + i32(b); })> two(U(1), {});
+    result = result * 3 + two.second(two.first, value);
+  }
+  return result;
+}
+
+private template<typename F>
+F made(F f)
+{
+  return f;
+}
+
+template<typename... Ts>
+i32 packed(Ts... values)
+{
+  return (made(decltype([](Ts a) { return i32(sizeof(a)); }){})(values) + ... + 0);
+}
+
+// in a generic lambda each of its instances
+template<typename T>
+i32 generic(T value)
+{
+  auto each = [&value](auto x)
+  {
+    Two<T, decltype([](T a, decltype(x) b) { return i32(a) * 10 + i32(sizeof(b)); })> two(value, {});
+    return two.second(two.first, x);
+  };
+  return each(i8(1)) * 100 + each(2);
+}
+
+private template<typename T, typename F = decltype([](T a) { return a * T(3); })>
+T changed(T value, F f = {})
+{
+  return f(value);
+}
+
+template<typename T>
+auto given(T value)
+{
+  using Rule = decltype([](T a) { return a * 2; });
+  Rule rule;
+  return Two<T, Rule>{changed(value), rule};
+}
+
+i32 main()
+{
+  printf("%d %d %d\n", owned(i8(1)), owned(2.5), owned(i64(1)));
+  printf("%d%d%d %d%d%d\n", Asks<i32>::same, Asks<i32>::given, Asks<i32>::apart, Asks<f64>::same, Asks<f64>::given, Asks<f64>::apart);
+  printf("%d %d\n", members(4), members(7.5));
+  printf("%d %d\n", looped(4), looped(2.5));
+  printf("%d\n", packed(i8(1), 2, i64(3)));
+  printf("%d %d\n", generic(4), generic(i16(3)));
+  auto g = given(4);
+  auto h = given(5);
+  h = g;
+  h.second = g.second;
+  printf("%d %g\n", h.second(h.first), given(2.5).second(1.25));
+  return 0;
+}

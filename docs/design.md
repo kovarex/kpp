@@ -5178,7 +5178,9 @@ What the sections above leave as C++ has it, and the rules kpp adds there:
   analysis, which the layout checks against): with a lambda-capture (`[=]` taking nothing included) no default
   constructor and a deleted copy assignment ([expr.prim.lambda.closure] 13), its copies, moves and destruction
   trivial, nothrow or potentially-throwing as its parts', and a class holding one by value overrides a noexcept
-  destructor by what it holds.
+  destructor by what it holds. A lambda written in a type,
+  `std::UniquePtr<T, decltype([](T* p) { free(p); })> one(p);`, has one closure type in each instance of the template
+  around it, which every use of `one`'s type there names.
 - **A closure converts to a pointer to function** only where its lambda has no lambda-capture (`[=]` taking nothing has
   one), and only to the pointer to its own function, its call operator's parameter and result types, a generic lambda's
   instance chosen by the pointer's ([expr.prim.lambda.closure] 8): `+closure`, overload resolution, isConvertible and

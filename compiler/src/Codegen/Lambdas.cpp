@@ -640,7 +640,13 @@ auto codegen::Emitter::constructClosure(const Ty* t, Span<Expr*> args, const std
     fail(at, "this lambda's closure has no default constructor: it has captures");
   std::string addr = into.empty() ? newObjectSlot(t, at) : into;
   if (given == 0)
+  {
+    // (that of an element of an expansion whose pattern writes the lambda in the type, `made(decltype([](Ts a) { ...
+    // }){})(args)...`: its operator is emitted where the pattern is typed for the element, emitUnmadeCallOperator)
+    if (withCurrentArgs(t)->count != 0)
+      emitCallOperatorWrittenHere(withCurrentArgs(t));
     storeZero(t, addr, at);
+  }
   else if (pack)
     forEachPackElement(pack, at, [&](size_t) { initializeClosure(addr, t, pack, at); });
   else
@@ -1468,6 +1474,9 @@ auto codegen::Emitter::lambdaThunk(const Ty* t, const Ty* fnTy, Node* at) -> std
     auto lock = sharedLock();
     if (!lambdaInstances.emplace(name, t).second)
       return name;
+    // (`F f; i32 (*p)(i32) = f;` of a type F = decltype(l) alone: emitUnmadeCallOperator)
+    if (suffix.empty())
+      sh.closureCalls.emplace(functionName, t);
   }
   bool hasSret = returnsInMemory(ret);
   std::string retType = hasSret ? "void" : (!ret || !ret->isKnown()) ? "ptr" : ret->isReference() ? "ptr" : llType(ret, at);

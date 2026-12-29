@@ -3890,8 +3890,11 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
       // constant outside any recorded unit": spec kpp/server_alias_of_an_edited_constant_named_in_template_code_is_incremental).
       if (outsideTemplates(d))
         return declaredTypeOf(d, nullptr, depth + 1);
-      Subst whole;
-      return declaredTypeOf(d, classPacksWhole(whole), depth + 1); // under the instantiation's arguments, if any
+      // (Under the instantiation's arguments, if any, and those alone: until 2026-12-29 with those of the code that names it, for
+      // which `typename Named<T>::Rule` of a `using Rule = decltype([](T a) {...});` had another closure than Named<T>'s own
+      // members have, SILENT where it was compared with them.)
+      Subst whole, own;
+      return declaredTypeOf(d, argumentsAround(d, classPacksWhole(whole), own), depth + 1);
     }
     case NodeKind::VariableDecl:
       if (d->flags & DF_Typedef)
@@ -3901,8 +3904,9 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
         // parameters, so no type, and a requires-expression over `const T&` was false, silently).
         if (LocalContext room; ctx.locals && !ctx.locals->items.empty() && d->parent && d->parent->kind == NodeKind::FunctionDecl)
           return convertType(static_cast<VariableDecl*>(d)->type, contextOfLocal(d, ctx, room), depth + 1);
-        Subst whole;
-        const Ty* t = declaredTypeOf(d, outsideTemplates(d) ? nullptr : classPacksWhole(whole), depth + 1); // (as an alias's, above)
+        Subst whole, own;
+        const Subst* around = outsideTemplates(d) ? nullptr : argumentsAround(d, classPacksWhole(whole), own);
+        const Ty* t = declaredTypeOf(d, around, depth + 1); // (as an alias's, above)
         // An imported C header's typedef of a name kpp builds in (int64_t, uint64_t, size_t,
         // ptrdiff_t, intptr_t, uintptr_t, intmax_t, uintmax_t) is kpp's own type where the two agree in width and
         // signedness (thread B, 2026-11-05: design.md, "Targets and hosts"): glibc's `typedef long
@@ -4660,6 +4664,14 @@ auto GlobalScope::Impl::convertTypeNow(Type* t, const TypeContext& ctx, int dept
           if (const Ty* descriptor = descriptorTypeOf(m->base, ctx); descriptor && types.stripRef(descriptor)->kind == TyKind::Member &&
                                                                          types.stripRef(descriptor)->inner && !types.isDependent(types.stripRef(descriptor)))
             return types.stripRef(descriptor)->inner;
+      // In the copy of a function's body that an instance has, the instance's walk made the closure of a lambda in it, and that
+      // is the one for each that asks: in `Query<T, decltype([](T a, T b) {...})> query(5, {});` the variable's type and that of
+      // the value it is made of, in `using Rule = decltype([](T a) {...}); Rule first; Rule second;` both variables'. (Until
+      // 2026-12-29 each had one of its own from a copy typed anew, below: "no constructor of Query takes (Query<...>)", "a
+      // closure assigned another lambda's closure".)
+      const bool ofElement = ctx.elementPacks && !ctx.elementPacks->empty();
+      if (ctx.subst && !ctx.subst->empty() && !d->isAuto && !ofElement && lambdasTypedFor(d->expr, *ctx.subst))
+        return decltypeOfExpr(d->expr->ty, d->expr);
       const Ty* generic = d->expr && d->expr->ty ? decltypeOfExpr(d->expr->ty, d->expr) : types.unknown();
       if (namesTupleBinding(d->expr))
         generic = types.stripRef(generic); // `decltype(a)` of a tuple-like binding: the type get gives it, not its reference
@@ -5265,7 +5277,12 @@ auto GlobalScope::Impl::declaredTypeOf(Decl* d, const Subst* subst, int /*depth*
   }
   if (keep && result->isKnown() && !containsAuto(result) && !mentionsUnknown(result) && !level.tripped() && !cutFromOutside && lookupCuts == cuts &&
       !(exact && layoutNeeded))
-    keptShard.keep(std::make_unique<DeclaredAnswer>(DeclaredAnswer{d, *subst, exact, keptHash, result, collected->uses, level.needed()}), same);
+  {
+    // (Another thread's where that one was first: the same type but for a closure in it, `using Rule = decltype([](T a) {...});`,
+    // which each computation makes anew.)
+    DeclaredAnswer answer{d, *subst, exact, keptHash, result, collected->uses, level.needed()};
+    result = keptShard.keep(std::make_unique<DeclaredAnswer>(std::move(answer)), same)->type;
+  }
   if (useCache && result->isKnown() && !containsAuto(result) && !level.tripped() && !cutFromOutside)
     if (std::optional<uint32_t> needed = packNesting(level.needed()))
     {
@@ -5308,7 +5325,10 @@ auto GlobalScope::Impl::defaultArgument(TemplateParamDecl* p, const Decl* holder
   typesInProgress.pop_back();
   if (result && result->isKnown() && !containsAuto(result) && !mentionsUnknown(result) && !level.tripped() && !level.cutFromOutside() &&
       lookupCuts == cuts && !(exact && layoutNeeded))
-    shard.keep(std::make_unique<DeclaredAnswer>(DeclaredAnswer{p, subst, exact, hash, result, collected.uses, level.needed()}), same);
+  {
+    DeclaredAnswer answer{p, subst, exact, hash, result, collected.uses, level.needed()};
+    result = shard.keep(std::make_unique<DeclaredAnswer>(std::move(answer)), same)->type; // (as declaredTypeOf)
+  }
   return result;
 }
 
@@ -5318,6 +5338,41 @@ auto GlobalScope::Impl::sameArguments(const Subst* a, const Subst* b) -> bool
   if (aNone || bNone)
     return aNone == bNone;
   return a->failed == b->failed && a->ofSpecialization == b->ofSpecialization && a->pairs == b->pairs;
+}
+
+auto GlobalScope::Impl::argumentsAround(const Decl* d, const Subst* s, Subst& storage) -> const Subst*
+{
+  if (!s || s->empty() || declaredInFunction(d))
+    return s;
+  // (another declaration of a class template, or the one that a specialization specializes, has parameters of its own)
+  const auto sameClass = [](const Decl* a, const Decl* b)
+  {
+    if (a->kind != NodeKind::ClassDecl || b->kind != NodeKind::ClassDecl)
+      return false;
+    const QualifiedName& one = static_cast<const ClassDecl*>(a)->name;
+    const QualifiedName& other = static_cast<const ClassDecl*>(b)->name;
+    return !one.empty() && !other.empty() && one.last().symbol == other.last().symbol;
+  };
+  const auto named = [&](const Subst::Pair& p)
+  {
+    if (!p.param || p.param->kind != NodeKind::TemplateParamDecl)
+      return true;
+    const Decl* of = static_cast<const TemplateParamDecl*>(p.param)->of;
+    if (!of || (of->kind != NodeKind::FunctionDecl && of->kind != NodeKind::ClassDecl))
+      return true;
+    for (const Decl* around = d->parent; around; around = around->parent)
+      if (around == of || sameClass(around, of))
+        return true;
+    return false;
+  };
+  if (std::all_of(s->pairs.begin(), s->pairs.end(), named))
+    return s;
+  storage = *s;
+  storage.pairs.clear();
+  for (const Subst::Pair& p : s->pairs)
+    if (named(p))
+      storage.pairs.push_back(p);
+  return &storage;
 }
 
 auto GlobalScope::Impl::declaredHash(const Decl* d, const Subst& s, bool exact) -> size_t
@@ -6265,6 +6320,42 @@ auto GlobalScope::Impl::mentionsBound(Node* n, const Subst& s, int depth) -> boo
     case NodeKind::NewExpr: return mentionsBound(static_cast<NewExpr*>(n)->type, s, depth + 1) || any(static_cast<NewExpr*>(n)->args);
     default: return true;
   }
+}
+
+auto GlobalScope::Impl::lambdasTypedFor(Expr* e, const Subst& s) -> bool
+{
+  if (!e || !e->ty || !e->ty->isKnown() || types.isDependent(e->ty) || mentionsUnknown(e->ty) || !hasLambda(e))
+    return false;
+  // The arguments of the walk that made l's closure are those of all that l is written in: s has them, and others only of what
+  // names l from within (an alias that a generic lambda's body names, declared around it).
+  const auto typedFor = [&](const LambdaExpr* l)
+  {
+    const Ty* t = l->ty; // (made by the walk of this very node, as no element's of a pack)
+    if (!t || t->kind != TyKind::Lambda || t->decl != l->closure || t->count != 0 || t->value == 0 ||
+        static_cast<const ClassDecl*>(l->closure)->patterns != 0)
+      return false;
+    const std::optional<Subst> made = lambdaInstanceSubst(t);
+    const auto writtenIn = [&](const Decl* param)
+    {
+      for (const Decl* d = l->closure; d; d = d->parent)
+        if (std::find(d->templateParams.begin(), d->templateParams.end(), param) != d->templateParams.end())
+          return true;
+      return false;
+    };
+    const auto same = [&](const Subst::Pair& p) { return s.findWhole(p.param) == p.whole(); };
+    const auto notItsOwn = [&](const Subst::Pair& p) { return made->pairOf(p.param) || !writtenIn(p.param); };
+    return made && std::all_of(made->pairs.begin(), made->pairs.end(), same) &&
+           std::all_of(s.pairs.begin(), s.pairs.end(), notItsOwn);
+  };
+  bool found = false, typed = true;
+  forEachNodeExcept(e, [&](Node* n)
+  {
+    if (n->kind != NodeKind::LambdaExpr)
+      return;
+    found = true;
+    typed = typed && typedFor(static_cast<LambdaExpr*>(n));
+  }, [](Node* n) { return n->kind == NodeKind::LambdaExpr; });
+  return found && typed;
 }
 
 auto GlobalScope::Impl::hasLambda(Node* n, int depth) -> bool

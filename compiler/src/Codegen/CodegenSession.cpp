@@ -1021,10 +1021,12 @@ static std::shared_ptr<const RequestStep> requestStep(const Request& r)
 
 // Once everything that was asked for is emitted: the call operators that code calls and whose closures no code made
 // (Emitter::emitUnmadeCallOperator), the lambdas of `using F = decltype([](i32 n) { ... });` where F's objects are made by F() alone. Not
-// while there is an error, which may have kept the code that makes them from it. Whether there were any: what they ask for is next.
+// while there is an error, which may have kept the code that makes them from it, but where the program is built in spite of its
+// errors (--stub-missing). Whether there were any: what they ask for is next.
 static bool emitUnmadeOperators(Shared& sh, std::vector<std::unique_ptr<Emitter>>& emitters)
 {
-  if (std::any_of(emitters.begin(), emitters.end(), [](const std::unique_ptr<Emitter>& em) { return !em->errors.empty() || em->hiddenErrors; }))
+  const auto failed = [](const std::unique_ptr<Emitter>& em) { return !em->errors.empty() || em->hiddenErrors; };
+  if (!sh.stubMissing && std::any_of(emitters.begin(), emitters.end(), failed))
     return false;
   std::vector<const Ty*> unmade;
   for (const auto& [name, closure] : sh.closureCalls)

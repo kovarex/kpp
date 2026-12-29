@@ -209,9 +209,19 @@ Decl* InstanceCopier::decl(const Decl* d)
       c->templateParams = declList(c->templateParams); // (a member template's of a class that the body declares)
       c->type = type(c->type);
       c->name = name(c->name);
-      c->init = expr(c->init);
-      if (direct && c->init && c->init->kind == NodeKind::FunctionalCastExpr)
-        static_cast<FunctionalCastExpr*>(c->init)->type = c->type;
+      if (direct)
+      {
+        // (Until 2026-12-29 the type was copied once more and that copy dropped, but it was the one that names in a lambda of
+        // the type were bound to: `Two<T, decltype([](T a) { return a; })> two(value, {});`.)
+        auto* made = raw(static_cast<const FunctionalCastExpr*>(c->init));
+        made->type = c->type;
+        made->args = exprs(made->args);
+        if (!keepTypes)
+          made->ty = nullptr;
+        c->init = made;
+      }
+      else
+        c->init = expr(c->init);
       c->bitfield = expr(c->bitfield);
       // (Until 2026-12-24 `alignas(level) u8 b;` stayed the template's one node, whose name each instance's walk resolved to its
       // own `constexpr i32 level`: every instance had the alignment of the one walked last, SILENT: spec

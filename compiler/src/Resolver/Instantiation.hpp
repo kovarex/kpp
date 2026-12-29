@@ -772,6 +772,9 @@
   // DeclaredAnswer::same compares them: a declaration's type computed under one is computed under the other.
   static bool sameArguments(const Subst* a, const Subst* b);
   static bool declaredInFunction(const Decl* d);
+  // Those of the arguments s that d, declared in a class, can name: not those of a function template or of another class template
+  // whose code names d (storage holds what is left).
+  static const Subst* argumentsAround(const Decl* d, const Subst* s, Subst& storage);
   // Whether name names d, a variable, an enumerator or a static member that a function declares, by the names it writes: `count`,
   // `Step::One` of the function's Step. (Not `Tag::value` with a class of a function given for Tag: each instance's own.)
   bool namesFunctionsOwn(const QualifiedName& name, const Decl* d) const;
@@ -902,6 +905,9 @@
 
   // Whether expression n has a lambda in it (true for a node it cannot look into).
   static bool hasLambda(Node* n, int depth = 0);
+  // Whether e, what a `decltype` in code has, holds a lambda and is typed for the arguments s by the walk of that code: the copy
+  // of a function's body that s's instance has.
+  bool lambdasTypedFor(Expr* e, const Subst& s);
 
   // Whether a pack expansion's pattern is the pack alone (`Args...`).
   static bool isBarePack(const Type* pattern);

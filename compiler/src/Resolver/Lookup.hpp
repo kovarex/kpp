@@ -590,13 +590,14 @@
       }
     }
 
-    // (unless another thread kept the key first: the same answer)
+    // Keeps the answer, unless another thread kept the key first, and gives the one that is kept.
     template<typename Same>
-    void keep(std::unique_ptr<Answer> answer, const Same& same)
+    const Answer* keep(std::unique_ptr<Answer> answer, const Same& same)
     {
       std::lock_guard lock(mutex);
-      if (find(answer->hash, same))
-        return;
+      if (const Answer* kept = find(answer->hash, same))
+        return kept;
+      const Answer* const made = answer.get();
       answers.push_back(std::move(answer));
       auto place = [](const Table& t, const Answer* a)
       {
@@ -608,8 +609,8 @@
       const Table* t = table.load(std::memory_order_relaxed);
       if (t && answers.size() * 2 <= t->mask + 1)
       {
-        place(*t, answers.back().get());
-        return;
+        place(*t, made);
+        return made;
       }
       // (a bigger table, all of them in it, then published: a reader in the old one finds what it held)
       auto bigger = std::make_unique<Table>(t ? (t->mask + 1) * 2 : 256);
@@ -617,6 +618,7 @@
         place(*bigger, a.get());
       table.store(bigger.get(), std::memory_order_release);
       tables.push_back(std::move(bigger));
+      return made;
     }
 
     // What the shard holds, which the caller frees (forgetDeclaredAnswers).
