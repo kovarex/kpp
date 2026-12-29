@@ -7050,6 +7050,7 @@ namespace
         errorAt(token, kept);
       }
       c->members = makeSpan<Decl*>(mark);
+      membersHaveNoCLinkage(c->members);
       checkWhenClash(c);
       checkMembersDeclaredOnce(c);
       currentParent = savedParent;
@@ -8001,6 +8002,19 @@ namespace
     // default`, with the <=>'s parameters, constness and access, so that a qualified call names it
     // (`super::operator==(other)`) and `a == b` finds it as the member it is. The class's members
     // are scratch[mark..].
+    // The members of a class or an enumeration that stands in an `extern "C"` block have kpp's linkage ([dcl.link] 5: C's is
+    // ignored for a class's members): a member function has an object, and functions of two classes may have one name. A friend
+    // function is no member: its linkage is the one around the class. Until 2026-12-29 a member function was C's function of its
+    // name: it knew no object (an error), and the static functions of one name of two classes were one function, which LLVM
+    // refused.
+    void membersHaveNoCLinkage(Span<Decl*> members)
+    {
+      if (isC())
+        return;
+      for (Decl* m : members)
+        if (!(m->flags & DF_Friend))
+          m->flags &= ~DF_ExternC;
+    }
     void implicitEquality(size_t mark)
     {
       FunctionDecl* spaceship = nullptr;
@@ -8296,6 +8310,7 @@ namespace
       implicitEquality(mark);
       implicitSuper(c, mark);
       c->members = makeSpan<Decl*>(mark);
+      membersHaveNoCLinkage(c->members);
       checkWhenClash(c);
       checkMembersDeclaredOnce(c);
       // A friend function defined in its class (a hidden friend) takes no object: a static member,
@@ -8689,6 +8704,7 @@ namespace
       if (e->isKpp || e->isClass)
         addEnumIsValid(e, start, mark);
       e->members = makeSpan<Decl*>(mark);
+      membersHaveNoCLinkage(e->members);
       e->enumerators = makeSpanOf(enumerators);
       currentParent = savedParent;
       expect(P::RBrace, "expected '}' to close enum");

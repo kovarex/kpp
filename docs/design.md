@@ -692,6 +692,9 @@ re2, a vendor's SDK) gets a thin C interface or a port.
   defined again without it is C's all the same ([dcl.link] 5): after `extern "C" const char* names[];`, `const char*
   names[] = {"a"};` defines C's `names`, the variable that C code and another namespace's `extern "C"` declaration of
   the name mean. A second definition of it, in another namespace too, is an error.
+- **The members of a class in an `extern "C"` block are kpp's**, an enumeration's functions and a static data member too
+  ([dcl.link] 5): a member function has its object, and two classes may have functions of one name. A friend function that
+  the class declares has the linkage around the class, C's.
 - **`#pragma pack`** in an imported header lays its structs and unions out as the C compiler does, every form of
   MSVC's and clang's (`pack(n)`, `pack()`, `push`, `pop`, labels, `show`, `_Pragma`): the import gives each definition
   under a packing `__kpp_pack(n)` after `struct` (applyPragmaPack), and a member's alignment is at most n. A required

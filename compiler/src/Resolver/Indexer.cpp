@@ -186,6 +186,7 @@ auto GlobalScope::Impl::attachOutOfLine(std::vector<FunctionDecl*>& attached, st
     // or one depended on which thread emitted first (kpp/enum_method_defined_after_the_enum_is_called_on_its_value).
     if (member)
     {
+      f->flags &= ~DF_ExternC; // (in an `extern "C"` block too: C's linkage is no member's, Parser::membersHaveNoCLinkage)
       l.scope->outOfLineMembers.push_back(f);
       outOfLineScope[f] = l.scope; // (a compile server's later build may take it out again)
       noteOutOfLineParams(f, l.scope);

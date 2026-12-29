@@ -1,0 +1,102 @@
+// spec: 5 C interop, a class's members in an extern "C" block (C++ [dcl.link] 5)
+// found by Open PGL's config.h, whose C structs have a constructor (Blender's Cycles)
+// The block gives C's linkage to functions and variables, not to the members of the classes and enumerations written in it: a
+// member function has its object, and two classes may have functions of one name. A friend function is no member: it is C's.
+extern "C"
+{
+  struct Settings
+  {
+    Settings(usize most = 800) { this.least = i32(most / 8); }
+    Settings(const char* text, i32 other) : other(other) { this.least = text[0]; }
+    ~Settings() { This::gone += this.least; }
+    i32 twice() const { return this.least * 2; }
+    i32 plus(i32 more) const;
+    static i32 number() { return 1; }
+    static i32 total;
+    template<typename T>
+    T as() const { return T(this.least); }
+    friend i32 leastOf(const Settings* settings) { return settings->least; }
+    i32 least = 1;
+    i32 other = 5;
+    static i32 gone;
+  };
+
+  struct Others
+  {
+    static i32 number() { return 2; }
+    i32 twice() const { return -1; }
+    i32 first = 3;
+    f64 second = 4;
+  };
+
+  class Shape
+  {
+  public:
+    virtual ~Shape() = default;
+    virtual i32 sides() const { return 0; }
+    i32 doubled() const { return this.sides() * 2; }
+  };
+
+  class Square : public Shape
+  {
+  public:
+    virtual i32 sides() const override { return 4; }
+    operator bool() const { return true; }
+    i32 operator()(i32 more) const { return more + this.sides(); }
+    i32& operator[](usize at) { return this.values[at]; }
+
+  private:
+    i32 values[2] = {7, 8};
+  };
+
+  enum class Side
+  {
+    { Left, Right }
+    Side other() const { return this == Left ? Right : Left; }
+  };
+
+  i32 Settings::plus(i32 more) const { return this.least + more; }
+  i32 Settings::total = 40;
+
+  i32 countAll(i32 value)
+  {
+    struct Local
+    {
+      i32 own = 3;
+      i32 twice() const { return this.own * 2; }
+    };
+    auto add = [value](i32 more) { return value + more; };
+    auto any = [&value](auto more) { value += i32(more); return value; };
+    static i32 calls = 0;
+    ++calls;
+    return Local().twice() + add(1) + any(2.5) + calls;
+  }
+}
+i32 Settings::gone = 0;
+
+// C's own name, given to a function of the class around it: no other class has a leastOf
+extern "C" i32 leastOf(const Settings* settings);
+
+i32 main()
+{
+  {
+    Settings settings;
+    Settings few(80);
+    Settings text("A", 6);
+    std::println(settings.least, " ", few.least, " ", few.other, " ", few.twice(), " ", text.least, " ", text.other, " ", few.plus(5), " ", few.as<f64>() / 4);
+    std::println(leastOf(&few), " ", Settings::number(), " ", Others::number(), " ", Others().twice(), " ", Settings::total);
+  }
+  std::println(Settings::gone);
+  Others a, b, c{3, 5};
+  std::println(a == b, " ", a == c);
+  Square square;
+  const Shape& shape = square;
+  square[1] = 9;
+  std::println(shape.sides(), " ", shape.doubled(), " ", square(3), " ", bool(square), " ", square[0], " ", square[1]);
+  std::println(Side::Left.other() == Side::Right, " ", Side::Right.other() == Side::Left);
+  std::println(countAll(10), " ", countAll(20));
+  i32 (Settings::*twice)() const = &Settings::twice;
+  Settings some(160);
+  std::println((some.*twice)());
+  return 0;
+}

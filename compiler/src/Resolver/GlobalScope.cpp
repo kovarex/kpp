@@ -543,6 +543,7 @@ void GlobalScope::finishIndex(unsigned threads)
         written = impl->specializedClassOf(v, v->name);
       }
       const bool instanceOnly = written && !written->args.empty();
+      v->flags &= ~DF_ExternC; // (in an `extern "C"` block too, as a member function's definition: attachOutOfLine)
       if (l.scope->kind == ScopeKind::Class)
         impl->noteOutOfLineParams(v, l.scope);
       bool declared = false;
