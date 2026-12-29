@@ -3626,6 +3626,7 @@
       collectLocals(in.parsed->decls);
       collectDirectiveRanges();
       collectStdDirectiveRanges();
+      collectOwnStdSpecializations();
       collectLeakedRanges();
       collectReadRanges();
       if (!in.c)
@@ -5294,6 +5295,10 @@
     // outside them, from the first to one past the last, where C++ finds `ios_base` bare (streamBaseNameAt).
     std::vector<std::pair<uint32_t, uint32_t>> streamClassRanges;
     std::vector<std::pair<uint32_t, uint32_t>> ownStdBlocks; // (of them, the program's own blocks of namespace std)
+    // The specializations of the library's class templates in those blocks and their members' definitions, by tokens
+    // (collectOwnStdSpecializations).
+    struct OwnStdSpecialization { uint32_t first, end, name; std::string libraryName; };
+    std::vector<OwnStdSpecialization> ownStdSpecializations;
     const std::vector<StdNamesFound>* headerStdNames = nullptr;
     // The program's namespaces of a name that a namespace declares inside another namespace of the name's (Blender's
     // blender::ed::animrig and blender::animrig), by the name, as ScopeNames keys, and those of them this file's

@@ -308,7 +308,8 @@ std::vector<uint32_t> cppParseErrors(size_t file, const std::string& text, Symbo
   // `__GMPXX_DECLARE_COMMON_TYPE(signed char);`)
   for (const Decl* d : parsed.decls)
     if (auto* n = static_cast<const NamespaceDecl*>(d);
-        d->kind == NodeKind::NamespaceDecl && n->nested.parts.size() <= 1 && n->name != UINT32_MAX && symbols.name(n->name) == "std")
+        d->kind == NodeKind::NamespaceDecl && n->nested.parts.size() <= 1 && n->name != UINT32_MAX &&
+        symbols.name(n->name) == "std")
       for (const Decl* declared : n->decls)
         if (declared->kind == NodeKind::MacroDecl)
           errors.push_back(lexed.tokens[declared->token].offset);

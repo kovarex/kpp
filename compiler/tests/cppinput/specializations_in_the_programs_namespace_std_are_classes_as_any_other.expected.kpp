@@ -1,0 +1,84 @@
+// cppinput: a specialization of the library's class template that the program writes in a namespace std of its own is a
+// class as any other: with private members it is a class in kpp, its members are converted, its own name in it is the
+// library's of the class, and its members may be defined after it in the block. The converter took the block's braces away
+// and left the classes in it as C++ has them, `struct std::CommonTypeOf<...> { private: ... };`, which kpp refuses, and left
+// a block that defines a member too as it was.
+// found by Blender (GMP's gmpxx.h, whose common_type has a private typedef)
+
+template <class T, class U> struct Expression {
+  T value;
+};
+
+struct Half {
+  i32 bits;
+};
+
+template <class T, class U, class V, class W> class std::CommonTypeOf<Expression<T, U>, Expression<V, W>> {
+public:
+ private:
+  typedef typename std::Conditional<(sizeof(T) > sizeof(V)), T, V> X;
+
+ public:
+  typedef Expression<X, X> Type;
+};
+
+template <class T, class U> struct std::Hash<Expression<T, U>>;
+
+template <class T, class U> class std::Hash<Expression<T, U>> {
+ public:
+  Hash() = default;
+  Hash(const Hash &other) : seed(other.seed + 1) {}
+  ~Hash() { ended++; }
+  Hash &operator=(const Hash &other)
+  {
+    this->seed = other.seed + 10;
+    return *this;
+  }
+  usize operator()(const Expression<T, U> &e) const;
+  static i32 calls;
+  static i32 ended;
+
+ private:
+  i32 seed = 3;
+};
+
+template <class T, class U> i32 std::Hash<Expression<T, U>>::calls = 0;
+template <class T, class U> i32 std::Hash<Expression<T, U>>::ended = 0;
+
+template <class T, class U> usize std::Hash<Expression<T, U>>::operator()(const Expression<T, U> &e) const
+{
+  usize hash = std::Hash<T>()(e.value);
+  calls++;
+  return hash + this->seed;
+}
+
+template <> class std::Limits<Half> {
+ public:
+  static constexpr bool is_specialized = true;
+  static Half max() { return Half{0x7bff}; }
+  static Half min()
+  {
+    return Half{0x0400};
+  }
+};
+
+i32 main()
+{
+  std::CommonType<Expression<char, i32>, Expression<i32, char>> e{5};
+  static_assert(std::isSame<decltype(e.value), i32>);
+  using Hash = std::Hash<Expression<i32, char>>;
+  const usize plain = std::Hash<i32>()(4);
+  i32 given[3];
+  {
+    Hash first;
+    Hash second(first);
+    Hash third;
+    third = second;
+    given[0] = i32(first(Expression<i32, char>{4}) - plain);
+    given[1] = i32(second(Expression<i32, char>{4}) - plain);
+    given[2] = i32(third(Expression<i32, char>{4}) - plain);
+  }
+  std::print(i32(e.value), " ", given[0], " ", given[1], " ", given[2], " ", i32(Hash::calls), " ", i32(Hash::ended), "\n");
+  std::print(i32(std::Limits<Half>::max().bits), " ", i32(std::Limits<Half>::min().bits), "\n");
+  return given[2] == 14 && Hash::ended == 3 ? 0 : 1;
+}

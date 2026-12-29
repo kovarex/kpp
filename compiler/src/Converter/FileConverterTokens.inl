@@ -2875,6 +2875,27 @@
         return false;
       return declaration || !scopeNames || !globalNamed(name);
     }
+    // The library's name of the class, without its `std::`, where the token i is the class's own name in a specialization
+    // that the program's namespace std holds, or in a definition of one of its members (ownStdSpecializations): `hash() =
+    // default;`, `~hash()`, `hash &operator=(const hash &)` in its hash<Box<T>>, which kpp's std::Hash<Box<T>> has as Hash.
+    // Empty for any other token: before `<` the name is the template's, and a local or a member may have it (`size_t hash =
+    // 17;`).
+    std::string ownStdClassNameAt(uint32_t i) const
+    {
+      for (const OwnStdSpecialization& s : ownStdSpecializations)
+      {
+        if (toks[i].id != s.name || i < s.first || i >= s.end || (i + 1 < toks.size() && toks[i + 1].is(P::Less)) ||
+            memberAccessAt(i) ||
+            (toks[i - 1].is(P::ColonColon) && !(i > 1 && (toks[i - 2].is(P::Greater) || toks[i - 2].is(P::Shr)))))
+          continue;
+        auto l = localNames.find(std::string(spelling(i)));
+        const uint32_t offset = toks[i].offset;
+        if (l == localNames.end() || std::none_of(l->second.begin(), l->second.end(), [&](const auto& d)
+                                                  { return d.first <= offset && offset < d.second; }))
+          return s.libraryName;
+      }
+      return std::string();
+    }
     // The token of NAME in a qualified name `ns::NAME` (`a::ns::NAME`) starting at token i, where the namespace it names
     // has a header's `using std::NAME;` or `using namespace std;` (headerStdNames) and declares no NAME of its own, so that
     // C++ finds the library's NAME there ([namespace.qual] 2); UINT32_MAX otherwise. toml11's `namespace cxx { using
@@ -6912,6 +6933,13 @@
           i = last;
           continue;
         }
+        if (t.getKind() == TokenKind::Identifier && !ownStdSpecializations.empty())
+          if (std::string own = ownStdClassNameAt(i); !own.empty())
+          {
+            replace(t.offset, t.length, own);
+            counts.add("own names of the program's specializations in its namespace std written as the library's class");
+            continue;
+          }
         // `std::NAME`, or a bare NAME that C++ finds as the library's (stdFoundBare: after `using namespace std;`, a
         // header's `using std::string;`), or one qualified with a namespace whose header's using-declaration or directive
         // makes it the library's (stdFoundQualified: toml11's `cxx::enable_if_t`), which is converted as if `std::` were
