@@ -716,8 +716,11 @@ included, keeps its text, its object and its hash file: after a class's layout c
 its type line nor its debug type, nor a function emitted again, are not assembled. The object a module's new text
 replaces is kept beside the executable under its text's hash (`EXE.versions`: each module's last four, together no
 more bytes than the build's own objects), so an edit taken back, or made again, takes its earlier object instead of
-compiling it. `KPP_CHECK_PIECES=1` in a server's environment assembles the kept pieces too and says so where a text
-differs, or the identity of a module handed over as its pieces (on in the specification's runs).
+compiling it. A release build's modules are taken by their inputs too, each whole: an edit has the short functions
+placed among them again ("Release builds", below), so each is asked whether the definitions it holds now, those placed
+in it and their order, and what it takes by name are what its last assembly had, and only one for which they are not
+is assembled again. `KPP_CHECK_PIECES=1` in a server's environment assembles the kept pieces and modules too and says
+so where a text differs, or the identity of a module handed over as its pieces (on in the specification's runs).
 
 In a debug build a file edited in a server gets a program piece of its own (an edit piece: up to 64, in the order
 the files are first edited), so each later edit of the file compiles that small piece alone. In an unoptimized
