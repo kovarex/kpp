@@ -894,8 +894,14 @@ static unsigned pieceOfOwner(const Shared& sh, unsigned k, const std::string& ow
 // the shared declarations but their type lines, and the shared definitions. What else a piece takes by name or key, a type line,
 // a debug type or a global's debug text, a function's declare line, is its trace's (Shared::PieceTrace), and a literal is named by
 // its contents. A piece whose inputs are those its last assembly took, and whose trace stands, has the text it had (rebuildModules).
+static uint64_t placedInputsOf(Emitter& e, const Shared& sh, unsigned k, uint64_t shared);
 static void pieceInputsOf(Emitter& e, const Shared& sh, unsigned k, uint64_t shared, std::vector<uint64_t>& inputs)
 {
+  if (sh.importableModules)
+  {
+    inputs[k] = placedInputsOf(e, sh, k, shared);
+    return;
+  }
   const size_t slots = 2 + sh.editFiles.size();
   std::vector<uint64_t> sums(slots, 0), counts(slots, 0);
   auto addHash = [&](unsigned slot, uint64_t kind, uint64_t hash)
@@ -948,6 +954,41 @@ static void pieceInputsOf(Emitter& e, const Shared& sh, unsigned k, uint64_t sha
     const uint64_t h = NameHash::hash(reinterpret_cast<const char*>(parts), sizeof parts);
     inputs[slot == 0 ? k : slot == 1 ? sh.moduleCount + k : 2 * sh.moduleCount + (slot - 2)] = h ? h : 1;
   }
+}
+
+// The same of a release build's module, whose definitions the placement moves (Emitter::placeShortDefinitions): those emitted in it
+// that folding and the placement left there and those placed in it, in the order its text has them, each with the aliases of those
+// whose code it is; its own declarations, which of their lines went elsewhere, and those that came with what was placed in it; and
+// module 0's, the startup list. (An instance that folding left out is in no module, and one that names it declares it, whichever
+// module has the one kept: its trace.)
+static uint64_t placedInputsOf(Emitter& e, const Shared& sh, unsigned k, uint64_t shared)
+{
+  uint64_t inputs = shared;
+  auto add = [&](uint64_t kind, uint64_t hash)
+  {
+    inputs = (inputs ^ hash) * 0xBF58476D1CE4E5B9ull + kind;
+    inputs ^= inputs >> 31;
+  };
+  auto addText = [&](uint64_t kind, std::string_view text) { add(kind, NameHash::hash(text.data(), text.size())); };
+  auto addDefinition = [&](const Shared::Definition& d)
+  {
+    add(1, d.text.hash()); // (kept with the text)
+    if (auto it = sh.foldedInto.find(d.name); it != sh.foldedInto.end())
+      for (const std::string& name : it->second)
+        addText(2, name);
+  };
+  for (const Shared::Definition& d : sh.definitions[k])
+    if (!sh.placedAway.count(&d) && !sh.folded.count(d.name))
+      addDefinition(d);
+  for (const Shared::Definition* d : sh.placedHere[k])
+    addDefinition(*d);
+  const std::string& own = sh.moduleDecls[k].text;
+  addText(3, own);
+  for (std::string_view line : sh.movedOut[k]) // (views into it)
+    add(4, uint64_t(line.data() - own.data()));
+  addText(5, sh.placedDecls[k]);
+  addText(6, e.ctorsText(k));
+  return inputs ? inputs : 1;
 }
 
 // What every piece takes by name from the program's shared texts (pieceInputsOf's shared): the shared declarations but their type
@@ -2605,7 +2646,7 @@ static ModulePieces outputPieces(Emitter& em, unsigned i, const std::string& pre
 {
   Shared& sh = em.sh;
   if (!sh.splitPieces)
-    return em.modulePieces(i, prefix);
+    return em.modulePieces(i, prefix, false, nullptr, trace);
   if (i < sh.moduleCount)
     return programPieces(sh, i, prefix, *sources, errors, nullptr, -1, trace);
   if (i >= 2 * sh.moduleCount) // (an edit piece)
@@ -3515,8 +3556,8 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
   // every module is assembled; its own declarations as soon as it is, both its pieces with it.)
   bool placed = sh.importableModules != 0;
   std::vector<char> asStreamed(e.moduleCount); // (step 4's P2: a program piece's text is the one the stream has)
-  // (a compile server's debug build in pieces: what each piece takes by name or key, kept with its inputs below)
-  const bool tracing = keep && keepTexts && sh.splitPieces && !sh.importableModules && !sh.reachShared;
+  // (a compile server's debug build in pieces, or its release build: what each piece takes by name or key, kept with its inputs below)
+  const bool tracing = keep && keepTexts && sh.takenByInputs();
   if (tracing)
   {
     hashTakenTexts(sh, unsigned(emitters.size()));
@@ -3617,11 +3658,11 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
       result.errors.push_back(errors.substr(at, end - at));
       at = end + 1;
     }
-  // A compile server's debug build in pieces: what each piece was just assembled from (pieceInputsOf), as an edit's build keeps
-  // it, so that the first edit assembles only the pieces whose inputs it changed. (Until 2026-12-07 the first edit assembled
+  // A compile server's debug build in pieces, or its release build: what each piece was just assembled from (pieceInputsOf), as an
+  // edit's build keeps it, so that the first edit assembles only the pieces whose inputs it changed. (Until 2026-12-07 the first edit assembled
   // every piece of each module it changed, as their inputs were not known: the game's first edit of Util::remove's body
   // assembled 33 pieces, 14 of them to the text they had.) KPP_CHECK_PIECES: each piece's text, for the edit's check.
-  if (keep && keepTexts && !failed && sh.splitPieces && !sh.importableModules && !sh.reachShared &&
+  if (tracing && !failed &&
       std::all_of(pieceErrors.begin(), pieceErrors.end(), [](const std::string& errors) { return errors.empty(); }))
   {
     const uint64_t sharedInputs = pieceSharedInputs(sh, unsigned(emitters.size()));
@@ -10280,9 +10321,9 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   sh.erroringInstances = std::move(erroringInstances);
   sh.unassembled.resize(sh.moduleCount);
   sh.unassembledInputs.resize(sh.moduleCount);
-  // A debug build in pieces, its pieces each taken by its inputs (pieceInputsOf) and trace (Shared::PieceTrace): not with the
-  // release's placement, which moves definitions between modules (Emitter::placeShortDefinitions).
-  const bool byInputs = sh.splitPieces && !sh.importableModules && !sh.reachShared;
+  // A debug build in pieces, its pieces each taken by its inputs (pieceInputsOf) and trace (Shared::PieceTrace), and a release build,
+  // its modules so.
+  const bool byInputs = sh.takenByInputs();
   if (errors || !assembleModules || !unreachedNow.empty())
   {
     // Nothing assembled (a build with errors writes no module, nor does a check: assembleModules false; nor one that left
@@ -10351,44 +10392,15 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         linesOnly[k] = false;
       }
   }
-  // Placed again (Emitter::placeShortDefinitions), once folded, as a build from scratch places: a definition placed elsewhere
-  // than before changes both modules, and a module whose definitions changed, or whose instances left out or kept did, changes
-  // those its definitions are placed in (the aliases of one kept are defined where it is placed).
+  // A release build's definitions placed again (Emitter::placeShortDefinitions), once folded, as a build from scratch places: one may go
+  // elsewhere than before, with what it names, so every module is looked at, and those are assembled again whose inputs are others now.
+  // (Until DATE all were that a changed module has any definition in, or had: 63 of the game's 64 for an edit of one function's body, two
+  // of them to another text, @NUMBERS@.)
   if (sh.importableModules)
   {
-    NameKeyMap<unsigned> before = sh.placedIn;
     e.placeShortDefinitions(session.threads);
-    auto at = [&](const NameKeyMap<unsigned>& placed, const std::string& name)
-    {
-      if (auto it = placed.find(name); it != placed.end())
-        return it->second;
-      auto in = sh.definedIn.find(name);
-      return in == sh.definedIn.end() ? 0u : in->second;
-    };
-    std::vector<unsigned> also;
-    for (const auto* placed : {&before, &sh.placedIn})
-      for (auto& [name, module] : *placed)
-        if (at(before, name) != at(sh.placedIn, name))
-        {
-          also.push_back(at(before, name));
-          also.push_back(at(sh.placedIn, name));
-        }
-    for (unsigned k : which)
-      for (const Shared::Definition& d : sh.definitions[k])
-        if (std::string_view header = std::string_view(d.text).substr(0, d.text.find('\n')); header.find('@') != std::string_view::npos)
-        {
-          size_t from = header.find('@');
-          size_t end = header[from + 1] == '"' ? header.find('"', from + 2) + 1 : header.find('(', from);
-          std::string name(header.substr(from, end - from));
-          also.push_back(at(before, name));
-          also.push_back(at(sh.placedIn, name));
-        }
-    which.insert(which.end(), also.begin(), also.end());
-    for (unsigned k : also)
-      if (k < linesOnly.size())
-        linesOnly[k] = false;
-    std::sort(which.begin(), which.end());
-    which.erase(std::unique(which.begin(), which.end()), which.end());
+    which.resize(sh.moduleCount);
+    std::iota(which.begin(), which.end(), 0u);
   }
   std::sort(which.begin(), which.end());
   which.erase(std::unique(which.begin(), which.end()), which.end());

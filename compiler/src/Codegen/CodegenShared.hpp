@@ -1018,10 +1018,11 @@ namespace codegen
     NameKeyMap<Instantiation> erroringInstances;
     NameKeySet layoutErrors; // those of both whose error was a layout or a closure that could not be made: it goes when that one can be
     std::vector<bool> unassembled;
-    // A debug build in pieces (splitPieces), the server's: per output piece (outputText's numbering), the hash of what its last
-    // assembly took its text from (rebuildModules' pieceInputsOf; 0 before its first, as after a build in full), so that a piece
-    // whose inputs are the ones it had keeps its text and its object, unassembled; per module, whether a build that assembled
-    // nothing changed it, the next one that assembles taking its pieces by their inputs (unassembled: each of them).
+    // A server's debug build in pieces (splitPieces), or its release build (importableModules): per output piece (outputText's
+    // numbering), the hash of what its last assembly took its text from (rebuildModules' pieceInputsOf; 0 before its first), so
+    // that a piece whose inputs are the ones it had keeps its text and its object, unassembled; per module, whether a build that
+    // assembled nothing changed it, the next one that assembles taking its pieces by their inputs (unassembled: each of them).
+    bool takenByInputs() const { return splitPieces || importableModules != 0; }
     std::vector<uint64_t> pieceInputs;
     std::vector<bool> unassembledInputs;
     // How the modules' texts, as last written, declare each function that a build which wrote no module (it had errors) has taken out
