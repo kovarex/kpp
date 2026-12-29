@@ -1,0 +1,50 @@
+// spec: in a constant, a `?:` in the pattern of an expansion or of a fold has the type that its operands give for each element ([temp.variadic] 8, [expr.cond]), as at run time: in a call's arguments, a constructor's and a deduction guide's, a fold, a brace list, a lambda and a nested expansion, with the element, a cast, a value template argument, what an init-capture holds or another `?:` in it
+// found 2026-12-29: `sum((args > 2 ? args : -args)...)` of 8ll, 7.25 and 9 was 24 in a constant, silently, since every element's value took the type that the last one gives the conditional; 24.25 at run time
+template <typename... Ts> constexpr f64 sum(Ts... values) { return (0.0 + ... + values); }
+struct Any
+{
+  f64 v = 0;
+  constexpr Any() { }
+  template <typename T> constexpr implicit Any(T x) : v(x) { }
+};
+struct Row
+{
+  Any values[3];
+  template <typename... Ts> constexpr Row(Ts... args) : values{(args > 2 ? args : -args)...} { }
+  constexpr f64 all() const { return this.values[0].v * 4 + this.values[1].v * 2 + this.values[2].v; }
+};
+
+template <typename... Ts> constexpr f64 given(Ts... args) { return sum((args > 2 ? args : -args)...); }
+template <typename... Ts> constexpr f64 folded(Ts... args) { return (0.0 + ... + (args > 0 ? args : 1)); }
+template <typename... Ts> constexpr f64 halved(Ts... args) { return (0.0 + ... + ((args > 2 ? args : 1) / 2)); }
+template <typename... Ts> constexpr f64 cast(Ts... args) { return sum(((args > 100 ? args : static_cast<Ts>(7)) / 2)...); }
+template <typename... Ts> constexpr f64 twice(Ts... args) { return sum((args > 8 ? args : args > 7.5 ? 2 : args)...); }
+template <typename... Ts> constexpr f64 either(Ts... args) { return sum((args ?: 1)...); }
+template <auto... Vs> constexpr f64 values() { return sum((Vs > 2 ? Vs : -Vs)...); }
+template <typename... Ts>
+constexpr i64 listed(Ts... args)
+{
+  const i64 all[] = {static_cast<i64>((args > 2 ? args : -args) * 4)...};
+  i64 result = 0;
+  for (const i64 v : all)
+    result = result * 100 + v;
+  return result;
+}
+template <typename... Ts> constexpr f64 inLambda(Ts... args) { return [&]() { return sum((args > 2 ? args : -args)...); }(); }
+template <typename... Ts> constexpr f64 captured(Ts... args) { return [...held = args]() { return sum((held > 2 ? held : -held)...); }(); }
+template <typename... Ts> constexpr f64 deduced(Ts... args) { const std::Tuple t((args > 2 ? args : -args)...); return std::get<0>(t) * 4.0 + std::get<1>(t) * 2 + std::get<2>(t); }
+template <typename... Ts> constexpr f64 nested(Ts... args) { return sum(sum((args > 2 ? args : 1), 0.5)...); }
+template <typename... Ts> constexpr usize sizes(Ts... args) { return (0 + ... + sizeof(args > 2 ? args : -args)); }
+
+i32 main()
+{
+  constexpr f64 a = given(8ll, 7.25, 9), b = given(7.25, 8ll, 9), c = folded(8ll, 7.25, 9), d = halved(8ll, 7.25, 9), e = cast(8ll, 7.25, 9), f = twice(8ll, 7.25, 9);
+  constexpr f64 g = either(8ll, 7.25, 9), h = values<8ll, 7.25, 9>(), i = Row(8ll, 7.25, 9).all(), j = inLambda(8ll, 7.25, 9), k = captured(8ll, 7.25, 9), l = deduced(8ll, 7.25, 9), m = nested(8ll, 7.25, 9);
+  constexpr i64 n = listed(8ll, 7.25, 9);
+  constexpr usize o = sizes(8ll, 7.25, 9);
+  std::println(a, " ", b, " ", c, " ", d, " ", e, " ", f, " ", g, " ", h, " ", i, " ", j, " ", k, " ", l, " ", m, " ", n, " ", o);
+  std::println(given(8ll, 7.25, 9), " ", given(7.25, 8ll, 9), " ", folded(8ll, 7.25, 9), " ", halved(8ll, 7.25, 9), " ", cast(8ll, 7.25, 9), " ", twice(8ll, 7.25, 9), " ",
+               either(8ll, 7.25, 9), " ", values<8ll, 7.25, 9>(), " ", Row(8ll, 7.25, 9).all(), " ", inLambda(8ll, 7.25, 9), " ", captured(8ll, 7.25, 9), " ", deduced(8ll, 7.25, 9), " ", nested(8ll, 7.25, 9), " ",
+               listed(8ll, 7.25, 9), " ", sizes(8ll, 7.25, 9));
+  return 0;
+}

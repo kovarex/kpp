@@ -3096,6 +3096,7 @@ auto GlobalScope::Impl::constChoosesPerElement(Expr* pattern, bool operators) ->
   {
     chooses = chooses || n->kind == NodeKind::CallExpr || n->kind == NodeKind::FunctionalCastExpr || n->kind == NodeKind::BraceInitExpr ||
               n->kind == NodeKind::RequiresExpr || n->kind == NodeKind::NoexceptExpr || n->kind == NodeKind::LambdaExpr ||
+              n->kind == NodeKind::ConditionalExpr || // (its type, which its value takes: until 2026-12-29 the last element's for each, silently)
               (operators && (n->kind == NodeKind::UnaryExpr || n->kind == NodeKind::BinaryExpr));
   });
   return chooses;
