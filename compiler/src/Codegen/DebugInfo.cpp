@@ -905,7 +905,7 @@ auto codegen::Emitter::homeDebugClasses() -> void
       entry->definitionGeneration = sh.debugGeneration;
     struct Made
     {
-      std::string definition;
+      DebugText definition; // (its text read here, on the emitter's thread: on this one that was 17 ms of the game's debug build)
       std::exception_ptr failed;
       std::vector<std::string> errors; // (what its emitter recorded as it failed)
     };
@@ -921,9 +921,10 @@ auto codegen::Emitter::homeDebugClasses() -> void
           const Ty* type = classes[i].second->type;
           if (const StructInfo* info = em.laidOutClass(type))
           {
-            std::string spelling = em.irString(type);
+            std::string spelling = em.irString(type), definition;
             uint32_t next = 1;
-            em.debugComposite(type, *info, 0, &spelling, made[i].definition, next); // (the types its members name join Shared::debugTypeShards)
+            em.debugComposite(type, *info, 0, &spelling, definition, next); // (the types its members name join Shared::debugTypeShards)
+            made[i].definition = std::move(definition);
           }
         }
         catch (...)
@@ -969,11 +970,13 @@ auto codegen::Emitter::homeDebugClasses() -> void
     defined.push_back({key, sh.findDebugType(key)});
   std::sort(defined.begin(), defined.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
   sh.debugHomes.assign(std::max(1u, sh.moduleCount), {});
+  // (the classes themselves for the natvis alone, which a build for Windows writes: elsewhere their names and the names' sort
+  // were 7 ms of the game's debug build)
   auto classes = std::make_shared<std::vector<DebugClass>>();
   for (const auto& [key, entry] : defined)
   {
     sh.debugHomes[key % sh.debugHomes.size()].push_back(key);
-    if (entry->type)
+    if (entry->type && sh.target.windows())
       classes->push_back({entry->type, {}});
   }
   // Their names in the debugger's spelling, each its type's alone, on the emitters at once (on this thread they were about
@@ -1023,11 +1026,10 @@ auto codegen::Emitter::findDebugValueClasses() -> void
   sh.result.debugValueClasses = sh.debugValueClasses; // (a build from scratch's result; rebuildLLVM takes them for a rebuild)
 }
 
-auto codegen::Emitter::onEmittersInChunks(size_t count, const std::function<void(Emitter&, size_t)>& work) -> void
+auto codegen::Emitter::onEmittersInChunks(size_t count, const std::function<void(Emitter&, size_t)>& work, size_t chunk) -> void
 {
-  // Chunks of 256 items, each taken by the next free emitter; the first chunk's exception (by its place) thrown here, as a loop
-  // on one thread threw the first item's.
-  constexpr size_t chunk = 256;
+  // Each chunk is taken by the next free emitter; the first chunk's exception (by its place) thrown here, as a loop on one
+  // thread threw the first item's.
   const size_t chunks = (count + chunk - 1) / chunk;
   std::vector<std::exception_ptr> failed(chunks);
   std::atomic<size_t> next{0};

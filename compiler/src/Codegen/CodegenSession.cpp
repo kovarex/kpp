@@ -209,80 +209,94 @@ static unsigned threadsForLevel(size_t count, unsigned threads)
   return unsigned(std::min<size_t>(threads, count < 64 ? 1 + count / 4 : count));
 }
 
-// SharedText::finish on `threads` threads, the same text: the entries sorted in parts at once and the parts merged pairwise,
-// level by level (equal entries are the same text, so the order of the merges does not show), then each part copied to its
-// place in the text and freed at once. (On one thread the shared declarations' finish was 12 ms of the game's debug build,
-// with every other core idle.) A bad_alloc on any thread is thrown here, as finish threw it.
+// SharedText::finish on `threads` threads, the same text: the entries sorted in parts at once, then cut into as many ranges by
+// their order, each range merged out of the parts and copied to its place in the text on a thread of its own. (On one thread
+// the shared declarations' finish was 12 ms of the game's debug build, with every other core idle; merged pairwise, level by
+// level, until 2026-12-29, the last merges on one thread and on two, 6 ms.) A bad_alloc on any thread is thrown here, as
+// finish threw it.
 static void finishOnThreads(SharedText& shared, unsigned threads)
 {
   std::vector<std::string>& entries = shared.entries;
-  const size_t n = entries.size();
-  const unsigned parts = std::min<unsigned>(threads, unsigned(std::min<size_t>(32, n / 4096)));
+  const size_t n = entries.size(), parts = std::min<size_t>(threads, std::min<size_t>(32, n / 4096));
   if (parts < 2)
   {
     shared.finish();
     return;
   }
-  std::vector<size_t> bounds(parts + 1);
-  for (unsigned i = 0; i <= parts; ++i)
-    bounds[i] = n * i / parts;
-  std::atomic<bool> outOfMemory{false};
-  auto sortPart = [&](unsigned i)
+  using Views = std::vector<std::string_view>;
+  std::vector<Views> sorted(parts), ranges(parts);
+  forEachOnThreads(unsigned(parts), parts, [&](size_t i)
   {
-    try
-    {
-      std::sort(entries.begin() + bounds[i], entries.begin() + bounds[i + 1]);
-    }
-    catch (const std::bad_alloc&)
-    {
-      outOfMemory = true;
-    }
+    sorted[i].assign(entries.begin() + n * i / parts, entries.begin() + n * (i + 1) / parts);
+    std::sort(sorted[i].begin(), sorted[i].end());
+  });
+  // (a range begins at one of the entries that divide the parts evenly: equal ones, the same text, are in one range)
+  Views dividing;
+  for (const Views& part : sorted)
+    for (size_t i = 1; i < parts; ++i)
+      dividing.push_back(part[part.size() * i / parts]);
+  std::sort(dividing.begin(), dividing.end());
+  auto beginIn = [&](const Views& part, size_t r)
+  {
+    return r == 0 ? part.begin() : r == parts ? part.end() : std::lower_bound(part.begin(), part.end(), dividing[dividing.size() * r / parts]);
   };
-  onThreads(parts, sortPart);
-  if (outOfMemory)
-    throw std::bad_alloc();
-  for (unsigned width = 1; width < parts; width *= 2)
-  {
-    std::vector<unsigned> firsts; // the merges of this level, by their first part
-    for (unsigned i = 0; i + width < parts; i += 2 * width)
-      firsts.push_back(i);
-    auto merge = [&](unsigned k)
-    {
-      unsigned i = firsts[k];
-      try
-      {
-        std::inplace_merge(entries.begin() + bounds[i], entries.begin() + bounds[i + width], entries.begin() + bounds[std::min(i + 2 * width, parts)]);
-      }
-      catch (const std::bad_alloc&)
-      {
-        outOfMemory = true;
-      }
-    };
-    onThreads(unsigned(firsts.size()), merge);
-    if (outOfMemory)
-      throw std::bad_alloc();
-  }
   std::vector<size_t> at(parts + 1);
-  at[0] = shared.text.size();
-  for (unsigned i = 0; i < parts; ++i)
+  forEachOnThreads(unsigned(parts), parts, [&](size_t r)
   {
-    at[i + 1] = at[i];
-    for (size_t e = bounds[i]; e < bounds[i + 1]; ++e)
-      at[i + 1] += entries[e].size();
-  }
-  shared.text.resize(at[parts]);
-  auto copyPart = [&](unsigned i)
-  {
-    char* to = shared.text.data() + at[i];
-    for (size_t e = bounds[i]; e < bounds[i + 1]; ++e)
+    Views& range = ranges[r];
+    std::vector<size_t> runs{0}; // where each part's entries end in it
+    for (const Views& part : sorted)
     {
-      memcpy(to, entries[e].data(), entries[e].size());
-      to += entries[e].size();
-      std::string().swap(entries[e]);
+      range.insert(range.end(), beginIn(part, r), beginIn(part, r + 1));
+      runs.push_back(range.size());
     }
-  };
-  onThreads(parts, copyPart);
+    while (runs.size() > 2)
+    {
+      std::vector<size_t> merged{0};
+      for (size_t i = 0; i + 1 < runs.size(); i += 2)
+      {
+        merged.push_back(runs[std::min(i + 2, runs.size() - 1)]);
+        std::inplace_merge(range.begin() + runs[i], range.begin() + runs[i + 1], range.begin() + merged.back());
+      }
+      runs = std::move(merged);
+    }
+    for (std::string_view entry : range)
+      at[r + 1] += entry.size();
+  });
+  at[0] = shared.text.size();
+  std::partial_sum(at.begin(), at.end(), at.begin());
+  shared.text.resize(at[parts]);
+  forEachOnThreads(unsigned(parts), parts, [&](size_t r)
+  {
+    char* to = shared.text.data() + at[r];
+    for (std::string_view entry : ranges[r])
+    {
+      memcpy(to, entry.data(), entry.size());
+      to += entry.size();
+    }
+  });
+  forEachOnThreads(unsigned(parts), parts, [&](size_t i)
+  {
+    for (size_t e = n * i / parts; e < n * (i + 1) / parts; ++e)
+      std::string().swap(entries[e]);
+  });
   entries.clear();
+}
+
+// A module's definitions in the order SharedText puts entries: by their text. Their places are sorted, and each definition is
+// moved once: it is some 400 bytes, and moving them as they were sorted took 15 ms of the game's debug build on every thread.
+static void sortByText(std::vector<Shared::Definition>& definitions)
+{
+  std::vector<std::pair<std::string_view, uint32_t>> order;
+  order.reserve(definitions.size());
+  for (const Shared::Definition& d : definitions)
+    order.push_back({d.text, uint32_t(order.size())});
+  std::sort(order.begin(), order.end());
+  std::vector<Shared::Definition> sorted;
+  sorted.reserve(definitions.size());
+  for (const auto& [text, place] : order)
+    sorted.push_back(std::move(definitions[place]));
+  definitions = std::move(sorted);
 }
 
 // --stub-missing: the definition of a function that was left out, which reports it and aborts when
@@ -2866,6 +2880,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
   // on the threads 12 ms.
   std::atomic<unsigned> nextFinished{0};
   std::atomic<bool> finishOutOfMemory{false};
+  std::vector<size_t> written(sh.moduleCount); // per module, how long its definitions' texts are: the assembly's order below
   // A module written with all of its own declarations (not a debug build's pieces, which carry what their texts reach): the
   // literals none of its texts names dropped, as a compile server's build drops them (dropUnusedLiterals), their keys in the
   // emitters' constant caches taken out once the threads are done (a cache has no lock: the thread emitting with it uses it).
@@ -2891,9 +2906,9 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
         if (!sh.definitionTexts)
           for (Shared::Definition& d : sh.definitions[k])
             Shared::outlineText(d, sh.fullDebugInfo);
-        // The definitions in the order SharedText puts entries: by their text.
-        std::sort(sh.definitions[k].begin(), sh.definitions[k].end(),
-                  [](const Shared::Definition& a, const Shared::Definition& b) { return a.text < b.text; });
+        sortByText(sh.definitions[k]);
+        for (const Shared::Definition& d : sh.definitions[k])
+          written[k] += d.text.size();
         dropSharedLiterals(sh, k, sh.moduleDecls[k].entries);
         if (literalsReached)
           literalsDropped[k] = dropUnusedLiterals(sh, k, sh.moduleDecls[k].entries);
@@ -3011,6 +3026,11 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
   std::vector<NameKeySet> stubbedIn(outputs);
   std::vector<std::string> pieceErrors(e.moduleCount);
   std::optional<PieceSources> sources = prepareAssembly(sh, unsigned(emitters.size()), sh.moduleCount);
+  // The modules with the most text first, as at level 0's barrier: in their own order, one of the game's debug build that takes
+  // 0.1 s was begun when most of the others were done, and the threads waited for it.
+  std::vector<unsigned> order(e.moduleCount);
+  std::iota(order.begin(), order.end(), 0u);
+  std::stable_sort(order.begin(), order.end(), [&](unsigned a, unsigned b) { return written[a] > written[b]; });
   std::atomic<unsigned> nextModule{0};
   // (A module's definitions may be placed in another (placeShortDefinitions): they are freed once
   // every module is assembled; its own declarations as soon as it is, both its pieces with it.)
@@ -3026,8 +3046,11 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
   auto assemble = [&](unsigned thread)
   {
     Emitter& em = *emitters[thread];
-    for (unsigned k = nextModule++; k < em.moduleCount; k = nextModule++)
+    if (thread == 0)
+      global.countUses(); // (what the driver asks next, for the errors and the warnings: 14 ms of the game's debug build on one thread)
+    for (unsigned place; (place = nextModule++) < em.moduleCount;)
     {
+      const unsigned k = order[place];
       std::vector<unsigned> pieces{k, k + em.moduleCount};
       if (sh.splitPieces)
         for (unsigned i : editPiecesOf(sh, k))

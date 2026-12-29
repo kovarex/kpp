@@ -414,9 +414,7 @@
     // The function or external variable (`@stdout = external global ptr`) a line of the shared declarations declares, with its
     // sigil; empty for any other line.
     static std::string_view declaredName(std::string_view line);
-    // The functions a text has `declare` lines for.
-    static void declaredIn(std::string_view text, NameKeySet& out);
-    // found(name) for each of them, with its sigil, a view into text.
+    // found(name) for each function a text has a `declare` line for, with its sigil, a view into text.
     template<typename F>
     static void forEachDeclared(std::string_view text, F&& found)
     {
@@ -488,6 +486,9 @@
     // threads: the functions the shared declarations declare and those they name (a global's table
     // of function pointers), and the type definitions with the types each names.
     void prepareModuleTexts();
+    // What prepareModuleTexts reads in a part of the shared declarations' lines (Codegen/Constants.cpp).
+    struct ScannedDeclarations;
+    void scanDeclarations(ScannedDeclarations& part);
 
     // The shared declarations of module k (declsFor's, without the type definitions) with the homed
     // globals and what they declare (functions, external variables) as module k has them: a global defined where k is
@@ -496,9 +497,10 @@
     // declUnitNames'; its homed globals' initializers; the lines every module keeps), else left out. In one pass over
     // Shared::declUnits.
     std::string homedDeclsFor(unsigned k, const NameViewKeySet* programNames, const std::vector<char>& named, std::vector<char> declared);
-    // Shared::declUnits, declUnitNames and the names' places (homeNameGlobals, homeNameDeclared, namedBySharedGlobals,
-    // namedBySharedDeclared) from decls and the homed globals (prepareModuleTexts).
-    void homeDeclUnits();
+    // Shared::declUnits and the names' places (homeNameGlobals, homeNameDeclared, namedBySharedGlobals, namedBySharedDeclared)
+    // from the shared declarations' parts, the homed globals and declUnitNames (prepareModuleTexts); a part's units.
+    void homeDeclUnits(std::vector<ScannedDeclarations>& parts);
+    void homeDeclUnitsOf(ScannedDeclarations& part);
 
     // A release build's (Shared::reachShared): which of the shared units the names reach, closed over the names the units
     // reached use in turn (a vtable its functions and strings, a function the globals it reads), by index.

@@ -543,6 +543,9 @@ public:
   std::unordered_map<const void*, const void*> olderCopies(const std::unordered_set<const void*>& of);
   // How many static_asserts failed in instances' functions that the program does not use (all of them, when no code is generated).
   size_t unusedFailedAsserts();
+  // Finds the instances' copies that count because a constant's evaluation ran them, if a copy that no code uses has an error or a
+  // warning: checkerErrors and checkerWarnings ask that for each such one. Code generation does it beside its modules' assembly.
+  void countUses() noexcept;
   // Whether this build generated code (a compile server's kept program: the last build's code
   // generator emitted functions): when not, none counts as emitted, as in a build from scratch.
   void setCodeGenerated(bool generated);

@@ -6,6 +6,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <exception>
 #include <filesystem>
 
 auto codegen::Emitter::spelling(uint32_t token) const -> std::string_view
@@ -1259,11 +1260,6 @@ auto codegen::Emitter::declsFor(unsigned k, bool types, const NameViewKeySet* pr
   return out;
 }
 
-auto codegen::Emitter::declaredIn(std::string_view text, NameKeySet& out) -> void
-{
-  forEachDeclared(text, [&](std::string_view name) { out.insert(std::string(name)); });
-}
-
 auto codegen::Emitter::typeLengthIn(std::string_view text) -> size_t
 {
   if (text.empty())
@@ -1286,10 +1282,16 @@ auto codegen::Emitter::typeLengthIn(std::string_view text) -> size_t
 auto codegen::Emitter::externalDeclarationOf(std::string_view line, std::string_view& name) -> std::string
 {
   static constexpr std::string_view mark = " = linkonce_odr ";
-  if (size_t debug = line.find(", !dbg !G"); debug != std::string_view::npos)
+  if (!line.starts_with('@'))
+    return {};
+  // (from the line's end, where both stand after the initializer: a table's is megabytes long, and was read through for each)
+  const size_t comdat = line.rfind(", comdat");
+  if (comdat == std::string_view::npos)
+    return {};
+  if (size_t debug = line.find(", !dbg !G", comdat); debug != std::string_view::npos)
     line = line.substr(0, debug); // (--debug-info's attachment is the definition's: Emitter::debugGlobal)
   size_t eq = line.find(mark);
-  if (eq == std::string_view::npos || line.empty() || line[0] != '@' || line.find(", comdat") == std::string_view::npos)
+  if (eq == std::string_view::npos)
     return {};
   name = line.substr(0, eq);
   std::string_view rest = line.substr(eq + mark.size());
@@ -1349,6 +1351,29 @@ static bool reachableUnit(std::string_view unit)
   return unit.starts_with("@") && unit.find(" = ") != std::string_view::npos && !unit.starts_with("@llvm.") && !unit.starts_with("@\"llvm.");
 }
 
+// A part of the shared declarations' text, so many whole lines, with what prepareModuleTexts reads in them, each list in their
+// order.
+struct codegen::Emitter::ScannedDeclarations
+{
+  struct Homed
+  {
+    std::string_view name; // with its `@`
+    unsigned home;
+    std::string declaration;
+  };
+  std::string_view text;
+  std::vector<std::string_view> types;     // the type lines
+  std::vector<std::string_view> functions; // those with a `declare` line
+  std::vector<std::string_view> named;     // the program's functions that the lines name, where the globals are not homed
+  // Where they are:
+  std::vector<Homed> homed;
+  std::vector<std::pair<unsigned, std::string_view>> homeNames; // the names that the homed globals' initializers use, each with its global's home
+  std::vector<std::string_view> namedByShared;                  // those that the lines use which every module keeps
+  std::vector<std::string_view> declared;                       // the functions and external variables declared
+  std::vector<Shared::DeclUnit> units;
+  size_t copied = 0;
+};
+
 auto codegen::Emitter::prepareModuleTexts() -> void
 {
   // A debug build's homed globals (Shared::homeGlobals), with debug info too: its line tables
@@ -1368,26 +1393,22 @@ auto codegen::Emitter::prepareModuleTexts() -> void
   sh.namedBySharedGlobals.clear();
   sh.namedBySharedDeclared.clear();
   sh.sharedReferences.clear();
-  // Three parts that share nothing, at once: the shared declarations' scans (the functions they declare and name, the type
-  // lines) and the homed globals' on a thread each, beside the debug classes' definitions here, which take the emitters'
-  // threads. Each part reads `decls`' text, finished before, and writes its own tables. (One after another, the scans were
-  // about 25 ms of the game's debug build on one thread, every other core idle.) An exception of a scan's is thrown here
-  // once both are joined, after this thread's own.
-  std::exception_ptr scanFailed[2];
-  auto scanning = [&](std::exception_ptr& failed, auto scan)
+  // The shared declarations' lines, `decls`' text, finished before, are read in parts, on every emitter's thread: the types they
+  // define, the functions they declare and name, and the homed globals. What was found is put into the tables in the parts'
+  // order, each table on a thread of its own, beside the debug classes' definitions here, which take the emitters' threads. What
+  // asks the finished tables is read in parts again. (On a thread for the types and one for the globals, this was 30 ms of the
+  // game's debug build, and of each edit that lays a class out anew: 27 MB of text.)
+  std::vector<ScannedDeclarations> parts;
+  for (std::string_view text = decls.text; !text.empty();)
   {
-    return std::thread([&failed, scan]() mutable
-    {
-      try
-      {
-        scan();
-      }
-      catch (...)
-      {
-        failed = std::current_exception();
-      }
-    });
-  };
+    constexpr size_t bytes = 256 * 1024;
+    const size_t end = text.size() > bytes ? text.find('\n', bytes) : std::string_view::npos;
+    parts.emplace_back().text = text.substr(0, end == std::string_view::npos ? text.size() : end + 1);
+    text.remove_prefix(parts.back().text.size());
+  }
+  onEmittersInChunks(parts.size(), [&](Emitter& em, size_t p) { em.scanDeclarations(parts[p]); }, 1);
+  // An exception of a table's thread is thrown here once all are joined, after this thread's own.
+  std::exception_ptr fillFailed[3];
   struct Joined
   {
     ~Joined()
@@ -1398,74 +1419,75 @@ auto codegen::Emitter::prepareModuleTexts() -> void
     }
 
     std::vector<std::thread> threads;
-  } scans;
-  scans.threads.reserve(2);
-  scans.threads.push_back(scanning(scanFailed[0], [this]
+  } fills;
+  auto filling = [&](std::exception_ptr& failed, auto fill)
   {
-    declaredIn(decls.text, sharedDeclared);
-    // The program functions the shared declarations name (a function's address in a shared global's
-    // constant data), which every module but the defining one declares (moduleText): a kpp function's
-    // quoted name and a C function's bare one alike. Until 2026-11-05 only the quoted names were
-    // looked for, so `@"regs" = weak_odr global [...] [... ptr @specAddOne ...]` named an extern "C"
-    // function no other module declared ("use of undefined value '@specAddOne'", thread D's find).
-    // Where globals are homed, a module declares those of the globals it defines alone (HeadNames::homeReferences).
-    const std::string& shared = decls.text;
-    if (!sh.homeGlobals)
-      irNamesIn(shared, [&](size_t at, size_t length)
-      {
-        if (length < 2 || shared[at + 1] == '.')
-          return; // (`@.str`, `@.data.`: the constants, never a function)
-        std::string name = shared.substr(at, length);
-        if (definedIn.count(name) && !sharedDeclared.count(name))
-          sh.sharedReferences.insert(name);
-      });
-    std::string_view text = decls.text;
-    for (size_t pos = 0; pos < text.size();)
+    if (parts.size() < 2)
+      return fill(); // (little text: no thread for it)
+    fills.threads.emplace_back([&failed, fill]
     {
-      size_t end = text.find('\n', pos);
-      if (end == std::string_view::npos)
-        end = text.size();
-      std::string_view line = text.substr(pos, end - pos);
-      if (isTypeLine(line))
+      try
+      {
+        fill();
+      }
+      catch (...)
+      {
+        failed = std::current_exception();
+      }
+    });
+  };
+  auto found = [&](auto list)
+  {
+    size_t n = 0;
+    for (const ScannedDeclarations& part : parts)
+      n += (part.*list).size();
+    return n;
+  };
+  filling(fillFailed[0], [&, this]
+  {
+    for (const ScannedDeclarations& part : parts)
+      for (std::string_view name : part.functions)
+        sharedDeclared.insert(std::string(name));
+    for (const ScannedDeclarations& part : parts)
+      for (std::string_view name : part.named)
+        if (!sharedDeclared.count(name))
+          sh.sharedReferences.emplace(name);
+    const size_t types = sh.typeLines.size() + found(&ScannedDeclarations::types);
+    sh.typeLines.reserve(types);
+    sh.typeIndex.reserve(types);
+    for (const ScannedDeclarations& part : parts)
+      for (std::string_view line : part.types)
       {
         sh.typeIndex.emplace(line.substr(0, line.find(" = type ")), uint32_t(sh.typeLines.size()));
         sh.typeLines.push_back({line, {}});
       }
-      pos = end + 1;
-    }
-    for (Shared::TypeLine& t : sh.typeLines)
-      typeNamesIn(t.line.substr(t.line.find(" = type ")), [&](std::string_view name)
-      {
-        if (auto it = sh.typeIndex.find(name); it != sh.typeIndex.end())
-          t.uses.push_back(it->second);
-      });
-  }));
+  });
   if (sh.homeGlobals)
-    scans.threads.push_back(scanning(scanFailed[1], [this]
+  {
+    filling(fillFailed[1], [&, this]
     {
+      sh.homedGlobals.reserve(found(&ScannedDeclarations::homed));
+      for (ScannedDeclarations& part : parts)
+        for (ScannedDeclarations::Homed& g : part.homed)
+          sh.homedGlobals.emplace(g.name, Shared::HomedGlobal{g.home, std::move(g.declaration)});
+    });
+    filling(fillFailed[2], [&, this]
+    {
+      sh.homedComdats.reserve(found(&ScannedDeclarations::homed));
+      for (const ScannedDeclarations& part : parts)
+        for (const ScannedDeclarations::Homed& g : part.homed)
+          sh.homedComdats.emplace(g.name.substr(1), g.home); // (its `$` line names it without the `@`)
       sh.homeNames.assign(moduleCount, {});
-      std::string_view text = decls.text;
-      for (size_t pos = 0; pos < text.size();)
+      for (const ScannedDeclarations& part : parts)
       {
-        size_t end = text.find('\n', pos);
-        if (end == std::string_view::npos)
-          end = text.size();
-        std::string_view line = text.substr(pos, end - pos);
-        pos = end + 1;
-        std::string_view name;
-        if (std::string declaration = externalDeclarationOf(line, name); !declaration.empty())
-        {
-          unsigned home = homeOf(name, moduleCount);
-          sh.homedGlobals.emplace(name, Shared::HomedGlobal{home, std::move(declaration)});
-          sh.homedComdats.emplace(name.substr(1), home); // (its `$` line names it without the `@`)
-          std::string_view initializer = line.substr(name.size());
-          irNamesIn(initializer, [&](size_t at, size_t length) { sh.homeNames[home].push_back(initializer.substr(at, length)); });
-        }
-        else if (!line.empty() && line[0] != '$' && line[0] != '%' && declaredName(line).empty()) // (a declaration names itself alone)
-          irNamesIn(line, [&](size_t at, size_t length) { sh.namedByShared.push_back(line.substr(at, length)); });
+        for (const auto& [home, name] : part.homeNames)
+          sh.homeNames[home].push_back(name);
+        sh.namedByShared.insert(sh.namedByShared.end(), part.namedByShared.begin(), part.namedByShared.end());
+        for (std::string_view name : part.declared)
+          sh.declUnitNames.emplace(name, uint32_t(sh.declUnitNames.size()));
       }
-      homeDeclUnits();
-    }));
+    });
+  }
   // A release build's shared units by the names that define them and the names they use (Shared::reachShared), and the
   // names the lines every module keeps use.
   sh.reachShared = moduleCount > 1 && sh.importableModules != 0;
@@ -1501,18 +1523,117 @@ auto codegen::Emitter::prepareModuleTexts() -> void
   if (sh.fullDebugInfo)
     homeDebugClasses();
   findDebugValueClasses(); // (every build: the driver checks their debugValue)
-  for (std::thread& t : scans.threads)
+  for (std::thread& t : fills.threads)
     t.join();
-  for (const std::exception_ptr& failed : scanFailed)
+  for (const std::exception_ptr& failed : fillFailed)
     if (failed)
       std::rethrow_exception(failed);
+  onEmittersInChunks(sh.typeLines.size(), [&](Emitter&, size_t i)
+  {
+    Shared::TypeLine& t = sh.typeLines[i];
+    typeNamesIn(t.line.substr(t.line.find(" = type ")), [&](std::string_view name)
+    {
+      if (auto it = sh.typeIndex.find(name); it != sh.typeIndex.end())
+        t.uses.push_back(it->second);
+    });
+  });
+  if (sh.homeGlobals)
+    homeDeclUnits(parts);
 }
 
-auto codegen::Emitter::homeDeclUnits() -> void
+auto codegen::Emitter::scanDeclarations(ScannedDeclarations& part) -> void
+{
+  const std::string_view text = part.text;
+  // The program functions the shared declarations name (a function's address in a shared global's
+  // constant data), which every module but the defining one declares (moduleText): a kpp function's
+  // quoted name and a C function's bare one alike. Until 2026-11-05 only the quoted names were
+  // looked for, so `@"regs" = weak_odr global [...] [... ptr @specAddOne ...]` named an extern "C"
+  // function no other module declared ("use of undefined value '@specAddOne'", thread D's find).
+  // Where globals are homed, a module declares those of the globals it defines alone (HeadNames::homeReferences).
+  if (!sh.homeGlobals)
+    irNamesIn(text, [&](size_t at, size_t length)
+    {
+      if (length < 2 || text[at + 1] == '.')
+        return; // (`@.str`, `@.data.`: the constants, never a function)
+      if (const std::string_view name = text.substr(at, length); definedIn.count(name))
+        part.named.push_back(name);
+    });
+  for (size_t pos = 0; pos < text.size();)
+  {
+    size_t end = text.find('\n', pos);
+    if (end == std::string_view::npos)
+      end = text.size();
+    const std::string_view line = text.substr(pos, end - pos);
+    pos = end + 1;
+    if (isTypeLine(line))
+    {
+      part.types.push_back(line);
+      continue;
+    }
+    const std::string_view declared = declaredName(line);
+    if (!declared.empty() && line[0] != '@')
+      part.functions.push_back(declared);
+    if (!sh.homeGlobals)
+      continue;
+    std::string_view name;
+    if (!declared.empty())
+      part.declared.push_back(declared); // (a declaration names itself alone)
+    else if (std::string declaration = externalDeclarationOf(line, name); !declaration.empty())
+    {
+      const unsigned home = homeOf(name, moduleCount);
+      part.homed.push_back({name, home, std::move(declaration)});
+      const std::string_view initializer = line.substr(name.size());
+      irNamesIn(initializer, [&](size_t at, size_t length) { part.homeNames.push_back({home, initializer.substr(at, length)}); });
+    }
+    else if (!line.empty() && line[0] != '$' && line[0] != '%')
+      irNamesIn(line, [&](size_t at, size_t length) { part.namedByShared.push_back(line.substr(at, length)); });
+  }
+}
+
+auto codegen::Emitter::homeDeclUnits(std::vector<ScannedDeclarations>& parts) -> void
+{
+  onEmittersInChunks(parts.size(), [&](Emitter& em, size_t p) { em.homeDeclUnitsOf(parts[p]); }, 1);
+  size_t count = 0;
+  for (const ScannedDeclarations& part : parts)
+    count += part.units.size();
+  sh.declUnits.reserve(count);
+  for (const ScannedDeclarations& part : parts)
+  {
+    sh.declUnitsCopied += part.copied;
+    auto from = part.units.begin();
+    // (the lines that every module copies are one unit across the parts' border too)
+    if (from != part.units.end() && from->kind == Shared::DeclUnit::Kind::Copy && !sh.declUnits.empty() && sh.declUnits.back().kind == Shared::DeclUnit::Kind::Copy)
+    {
+      std::string_view& before = sh.declUnits.back().text;
+      before = std::string_view(before.data(), size_t(from->text.data() + from->text.size() - before.data()));
+      ++from;
+    }
+    sh.declUnits.insert(sh.declUnits.end(), from, part.units.end());
+  }
+  auto placesOf = [&](const std::vector<std::string_view>& names, std::vector<uint32_t>& globals, std::vector<uint32_t>& others)
+  {
+    for (std::string_view name : names)
+      if (auto it = sh.homedGlobals.find(name); it != sh.homedGlobals.end())
+        globals.push_back(uint32_t(it - sh.homedGlobals.begin()));
+      else if (auto declared = sh.declUnitNames.find(name); declared != sh.declUnitNames.end())
+        others.push_back(declared->second);
+  };
+  sh.homeNameGlobals.assign(sh.homeNames.size(), {});
+  sh.homeNameDeclared.assign(sh.homeNames.size(), {});
+  onEmittersInChunks(sh.homeNames.size() + 1, [&](Emitter&, size_t k)
+  {
+    if (k < sh.homeNames.size())
+      placesOf(sh.homeNames[k], sh.homeNameGlobals[k], sh.homeNameDeclared[k]);
+    else
+      placesOf(sh.namedByShared, sh.namedBySharedGlobals, sh.namedBySharedDeclared);
+  }, parts.size() < 2 ? sh.homeNames.size() + 1 : 1);
+}
+
+auto codegen::Emitter::homeDeclUnitsOf(ScannedDeclarations& part) -> void
 {
   using Kind = Shared::DeclUnit::Kind;
-  std::string_view text = decls.text;
-  std::vector<Shared::DeclUnit>& units = sh.declUnits;
+  const std::string_view text = part.text;
+  std::vector<Shared::DeclUnit>& units = part.units;
   for (size_t pos = 0; pos < text.size();)
   {
     size_t end = text.find('\n', pos);
@@ -1524,7 +1645,7 @@ auto codegen::Emitter::homeDeclUnits() -> void
     if (isTypeLine(line))
       unit.kind = Kind::Type;
     else if (std::string_view name = declaredName(line); !name.empty())
-      unit = {line, Kind::Declare, sh.declUnitNames.emplace(name, uint32_t(sh.declUnitNames.size())).first->second};
+      unit = {line, Kind::Declare, sh.declUnitNames.find(name)->second};
     else if (!line.empty() && line[0] == '$')
     {
       // `$name = comdat any`: the homed global's comdat only where it is defined
@@ -1542,7 +1663,7 @@ auto codegen::Emitter::homeDeclUnits() -> void
     }
     if (unit.kind == Kind::Copy)
     {
-      sh.declUnitsCopied += line.size() + 1;
+      part.copied += line.size() + 1;
       // (one unit with the Copy line before it: the lines between them, theirs, and its line's end, with the text)
       if (!units.empty() && units.back().kind == Kind::Copy &&
           units.back().text.data() + units.back().text.size() + 1 == line.data())
@@ -1553,19 +1674,6 @@ auto codegen::Emitter::homeDeclUnits() -> void
     }
     units.push_back(unit);
   }
-  auto placesOf = [&](const std::vector<std::string_view>& names, std::vector<uint32_t>& globals, std::vector<uint32_t>& others)
-  {
-    for (std::string_view name : names)
-      if (auto it = sh.homedGlobals.find(name); it != sh.homedGlobals.end())
-        globals.push_back(uint32_t(it - sh.homedGlobals.begin()));
-      else if (auto declared = sh.declUnitNames.find(name); declared != sh.declUnitNames.end())
-        others.push_back(declared->second);
-  };
-  sh.homeNameGlobals.assign(sh.homeNames.size(), {});
-  sh.homeNameDeclared.assign(sh.homeNames.size(), {});
-  for (size_t k = 0; k < sh.homeNames.size(); ++k)
-    placesOf(sh.homeNames[k], sh.homeNameGlobals[k], sh.homeNameDeclared[k]);
-  placesOf(sh.namedByShared, sh.namedBySharedGlobals, sh.namedBySharedDeclared);
 }
 
 auto codegen::Emitter::homedDeclsFor(unsigned k, const NameViewKeySet* programNames, const std::vector<char>& named, std::vector<char> declared)

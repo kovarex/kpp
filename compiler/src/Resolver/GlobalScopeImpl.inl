@@ -525,9 +525,21 @@
   }
   const std::unordered_set<const void*>& countedByConstant() const
   {
-    if (!constCountedStale)
-      return constCounted;
-    constCountedStale = false;
+    if (constCountedStale)
+      try
+      {
+        constCountedStale = false;
+        countByConstant();
+      }
+      catch (...)
+      {
+        constCountedStale = true; // (no memory: not all of them)
+        throw;
+      }
+    return constCounted;
+  }
+  void countByConstant() const
+  {
     constCounted.clear();
     const ConstRuns::Whole whole(constRuns);
     std::vector<const void*> counting; // (what counts: the copies its walks' evaluations ran count too)
@@ -562,7 +574,6 @@
         for (const void* copy : it->second)
           count(copy);
     }
-    return constCounted;
   }
   // (under checkerErrorsMutex) The copies of the instances' code with an error or a warning, whether it counts or not.
   std::unordered_set<const void*> wrongCopies() const

@@ -1823,6 +1823,25 @@ void GlobalScope::countSetAside()
     impl->constCountedStale = true;
 }
 
+void GlobalScope::countUses() noexcept
+{
+  try
+  {
+    std::lock_guard lock(impl->checkerErrorsMutex);
+    if (!impl->codeGenerated)
+      return;
+    for (const void* copy : impl->wrongCopies())
+      if (!impl->usedCopies.contains(copy))
+      {
+        impl->countedByConstant();
+        return;
+      }
+  }
+  catch (const std::bad_alloc&) // (whoever asks next finds them, or tells that there is no memory)
+  {
+  }
+}
+
 size_t GlobalScope::unusedFailedAsserts()
 {
   std::lock_guard lock(impl->checkerErrorsMutex);

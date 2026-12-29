@@ -1313,27 +1313,24 @@ auto codegen::Emitter::holdsClass(const Ty* t, const Ty* wanted, Node* at) -> bo
 
 auto codegen::Emitter::checkFrontLayouts() -> void
 {
-  GlobalScope::FrontLayouts taken = global.takeFrontLayouts();
+  const GlobalScope::FrontLayouts taken = global.takeFrontLayouts();
   // Only what this build laid out (complete, not failed): a class the program never lays out has no layout of the code
   // generator's to differ from, and laying it out here would add to the program.
-  auto built = [&](const Ty* t) -> bool
+  auto built = [](Emitter& em, const Ty* t) -> bool
   {
-    t = classKey(t);
+    t = em.classKey(t);
     if (isLambda(t))
     {
-      auto lock = sharedLock();
-      auto it = closures.find(t);
-      return it != closures.end() && it->second.laidOut;
+      auto lock = em.sharedLock();
+      auto it = em.closures.find(t);
+      return it != em.closures.end() && it->second.laidOut;
     }
     if (!isClass(t) || !t->decl)
       return false;
-    Decl* def = global.definitionOf(t->decl);
+    Decl* def = em.global.definitionOf(t->decl);
     if (!def || def->kind != NodeKind::ClassDecl || static_cast<ClassDecl*>(def)->importError)
       return false;
-    const Ty* key = canonicalClass(t, nullptr);
-    std::lock_guard lock(sh.structsMutex);
-    auto it = structs.find(key);
-    return it != structs.end() && it->second.complete && !it->second.failed;
+    return em.laidOutClass(em.canonicalClass(t, nullptr)) != nullptr;
   };
   struct Difference
   {
@@ -1342,43 +1339,43 @@ auto codegen::Emitter::checkFrontLayouts() -> void
     Decl* at;
   };
   std::vector<Difference> differences;
-  size_t errorsBefore = errors.size();
-  for (const auto& [t, size, align] : taken.sizes)
+  std::mutex found;
+  auto differs = [&](const Ty* t, std::string what)
   {
+    std::lock_guard lock(found);
+    differences.push_back({types.toString(t, &symbols), std::move(what), t->decl});
+  };
+  // On every emitter at once: on one thread this was 10 ms of the game's debug build, with every other core idle.
+  onEmittersInChunks(taken.sizes.size() + taken.offsets.size(), [&](Emitter& em, size_t i)
+  {
+    const size_t errorsBefore = em.errors.size();
     try
     {
-      if (!built(t))
-        continue;
-      uint64_t mySize = sizeOf(classKey(t), nullptr), myAlign = alignOf(classKey(t), nullptr);
-      if (int64_t(mySize) != size || int64_t(myAlign) != align)
-        differences.push_back({types.toString(t, &symbols), "as " + std::to_string(size) + " bytes aligned to " + std::to_string(align) + ", and the code generator lays it out as " +
-                                                              std::to_string(mySize) + " bytes aligned to " + std::to_string(myAlign), t->decl});
-    }
-    catch (Unsupported&)
-    {
-      errors.resize(errorsBefore); // (none expected of a layout complete: no error of this check's own)
-    }
-  }
-  for (const auto& [t, m, offset] : taken.offsets)
-  {
-    try
-    {
-      if (!built(t))
-        continue;
-      std::optional<uint64_t> mine = memberOffset(t, const_cast<Decl*>(m), nullptr);
-      if (mine && int64_t(*mine) != offset)
+      if (i < taken.sizes.size())
       {
-        std::string name = m->kind == NodeKind::VariableDecl && !static_cast<const VariableDecl*>(m)->name.empty()
-                             ? sym(static_cast<const VariableDecl*>(m)->name.last().symbol) : std::string("?");
-        differences.push_back({types.toString(t, &symbols), "with its member " + name + " at " + std::to_string(offset) + ", and the code generator lays it out at " +
-                                                              std::to_string(*mine), t->decl});
+        const auto& [t, size, align] = taken.sizes[i];
+        if (!built(em, t))
+          return;
+        const uint64_t mySize = em.sizeOf(em.classKey(t), nullptr), myAlign = em.alignOf(em.classKey(t), nullptr);
+        if (int64_t(mySize) != size || int64_t(myAlign) != align)
+          differs(t, "as " + std::to_string(size) + " bytes aligned to " + std::to_string(align) + ", and the code generator lays it out as " +
+                       std::to_string(mySize) + " bytes aligned to " + std::to_string(myAlign));
+        return;
       }
+      const auto& [t, m, offset] = taken.offsets[i - taken.sizes.size()];
+      if (!built(em, t))
+        return;
+      const std::optional<uint64_t> mine = em.memberOffset(t, const_cast<Decl*>(m), nullptr);
+      if (mine && int64_t(*mine) != offset)
+        differs(t, "with its member " + (m->kind == NodeKind::VariableDecl && !static_cast<const VariableDecl*>(m)->name.empty()
+                                           ? em.sym(static_cast<const VariableDecl*>(m)->name.last().symbol) : std::string("?")) +
+                     " at " + std::to_string(offset) + ", and the code generator lays it out at " + std::to_string(*mine));
     }
     catch (Unsupported&)
     {
-      errors.resize(errorsBefore);
+      em.errors.resize(errorsBefore); // (none expected of a layout complete: no error of this check's own)
     }
-  }
+  });
   std::sort(differences.begin(), differences.end(), [](const Difference& a, const Difference& b) { return std::tie(a.type, a.what) < std::tie(b.type, b.what); });
   for (const Difference& d : differences)
   {
