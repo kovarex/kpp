@@ -16,6 +16,7 @@
 #include <set>
 #include <unordered_set>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <bit>
 #include <cstdio>
@@ -414,7 +415,7 @@ namespace codegen
     // which a class's debug definition lists the functions with code; and each name and type it names, names and types pointing
     // into the outline. A check of the game kept 1.4 GB of IR it never assembled.
     static void outlineText(Definition& d, bool debugDeclarations);
-    bool programOwned(const std::string& owner) const { return programFunctions.count(owner) != 0; }
+    bool programOwned(std::string_view owner) const { return programFunctions.holds(owner); }
     unsigned outputModules() const { return splitPieces ? 2 * moduleCount + unsigned(editFiles.size()) : moduleCount; }
     // Step 4's P2: per module, its program piece as handed to the stream at the barrier (PieceStream),
     // by its size and hash, for the end's check that it is the end's text.
@@ -797,24 +798,38 @@ namespace codegen
     // level 0's barrier, at the end and in a server's build. The instance piece holds the rest
     // (moduleText's instancePiece) and declares what the program piece defines.
     bool splitPieces = false;
-    NameKeySet programFunctions; // (rebuildLLVM: less the removed, with the added)
+    // The functions that the program writes, each with its file (rebuildLLVM: less the removed, with the added). In shards by
+    // the names' hashes, each filled by one thread: at the barrier every emitter waits for them.
+    struct ProgramFunctions
+    {
+      static constexpr size_t shardCount = 32;
+      std::array<NameKeyMap<const ParsedFile*>, shardCount> shards;
+
+      static size_t shardOf(std::string_view name) { return NameHash::hash(name.data(), name.size()) % shardCount; }
+      bool holds(std::string_view name) const { return this->shards[shardOf(name)].count(name) != 0; }
+      // (null where it holds none of this name)
+      const ParsedFile* fileOf(std::string_view name) const
+      {
+        const NameKeyMap<const ParsedFile*>& shard = this->shards[shardOf(name)];
+        auto it = shard.find(name);
+        return it == shard.end() ? nullptr : it->second;
+      }
+      void erase(const std::string& name) { this->shards[shardOf(name)].erase(name); }
+    };
+    ProgramFunctions programFunctions;
     // Edit pieces (CodegenOptions::editPieces): output module 2M + e is the program piece of editFiles[e]'s program
     // functions, which their module's program piece leaves out (programPieceText's edit); their definitions stay in their
-    // module's texts. programFunctionFiles: each program function's file (gathered with programFunctions). editModulesNow:
-    // the modules a file of which got a piece since the last rebuildLLVM (addEditPieces), which it assembles again.
+    // module's texts. editModulesNow: the modules a file of which got a piece since the last rebuildLLVM (addEditPieces), which
+    // it assembles again.
     std::vector<const ParsedFile*> editFiles;
     std::unordered_map<const ParsedFile*, unsigned> editPieceOfFile;
-    NameKeyMap<const ParsedFile*> programFunctionFiles;
     std::vector<unsigned> editModulesNow;
     // The edit piece a program function's definitions go in (its owner's file's), or -1: its module's program piece.
     int editPieceOf(const std::string& owner) const
     {
       if (editFiles.empty())
         return -1;
-      auto file = programFunctionFiles.find(owner);
-      if (file == programFunctionFiles.end())
-        return -1;
-      auto piece = editPieceOfFile.find(file->second);
+      auto piece = editPieceOfFile.find(programFunctions.fileOf(owner));
       return piece == editPieceOfFile.end() ? -1 : int(piece->second);
     }
     unsigned editModule(unsigned e) const

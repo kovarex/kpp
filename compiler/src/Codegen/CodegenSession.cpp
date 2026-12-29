@@ -174,6 +174,33 @@ static void takeOutAt(std::vector<T>& list, const std::vector<uint32_t>& places)
   list.erase(list.begin() + kept, list.end());
 }
 
+// work(i), or work(i, the thread's number), for each i below count, on so many threads at most. A bad_alloc on any of them is
+// thrown here once all are done, as a loop on one thread throws it.
+template<typename F>
+static void forEachOnThreads(unsigned threads, size_t count, const F& work)
+{
+  std::atomic<size_t> next{0};
+  std::atomic<bool> outOfMemory{false};
+  auto take = [&](unsigned thread)
+  {
+    try
+    {
+      for (size_t i; (i = next++) < count;)
+        if constexpr (std::is_invocable_v<const F&, size_t, unsigned>)
+          work(i, thread);
+        else
+          work(i);
+    }
+    catch (const std::bad_alloc&)
+    {
+      outOfMemory = true;
+    }
+  };
+  onThreads(unsigned(std::max<size_t>(1, std::min<size_t>(threads, count))), take);
+  if (outOfMemory)
+    throw std::bad_alloc();
+}
+
 // SharedText::finish on `threads` threads, the same text: the entries sorted in parts at once and the parts merged pairwise,
 // level by level (equal entries are the same text, so the order of the merges does not show), then each part copied to its
 // place in the text and freed at once. (On one thread the shared declarations' finish was 12 ms of the game's debug build,
@@ -1013,6 +1040,13 @@ static void emitInstantiation(Emitter& em, const Instantiation& item)
   em.currentDepth = 0;
 }
 
+// A function that the program writes, as a level's item: in its file's module.
+static Instantiation programFunction(const Shared& sh, FunctionDecl* f)
+{
+  auto it = sh.fileModule.find(f->file);
+  return {f, {}, nullptr, it == sh.fileModule.end() ? 0 : it->second, "", "", 0};
+}
+
 // An instantiation's step of the chain that asked for it (an error's notes): its first request's.
 static std::shared_ptr<const RequestStep> requestStep(const Request& r)
 {
@@ -1597,51 +1631,42 @@ static void leaveOutDefined(Shared& sh)
   sh.declaredFirst.clear();
 }
 
-// The program functions the emitters emitted since they were last gathered (Shared::programFunctions).
-static void gatherProgramFunctions(Shared& sh, std::vector<std::unique_ptr<Emitter>>& emitters)
+// The program functions the emitters emitted since they were last gathered (Shared::programFunctions): each emitter's by their
+// shards, then each shard filled. (At level 0's barrier every emitter and the back end wait for this: a program's 80,000 names
+// took 20 ms on two threads.)
+static void gatherProgramFunctions(Shared& sh, std::vector<std::unique_ptr<Emitter>>& emitters, unsigned threads)
 {
+  using Functions = Shared::ProgramFunctions;
   size_t count = 0;
   for (auto& em : emitters)
     count += em->programFunctionsNow.size();
-  // The set of names and the map of their files are two tables: at level 0's barrier, where every emitter and the
-  // back end wait for this (the game's 80,000 names, 0.1 s on one thread), the set is filled on a thread of its own.
-  std::atomic<bool> outOfMemory{false};
-  auto names = [&]
+  if (count == 0)
+    return;
+  if (count < 4096)
+    threads = 1;
+  std::vector<std::array<std::vector<uint32_t>, Functions::shardCount>> sorted(emitters.size()); // (places in programFunctionsNow)
+  forEachOnThreads(threads, emitters.size(), [&](size_t i)
   {
-    try
-    {
-      for (auto& em : emitters)
-        sh.programFunctions.insert(em->programFunctionsNow.begin(), em->programFunctionsNow.end());
-    }
-    catch (const std::bad_alloc&)
-    {
-      outOfMemory = true;
-    }
-  };
-  std::thread beside;
-  if (count >= 4096)
-    beside = std::thread(names);
-  else
-    names();
-  try
+    const auto& emitted = emitters[i]->programFunctionsNow;
+    for (size_t f = 0; f < emitted.size(); ++f)
+      sorted[i][Functions::shardOf(emitted[f].first)].push_back(uint32_t(f));
+  });
+  forEachOnThreads(threads, Functions::shardCount, [&](size_t s)
   {
-    for (auto& em : emitters)
-      for (size_t i = 0; i < em->programFunctionsNow.size() && i < em->programFunctionFilesNow.size(); ++i)
-        sh.programFunctionFiles[em->programFunctionsNow[i]] = em->programFunctionFilesNow[i];
-  }
-  catch (const std::bad_alloc&)
-  {
-    outOfMemory = true;
-  }
-  if (beside.joinable())
-    beside.join();
-  if (outOfMemory)
-    throw std::bad_alloc();
+    NameKeyMap<const ParsedFile*>& shard = sh.programFunctions.shards[s];
+    size_t added = 0;
+    for (const auto& shards : sorted)
+      added += shards[s].size();
+    shard.reserve(shard.size() + added);
+    for (size_t i = 0; i < emitters.size(); ++i)
+      for (uint32_t f : sorted[i][s])
+      {
+        auto& [name, file] = emitters[i]->programFunctionsNow[f];
+        shard[std::move(name)] = file;
+      }
+  });
   for (auto& em : emitters)
-  {
     em->programFunctionsNow.clear();
-    em->programFunctionFilesNow.clear();
-  }
 }
 
 // Module k's owned entries for its declarations (a program function's go in its program piece), each
@@ -1693,25 +1718,64 @@ struct PieceSources
   }
 };
 
-static PieceSources pieceSourcesAtBarrier(const Shared& sh)
+// The units of the parts of some texts, found on the threads: a part's by the shards of the names they define or declare
+// (PieceSources::shardOf), its type lines apart.
+struct FoundUnits
 {
-  PieceSources sources;
-  sources.atBarrier = true;
-  auto add = [&](std::vector<std::string_view> PieceSources::Units::* index, std::string_view text)
+  using Named = std::vector<std::pair<std::string_view, std::string_view>>; // (names, units)
+  std::array<Named, PieceSources::shardCount> shards;
+  Named types;
+
+  void add(std::string_view text)
   {
     Emitter::forEachLine(text, [&](std::string_view unit)
     {
       if (Emitter::isTypeLine(unit))
-        sources.types.emplace(unit.substr(0, unit.find(" = type ")), unit);
+        this->types.push_back({unit.substr(0, unit.find(" = type ")), unit});
       else if (std::string_view name = Emitter::definedBy(unit); !name.empty())
-        (sources.units[PieceSources::shardOf(name)][name].*index).push_back(unit);
+        this->shards[PieceSources::shardOf(name)].push_back({name, unit});
     });
-  };
-  for (const std::string& entry : sh.decls.entries)
-    add(&PieceSources::Units::decls, entry);
-  for (const std::string& entry : sh.shared.entries)
-    if (std::string header; sharedFunctionIn(entry, header).empty())
-      add(&PieceSources::Units::shared, entry);
+  }
+};
+
+// Each shard of the sources' units filled from the parts, in their order: the first declsParts are the shared declarations'.
+static void fillShard(PieceSources& sources, const std::vector<FoundUnits>& found, size_t declsParts, size_t s)
+{
+  NameViewKeyMap<PieceSources::Units>& units = sources.units[s];
+  size_t count = 0;
+  for (const FoundUnits& part : found)
+    count += part.shards[s].size();
+  units.reserve(count);
+  for (size_t p = 0; p < found.size(); ++p)
+    for (auto [name, unit] : found[p].shards[s])
+      (p < declsParts ? units[name].decls : units[name].shared).push_back(unit);
+}
+
+static PieceSources pieceSourcesAtBarrier(const Shared& sh, unsigned threads)
+{
+  PieceSources sources;
+  sources.atBarrier = true;
+  // (every emitter and the back end wait for this: on one thread 15 ms for a program of 80,000 functions)
+  constexpr size_t entries = 1024;
+  auto partsOf = [](const std::vector<std::string>& all) { return (all.size() + entries - 1) / entries; };
+  const size_t declsParts = partsOf(sh.decls.entries);
+  std::vector<FoundUnits> found(declsParts + partsOf(sh.shared.entries));
+  forEachOnThreads(threads, found.size(), [&](size_t p)
+  {
+    const bool ofDecls = p < declsParts;
+    const std::vector<std::string>& all = ofDecls ? sh.decls.entries : sh.shared.entries;
+    const size_t from = (ofDecls ? p : p - declsParts) * entries, to = std::min(from + entries, all.size());
+    for (size_t i = from; i < to; ++i)
+      if (std::string header; ofDecls || sharedFunctionIn(all[i], header).empty())
+        found[p].add(all[i]);
+  });
+  forEachOnThreads(threads, PieceSources::shardCount + 1, [&](size_t s)
+  {
+    if (s < PieceSources::shardCount)
+      return fillShard(sources, found, declsParts, s);
+    for (const FoundUnits& part : found)
+      sources.types.insert(part.types.begin(), part.types.end());
+  });
   return sources;
 }
 
@@ -1740,35 +1804,9 @@ static PieceSources pieceSourcesAtEnd(const Shared& sh, unsigned threads)
   cutIntoParts(sh.decls.text, bytes, parts);
   const size_t declsParts = parts.size();
   cutIntoParts(sh.shared.text, bytes, parts);
-  // The parts' units by the shards of the names they define or declare, then each shard filled in the parts' order.
-  using Found = std::vector<std::pair<std::string_view, std::string_view>>; // (names, units)
-  std::vector<std::array<Found, PieceSources::shardCount>> found(parts.size());
-  std::atomic<size_t> nextPart{0}, nextShard{0};
-  auto find = [&](unsigned)
-  {
-    for (size_t p; (p = nextPart++) < parts.size();)
-      Emitter::forEachLine(parts[p], [&](std::string_view unit)
-      {
-        if (std::string_view name = Emitter::definedBy(unit); !name.empty())
-          found[p][PieceSources::shardOf(name)].push_back({name, unit});
-      });
-  };
-  onThreads(unsigned(std::max<size_t>(1, std::min<size_t>(threads, parts.size()))), find);
-  auto fill = [&](unsigned)
-  {
-    for (size_t s; (s = nextShard++) < PieceSources::shardCount;)
-    {
-      NameViewKeyMap<PieceSources::Units>& units = sources.units[s];
-      size_t count = 0;
-      for (const auto& shards : found)
-        count += shards[s].size();
-      units.reserve(count);
-      for (size_t p = 0; p < parts.size(); ++p)
-        for (auto [name, unit] : found[p][s])
-          (p < declsParts ? units[name].decls : units[name].shared).push_back(unit);
-    }
-  };
-  onThreads(unsigned(std::max<size_t>(1, std::min<size_t>(threads, PieceSources::shardCount))), fill);
+  std::vector<FoundUnits> found(parts.size());
+  forEachOnThreads(threads, parts.size(), [&](size_t p) { found[p].add(parts[p]); });
+  forEachOnThreads(threads, PieceSources::shardCount, [&](size_t s) { fillShard(sources, found, declsParts, s); });
   return sources;
 }
 
@@ -2258,35 +2296,65 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
     CodegenSessionPtr* keep;
   } freeLater{shared, emitters, session, keep};
   Emitter& e = *emitters[0];
-  std::vector<FunctionDecl*> functions;
-  std::vector<VariableDecl*> startupGlobals;
-  for (auto& file : files)
+  // What the files define, each file's on one of the threads, then all in the files' order. Of the functions the long ones apart:
+  // level 0 begins with them, the longest first, so that its end waits for none. (Until 2026-12-29 each had its file's place, and
+  // the last 30 ms of the level in the game's debug build were two functions', on two of 32 threads.)
+  struct Defined
   {
-    e.collectFunctions(file->decls, functions);
-    if (!file->isImported)
-      e.collectStartupGlobals(file->decls, startupGlobals);
+    std::vector<FunctionDecl*> functions;
+    std::vector<FunctionDecl*> longer;
+    std::vector<VariableDecl*> startupGlobals;
+    std::vector<GlobalScope::ExplicitInstantiation> instantiations;
+  };
+  std::vector<Defined> defined(files.size());
+  auto lengthOf = [](const FunctionDecl* f) { return f->endToken - f->token; };
+  forEachOnThreads(unsigned(std::min<size_t>(threads, files.size() / 16 + 1)), files.size(), [&](size_t i, unsigned thread)
+  {
+    Emitter& em = *emitters[thread];
+    Defined& in = defined[i];
+    em.collectFunctions(files[i]->decls, in.functions);
+    std::erase_if(in.functions, [&](FunctionDecl* f)
+    {
+      if (lengthOf(f) < 512)
+        return false;
+      in.longer.push_back(f);
+      return true;
+    });
+    if (files[i]->isImported)
+      return;
+    em.collectStartupGlobals(files[i]->decls, in.startupGlobals);
+    in.instantiations = global.explicitInstantiationsOf(*files[i]);
+  });
+  std::vector<FunctionDecl*> functions;
+  for (const Defined& in : defined)
+    functions.insert(functions.end(), in.longer.begin(), in.longer.end());
+  std::stable_sort(functions.begin(), functions.end(), [&](const FunctionDecl* a, const FunctionDecl* b) { return lengthOf(a) > lengthOf(b); });
+  std::vector<VariableDecl*> startupGlobals;
+  for (const Defined& in : defined)
+  {
+    functions.insert(functions.end(), in.functions.begin(), in.functions.end());
+    startupGlobals.insert(startupGlobals.end(), in.startupGlobals.begin(), in.startupGlobals.end());
   }
   // `template struct Registry<int>;`: the instance's static data members too (the Lua bindings'
   // LuaStruct<T> register their metamethods so), built where the explicit instantiation is
   // written, in their definitions' order, whichever function or global defines one first (Shared::instanceStartupPlaces).
   std::vector<std::pair<VariableDecl*, const Ty*>> instanceStartupGlobals;
   sh.instanceStartupPlaces.clear();
-  for (auto& file : files)
-    if (!file->isImported)
-      for (const GlobalScope::ExplicitInstantiation& written : global.explicitInstantiationsOf(*file))
+  for (size_t i = 0; i < files.size(); ++i)
+    for (const GlobalScope::ExplicitInstantiation& written : defined[i].instantiations)
+    {
+      size_t from = instanceStartupGlobals.size();
+      if (written.member)
+        e.considerInstanceStartupGlobal(written.member, written.cls, instanceStartupGlobals);
+      else
+        e.collectInstanceStartupGlobals(written.cls, instanceStartupGlobals);
+      for (size_t j = from; j < instanceStartupGlobals.size(); ++j)
       {
-        size_t from = instanceStartupGlobals.size();
-        if (written.member)
-          e.considerInstanceStartupGlobal(written.member, written.cls, instanceStartupGlobals);
-        else
-          e.collectInstanceStartupGlobals(written.cls, instanceStartupGlobals);
-        for (size_t j = from; j < instanceStartupGlobals.size(); ++j)
-        {
-          auto [v, instance] = instanceStartupGlobals[j];
-          sh.instanceStartupPlaces.emplace("@\"" + e.irString(instance) + "::" + e.sym(v->name.last().symbol) + "\"",
-                                           Shared::Startup{file->index, written.decl, nullptr, ""});
-        }
+        auto [v, instance] = instanceStartupGlobals[j];
+        sh.instanceStartupPlaces.emplace("@\"" + e.irString(instance) + "::" + e.sym(v->name.last().symbol) + "\"",
+                                         Shared::Startup{files[i]->index, written.decl, nullptr, ""});
       }
+    }
   // The static data members specialized for an instance, `template <> i32 Registry<i64>::loaded = first();`: globals of
   // their own, as any other. (Until 2026-12-22 one that nothing named was never built, silently.)
   for (const auto& [member, cls] : global.specializedStaticMembers())
@@ -2314,14 +2382,10 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
       em.emitStartupGlobal(instanceStartupGlobals[j].first, instanceStartupGlobals[j].second);
     }
   };
-  // Level 0: the functions the program writes. Each later level: the instantiations the previous
-  // one asked for. The functions of a level are emitted on all threads at once.
+  // Level 0: the functions the program writes (no list of items: one of 100,000 took one thread 15 ms to make). Each later
+  // level: the instantiations the previous one asked for. The functions of a level are emitted on all threads at once.
+  size_t ownCount = functions.size(); // (0 once they are emitted)
   std::vector<Instantiation> level;
-  for (FunctionDecl* f : functions)
-  {
-    auto it = sh.fileModule.find(f->file);
-    level.push_back({f, {}, nullptr, it == sh.fileModule.end() ? 0 : it->second, "", "", 0});
-  }
   // definedIn and declareLines get every definition's name, and requestDeclarations level 0's requests, under
   // definitionsMutex (Emitter::addDefinition): a rehash of one stopped every emitter that added a definition
   // meanwhile, 156.5 ms in the game's level 12 as the maps passed 262,144 names.
@@ -2330,7 +2394,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
   // names, in the 524,288 buckets reserved for 324,330), at most 2 million names. A program past the estimate
   // rehashes as before.
   {
-    size_t own = level.size() + startupCount;
+    size_t own = ownCount + startupCount;
     size_t expected = std::min<size_t>(2 * (own + global.instantiationStats().functions), size_t(1) << 21);
     sh.definedIn.reserve(expected);
     sh.declareLines.reserve(expected);
@@ -2348,7 +2412,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
   {
     while (!outOfMemory)
     {
-      if (level.empty() && startupCount == 0)
+      if (level.empty() && ownCount == 0 && startupCount == 0)
       {
         // Everything is emitted: the static_asserts on a class's size or alignment, which the
         // checker leaves to the layouts; those of class template instances once the functions
@@ -2370,8 +2434,8 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
         continue;
       }
       std::atomic<size_t> next{0};
-      size_t head = startupCount; // the startup globals, before level 0's functions (once)
-      startupCount = 0;
+      // The startup globals, then the program's functions, each once: level 0. (Its level is empty, and theirs none.)
+      const size_t startups = std::exchange(startupCount, 0), own = std::exchange(ownCount, 0), count = startups + own + level.size();
       auto orOutOfMemory = [&](const auto& part)
       {
         try
@@ -2384,17 +2448,19 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
         }
       };
       // (a level of few functions is one thread's, which the others help where these ask for many instances)
-      const unsigned used = head + level.size() < 64 ? 1 : threads;
+      const unsigned used = count < 64 ? 1 : threads;
       bool forOthers = false;
       auto work = [&](unsigned i)
       {
         orOutOfMemory([&]
         {
-          for (size_t k; !outOfMemory && (k = next++) < head + level.size();)
-            if (k < head)
+          for (size_t k; !outOfMemory && (k = next++) < count;)
+            if (k < startups)
               emitStartup(*emitters[i], k);
+            else if (k < startups + own)
+              emitOne(*emitters[i], programFunction(sh, functions[k - startups]));
             else
-              emitOne(*emitters[i], level[k - head]);
+              emitOne(*emitters[i], level[k - startups - own]);
         });
         orOutOfMemory([&]
         {
@@ -2411,7 +2477,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
         onThreads(threads, help);
       }
       global.queueInstances(0);
-      emitted += level.size();
+      emitted += count - startups;
       nextLevel();
       if (!sh.barrierTaken && sh.moduleCount > 1 && sh.importableModules == 0 && !outOfMemory)
       {
@@ -2433,34 +2499,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
         bool streaming = stream && sh.splitPieces &&
                          std::all_of(emitters.begin(), emitters.end(), [](const std::unique_ptr<Emitter>& em) { return em->errors.empty() && em->hiddenErrors == 0; });
         const bool assemble = ((sh.checkBarrier && sh.definitionTexts) || streaming) && sh.splitPieces;
-        // Their sources, from the shared texts alone, made on a thread beside the gathering of the program functions and
-        // the declarations below, which read those texts and write nothing they are made from (the game's: 10 ms on one
-        // thread while every emitter and the back end waited).
-        std::optional<PieceSources> sources;
-        std::exception_ptr sourcesFailed;
-        std::thread besideSources;
-        struct JoinSources
-        {
-          std::thread& thread;
-          ~JoinSources()
-          {
-            if (thread.joinable())
-              thread.join();
-          }
-        } joinSources{besideSources};
-        if (assemble)
-          besideSources = std::thread([&]
-          {
-            try
-            {
-              sources.emplace(pieceSourcesAtBarrier(sh));
-            }
-            catch (...)
-            {
-              sourcesFailed = std::current_exception();
-            }
-          });
-        gatherProgramFunctions(sh, emitters);
+        gatherProgramFunctions(sh, emitters, threads);
         // The shared definitions written so far (destructor helpers, the runtimes' functions): a
         // program piece declares them, never takes their text (homed later, among the instance
         // pieces), by the declarations of their own headers.
@@ -2488,9 +2527,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
             sh.barrierDefined.insert(name);
         if (assemble)
         {
-          besideSources.join();
-          if (sourcesFailed)
-            std::rethrow_exception(sourcesFailed);
+          const PieceSources sources = pieceSourcesAtBarrier(sh, threads);
           if (sh.checkBarrier)
             sh.barrierPieces.assign(sh.moduleCount, {});
           if (streaming)
@@ -2514,7 +2551,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
               unsigned k = order[i];
               bool complete = true;
               std::string errors; // (the end assembles the piece again and reports them)
-              ModulePieces made = programPieces(sh, k, prefix, *sources, &errors, &complete);
+              ModulePieces made = programPieces(sh, k, prefix, sources, &errors, &complete);
               const bool pieces = sh.form != ModuleForm::Text;
               std::string text = sh.form == ModuleForm::Both || sh.checkBarrier ? made.text() : pieces ? std::string() : std::move(made).text();
               sh.latePieces[k] = !complete;
@@ -2815,7 +2852,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
     forgetFailures(sh, emitters, session->heldByFailed);
   }
   bool keepTexts = ((checkRebuild && !failed) || (keep && (!failed || keptAcrossErrors))) && sh.moduleCount > 1;
-  gatherProgramFunctions(sh, emitters);
+  gatherProgramFunctions(sh, emitters, threads);
   // Each module's own texts finished, on the emitters' threads: a module's step touches only its own data, and
   // reads the program's functions and the shared literals. On one thread this was 130 ms of the game's codegen,
   // on the threads 12 ms.
@@ -3758,26 +3795,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // definitions, a range of a table's buckets), reading what the pass goes by and changing nothing but each entry's own kept
   // answers, or the part's module alone. The pass itself then goes over what they found, in order, on this thread. (Each pass
   // looked on this thread: half of the 0.1 s codegen took of a small edit of the game.)
-  auto onParts = [&](size_t parts, const auto& work)
-  {
-    std::atomic<size_t> next{0};
-    std::atomic<bool> outOfMemory{false};
-    auto take = [&](unsigned)
-    {
-      try
-      {
-        for (size_t part; (part = next++) < parts;)
-          work(part);
-      }
-      catch (const std::bad_alloc&)
-      {
-        outOfMemory = true; // (thrown again below, on this thread, as a loop on one thread threw it)
-      }
-    };
-    onThreads(unsigned(std::max<size_t>(1, std::min<size_t>({session.threads, 16, parts}))), take);
-    if (outOfMemory)
-      throw std::bad_alloc();
-  };
+  auto onParts = [&](size_t parts, const auto& work) { forEachOnThreads(std::min(session.threads, 16u), parts, work); };
   // The places of the definitions that wanted holds of, by module.
   auto definitionsWhere = [&](const auto& wanted)
   {
@@ -3824,16 +3842,11 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // its instances, emitted again below when they hold a changed body.
   HashedNames owners;
   std::vector<Instantiation> level;
-  auto programFunction = [&](FunctionDecl* f) -> Instantiation
-  {
-    auto it = sh.fileModule.find(f->file);
-    return {f, {}, nullptr, it == sh.fileModule.end() ? 0 : it->second, "", "", 0};
-  };
   for (FunctionDecl* f : changedBodies)
     if (e.isProgramFunction(f))
     {
       owners.insert(e.functionName(f, {}, nullptr));
-      level.push_back(programFunction(f));
+      level.push_back(programFunction(sh, f));
     }
   // A function run at startup (a test's registration, added, removed or renamed) changes module 0's list of the
   // startup functions (ctorsText): an added one's emission puts it in, a removed one goes here.
@@ -3867,7 +3880,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   for (FunctionDecl* f : added)
     if (e.isProgramFunction(f))
     {
-      level.push_back(programFunction(f));
+      level.push_back(programFunction(sh, f));
       startupsChanged |= f->runsAtStartup();
       std::string name = e.functionName(f, {}, nullptr);
       mainAdded = mainAdded || name == "@kpp.main" || name == "@kpp.wmain";
@@ -3875,7 +3888,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // Kept functions whose lines moved (--debug-info): emitted again for their line tables; their callers stay.
   for (FunctionDecl* f : movedLines)
     if (e.isProgramFunction(f) && owners.insert(e.functionName(f, {}, nullptr)).second)
-      level.push_back(programFunction(f));
+      level.push_back(programFunction(sh, f));
   // The program functions emitted again with the bodies they had (readers of an edited name, moved lines) and the global
   // constructors below: their lambdas' closures are the types they were, so what was made for those stays (until 2026-11-10 it
   // went as an old closure's, and a polymorphic local class of a template's instance made for one lost its virtual functions,
@@ -3972,7 +3985,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
           out.declined = "the function with an error " + name + " is no program function now";
           return out;
         }
-        level.push_back(programFunction(f));
+        level.push_back(programFunction(sh, f));
         if (!layoutErrorsBefore.count(name))
           erroredBefore.push_back(name);
       }
@@ -5658,7 +5671,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   };
   auto noteLost = [&](std::string_view name, const std::string& own)
   {
-    if (name == own || sh.programFunctions.count(name))
+    if (name == own || sh.programOwned(name))
       return;
     if (sh.definedIn.count(name))
     {
@@ -6851,7 +6864,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     out.declined = "the closure of " + sh.closureOfOther + ", which has another type now beside what was made for the one it had";
     return out;
   }
-  gatherProgramFunctions(sh, emitters);
+  gatherProgramFunctions(sh, emitters, 1);
   // (a static member of a class template's instance that the emission named first, built at startup)
   startupsChanged = startupsChanged || sh.startups.size() != startupsKept;
   // The program's entry (emitEntry), written again with main: it calls main with argc and argv or without, as main takes them,
@@ -7429,7 +7442,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
             return;
           if (sh.requested.contains(name))
           {
-            if (!sh.programFunctions.count(name) && sh.definedIn.count(name))
+            if (!sh.programOwned(name) && sh.definedIn.count(name))
               ask = candidates.insert(std::move(name)).second || ask;
           }
           else if (auto it = sh.emittedShared.find(name); it != sh.emittedShared.end() && it->second)

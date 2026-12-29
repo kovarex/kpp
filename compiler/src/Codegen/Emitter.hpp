@@ -191,10 +191,9 @@ namespace codegen
     NameSet& requested = sh.requested;
     // What this emitter asked for: the next level's functions (the driver gathers them).
     std::vector<Instantiation> worklist;
-    // The program's own functions it emitted (level 0), by IR name: gathered into
+    // The program's own functions it emitted (level 0), by IR name, each with its file: gathered into
     // Shared::programFunctions at level 0's barrier and after a server's build.
-    std::vector<std::string> programFunctionsNow;
-    std::vector<const ParsedFile*> programFunctionFilesNow; // (each one's file: Shared::programFunctionFiles)
+    std::vector<std::pair<std::string, const ParsedFile*>> programFunctionsNow;
     // Its errors and the functions they left out, gathered once all are emitted.
     std::vector<std::string> errors, failedFunctions;
     NameKeyMap<std::string> failedAt; // failed function's IR name -> "qualified name at file:line"
