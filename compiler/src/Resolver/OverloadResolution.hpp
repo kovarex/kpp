@@ -814,11 +814,10 @@
     SignaturesOfItsOwn signatures;
     CollectUses collected;
     CachedEvaluation level;
-    const uint64_t cuts = lookupCuts;
     const uint64_t cycles = valueCycles;
     const auto answer = compute();
     const std::optional<bool> holds = answer;
-    if (holds && level.ok && !level.tripped() && !level.cutFromOutside() && lookupCuts == cuts && valueCycles == cycles)
+    if (holds && level.ok && !level.tripped() && !level.cutFromOutside() && !level.lookupCutFromOutside() && valueCycles == cycles)
       shard.keep(std::make_unique<AskedAnswer>(AskedAnswer{asked.question, asked.of, asked.subst ? *asked.subst : Subst{}, asked.to,
                                                            asked.number, hash, *holds, collected.uses, level.needed()}), same);
     return answer;

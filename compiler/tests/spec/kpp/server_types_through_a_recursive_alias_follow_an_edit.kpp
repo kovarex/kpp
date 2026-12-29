@@ -1,0 +1,179 @@
+// spec: what goes through an alias that names itself one level down (`using Type = typename Nth<T, N - 1>::Type;`) is remembered like any other type: a member's declared type, a default argument, a constraint, how a class is copied; an edit of the recursion's end, or a specialization put in on its way, changes them all
+// steps: any
+//--- step: the program
+template<typename T, i32 N>
+struct Nth
+{
+  using Type = typename Nth<T, N - 1>::Type;
+};
+template<typename T>
+struct Nth<T, 0>
+{
+  using Type = T;
+};
+
+template<typename T, typename U = typename Nth<T, 4>::Type>
+struct Row
+{
+  U value{};
+  typename Nth<T, 5>::Type other{};
+
+  i32 size(const typename Nth<T, 3>::Type& given) const { return i32(sizeof(given)); }
+};
+template<typename T> requires (sizeof(typename Nth<T, 6>::Type) == 4)
+i32 pick(T) { return 1; }
+template<typename T>
+i32 pick(T) { return 2; }
+
+i32 main()
+{
+  Row<i32> row;
+  const Row<i32> copy = row;
+  std::println(copy.size(row.value), " ", sizeof(copy), " ", pick(1), " ", std::isTriviallyCopyable<Row<i32>>);
+  return 0;
+}
+// expect: 4 8 1 true
+//--- step: the end is another type
+template<typename T, i32 N>
+struct Nth
+{
+  using Type = typename Nth<T, N - 1>::Type;
+};
+template<typename T>
+struct Nth<T, 0>
+{
+  using Type = i64;
+};
+
+template<typename T, typename U = typename Nth<T, 4>::Type>
+struct Row
+{
+  U value{};
+  typename Nth<T, 5>::Type other{};
+
+  i32 size(const typename Nth<T, 3>::Type& given) const { return i32(sizeof(given)); }
+};
+template<typename T> requires (sizeof(typename Nth<T, 6>::Type) == 4)
+i32 pick(T) { return 1; }
+template<typename T>
+i32 pick(T) { return 2; }
+
+i32 main()
+{
+  Row<i32> row;
+  const Row<i32> copy = row;
+  std::println(copy.size(row.value), " ", sizeof(copy), " ", pick(1), " ", std::isTriviallyCopyable<Row<i32>>);
+  return 0;
+}
+// expect: 8 16 2 true
+//--- step: a class with a copy constructor of its own
+template<typename T, i32 N>
+struct Nth
+{
+  using Type = typename Nth<T, N - 1>::Type;
+};
+struct End
+{
+  i32 a = 1;
+
+  End() = default;
+  End(const End& other) : a(other.a + 1) {}
+};
+template<typename T>
+struct Nth<T, 0>
+{
+  using Type = End;
+};
+
+template<typename T, typename U = typename Nth<T, 4>::Type>
+struct Row
+{
+  U value{};
+  typename Nth<T, 5>::Type other{};
+
+  i32 size(const typename Nth<T, 3>::Type& given) const { return i32(sizeof(given)); }
+};
+template<typename T> requires (sizeof(typename Nth<T, 6>::Type) == 4)
+i32 pick(T) { return 1; }
+template<typename T>
+i32 pick(T) { return 2; }
+
+i32 main()
+{
+  Row<i32> row;
+  const Row<i32> copy = row;
+  std::println(copy.size(row.value), " ", sizeof(copy), " ", pick(1), " ", std::isTriviallyCopyable<Row<i32>>);
+  return 0;
+}
+// expect: 4 8 1 false
+//--- step: a specialization on the way
+template<typename T, i32 N>
+struct Nth
+{
+  using Type = typename Nth<T, N - 1>::Type;
+};
+template<typename T>
+struct Nth<T, 0>
+{
+  using Type = T;
+};
+template<typename T>
+struct Nth<T, 2>
+{
+  using Type = u8;
+};
+
+template<typename T, typename U = typename Nth<T, 4>::Type>
+struct Row
+{
+  U value{};
+  typename Nth<T, 5>::Type other{};
+
+  i32 size(const typename Nth<T, 3>::Type& given) const { return i32(sizeof(given)); }
+};
+template<typename T> requires (sizeof(typename Nth<T, 6>::Type) == 4)
+i32 pick(T) { return 1; }
+template<typename T>
+i32 pick(T) { return 2; }
+
+i32 main()
+{
+  Row<i32> row;
+  const Row<i32> copy = row;
+  std::println(copy.size(row.value), " ", sizeof(copy), " ", pick(1), " ", std::isTriviallyCopyable<Row<i32>>);
+  return 0;
+}
+// expect: 1 2 2 true
+//--- step: all as it was
+template<typename T, i32 N>
+struct Nth
+{
+  using Type = typename Nth<T, N - 1>::Type;
+};
+template<typename T>
+struct Nth<T, 0>
+{
+  using Type = T;
+};
+
+template<typename T, typename U = typename Nth<T, 4>::Type>
+struct Row
+{
+  U value{};
+  typename Nth<T, 5>::Type other{};
+
+  i32 size(const typename Nth<T, 3>::Type& given) const { return i32(sizeof(given)); }
+};
+template<typename T> requires (sizeof(typename Nth<T, 6>::Type) == 4)
+i32 pick(T) { return 1; }
+template<typename T>
+i32 pick(T) { return 2; }
+
+i32 main()
+{
+  Row<i32> row;
+  const Row<i32> copy = row;
+  std::println(copy.size(row.value), " ", sizeof(copy), " ", pick(1), " ", std::isTriviallyCopyable<Row<i32>>);
+  return 0;
+}
+// expect: 4 8 1 true

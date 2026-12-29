@@ -59,7 +59,6 @@
     bool ends(AnswerUnderWay& into, const CachedEvaluation& level, const CollectUses& collected, bool known) const;
 
     uint64_t clock = cutClock;
-    uint64_t lookups = lookupCuts;
     uint64_t cycles = valueCycles;
     std::string why;
     const ParsedFile* unevaluated;

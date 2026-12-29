@@ -750,13 +750,12 @@ auto GlobalScope::Impl::toldOfUse(const TemplateUse& use, UseAsked asked, const 
   CachedEvaluation level;
   if (!level.ok)
     return cut;
-  const uint64_t cuts = lookupCuts;
   const uint64_t cycles = valueCycles;
   UseTold told;
   usesInProgress.push_back({&use, asked, cachedLevels});
   compute(told);
   usesInProgress.pop_back();
-  if (keep && !level.tripped() && !level.cutFromOutside() && lookupCuts == cuts && valueCycles == cycles && !(exact && layoutNeeded))
+  if (keep && !level.tripped() && !level.cutFromOutside() && !level.lookupCutFromOutside() && valueCycles == cycles && !(exact && layoutNeeded))
     shard.keep(std::make_unique<UseAnswer>(UseAnswer{use.of, use.subst, use.written, asked, exact, hash, told, collected.uses, level.needed()}), same);
   return told;
 }
@@ -2982,10 +2981,10 @@ auto GlobalScope::Impl::specialMembersOf(ClassDecl* def, const Ty* of) -> Specia
   LayoutOfItsOwn layout;
   CollectUses collected;
   CachedEvaluation level;
-  const uint64_t cuts = lookupCuts;
   const uint64_t cycles = valueCycles;
   const SpecialMembers members = computeSpecialMembers(def, of, undecided);
-  if (level.ok && !undecided && !level.tripped() && !level.cutFromOutside() && lookupCuts == cuts && valueCycles == cycles && !(exact && layoutNeeded))
+  if (level.ok && !undecided && !level.tripped() && !level.cutFromOutside() && !level.lookupCutFromOutside() && valueCycles == cycles &&
+      !(exact && layoutNeeded))
     shard.keep(std::make_unique<SpecialAnswer>(SpecialAnswer{def, cls, exact, hash, members, collected.uses, level.needed()}), same);
   return members;
 }

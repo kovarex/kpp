@@ -835,9 +835,10 @@
   {
     CachedEvaluation()
       : names(nameEvaluations), calls(constCalls()), levels(cachedLevels), outerNames(deepestNames), outerCalls(deepestCalls), outerLevels(deepestLevels),
-        outerCut(cycleCutAt), trips(evaluationTrips)
+        outerCut(cycleCutAt), outerLookupCut(lookupCutAt), trips(evaluationTrips)
     {
       cycleCutAt = INT_MAX;
+      lookupCutAt = INT_MAX;
       deepestNames = names;
       deepestCalls = calls;
       deepestLevels = ++cachedLevels;
@@ -854,6 +855,7 @@
       if (--cachedLevels == 0 && anyUnderWay)
         forgetUnderWay();
       cycleCutAt = std::min(outerCut, cycleCutAt);
+      lookupCutAt = std::min(outerLookupCut, lookupCutAt);
       deepestNames = std::max(outerNames, deepestNames);
       deepestCalls = std::max(outerCalls, deepestCalls);
       deepestLevels = std::max(outerLevels, deepestLevels);
@@ -866,6 +868,10 @@
     // requirement in progress around it, or the bound of signature nesting reached from outside): its answer holds for
     // the way this asker came, not for every asker, and kept it would answer by which came first.
     bool cutFromOutside() const { return cycleCutAt <= levels; }
+    // The same of what it looks up, where a lookup's guard cut it short (cutLookup). One that began inside it gives every asker the
+    // same: `using Type = typename Count<N - 1>::Type;` meets itself wherever a name goes through it. Until 2026-12-30 nothing that
+    // asked such a name was kept but the bases of a class.
+    bool lookupCutFromOutside() const { return lookupCutAt <= levels; }
 
     bool ok; // false: past the bound of levels (a trip); compute nothing
     int names;
@@ -875,6 +881,7 @@
     int outerCalls;
     int outerLevels;
     int outerCut;
+    int outerLookupCut;
     uint64_t trips;
     OwnBudget budget;
     CachedEvaluation& operator=(const CachedEvaluation&) = delete;
