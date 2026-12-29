@@ -3105,6 +3105,11 @@ by one, again at every upstream update.
   namespace inside the one around both, a second using-declaration names that one's operators, which C++ finds beside
   the directive's; where a namespace on the way there declares the operator, it hides the directive's in C++ too, and
   none is written.
+- A source file's using-directive of a namespace of the library stays, and private, the file's own: the conversion does
+  not know the names in such a namespace, so it could write none that the directive finds with it. That is one that
+  names std::filesystem or std::ranges, or any namespace of the library by a name that the program gives it (`private
+  using namespace fs;` after `namespace fs = std::filesystem;`). Of std itself, of std::chrono and of the namespaces of
+  std's literal operators the conversion does know the names, and the directive goes.
 - A header's using-directive at file scope is private, and every file that the translation units read after the header
   writes it private too, at its start: the files that include it, directly or not, and the files that every
   translation unit reading one of those reads after it. Global, it would be every file's in kpp's one program, where
