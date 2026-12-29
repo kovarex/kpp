@@ -1,4 +1,4 @@
-// spec: templates/a_function_template_declared_again_in_other_words_is_one -- a declaration of a function template that names its parameters otherwise, or a type by an alias of it, declares the same template
+// spec: templates/a_function_template_declared_again_in_other_words_is_one -- a declaration of a function template that names its parameters otherwise, a type by an alias of it, or a class, a function, a constant or a concept with more or fewer of the namespaces around it, declares the same template
 // found 2026-12-29: with the words of two declarations compared, so that those that say different things are two templates, these stay one: no call and no `&measure<T>` is ambiguous
 using Size = usize;
 struct Crate { using Weight = i32; i32 weight; };
@@ -20,9 +20,18 @@ namespace depot
   template <typename T> concept Weighed = requires (T t) { t.weight; };
   template <typename T> i32 shelf(const T& t, decltype(void(Box()), t.weight) = 0);
   template <typename T> requires Weighed<T> i32 rack(const T& t);
+  constexpr i32 LIMIT = 3;
+  template <typename T> struct Kit { static i32 of(const T& t) { return t.weight; } };
+  i32 heavy(i32 v) { return v * 2; }
+  template <typename T> i32 bin(const T& t, decltype(i32(Kit<T>::of(t))) = 0);
+  template <typename T> i32 pile(const T& t, i8 (*)[sizeof(t.weight) + LIMIT] = nullptr);
+  template <typename T> i32 heap(const T& t, decltype(heavy(3), t.weight) = 0);
 }
 template <typename T> i32 depot::shelf(const T& t, decltype(void(depot::Box()), t.weight) more) { return t.weight + more + 100; }
 template <typename T> requires depot::Weighed<T> i32 depot::rack(const T& t) { return t.weight + 200; }
+template <typename T> i32 depot::bin(const T& t, decltype(i32(::depot::Kit<T>::of(t))) more) { return t.weight + more + 300; }
+template <typename T> i32 depot::pile(const T& t, i8 (*)[sizeof(t.weight) + depot::LIMIT]) { return t.weight + 400; }
+template <typename T> i32 depot::heap(const T& t, decltype(depot::heavy(3), t.weight) more) { return t.weight + more + 500; }
 
 template <typename X> struct Scale
 {
@@ -33,13 +42,14 @@ template <typename X> struct Scale
 template <typename Y> template <typename U> auto Scale<Y>::of(const U& u) const -> decltype(typename Scale<Y>::Value(u.weight)) { return Y(u.weight) + Y(1); }
 template <typename Y> template <typename U> i32 Scale<Y>::twice(const U& u, decltype(u.weight) more) { return 2 * u.weight + more; }
 
-template <typename T> concept One = requires { &measure<T>; &room<T>; &grade<T>; &templated<T>; &depot::shelf<T>; &depot::rack<T>; &Scale<i64>::template of<T>; &Scale<i64>::template twice<T>; };
+template <typename T> concept One = requires { &measure<T>; &room<T>; &grade<T>; &templated<T>; &depot::shelf<T>; &depot::rack<T>; &depot::bin<T>; &depot::pile<T>; &depot::heap<T>; &Scale<i64>::template of<T>; &Scale<i64>::template twice<T>; };
 
 i32 main()
 {
   const Crate crate{2};
   std::println(One<Crate>, " ", measure(crate), " ", room(crate), " ", grade(crate), " ", templated(crate), " ", several(crate));
   std::println(depot::shelf(crate), " ", depot::shelf(crate, 5), " ", depot::rack(crate), " ", Scale<i64>().of(crate), " ", Scale<i64>::twice(crate), " ", Scale<i64>::twice(crate, 7));
+  std::println(depot::bin(crate), " ", depot::bin(crate, 5), " ", depot::pile(crate), " ", depot::heap(crate, 5));
   return 0;
 }
 
