@@ -509,6 +509,8 @@
   bool dataMembers(const Ty* t, ClassDecl* def, std::vector<DataMember>& out);
   // The anonymous struct or union that a class's member m is, whose members are the class's own; null for another member.
   static ClassDecl* anonymousMember(Decl* m);
+  // The class whose member a member of c is: c, or for an anonymous struct or union the class around it.
+  static Decl* namedClass(Decl* c);
   // The class of closure type t, a local one of the code around its lambda ([expr.prim.lambda.closure] 2), whose private members it
   // may use as that code does; null for another type.
   static ClassDecl* closureClass(const Ty* t);
