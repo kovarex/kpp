@@ -1689,13 +1689,39 @@ struct SourceConfiguration::Impl
   };
   using NamesAt = std::map<size_t, std::vector<NameAt>>; // (by file, in order)
   NamesAt macroNames;                                    // the #define and #undef lines that C++ reads
-  std::vector<size_t> readersOf(const NamesAt& names) const;
+  std::vector<size_t> readersOf(const std::vector<size_t>& files) const;
   void placeMacroNames(size_t i);
   void findOwnMacros();
   void findOwnNames();
   void findDeclaredNames(const std::vector<ConvertInput>& inputs, SymbolTable& symbols);
   void addOwnNames(const NamesAt& names);
   void hideNames(size_t i);
+  // The macros that the program's files give each other by place (GivenMacros.inl): by file, those that the other files give
+  // it, in order; the names of them all, and of those that a macro's text names; and a header's uses of one that C++ reads
+  // with one text in one translation unit and with another, or none, in another.
+  std::vector<std::vector<GivenMacro>> givenMacros;
+  std::set<std::string> macrosByPlace;
+  struct ReadTwoWays
+  {
+    // A reading of the file: the translation unit's file, the #include line that does it (none, SIZE_MAX, where the file is
+    // the unit's own), and the #define line of the name that holds in it (empty: it is no macro).
+    struct Reading
+    {
+      size_t unit = SIZE_MAX, includer = SIZE_MAX;
+      uint32_t at = 0;
+      std::string line;
+    };
+    size_t file;
+    std::string name;
+    Reading one, other;
+  };
+  std::vector<ReadTwoWays> macrosReadTwoWays;
+  void findGivenMacros();
+  const std::vector<GivenMacro>* givenMacrosOf(const std::filesystem::path& p) const
+  {
+    const size_t i = indexOf(p);
+    return i < givenMacros.size() ? &givenMacros[i] : nullptr;
+  }
   const std::set<std::string>* ownMacrosOf(const std::filesystem::path& p) const
   {
     const size_t i = indexOf(p);
@@ -1729,7 +1755,7 @@ struct SourceConfiguration::Impl
   HeaderInContext headerInContext(size_t i)
   {
     return [this, i](const std::string& name, bool angled, const MacroTable& here, const std::set<std::string>& hereSystem,
-                     const FileSet& hereOnce, const std::set<std::string>& herePerturbed, uint32_t at) -> std::unique_ptr<Preprocessed>
+                     const FileSet& hereOnce, const PerturbedMacros& herePerturbed, uint32_t at) -> std::unique_ptr<Preprocessed>
     {
       size_t j = resolve(i, name, angled);
       if (j == SIZE_MAX || state[j] != 2 || contextDepth >= 200)

@@ -559,8 +559,7 @@
         }
         const std::string* body = cOwnObjectAt(name, useOffset);
         if (!body)
-          if (auto macro = objectMacros.find(name); macro != objectMacros.end() && macroHoldsAt(name, useOffset))
-            body = &macro->second;
+          body = objectMacroUseAt(name, useOffset);
         if (!body && !ownMacroRanges.count(name))
           if (auto macro = systemObjectMacros.find(name); macro != systemObjectMacros.end())
             body = &macro->second;
@@ -2480,7 +2479,8 @@
       auto macro = objectMacros.find(name);
       auto own = ownMacroDefinitions.find(name);
       if (own == ownMacroDefinitions.end() || own->second.size() < 2)
-        return macro != objectMacros.end() && macroHoldsAt(name, offset) ? &macro->second : nullptr;
+        // (nor another name that holds there for a function-like macro, `#define NOTE CHECK`, which is that macro's use)
+        return macro != objectMacros.end() && macroHoldsAt(name, offset) && !localMacroAt(name, offset) ? &macro->second : nullptr;
       for (const OwnMacroDefinition& definition : own->second)
         if (definition.from <= offset && offset < definition.to)
         {
@@ -3241,9 +3241,11 @@
       for (; last < toks.size(); ++last)
         if (toks[last].getKind() == TokenKind::String)
           format += spelling(last);
-        else if (auto macro = toks[last].getKind() == TokenKind::Identifier ? objectMacros.find(std::string(spelling(last))) : objectMacros.end();
-                 macro != objectMacros.end() && isStringLiterals(macro->second))
-          format += macro->second;
+        else if (const std::string* macro =
+                   toks[last].getKind() == TokenKind::Identifier ? objectMacroUseAt(std::string(spelling(last)), toks[last].offset)
+                                                                 : nullptr;
+                 macro && isStringLiterals(*macro))
+          format += *macro;
         else
           break;
       return last - 1;
@@ -4859,9 +4861,10 @@
       // (a format function's call with a format of no conversion and nothing after it: as it is,
       // the overload of a string takes it)
       Expr* format = call->args[formatIndex];
-      bool stringMacroFirst = format->kind == NodeKind::NameExpr && format->token < toks.size() &&
-                              toks[format->token].getKind() == TokenKind::Identifier && objectMacros.count(std::string(spelling(format->token))) &&
-                              isStringLiterals(objectMacros.at(std::string(spelling(format->token))));
+      const std::string* formatMacro = format->kind == NodeKind::NameExpr && format->token < toks.size() &&
+                                           toks[format->token].getKind() == TokenKind::Identifier
+                                         ? objectMacroUseAt(std::string(spelling(format->token)), toks[format->token].offset) : nullptr;
+      bool stringMacroFirst = formatMacro && isStringLiterals(*formatMacro);
       // A format function's (or macro's) format the pieces do not write: one chosen at run time
       // (TagWriter's `this->statistics ? "true" : "false"`), or literals the rewrite cannot read (a C
       // header's string macro among them, SDL_HINT_AUDIO_DRIVER's): its text as C++ wrote it,
@@ -4944,9 +4947,11 @@
           piece = std::string(spelling(last));
         else if (blanked)
           piece = *blanked, formatOfMacros = true;
-        else if (auto macro = toks[last].getKind() == TokenKind::Identifier ? objectMacros.find(std::string(spelling(last))) : objectMacros.end();
-                 macro != objectMacros.end() && isStringLiterals(macro->second))
-          piece = macro->second, formatOfMacros = true;
+        else if (const std::string* macro =
+                   toks[last].getKind() == TokenKind::Identifier ? objectMacroUseAt(std::string(spelling(last)), toks[last].offset)
+                                                                 : nullptr;
+                 macro && isStringLiterals(*macro))
+          piece = *macro, formatOfMacros = true;
         else
           break;
         for (size_t q = 0; q < piece.size();)

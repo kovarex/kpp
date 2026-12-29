@@ -1,0 +1,3 @@
+// macro written out at its uses: CHECKS_H
+/* The first library's: a number, a text and a function-like macro. */
+int limitOfChecks(void) { return 4; }

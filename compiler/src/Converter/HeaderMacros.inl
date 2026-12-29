@@ -69,6 +69,26 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
     }
     size_t bom = byteOrderMarkLength(raw);
     raw.erase(0, bom);
+    // (those that other files give it by place, SourceConfiguration's givenMacros, as lines of its own there: where each
+    // of these starts in raw, and how long they are up to it)
+    std::vector<std::pair<size_t, size_t>> givenLines;
+    if (const std::vector<GivenMacro>* given = configuration ? configuration->impl->givenMacrosOf(path) : nullptr;
+        given && !given->empty())
+    {
+      std::string withGiven;
+      size_t from = 0;
+      for (const GivenMacro& macro : *given)
+      {
+        const size_t at = std::max<size_t>(macro.at, bom) - bom;
+        withGiven.append(raw, from, at - from);
+        from = at;
+        if (!withGiven.empty() && withGiven.back() != '\n')
+          withGiven += '\n';
+        givenLines.push_back({withGiven.size(), withGiven.size() - at});
+        withGiven += (macro.line.empty() ? "#undef " + macro.name : macro.line) + "\n";
+      }
+      raw = withGiven + raw.substr(from);
+    }
     // The dropped #if branches are blank; comments out (they may hold a #define or span lines). One that a directive's
     // logical line opens, on its first line or a continued one (logicalLineStart), is a space, its line ends gone, so
     // that the directive goes on after it, as C reads it (logicalLineEnd).
@@ -112,6 +132,18 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
       for (size_t k = raw.find('\n'); k != std::string::npos; k = raw.find('\n', k + 1))
         if (!joined.count(k))
           lineAt.push_back(k + 1);
+      // (in the file's own text, without the lines given it)
+      for (size_t& at : lineAt)
+      {
+        auto after = std::upper_bound(givenLines.begin(), givenLines.end(), at,
+                                      [](size_t place, const auto& given) { return place < given.first; });
+        if (after != givenLines.begin())
+        {
+          const auto& [start, before] = *std::prev(after);
+          const size_t next = after == givenLines.end() ? before + (raw.find('\n', start) + 1 - start) : after->second;
+          at = at == start ? start - before : at - next;
+        }
+      }
     }
     // The object-like macros its kept lines define with more than one text, one of them outside a function's body,
     // which the file's conversion writes out at their uses (FileConverter's objectMacrosOfSeveralTexts), as its
@@ -252,6 +284,15 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
         if (macro.several && macro.outsideFunction)
           severalTexts.insert(name);
     }
+    // (and those that the program's files give each other by place, where its lines name them: GivenMacros.inl)
+    if (configuration && !configuration->impl->macrosByPlace.empty())
+      for (size_t at = text.find("#"); at != std::string::npos; at = text.find("#", at + 1))
+        if (size_t word = text.find_first_not_of(" \t", at + 1); word != std::string::npos && text.compare(word, 6, "define") == 0)
+          identifiersIn(text, word + 6, logicalLineEnd(text, at, false), false, [&](const std::string& name, size_t)
+          {
+            if (configuration->impl->macrosByPlace.count(name))
+              severalTexts.insert(name);
+          });
     if (severalTextsOut)
       severalTextsOut->insert(severalTexts.begin(), severalTexts.end());
     // (and one whose text names one of them, as a value that may vary, with that one's name kept in its text: each use's

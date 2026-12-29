@@ -775,6 +775,25 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       ++convertErrors;
     }
   }
+  // (`uses`: those of the lines of code that use a macro, the first of each macro's, once it is known what the places give
+  // them, findGivenMacros)
+  auto tellIncluderErrors = [&](size_t k, const Preprocessed& p, bool uses)
+  {
+    std::set<std::string> told;
+    for (const Preprocessed::IncluderError& error : p.includerErrors)
+    {
+      if (error.macro.empty() == uses ||
+          scopedLibraryOfHeader(scopedHeaders, std::filesystem::path(error.header).generic_string()))
+        continue;
+      if (uses && ((error.configured && !configuration->impl->macrosByPlace.count(error.macro)) ||
+                   !told.insert(error.macro).second))
+        continue;
+      size_t offset = std::min<size_t>(error.at, inputs[k].text.size());
+      long long lineNumber = 1 + std::count(inputs[k].text.begin(), inputs[k].text.begin() + offset, '\n');
+      fprintf(stderr, "%s:%lld: error: %s\n", inputs[k].path.string().c_str(), lineNumber, error.message.c_str());
+      ++convertErrors;
+    }
+  };
   // A C library's #include of a system header its C build does not find on the platform, or of one whose macros
   // depend on a macro the library defines otherwise before it than where they were made (Preprocessed::systemErrors:
   // its system-macros-PLATFORM.txt, SystemHeaders): the converter does not know what the build's header defines there.
@@ -795,15 +814,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         // (a header C preprocesses otherwise at an #include than the converter did, so that it would convert it
         // otherwise; not a scoped library's, which its own conversion converts: imgui_draw.cpp's stb_rect_pack.h,
         // with its implementation there)
-        for (const Preprocessed::IncluderError& error : p->includerErrors)
-        {
-          if (scopedLibraryOfHeader(scopedHeaders, std::filesystem::path(error.header).generic_string()))
-            continue;
-          size_t offset = std::min<size_t>(error.at, inputs[k].text.size());
-          long long lineNumber = 1 + std::count(inputs[k].text.begin(), inputs[k].text.begin() + offset, '\n');
-          fprintf(stderr, "%s:%lld: error: %s\n", inputs[k].path.string().c_str(), lineNumber, error.message.c_str());
-          ++convertErrors;
-        }
+        tellIncluderErrors(k, *p, false);
       }
   // (C++: the headers preprocessed with their includers' macros, SourceConfiguration's headersAsIncluded)
   if (configuration && !configuration->impl->givenIncludersMacros.empty())
@@ -918,6 +929,49 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     if (!listed.empty())
       configuration->impl->addOwnNames(listed);
   }
+  // The macros that the program's files give each other by place (GivenMacros.inl).
+  if (configuration)
+  {
+    const SourceConfiguration::Impl& impl = *configuration->impl;
+    configuration->impl->findGivenMacros();
+    for (size_t k = 0; k < inputs.size(); ++k)
+      if (const Preprocessed* p = impl.find(inputs[k].path);
+          p && reached[k] && !fileForOtherPlatform(relativeTo(inputs[k].path, rootKeys)))
+        tellIncluderErrors(k, *p, true);
+    // (a header that C++ reads with one text of a macro at one #include and with another at another; C's object-like ones are
+    // told with the values that its includers give a header, below)
+    for (const SourceConfiguration::Impl::ReadTwoWays& way : impl.macrosReadTwoWays)
+    {
+      using Reading = SourceConfiguration::Impl::ReadTwoWays::Reading;
+      const std::string define = "#define " + way.name;
+      auto functionLike = [&](const Reading& reading) { return reading.line.starts_with(define + "("); };
+      if (auto input = inputByPath.find(pathKey(impl.paths[way.file])); input != inputByPath.end() && inputs[input->second].c &&
+                                                              !functionLike(way.one) && !functionLike(way.other))
+        continue;
+      auto shown = [&](const Reading& reading)
+      {
+        if (reading.line.empty())
+          return shownMacro(std::nullopt);
+        return shownMacro(reading.line.substr(functionLike(reading) ? define.size() - way.name.size() : define.size() + 1));
+      };
+      auto where = [&](const Reading& reading)
+      {
+        const std::string unit = relativeTo(impl.paths[reading.unit], rootKeys);
+        if (reading.includer == SIZE_MAX)
+          return unit + " is compiled by itself";
+        const std::string_view t = impl.texts[reading.includer];
+        return relativeTo(impl.paths[reading.includer], rootKeys) + " includes " + impl.paths[way.file].filename().string() +
+               " at line " + std::to_string(1 + std::count(t.begin(), t.begin() + reading.at, '\n')) +
+               (reading.includer == reading.unit ? std::string() : ", which " + unit + " reads");
+      };
+      fprintf(stderr,
+              "error: %s: its code uses %s, which is %s where %s and %s where %s: the converter converts a header once, with one "
+              "text of it (in-place-includes.txt writes the header at each #include, as it is read there)\n",
+              relativeTo(impl.paths[way.file], rootKeys).c_str(), way.name.c_str(), shown(way.one).c_str(),
+              where(way.one).c_str(), shown(way.other).c_str(), where(way.other).c_str());
+      ++convertErrors;
+    }
+  }
   // The macros of the `included` headers, each directory's together, and which directory each
   // header's file name belongs to.
   std::map<std::string, MacroMap> includedHeaderMacros;
@@ -1018,6 +1072,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       return literalMacroConstants.count(name) != 0;
     auto macro = objectMacroTexts.find(name);
     if (macro == objectMacroTexts.end() || macro->second.empty() || macroNamesOfSeveralTexts.count(name) || !headerMacroNames.count(name) ||
+        (configuration && configuration->impl->macrosByPlace.count(name)) ||
         !isValueOfLiterals(macro->second, literalMacro))
       return false;
     literalMacroConstants.insert(name);
@@ -1031,6 +1086,9 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // written out at its uses (namesVaryingValue), not made a constant read once when the program starts. A constant is a
   // variable of a namespace's scope or a class's static one that is constexpr or const.
   std::set<std::string> varyingNames;
+  // (and a macro that the program's files give more than one text by place, GivenMacros.inl)
+  if (configuration)
+    varyingNames = configuration->impl->macrosByPlace;
   {
     std::set<const Decl*> constants;
     std::function<void(Decl*, bool)> collectConstants = [&](Decl* d, bool member)
@@ -2534,8 +2592,10 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       if (!seen.insert(h).second)
         return;
       macrosOf(h);
+      // (a name that the file itself defines has the file's own text, also one that other headers' macros say below)
       for (const auto& [name, body] : h == k ? definedObjects[h] : ownObjects[h])
-        out.emplace(name, body);
+        if (h == k || !definedNames[k].count(name))
+          out.emplace(name, body);
       for (size_t inc : includedInputs[h])
         visit(inc);
     };
@@ -2757,86 +2817,17 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         if (header != k && inputs[k].c)
           includersOf[header].push_back(k);
     // (whether C reads a place of a file at the first #include of it only: the file has an include guard or
-    // `#pragma once`, or the place is in a group that one holds, an #ifndef G or an #if of !defined(G) alone whose next
-    // line defines G as nothing, 1 or (1), to its #elif, #else or #endif: zstd.h's ZSTD_H_235446, which holds the most
-    // of it, as its ZSTD_STATIC_LINKING_ONLY part comes after)
-    std::map<size_t, std::vector<std::pair<size_t, size_t>>> guardGroups;
+    // `#pragma once`, or the place is in a group that one holds, guardGroups)
+    std::map<size_t, std::vector<std::pair<size_t, size_t>>> guardedIn;
     auto guardedAt = [&](size_t k, size_t offset)
     {
-      auto [it, added] = guardGroups.try_emplace(k);
+      auto [it, added] = guardedIn.try_emplace(k);
       const Preprocessed* p = added ? configuration->impl->find(inputs[k].path) : nullptr;
       size_t index = added ? configuration->impl->indexOf(inputs[k].path) : SIZE_MAX;
       if (p && (!p->guard.empty() || p->pragmaOnce))
         it->second.push_back({0, SIZE_MAX});
       else if (index != SIZE_MAX)
-      {
-        std::string_view t = configuration->impl->texts[index];
-        struct Group
-        {
-          size_t begin;
-          bool guard;
-        };
-        std::vector<Group> groups;
-        std::string pending; // (G of an #ifndef G on the line before)
-        bool comment = false;
-        for (size_t pos = 0; pos < t.size();)
-        {
-          size_t end = logicalLineEnd(t, pos, comment);
-          size_t first = t.find_first_not_of(" \t\r", pos);
-          bool directive = !comment && first < end && t[first] == '#';
-          comment = blockCommentOpenAfter(t.substr(pos, end - pos), comment);
-          std::string guardName;
-          if (directive)
-          {
-            std::string line = std::string(t.substr(first + 1, end - first - 1));
-            line = collapsedSpaces(directiveWithoutComments(continuationsAsSpaces(line)));
-            size_t a = line.find_first_not_of(' '), w = a;
-            while (w < line.size() && isalpha((unsigned char)line[w]))
-              ++w;
-            std::string word = a < line.size() ? line.substr(a, w - a) : std::string();
-            size_t r = w < line.size() ? line.find_first_not_of(' ', w) : std::string::npos;
-            std::string rest = r == std::string::npos ? std::string() : line.substr(r);
-            while (!rest.empty() && rest.back() == ' ')
-              rest.pop_back();
-            auto name = [](const std::string& text)
-            {
-              return !text.empty() && !isdigit((unsigned char)text[0]) &&
-                     std::all_of(text.begin(), text.end(), [](char ch) { return isIdentChar(ch); });
-            };
-            if (word == "if" || word == "ifdef" || word == "ifndef")
-            {
-              groups.push_back({end + 1, false});
-              std::string tested = rest;
-              tested.erase(std::remove(tested.begin(), tested.end(), ' '), tested.end());
-              if (word == "ifndef" && name(rest))
-                guardName = rest;
-              else if (word == "if" && tested.rfind("!defined(", 0) == 0 && tested.back() == ')' &&
-                       name(tested.substr(9, tested.size() - 10)))
-                guardName = tested.substr(9, tested.size() - 10);
-              else if (word == "if" && tested.rfind("!defined", 0) == 0 && name(tested.substr(8)))
-                guardName = tested.substr(8);
-            }
-            else if (word == "define" && !pending.empty() && !groups.empty())
-            {
-              size_t n = rest.find(' ');
-              std::string defined = rest.substr(0, n), body = n == std::string::npos ? std::string() : rest.substr(n + 1);
-              if (defined == pending && (body.empty() || body == "1" || body == "(1)"))
-                groups.back().guard = true;
-            }
-            else if ((word == "elif" || word == "else" || word == "endif") && !groups.empty())
-            {
-              if (groups.back().guard)
-                it->second.push_back({groups.back().begin, pos});
-              groups.back().guard = false;
-              if (word == "endif")
-                groups.pop_back();
-            }
-          }
-          if (directive || first < end)
-            pending = guardName;
-          pos = end + 1;
-        }
-      }
+        it->second = guardGroups(configuration->impl->texts[index]);
       for (const auto& [begin, end] : it->second)
         if (begin <= offset && offset < end)
           return true;
@@ -3393,7 +3384,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       return nullptr;
     MacroMap& configured = cConfiguredMacros[k];
     for (const auto& [name, differing] : preprocessed->differing)
-      if (cConfiguredFunctionMacro(differing))
+      if (cConfiguredFunctionMacro(differing) && !configuration->impl->macrosByPlace.count(name))
       {
         const std::string& entry = *differing.c;
         size_t mark = entry.find(functionMacroMark, 1);
@@ -5424,6 +5415,11 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     fc.varyingNames = &varyingNames;
     fc.macrosOfOtherPlaces = &namesOfOtherPlaces[size_t(&in - inputs.data())];
     fc.macroNamesOfSeveralTexts = &macroNamesOfSeveralTexts;
+    if (configuration)
+    {
+      fc.givenMacros = configuration->impl->givenMacrosOf(in.path);
+      fc.macrosByPlace = &configuration->impl->macrosByPlace;
+    }
     fc.literalMacroConstants = &literalMacroConstants;
     fc.declaredFunctionNames = &declaredFunctionNames;
     fc.cSystemDeclarations = &cSystemDeclarations;

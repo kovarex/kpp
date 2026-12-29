@@ -1,0 +1,5 @@
+// Another library's, which takes the names over.
+// macro written out at its uses: LIMIT
+// macro written out at its uses: TITLE
+inline i32 limitOfStrict() { return 6; }
+inline i32 gradeOfStrict(i32 x) { return ((x) ? 10 : 20); }

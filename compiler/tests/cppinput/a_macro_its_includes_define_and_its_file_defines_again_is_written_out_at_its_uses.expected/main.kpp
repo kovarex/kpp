@@ -7,7 +7,7 @@
 // as 3 where C++ has 2. Silent each time. A header that does so (wide.h's WIDTH) leaves its includers its own text,
 // and the files that include only its include that one's (other.cpp).
 
-private i32 first_limit() { return LIMIT; }
+private i32 first_limit() { return 4; }
 
 private i32 resized_limit()
 {
@@ -16,7 +16,7 @@ private i32 resized_limit()
 }
 
 private i32 limit_after() { return 8; }
-private i32 step_before() { return STEP; }
+private i32 step_before() { return 2; }
 // macro written out at its uses: STEP
 private i32 step_after() { return 3; }
 private i32 main_width() { return 20; }

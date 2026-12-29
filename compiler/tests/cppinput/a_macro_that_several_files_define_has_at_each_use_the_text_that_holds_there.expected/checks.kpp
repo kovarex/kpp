@@ -1,0 +1,6 @@
+// The first library's: a number, a text, a function-like macro with another name for it, and one whose text names two.
+// macro written out at its uses: LIMIT
+// macro written out at its uses: TITLE
+// macro written out at its uses: TOTAL
+inline i32 limitOfChecks() { return 4; }
+inline i32 gradeOfChecks(i32 x) { return ((x) ? 1 : 2); }

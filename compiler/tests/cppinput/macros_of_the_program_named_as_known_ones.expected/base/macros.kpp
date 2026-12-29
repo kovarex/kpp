@@ -10,6 +10,6 @@ inline i32 note(i32 value, const char* text)
 // As a function, a statement, a text, a number and a declaration, each of another meaning than the known one's.
 const auto NEAR = 0.25f;
 const auto FAR = 100.5f;
-const auto VOID = 7;
+// macro written out at its uses: VOID
 
 // The known one's own text, written otherwise, and one that C++ reads only where <cmath> has none.

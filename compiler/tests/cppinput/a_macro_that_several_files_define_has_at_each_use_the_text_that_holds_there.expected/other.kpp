@@ -1,0 +1,2 @@
+// Its #include is of a header that C++ has read by then, and skips: LEVEL stays raised.h's.
+inline i32 levelOfOther() { return 3; }

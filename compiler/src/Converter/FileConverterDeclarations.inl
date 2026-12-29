@@ -1383,15 +1383,14 @@
         return typeWords.count(body.substr(0, end)) || isTypeName(body);
       };
       const std::string name(spelling(e->token));
-      const auto macro = objectMacros.find(name);
-      if (macro != objectMacros.end() && macroHoldsAt(name, toks[e->token].offset) && !isQualifiedName(macro->second) &&
-          !isAliasMacro(name, macro->second) && !namesType(macro->second))
+      const std::string* macro = objectMacroUseAt(name, toks[e->token].offset);
+      if (macro && !isQualifiedName(*macro) && !isAliasMacro(name, *macro) && !namesType(*macro))
         return true;
       // (a macro whose body is a value, which the conversion makes a constant: Unreal's `const FVector2f
       // FVector2f::Unit45Deg(UE_INV_SQRT_2, UE_INV_SQRT_2);`)
       if (valueMacros.count(name) && macroHoldsAt(name, toks[e->token].offset))
         return true;
-      return macro == objectMacros.end() && !isTypeName(name) &&
+      return !macro && !isTypeName(name) &&
              (libraryValueMacros.count(name) || (mathHeaderConstants.count(name) && !ownMacro(name)));
     }
 

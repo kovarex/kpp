@@ -36,8 +36,8 @@
       if (!s || s->kind != NodeKind::ExprStmt || in.c || s->token + 1 >= toks.size() || toks[s->token].getKind() != TokenKind::Identifier ||
           !toks[s->token + 1].is(P::Semi))
         return false;
-      auto macro = objectMacros.find(std::string(spelling(s->token)));
-      return macro != objectMacros.end() && macroHoldsAt(macro->first, toks[s->token].offset) && isFallthroughAttribute(macro->second);
+      const std::string* macro = objectMacroUseAt(std::string(spelling(s->token)), toks[s->token].offset);
+      return macro && isFallthroughAttribute(*macro);
     }
 
     // A switch whose every case label is a stream's format flag (`switch (flags & std::ios::basefield) { case std::ios::hex:
@@ -1805,8 +1805,7 @@
       // header's, a converted header's that the file's #include lines give it there)
       const std::string* body = cOwnObjectAt(name, offset);
       if (!body)
-        if (auto macro = objectMacros.find(name); macro != objectMacros.end() && macroHoldsAt(name, offset))
-          body = &macro->second;
+        body = objectMacroUseAt(name, offset);
       if (!body && !ownMacroRanges.count(name))
         if (auto macro = systemObjectMacros.find(name); macro != systemObjectMacros.end())
           body = &macro->second;

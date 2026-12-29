@@ -2685,8 +2685,10 @@
         uint32_t first = ranges[formatIndex].first, end = ranges[formatIndex].second;
         bool wrapped = end >= first + 4 && spelling(first) == "FMT_STRING" && toks[first + 1].is(P::LParen) && toks[end - 1].is(P::RParen);
         uint32_t literal = wrapped ? first + 2 : first;
-        auto macro = toks[literal].getKind() == TokenKind::Identifier ? objectMacros.find(std::string(spelling(literal))) : objectMacros.end();
-        if (toks[literal].getKind() != TokenKind::String && !(macro != objectMacros.end() && isStringLiterals(macro->second)))
+        const std::string* macro =
+          toks[literal].getKind() == TokenKind::Identifier ? objectMacroUseAt(std::string(spelling(literal)), toks[literal].offset)
+                                                           : nullptr;
+        if (toks[literal].getKind() != TokenKind::String && !(macro && isStringLiterals(*macro)))
         {
           // (a format that is no literal, or a string macro before literals (`LRM "] {}"`): a constant; any but a
           // declaration's parameter, `fmt::format_string<Args...> format`, which convertFmtFormatFunction writes)

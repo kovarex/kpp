@@ -1594,11 +1594,12 @@
     }
     // C: this file's own object-like macros, each with the text where it holds (from its #define to
     // its #undef or next #define: divsufsort.c defines STACK_SIZE twice), from the configured text
-    // (the definitions of the branches the configuration keeps).
+    // (the definitions of the branches the configuration keeps), and those that other files give it by place (givenMacros).
     struct COwnObject
     {
       std::string name, body;
       uint32_t from, to;
+      bool given = false;
     };
     std::vector<COwnObject> cOwnObjects;
     bool cOwnObjectsRead = false;
@@ -1609,9 +1610,33 @@
         cOwnObjectsRead = true;
         std::string_view t = preprocessed ? std::string_view(preprocessed->configured) : text;
         std::map<std::string, size_t> open;
+        auto close = [&](const std::string& name, size_t at)
+        {
+          if (auto o = open.find(name); o != open.end())
+          {
+            cOwnObjects[o->second].to = uint32_t(at);
+            open.erase(o);
+          }
+        };
+        size_t nextGiven = 0;
+        auto takeGivenMacros = [&](size_t to)
+        {
+          for (; givenMacros && nextGiven < givenMacros->size() && (*givenMacros)[nextGiven].at <= to; ++nextGiven)
+          {
+            const GivenMacro& macro = (*givenMacros)[nextGiven];
+            close(macro.name, macro.at);
+            const size_t nameEnd = std::string_view("#define ").size() + macro.name.size();
+            const size_t text = macro.line.find_first_not_of(' ', std::min(nameEnd, macro.line.size()));
+            if (text == std::string::npos || macro.line[nameEnd] == '(')
+              continue;
+            open[macro.name] = cOwnObjects.size();
+            cOwnObjects.push_back({macro.name, macro.line.substr(text), macro.at, UINT32_MAX, true});
+          }
+        };
         bool commentOpen = false;
         for (size_t at = 0; at < t.size();)
         {
+          takeGivenMacros(at);
           size_t end = t.find('\n', at);
           if (end == std::string_view::npos)
             end = t.size();
@@ -1653,11 +1678,7 @@
           while (n < line.size() && isIdentChar(line[n]))
             ++n;
           std::string name = line.substr(p, n - p);
-          if (auto o = open.find(name); o != open.end())
-          {
-            cOwnObjects[o->second].to = uint32_t(lineStart);
-            open.erase(o);
-          }
+          close(name, lineStart);
           if (!define || (n < line.size() && line[n] == '('))
             continue;
           // (a `//` or `/*` in a literal is the literal's: SDL's shader sources)
@@ -1669,6 +1690,7 @@
           open[name] = cOwnObjects.size();
           cOwnObjects.push_back({name, body, uint32_t(end), UINT32_MAX});
         }
+        takeGivenMacros(UINT32_MAX);
       }
       const std::string* found = nullptr;
       for (const COwnObject& o : cOwnObjects)
@@ -1763,7 +1785,7 @@
         return nullptr;
       if (scope && cStandardName(name))
         return nullptr;
-      if (knownFunctionMacros.count(name) && !ownMacro(name))
+      if ((knownFunctionMacros.count(name) && !ownMacro(name)) || (macrosByPlace && macrosByPlace->count(name)))
         return nullptr;
       if (auto known = cOwnConstants.find(name); known != cOwnConstants.end())
         return known->second.empty() ? nullptr : &known->second;
@@ -1786,6 +1808,14 @@
       std::string body = own->body;
       int expansions = 0;
       static const std::set<std::string> typeWords = {"sizeof", "unsigned", "signed", "int", "long", "short", "char", "float", "double", "void"};
+      // (one that the file defines more than once, or undefines, has at each use of this one the text that holds there)
+      auto definedOtherwise = [&](const std::string& word)
+      {
+        size_t definitions = 0;
+        for (const COwnObject& o : cOwnObjects)
+          definitions += o.name == word ? (o.to == UINT32_MAX ? 1 : 2) : 0;
+        return definitions > 1;
+      };
       // An interface header's (scope): also a choice (zstd.h's `((int)(sizeof(size_t) == 4 ?
       // ZSTD_WINDOWLOG_MAX_32 : ZSTD_WINDOWLOG_MAX_64))`) and another name of one of its enumerators
       // (`#define ZSTD_STRATEGY_MIN ZSTD_fast`), a constant of the enumeration's type.
@@ -1829,6 +1859,8 @@
             value += word;
             enumerator = true;
           }
+          else if ((macrosByPlace && macrosByPlace->count(word)) || definedOtherwise(word))
+            return nullptr;
           else if (auto macro = objectMacros.find(word); macro != objectMacros.end() && macroHoldsAt(macro->first, own->from) && ++expansions < 64)
           {
             // (a header's macro: its text in its place, checked as this one's; as the

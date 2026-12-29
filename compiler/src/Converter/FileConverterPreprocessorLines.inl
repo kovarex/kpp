@@ -373,11 +373,12 @@
       {
         // Another name for a function-like macro (lobject.h's `#define setobj2s setobj`): that macro
         // under this name, expanded at its uses as the preprocessor expands it (a constant of it
-        // would name no value).
+        // would name no value), with the text that it has there (until 2026-12-29 the one that it had here).
         LocalMacro m = *aliased;
         endLocalMacro(name, offset);
         m.from = offset;
         m.to = UINT32_MAX;
+        m.aliasOf = withoutComments(body);
         localMacros[name].push_back(m);
         counts.add("local function-like macro");
         return "";
@@ -992,6 +993,9 @@
           if (e < line.size() && line[e] == '(')
             continue;
           std::string body = objectMacroBody(line);
+          // (one that the program's files give each other by place is written out in each of them)
+          if (macrosByPlace && macrosByPlace->count(line.substr(n, e - n)))
+            objectMacrosOfSeveralTexts.insert(line.substr(n, e - n));
           const FunctionRange* function = functionRangeAt(offset);
           auto [at, added] = texts.emplace(line.substr(n, e - n), Texts{body});
           bool includes = added && undefinedFirst.count(at->first);
@@ -1001,6 +1005,8 @@
         for (const auto& [name, t] : texts)
           if (t.several && t.outsideFunction)
             objectMacrosOfSeveralTexts.insert(name);
+        for (size_t k = 0; givenMacros && k < givenMacros->size(); ++k)
+          objectMacrosOfSeveralTexts.insert((*givenMacros)[k].name);
         // A source file's whose text is a name and that the file declares something by, itself or through another macro
         // (declaringMacros), written out at its uses too: C++ declares the text's name there, where a constant of the text
         // would be another declaration of the macro's (Blender's list_sort_impl.h, written in place in each file that sorts
@@ -1062,8 +1068,63 @@
       };
       std::vector<IndentedGroup> indentedGroups;
       std::string lastCode; // the last code line written out, trimmed
+      // A macro undefined at an offset, and defined by a line there, with what is written for the line.
+      auto undefineMacro = [&](const std::string& name, uint32_t offset)
+      {
+        endLocalMacro(name, offset);
+        if (auto range = ownMacroRanges.find(name); range != ownMacroRanges.end() && range->second.second == UINT32_MAX)
+          range->second.second = offset;
+        else if (range == ownMacroRanges.end())
+          ownMacroRanges[name] = {0, offset}; // an included header's, until here (zstd_common.c's `#undef ZSTD_isError`)
+        if (auto own = ownMacroDefinitions.find(name); own != ownMacroDefinitions.end() && own->second.back().to == UINT32_MAX)
+          own->second.back().to = offset;
+      };
+      auto defineMacro = [&](const std::string& line, const std::string& name, bool functionLike, uint32_t offset)
+      {
+        if (!name.empty())
+        {
+          ownMacroRanges[name] = {offset, UINT32_MAX};
+          std::vector<OwnMacroDefinition>& own = ownMacroDefinitions[name];
+          if (!own.empty() && own.back().to == UINT32_MAX)
+            own.back().to = offset; // (a redefinition without #undef replaces the earlier one)
+          OwnMacroDefinition definition;
+          definition.from = offset;
+          definition.functionLike = functionLike;
+          if (!functionLike)
+            definition.body = objectMacroBody(line);
+          own.push_back(std::move(definition));
+        }
+        definitionWrittenOut = false;
+        std::string replacement = macroToKpp(line, offset);
+        if (!name.empty() && definitionWrittenOut)
+          ownMacroDefinitions[name].back().writtenOut = true;
+        return replacement;
+      };
+      // Those that other files give the file up to an offset (givenMacros), as such lines, of which nothing is written.
+      size_t nextGiven = 0;
+      auto takeGivenMacros = [&](uint32_t to)
+      {
+        for (; givenMacros && nextGiven < givenMacros->size() && (*givenMacros)[nextGiven].at <= to; ++nextGiven)
+        {
+          const GivenMacro& macro = (*givenMacros)[nextGiven];
+          if (macro.line.empty())
+          {
+            undefineMacro(macro.name, macro.at);
+            continue;
+          }
+          const auto counted = counts;
+          const size_t nameEnd = std::string_view("#define ").size() + macro.name.size();
+          const bool functionLike = nameEnd < macro.line.size() && macro.line[nameEnd] == '(';
+          defineMacro(macro.line, macro.name, functionLike, macro.at);
+          if (auto local = localMacros.find(macro.name);
+              functionLike && local != localMacros.end() && local->second.back().from == macro.at)
+            local->second.back().body = replacedMacroBody(macro.name, local->second.back().body);
+          counts = counted;
+        }
+      };
       for (auto [offset, length] : lines)
       {
+        takeGivenMacros(offset);
         while (nextDrop < decided.dropped.size() && decided.dropped[nextDrop].second <= offset)
           ++nextDrop;
         bool active = !(nextDrop < decided.dropped.size() && decided.dropped[nextDrop].first <= offset);
@@ -1404,45 +1465,18 @@
             size_t e = n == std::string::npos ? n : rest.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_", n);
             if (n != std::string::npos)
             {
-              std::string name = rest.substr(n, e == std::string::npos ? std::string::npos : e - n);
-              endLocalMacro(name, offset);
-              if (auto range = ownMacroRanges.find(name); range != ownMacroRanges.end() && range->second.second == UINT32_MAX)
-                range->second.second = offset;
-              else if (range == ownMacroRanges.end())
-                ownMacroRanges[name] = {0, offset}; // an included header's, until here (zstd_common.c's `#undef ZSTD_isError`)
-              if (auto own = ownMacroDefinitions.find(name); own != ownMacroDefinitions.end() && own->second.back().to == UINT32_MAX)
-                own->second.back().to = offset;
+              undefineMacro(rest.substr(n, e == std::string::npos ? std::string::npos : e - n), offset);
             }
           }
           counts.add("#" + word + " removed");
         }
         else if (word == "define")
         {
-          std::string defined;
-          {
-            size_t n = rest.find_first_not_of(" \t");
-            size_t e = n == std::string::npos ? n : rest.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_", n);
-            if (n != std::string::npos)
-            {
-              std::string name = rest.substr(n, e == std::string::npos ? std::string::npos : e - n);
-              ownMacroRanges[name] = {offset, UINT32_MAX};
-              std::vector<OwnMacroDefinition>& own = ownMacroDefinitions[name];
-              if (!own.empty() && own.back().to == UINT32_MAX)
-                own.back().to = offset; // (a redefinition without #undef replaces the earlier one)
-              OwnMacroDefinition definition;
-              definition.from = offset;
-              definition.functionLike = e != std::string::npos && rest[e] == '(';
-              if (!definition.functionLike)
-                definition.body = objectMacroBody(line);
-              own.push_back(std::move(definition));
-              defined = name;
-            }
-          }
-          definitionWrittenOut = false;
-          std::string replacement = macroToKpp(line, offset);
-          if (!defined.empty() && definitionWrittenOut)
-            ownMacroDefinitions[defined].back().writtenOut = true;
-          if (!replacement.empty())
+          const size_t n = rest.find_first_not_of(" \t");
+          const size_t e = n == std::string::npos ? n : rest.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_", n);
+          std::string name = n == std::string::npos ? std::string() : rest.substr(n, e == std::string::npos ? std::string::npos : e - n);
+          if (std::string replacement = defineMacro(line, name, e != std::string::npos && rest[e] == '(', offset);
+              !replacement.empty())
           {
             replace(offset, length, replacement);
             continue;
@@ -1450,6 +1484,7 @@
         }
         remove(offset, removeLength);
       }
+      takeGivenMacros(UINT32_MAX);
       // (a pack left in force packs the classes of the files that include this one, which their conversions do not see)
       if (pack != 0)
         error(uint32_t(text.empty() ? 0 : text.size() - 1), "#pragma pack(" + std::to_string(pack) + ") is still in force at the end of the file: C++ packs the "

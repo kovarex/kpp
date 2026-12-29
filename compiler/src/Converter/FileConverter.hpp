@@ -1896,6 +1896,7 @@
       uint32_t from = 0, to = UINT32_MAX; // the text where this definition holds: from its #define to an #undef or the next #define
       bool system = false;                // (C: a system header's, systemMacros)
       std::string name;                   // its name; another name for a macro (`#define setobj2s setobj`) has that macro's
+      std::string aliasOf;                // (and which name that is: the macro that holds where this one is used, localMacroAt)
       // (GoogleTest's: it hands its arguments on to macros of its own, which paste and stringize them with the macros in
       // them written out, C11 6.10.3.1)
       bool handsOn = false;
@@ -2310,6 +2311,15 @@
       insert(endOffset(k), " [[packed]]");
       counts.add(packed == 1 ? "#pragma pack(push, 1) classes [[packed]]" : "C classes GCC's packed attribute packs through a macro [[packed]]");
     }
+    // The text that a header's function-like macro has in this conversion, where it is another than the header's.
+    const std::string& replacedMacroBody(const std::string& name, const std::string& body) const
+    {
+      if (convertNativeTests)
+        if (auto n = nativeTestMacroBodies().find(name); n != nativeTestMacroBodies().end())
+          return n->second;
+      auto r = replacedMacroBodies.find(name);
+      return r == replacedMacroBodies.end() ? body : r->second;
+    }
     void seedHeaderMacros()
     {
       // A file that includes Catch2's header: its macros as kpp's tests (CatchTests.inl), over a header's of
@@ -2342,17 +2352,15 @@
           m.name = name;
           localMacros[name].push_back(m);
         }
-      auto replaced = [&](const std::string& name, const std::string& body) -> const std::string&
-      {
-        if (convertNativeTests)
-          if (auto n = nativeTestMacroBodies().find(name); n != nativeTestMacroBodies().end())
-            return n->second;
-        auto r = replacedMacroBodies.find(name);
-        return r == replacedMacroBodies.end() ? body : r->second;
-      };
+      // (not one that they give the file by place: convertPreprocessor)
+      std::set<std::string> given;
+      for (size_t k = 0; givenMacros && k < givenMacros->size(); ++k)
+        given.insert((*givenMacros)[k].name);
       for (const auto* macros : includedMacros)
         for (const auto& [name, macro] : *macros)
         {
+          if (given.count(name))
+            continue;
           // The macros the converter rewrites by name keep their rewrite (convertTokens writes
           // Util/Enums.hpp's ENUM as a readable class, ...); the first header to define a name gives
           // its definition.
@@ -2361,7 +2369,7 @@
             continue;
           LocalMacro m;
           m.params = macro.first;
-          m.body = replaced(name, macro.second);
+          m.body = replacedMacroBody(name, macro.second);
           m.name = name;
           localMacros[name].push_back(m);
         }
@@ -2378,13 +2386,13 @@
           localMacros[name].push_back(m);
         }
     }
-    const LocalMacro* localMacroAt(const std::string& name, uint32_t offset) const
+    const LocalMacro* localMacroAt(const std::string& name, uint32_t offset, int hops = 0) const
     {
       auto it = localMacros.find(name);
       if (it != localMacros.end())
         for (const LocalMacro& m : it->second)
           if (m.from <= offset && offset < m.to)
-            return &m;
+            return m.aliasOf.empty() || hops == 8 ? &m : localMacroAt(m.aliasOf, offset, hops + 1);
       return nullptr;
     }
     void endLocalMacro(const std::string& name, uint32_t offset)
@@ -3520,8 +3528,8 @@
         if (value->kind == NodeKind::NameExpr)
         {
           std::string name(spelling(value->token));
-          auto macro = objectMacros.find(name);
-          if (macro == objectMacros.end() || !macroHoldsAt(name, toks[value->token].offset) || !textDividesByInteger(macro->second))
+          const std::string* macro = objectMacroUseAt(name, toks[value->token].offset);
+          if (!macro || !textDividesByInteger(*macro))
             continue;
           insertBefore(toks[value->token].offset, type + "(");
           insert(endOffset(value->token), ")");
@@ -5318,6 +5326,10 @@
     // C++: this file's object-like macros whose text names what only the code that uses them sees (convertToKpp's
     // namesOfOtherPlaces): written out at their uses.
     const std::set<std::string>* macrosOfOtherPlaces = nullptr;
+    // The macros that other files give the file by place, in order, read as lines of its own there (convertPreprocessor),
+    // and the names of all such of the program, written out at their uses in every file (SourceConfiguration's givenMacros).
+    const std::vector<GivenMacro>* givenMacros = nullptr;
+    const std::set<std::string>* macrosByPlace = nullptr;
     // The names of the object-like macros that the converted files give two or more texts (convertToKpp): a header's
     // macro constant in a namespace is written before the namespace where its name has one text.
     const std::set<std::string>* macroNamesOfSeveralTexts = nullptr;

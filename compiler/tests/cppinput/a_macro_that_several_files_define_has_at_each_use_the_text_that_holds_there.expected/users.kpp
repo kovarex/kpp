@@ -1,0 +1,3 @@
+// Includes neither: it has what the file that includes it read by then.
+inline i32 limitOfUsers() { return 6; }
+inline i32 gradeOfUsers(i32 x) { return ((x) ? 10 : 20); }

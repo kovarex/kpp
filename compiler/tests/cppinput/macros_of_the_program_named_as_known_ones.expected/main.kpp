@@ -21,7 +21,7 @@ i32 main()
   i32 count = 4;
   i32 seen = note((count + 1), "debug");
   note((count), "count");
-  if (seen != 5 || (note((2), "debug") + VOID) != 9 || logged != "debug;count;debug;")
+  if (seen != 5 || (note((2), "debug") + 7) != 9 || logged != "debug;count;debug;")
     return 1;
   if (std::String(title) != "<title>" || ((1) * 100 + (2) * 10 + (3)) != 123)
     return 2;

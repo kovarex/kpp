@@ -46,13 +46,16 @@ namespace
   // A #define or #undef line of a file, in any of its #if branches: its name, the offset of its `#` and its line; whether C++
   // reads it only while the name is no macro (fallback: in an #if group taken only then, at any depth, `#ifndef X`; an #if or
   // #elif with `!defined(X)` anywhere in it, as trio's `#if defined(PREDEF_STANDARD_C99) && !defined(isascii)`; an #elif or
-  // #else after one testing `defined(X)`), which may be said of more #defines than C++ has as such, never of fewer; and a
-  // #define's parameters, none for an object-like macro's, and text.
+  // #else after one testing `defined(X)`), which may be said of more #defines than C++ has as such, never of fewer; whether
+  // it reads it only while the name is a macro (whereDefined: the offset of the line of its #if group, `#ifdef X` or `#if
+  // defined(X)`, or `#ifndef X` or `#if !defined(X)` where the line is in its #else); and a #define's parameters, none for an
+  // object-like macro's, and text.
   struct MacroLine
   {
     std::string name;
     size_t at = 0, line = 0;
     bool undefines = false, fallback = false;
+    size_t whereDefined = SIZE_MAX;
     std::optional<std::vector<std::string>> params;
     std::string body;
   };
@@ -72,6 +75,9 @@ namespace
     struct Group
     {
       std::set<std::string> undefinedHere, definedBefore;
+      size_t at = 0;                      // (its first line)
+      // (the name that its one test is of, `defined(X)` here, `!defined(X)` in its first branch)
+      std::string definedHere, undefinedIn;
     };
     std::vector<Group> groups;
     // (the names expr tests by `defined X` or `defined(X)`: after a `!`, or not)
@@ -97,6 +103,18 @@ namespace
           names.insert(expr.substr(n, e - n));
       }
       return names;
+    };
+    // (the name of an expr that is one such test and nothing else, or nothing)
+    auto testedAlone = [&](const std::string& expr, bool negated)
+    {
+      const std::set<std::string> names = tested(expr, negated);
+      if (names.size() != 1)
+        return std::string();
+      std::string rest;
+      for (char c : expr)
+        if (c != ' ' && c != '\t' && c != '(' && c != ')' && c != '\r')
+          rest += c;
+      return rest == (negated ? "!defined" : "defined") + *names.begin() ? *names.begin() : std::string();
     };
     // (the first word of the rest of a directive, and where it ends)
     auto firstWord = [](const std::string& rest, size_t* end = nullptr)
@@ -133,11 +151,11 @@ namespace
       std::string word(t.substr(ws, p - ws));
       std::string rest = continuationsAsSpaces(directiveWithoutComments(std::string(t.substr(p, end - p))));
       if (word == "ifndef")
-        groups.push_back({{firstWord(rest)}, {}});
+        groups.push_back({{firstWord(rest)}, {}, start, {}, firstWord(rest)});
       else if (word == "ifdef")
-        groups.push_back({{}, {firstWord(rest)}});
+        groups.push_back({{}, {firstWord(rest)}, start, firstWord(rest), {}});
       else if (word == "if")
-        groups.push_back({tested(rest, true), tested(rest, false)});
+        groups.push_back({tested(rest, true), tested(rest, false), start, testedAlone(rest, false), testedAlone(rest, true)});
       else if (word == "elif" && !groups.empty())
       {
         Group& g = groups.back();
@@ -145,9 +163,15 @@ namespace
         g.undefinedHere.insert(g.definedBefore.begin(), g.definedBefore.end());
         for (const std::string& name : tested(rest, false))
           g.definedBefore.insert(name);
+        g.definedHere.clear();
+        g.undefinedIn.clear();
       }
       else if (word == "else" && !groups.empty())
-        groups.back().undefinedHere = groups.back().definedBefore;
+      {
+        Group& g = groups.back();
+        g.undefinedHere = g.definedBefore;
+        g.definedHere = std::move(g.undefinedIn);
+      }
       else if (word == "endif" && !groups.empty())
         groups.pop_back();
       else if (word == "define" || word == "undef")
@@ -159,6 +183,8 @@ namespace
           continue;
         for (const Group& g : groups)
           macro.fallback = macro.fallback || g.undefinedHere.count(macro.name) != 0;
+        if (!groups.empty() && groups.back().definedHere == macro.name)
+          macro.whereDefined = groups.back().at;
         lines += std::count(t.begin() + counted, t.begin() + hashAt, '\n');
         counted = hashAt;
         macro.at = hashAt;
@@ -177,6 +203,29 @@ namespace
       }
     }
     return found;
+  }
+
+  // Calls f(name, text, undefines) for each `#define NAME` or `#undef NAME` of t, read quickly: in every #if branch and in
+  // comments too, the text what follows the name to the end of the line.
+  template <typename F>
+  void forEachMacroLine(std::string_view t, F&& f)
+  {
+    for (size_t at = t.find('#'); at != std::string_view::npos; at = t.find('#', at + 1))
+    {
+      const size_t word = t.find_first_not_of(" \t", at + 1);
+      if (word == std::string_view::npos)
+        return;
+      const bool undefines = t.compare(word, 5, "undef") == 0;
+      if (!undefines && t.compare(word, 6, "define") != 0)
+        continue;
+      const size_t from = word + (undefines ? 5 : 6), n = t.find_first_not_of(" \t", from);
+      size_t e = n;
+      while (e < t.size() && isIdentChar(t[e]))
+        ++e;
+      if (n == std::string_view::npos || n == from || e == n)
+        continue;
+      f(t.substr(n, e - n), t.substr(e, std::min(t.find('\n', e), t.size()) - e), undefines);
+    }
   }
 
   // Whether a line of t defines or undefines a macro that the conversion writes by name.
@@ -220,6 +269,19 @@ namespace
     return strspn(end, "ul") == strlen(end) ? std::to_string(value) : number;
   }
 
+  // Where the number that starts at i ends, npos where none starts there.
+  size_t numberEnd(const std::string& text, size_t i)
+  {
+    auto digitAt = [&](size_t at) { return at < text.size() && isdigit((unsigned char)text[at]); };
+    if (!digitAt(i) && !(text[i] == '.' && digitAt(i + 1)))
+      return std::string::npos;
+    size_t e = i + 1;
+    while (e < text.size() && (isIdentChar(text[e]) || text[e] == '.' || (text[e] == '\'' && isDigitSeparator(text, e)) ||
+                               ((text[e] == '+' || text[e] == '-') && strchr("eEpP", text[e - 1]))))
+      ++e;
+    return e;
+  }
+
   // What tells a macro's text from another's: its tokens, without comments, parentheses and `;`, without the words that say
   // nothing of what its use is (attributes, calling conventions, pragmas, `inline`, `constexpr`), its numbers by their values.
   // `((void)0)` is a text of nothing.
@@ -242,14 +304,10 @@ namespace
         tokens.push_back(text.substr(i, literal - i));
         i = literal;
       }
-      else if (isdigit((unsigned char)c) || (c == '.' && i + 1 < text.size() && isdigit((unsigned char)text[i + 1])))
+      else if (size_t number = numberEnd(text, i); number != std::string::npos)
       {
-        size_t e = i + 1;
-        while (e < text.size() && (isIdentChar(text[e]) || text[e] == '.' || (text[e] == '\'' && isDigitSeparator(text, e)) ||
-                                   ((text[e] == '+' || text[e] == '-') && strchr("eEpP", text[e - 1]))))
-          ++e;
-        tokens.push_back(numberValueText(text.substr(i, e - i)));
-        i = e;
+        tokens.push_back(numberValueText(text.substr(i, number - i)));
+        i = number;
       }
       else if (isIdentChar(c))
       {
@@ -443,8 +501,8 @@ namespace
   }
 }
 
-// The files that read one of these names' files, themselves among them: those whose #include lines lead to it.
-std::vector<size_t> SourceConfiguration::Impl::readersOf(const NamesAt& names) const
+// The files that read one of these files, themselves among them: those whose #include lines lead to it.
+std::vector<size_t> SourceConfiguration::Impl::readersOf(const std::vector<size_t>& files) const
 {
   std::vector<std::vector<size_t>> includedFrom(includeLines.size());
   for (size_t k = 0; k < includeLines.size(); ++k)
@@ -458,7 +516,7 @@ std::vector<size_t> SourceConfiguration::Impl::readersOf(const NamesAt& names) c
       found.push_back(i);
     seen[i] = 1;
   };
-  for (const auto& [i, at] : names)
+  for (size_t i : files)
     add(i);
   for (size_t k = 0; k < found.size(); ++k)
     for (size_t reader : includedFrom[found[k]])
@@ -512,8 +570,12 @@ void SourceConfiguration::Impl::addOwnNames(const NamesAt& names)
       for (const NameAt& name : at)
         if (number.count(name.name))
           read[i].push_back(name);
+  std::vector<size_t> files;
   for (auto& [i, at] : read)
+  {
     std::stable_sort(at.begin(), at.end(), [](const NameAt& a, const NameAt& b) { return a.at < b.at; });
+    files.push_back(i);
+  }
   // Each translation unit that comes to one of these files read as C++ reads it, 64 names at a time, a bit each: what they are
   // where it is, none of the three before a line of the program says it, and each file with those that are its own.
   struct State
@@ -528,7 +590,7 @@ void SourceConfiguration::Impl::addOwnNames(const NamesAt& names)
     bool open = false;
   };
   const std::vector<char> units = translationUnits();
-  const std::vector<size_t> readers = readersOf(read);
+  const std::vector<size_t> readers = readersOf(files);
   for (size_t first = 0; first < number.size(); first += 64)
   {
     std::vector<uint64_t> own(results.size(), 0);

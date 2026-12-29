@@ -1,0 +1,3 @@
+// macro written out at its uses: STRICT_H
+/* Another library's, which takes the names over. */
+int limitOfStrict(void) { return 6; }

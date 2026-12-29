@@ -1,0 +1,4 @@
+# The error a_header_whose_macro_cpp_reads_in_two_ways_is_an_error's conversion fails with (a part of the converter's
+# output): scaled.h's code uses SCALE, which defaults.h defines and large.h defines anew, and main.cpp includes both
+# before it, small.cpp the first alone.
+in/scaled.h: its code uses SCALE, which is `5` where in/main.cpp includes scaled.h at line 5 and `2` where in/small.cpp includes scaled.h at line 2
