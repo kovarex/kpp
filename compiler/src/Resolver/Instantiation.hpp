@@ -309,6 +309,96 @@
   const Ty* staticMemberInstance(const Lookup& l, const QualifiedName& written, const TypeContext& ctx, int depth);
 
   const Ty* templateArgument(Node* arg, Decl* param, const TypeContext& ctx, int depth, const Subst* earlier = nullptr);
+  const Ty* templateArgumentNow(Node* arg, Decl* param, const TypeContext& ctx, int depth, const Subst* earlier);
+  // What the template arguments that a name writes are, told once while one question about the name is answered. Its walk asks for an
+  // argument again for the name's lookup, for the class that it gives and for each check of its arguments, and of a qualified name the
+  // lookup, the qualifier's class and the member's arguments each ask for those of the qualifier: a name nested d deep, as
+  // `typename A<typename B<typename C<T>::Type>::Type>::Type` is, had its innermost argument made 3^d times.
+  // One is made where such a question begins (convertType, templateArgument, Walker::resolveTypeName and resolveName, the checks of what a
+  // class template's declarations write) and answers until it ends, for the code and the arguments that it is made for alone (fits): in a
+  // declaration that the name leads to another question begins.
+  struct ArgumentsTold
+  {
+    struct Entry
+    {
+      const Node* argument;
+      const Decl* param; // the parameter that it is asked for
+      uint64_t earlier; // the arguments before it, where the parameter's own type may name their parameters (declaredHash)
+      const void* tokens; // and what else of the context an answer goes by
+      const Decl* function;
+      const Ty* thisType;
+      const Decl* variableTemplate;
+      uint8_t flags;
+      bool layout; // it needed a class's layout (layoutNeeded), as each asker that it answers does
+      bool unexplained; // constWhy was empty before and is so after it
+      int depth; // of the asker: a bound may have cut an answer short that is not known (INT_MIN: it is known)
+      const Ty* type;
+      const ParsedFile* unevaluated; // and constUnevaluated's place, where it set one
+      uint32_t unevaluatedToken; // (UINT32_MAX: it set none)
+
+      // Whether it answers an asker at that depth: one that is not known only where computing it again would find no more, and give no
+      // reason that the asker has none of.
+      bool answers(int asker) const { return asker >= this->depth && (this->depth == INT_MIN || this->unexplained || !constWhy().empty()); }
+    };
+
+    explicit ArgumentsTold(const TypeContext& ctx);
+    ~ArgumentsTold() { argumentsTold = outer; }
+    ArgumentsTold(const ArgumentsTold&) = delete;
+    ArgumentsTold& operator=(const ArgumentsTold&) = delete;
+
+    // Whether one can answer for ctx at all.
+    static bool answers(const TypeContext& ctx) { return !ctx.given && !computingChain; }
+    // Whether one is missing: a question that begins here makes one.
+    static bool wanted(const TypeContext& ctx) { return answers(ctx) && !(argumentsTold && argumentsTold->fits(ctx)); }
+    // Whether this one does: the same code with the same names around it, under the same arguments, and this thread as it was, so that
+    // what was read for an answer is noted for its asker already.
+    bool fits(const TypeContext& ctx) const;
+    // The one that does now, null: none.
+    static ArgumentsTold* of(const TypeContext& ctx)
+    {
+      return argumentsTold && answers(ctx) && argumentsTold->fits(ctx) ? argumentsTold : nullptr;
+    }
+    Entry* find(const Entry& asked);
+    void keep(const Entry& made);
+    // arg was walked: what its names are is told anew.
+    void forget(const Node* arg);
+
+    Scope* scope;
+    const LocalStack* locals;
+    size_t names; // that locals holds
+    const Decl* code;
+    const Scope* befriending;
+    const Scope* enumeratorValuesOf;
+    const Subst* subst;
+    size_t bound; // the parameters that subst binds
+    const std::vector<ConstBinding>* env; // of a running function
+    size_t bindings; // that env holds
+    const std::vector<Decl*>* elementPacks;
+    uint32_t elementIndex;
+    int levels;
+    const void* reporting;
+    const Ty* described;
+    const void* unit;
+    uint64_t unitNumbered;
+    const void* collector;
+    uint64_t collectionNumbered;
+    const ElementClosure* closures;
+    const std::vector<Token>* fallback;
+    const ConstHooks* hooks;
+    const EnumeratorValues* enumerators;
+    size_t enumeratorsKnown; // the values that enumerators has
+    const void* measuring;
+    int layouts, enumerations; // layoutsUnderWay, enumeratorsUnderWay
+    bool whole, alone, throughBases, byType, exact;
+    ArgumentsTold* outer;
+    size_t count = 0; // of the answers so far: the last ones are in entries
+    Entry entries[32];
+  };
+  static thread_local ArgumentsTold* argumentsTold; // the innermost, null outside every one
+  // Whether a part of name has template arguments, and whether one of its qualifiers does: then converting name asks for them more than
+  // once.
+  static bool writesTemplateArguments(const QualifiedName& name);
+  static bool qualifiedByArguments(const QualifiedName& name);
   // The argument of a constant parameter of a reference type, `sobel` for `template<const Filter &F>`: the object itself
   // ([temp.arg.nontype] 3), held by its declaration as a function is (TypeTable::functionValue), whatever its value. Null for
   // a parameter passed on; unknown for what is no object of static storage. Until 2026-12-23 a copy of a constant's value, whose
@@ -571,6 +661,7 @@
 
   // AST type -> canonical type.
   const Ty* convertType(Type* t, const TypeContext& ctx, int depth);
+  const Ty* convertTypeNow(Type* t, const TypeContext& ctx, int depth);
   // The same of a part of a written type (a pointee, an element, a parameter), of a type argument, of a function's result or parameter
   // (TypeContext::ofPart): `Box` for a class template Box is none there, types.refused(), and so is the name of a constant or a function.
   const Ty* partType(Type* t, const TypeContext& ctx, int depth);

@@ -15,6 +15,8 @@
   // The code generator's hooks while it has a constant evaluated (GlobalScope::evaluate), else
   // null: the checker's own evaluations are Required, with its own layouts.
   static const ConstHooks*& constHooks();
+  // The layouts that this thread notes (GlobalScope::MeasuredLayouts), null: none.
+  static const void* measuring();
 
   // Set while what is evaluated is a constant that C++ requires, whoever asks for it: the initializer of a constexpr variable
   // or of a static const integral member in its class, a variable template's value, an enumerator's value, an array's bound, a

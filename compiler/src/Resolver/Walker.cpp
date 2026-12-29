@@ -4141,6 +4141,10 @@ auto GlobalScope::Impl::Walker::resolveTypeName(NamedType* t, const TypePlace& p
     ++stats.typesBuiltinByName;
     return;
   }
+  std::optional<Impl::ArgumentsTold> told; // (what the lookup and the checks below ask of the name's arguments)
+  if (Impl::writesTemplateArguments(t->name))
+    if (const TypeContext here = ctx(); Impl::ArgumentsTold::wanted(here))
+      told.emplace(here);
   Lookup l = impl.lookupTypeName(t, scope, &locals, 0, activeSubst, elementPacks, elementIndex);
   reportAmbiguity(l, t->name, t->token);
   noteImplicitMember(t, t->name, l, false); // (a constant the parser read as a type: `Box<limit>`, `sizeof(limit)`)
@@ -4211,9 +4215,9 @@ auto GlobalScope::Impl::Walker::resolveTypeName(NamedType* t, const TypePlace& p
     for (Node* arg : part.templateArgs)
       walkTemplateArgument(arg);
   checkNamesType(t, l, place);
-  const bool told = checkTemplateArguments(t, l);
+  const bool refused = checkTemplateArguments(t, l);
   checkQualifierTies(t->name, t->token); // `S<const long, long*>::Inner x;`
-  if (!told)
+  if (!refused)
     checkUndecidedMember(t, l);
 }
 
@@ -6216,6 +6220,10 @@ auto GlobalScope::Impl::Walker::resolveName(NameExpr* e) -> const Ty*
   // `Size<sizeof(T::x)>::v` of an int (until 2026-11-10 the member of whatever Size the lookup found).
   if ((probing || substituting) && !argumentsForm(e->name))
     return unknown(Why::Name);
+  std::optional<Impl::ArgumentsTold> told; // (what the lookups and the checks below ask of the name's arguments)
+  if (Impl::writesTemplateArguments(e->name))
+    if (const TypeContext here = ctx(); Impl::ArgumentsTold::wanted(here))
+      told.emplace(here);
   Lookup l = lookupHere(e->name);
   MemberResult ofInstance;
   const bool closedPart = l.closedPart;
@@ -11212,6 +11220,8 @@ auto GlobalScope::Impl::Walker::walkTemplateArgument(Node* arg) -> void
   walkingTemplateArgument = true;
   walkNode(arg);
   walkingTemplateArgument = outer;
+  for (Impl::ArgumentsTold* told = Impl::argumentsTold; told && told->locals == &locals; told = told->outer)
+    told->forget(arg);
   // `Given<Local<i64>::shared>`: a name that was read as a type and is a function's (`&Local<i64>::shared` was told in its walk).
   auto* named = arg && arg->kind == NodeKind::NamedType ? static_cast<NamedType*>(arg) : nullptr;
   if (!named || !named->resolved || named->resolved->kind != NodeKind::FunctionDecl || !named->name.qualified())
@@ -24861,6 +24871,7 @@ auto GlobalScope::Impl::checkInstanceDeclarations(const Ty* cls, Decl* c, const 
     }
     Node* written = part.node;
     const size_t mark = enterWrittenPart(w, cls, c, part);
+    const ArgumentsTold told(w.ctx()); // (what the walk asks, the type below asks again)
     const uint64_t trips = evaluationTrips;
     Restore restoreWhy(constWhy(), std::exchange(constWhy(), std::string()));
     if (walked)
@@ -24924,10 +24935,13 @@ auto GlobalScope::Impl::checkInstanceNames(const Ty* cls, Decl* c, const std::ve
   setUpDeclarationsWalk(w, c, subst);
   w.file = c->file;
   w.instanceDeclarations = true;
+  // (A part that checkInstanceDeclarations walks is judged there, by its walk.)
   for (const WrittenPart& part : parts)
-    if (part.judged && !(part.code->when && whenMemberHolds(part.code, subst) == std::optional<bool>(false)))
+    if (part.judged && !(part.node && (part.walked || mayNotForm(part.compound, &subst))) &&
+        !(part.code->when && whenMemberHolds(part.code, subst) == std::optional<bool>(false)))
     {
       const size_t mark = enterWrittenPart(w, cls, c, part);
+      const ArgumentsTold told(w.ctx());
       if (part.pack)
       {
         // (each element's names: `Small<sizeof(Ts)>... parts` names no Small of the whole pack)

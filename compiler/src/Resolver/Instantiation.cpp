@@ -1882,6 +1882,73 @@ auto GlobalScope::Impl::objectArgumentOf(Node* arg, const Ty* reference, const T
   return types.functionValue(types.lref(of), t.decl, t.owner);
 }
 
+GlobalScope::Impl::ArgumentsTold::ArgumentsTold(const TypeContext& ctx)
+  : scope(ctx.scope), locals(ctx.locals), names(ctx.locals ? ctx.locals->items.size() : 0), code(ctx.locals ? ctx.locals->code : nullptr),
+    befriending(ctx.locals ? ctx.locals->befriending : nullptr), enumeratorValuesOf(ctx.locals ? ctx.locals->enumeratorValuesOf : nullptr),
+    subst(ctx.subst), bound(ctx.subst ? ctx.subst->pairs.size() : 0), env(ctx.env), bindings(ctx.env ? ctx.env->size() : 0),
+    elementPacks(ctx.elementPacks), elementIndex(ctx.elementIndex), levels(cachedLevels), reporting(reportingUnit),
+    described(TypeTable::described()), unit(recordingInto), unitNumbered(unitNumber), collector(usesCollector),
+    collectionNumbered(collectionNumber), closures(elementClosures), fallback(fallbackTokens), hooks(constHooks()),
+    enumerators(enumeratorValues), enumeratorsKnown(enumeratorValues ? enumeratorValues->values.size() : 0),
+    measuring(Impl::measuring()), layouts(layoutsUnderWay), enumerations(enumeratorsUnderWay), whole(TypeTable::patternWhole()),
+    alone(TypeTable::checkAlone()), throughBases(membersThroughBases), byType(argumentsByTypeAllowed), exact(exactLayoutOnly),
+    outer(std::exchange(argumentsTold, this))
+{
+}
+
+auto GlobalScope::Impl::ArgumentsTold::fits(const TypeContext& ctx) const -> bool
+{
+  return subst == ctx.subst && locals == ctx.locals && scope == ctx.scope && elementPacks == ctx.elementPacks &&
+         elementIndex == ctx.elementIndex &&
+         (!locals || (names == locals->items.size() && code == locals->code && befriending == locals->befriending &&
+                      enumeratorValuesOf == locals->enumeratorValuesOf)) &&
+         (!subst || bound == subst->pairs.size()) && env == ctx.env && (!env || bindings == env->size()) && levels == cachedLevels &&
+         reporting == reportingUnit && described == TypeTable::described() && unit == recordingInto && unitNumbered == unitNumber &&
+         collector == usesCollector && collectionNumbered == collectionNumber && closures == elementClosures &&
+         fallback == fallbackTokens && hooks == constHooks() && enumerators == enumeratorValues &&
+         (!enumerators || enumeratorsKnown == enumerators->values.size()) && measuring == Impl::measuring() &&
+         layouts == layoutsUnderWay && enumerations == enumeratorsUnderWay && whole == TypeTable::patternWhole() &&
+         alone == TypeTable::checkAlone() && throughBases == membersThroughBases && byType == argumentsByTypeAllowed &&
+         exact == exactLayoutOnly;
+}
+
+auto GlobalScope::Impl::ArgumentsTold::find(const Entry& asked) -> Entry*
+{
+  for (size_t i = 0; i < std::min(count, std::size(entries)); ++i)
+    if (Entry& e = entries[i];
+        e.argument == asked.argument && e.param == asked.param && e.earlier == asked.earlier && e.flags == asked.flags &&
+        e.tokens == asked.tokens && e.function == asked.function && e.thisType == asked.thisType &&
+        e.variableTemplate == asked.variableTemplate)
+      return &e;
+  return nullptr;
+}
+
+auto GlobalScope::Impl::ArgumentsTold::keep(const Entry& made) -> void
+{
+  if (Entry* before = find(made)) // (one that did not answer: asked deeper, or where constWhy had a reason already)
+    *before = made;
+  else
+    entries[count++ % std::size(entries)] = made;
+}
+
+auto GlobalScope::Impl::ArgumentsTold::forget(const Node* arg) -> void
+{
+  for (size_t i = 0; i < std::min(count, std::size(entries)); ++i)
+    if (entries[i].argument == arg)
+      entries[i].argument = nullptr;
+}
+
+auto GlobalScope::Impl::writesTemplateArguments(const QualifiedName& name) -> bool
+{
+  return std::any_of(name.parts.begin(), name.parts.end(), [](const NamePart& p) { return p.hasTemplateArgs; });
+}
+
+auto GlobalScope::Impl::qualifiedByArguments(const QualifiedName& name) -> bool
+{
+  return name.parts.size() > 1 &&
+         std::any_of(name.parts.begin(), name.parts.end() - 1, [](const NamePart& p) { return p.hasTemplateArgs; });
+}
+
 auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeContext& ctx, int depth, const Subst* earlier) -> const Ty*
 {
   if (!arg)
@@ -1892,6 +1959,60 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
     own.ofPart = false;
     return templateArgument(arg, param, own, depth, earlier);
   }
+  ArgumentsTold* const told = ArgumentsTold::of(ctx);
+  if (!told)
+  {
+    // (`Keep<typename Held<T>::Type>`: what its name finds, and the type that it is)
+    std::optional<ArgumentsTold> own;
+    if (arg->kind == NodeKind::NamedType && qualifiedByArguments(static_cast<NamedType*>(arg)->name) && ArgumentsTold::answers(ctx))
+      own.emplace(ctx);
+    return templateArgumentNow(arg, param, ctx, depth, earlier);
+  }
+  const auto* p = param && param->kind == NodeKind::TemplateParamDecl ? static_cast<const TemplateParamDecl*>(param) : nullptr;
+  const bool ofType = p && p->isType && p->innerParams.empty();
+  const uint64_t before = earlier && !ofType ? declaredHash(param, *earlier, false) : 0;
+  const uint8_t flags = uint8_t((ctx.matched ? 1 : 0) | (ctx.openElement ? 2 : 0));
+  ArgumentsTold::Entry entry{arg, param, before, ctx.tokens, ctx.function, ctx.thisType, ctx.variableTemplate, flags, false, false, INT_MIN,
+                             nullptr, nullptr, UINT32_MAX};
+  if (const ArgumentsTold::Entry* kept = told->find(entry); kept && kept->answers(depth))
+  {
+    layoutNeeded = layoutNeeded || kept->layout;
+    if (kept->unevaluatedToken != UINT32_MAX)
+      constUnevaluated() = ConstWhere{kept->unevaluated, kept->unevaluatedToken};
+    return kept->type;
+  }
+  // (Not kept: one that something unfinished or a count's bound cut short, and one that is not known for a reason, which constWhy has for
+  // its asker.)
+  const int cut = std::exchange(cycleCutAt, INT_MAX);
+  const bool needed = std::exchange(layoutNeeded, false);
+  const uint64_t trips = evaluationTrips, cuts = lookupCuts, cycles = valueCycles;
+  const std::string why = constWhy();
+  const ConstWhere unevaluated = constUnevaluated();
+  entry.type = templateArgumentNow(arg, param, ctx, depth, earlier);
+  entry.layout = layoutNeeded;
+  if (cycleCutAt == INT_MAX && evaluationTrips == trips && lookupCuts == cuts && valueCycles == cycles && entry.type)
+  {
+    const bool known = !mentionsUnknown(entry.type);
+    if (!known)
+    {
+      entry.depth = depth;
+      entry.unexplained = why.empty();
+      if (const ConstWhere at = constUnevaluated(); at.file != unevaluated.file || at.token != unevaluated.token)
+      {
+        entry.unevaluated = at.file;
+        entry.unevaluatedToken = at.token;
+      }
+    }
+    if (known || constWhy() == why)
+      told->keep(entry);
+  }
+  cycleCutAt = std::min(cut, cycleCutAt);
+  layoutNeeded = needed || layoutNeeded;
+  return entry.type;
+}
+
+auto GlobalScope::Impl::templateArgumentNow(Node* arg, Decl* param, const TypeContext& ctx, int depth, const Subst* earlier) -> const Ty*
+{
   // A parameter's default (`u16 (*F)(const Tspec*) = callback`) is converted where the parameter is declared, its
   // context binding the parameters before it and naming them: what a constant parameter's type names (functionArgument).
   const LocalStack* earlierNames = nullptr;
@@ -3971,6 +4092,16 @@ auto GlobalScope::Impl::sizeofOperandDecl(NamedType* n, const TypeContext& ctx, 
 // converted from depth 0 (declaredTypeOf): a type written 21 class templates deep, `W<W<...>>`, named
 // its innermost class 'not declared'.
 auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) -> const Ty*
+{
+  if (t && t->kind == NodeKind::NamedType && qualifiedByArguments(static_cast<NamedType*>(t)->name) && ArgumentsTold::wanted(ctx))
+  {
+    const ArgumentsTold told(ctx);
+    return convertTypeNow(t, ctx, depth);
+  }
+  return convertTypeNow(t, ctx, depth);
+}
+
+auto GlobalScope::Impl::convertTypeNow(Type* t, const TypeContext& ctx, int depth) -> const Ty*
 {
   if (!t || depth > 40)
     return types.unknown();

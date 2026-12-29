@@ -209,6 +209,7 @@ static thread_local std::vector<const Ty*>* measuredInto = nullptr;
 
 GlobalScope::MeasuredLayouts::MeasuredLayouts(std::vector<const Ty*>& into) : saved(measuredInto) { measuredInto = &into; }
 GlobalScope::MeasuredLayouts::~MeasuredLayouts() { measuredInto = saved; }
+auto GlobalScope::Impl::measuring() -> const void* { return measuredInto; }
 
 auto GlobalScope::Impl::readInitializer(const VariableDecl* def) -> void
 {

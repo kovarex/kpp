@@ -1,0 +1,118 @@
+// spec: 3 a name whose template arguments are named through templates themselves, many deep, is converted in time: what an argument is is told once for the name around it, not again for each step of its lookup and for each check of its arguments
+// factorio: none; until 2026-12-29 each level more took about five times as long: nine deep, in a class template's member, took 34 seconds, and these fourteen do not end within the time that a test has
+template<typename T>
+struct Id
+{
+  using U = T;
+  static constexpr i32 SIZE = sizeof(T);
+  static T make() { return T(5); }
+};
+
+template<i32 N>
+struct Next
+{
+  static constexpr i32 V = N + 1;
+};
+
+struct Part
+{
+  Part(i32 n = 9) : n(n) {}
+  i32 n;
+};
+
+// a member of a class template, an alias template, a base
+template<typename T>
+struct Member
+{
+  using Deep = Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<T>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U;
+  Deep deep = 3;
+  static constexpr i32 SIZE =
+    Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<T>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::SIZE;
+};
+
+template<typename T>
+using Alias = Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<T>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U;
+
+template<typename T>
+struct Derived : Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<T>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U
+{
+  i32 more = 1;
+};
+
+// a function's parameter, its result, its body
+template<typename T>
+Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<T>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U result(T t)
+{
+  return t;
+}
+
+template<typename T>
+i32 parameter(T t, Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<T>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U u)
+{
+  return i32(t) * 10 + i32(u);
+}
+
+template<typename T>
+i32 body(T t)
+{
+  Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<T>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U n = t;
+  auto add = [](Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<T>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U m)
+  {
+    return i32(m) + 1;
+  };
+  const i32 made =
+    i32(Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<T>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::make());
+  return add(n) + made;
+}
+
+// a requirement, a trait's argument, a specialization's
+template<typename T>
+concept Named = requires
+{
+  typename Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<T>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U;
+};
+
+template<typename T, typename U>
+constexpr bool SAME = std::isSame<T, U>;
+
+template<typename T>
+i32 required(T)
+  requires (SAME<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<T>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U, T>)
+{
+  return 7;
+}
+
+template<typename T,
+         typename U = Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<T>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>
+struct Pick
+{
+  static constexpr i32 V = 1;
+};
+
+template<typename T>
+struct Pick<T*, Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<T>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>
+{
+  static constexpr i32 V = 2;
+};
+
+// a constant's name
+template<i32 N>
+struct Numbers
+{
+  i8 bytes[Next<Next<Next<Next<Next<Next<Next<Next<Next<N>::V>::V>::V>::V>::V>::V>::V>::V>::V] = {};
+  static constexpr i32 LAST = Next<Next<Next<Next<Next<Next<Next<Next<Next<N>::V>::V>::V>::V>::V>::V>::V>::V>::V;
+};
+
+i32 main()
+{
+  Member<i32> member;
+  Alias<i16> alias = 4;
+  Derived<Part> derived;
+  std::println("types ", member.deep, " ", Member<i8>::SIZE, " ", sizeof(alias), " ", derived.n + derived.more);
+  std::println("functions ", result(6), " ", parameter(1, 2), " ", body(3), " ", body(i8(4)));
+  std::println("asked ", Named<i32>, " ", required(i8(1)), " ", Pick<i32>::V, " ", Pick<i32*, i32>::V, " ", Pick<i32*, i8>::V);
+  std::println("constants ", sizeof(Numbers<1>), " ", Numbers<2>::LAST);
+  Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<Id<i64>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U>::U plain = 8;
+  std::println("plain ", plain, " ", sizeof(plain));
+  return 0;
+}
