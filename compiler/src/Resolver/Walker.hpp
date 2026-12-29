@@ -123,6 +123,11 @@
     // walked, what else is in the function keeping its typing: an element's re-typing costs the loop's body, not the
     // function around it (kovarex, 2026-11-17: 400 alternatives beside a 2,000-case switch, 0.47 s of codegen).
     const std::vector<Stmt*>* retypePath = nullptr;
+    // The function that such a re-typing types again in place, for an expansion or a loop in its body or its member initializers:
+    // what its declaration writes names no element and is typed already, so of its parameters the names alone are taken
+    // (takeParams). The type of a parameter pack is a pattern of its own, walked for each of the pack's elements: with it an
+    // expansion of n elements walked it n * n times. Null in any other walk.
+    const FunctionDecl* typedAgain = nullptr;
     // Of that re-typing for one element of an expansion: the pattern the code generator emits for it, and those around that
     // one (TemplateArgs::elementPattern, patternsAround). Each is typed for its element (ElementScope); what is around them
     // keeps its packs whole, as the walk of the instance typed it. Null otherwise, and in the pattern emitted, which holds
@@ -2761,6 +2766,8 @@
     void walkType(Type* t, const TypePlace& place = TypePlace());
 
     void walkParam(ParamDecl* p, bool instanceDefault = false);
+    // The names of parameters that are typed already, for the code after them.
+    void takeParams(Span<Decl*> params);
     void checkNameInParentheses(const ParamDecl* p);
 
     void pushTemplateParams(Span<Decl*> params);
@@ -3061,9 +3068,14 @@
         std::replace(sub.constCopyCaptures.begin(), sub.constCopyCaptures.end(), noted, own);
       }
     sub.pushTemplateParams(l->templateParams);
-    for (Decl* p : l->params)
-      sub.walkParam(static_cast<ParamDecl*>(p));
-    sub.walkType(l->returnType, TypePlace{TypePlace::Type, "a function's result is a type", TypeRole::Result});
+    if (element && l->body) // (Walker::typedAgain)
+      sub.takeParams(l->params);
+    else
+    {
+      for (Decl* p : l->params)
+        sub.walkParam(static_cast<ParamDecl*>(p));
+      sub.walkType(l->returnType, TypePlace{TypePlace::Type, "a function's result is a type", TypeRole::Result});
+    }
     sub.returnFrames.push_back(nullptr);
     sub.walkStmt(l->body);
     sub.returnFrames.pop_back();

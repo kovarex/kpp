@@ -3875,6 +3875,8 @@ const Ty* GlobalScope::typeFunctionFor(FunctionDecl* f, FunctionDecl* nodes, con
   w.localTypesKept = retypingElements || (copier && copier->keepClosures);
   w.keepConstexprBranches = keepBranches;
   w.retypePath = path;
+  if (retypingElements && f->body) // (a declaration alone, privateDefaultArguments', has its default arguments typed for the element)
+    w.typedAgain = f;
   walkForElement(w, args);
   for (Decl* p = f; p; p = p->parent)
     for (Decl* tp : p->templateParams)

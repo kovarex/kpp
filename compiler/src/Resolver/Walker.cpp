@@ -22448,6 +22448,12 @@ auto GlobalScope::Impl::Walker::walkParam(ParamDecl* p, bool instanceDefault) ->
   locals.push(p->name, p);
 }
 
+auto GlobalScope::Impl::Walker::takeParams(Span<Decl*> params) -> void
+{
+  for (Decl* p : params)
+    locals.push(static_cast<ParamDecl*>(p)->name, p);
+}
+
 auto GlobalScope::Impl::Walker::requiredType(Type* walked, uint32_t errorsBefore) -> const Ty*
 {
   const Ty* t = typeOf(walked);
@@ -23298,8 +23304,10 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
         impl.recordInstanceSubst(f, *activeSubst); // the classes of its body see these arguments
       Scope* saved = scope;
       const Ty* savedThis = thisType;
+      const bool typed = f == typedAgain; // (up to its member initializers)
       ++declaredTypes;
-      walkType(f->returnType, TypePlace{TypePlace::Type, "a function's result is a type", TypeRole::Result});
+      if (!typed)
+        walkType(f->returnType, TypePlace{TypePlace::Type, "a function's result is a type", TypeRole::Result});
       --declaredTypes;
       // A friend naming a namespace's function (`friend Ref Private::makeRef<T, M>(T* p, Counter<M>* c);`) declares that
       // function, but its declarator's names are the granting class's, as C++ looks them up ([basic.lookup.unqual] 10):
@@ -23325,6 +23333,8 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
       }
       for (const NamePart& part : f->name.parts)
       {
+        if (typed)
+          break;
         {
           // The name's template arguments are outside the class whose member it is ([basic.lookup.unqual] 10), as
           // specializationMatches reads them: `template<> i32 Tree::leaf<back>(i32 v)` is of the file's `back`, a friend's name
@@ -23348,17 +23358,23 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
           walkType(part.convType, TypePlace{TypePlace::Type, "a conversion function converts to a type", TypeRole::Result});
       }
       NamesScope names(*this, "the function's parameters");
-      for (Decl* p : f->params)
-      {
-        // (an instance's own default arguments, outside any other function's body: their errors count where a call uses them)
-        walkParam(static_cast<ParamDecl*>(p), activeSubst && !bodyOf && !initializedBy);
-        checkDeclaredOnce(p, static_cast<ParamDecl*>(p)->name, p->token);
-      }
+      if (typed)
+        takeParams(f->params);
+      else
+        for (Decl* p : f->params)
+        {
+          // (an instance's own default arguments, outside any other function's body: their errors count where a call uses them)
+          walkParam(static_cast<ParamDecl*>(p), activeSubst && !bodyOf && !initializedBy);
+          checkDeclaredOnce(p, static_cast<ParamDecl*>(p)->name, p->token);
+        }
       thisType = impl.thisOf(f, thisType);
-      walkType(f->trailingReturn, TypePlace{TypePlace::Type, "a function's result is a type", TypeRole::Result});
-      walkExpr(f->requiresClause);
-      walkExpr(f->condition);
-      if (f->noexceptCondition || f->explicitCondition || f->overrideCondition)
+      if (!typed)
+      {
+        walkType(f->trailingReturn, TypePlace{TypePlace::Type, "a function's result is a type", TypeRole::Result});
+        walkExpr(f->requiresClause);
+        walkExpr(f->condition);
+      }
+      if (!typed && (f->noexceptCondition || f->explicitCondition || f->overrideCondition))
       {
         Restore owner(initializedBy);
         if (activeSubst && !bodyOf && !initializedBy)
@@ -23388,6 +23404,8 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
       std::vector<std::pair<const FunctionDecl::CtorInit*, Decl*>> namedBases;
       for (FunctionDecl::CtorInit& init : f->ctorInits)
       {
+        if (typed && retypePath)
+          break; // (the element's code is in the body)
         if (auto* of = initialized && initialized->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(initialized) : nullptr;
             of && (absentMemberInit(of, init) || (activeSubst && impl.absentInstanceInit(of, init, *activeSubst))))
           continue; // a member a false `when` dropped, in this instance too: its initializer is not there either (design.md 19)
@@ -23528,9 +23546,9 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
             checkDefaultConstructor(member, f);
         }
       }
-      if ((f->flags & DF_Constructor) && f->body && !(f->flags & DF_Default))
+      if (!typed && (f->flags & DF_Constructor) && f->body && !(f->flags & DF_Default))
         demandDefaultConstructed(f, namedMembers, namedBases);
-      if ((f->flags & (DF_Constructor | DF_Destructor)) && f->body && !(f->flags & DF_Default))
+      if (!typed && (f->flags & (DF_Constructor | DF_Destructor)) && f->body && !(f->flags & DF_Default))
         noteDestroyedParts(f);
       initializedBy = savedInitializedBy;
       bool autoReturn = f->returnType && Impl::astMentionsAuto(f->returnType) && !f->trailingReturn && !Impl::defaultedAutoThreeWay(f);
