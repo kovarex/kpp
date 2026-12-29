@@ -4635,9 +4635,17 @@ auto GlobalScope::Impl::variableInstanceValue(VariableDecl* source, Subst source
   // to its function in `template<typename T> constexpr Handler handler{[](i32 v) -> i32 { return v + i32(sizeof(T)); }};`
   // was one instance's for every T, silently. (Any other's stays the declaration's: the copy's reads are an instance's, which
   // a compile server's edit cannot check again.)
-  bool lambda = false;
-  forEachNode(source->init, [&](Node* n) { lambda = lambda || n->kind == NodeKind::LambdaExpr; });
-  Expr* init = lambda ? constInitializerOf(source, &sourceSubst) : source->init;
+  // An expansion of a function's name needs the copy too (`template<typename... Ts> constexpr Fn table[] = {&Get<Ts>::from...};`):
+  // which of several functions each element is, its walk has told by the type of what the element initializes. Until 2026-12-29
+  // such a table was no constant.
+  bool typed = false;
+  forEachNode(source->init, [&](Node* n) {
+    Expr* address = nullptr;
+    const Expr* pattern = n->kind == NodeKind::UnaryExpr ? expansionPattern(static_cast<UnaryExpr*>(n)) : nullptr;
+    const NameExpr* name = pattern && pattern != n ? nameWithin(const_cast<Expr*>(pattern), address) : nullptr;
+    typed = typed || n->kind == NodeKind::LambdaExpr || (name && (!name->resolved || name->resolved->kind == NodeKind::FunctionDecl));
+  });
+  Expr* init = typed ? constInitializerOf(source, &sourceSubst) : source->init;
   if (!conceptOf(source))
     readInstanceInitializer(source, &sourceSubst);
   std::optional<ConstValue> value;
