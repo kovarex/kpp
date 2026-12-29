@@ -17771,6 +17771,13 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
       // (an operator's symbol is its token's: until 2026-12-23 `operator+(a, b)` of a namespace's class was "a call that did not
       // resolve")
       impl.addArgumentDependentCandidates(l, impl.functionSymbol(n->name), argTypesOf(c->args), scope, &locals, friendArgs, callInstances, &privateOnly);
+    // (`count(3)` with a namespace count alone: until 2026-12-29 the call had no type, without a word, and what took its value
+    // had the error, "a call to std::println with 2 arguments, which takes 1")
+    if (l.decl && (l.decl->kind == NodeKind::NamespaceDecl || Impl::isNamespaceAlias(l.decl)) && refuseNameOfNoValue(n, l))
+    {
+      record(n, types.unknown());
+      return types.unknown();
+    }
     n->resolved = l.decl;
     noteNamingClass(n, n->name, l);
     switch (l.found)
