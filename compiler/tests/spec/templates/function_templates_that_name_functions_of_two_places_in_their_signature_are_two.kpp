@@ -1,0 +1,63 @@
+// spec: templates/function_templates_that_name_functions_of_two_places_in_their_signature_are_two -- two function templates that are only declared and differ in how an expression or a constraint of their signature qualifies a name, `decltype(weigh(v))` beside `decltype(::weigh(v))` or `requires shop::Priced<T>` beside `requires yard::Priced<T>`, are two; a name that an argument may find is compared as it is written, another by what it names
+// found 2026-12-29: names were compared by their last parts, so the second one was the first declared again. Of four such functions of a concept in an older way (a member template whose result forms or not) kpp asked the first alone: `false true false true` for the `false false true false` of the first line, without a word
+struct Crate { i32 weight; };
+struct Bag { i64 load; };
+struct Both { i32 weight; i64 load; };
+i32 weigh(i32 v) { return v; }
+namespace shop
+{
+  struct Item { i32 id; };
+  i32 weigh(const Item& v) { return v.id; }
+  i32 count(const Crate& v) { return v.weight; }
+  i32 count(const Both& v) { return v.weight; }
+  template <typename T> concept Priced = requires (T t) { t.weight; };
+  template <typename T> struct Scale { template <typename U> static auto of(const U& v) -> decltype(v.weight); };
+  struct Clerk { static i32 ask(const Crate& v) { return v.weight; } static i32 ask(const Both& v) { return v.weight; } };
+  namespace detail
+  {
+    template <typename T> struct List { T first; };
+    template <typename T> i32 weigh(const List<T>& v) { return i32(v.first); }
+    struct Weighable // (an older way to ask: the call of one that forms, and of no second one)
+    {
+      template <typename T> auto needs(i32& result, const T& v) -> decltype(result = weigh(v));
+      template <typename T> auto needs(i32& result, const T& v) -> decltype(result = ::weigh(v));
+      template <typename T> auto needs(i32& result, const T& v) -> decltype(result = ::shop::weigh(v));
+      template <typename T> auto needs(i32& result, const T& v) -> decltype(result = ::shop::detail::weigh(v));
+    };
+  }
+}
+namespace yard
+{
+  i32 count(const Bag& v) { return i32(v.load); }
+  i32 count(const Both& v) { return i32(v.load); }
+  template <typename T> concept Priced = requires (T t) { t.load; };
+  template <typename T> struct Scale { template <typename U> static auto of(const U& v) -> decltype(v.load); };
+  struct Clerk { static i32 ask(const Bag& v) { return i32(v.load); } static i32 ask(const Both& v) { return i32(v.load); } };
+}
+template <typename Concept, typename... Ts> char (&resolve(decltype(&Concept::template needs<Ts...>)*))[2];
+template <typename Concept, typename... Ts> char (&resolve(...))[1];
+template <typename Concept, typename... Ts> constexpr bool MODELS = sizeof(resolve<Concept, Ts...>(nullptr)) == 2;
+
+template <typename T> auto called(const T& v) -> decltype(i64(shop::count(v)));
+template <typename T> auto called(const T& v) -> decltype(i64(yard::count(v)));
+template <typename T> i32 priced(const T& v) requires shop::Priced<T>;
+template <typename T> i32 priced(const T& v) requires yard::Priced<T>;
+template <typename T> i32 scaled(const T& v, decltype(i32(shop::Scale<T>::of(v))) = 0);
+template <typename T> i32 scaled(const T& v, decltype(i32(yard::Scale<T>::of(v))) = 0);
+template <typename T> i32 asked(const T& v, i8 (*)[sizeof(shop::Clerk::ask(v))] = nullptr);
+template <typename T> i32 asked(const T& v, i8 (*)[sizeof(yard::Clerk::ask(v))] = nullptr);
+template <typename T> concept Called = requires { &called<T>; };
+template <typename T> concept Counted = requires (const T& v) { called(v); };
+template <typename T> concept Paid = requires { &priced<T>; };
+template <typename T> concept Scaled = requires { &scaled<T>; };
+template <typename T> concept Asked = requires { &asked<T>; };
+
+i32 main()
+{
+  using shop::Item, shop::detail::List, shop::detail::Weighable;
+  std::println(MODELS<Weighable, Crate>, " ", MODELS<Weighable, Item>, " ", MODELS<Weighable, i32>, " ", MODELS<Weighable, List<i32>>);
+  std::println(Called<Crate>, " ", Called<Bag>, " ", Called<Both>, " ", Counted<Crate>, " ", Counted<Bag>, " ", Counted<Both>);
+  std::println(Paid<Crate>, " ", Paid<Bag>, " ", Paid<Both>, " ", Scaled<Crate>, " ", Scaled<Bag>, " ", Scaled<Both>, " ", Asked<Crate>, " ", Asked<Bag>, " ", Asked<Both>);
+  std::println(shop::detail::weigh(List<i32>{weigh(4) + weigh(Item{5}) + shop::count(Both{1, 2}) + yard::count(Both{1, 2}) + shop::Clerk::ask(Crate{3}) + yard::Clerk::ask(Bag{6})}));
+  return 0;
+}

@@ -3374,7 +3374,7 @@ Decl* GlobalScope::definitionOf(Decl* d)
         return bodies[0];
       // (several of its type: the one that writes what f does, definesDeclaration)
       if (bodies.size() > 1)
-        for (Impl::Words words : {Impl::Words::Qualified, Impl::Words::LastParts, Impl::Words::Meant})
+        for (Impl::Words words : {Impl::Words::Qualified, Impl::Words::Meant, Impl::Words::LastParts})
         {
           std::string written = impl->writtenDifference(f, nullptr, ft, words);
           std::vector<FunctionDecl*> alike;
