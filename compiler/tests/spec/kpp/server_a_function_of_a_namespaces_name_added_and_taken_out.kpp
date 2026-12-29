@@ -1,0 +1,55 @@
+// spec: a compile server's edit that adds a function of the name of a namespace has the error of two declarations of one name, at their lines after a further edit too, and the edit that takes the function out has none
+// found 2026-12-29: no error at all until then, in a build from scratch neither
+// steps: any
+//--- step: a namespace alone
+namespace count { constexpr i32 MOST = 5; }
+
+i32 twice(i32 n) { return n * 2; }
+
+i32 main()
+{
+  std::println(count::MOST, " ", twice(3));
+  return 0;
+}
+// expect: 5 6
+//--- step: a function of its name beside it
+namespace count { constexpr i32 MOST = 5; }
+
+i32 twice(i32 n) { return n * 2; }
+i32 count(i32 n) { return n * 3; }
+
+i32 main()
+{
+  std::println(count::MOST, " ", twice(3));
+  return 0;
+}
+// error: 4: error: 'count' is declared here and at
+//--- step: moved by a line of the function above it
+namespace count { constexpr i32 MOST = 5; }
+
+i32 twice(i32 n)
+{
+  return n * 2;
+}
+i32 count(i32 n) { return n * 3; }
+
+i32 main()
+{
+  std::println(count::MOST, " ", twice(3));
+  return 0;
+}
+// error: 7: error: 'count' is declared here and at
+//--- step: taken out again
+namespace count { constexpr i32 MOST = 5; }
+
+i32 twice(i32 n)
+{
+  return n * 2;
+}
+
+i32 main()
+{
+  std::println(count::MOST, " ", twice(4));
+  return 0;
+}
+// expect: 5 8
