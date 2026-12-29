@@ -1,0 +1,167 @@
+// spec: a compile server's builds after an edit of the functions of a name that an expansion gives, `&Traits<Ts>::get...`, one taken out, one's body changed, others added, have the function of each element, in constants too, as a build from scratch has
+// steps: any
+//--- step: two functions of the name
+using Fn = i32 (*)(i32);
+template <usize N> constexpr i32 all(const Fn (&fns)[N])
+{
+  i32 v = 0;
+  for (Fn f : fns)
+    v = v * 100 + f(1);
+  return v;
+}
+constexpr i32 two(Fn a, Fn b) { return a(2) * 100 + b(2); }
+template <typename... Ts> struct Table { static constexpr Fn functions[] = {&Traits<Ts>::get...}; };
+template <typename... Ts> constexpr Fn tableOf[] = {&Traits<Ts>::get...};
+template <typename... Ts> constexpr i32 local() { const Fn fns[] = {Traits<Ts>::get...}; return all(fns); }
+template <typename... Ts> constexpr i32 called() { return two(&Traits<Ts>::get...); }
+template <typename... Ts> constexpr bool fits() { return requires { two(&Traits<Ts>::get...); }; }
+i32 main()
+{
+  constexpr i32 a = all(Table<i8, i16>::functions), b = all(tableOf<i8, i16>), c = local<i8, i16>(), d = called<i8, i16>();
+  std::println(a, " ", b, " ", c, " ", d);
+  std::println(all(Table<i8, i16>::functions), " ", all(tableOf<i8, i16>), " ", local<i8, i16>(), " ", called<i8, i16>(), " ", fits<i8, i16>());
+  return 0;
+}
+// expect: 203 203 203 304
+// expect: 203 203 203 304 true
+//--- file: traits.kpp
+template <typename T> struct Traits
+{
+  static constexpr i32 get(i32 k) { return k + i32(sizeof(T)); }
+  static constexpr i32 get(f64 k) { return i32(k) + 50; }
+};
+//--- step: one of them taken out
+using Fn = i32 (*)(i32);
+template <usize N> constexpr i32 all(const Fn (&fns)[N])
+{
+  i32 v = 0;
+  for (Fn f : fns)
+    v = v * 100 + f(1);
+  return v;
+}
+constexpr i32 two(Fn a, Fn b) { return a(2) * 100 + b(2); }
+template <typename... Ts> struct Table { static constexpr Fn functions[] = {&Traits<Ts>::get...}; };
+template <typename... Ts> constexpr Fn tableOf[] = {&Traits<Ts>::get...};
+template <typename... Ts> constexpr i32 local() { const Fn fns[] = {Traits<Ts>::get...}; return all(fns); }
+template <typename... Ts> constexpr i32 called() { return two(&Traits<Ts>::get...); }
+template <typename... Ts> constexpr bool fits() { return requires { two(&Traits<Ts>::get...); }; }
+i32 main()
+{
+  constexpr i32 a = all(Table<i8, i16>::functions), b = all(tableOf<i8, i16>), c = local<i8, i16>(), d = called<i8, i16>();
+  std::println(a, " ", b, " ", c, " ", d);
+  std::println(all(Table<i8, i16>::functions), " ", all(tableOf<i8, i16>), " ", local<i8, i16>(), " ", called<i8, i16>(), " ", fits<i8, i16>());
+  return 0;
+}
+// expect: 203 203 203 304
+// expect: 203 203 203 304 true
+//--- file: traits.kpp
+template <typename T> struct Traits
+{
+  static constexpr i32 get(i32 k) { return k + i32(sizeof(T)); }
+};
+//--- step: the other's body changed
+using Fn = i32 (*)(i32);
+template <usize N> constexpr i32 all(const Fn (&fns)[N])
+{
+  i32 v = 0;
+  for (Fn f : fns)
+    v = v * 100 + f(1);
+  return v;
+}
+constexpr i32 two(Fn a, Fn b) { return a(2) * 100 + b(2); }
+template <typename... Ts> struct Table { static constexpr Fn functions[] = {&Traits<Ts>::get...}; };
+template <typename... Ts> constexpr Fn tableOf[] = {&Traits<Ts>::get...};
+template <typename... Ts> constexpr i32 local() { const Fn fns[] = {Traits<Ts>::get...}; return all(fns); }
+template <typename... Ts> constexpr i32 called() { return two(&Traits<Ts>::get...); }
+template <typename... Ts> constexpr bool fits() { return requires { two(&Traits<Ts>::get...); }; }
+i32 main()
+{
+  constexpr i32 a = all(Table<i8, i16>::functions), b = all(tableOf<i8, i16>), c = local<i8, i16>(), d = called<i8, i16>();
+  std::println(a, " ", b, " ", c, " ", d);
+  std::println(all(Table<i8, i16>::functions), " ", all(tableOf<i8, i16>), " ", local<i8, i16>(), " ", called<i8, i16>(), " ", fits<i8, i16>());
+  return 0;
+}
+// expect: 1121 1121 1121 1222
+// expect: 1121 1121 1121 1222 true
+//--- file: traits.kpp
+template <typename T> struct Traits
+{
+  static constexpr i32 get(i32 k) { return k + 10 * i32(sizeof(T)); }
+};
+//--- step: two others added
+using Fn = i32 (*)(i32);
+template <usize N> constexpr i32 all(const Fn (&fns)[N])
+{
+  i32 v = 0;
+  for (Fn f : fns)
+    v = v * 100 + f(1);
+  return v;
+}
+constexpr i32 two(Fn a, Fn b) { return a(2) * 100 + b(2); }
+template <typename... Ts> struct Table { static constexpr Fn functions[] = {&Traits<Ts>::get...}; };
+template <typename... Ts> constexpr Fn tableOf[] = {&Traits<Ts>::get...};
+template <typename... Ts> constexpr i32 local() { const Fn fns[] = {Traits<Ts>::get...}; return all(fns); }
+template <typename... Ts> constexpr i32 called() { return two(&Traits<Ts>::get...); }
+template <typename... Ts> constexpr bool fits() { return requires { two(&Traits<Ts>::get...); }; }
+i32 main()
+{
+  constexpr i32 a = all(Table<i8, i16>::functions), b = all(tableOf<i8, i16>), c = local<i8, i16>(), d = called<i8, i16>();
+  std::println(a, " ", b, " ", c, " ", d);
+  std::println(all(Table<i8, i16>::functions), " ", all(tableOf<i8, i16>), " ", local<i8, i16>(), " ", called<i8, i16>(), " ", fits<i8, i16>());
+  return 0;
+}
+// expect: 1121 1121 1121 1222
+// expect: 1121 1121 1121 1222 true
+//--- file: traits.kpp
+template <typename T> struct Traits
+{
+  static constexpr i32 get(f64 k) { return i32(k) + 50; }
+  static constexpr i32 get(i16 k) { return i32(k) + 60; }
+  static constexpr i32 get(i32 k) { return k + 10 * i32(sizeof(T)); }
+};
+//--- step: the one of the type taken out
+using Fn = i32 (*)(i32);
+constexpr i32 two(Fn a, Fn b) { return a(2) * 100 + b(2); }
+template <typename... Ts> constexpr bool fits() { return requires { two(&Traits<Ts>::get...); }; }
+i32 main()
+{
+  std::println(fits<i8, i16>());
+  return 0;
+}
+// expect: false
+//--- file: traits.kpp
+template <typename T> struct Traits
+{
+  static constexpr i32 get(f64 k) { return i32(k) + 50; }
+  static constexpr i32 get(i16 k) { return i32(k) + 60; }
+};
+//--- step: back
+using Fn = i32 (*)(i32);
+template <usize N> constexpr i32 all(const Fn (&fns)[N])
+{
+  i32 v = 0;
+  for (Fn f : fns)
+    v = v * 100 + f(1);
+  return v;
+}
+constexpr i32 two(Fn a, Fn b) { return a(2) * 100 + b(2); }
+template <typename... Ts> struct Table { static constexpr Fn functions[] = {&Traits<Ts>::get...}; };
+template <typename... Ts> constexpr Fn tableOf[] = {&Traits<Ts>::get...};
+template <typename... Ts> constexpr i32 local() { const Fn fns[] = {Traits<Ts>::get...}; return all(fns); }
+template <typename... Ts> constexpr i32 called() { return two(&Traits<Ts>::get...); }
+template <typename... Ts> constexpr bool fits() { return requires { two(&Traits<Ts>::get...); }; }
+i32 main()
+{
+  constexpr i32 a = all(Table<i8, i16>::functions), b = all(tableOf<i8, i16>), c = local<i8, i16>(), d = called<i8, i16>();
+  std::println(a, " ", b, " ", c, " ", d);
+  std::println(all(Table<i8, i16>::functions), " ", all(tableOf<i8, i16>), " ", local<i8, i16>(), " ", called<i8, i16>(), " ", fits<i8, i16>());
+  return 0;
+}
+// expect: 203 203 203 304
+// expect: 203 203 203 304 true
+//--- file: traits.kpp
+template <typename T> struct Traits
+{
+  static constexpr i32 get(i32 k) { return k + i32(sizeof(T)); }
+  static constexpr i32 get(f64 k) { return i32(k) + 50; }
+};

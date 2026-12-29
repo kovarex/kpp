@@ -442,16 +442,17 @@
     std::vector<size_t> values;
   };
   std::optional<ConstPacks> constPacksIn(Expr* pattern, const TypeContext& ctx);
+  // Element k of the pack that env binds at pack, as the pattern names it: a binding over the pack's.
+  ConstBinding constPackElement(std::vector<ConstBinding>& env, size_t pack, size_t k);
   // The values a pack expansion's pattern gives (a fold's operands too): the pattern once per element, each template
   // parameter pack it names bound to that element's type and each function parameter pack to that element's value. each: is
   // given an element's value as it is evaluated (its place and category last in places and categories), and says whether to
   // go on to the next. parameters: the types of what the elements initialize (constArguments), the first one's at firstParameter.
-  // first: the element begun with.
-  // Element k of the pack that env binds at pack, as the pattern names it: a binding over the pack's.
-  ConstBinding constPackElement(std::vector<ConstBinding>& env, size_t pack, size_t k);
+  // first: the element begun with. given: the expansion's type, whose elements say which function each element is where the
+  // pattern names one (bindExpandedAddresses).
   std::optional<std::vector<ConstValue>> constExpand(Expr* pattern, const TypeContext& ctx, int depth, std::vector<std::optional<ConstPlace>>* places = nullptr, std::vector<uint8_t>* categories = nullptr, std::vector<const Ty*>* elementTypes = nullptr, bool backwards = false, const std::function<bool(const ConstValue&)>* each = nullptr,
                                                      const std::vector<const Ty*>* parameters = nullptr,
-                                                     size_t firstParameter = 0, size_t first = 0);
+                                                     size_t firstParameter = 0, size_t first = 0, const Ty* given = nullptr);
   // The value of pattern for element k of the packs that it names, if any, asked from outside an evaluation.
   std::optional<ConstValue> constElement(Expr* pattern, const TypeContext& ctx, size_t k);
   // Whether e names a pack ctx binds: a template parameter pack of its substitution or a parameter pack of the run

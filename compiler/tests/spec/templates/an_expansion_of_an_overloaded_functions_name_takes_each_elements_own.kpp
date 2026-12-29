@@ -1,0 +1,88 @@
+// spec: [over.over] 1, [temp.variadic] 5: in `{&Traits<Ts>::get...}` each element is the name of its own functions, one of which the type that the element initializes chooses
+// found 2026-12-29: "names several functions, and nothing here gives the type that chooses one of them"; a requirement that holds such an expansion was false, silently
+using Fn = i32 (*)(i32);
+template <typename A> using FnOf = i32 (*)(A);
+struct Item { i32 v; };
+template <typename T> struct Traits
+{
+  static constexpr i32 get(i32 k) { return k + i32(sizeof(T)); }
+  static constexpr i32 get(f64 k) { return i32(k) + 100 * i32(sizeof(T)); }
+  static constexpr i32 get(Item k) { return k.v + 1000 * i32(sizeof(T)); }
+  constexpr i32 held(i32 k) const { return k + 2 * i32(sizeof(T)); }
+  constexpr i32 held(f64 k) const { return i32(k) + 3 * i32(sizeof(T)); }
+};
+constexpr i32 pick(i32 k) { return k + 5; }
+constexpr i32 pick(f64 k) { return i32(k) + 6; }
+
+template <usize N> constexpr i32 all(const Fn (&fns)[N])
+{
+  i32 v = 0;
+  for (Fn f : fns)
+    v = v * 10 + f(1);
+  return v;
+}
+struct Three { Fn a, b, c; constexpr i32 sum() const { return (this.a(1) * 10 + this.b(1)) * 10 + this.c(1); } };
+struct Made
+{
+  i32 v;
+  constexpr Made(i32 k, Fn a, Fn b, Fn c) : v(((k * 10 + a(1)) * 10 + b(1)) * 10 + c(1)) {}
+};
+constexpr i32 three(i32 k, Fn a, Fn b, Fn c) { return Made(k, a, b, c).v; }
+template <typename... As> struct Typed
+{
+  static constexpr i32 run(FnOf<As>... fns) { return (0 + ... + fns(As{2})); }
+};
+
+template <typename... Ts> struct Table
+{
+  static constexpr Fn functions[] = {&Traits<Ts>::get...};
+};
+template <typename... Ts> constexpr Fn tableOf[] = {&Traits<Ts>::get..., pick};
+template <typename... Ts> constexpr Three threeOf = {&Traits<Ts>::get...};
+
+template <typename... Ts> constexpr i32 local() { const Fn fns[] = {pick, &Traits<Ts>::get..., Traits<Ts>::get...}; return all(fns); }
+template <typename... Ts> constexpr i32 aggregate() { Three t{&Traits<Ts>::get...}; return t.sum() * 3 + Three{Traits<Ts>::get...}.sum(); }
+template <typename... Ts> constexpr Three result() { return {&Traits<Ts>::get...}; }
+template <typename... Ts> constexpr i32 constructed() { Made m(1, &Traits<Ts>::get...); return m.v + Made{2, Traits<Ts>::get...}.v; }
+template <typename... Ts> constexpr i32 called() { return three(3, &Traits<Ts>::get...); }
+template <typename... Ts> constexpr i32 lambda() { return [](Fn a, Fn b, Fn c) { return three(4, a, b, c); }(&Traits<Ts>::get...); }
+template <typename... Ts> constexpr i32 each() { return Typed<i32, f64, Item>::run(&Traits<Ts>::get...); }
+template <typename... Ts> constexpr i32 members()
+{
+  i32 (Traits<i8>::*own[])(i32) const = {&Traits<i8>::held};
+  i32 v = (Traits<i8>().*own[0])(1);
+  struct Two { i32 (Traits<i16>::*a)(f64) const; i32 (Traits<i64>::*b)(f64) const; };
+  Two two = {&Traits<Ts>::held...};
+  return (v * 100 + (Traits<i16>().*two.a)(1.0)) * 100 + (Traits<i64>().*two.b)(1.0);
+}
+// a requirement is met by it
+template <typename... Ts> constexpr i32 asked()
+{
+  if constexpr (requires { three(1, &Traits<Ts>::get...); })
+    return 1;
+  else
+    return 2;
+}
+template <typename... Ts> concept Lists = requires { Three{&Traits<Ts>::get...}; };
+
+template <typename... Ts> i32 atRunTime()
+{
+  std::println("run ", all(Table<Ts...>::functions), " ", all(tableOf<Ts...>), " ", threeOf<Ts...>.sum(), " ", local<Ts...>(), " ", aggregate<Ts...>(), " ", result<Ts...>().sum());
+  std::println("run ", constructed<Ts...>(), " ", called<Ts...>(), " ", lambda<Ts...>(), " ", each<Ts...>());
+  return 0;
+}
+i32 main()
+{
+  constexpr i32 a = all(Table<i8, i16, i32>::functions), b = all(tableOf<i8, i16, i32>), c = threeOf<i8, i16, i32>.sum();
+  constexpr i32 d = local<i8, i16, i32>(), e = aggregate<i8, i16, i32>(), f = result<i8, i16, i32>().sum();
+  constexpr i32 g = constructed<i8, i16, i32>(), h = called<i8, i16, i32>(), i = lambda<i8, i16, i32>(), j = each<i8, i16, i32>();
+  std::println("constant ", a, " ", b, " ", c, " ", d, " ", e, " ", f);
+  std::println("constant ", g, " ", h, " ", i, " ", j);
+  atRunTime<i8, i16, i32>();
+  constexpr i32 k = members<i16, i64>();
+  std::println("members ", k, " ", members<i16, i64>());
+  constexpr i32 l = asked<i8, i16, i32>(), m = asked<i8>();
+  std::println("asked ", l, " ", asked<i8, i16, i32>(), " ", m, " ", asked<i8>(), " ", Lists<i8, i16, i32>, " ", Lists<i8, i16, i32, i64>);
+  std::println("empty ", local<>(), " ", all(tableOf<>));
+  return 0;
+}
