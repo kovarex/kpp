@@ -3560,11 +3560,8 @@
       for (size_t k = 0; k < end; ++k)
         if (size_t comment = commentEnd(body, k); comment != std::string::npos)
           k = comment - 1; // (a comment: no parentheses, no literals)
-        else if (body[k] == '"' || (body[k] == '\'' && !isDigitSeparator(body, k)))
-        {
-          for (char quote = body[k++]; k < end && body[k] != quote; ++k)
-            k += body[k] == '\\';
-        }
+        else if (size_t literal = quotedEnd(body, k); literal != std::string::npos)
+          k = literal - 1;
         else if (body[k] == '(')
           open.push_back(k);
         else if (body[k] == ')' && !open.empty())

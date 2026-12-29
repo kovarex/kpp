@@ -65,6 +65,8 @@ private bool same(const char *a, const char *b)
 
 // (in macros' texts too: a constant's and a function's)
 private const auto QUOTED = R"(" no end, nor "here)";
+private const auto COMMENTED = R"(" /* no comment, and // none)";
+private const auto REMARKED = "a"                 R"( "b" // none)"; // another
 private i32 after_them() { return same("it's /* \"/*\" ", R"x(it's /* "/*" )x") ? lights() : 0; }
 
 // (`static` is a letter shorter than kpp's `private`: the lines aligned in the list move with it)
@@ -102,7 +104,9 @@ c */)", "a /* b\n\n\n\n\n#endif\nc */")))
     return 4;
   if (!same(listed[1], "two\n2") || !same(listed[3], "four"))
     return 5;
-  if (!same(R"(" no end, nor "here)", "\" no end, nor \"here") || after_them() != 3)
+  if (!same(R"(" no end, nor "here)", "\" no end, nor \"here") || !same(R"(" /* no comment, and // none)", "\" /* no comment, and // none") || after_them() != 3)
     return 6;
+  if (!same("a"                 R"( "b" // none)", "a \"b\" // none"))
+    return 8;
   return lights() == 3 ? 0 : 7;
 }

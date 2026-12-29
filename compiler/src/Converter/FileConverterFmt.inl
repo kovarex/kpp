@@ -788,9 +788,8 @@
           for (; k < text.size(); ++k)
           {
             char d = text[k];
-            if (d == '"' || d == '\'')
-              for (++k; k < text.size() && text[k] != d; ++k)
-                k += text[k] == '\\';
+            if (size_t literal = quotedEnd(text, k); literal != std::string::npos)
+              k = literal - 1;
             else if (d == '(' || d == '[')
               ++depth;
             else if ((d == ')' || d == ']') && --depth == 0)

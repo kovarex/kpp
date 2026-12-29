@@ -53,15 +53,15 @@ namespace
       else if (isdigit((unsigned char)c) || (c == '.' && end < text.size() && isdigit((unsigned char)text[end])))
       {
         token.kind = MacroToken::Kind::Number;
-        while (end < text.size() && (isIdentChar(text[end]) || text[end] == '.' || ((text[end] == '+' || text[end] == '-') && strchr("eEpP", text[end - 1]))))
+        while (end < text.size() && (isIdentChar(text[end]) || text[end] == '.' ||
+                                     (text[end] == '\'' && isDigitSeparator(text, end)) ||
+                                     ((text[end] == '+' || text[end] == '-') && strchr("eEpP", text[end - 1]))))
           ++end;
       }
-      else if (c == '"' || c == '\'')
+      else if (size_t literal = quotedEnd(text, i); literal != std::string::npos)
       {
         token.kind = MacroToken::Kind::Literal;
-        while (end < text.size() && text[end] != c)
-          end += text[end] == '\\' ? 2 : 1;
-        end = std::min(end + 1, text.size());
+        end = literal;
       }
       else
         for (size_t length : {3, 2})

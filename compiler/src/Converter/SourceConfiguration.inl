@@ -114,12 +114,8 @@ static SystemMacros systemFunctionMacros(const Preprocessed& p, const std::set<s
     std::string out;
     for (size_t i = 0; i < body.size();)
     {
-      if (body[i] == '"' || body[i] == '\'')
+      if (size_t end = quotedEnd(body, i); end != std::string::npos)
       {
-        size_t end = i + 1;
-        while (end < body.size() && body[end] != body[i])
-          end += body[end] == '\\' ? 2 : 1;
-        end = std::min(end + 1, body.size());
         out.append(body, i, end - i);
         i = end;
         continue;
@@ -264,12 +260,8 @@ static SystemTypes systemExpressionMacros(const Preprocessed& p, const std::set<
         ++i;
         continue;
       }
-      if (c == '"' || c == '\'')
-      {
-        while (end < body.size() && body[end] != c)
-          end += body[end] == '\\' ? 2 : 1;
-        end = std::min(end + 1, body.size());
-      }
+      if (size_t literal = quotedEnd(body, i); literal != std::string::npos)
+        end = literal;
       else if (isIdentChar(c) || (c == '.' && i + 1 < body.size() && isdigit((unsigned char)body[i + 1])))
         while (end < body.size() && (isIdentChar(body[end]) || (isdigit((unsigned char)c) && body[end] == '.')))
           ++end;
@@ -324,12 +316,8 @@ static std::string expandSystemMacroCalls(const SystemMacros& macros, const std:
       i = end;
       continue;
     }
-    if (text[i] == '"' || text[i] == '\'')
+    if (size_t end = quotedEnd(text, i); end != std::string::npos)
     {
-      size_t end = i + 1;
-      while (end < text.size() && text[end] != text[i])
-        end += text[end] == '\\' ? 2 : 1;
-      end = std::min(end + 1, text.size());
       out.append(text, i, end - i);
       i = end;
       continue;
@@ -421,12 +409,8 @@ static std::string expandSystemMacroCall(const SystemMacros& macros, const std::
   std::string out;
   for (size_t i = 0; i < body.size();)
   {
-    if (body[i] == '"' || body[i] == '\'')
+    if (size_t end = quotedEnd(body, i); end != std::string::npos)
     {
-      size_t end = i + 1;
-      while (end < body.size() && body[end] != body[i])
-        end += body[end] == '\\' ? 2 : 1;
-      end = std::min(end + 1, body.size());
       out.append(body, i, end - i);
       i = end;
       continue;

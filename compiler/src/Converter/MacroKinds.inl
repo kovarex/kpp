@@ -143,13 +143,10 @@
     {
       std::string result;
       for (size_t q = 0; q < argument.size();)
-        if (argument[q] == '"' || argument[q] == '\'')
+        if (size_t literal = quotedEnd(argument, q); literal != std::string::npos)
         {
-          size_t r = q + 1;
-          while (r < argument.size() && argument[r] != argument[q])
-            r += argument[r] == '\\' ? 2 : 1;
-          result += argument.substr(q, r + 1 - q);
-          q = r + 1;
+          result.append(argument, q, literal - q);
+          q = literal;
         }
         else if (isIdentChar(argument[q]))
         {
@@ -1080,13 +1077,8 @@
                                                 "char16_t", "char32_t", "int8_t",   "int16_t",  "int32_t",   "int64_t", "uint8_t",  "uint16_t",
                                                 "uint32_t", "uint64_t", "intptr_t", "uintptr_t", "intmax_t", "uintmax_t"};
     for (size_t k = 0; k < text.size();)
-      if (text[k] == '"' || text[k] == '\'')
-      {
-        size_t e = k + 1;
-        while (e < text.size() && text[e] != text[k])
-          e += text[e] == '\\' ? 2 : 1;
-        k = e + 1;
-      }
+      if (size_t literal = quotedEnd(text, k); literal != std::string::npos)
+        k = literal;
       else if (isdigit((unsigned char)text[k]))
         while (k < text.size() && (isIdentChar(text[k]) || text[k] == '.' || (text[k] == '\'' && isDigitSeparator(text, k))))
           ++k;
@@ -1314,14 +1306,10 @@
         out.append(text, i, end - i); // (a comment as written: no pragmas, no literals)
         i = end;
       }
-      else if (text[i] == '"' || (text[i] == '\'' && !isDigitSeparator(text, i)))
+      else if (size_t literal = quotedEnd(text, i); literal != std::string::npos)
       {
-        size_t e = i + 1;
-        while (e < text.size() && text[e] != text[i])
-          e += text[e] == '\\' ? 2 : 1;
-        e = std::min(e + 1, text.size());
-        out.append(text, i, e - i);
-        i = e;
+        out.append(text, i, literal - i);
+        i = literal;
       }
       else if (size_t end = diagnosticPragmaEnd(text, i); end != std::string::npos)
       {
@@ -1356,14 +1344,10 @@
     std::string out;
     for (size_t i = 0; i < body.size();)
     {
-      if (body[i] == '"' || (body[i] == '\'' && !isDigitSeparator(body, i)))
+      if (size_t literal = quotedEnd(body, i); literal != std::string::npos)
       {
-        size_t e = i + 1;
-        while (e < body.size() && body[e] != body[i])
-          e += body[e] == '\\' ? 2 : 1;
-        e = std::min(e + 1, body.size());
-        out.append(body, i, e - i);
-        i = e;
+        out.append(body, i, literal - i);
+        i = literal;
       }
       else if (isalpha((unsigned char)body[i]) || body[i] == '_')
       {

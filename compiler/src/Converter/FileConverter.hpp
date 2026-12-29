@@ -3023,13 +3023,10 @@
           pieces.push_back({i, e, !isdigit((unsigned char)c)});
           i = e;
         }
-        else if (c == '"' || c == '\'')
+        else if (size_t literal = quotedEnd(s, i); literal != std::string::npos)
         {
-          size_t e = i + 1;
-          while (e < s.size() && s[e] != c && s[e] != '\n')
-            e += s[e] == '\\' ? 2 : 1;
-          pieces.push_back({i, std::min(e + 1, s.size()), false});
-          i = std::min(e + 1, s.size());
+          pieces.push_back({i, literal, false});
+          i = literal;
         }
         else
         {

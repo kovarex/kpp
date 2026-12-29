@@ -959,14 +959,10 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
             i = t.find('\n', i) + 1;
             body += ' ';
           }
-          else if (t[i] == '"' || (t[i] == '\'' && !isDigitSeparator(t, i)))
+          else if (size_t literal = quotedEnd(t, i); literal != std::string::npos)
           {
-            size_t q = i + 1;
-            while (q < t.size() && t[q] != t[i] && t[q] != '\n')
-              q += t[q] == '\\' ? 2 : 1;
-            q = std::min(q + 1, t.size());
-            body += t.substr(i, q - i);
-            i = q;
+            body.append(t, i, literal - i);
+            i = literal;
           }
           else if (t.compare(i, 2, "/*") == 0)
           {
@@ -3173,7 +3169,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         while (lineStart > 0 && (t[lineStart - 1] == ' ' || t[lineStart - 1] == '\t'))
           --lineStart;
         size_t p = t.find_first_not_of(" \t", at + 1);
-        if ((lineStart > 0 && t[lineStart - 1] != '\n') || p == std::string_view::npos)
+        if ((lineStart > 0 && (t[lineStart - 1] != '\n' || continuedAt(t, lineStart - 1))) || p == std::string_view::npos)
           continue;
         size_t word = t.compare(p, 6, "define") == 0 ? 6 : t.compare(p, 5, "undef") == 0 ? 5 : 0;
         if (word == 0 || p + word >= t.size() || (t[p + word] != ' ' && t[p + word] != '\t'))

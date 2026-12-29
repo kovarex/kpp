@@ -897,13 +897,7 @@
         code.assign(text.size(), 1);
         for (size_t k = 0; k < text.size(); ++k)
         {
-          size_t end = commentEnd(text, k);
-          if (end == std::string::npos && (text[k] == '"' || (text[k] == '\'' && !isDigitSeparator(text, k))))
-          {
-            for (end = k + 1; end < text.size() && text[end] != text[k];)
-              end += text[end] == '\\' ? 2 : 1;
-            end = std::min(end + 1, text.size());
-          }
+          size_t end = literalOrCommentEnd(text, k);
           if (end == std::string::npos)
             continue;
           std::fill(code.begin() + k, code.begin() + end, 0);
@@ -1174,12 +1168,9 @@
             scanned = end - 1; // (a comment: no braces, no literals)
             continue;
           }
-          if (c == '"' || (c == '\'' && !isDigitSeparator(text, scanned)))
+          if (size_t literal = quotedEnd(text, scanned); literal != std::string::npos)
           {
-            size_t j = scanned + 1;
-            while (j < text.size() && text[j] != c)
-              j += text[j] == '\\' ? 2 : 1;
-            scanned = j;
+            scanned = literal - 1;
             continue;
           }
           if (c == '{')
@@ -2052,14 +2043,8 @@
     // "AnyInvocable use-after-move" `use-after-std::move` until 2026-12-20.)
     static size_t literalOrCommentEnd(const std::string& s, size_t i)
     {
-      if (size_t end = commentEnd(s, i); end != std::string::npos)
-        return end;
-      if (s[i] != '"' && (s[i] != '\'' || isDigitSeparator(s, i)))
-        return std::string::npos;
-      size_t j = i + 1;
-      while (j < s.size() && s[j] != s[i])
-        j += s[j] == '\\' ? 2 : 1;
-      return std::min(j + 1, s.size());
+      const size_t end = commentEnd(s, i);
+      return end != std::string::npos ? end : quotedEnd(s, i);
     }
     // The text around a place of a macro's text, past spaces, line ends and the arguments' marks: where what is before it
     // ends, where what is after it starts, and the word that ends before it.

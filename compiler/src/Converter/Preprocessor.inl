@@ -393,14 +393,10 @@
         if (!out.empty() && i < entry.size() && !alone(out.back()) && !alone(entry[i]) && word(out.back()) == word(entry[i]))
           out += ' ';
       }
-      else if (ch == '"' || ch == '\'')
+      else if (size_t literal = quotedEnd(entry, i); literal != std::string::npos)
       {
-        size_t j = i + 1;
-        while (j < entry.size() && entry[j] != ch && entry[j] != '\n')
-          j += entry[j] == '\\' && j + 1 < entry.size() ? 2 : 1;
-        j = std::min(j + 1, entry.size());
-        out.append(entry, i, j - i);
-        i = j;
+        out.append(entry, i, literal - i);
+        i = literal;
       }
       else
         out += entry[i++];
@@ -430,9 +426,8 @@
         return false;
       int depth = 0;
       for (; k < entry.size(); ++k)
-        if (entry[k] == '"' || entry[k] == '\'')
-          for (char quote = entry[k++]; k < entry.size() && entry[k] != quote; ++k)
-            k += entry[k] == '\\';
+        if (size_t literal = quotedEnd(entry, k); literal != std::string::npos)
+          k = literal - 1;
         else if (entry[k] == '(')
           ++depth;
         else if (entry[k] == ')' && --depth == 0)
@@ -587,13 +582,8 @@
       }
       else if (s.compare(i, 2, "//") == 0)
         return;
-      else if (s[i] == '"' || s[i] == '\'')
-      {
-        char quote = s[i++];
-        while (i < to && s[i] != quote && s[i] != '\n')
-          i += s[i] == '\\' ? 2 : 1;
-        ++i;
-      }
+      else if (size_t literal = quotedEnd(s, i); literal != std::string::npos)
+        i = literal;
       else if (isIdentChar(s[i]) && !isdigit((unsigned char)s[i]))
       {
         size_t n = i;
@@ -635,13 +625,11 @@
       const char c = s[i];
       if (isspace((unsigned char)c) || c == '\\')
         ++i;
-      else if (c == '"' || c == '\'')
+      else if (size_t end = quotedEnd(s, i); end != std::string_view::npos)
       {
         if (operand && !literal)
           return false;
-        for (++i; i < s.size() && s[i] != c; ++i)
-          i += s[i] == '\\';
-        ++i;
+        i = end;
         operand = true;
         literal = c == '"';
       }
@@ -780,14 +768,10 @@
         if (!text.empty() && text.back() != ' ')
           text += ' ';
       }
-      else if (out[i] == '"' || (out[i] == '\'' && !isDigitSeparator(out, i)))
+      else if (size_t literal = quotedEnd(out, i); literal != std::string::npos)
       {
-        size_t j = i + 1;
-        while (j < out.size() && out[j] != out[i] && out[j] != '\n')
-          j += out[j] == '\\' ? 2 : 1;
-        j = std::min(j, out.size() - 1);
-        text.append(out, i, j - i + 1);
-        i = j;
+        text.append(out, i, literal - i);
+        i = literal - 1;
       }
       else
         text += out[i];
@@ -922,10 +906,9 @@
       }
       else if (text[i] == '"')
       {
-        size_t from = i++;
-        while (i < brace && text[i] != '"' && text[i] != '\n')
-          i += text[i] == '\\' ? 2 : 1;
-        tokens.push_back(text.substr(from, ++i - from));
+        const size_t from = i;
+        i = std::min(quotedEnd(text, i), brace);
+        tokens.push_back(text.substr(from, i - from));
       }
       else
         tokens.push_back(std::string(1, text[i++]));

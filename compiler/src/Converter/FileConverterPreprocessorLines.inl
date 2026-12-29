@@ -607,13 +607,8 @@
               // after it for a literal, its NULL left, and a literal after it for code, a "NULL" in it written "nullptr")
               if (size_t end = commentEnd(body, k); end != std::string::npos)
                 k = end;
-              else if (body[k] == '"' || (body[k] == '\'' && !(k > 0 && isalnum((unsigned char)body[k - 1]))))
-              {
-                size_t e = k + 1;
-                while (e < body.size() && body[e] != body[k])
-                  e += body[e] == '\\' ? 2 : 1;
-                k = e + 1;
-              }
+              else if (size_t literal = quotedEnd(body, k); literal != std::string::npos)
+                k = literal;
               else if (isalpha((unsigned char)body[k]) || body[k] == '_')
               {
                 size_t e = k;

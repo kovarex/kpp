@@ -94,18 +94,10 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
         while (i < raw.size() && raw[i] != '\n')
           ++i;
       }
-      else if (raw[i] == '"' || (raw[i] == '\'' && !isDigitSeparator(raw, i)))
+      else if (size_t literal = quotedEnd(raw, i); literal != std::string::npos)
       {
-        char quote = raw[i];
-        text += raw[i++];
-        while (i < raw.size() && raw[i] != quote && raw[i] != '\n')
-        {
-          if (raw[i] == '\\' && i + 1 < raw.size())
-            text += raw[i++];
-          text += raw[i++];
-        }
-        if (i < raw.size() && raw[i] == quote)
-          text += raw[i++];
+        text.append(raw, i, literal - i);
+        i = literal;
       }
       else
         text += raw[i++];
@@ -163,13 +155,8 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
             return false;
           else if (h[k] == '(')
             return true;
-          else if (h[k] == '"' || (h[k] == '\'' && !isDigitSeparator(h, k)))
-          {
-            char quote = h[k++];
-            while (k < h.size() && h[k] != quote)
-              k += h[k] == '\\' ? 2 : 1;
-            ++k;
-          }
+          else if (size_t literal = quotedEnd(h, k); literal != std::string::npos)
+            k = literal;
           else if (isIdentChar(h[k]))
             while (k < h.size() && isIdentChar(h[k]))
               ++k;
@@ -236,12 +223,10 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
           for (size_t k = 0; k < line.size(); ++k)
           {
             char c = line[k];
-            if (c == '"' || (c == '\'' && !isDigitSeparator(line, k)))
+            if (size_t literal = quotedEnd(line, k); literal != std::string::npos)
             {
-              size_t from = k++;
-              while (k < line.size() && line[k] != c)
-                k += line[k] == '\\' ? 2 : 1;
-              head.append(line, from, std::min(k + 1, line.size()) - from);
+              head.append(line, k, literal - k);
+              k = literal - 1;
             }
             else if (c == '{')
             {

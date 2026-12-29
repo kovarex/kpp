@@ -524,13 +524,10 @@
           size_t close = e.find("*/", i + 2);
           i = close == std::string::npos ? uint32_t(e.size()) : uint32_t(close + 2);
         }
-        else if (c == '"' || c == '\'')
+        else if (size_t literal = quotedEnd(e, i); literal != std::string::npos)
         {
-          uint32_t b = i++;
-          while (i < e.size() && e[i] != c)
-            i += e[i] == '\\' ? 2 : 1;
-          i = std::min<uint32_t>(i + 1, uint32_t(e.size()));
-          ts.push_back({b, i, 'L', {}});
+          ts.push_back({i, uint32_t(literal), 'L', {}});
+          i = uint32_t(literal);
         }
         else if (isIdentChar(c))
         {

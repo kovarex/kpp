@@ -677,11 +677,9 @@
               ++j;
             words.push_back({t.substr(i, j - i)});
           }
-          else if (ch == '\'' || ch == '"')
+          else if (size_t literal = quotedEnd(t, i); literal != std::string::npos)
           {
-            while (j < t.size() && t[j] != ch)
-              j += t[j] == '\\' ? 2 : 1;
-            j = std::min(j + 1, t.size());
+            j = literal;
             words.push_back({t.substr(i, j - i)});
           }
           else

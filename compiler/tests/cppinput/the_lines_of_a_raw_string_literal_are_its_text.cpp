@@ -72,6 +72,8 @@ static bool same(const char *a, const char *b)
 
 // (in macros' texts too: a constant's and a function's)
 #define QUOTED R"(" no end, nor "here)"
+#define COMMENTED R"(" /* no comment, and // none)"
+#define REMARKED "a" /* a comment */ R"( "b" // none)" // another
 #define FIRST_OF(a) same(a, R"x(it's /* "/*" )x")
 static int after_them() { return FIRST_OF("it's /* \"/*\" ") ? lights() : 0; }
 
@@ -110,7 +112,9 @@ c */)", "a /* b\n\n\n\n\n#endif\nc */"))
     return 4;
   if (!same(listed[1], "two\n2") || !same(listed[3], "four"))
     return 5;
-  if (!same(QUOTED, "\" no end, nor \"here") || after_them() != 3)
+  if (!same(QUOTED, "\" no end, nor \"here") || !same(COMMENTED, "\" /* no comment, and // none") || after_them() != 3)
     return 6;
+  if (!same(REMARKED, "a \"b\" // none"))
+    return 8;
   return lights() == 3 ? 0 : 7;
 }
