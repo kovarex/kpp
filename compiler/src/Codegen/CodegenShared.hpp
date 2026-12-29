@@ -624,6 +624,9 @@ namespace codegen
     std::unordered_map<ParsedFile*, unsigned> fileModule;   // file -> module
     NameKeyMap<unsigned> definedIn;    // function name -> module
     NameKeyMap<std::string> declareLines; // function name -> its declare line
+    // The program's own definitions of C functions that code generation calls for itself (`malloc` and `free` for new and delete),
+    // those that were declared for such a call before the definition was emitted (leaveOutDefined).
+    std::vector<std::string> declaredFirst;
     NameKeyMap<const Ty*> irTypeNames; // irTypeName(): a struct type's IR name -> its type
     SpinMutex irTypeNamesMutex;                              // (irTypeNames' own: taken without the shared lock)
     // String literals (constantName): each name's contents, one name per contents for the whole

@@ -1074,7 +1074,11 @@ auto codegen::Emitter::emitFunction(FunctionDecl* original, const TemplateArgs& 
     if (s.variadic)
       params += params.empty() ? "..." : ", ...";
     std::string name = currentFunctionName;
-    declaredNames.claim(name);
+    if (!declaredNames.claim(name) && !sh.rebuilding && global.isExternC(original))
+    {
+      auto lock = sharedLock();
+      sh.declaredFirst.push_back(name);
+    }
     // A C header's inline function (useFunctionOnce: @"kpp.c-inline.NAME") is weak_odr: its home
     // module's copy is the only one, and ThinLTO dropped a linkonce_odr one that only other
     // modules called (`undefined symbol: floorl`).

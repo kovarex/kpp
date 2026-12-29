@@ -7,6 +7,9 @@
 # - a string literal of which each module has its own copy is a local symbol in each: the linker would look up all their names;
 # - no COMDAT group holds data alone: a shared constant is a weak symbol in its object's section of its kind.
 # The program then prints what it computes from the table, and that the table is one object in every module.
+# And the objects of a program that defines its own malloc and free, which new and delete call: one that calls them declares them in
+# one place among its names, whether the compiler came to the definitions first or to the calls (at -j 1 the files' order says which;
+# with more threads it was a matter of time, so that two builds could differ, until 2026-12-29).
 # usage: python3 compiler/tests/object_symbols.py [KPP]   (a Linux x86-64 host; KPP: compiler/build/kpp without one)
 import collections
 import os
@@ -38,6 +41,31 @@ MAIN = """i32 main()
 {
   std::println(sum(i32(1)), " ", sum(u8(2)), " ", sum(i64(3)), " ", sum(f32(4)), " ", sum(f64(5)), " ", sum(u16(6)));
   std::println(place(i32(1)) == place(i64(1)) && place(u8(1)) == place(f64(1)) && place(u16(1)) == &functions[0]);
+  return 0;
+}
+"""
+ALLOCATOR = """extern "C" void* malloc(usize size)
+{
+  alignas(16) static u8 heap[1 << 16];
+  static usize used = 0;
+  const usize at = used;
+  used += (size + 15) / 16 * 16;
+  return &heap[at];
+}
+extern "C" void free(void* block) { (void)block; }
+"""
+ALLOCATES = """extern "C" i32 printf(const char* format, ...);
+extern "C" i32 puts(const char* text);
+extern "C" void srand(u32 seed);
+struct Held { i32 n; };
+i32 main()
+{
+  srand(1);
+  Held* held = new Held();
+  held->n = 7;
+  printf("%d\\n", held->n);
+  delete held;
+  puts("freed");
   return 0;
 }
 """
@@ -85,6 +113,36 @@ def check(path, literals):
     return wrong
 
 
+def undefinedIn(path):
+    """The names that an object leaves undefined, in its symbol table's order."""
+    data = open(path, 'rb').read()
+    parts = sections(data)
+    table = next(s for s in parts if s[1] == SHT_SYMTAB)
+    strings = parts[table[4]][3]
+    symbols = [struct.unpack_from('<IBBHQQ', table[3], at) for at in range(24, len(table[3]), 24)]
+    return [strings[s[0]:strings.index(b'\0', s[0])].decode() for s in symbols if s[3] == 0]
+
+
+def ownAllocator(kpp):
+    """What is wrong in a program that defines malloc and free in a file before the one that allocates, or in one behind it."""
+    failures, orders = [], []
+    for file in ('before.kpp', 'zbehind.kpp'):
+        with tempfile.TemporaryDirectory() as folder:
+            os.mkdir(os.path.join(folder, 'src'))
+            for name, text in ((file, ALLOCATOR), ('main.kpp', ALLOCATES)):
+                with open(os.path.join(folder, 'src', name), 'w') as f:
+                    f.write(text)
+            subprocess.run([kpp, '--quiet', '--no-std', '-j', '1', '--modules', '8', '--exe', 'app', 'src'], cwd=folder, check=True)
+            printed = subprocess.run([os.path.join(folder, 'app')], check=True, capture_output=True, text=True).stdout
+            if printed != '7\nfreed\n':
+                failures.append('the program with %s printed %r' % (file, printed))
+            objects = [os.path.join(folder, f) for f in sorted(os.listdir(folder)) if f.startswith('app.') and f.endswith('.o')]
+            orders += [names for names in map(undefinedIn, objects) if 'malloc' in names]
+    if len(orders) != 2 or orders[0] != orders[1]:
+        failures.append('malloc and free are declared by the order in which the compiler came to them: %s' % orders)
+    return failures
+
+
 def main():
     kpp = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(__file__), '..', 'build', 'kpp'))
     with tempfile.TemporaryDirectory() as folder:
@@ -104,9 +162,11 @@ def main():
         copies = sorted(name for name, count in collections.Counter(literals).items() if count > 1)
         if copies:
             failures.append('%d string literals that several objects define for the linker: %s' % (len(copies), ', '.join(copies[:5])))
+    failures += ownAllocator(kpp)
     for line in failures:
         print('FAIL: ' + line)
-    print('object symbols: %s' % ('%d failures' % len(failures) if failures else '%d objects, each name used, literals local, no group of data' % len(objects)))
+    print('object symbols: %s' % ('%d failures' % len(failures) if failures else '%d objects, each name used, literals local, no group of data, '
+                                  'a malloc of the program\'s own declared in one place' % len(objects)))
     return 1 if failures else 0
 
 

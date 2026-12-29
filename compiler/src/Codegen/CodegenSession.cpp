@@ -1584,6 +1584,19 @@ static std::string sharedFunctionIn(const std::string& entry, std::string& heade
   return nameEnd == std::string::npos ? std::string() : header.substr(name + 1, nameEnd - name - 1);
 }
 
+// Takes the `declare` lines of the functions that the program defines out of the shared declarations (Shared::declaredFirst): a
+// module that calls one declares it as the definition has it, as every module does where the definition is emitted before the
+// first such call. Until 2026-12-29 the line was there or not by which of the two came first, so the texts of a program that
+// defines its own malloc could differ from build to build.
+static void leaveOutDefined(Shared& sh)
+{
+  if (sh.declaredFirst.empty())
+    return;
+  const NameKeySet defined(sh.declaredFirst.begin(), sh.declaredFirst.end());
+  std::erase_if(sh.decls.entries, [&](const std::string& entry) { return entry.starts_with("declare ") && defined.count(Emitter::declaredFunction(entry)); });
+  sh.declaredFirst.clear();
+}
+
 // The program functions the emitters emitted since they were last gathered (Shared::programFunctions).
 static void gatherProgramFunctions(Shared& sh, std::vector<std::unique_ptr<Emitter>>& emitters)
 {
@@ -2412,6 +2425,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
           sh.barrierCounts[k] = sh.definitions[k].size();
           sh.barrierOwned[k] = sh.ownedEntries[k].size();
         }
+        leaveOutDefined(sh);
         // The program pieces as the barrier has them: each one it has whole handed to the stream as soon
         // as it is assembled (step 4's P2), when no error came before (an error's --keep-going
         // declarations come at the end); and kept under KPP_CHECK_BARRIER for the check at the end that
@@ -2748,6 +2762,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
     std::sort(different.begin(), different.end());
     result.errors.insert(result.errors.end(), different.begin(), different.end());
   }
+  leaveOutDefined(sh); // (where there was no barrier: one module, a release build)
   // The three shared texts finished at once, each sorting and joining its own entries, the shared declarations' on the
   // emitters' threads (finishOnThreads).
   {
