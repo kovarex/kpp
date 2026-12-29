@@ -78,6 +78,18 @@ struct Audience
   }
 };
 
+// Whether d is a specialization of a class template. In a name's list of declarations they come after all others, so that a lookup has
+// the template itself without a look at each of them (GlobalScope::Impl::pick, primaryOf). Until 2026-12-29 the list was in the order of
+// the declarations: Eigen's traits have more than a hundred specializations, most of them before the template, and going through such
+// lists was 4 % of the processor time of Blender's clean debug build.
+inline bool isClassSpecialization(const Decl* d) { return d && d->kind == NodeKind::ClassDecl && (d->flags & DF_Specialization); }
+
+inline void addEntry(std::vector<Entry>& entries, const Entry& e)
+{
+  const bool atEnd = entries.empty() || isClassSpecialization(e.decl) || !isClassSpecialization(entries.back().decl);
+  entries.insert(atEnd ? entries.end() : std::partition_point(entries.begin(), entries.end(), [](const Entry& other) { return !isClassSpecialization(other.decl); }), e);
+}
+
 struct Scope
 {
   // Symbol table, sharded for the heavily shared namespace scopes.
@@ -105,7 +117,7 @@ struct Scope
   {
     Shard& shard = shardFor(symbol);
     std::lock_guard lock(shard.mutex);
-    shard.map[symbol].push_back({decl, scope});
+    addEntry(shard.map[symbol], {decl, scope});
     if (NotedEntries::now)
       NotedEntries::now->push_back({this, symbol});
   }
@@ -149,7 +161,7 @@ struct Scope
     Scope* ns = new Scope(ScopeKind::Namespace, this, nullptr, 64);
     ns->name = symbol;
     ns->owner = makeOwner(ns);
-    entries.push_back({ns->owner, ns});
+    addEntry(entries, {ns->owner, ns});
     if (NotedEntries::now)
       NotedEntries::now->push_back({this, symbol});
     return ns;

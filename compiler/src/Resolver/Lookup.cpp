@@ -51,7 +51,11 @@ auto GlobalScope::Impl::constantSpelling(const Decl* d) -> std::vector<std::stri
 auto GlobalScope::Impl::sortName(Scope* scope, uint32_t symbol, std::vector<Entry>& entries, bool orderOnly) -> void
 {
   if (entries.size() > 1)
-    std::stable_sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) { return declaredBefore(a.decl, b.decl); });
+    std::stable_sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b)
+    {
+      const bool last = isClassSpecialization(b.decl);
+      return isClassSpecialization(a.decl) != last ? last : declaredBefore(a.decl, b.decl);
+    });
   if (orderOnly)
     return;
   if (entries.size() > 1 && scope->kind == ScopeKind::Namespace)
@@ -203,15 +207,10 @@ auto GlobalScope::Impl::sortAdded(const std::vector<std::pair<Scope*, uint32_t>>
 
 auto GlobalScope::Impl::pick(const std::vector<Entry>& entries) -> Entry
 {
-  const Entry* best = &entries[0];
   for (const Entry& e : entries)
-  {
-    bool primary = !(e.decl->flags & DF_Specialization);
-    bool bestPrimary = !(best->decl->flags & DF_Specialization);
-    if ((e.scope && !best->scope) || (e.scope && best->scope && primary && !bestPrimary))
-      best = &e;
-  }
-  return *best;
+    if (e.scope)
+      return e; // (a class template's before its specializations': isClassSpecialization)
+  return entries[0];
 }
 
 auto GlobalScope::Impl::namesNumberType(const QualifiedName& name, Scope* context, const LocalStack* locals) -> bool
@@ -3229,9 +3228,16 @@ auto GlobalScope::Impl::primaryOf(const std::vector<Entry>& entries) -> Decl*
 {
   Decl* primary = nullptr;
   for (const Entry& e : entries)
-    if (e.decl && e.decl->kind == NodeKind::ClassDecl && !(e.decl->flags & DF_Specialization))
-      if (!primary || (static_cast<ClassDecl*>(e.decl)->isDefinition && !static_cast<ClassDecl*>(primary)->isDefinition))
-        primary = e.decl;
+  {
+    if (isClassSpecialization(e.decl))
+      break; // (no more of the template itself after them)
+    if (!e.decl || e.decl->kind != NodeKind::ClassDecl)
+      continue;
+    if (static_cast<ClassDecl*>(e.decl)->isDefinition)
+      return e.decl;
+    if (!primary)
+      primary = e.decl;
+  }
   return primary;
 }
 
