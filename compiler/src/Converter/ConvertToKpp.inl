@@ -3975,10 +3975,17 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
             if (auto* f = static_cast<FunctionDecl*>(d); !key.empty() && d->kind == NodeKind::FunctionDecl && !f->params.empty() &&
                                                          f->name.parts.size() == 1 && f->name.last().symbol != UINT32_MAX)
               macroNamespaceFunctions.insert(key + std::string(symbols.name(f->name.last().symbol)));
-          for (Decl* d : file.decls) // (the global namespace's functions, which ScopeNames leave out)
-            if (auto* f = static_cast<FunctionDecl*>(d);
-                key.empty() && d->kind == NodeKind::FunctionDecl && f->name.parts.size() == 1 && f->name.last().symbol != UINT32_MAX)
-              globalFunctionFiles[std::string(symbols.name(f->name.last().symbol))].push_back(uint32_t(&in - inputs.data()));
+          // (functions of the program like any other: gmpxx.h's `__GMP_DEFINE_UNARY_FUNCTION(abs, __gmp_abs_function)`, whose
+          // abs a bare call names. Those of the global namespace ScopeNames leave out)
+          for (Decl* d : file.decls)
+            if (auto* f = static_cast<FunctionDecl*>(d); d->kind == NodeKind::FunctionDecl && f->name.parts.size() == 1 &&
+                                                         f->name.last().symbol != UINT32_MAX && f->name.last().special == 0)
+            {
+              const std::string name(symbols.name(f->name.last().symbol));
+              namespaceFunctions.insert(key + name);
+              if (key.empty())
+                globalFunctionFiles[name].push_back(uint32_t(&in - inputs.data()));
+            }
         }
       for (const std::string& key : namespaces)
         namespaceFiles[key].push_back(uint32_t(&in - inputs.data()));
