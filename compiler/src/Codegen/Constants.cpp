@@ -2,12 +2,15 @@
 // body in Codegen/Emitter.hpp. A translation unit of its own since 2026-11-05 (codegen.cpp split,
 // stage 2), moved without a change.
 #include "Emitter.hpp"
+#include "KeptThreads.hpp"
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <exception>
 #include <filesystem>
+#include <numeric>
 
 auto codegen::Emitter::spelling(uint32_t token) const -> std::string_view
 {
@@ -1811,87 +1814,174 @@ auto codegen::Emitter::reachedDeclsFor(unsigned k, const NameViewKeySet* program
   return out;
 }
 
+namespace
+{
+  // A name with its hash, taken once for all the tables that the placement looks for it in.
+  struct HashedName
+  {
+    std::string_view text;
+    uint64_t hash = 0;
+
+    HashedName() = default;
+    explicit HashedName(std::string_view name) : text(name), hash(NameHash::hash(name.data(), name.size())) {}
+    HashedName(std::string_view name, uint64_t itsHash) : text(name), hash(itsHash) {}
+    bool operator==(const HashedName& other) const { return hash == other.hash && text == other.text; }
+
+    struct Hash
+    {
+      size_t operator()(const HashedName& name) const { return size_t(name.hash); }
+    };
+  };
+
+  // One module's part of the placement (Emitter::placeShortDefinitions), made on one thread.
+  struct PlacingModule
+  {
+    static constexpr uint32_t none = ~0u;
+
+    // A line of its declarations, or a definition there (a thunk's) whole.
+    struct Line
+    {
+      std::string_view text;
+      uint32_t name;        // the name it is for: its place in names
+      uint32_t next = none; // the next line for the same name (a global and its comdat)
+      bool local = false;   // the name is private to the module (Emitter::localLine)
+      bool thunk = false;
+    };
+    struct Name
+    {
+      uint32_t first = none, last = none; // the lines for it
+      uint32_t node = none;               // a name private to the module: its node, after the definitions'
+    };
+    std::vector<Line> lines;
+    FlatMap<HashedName, Name, HashedName::Hash> names; // those that the lines are for and the private ones (none is erased: a place stays)
+    std::vector<std::string_view> defined;             // per definition: the name it defines, in its text
+    std::vector<char> leftOut;                         // per definition: folding left it out
+    std::vector<uint64_t> used;                        // the hashes of the names each of the others uses (Definition::names), in turn
+
+    // Its units: per definition, its own (none: it stays, or is left out); per unit its definitions, the lines it takes with it,
+    // the lines of its code and, by their numbers among all modules' units, the units it calls. (Unit u's part of a list is from
+    // [u] to [u + 1].)
+    std::vector<uint32_t> unitOf, sizes;
+    std::vector<uint32_t> definitions, definitionsFrom, taken, takenFrom, callees, calleesFrom;
+    std::vector<std::pair<HashedName, uint32_t>> named; // the names its units define, by the shard of the names' table
+    std::vector<uint32_t> namedFrom;
+    uint32_t first = 0; // its first unit's number among all modules'
+    std::vector<std::pair<std::string_view, unsigned>> placed; // the names it adds to Shared::placedIn
+
+    uint32_t units() const { return uint32_t(sizes.size()); }
+    static Span<const uint32_t> partOf(const std::vector<uint32_t>& list, const std::vector<uint32_t>& from, uint32_t u)
+    {
+      return {list.data() + from[u], from[u + 1] - from[u]};
+    }
+  };
+
+  // A unit that several modules call, in the order of the lists of them.
+  struct CalledUnit
+  {
+    static constexpr size_t listed = 8, digits = 3;
+    uint64_t callers[listed / 4] = {}; // the first modules that call it, from 1 (0: no more), sixteen bits each
+    uint32_t module = 0, unit = 0;     // its number among all modules' units
+    uint32_t size = 0, hash = 0;
+
+    bool operator<(const CalledUnit& other) const
+    {
+      return callers[0] != other.callers[0] ? callers[0] < other.callers[0] : callers[1] != other.callers[1] ? callers[1] < other.callers[1] : unit < other.unit;
+    }
+    // Its list's entry at depth, and after the list its hash's digits.
+    uint32_t at(size_t depth) const
+    {
+      return depth < listed ? uint32_t(callers[depth / 4] >> (48 - 16 * (depth % 4))) & 0xFFFF : hash >> (4 * (digits - 1 - (depth - listed))) & 15;
+    }
+  };
+}
+
 auto codegen::Emitter::placeShortDefinitions(unsigned threads) -> void
 {
+  constexpr uint32_t none = PlacingModule::none;
   for (unsigned k = 0; k < moduleCount; ++k)
   {
     sh.placedHere[k].clear();
     sh.placedDecls[k].clear();
     sh.movedOut[k].clear();
+    sh.placedAway[k].clear();
   }
-  sh.placedIn.clear();
-  sh.placedAway.clear();
   unsigned importable = sh.importableModules;
   if (!importable)
-    return;
-  // The instances folding left out (Shared::folded, folded before they are placed) are in no module: none is placed or
-  // calls, and a call of one is a call of the one kept, whose module defines it as an alias of that one (moduleText).
-  auto leftOut = [&](const Shared::Definition& d) { return !sh.folded.empty() && sh.folded.count(d.name) != 0; };
-  // f(k) for every module, on the threads (what each module's part writes is its own; the parts
-  // are joined in module order after).
-  auto forModules = [&](auto&& f)
   {
-    std::atomic<unsigned> next{0};
-    auto run = [&]()
-    {
-      for (unsigned k; (k = next++) < moduleCount;)
-        f(k);
-    };
-    std::vector<std::thread> pool;
-    for (unsigned i = 1; i < std::min(std::max(threads, 1u), moduleCount); ++i)
-      pool.emplace_back(run);
-    run();
-    for (std::thread& t : pool)
-      t.join();
-  };
-  // Every module's declarations by the name each line is for (a global and its comdat).
-  std::vector<NameViewKeyMap<std::vector<std::string_view>>> linesFor(moduleCount);
+    sh.placedIn.clear();
+    return;
+  }
+  // f(k) for every module, on the threads (what each module's part writes is its own; the parts
+  // are joined in module order after). A step that joins them does little: until DATE most of this was one thread's.
+  auto forModules = [&](const auto& f) { forEachOnThreads(threads, moduleCount, [&](size_t k) { f(unsigned(k)); }); };
+  std::vector<PlacingModule> parts(moduleCount);
+  // The table of the units' names, each in the shard its hash says.
+  constexpr size_t shards = 64;
+  // The units that may move: per module after the importable ones, its short definitions
+  // joined with the local names they share (each unit moves whole or not at all). The instances folding left out
+  // (Shared::folded, folded before they are placed) are in no module: none is placed or calls, and a call of one is a call of
+  // the one kept, whose module defines it as an alias of that one (moduleText).
   forModules([&](unsigned k)
   {
+    PlacingModule& p = parts[k];
+    const std::vector<Shared::Definition>& defs = sh.definitions[k];
+    const uint32_t count = uint32_t(defs.size());
+    // The module's declarations by the name each line is for (a global and its comdat).
     forEachLine(moduleDecls[k].text, [&](std::string_view line)
     {
-      if (std::string_view name = definedBy(line); !name.empty())
-        linesFor[k][name].push_back(line);
+      const std::string_view name = definedBy(line);
+      if (name.empty())
+        return;
+      const uint32_t l = uint32_t(p.lines.size());
+      auto place = p.names.try_emplace(HashedName(name)).first;
+      PlacingModule::Name& lines = place->second;
+      (lines.first == none ? lines.first : p.lines[lines.last].next) = l;
+      lines.last = l;
+      p.lines.push_back({line, uint32_t(place - p.names.begin()), none, localLine(line), line.starts_with("define ")});
     });
-  });
-  // The units that may move: per module after the importable ones, its short definitions
-  // joined with the local names they share (each unit moves whole or not at all).
-  struct Unit
-  {
-    unsigned module;
-    std::vector<uint32_t> definitions;           // indices in the module's definitions
-    size_t size = 0;                             // the lines of their code
-    std::vector<std::string_view> lines, locals; // what they name from the module's declarations: copied, moved
-  };
-  std::vector<std::vector<Unit>> unitsIn(moduleCount); // per module, then all of them in module order
-  std::vector<std::vector<std::pair<std::string_view, uint32_t>>> unitNamesIn(moduleCount);
-  std::vector<std::vector<std::string_view>> definedName(moduleCount);
-  forModules([&](unsigned k)
-  {
-    const std::vector<Shared::Definition>& defs = sh.definitions[k];
-    definedName[k].resize(defs.size());
-    for (size_t i = 0; i < defs.size(); ++i)
-      definedName[k][i] = definedBy(std::string_view(defs[i].text).substr(0, defs[i].text.find('\n')));
+    p.leftOut.assign(count, 0);
+    p.unitOf.assign(count, none);
+    p.defined.resize(count);
+    p.definitionsFrom.assign(1, 0);
+    p.takenFrom.assign(1, 0);
+    p.calleesFrom.assign(1, 0);
+    p.namedFrom.assign(shards + 1, 0);
+    std::vector<char> definesLocal(count, 0);
+    size_t uses = 0;
+    for (uint32_t i = 0; i < count; ++i)
+    {
+      const std::string_view header = std::string_view(defs[i].text).substr(0, defs[i].text.find('\n'));
+      p.defined[i] = definedBy(header);
+      definesLocal[i] = !p.defined[i].empty() && localLine(header);
+      p.leftOut[i] = !sh.folded.empty() && sh.folded.count(defs[i].name) != 0;
+      uses += p.leftOut[i] ? 0 : defs[i].names.size();
+    }
+    p.used.reserve(uses);
+    for (uint32_t i = 0; i < count; ++i)
+      if (!p.leftOut[i])
+        for (auto [at, length] : defs[i].names)
+          p.used.push_back(NameHash::hash(defs[i].text.data() + at + 1, length - 1));
     if (k < importable)
       return;
-    std::vector<char> gone(defs.size(), 0); // (left out by folding)
-    for (size_t i = 0; i < defs.size(); ++i)
-      gone[i] = leftOut(defs[i]);
     // A local name moves with every definition that names it, and the local names its line
     // names with it: the definitions and local names joined that way move together or stay
     // together. A group stays when one of its definitions is long, or a line that stays (one
     // not local) names one of its local names.
-    NameViewKeyMap<uint32_t> localNode;
-    for (auto& [name, lines] : linesFor[k])
-      for (std::string_view line : lines)
-        if (localLine(line))
-          localNode.emplace(name, 0);
-    for (size_t i = 0; i < defs.size(); ++i)
-      if (!definedName[k][i].empty() && localLine(std::string_view(defs[i].text).substr(0, defs[i].text.find('\n'))))
-        localNode.emplace(definedName[k][i], 0);
-    uint32_t nodes = uint32_t(defs.size());
-    for (auto& [name, node] : localNode)
-      node = nodes++;
+    uint32_t nodes = count;
+    auto local = [&](PlacingModule::Name& name)
+    {
+      if (name.node == none)
+        name.node = nodes++;
+      return name.node;
+    };
+    for (const PlacingModule::Line& line : p.lines)
+      if (line.local)
+        local(p.names.begin()[line.name].second);
+    std::vector<uint32_t> ownNode(count, none);
+    for (uint32_t i = 0; i < count; ++i)
+      if (definesLocal[i])
+        ownNode[i] = local(p.names.try_emplace(HashedName(p.defined[i])).first->second);
+    const auto* named = p.names.begin(); // (all are there now)
     std::vector<uint32_t> parent(nodes);
     std::iota(parent.begin(), parent.end(), 0u);
     auto find = [&](uint32_t x)
@@ -1902,286 +1992,341 @@ auto codegen::Emitter::placeShortDefinitions(unsigned threads) -> void
     };
     auto join = [&](uint32_t a, uint32_t b) { parent[find(a)] = find(b); };
     std::vector<char> stays(nodes, 0);
-    for (size_t i = 0; i < defs.size(); ++i)
+    // What each definition and each line names of the module's names, by their places.
+    std::vector<uint32_t> namedBy, namedByFrom{0}, lineNames, lineNamesFrom{0};
+    size_t use = 0;
+    for (uint32_t i = 0; i < count; ++i)
     {
-      if (gone[i])
-        continue;
-      if (auto own = localNode.find(definedName[k][i]); own != localNode.end())
-        join(uint32_t(i), own->second);
-      for (auto [at, length] : defs[i].names)
-        if (auto it = localNode.find(std::string_view(defs[i].text).substr(at + 1, length - 1)); it != localNode.end())
-          join(uint32_t(i), it->second);
-    }
-    for (auto& [name, lines] : linesFor[k])
-      for (std::string_view line : lines)
+      if (!p.leftOut[i])
       {
-        auto self = localNode.find(name);
-        bool isLocal = self != localNode.end() && localLine(line);
-        irNamesIn(line, [&](size_t at, size_t length)
-        {
-          if (auto it = localNode.find(line.substr(at + 1, length - 1)); it != localNode.end())
+        if (ownNode[i] != none)
+          join(i, ownNode[i]);
+        for (auto [at, length] : defs[i].names)
+          if (auto it = p.names.find(HashedName(std::string_view(defs[i].text).substr(at + 1, length - 1), p.used[use++])); it != p.names.end())
           {
-            if (isLocal)
-              join(self->second, it->second);
-            else
-              stays[it->second] = 1;
+            namedBy.push_back(uint32_t(it - named));
+            if (it->second.node != none)
+              join(i, it->second.node);
           }
-        });
       }
+      namedByFrom.push_back(uint32_t(namedBy.size()));
+    }
+    for (const PlacingModule::Line& line : p.lines)
+    {
+      irNamesIn(line.text, [&](size_t at, size_t length)
+      {
+        auto it = p.names.find(HashedName(line.text.substr(at + 1, length - 1)));
+        if (it == p.names.end())
+          return;
+        lineNames.push_back(uint32_t(it - named));
+        if (it->second.node == none)
+          return;
+        if (line.local)
+          join(named[line.name].second.node, it->second.node);
+        else
+          stays[it->second.node] = 1;
+      });
+      lineNamesFrom.push_back(uint32_t(lineNames.size()));
+    }
     for (uint32_t x = 0; x < nodes; ++x)
       if (stays[x])
         stays[find(x)] = 1;
     // (a definition's own lines, not its --debug-info metadata, `!N = ...` after them: with them counted,
     // a release build with debug information placed other definitions than one without, and ThinLTO
     // made other code of the game, 49 KB more, thread E 2026-11-07)
-    auto codeLines = [](const std::string& text)
-    {
-      size_t lines = 0;
-      for (size_t at = 0; at < text.size();)
+    std::vector<uint32_t> sizes(count, 0);
+    for (uint32_t i = 0; i < count; ++i)
+      if (!p.leftOut[i])
       {
-        size_t end = text.find('\n', at);
-        if (end == std::string::npos)
-          break;
-        lines += text[at] != '!';
-        at = end + 1;
-      }
-      return lines;
-    };
-    std::vector<size_t> sizes(defs.size(), 0);
-    for (size_t i = 0; i < defs.size(); ++i)
-      if (!gone[i])
-      {
-        sizes[i] = codeLines(defs[i].text);
-        if (definedName[k][i].empty() || sizes[i] > shortLines)
-          stays[find(uint32_t(i))] = 1;
+        sizes[i] = defs[i].text.codeLines();
+        if (p.defined[i].empty() || sizes[i] > shortLines)
+          stays[find(i)] = 1;
       }
     // What each definition names from the module's declarations, and what those name in turn:
     // copied with it, or (a local name of its group) moved with it. A local name of another
     // group reached through a copied line keeps the definition's group where it is.
-    std::vector<std::vector<std::string_view>> lines(defs.size()), locals(defs.size());
-    for (size_t i = 0; i < defs.size(); ++i)
+    std::vector<uint32_t> reached, reachedFrom(count, 0), reachedEnd(count, 0), seen(p.names.size(), none), work;
+    for (uint32_t i = 0; i < count; ++i)
     {
-      uint32_t group = find(uint32_t(i));
-      if (gone[i] || stays[group])
+      const uint32_t group = find(i);
+      if (p.leftOut[i] || stays[group])
         continue;
-      std::vector<std::string_view> work;
-      NameViewKeySet seen;
-      for (auto [at, length] : defs[i].names)
-        work.push_back(std::string_view(defs[i].text).substr(at + 1, length - 1));
+      reachedFrom[i] = uint32_t(reached.size());
+      work.assign(namedBy.begin() + namedByFrom[i], namedBy.begin() + namedByFrom[i + 1]);
       while (!work.empty())
       {
-        std::string_view n = work.back();
+        const uint32_t n = work.back();
         work.pop_back();
-        if (!seen.insert(n).second)
+        if (seen[n] == i)
           continue;
-        if (auto it = localNode.find(n); it != localNode.end() && find(it->second) != group)
+        seen[n] = i;
+        if (const uint32_t node = named[n].second.node; node != none && find(node) != group)
         {
           stays[group] = 1;
           break;
         }
-        if (auto it = linesFor[k].find(n); it != linesFor[k].end())
-          for (std::string_view line : it->second)
-          {
-            (localLine(line) ? locals[i] : lines[i]).push_back(line);
-            irNamesIn(line, [&](size_t at, size_t length) { work.push_back(line.substr(at + 1, length - 1)); });
-          }
+        for (uint32_t l = named[n].second.first; l != none; l = p.lines[l].next)
+        {
+          reached.push_back(l);
+          work.insert(work.end(), lineNames.begin() + lineNamesFrom[l], lineNames.begin() + lineNamesFrom[l + 1]);
+        }
       }
+      reachedEnd[i] = uint32_t(reached.size());
     }
-    std::unordered_map<uint32_t, uint32_t> unitOfGroup;
-    for (size_t i = 0; i < defs.size(); ++i)
+    // The groups that move are the units, in the order of their first definitions.
+    std::vector<uint32_t> unitOfGroup(nodes, none);
+    for (uint32_t i = 0; i < count; ++i)
     {
-      uint32_t group = find(uint32_t(i));
-      if (gone[i] || stays[group])
+      const uint32_t group = find(i);
+      if (p.leftOut[i] || stays[group])
         continue;
-      auto [it, added] = unitOfGroup.emplace(group, uint32_t(unitsIn[k].size()));
-      if (added)
-        unitsIn[k].push_back({k, {}, 0, {}, {}});
-      Unit& u = unitsIn[k][it->second];
-      u.definitions.push_back(uint32_t(i));
-      u.size += sizes[i];
-      u.lines.insert(u.lines.end(), lines[i].begin(), lines[i].end());
-      u.locals.insert(u.locals.end(), locals[i].begin(), locals[i].end());
-      unitNamesIn[k].push_back({definedName[k][i], it->second});
+      uint32_t& u = unitOfGroup[group];
+      if (u == none)
+      {
+        u = p.units();
+        p.sizes.push_back(0);
+        p.definitionsFrom.push_back(0);
+        p.takenFrom.push_back(0);
+      }
+      p.unitOf[i] = u;
+      p.sizes[u] += sizes[i];
+      ++p.definitionsFrom[u + 1];
+      p.takenFrom[u + 1] += reachedEnd[i] - reachedFrom[i];
     }
-  });
-  std::vector<Unit> units;
-  NameViewKeyMap<uint32_t> unitOf; // a unit's definition's name -> the unit
-  for (unsigned k = 0; k < moduleCount; ++k)
-  {
-    uint32_t first = uint32_t(units.size());
-    for (Unit& u : unitsIn[k])
-      units.push_back(std::move(u));
-    for (auto [name, local] : unitNamesIn[k])
-      unitOf.emplace(name, first + local);
-  }
-  // (an instance left out is called as the one kept)
-  for (const auto& [kept, aliases] : sh.foldedInto)
-    if (auto it = unitOf.find(std::string_view(kept).substr(1)); it != unitOf.end())
+    std::partial_sum(p.definitionsFrom.begin(), p.definitionsFrom.end(), p.definitionsFrom.begin());
+    std::partial_sum(p.takenFrom.begin(), p.takenFrom.end(), p.takenFrom.begin());
+    p.definitions.resize(p.definitionsFrom.back());
+    p.taken.resize(p.takenFrom.back());
+    std::vector<uint32_t> nextDefinition = p.definitionsFrom, nextTaken = p.takenFrom;
+    std::vector<std::pair<HashedName, uint32_t>> names; // (an instance left out is called as the one kept)
+    for (uint32_t i = 0; i < count; ++i)
     {
-      uint32_t unit = it->second;
-      for (const std::string& alias : aliases)
-        unitOf.emplace(std::string_view(alias).substr(1), unit);
+      const uint32_t u = p.unitOf[i];
+      if (u == none)
+        continue;
+      p.definitions[nextDefinition[u]++] = i;
+      std::copy(reached.begin() + reachedFrom[i], reached.begin() + reachedEnd[i], p.taken.begin() + nextTaken[u]);
+      nextTaken[u] += reachedEnd[i] - reachedFrom[i];
+      names.push_back({HashedName(p.defined[i]), u});
+      if (auto kept = sh.foldedInto.find(defs[i].name); kept != sh.foldedInto.end())
+        for (const std::string& alias : kept->second)
+          names.push_back({HashedName(std::string_view(alias).substr(1)), u});
     }
+    for (const auto& [name, u] : names)
+      ++p.namedFrom[name.hash % shards + 1];
+    std::partial_sum(p.namedFrom.begin(), p.namedFrom.end(), p.namedFrom.begin());
+    std::vector<uint32_t> nextNamed = p.namedFrom;
+    p.named.resize(names.size());
+    for (const auto& entry : names)
+      p.named[nextNamed[entry.first.hash % shards]++] = entry;
+  });
+  uint32_t units = 0;
+  for (PlacingModule& p : parts)
+  {
+    p.first = units;
+    units += p.units();
+  }
+  std::vector<FlatMap<HashedName, uint32_t, HashedName::Hash>> unitNames(shards); // the name of a unit's definition -> the unit
+  forEachOnThreads(threads, shards, [&](size_t s)
+  {
+    size_t count = 0;
+    for (const PlacingModule& p : parts)
+      count += p.namedFrom[s + 1] - p.namedFrom[s];
+    unitNames[s].reserve(count);
+    for (const PlacingModule& p : parts)
+      for (uint32_t n = p.namedFrom[s]; n < p.namedFrom[s + 1]; ++n)
+        unitNames[s].try_emplace(p.named[n].first, p.first + p.named[n].second);
+  });
+  auto unitNamed = [&](const HashedName& name)
+  {
+    const auto& shard = unitNames[name.hash % shards];
+    auto it = shard.find(name);
+    return it == shard.end() ? none : it->second;
+  };
   // The modules each unit's definitions are called from: those of the definitions that stay
   // (or the module's declarations' thunks) naming one directly, and those a unit naming one is
   // called from. A bit per module. (A vtable or another constant names functions and calls none: ThinLTO imports it without
   // them. Counted as calls, a popular constructor's vtable had every module call all its class's functions, and what those call:
   // one importable module then held a quarter of the code that several modules call.)
-  auto thunk = [](std::string_view line) { return line.starts_with("define "); };
-  size_t words = (moduleCount + 63) / 64;
-  std::vector<uint64_t> callers(units.size() * words, 0);
-  std::vector<std::vector<uint32_t>> callees(units.size());
-  std::vector<std::vector<uint32_t>> calledFrom(moduleCount);                 // per module: the units it calls
-  std::vector<std::vector<std::pair<uint32_t, uint32_t>>> unitCalls(moduleCount); // per module: unit -> unit it calls
+  const size_t words = (moduleCount + 63) / 64;
+  std::vector<std::atomic<uint64_t>> callers(units * words);
+  std::vector<Span<const uint32_t>> calleesOf(units);
+  auto calledFrom = [&](uint32_t unit, unsigned k)
+  {
+    std::atomic<uint64_t>& word = callers[unit * words + k / 64];
+    if (const uint64_t bit = uint64_t(1) << (k % 64); !(word.load(std::memory_order_relaxed) & bit))
+      word.fetch_or(bit, std::memory_order_relaxed);
+  };
   forModules([&](unsigned k)
   {
+    PlacingModule& p = parts[k];
     const std::vector<Shared::Definition>& defs = sh.definitions[k];
-    for (size_t i = 0; i < defs.size(); ++i)
-    {
-      if (leftOut(defs[i]))
-        continue;
-      auto self = unitOf.find(definedName[k][i]);
-      for (auto [at, length] : defs[i].names)
-        if (auto it = unitOf.find(std::string_view(defs[i].text).substr(at + 1, length - 1)); it != unitOf.end())
-        {
-          if (self == unitOf.end())
-            calledFrom[k].push_back(it->second);
-          else if (self->second != it->second)
-            unitCalls[k].push_back({self->second, it->second});
-        }
-    }
-    for (auto& [name, lines] : linesFor[k])
-      for (std::string_view line : lines)
-        if (thunk(line))
-          irNamesIn(line, [&](size_t at, size_t length)
+    std::vector<std::pair<uint32_t, uint32_t>> calls; // a unit of the module's -> a unit it calls
+    size_t use = 0;
+    for (uint32_t i = 0; i < defs.size(); ++i)
+      if (!p.leftOut[i])
+        for (auto [at, length] : defs[i].names)
+          if (const uint32_t callee = unitNamed(HashedName(std::string_view(defs[i].text).substr(at + 1, length - 1), p.used[use++])); callee != none)
           {
-            if (auto it = unitOf.find(line.substr(at + 1, length - 1)); it != unitOf.end() && it->first != name)
-              calledFrom[k].push_back(it->second);
-          });
-  });
-  for (unsigned k = 0; k < moduleCount; ++k)
-  {
-    for (uint32_t u : calledFrom[k])
-      callers[u * words + k / 64] |= uint64_t(1) << (k % 64);
-    for (auto [from, to] : unitCalls[k])
-      callees[from].push_back(to);
-  }
-  // What a thunk that a unit takes with it calls is called from wherever the unit is.
-  for (uint32_t u = 0; u < units.size(); ++u)
-    for (std::string_view line : units[u].lines)
-      if (thunk(line))
+            if (p.unitOf[i] == none)
+              calledFrom(callee, k);
+            else if (callee != p.first + p.unitOf[i])
+              calls.push_back({p.unitOf[i], callee});
+          }
+    std::vector<std::pair<uint32_t, uint32_t>> thunkCalls; // a thunk's line -> a unit it calls (by line)
+    for (uint32_t l = 0; l < p.lines.size(); ++l)
+      if (const std::string_view line = p.lines[l].text; p.lines[l].thunk)
         irNamesIn(line, [&](size_t at, size_t length)
         {
-          if (auto it = unitOf.find(line.substr(at + 1, length - 1)); it != unitOf.end() && it->second != u)
-            callees[u].push_back(it->second);
+          if (const uint32_t callee = unitNamed(HashedName(line.substr(at + 1, length - 1))); callee != none)
+          {
+            thunkCalls.push_back({l, callee});
+            calledFrom(callee, k);
+          }
         });
-  for (std::vector<uint32_t>& c : callees)
+    // What a thunk that a unit takes with it calls is called from wherever the unit is.
+    if (!thunkCalls.empty())
+      for (uint32_t u = 0; u < p.units(); ++u)
+        for (uint32_t l : PlacingModule::partOf(p.taken, p.takenFrom, u))
+          if (p.lines[l].thunk && !p.lines[l].local)
+            for (auto it = std::lower_bound(thunkCalls.begin(), thunkCalls.end(), std::pair<uint32_t, uint32_t>(l, 0)); it != thunkCalls.end() && it->first == l; ++it)
+              if (it->second != p.first + u)
+                calls.push_back({u, it->second});
+    p.calleesFrom.assign(p.units() + 1, 0);
+    for (auto [from, to] : calls)
+      ++p.calleesFrom[from + 1];
+    std::partial_sum(p.calleesFrom.begin(), p.calleesFrom.end(), p.calleesFrom.begin());
+    std::vector<uint32_t> next = p.calleesFrom;
+    p.callees.resize(calls.size());
+    for (auto [from, to] : calls)
+      p.callees[next[from]++] = to;
+    for (uint32_t u = 0; u < p.units(); ++u)
+      calleesOf[p.first + u] = PlacingModule::partOf(p.callees, p.calleesFrom, u);
+  });
+  // Unit u's callers call what it calls too, and so on. (On all threads at once: the thread that adds a caller to a unit hands it
+  // on to what that one calls, so all are handed on once every thread is done, in whichever order.)
+  auto handOn = [&](uint32_t u, std::vector<uint32_t>& work)
   {
-    std::sort(c.begin(), c.end());
-    c.erase(std::unique(c.begin(), c.end()), c.end());
-  }
-  std::vector<uint32_t> work;
-  std::vector<char> queued(units.size(), 0);
-  auto propagate = [&]()
-  {
+    work.assign(1, u);
     while (!work.empty())
     {
-      uint32_t u = work.back();
+      u = work.back();
       work.pop_back();
-      queued[u] = 0;
-      for (uint32_t c : callees[u])
+      for (uint32_t c : calleesOf[u])
       {
         bool grew = false;
         for (size_t w = 0; w < words; ++w)
-        {
-          uint64_t now = callers[c * words + w] | callers[u * words + w];
-          grew = grew || now != callers[c * words + w];
-          callers[c * words + w] = now;
-        }
-        if (grew && !queued[c])
-        {
-          queued[c] = 1;
+          if (const uint64_t bits = callers[u * words + w].load(std::memory_order_relaxed); bits & ~callers[c * words + w].load(std::memory_order_relaxed))
+            grew = (bits & ~callers[c * words + w].fetch_or(bits, std::memory_order_relaxed)) != 0 || grew;
+        if (grew)
           work.push_back(c);
-        }
       }
     }
   };
-  for (uint32_t u = 0; u < units.size(); ++u)
+  forModules([&](unsigned k)
   {
-    work.push_back(u);
-    queued[u] = 1;
-  }
-  propagate();
+    std::vector<uint32_t> work;
+    for (uint32_t u = 0; u < parts[k].units(); ++u)
+      handOn(parts[k].first + u, work);
+  });
   // A unit nothing calls (a virtual function, one whose address is taken) stays where it was
   // emitted, and calls from there.
-  for (uint32_t u = 0; u < units.size(); ++u)
-    if (std::all_of(&callers[u * words], &callers[u * words] + words, [](uint64_t w) { return w == 0; }))
-    {
-      callers[u * words + units[u].module / 64] |= uint64_t(1) << (units[u].module % 64);
-      work.push_back(u);
-      queued[u] = 1;
-    }
-  propagate();
+  std::vector<char> uncalled(units, 0);
+  forModules([&](unsigned k)
+  {
+    for (uint32_t u = parts[k].first; u < parts[k].first + parts[k].units(); ++u)
+      uncalled[u] = std::all_of(&callers[u * words], &callers[u * words] + words, [](const std::atomic<uint64_t>& w) { return w.load(std::memory_order_relaxed) == 0; });
+  });
+  forModules([&](unsigned k)
+  {
+    std::vector<uint32_t> work;
+    for (uint32_t u = parts[k].first; u < parts[k].first + parts[k].units(); ++u)
+      if (uncalled[u])
+      {
+        calledFrom(u, k);
+        handOn(u, work);
+      }
+  });
   // The importable module of each unit that several modules call. The units are in the order of the modules that call them,
   // each its list of them, so that those the same modules call, and what they call in turn, are together, and the order is
   // cut into the importable modules by size. It is cut between groups (the units whose lists begin alike, of as many modules
   // as make a group small): an edit that changes a function's size moves the cuts by its few lines, and none passes a group.
   // Those that the same modules call, more than a small group (what every module calls), are in the order of a hash of what
   // their names have in common (Shared::homeKey), whose first digits go on with their lists.
-  std::vector<unsigned> importableOf(units.size(), 0);
+  std::vector<unsigned> goesTo(units, 0); // the module that each unit is placed in: its importable one first
   {
-    constexpr size_t listed = 8, digits = 3;
-    std::vector<std::array<unsigned, listed + digits>> list(units.size()); // the first modules that call each, from 1 (0: no more)
-    std::vector<uint32_t> order;
-    size_t total = 0;
-    for (uint32_t u = 0; u < units.size(); ++u)
+    std::vector<std::vector<CalledUnit>> called(moduleCount);
+    forModules([&](unsigned k)
     {
-      list[u].fill(0);
-      size_t n = 0;
-      for (size_t w = 0; w < words; ++w)
-        for (uint64_t bits = callers[u * words + w]; bits != 0 && n < listed; bits &= bits - 1)
-          list[u][n++] = unsigned(w * 64 + std::countr_zero(bits)) + 1;
-      if (n < 2)
-        continue;
-      order.push_back(u);
-      total += units[u].size;
+      for (uint32_t u = parts[k].first; u < parts[k].first + parts[k].units(); ++u)
+      {
+        CalledUnit c;
+        size_t n = 0;
+        for (size_t w = 0; w < words; ++w)
+          for (uint64_t bits = callers[u * words + w].load(std::memory_order_relaxed); bits != 0 && n < CalledUnit::listed; bits &= bits - 1, ++n)
+            c.callers[n / 4] |= std::min<uint64_t>(w * 64 + std::countr_zero(bits) + 1, 0xFFFF) << (48 - 16 * (n % 4));
+        if (n < 2)
+          continue;
+        c.module = k;
+        c.unit = u;
+        c.size = parts[k].sizes[u - parts[k].first];
+        called[k].push_back(c);
+      }
+      std::sort(called[k].begin(), called[k].end());
+    });
+    // The modules' lists, each sorted, merged two by two.
+    std::vector<CalledUnit> order, merged;
+    std::vector<size_t> runs{0};
+    size_t total = 0;
+    for (const std::vector<CalledUnit>& list : called)
+    {
+      order.insert(order.end(), list.begin(), list.end());
+      runs.push_back(order.size());
+      for (const CalledUnit& c : list)
+        total += c.size;
     }
-    std::stable_sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) { return list[a] < list[b]; });
+    merged.resize(order.size());
+    while (runs.size() > 2)
+    {
+      std::vector<size_t> longer{0};
+      for (size_t r = 2; r < runs.size() + 1; r += 2)
+        longer.push_back(runs[std::min(r, runs.size() - 1)]);
+      forEachOnThreads(threads, longer.size() - 1, [&](size_t m)
+      {
+        auto from = order.begin() + runs[2 * m], middle = order.begin() + runs[2 * m + 1], end = order.begin() + longer[m + 1];
+        std::merge(from, middle, middle, end, merged.begin() + runs[2 * m]);
+      });
+      order.swap(merged);
+      runs.swap(longer);
+    }
     const size_t small = total / (size_t(importable) * 8);
     size_t before = 0; // the lines of the groups already placed
     auto place = [&](auto& self, size_t from, size_t end, size_t depth) -> void
     {
       size_t size = 0;
       for (size_t i = from; i < end; ++i)
-        size += units[order[i]].size;
-      if (size <= small || depth == listed + digits)
+        size += order[i].size;
+      if (size <= small || depth == CalledUnit::listed + CalledUnit::digits)
       {
         unsigned to = unsigned(std::min<size_t>(importable - 1, (before + size / 2) * importable / std::max<size_t>(total, 1)));
         for (size_t i = from; i < end; ++i)
-          importableOf[order[i]] = to;
+          goesTo[order[i].unit] = to;
         before += size;
         return;
       }
-      if (depth == listed)
+      if (depth == CalledUnit::listed)
       {
-        std::vector<std::pair<uint32_t, uint32_t>> byHash; // the hash's first digits, and the unit
         for (size_t i = from; i < end; ++i)
         {
-          const std::string_view name = definedName[units[order[i]].module][units[order[i]].definitions.front()];
-          byHash.push_back({uint32_t(uint64_t(std::hash<std::string_view>()(Shared::homeKey(name))) >> (64 - 4 * digits)), order[i]});
+          const PlacingModule& p = parts[order[i].module];
+          const std::string_view name = p.defined[p.definitions[p.definitionsFrom[order[i].unit - p.first]]];
+          order[i].hash = uint32_t(uint64_t(std::hash<std::string_view>()(Shared::homeKey(name))) >> (64 - 4 * CalledUnit::digits));
         }
-        std::sort(byHash.begin(), byHash.end());
-        for (size_t i = from; i < end; ++i)
-        {
-          auto [hash, u] = byHash[i - from];
-          order[i] = u;
-          for (size_t d = 0; d < digits; ++d)
-            list[u][listed + d] = hash >> (4 * (digits - 1 - d)) & 15;
-        }
+        std::sort(order.begin() + from, order.begin() + end, [](const CalledUnit& a, const CalledUnit& b) { return a.hash != b.hash ? a.hash < b.hash : a.unit < b.unit; });
       }
       for (size_t i = from, next; i < end; i = next)
       {
-        for (next = i; next < end && list[order[next]][depth] == list[order[i]][depth];)
+        for (next = i; next < end && order[next].at(depth) == order[i].at(depth);)
           ++next;
         self(self, i, next, depth + 1);
       }
@@ -2189,66 +2334,133 @@ auto codegen::Emitter::placeShortDefinitions(unsigned threads) -> void
     place(place, 0, order.size(), 0);
   }
   // Where each unit goes, then what it takes with it.
-  std::vector<NameViewKeySet> own(moduleCount); // what each module's declarations define or declare
   forModules([&](unsigned k)
   {
-    for (auto& [name, lines] : linesFor[k])
-      own[k].insert(name);
-  });
-  std::vector<std::map<std::string, std::string>> needed(moduleCount); // per module: sigil and name -> the line placed in it
-  for (const Unit& u : units)
-  {
-    const uint64_t* bits = &callers[(&u - units.data()) * words];
-    unsigned count = 0, only = 0;
-    for (size_t w = 0; w < words; ++w)
+    const PlacingModule& p = parts[k];
+    for (uint32_t u = 0; u < p.units(); ++u)
     {
-      count += unsigned(std::popcount(bits[w]));
-      if (bits[w])
-        only = unsigned(w * 64 + std::countr_zero(bits[w]));
-    }
-    unsigned to = count == 0 ? u.module : count == 1 ? only : importableOf[size_t(&u - units.data())];
-    if (to == u.module)
-      continue;
-    bool clash = false; // (a local name the module it would go to has a line of its own for)
-    for (std::string_view line : u.locals)
-      clash = clash || own[to].count(definedBy(line));
-    if (clash)
-      continue;
-    for (uint32_t i : u.definitions)
-    {
-      const Shared::Definition& d = sh.definitions[u.module][i];
-      sh.placedHere[to].push_back(&d);
-      sh.placedAway.insert(&d);
-      sh.placedIn["@" + std::string(definedName[u.module][i])] = to;
-    }
-    for (std::string_view line : u.locals)
-    {
-      needed[to][std::string(line.substr(0, 1)) + std::string(definedBy(line))] = std::string(line) + "\n";
-      sh.movedOut[u.module].push_back(line); // (its module has it no longer)
-    }
-    for (std::string_view line : u.lines)
-      if (!own[to].count(definedBy(line)))
-      {
-        std::string& text = needed[to][std::string(line.substr(0, 1)) + std::string(definedBy(line))];
-        if (text.empty())
-          text = std::string(line) + "\n";
-      }
-  }
-  for (unsigned k = 0; k < moduleCount; ++k)
-  {
-    std::sort(sh.movedOut[k].begin(), sh.movedOut[k].end(), [](std::string_view a, std::string_view b) { return a.data() < b.data(); });
-    sh.movedOut[k].erase(std::unique(sh.movedOut[k].begin(), sh.movedOut[k].end(),
-                                     [](std::string_view a, std::string_view b) { return a.data() == b.data(); }),
-                         sh.movedOut[k].end());
-    for (auto& [key, text] : needed[k])
-    {
-      // (not a declaration of what is now defined here)
-      const unsigned* in = sh.moduleDefining("@" + key.substr(1));
-      if (text.starts_with("declare ") && in && *in == k)
+      unsigned count = 0, only = 0;
+      for (size_t w = 0; w < words; ++w)
+        if (const uint64_t bits = callers[(p.first + u) * words + w].load(std::memory_order_relaxed))
+        {
+          count += unsigned(std::popcount(bits));
+          only = unsigned(w * 64 + std::countr_zero(bits));
+        }
+      unsigned& to = goesTo[p.first + u];
+      to = count == 0 ? k : count == 1 ? only : to;
+      if (to == k)
         continue;
-      sh.placedDecls[k] += text;
+      for (uint32_t l : PlacingModule::partOf(p.taken, p.takenFrom, u)) // (a local name the module it would go to has a line of its own for)
+        if (p.lines[l].local)
+          if (auto there = parts[to].names.find(p.names.begin()[p.lines[l].name].first); there != parts[to].names.end() && there->second.first != none)
+          {
+            to = k;
+            break;
+          }
     }
-  }
+  });
+  std::vector<std::vector<std::pair<unsigned, uint32_t>>> arriving(moduleCount); // per module: the units placed in it, each its module and which there
+  for (unsigned k = 0; k < moduleCount; ++k)
+    for (uint32_t u = 0; u < parts[k].units(); ++u)
+      if (const unsigned to = goesTo[parts[k].first + u]; to != k)
+        arriving[to].push_back({k, u});
+  // placedIn has nearly all of them already where an edit's build places again.
+  const NameKeyMap<unsigned>& placedBefore = sh.placedIn;
+  std::vector<char> stands(placedBefore.size(), 0);
+  forModules([&](unsigned k)
+  {
+    PlacingModule& p = parts[k];
+    std::vector<char>& away = sh.placedAway[k];
+    std::vector<std::string_view>& moved = sh.movedOut[k];
+    for (uint32_t u = 0; u < p.units(); ++u)
+    {
+      const unsigned to = goesTo[p.first + u];
+      if (to == k)
+        continue;
+      away.resize(p.defined.size(), 0);
+      for (uint32_t i : PlacingModule::partOf(p.definitions, p.definitionsFrom, u))
+      {
+        away[i] = 1;
+        const std::string_view name(p.defined[i].data() - 1, p.defined[i].size() + 1); // (with its `@`)
+        if (auto it = placedBefore.find(name); it != placedBefore.end() && it->second == to)
+          stands[it - placedBefore.begin()] = 1;
+        else
+          p.placed.push_back({name, to});
+      }
+      for (uint32_t l : PlacingModule::partOf(p.taken, p.takenFrom, u))
+        if (p.lines[l].local)
+          moved.push_back(p.lines[l].text); // (its module has it no longer)
+    }
+    std::sort(moved.begin(), moved.end(), [](std::string_view a, std::string_view b) { return a.data() < b.data(); });
+    moved.erase(std::unique(moved.begin(), moved.end(), [](std::string_view a, std::string_view b) { return a.data() == b.data(); }), moved.end());
+  });
+  std::vector<std::string> placedNoMore;
+  for (size_t n = 0; n < stands.size(); ++n)
+    if (!stands[n])
+      placedNoMore.push_back(placedBefore.begin()[n].first);
+  for (const std::string& name : placedNoMore)
+    sh.placedIn.erase(name);
+  size_t added = 0;
+  for (const PlacingModule& p : parts)
+    added += p.placed.size();
+  sh.placedIn.reserve(sh.placedIn.size() + added);
+  for (const PlacingModule& p : parts)
+    for (auto [name, to] : p.placed)
+      sh.placedIn[name] = to;
+  forModules([&](unsigned to)
+  {
+    // The lines that the units bring, one of each kind for a name: of a comdat, a global, a function.
+    struct Brought
+    {
+      std::string_view name;
+      std::array<std::string_view, 3> lines;
+    };
+    std::vector<Brought> brought;
+    FlatMap<HashedName, uint32_t, HashedName::Hash> broughtFor;
+    const auto& own = parts[to].names; // what the module's declarations define or declare
+    size_t size = 0;
+    for (auto [k, u] : arriving[to])
+    {
+      const PlacingModule& p = parts[k];
+      for (uint32_t i : PlacingModule::partOf(p.definitions, p.definitionsFrom, u))
+        sh.placedHere[to].push_back(&sh.definitions[k][i]);
+      for (uint32_t l : PlacingModule::partOf(p.taken, p.takenFrom, u))
+      {
+        const PlacingModule::Line& line = p.lines[l];
+        const HashedName& name = p.names.begin()[line.name].first;
+        if (!line.local)
+          if (auto it = own.find(name); it != own.end() && it->second.first != none)
+            continue;
+        auto [place, isNew] = broughtFor.try_emplace(name, uint32_t(brought.size()));
+        if (isNew)
+          brought.push_back({name.text, {}});
+        std::string_view& text = brought[place->second].lines[line.text[0] == '$' ? 0 : line.text[0] == '@' ? 1 : 2];
+        if (!line.local && !text.empty())
+          continue;
+        size += line.text.size() + 1;
+        text = line.text;
+      }
+    }
+    std::sort(brought.begin(), brought.end(), [](const Brought& a, const Brought& b) { return a.name < b.name; });
+    std::string& decls = sh.placedDecls[to];
+    decls.reserve(size);
+    for (size_t kind = 0; kind < 3; ++kind)
+      for (const Brought& b : brought)
+      {
+        const std::string_view line = b.lines[kind];
+        if (line.empty())
+          continue;
+        if (line.starts_with("declare ")) // (not a declaration of what is now defined here)
+        {
+          const std::string_view name = definedBy(line);
+          if (const unsigned* in = sh.moduleDefining(std::string_view(name.data() - 1, name.size() + 1)); in && *in == to)
+            continue;
+        }
+        decls += line;
+        decls += '\n';
+      }
+  });
+  forModules([&](unsigned k) { parts[k] = PlacingModule(); }); // (freed on the threads)
 }
 
 auto codegen::Emitter::modulePieces(unsigned k, const std::string& prefix, bool instancePiece, std::string* errors, Shared::PieceTrace* trace) -> ModulePieces
@@ -2294,7 +2506,7 @@ auto codegen::Emitter::modulePieces(unsigned k, const std::string& prefix, bool 
       state[i] |= ProgramOwned;
     if (!sh.folded.empty() && sh.folded.count(d.name))
       state[i] |= LeftOut;
-    if (!sh.placedAway.empty() && sh.placedAway.count(&d))
+    if (!sh.placedAway[k].empty() && sh.placedAway[k][i])
       state[i] |= PlacedAway;
   }
   NameViewKeySet programNames, programPrivate; // (an instance piece's: what its program piece defines)

@@ -179,33 +179,6 @@ static void takeOutAt(std::vector<T>& list, const std::vector<uint32_t>& places)
   list.erase(list.begin() + kept, list.end());
 }
 
-// work(i), or work(i, the thread's number), for each i below count, on so many threads at most. A bad_alloc on any of them is
-// thrown here once all are done, as a loop on one thread throws it.
-template<typename F>
-static void forEachOnThreads(unsigned threads, size_t count, const F& work)
-{
-  std::atomic<size_t> next{0};
-  std::atomic<bool> outOfMemory{false};
-  auto take = [&](unsigned thread)
-  {
-    try
-    {
-      for (size_t i; (i = next++) < count;)
-        if constexpr (std::is_invocable_v<const F&, size_t, unsigned>)
-          work(i, thread);
-        else
-          work(i);
-    }
-    catch (const std::bad_alloc&)
-    {
-      outOfMemory = true;
-    }
-  };
-  onThreads(unsigned(std::max<size_t>(1, std::min<size_t>(threads, count))), take);
-  if (outOfMemory)
-    throw std::bad_alloc();
-}
-
 // How many threads emit a level of so many functions: one of a few is one thread's (waking another takes 50 us, a tenth of what
 // many a function takes), and until 2026-12-29 one of up to 63 was. The last levels of the game's debug build, each asked for
 // by the one before, took 24 ms so.
@@ -977,8 +950,9 @@ static uint64_t placedInputsOf(Emitter& e, const Shared& sh, unsigned k, uint64_
       for (const std::string& name : it->second)
         addText(2, name);
   };
-  for (const Shared::Definition& d : sh.definitions[k])
-    if (!sh.placedAway.count(&d) && !sh.folded.count(d.name))
+  const std::vector<char>& away = sh.placedAway[k];
+  for (size_t i = 0; i < sh.definitions[k].size(); ++i)
+    if (const Shared::Definition& d = sh.definitions[k][i]; (away.empty() || !away[i]) && !sh.folded.count(d.name))
       addDefinition(d);
   for (const Shared::Definition* d : sh.placedHere[k])
     addDefinition(*d);

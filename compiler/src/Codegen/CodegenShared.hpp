@@ -448,7 +448,7 @@ namespace codegen
     // more often, and is then no name the linker looks up there.
     static std::string_view homeKey(std::string_view name);
     // The module that defines a function: where it was placed, else where it was emitted; null if none.
-    const unsigned* moduleDefining(const std::string& name) const
+    const unsigned* moduleDefining(std::string_view name) const
     {
       if (auto it = placedIn.find(name); it != placedIn.end())
         return &it->second;
@@ -508,6 +508,7 @@ namespace codegen
       keptModuleEntries.resize(moduleCount);
       placedHere.resize(moduleCount);
       placedDecls.resize(moduleCount);
+      placedAway.resize(moduleCount);
       movedOut.resize(moduleCount);
       latePieces.resize(moduleCount);
     }
@@ -995,7 +996,7 @@ namespace codegen
     std::vector<std::vector<const Definition*>> placedHere; // per module: the definitions placed in it
     std::vector<std::string> placedDecls;                    // per module: what they name from where they were emitted
     NameKeyMap<unsigned> placedIn;      // a placed definition's name -> its module
-    std::unordered_set<const Definition*> placedAway;        // the definitions placed in another module than their own
+    std::vector<std::vector<char>> placedAway;               // per module: which of its definitions are placed in another (empty: none)
     std::vector<std::vector<std::string_view>> movedOut;     // per module: its declarations' lines placed in another (static locals)
     // Held to add a definition (definitions, definedIn, declareLines: only added to while functions
     // are emitted, read once they all are), and to name a constant (constantName).

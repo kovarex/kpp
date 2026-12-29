@@ -8,6 +8,7 @@
 // definitions' ids and placeholders written in by the rules here; kir's reader reads the pieces themselves by the same
 // rules (Kir/KirReader.cpp), so that its module of them is its module of that text.
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <memory>
@@ -197,6 +198,26 @@ public:
   uint32_t debugIds() const { return kept ? kept->debugIds : 0; }
   // Its text's hash (NameHash).
   uint64_t hash() const { return kept ? kept->hash : NameHash::hash("", 0); }
+  // The lines of its code, not its metadata's (`!N = ...` after it): counted at the first question.
+  uint32_t codeLines() const
+  {
+    if (!kept)
+      return 0;
+    if (uint32_t counted = kept->codeLines.load(std::memory_order_relaxed))
+      return counted - 1;
+    uint32_t lines = 0;
+    const char* const end = kept->text.data() + kept->text.size();
+    for (const char* at = kept->text.data(); at != end;)
+    {
+      const char* to = static_cast<const char*>(memchr(at, '\n', size_t(end - at)));
+      if (!to)
+        break;
+      lines += *at != '!';
+      at = to + 1;
+    }
+    kept->codeLines.store(lines + 1, std::memory_order_relaxed);
+    return lines;
+  }
   // The keys of the `!T` it names, sorted, each once; of the `!G`, in the order of its text with its metadata first.
   const uint64_t* typeKeys() const { return kept ? kept->keys.data() : nullptr; }
   size_t typeKeyCount() const { return kept ? kept->typeCount : 0; }
@@ -211,6 +232,7 @@ private:
     uint32_t debugIds = 0;
     uint32_t typeCount = 0;
     std::vector<uint64_t> keys; // the types', then the globals'
+    mutable std::atomic<uint32_t> codeLines{0}; // and 1 (0: not counted)
 
     void scan()
     {

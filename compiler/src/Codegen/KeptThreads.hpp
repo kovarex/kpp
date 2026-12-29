@@ -1,9 +1,14 @@
 #pragma once
-// Codegen's threads: onThreads(n, work), and KeptThreadsScope, which keeps them from one call to the next.
+// Codegen's threads: onThreads(n, work) and forEachOnThreads(n, count, work), and KeptThreadsScope, which keeps them from one call to
+// the next.
 #include "host.hpp"
+#include <algorithm>
+#include <atomic>
 #include <condition_variable>
 #include <deque>
 #include <mutex>
+#include <new>
+#include <type_traits>
 #include <vector>
 
 // The threads of codegen's parallel steps, kept from one step to the next while a build's code is
@@ -189,5 +194,32 @@ namespace codegen
       work(i);
     for (host::LargeStackThread& t : threads)
       host::joinThread(t);
+  }
+
+  // work(i), or work(i, the thread's number), for each i below count, on so many threads at most. A bad_alloc on any of them is
+  // thrown here once all are done, as a loop on one thread throws it.
+  template<typename F>
+  void forEachOnThreads(unsigned threads, size_t count, const F& work)
+  {
+    std::atomic<size_t> next{0};
+    std::atomic<bool> outOfMemory{false};
+    auto take = [&](unsigned thread)
+    {
+      try
+      {
+        for (size_t i; (i = next++) < count;)
+          if constexpr (std::is_invocable_v<const F&, size_t, unsigned>)
+            work(i, thread);
+          else
+            work(i);
+      }
+      catch (const std::bad_alloc&)
+      {
+        outOfMemory = true;
+      }
+    };
+    onThreads(unsigned(std::max<size_t>(1, std::min<size_t>(threads, count))), take);
+    if (outOfMemory)
+      throw std::bad_alloc();
   }
 }
