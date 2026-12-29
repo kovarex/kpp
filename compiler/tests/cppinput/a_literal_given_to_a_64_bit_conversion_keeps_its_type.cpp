@@ -1,4 +1,4 @@
-// cppinput: an argument that a format's 64-bit conversion (%zu, %lld) reads is written size_t(...), a container's size being an int in kpp, but a literal that is no integer: a text, a floating number and nullptr stay what they are, which a check of the arguments' types asks (Unreal's checks of its format strings)
+// cppinput: an argument that a format's 64-bit conversion (%zu, %lld) reads is written size_t(...) or int64_t(...), a container's size being an int in kpp, but a literal that is no integer: a text, a floating number and nullptr stay what they are, which a check of the arguments' types asks (Unreal's checks of its format strings)
 #include <cstddef>
 #include <type_traits>
 

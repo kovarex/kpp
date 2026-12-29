@@ -75,6 +75,7 @@ namespace
     // FileConverter::insertFirst's: the length of the token at its offset, whose own rewrite it goes before; an edit there
     // that rewrites more than that token (a removal of the declaration) drops it (firstDropped)
     uint32_t firstOf = 0;
+    bool closes = false; // an insertion that ends what stands before its offset (FileConverter::insertClosing)
   };
 
   // Whether the insertion sorted[i] (insertFirst's) goes with an edit at its offset that rewrites more than its token.
