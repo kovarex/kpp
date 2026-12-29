@@ -3381,7 +3381,7 @@ auto GlobalScope::Impl::Walker::checkTestDeclaration(FunctionDecl* f) -> void
     auto* declared = static_cast<FunctionDecl*>(d);
     // (a class template's member: the body has the class's parameters, definitionOf's comparison)
     bool member = home->kind == ScopeKind::Class && f->refQualifier == declared->refQualifier && (f->flags & (DF_Const | DF_Volatile)) == (declared->flags & (DF_Const | DF_Volatile)) &&
-                  impl.typeAs(f, declared) == impl.matchedType(declared);
+                  headerFits(f, declared, home->owner) && impl.typeAs(f, declared) == impl.matchedType(declared);
     if (declared->body || (!member && !impl.sameFunction(f, declared)))
       return;
     std::string name = impl.namePartText(f->name.last());

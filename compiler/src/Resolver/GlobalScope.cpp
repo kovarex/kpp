@@ -3328,7 +3328,7 @@ Decl* GlobalScope::definitionOf(Decl* d)
       // the parameters and the method's constness decide.
       auto matches = [&](FunctionDecl* candidate)
       {
-        if (!Impl::sameObjects(candidate, f))
+        if (!Impl::sameObjects(candidate, f) || !Impl::headerFits(candidate, f, cls))
           return false;
         const Ty* ct = impl->typeAs(candidate, f);
         if (ct == ft)
@@ -3373,7 +3373,8 @@ Decl* GlobalScope::definitionOf(Decl* d)
       impl->forEachDeclarationOf(f, symbol, [&](Decl* d)
       {
         if ((bodies.empty() || several) && d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->body && impl->withinAudienceOf(f, d) &&
-            Impl::isFunctionSpecialization(static_cast<FunctionDecl*>(d)) == specialization && impl->typeAs(static_cast<FunctionDecl*>(d), f) == ft)
+            Impl::isFunctionSpecialization(static_cast<FunctionDecl*>(d)) == specialization &&
+            Impl::headerFits(static_cast<FunctionDecl*>(d), f, nullptr) && impl->typeAs(static_cast<FunctionDecl*>(d), f) == ft)
           bodies.push_back(static_cast<FunctionDecl*>(d));
       });
       if (bodies.size() == 1 && impl->definesDeclaration(bodies[0], f, nullptr))
