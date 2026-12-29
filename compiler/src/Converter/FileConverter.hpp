@@ -2555,6 +2555,10 @@
     // insert()'s is inside the replacement and dropped: the opening of what wraps an expression, whose first token
     // may be written otherwise (`s += DIR[0] == '.' ? ...`, `s << (".openttd"[0] == '.' ? ...)`).
     void insertBefore(uint32_t offset, const std::string& s) { edits.push_back({offset, 0, s, true}); }
+    // An insertion that ends what stands before offset, the `)` of what an insertBefore opened: before every other edit
+    // there (a macro's rewrite of the closing parenthesis of its own use), and with the text before it wherever that text
+    // is taken alone (a macro's argument: applyEdits).
+    void insertClosing(uint32_t offset, const std::string& s) { edits.push_back({offset, 0, s, false, 0, true}); }
     // An insertion at a declaration's first token (of tokenLength), after the insertBefore's there (the mark of a
     // definition that moves into its class, which it goes with) and before every other edit there: before the namespace
     // that the token pass qualified a removed using-directive's name with (`implicit UE::Geometry::FMesh::FMesh(int
@@ -3757,6 +3761,8 @@
           noteOperator(static_cast<UnaryExpr*>(n)->op, n->token);
         if (!in.c && (n->kind == NodeKind::UsingAliasDecl || n->kind == NodeKind::VariableDecl))
           collectAliasOfItsName(static_cast<Decl*>(n));
+        if (!in.c && (n->kind == NodeKind::CallExpr || n->kind == NodeKind::FunctionalCastExpr))
+          noteArgumentsAfterTexts(n->kind == NodeKind::CallExpr ? static_cast<CallExpr*>(n)->args : static_cast<FunctionalCastExpr*>(n)->args);
         if (n->kind == NodeKind::NameExpr)
           nameExprTokens.insert(n->token);
         else if (n->kind == NodeKind::LabelStmt)
@@ -3812,11 +3818,13 @@
       // (the printf rewrite's closings after its arguments: after every other edit there)
       edits.insert(edits.end(), backEdits.begin(), backEdits.end());
       // By offset; at the same offset the longest first, so that a removal cancels the edits inside it (but an
-      // insertBefore's insertion first, before the replacement there, and then an insertFirst's).
+      // insertClosing's insertion first, then an insertBefore's, before the replacement there, and then an insertFirst's).
       auto byOffset = [](const Edit& a, const Edit& b)
       {
         if (a.offset != b.offset)
           return a.offset < b.offset;
+        if (a.closes != b.closes)
+          return a.closes;
         if (a.before != b.before)
           return a.before;
         if ((a.firstOf != 0) != (b.firstOf != 0))

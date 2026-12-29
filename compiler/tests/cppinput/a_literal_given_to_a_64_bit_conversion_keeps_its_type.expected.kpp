@@ -1,4 +1,4 @@
-// cppinput: an argument that a format's 64-bit conversion (%zu, %lld) reads is written size_t(...), a container's size being an int in kpp, but a literal that is no integer: a text, a floating number and nullptr stay what they are, which a check of the arguments' types asks
+// cppinput: an argument that a format's 64-bit conversion (%zu, %lld) reads is written size_t(...) or int64_t(...), a container's size being an int in kpp, but a literal that is no integer: a text, a floating number and nullptr stay what they are, which a check of the arguments' types asks
 
 private const auto NAME = "name";
 
@@ -17,5 +17,5 @@ i32 main()
 {
   i32 count = 3;
   i32 changed = integers("%zu", "text") + integers("%llu", 0x1p3) + integers("%zd", "name" " and more");
-  return changed + integers("%zu %lld %d", usize(count), usize(5), -2) - 3;
+  return changed + integers("%zu %lld %d", i64(count), i64(5), -2) - 3;
 }
