@@ -8364,8 +8364,10 @@ auto GlobalScope::Impl::specializationCandidates(FunctionDecl* f) -> std::vector
       candidates.push_back(static_cast<FunctionDecl*>(d));
   };
   forEachDeclarationOf(f, symbol, consider); // (in a file with private names, beyond them too)
-  if (f->parent && f->parent->kind == NodeKind::ClassDecl && f->parent->ownScope)
-    for (FunctionDecl* m : f->parent->ownScope->outOfLineMembers) // `template<> void Box::put<int>(int)`
+  // `template<> void Box::put<int>(int)` (of an enumeration's member template too: until 2026-12-29 every call ran the template
+  // itself, silently. Spec kpp/specialization_of_an_enumerations_member_template_is_run)
+  if (f->parent && (f->parent->kind == NodeKind::ClassDecl || f->parent->kind == NodeKind::EnumDecl) && f->parent->ownScope)
+    for (FunctionDecl* m : f->parent->ownScope->outOfLineMembers)
       consider(m);
   return candidates;
 }
@@ -8609,8 +8611,8 @@ auto GlobalScope::Impl::specializesAnother(FunctionDecl* f, FunctionDecl* spec) 
 auto GlobalScope::Impl::specializedMember(FunctionDecl* spec, bool& untold) -> FunctionDecl*
 {
   untold = false;
-  auto* cls = static_cast<ClassDecl*>(owningClassOf(spec));
-  if (!cls || cls->kind != NodeKind::ClassDecl)
+  Decl* cls = owningClassOf(spec);
+  if (!cls || (cls->kind != NodeKind::ClassDecl && cls->kind != NodeKind::EnumDecl))
     return nullptr;
   TokenScope tokenScope(spec->file ? spec->file->tokens : nullptr, spec->file ? spec->file->text : std::string_view());
   const Ty* written = effectiveParams(cls).empty() ? nullptr : specializedClassOf(spec);
@@ -8622,7 +8624,7 @@ auto GlobalScope::Impl::specializedMember(FunctionDecl* spec, bool& untold) -> F
   const bool ofTemplate = isFunctionSpecialization(spec);
   const uint32_t special = DF_Constructor | DF_Destructor | DF_Conversion;
   bool matched = false;
-  for (Decl* m : cls->members)
+  for (Decl* m : cls->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(cls)->members : static_cast<EnumDecl*>(cls)->members)
   {
     auto* f = m->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(m) : nullptr;
     if (!f || f == spec || (f->flags & special) != (spec->flags & special) || f->templateParams.empty() == ofTemplate ||

@@ -1,0 +1,32 @@
+// spec: an explicit specialization of an enumeration's member template (`template<> i32 Dir::code<f32>(i32) const`, a static one's, one whose arguments its parameters give) is run by the calls of its arguments, at compile time too, as a class's is
+// factorio: none; until 2026-12-29 it was never run, silently: every call ran the template itself
+enum class Dir : u8
+{
+  { North, East, South, West }
+
+  template<typename T> i32 code(i32 k) const;
+  template<typename T> static i32 count(i32 k);
+  template<typename T> static i32 kind(T v);
+  template<typename T> static constexpr i32 width() { return 1; }
+};
+
+template<typename T> i32 Dir::code(i32 k) const { return k; }
+template<typename T> i32 Dir::count(i32 k) { return k; }
+template<typename T> i32 Dir::kind(T v) { return i32(v); }
+
+template<> i32 Dir::code<f32>(i32 k) const { return 10 * k; }
+template<> i32 Dir::count<f32>(i32 k) { return 100 * k; }
+template<> i32 Dir::kind(f32 v) { return 1000 * i32(v); }
+template<> constexpr i32 Dir::width<f32>() { return 4; }
+
+static_assert(Dir::width<f32>() == 4 && Dir::width<i32>() == 1);
+
+i32 main()
+{
+  Dir d = Dir::East;
+  std::println(d.code<f32>(2), " ", d.code<i32>(2));
+  std::println(Dir::count<f32>(2), " ", Dir::count<i32>(2));
+  std::println(Dir::kind(2.0f), " ", Dir::kind(2));
+  std::println(Dir::width<f32>(), " ", Dir::width<i32>());
+  return 0;
+}

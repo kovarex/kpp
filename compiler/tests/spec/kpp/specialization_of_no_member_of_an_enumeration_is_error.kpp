@@ -1,0 +1,19 @@
+// spec: an explicit specialization whose name an enumeration gives is one of a member template that the enumeration declares with its name and its type: another is an error, as in a class
+// factorio: none; until 2026-12-29 it was dropped, silently
+// error: specialization_of_no_member_of_an_enumeration_is_error.kpp:12: error: an explicit specialization of Dir::missing (`template<>`), but no member of Dir has its name and its type
+// error: specialization_of_no_member_of_an_enumeration_is_error.kpp:13: error: an explicit specialization of Dir::count (`template<>`), but no member of Dir has its name and its type
+enum class Dir : u8
+{
+  { North, East }
+
+  template<typename T> static i32 count(i32 k) { return k; }
+};
+
+template<> i32 Dir::missing<f32>(i32 k) { return k; }
+template<> i32 Dir::count<f32>(i32 k, i32 more) { return k + more; }
+template<> i32 Dir::count<f32>(i32 k) { return 2 * k; }
+
+i32 main()
+{
+  return Dir::count<f32>(0);
+}
