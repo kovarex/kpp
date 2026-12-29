@@ -1852,6 +1852,11 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
   // parameters are inside its class, and no member hides them.
   auto hiddenByMember = [&](const Decl* param, Lookup& member)
   {
+    // (most are functions' own: until 2026-12-29 each was looked for in every scope around it and in outOfLineParamClass, 2.4 % of
+    // the processor time of Blender's clean debug build)
+    if (param->kind == NodeKind::TemplateParamDecl)
+      if (auto* p = static_cast<const TemplateParamDecl*>(param); p->of && p->of->kind != NodeKind::ClassDecl && !p->forItsClass)
+        return false;
     Scope* owner = nullptr;
     for (Scope* s = context; s && !owner; s = s->parent)
       if (std::find(s->templateParams.begin(), s->templateParams.end(), param) != s->templateParams.end())

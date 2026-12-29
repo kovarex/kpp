@@ -110,6 +110,7 @@ struct TemplateParamDecl : Decl
   uint32_t name = UINT32_MAX;
   bool isType = true;
   bool isPack = false;
+  bool forItsClass = false; // of a member's definition outside its class template, for that class's own (noteOutOfLineParams)
   Type* valueType = nullptr;
   Node* defaultArg = nullptr;
   Span<Decl*> innerParams;

@@ -29,6 +29,7 @@ auto GlobalScope::Impl::noteOutOfLineParams(const Decl* d, Scope* cls) -> void
     for (size_t k = 0; k < c->templateParams.size() && i < d->templateParams.size(); ++k)
     {
       renamed = renamed || !cls->headerParams.empty() || static_cast<TemplateParamDecl*>(d->templateParams[i])->name != static_cast<TemplateParamDecl*>(c->templateParams[k])->name;
+      static_cast<TemplateParamDecl*>(d->templateParams[i])->forItsClass = true;
       outOfLineParamClass[d->templateParams[i++]] = c;
     }
   if (renamed)
