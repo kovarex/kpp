@@ -1,0 +1,26 @@
+// spec: an explicit specialization of a static member template is static also where an overload of its name is not: a call passes it no object, and its address is a plain function's
+// factorio: none; until 2026-12-29 it took an object, which a call through its address never passed: it read each argument one place off, silently
+struct Scale
+{
+  i32 by = 3;
+
+  template<typename T> i32 of(T v, i32 more);
+  template<typename T> static i32 of(T* v, i32 more);
+};
+
+template<typename T> i32 Scale::of(T v, i32 more) { return this.by * i32(v) + more; }
+template<typename T> i32 Scale::of(T* v, i32 more) { return i32(*v) + more; }
+template<> i32 Scale::of(i32 v, i32 more) { return this.by * 100 * v + more; }
+template<> i32 Scale::of(i32* v, i32 more) { return 10 * *v + more; }
+
+i32 main()
+{
+  Scale scale;
+  i32 n = 2;
+  i64 m = 3;
+  i32 (*special)(i32*, i32) = &Scale::of<i32>;
+  i32 (*other)(i64*, i32) = &Scale::of<i64>;
+  std::println(scale.of(n, 1), " ", scale.of(m, 1), " ", Scale::of(&n, 1), " ", Scale::of(&m, 1));
+  std::println(special(&n, 1), " ", other(&m, 1));
+  return 0;
+}

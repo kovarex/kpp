@@ -1335,47 +1335,6 @@ auto codegen::Emitter::checkLayoutAssert(const GlobalScope::LayoutStaticAssert& 
   error(s, message);
 }
 
-auto codegen::Emitter::settleDefinitionFlags(Span<Decl*> decls) -> void
-{
-  for (Decl* d : decls)
-  {
-    if (d->kind == NodeKind::NamespaceDecl)
-      settleDefinitionFlags(static_cast<NamespaceDecl*>(d)->decls);
-    if (d->kind == NodeKind::ClassDecl)
-    {
-      // (`Flow(Flow&&) noexcept;` in the class and `Flow::Flow(Flow&&) noexcept = default;` outside: the index made the
-      // declaration defaulted too, GlobalScope::settleDefaulted, before the walks read it)
-      settleDefinitionFlags(static_cast<ClassDecl*>(d)->members); // nested classes
-      continue;
-    }
-    if (d->kind != NodeKind::FunctionDecl || static_cast<FunctionDecl*>(d)->name.parts.size() <= 1)
-      continue;
-    auto* def = static_cast<FunctionDecl*>(d);
-    FunctionDecl* declaration = global.declarationOf(def);
-    // `template<> void LuaDefines::setKey<const String&>(lua_State*, ...) {...}`: an explicit
-    // specialisation of a member function template is static when the template is (`static` is
-    // written in the class only, and the declaration lookup matches no template). Without it the
-    // definition took a `this` its callers never pass, and read every argument one off.
-    if (!declaration && def->isTemplate && def->templateParams.empty() && !(def->flags & DF_Static))
-      if (Decl* owner = global.owningClass(def); owner && owner->kind == NodeKind::ClassDecl)
-        if (ClassDecl* cls = classDef(owner, def))
-        {
-          const NamePart& name = def->name.last();
-          bool anyTemplate = false, allStatic = true;
-          for (Decl* m : cls->members)
-            if (m->kind == NodeKind::FunctionDecl && !m->templateParams.empty() && !static_cast<FunctionDecl*>(m)->name.empty())
-              if (const NamePart& mn = static_cast<FunctionDecl*>(m)->name.last(); mn.symbol == name.symbol && mn.special == name.special &&
-                                                                                   mn.opToken == name.opToken)
-              {
-                anyTemplate = true;
-                allStatic = allStatic && (m->flags & DF_Static);
-              }
-          if (anyTemplate && allStatic)
-            def->flags |= DF_Static;
-        }
-  }
-}
-
 auto codegen::Emitter::collectStartupGlobals(Span<Decl*> decls, std::vector<VariableDecl*>& out) -> void
 {
   for (Decl* d : decls)

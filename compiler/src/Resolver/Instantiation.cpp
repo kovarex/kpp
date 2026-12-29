@@ -8606,30 +8606,36 @@ auto GlobalScope::Impl::specializesAnother(FunctionDecl* f, FunctionDecl* spec) 
   return another;
 }
 
-auto GlobalScope::Impl::specializesMember(FunctionDecl* spec) -> bool
+auto GlobalScope::Impl::specializedMember(FunctionDecl* spec, bool& untold) -> FunctionDecl*
 {
+  untold = false;
   auto* cls = static_cast<ClassDecl*>(owningClassOf(spec));
   if (!cls || cls->kind != NodeKind::ClassDecl)
-    return true;
+    return nullptr;
   TokenScope tokenScope(spec->file ? spec->file->tokens : nullptr, spec->file ? spec->file->text : std::string_view());
   const Ty* written = effectiveParams(cls).empty() ? nullptr : specializedClassOf(spec);
   const Subst args = written ? substFor(written) : Subst{};
   const Subst* of = args.empty() ? nullptr : &args;
   const Ty* type = declaredTypeOf(spec, of, 0);
   if (!type || type->kind != TyKind::Function || mentionsUnknown(type))
-    return true; // (said where the type is)
+    return nullptr; // (said where the type is)
   const bool ofTemplate = isFunctionSpecialization(spec);
   const uint32_t special = DF_Constructor | DF_Destructor | DF_Conversion;
+  bool matched = false;
   for (Decl* m : cls->members)
   {
     auto* f = m->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(m) : nullptr;
     if (!f || f == spec || (f->flags & special) != (spec->flags & special) || f->templateParams.empty() == ofTemplate ||
         (!(f->flags & special) && functionSymbol(f->name) != functionSymbol(spec->name)))
       continue;
-    if (ofTemplate ? specializationMatches(f, spec, nullptr) : sameObjects(f, spec) && (declaredTypeOf(f, of, 0) == type || declaredTypeOf(f, of, 0) == declaredTypeOf(spec, nullptr, 0)))
-      return true;
+    if (!(ofTemplate ? specializationMatches(f, spec, nullptr) : sameObjects(f, spec) && (declaredTypeOf(f, of, 0) == type || declaredTypeOf(f, of, 0) == declaredTypeOf(spec, nullptr, 0))))
+      continue;
+    if (!ofTemplate || !specializesAnother(f, spec))
+      return f;
+    matched = true;
   }
-  return false;
+  untold = !matched;
+  return nullptr;
 }
 
 auto GlobalScope::Impl::specializedTemplateOf(FunctionDecl* spec) -> FunctionDecl*

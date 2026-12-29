@@ -2249,7 +2249,6 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
   std::vector<VariableDecl*> startupGlobals;
   for (auto& file : files)
   {
-    e.settleDefinitionFlags(file->decls);
     e.collectFunctions(file->decls, functions);
     if (!file->isImported)
       e.collectStartupGlobals(file->decls, startupGlobals);

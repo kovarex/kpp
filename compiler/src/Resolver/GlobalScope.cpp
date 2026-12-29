@@ -826,11 +826,23 @@ void GlobalScope::finishIndex(unsigned threads)
         Impl::TokenScope tokenScope(f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view());
         impl->reportCheckerError(f->file, f->token, "an explicit specialization of " + writtenName(f) + " that is defaulted is not supported yet: write its body");
       }
-      // (until 2026-12-23 one of no member was dropped, silently: every instance ran the class template's own)
-      else if (Impl::isExplicitSpecialization(f) && !impl->specializesMember(f))
-        impl->reportCheckerError(f->file, f->token,
-                                 "an explicit specialization of " + writtenName(f) + " (`template<>`), but no member of " + writtenName(impl->owningClassOf(f)) +
-                                   " has its name and its type");
+      else if (Impl::isExplicitSpecialization(f))
+      {
+        // `static` and `virtual` are written on the member alone, and a walk, the evaluator and code generation ask for them. (Until
+        // 2026-12-29 the first question that found the specialization for its arguments wrote them here, or code generation as it
+        // began: `this` in a static member's specialization that no code called compiled, silently, one beside an overload that is
+        // not static took an object that a call through its address never passed, and whether a copy of one was static went by
+        // which thread was first. Specs templates/this_in_a_specialization_of_a_static_member_is_error,
+        // templates/specialization_of_a_static_member_beside_one_that_is_not_is_static.)
+        bool untold = false;
+        if (const FunctionDecl* member = impl->specializedMember(f, untold))
+          f->flags |= member->flags & (DF_Static | DF_Virtual);
+        // (until 2026-12-23 one of no member was dropped, silently: every instance ran the class template's own)
+        else if (untold)
+          impl->reportCheckerError(f->file, f->token,
+                                   "an explicit specialization of " + writtenName(f) + " (`template<>`), but no member of " +
+                                     writtenName(impl->owningClassOf(f)) + " has its name and its type");
+      }
       continue;
     }
     Impl::TokenScope tokenScope(f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view());
@@ -2895,7 +2907,6 @@ Decl* GlobalScope::definitionOf(Decl* d, const TemplateArgs& classArgs)
       // `using Item = T;`), as the template's member's is.
       if (impl->declaredTypeOf(candidate, &ws, 0) != ft && impl->declaredTypeOf(candidate, nullptr, 0) != ft)
         continue; // another overload's specialisation
-      candidate->flags |= f->flags & (DF_Static | DF_Virtual);
       if (!candidate->body)
       {
         // Declared first, defined later (through an alias of the instance, `template<> void

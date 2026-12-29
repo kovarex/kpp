@@ -24,12 +24,6 @@
     // the checker's error ("static assertion failed"); a layout that fails reports itself.
     void checkLayoutAssert(const GlobalScope::LayoutStaticAssert& a);
 
-    // Out-of-line member definitions (`void Text::split(...) {}`, `Flow::~Flow() = default;`, those
-    // of class templates too) take `static`, `virtual` and `= default` from their declarations, and
-    // the declarations `= default` from them, before any function is emitted: emitters on several
-    // threads read these flags.
-    void settleDefinitionFlags(Span<Decl*> decls);
-
     // The program's globals that C++ builds at startup whether anything reads them or not: a static
     // member whose initializer registers something (`bool FontBank::loaderRegistered =
     // PrototypeLoader::registerPlainLoader(...)`, read by nobody: the game's prototype loaders were

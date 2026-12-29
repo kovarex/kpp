@@ -1217,9 +1217,10 @@
   std::vector<FunctionDecl*> functionSpecializationsOf(FunctionDecl* f);
   // The specialisations of f's name in its scope or class, those of its overloads among them.
   std::vector<FunctionDecl*> specializationCandidates(FunctionDecl* f);
-  // Whether the class that spec's name gives, an explicit specialization's of a member (`template<> i32 Box<i32>::size()`, or a
-  // member template's), declares a member that it is one of.
-  bool specializesMember(FunctionDecl* spec);
+  // The member that spec, an explicit specialization of one (`template<> i32 Box<i32>::size()`, or of a member template), stands
+  // for in the class that its name gives; null where the class declares none, and where a part of spec's type is not known, told
+  // where the type is (untold is then false).
+  FunctionDecl* specializedMember(FunctionDecl* spec, bool& untold);
   // The explicit specialization that a call of f with these arguments runs in f's place, null where there is none: f's own, a
   // function template's, or for the class template's instance that classSubst (else subst) tells, f its member.
   FunctionDecl* specializationRun(FunctionDecl* f, const Subst& subst, const Subst* classSubst);

@@ -1,0 +1,29 @@
+// spec: `this` in an explicit specialization of a static member function, a class template's or a member template, is an error as in the member itself ([expr.prim.this] 3), whether code calls the specialization or not
+// factorio: none; until 2026-12-29 a specialization took `static` from its member only once something had asked for it by its arguments: these compiled, silently
+// error: this_in_a_specialization_of_a_static_member_is_error.kpp:20: error: `this` in size, a static member function, which has no object
+// error: this_in_a_specialization_of_a_static_member_is_error.kpp:21: error: `this` in made, a static member function, which has no object
+// error: this_in_a_specialization_of_a_static_member_is_error.kpp:22: error: `this` in made, a static member function, which has no object
+template<typename T> struct Box
+{
+  i32 n = 1;
+  static i32 size();
+  i32 own() const;
+  template<typename U> static i32 made(U v) { return i32(v); }
+};
+struct Plain
+{
+  i32 n = 1;
+  template<typename U> static i32 made() { return 1; }
+};
+template<typename T> i32 Box<T>::size() { return 1; }
+template<typename T> i32 Box<T>::own() const { return this.n; }
+template<> i32 Box<f32>::size() { return this.n; }
+template<> template<> i32 Box<f32>::made(i32 v) { return v + this.n; }
+template<> i32 Plain::made<f32>() { return this.n; }
+// This one is called on an object.
+template<> i32 Box<f32>::own() const { return 2 * this.n; }
+
+i32 main()
+{
+  return 0;
+}
