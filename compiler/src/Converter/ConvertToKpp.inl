@@ -4213,6 +4213,26 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       if (isHeader(h))
         collectStdNamesFound(inputs[h].parsed->decls, "", symbols, everyHeaders);
     const ScopeNames passedOn = passedOnStdNames(usingDeclarationTargets, everyHeaders, scopeNames);
+    // (a source file's own in its namespaces, for its names qualified with them: `text::string` after `namespace text { using
+    // std::string; }`, until 2026-12-29 as written, "not declared"; an unnamed one's are found in the whole file, but where
+    // the program has a global of the name)
+    for (size_t k = 0; k < inputs.size(); ++k)
+      if (inputs[k].parsed && !inputs[k].parsed->isImported && !inputs[k].c && !isHeader(k))
+      {
+        std::vector<StdNamesFound> own;
+        collectStdNamesFound(inputs[k].parsed->decls, "", symbols, own, &passedOn);
+        std::erase_if(own, [](const StdNamesFound& f) { return f.key.empty(); });
+        for (StdNamesFound& f : own)
+          if (f.key == "::")
+          {
+            f.key.clear();
+            f.visible.clear();
+            if (auto globals = scopeNames.find("(global)"); globals != scopeNames.end())
+              std::erase_if(f.names, [&](const std::string& name) { return globals->second.count(name) != 0; });
+          }
+        if (!own.empty())
+          headerStdNames[&inputs[k]] = std::move(own);
+      }
     // The namespaces that the using-directives at file scope of a header and of those it includes, directly or not, name:
     // through them a directive after them may find its own (namespaceNominated). Each header's once asked.
     std::map<size_t, std::vector<std::string>> fileScopeKeys;

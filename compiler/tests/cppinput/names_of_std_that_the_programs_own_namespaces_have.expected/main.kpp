@@ -1,0 +1,37 @@
+// cppinput: std's names that a namespace of the program's has by a using-declaration, `using std::NAME;`, `using
+// ::std::NAME;` or `using ::int64_t;`, a number type's or a C function's too, qualified with that namespace, from the
+// global one (`::lib::string`) or by another using-declaration (`using lib::int64_t;`): the library's (until 2026-12-29
+// a number type's declaration was written `using i64;`, a parse error, and `lib::int64_t`, `math::sqrt` and the names
+// of a source file's own namespace stayed, "not declared"). An unnamed namespace's are found bare in the whole file.
+
+namespace text
+{
+  namespace inner {  }
+}
+namespace text { std::String twice(const std::String& one) { return one + one; } }
+
+i64 total = 5000000000;
+std::Vector<std::String> names{"x", "yy"};
+
+template <typename T>
+struct Holds { T value; };
+
+private u16 cut(i32 value) { return static_cast<u16>(value); }
+
+i32 main()
+{
+  lib::Item item{i64(1) << 40, usize(3), u8(300), "n"};
+  Holds<i16> held{i16(70000)};
+  Holds< u8> other{u8(257)};
+  i64 local = static_cast<i64>(total) + (i64)2;
+  char copy[4] = {};
+  std::memcpy(copy, "abc", 4);
+  bool right = item.wide == 1099511627776 && item.count == 3 && item.small == 44 && held.value == 4464 && other.value == 1;
+  right = right && local == 5000000002 && sizeof(i64) == 8 && copy[2] == 'c' && cut(65537) == 1;
+  right = right && names.size() == 2 && text::twice(names[1]) == "yyyy" && std::String("a") == "a";
+  right = right && std::sqrt(2.25) == 1.5 && std::abs(-1.5) == 1.5 && std::max(3, 4) == 4;
+  std::InStringStream in("q");
+  right = right && in.get() == 'q' && in.peek() == std::CharTraits<char>::eof() &&
+          in.get() == std::CharTraits<char>::eof();
+  return right ? 0 : 1;
+}

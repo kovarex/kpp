@@ -427,6 +427,9 @@
         if (name.parts.size() == first + 2 && name.parts[first].symbol != UINT32_MAX && symbols.name(name.parts[first].symbol) == "std" &&
             name.parts[first + 1].symbol != UINT32_MAX && name.parts[first + 1].special == 0)
           in().names.insert(std::string(symbols.name(name.parts[first + 1].symbol)));
+        else if ((name.global || first == 1) && name.parts.size() == first + 1 && name.last().symbol != UINT32_MAX &&
+                 isNumberNameOfC(symbols.name(name.last().symbol)))
+          in().names.insert(std::string(symbols.name(name.last().symbol)));
         else if (passedOn && !name.parts.empty() && name.last().special == 0 && name.last().symbol != UINT32_MAX)
           if (auto here = passedOn->find(prefix.empty() ? "(global)" : prefix); here != passedOn->end())
             if (std::string last(symbols.name(name.last().symbol)); here->second.count(last))

@@ -3418,6 +3418,24 @@
     {"front_inserter", "std::frontInserter"}, {"front_insert_iterator", "std::FrontInsertIterator"},
     {"move_if_noexcept", "std::moveIfNoexcept"}, {"assume_aligned", "std::assumeAligned"}};
 
+  // std's streams and strings of char and wchar_t, whose traits_type is std::char_traits of the character.
+  bool isTextClassOfStd(std::string_view name)
+  {
+    static const std::set<std::string_view> names = {
+      "ios",     "istream",       "ostream",       "iostream",     "ifstream", "ofstream",
+      "fstream", "istringstream", "ostringstream", "stringstream", "string",   "string_view", "wstring", "wstring_view"};
+    return names.count(name) != 0;
+  }
+
+  // C's names of number types, which are kpp's own types (`int64_t` i64): no namespace has one.
+  bool isNumberNameOfC(std::string_view name)
+  {
+    static const std::set<std::string_view> names = {"int8_t",   "int16_t",  "int32_t",  "int64_t",   "uint8_t",
+                                                     "uint16_t", "uint32_t", "uint64_t", "intptr_t",  "intmax_t",
+                                                     "uintptr_t", "uintmax_t", "ptrdiff_t", "size_t"};
+    return names.count(name) != 0;
+  }
+
   // The C standard library's names (ISO C's headers, which C++ has as <cctype>, <cmath>, <cstdio>, ...): a std:: name
   // stdNames has not, which kpp's library declares as C's, global (clib/, core/Memory.kpp) or a C import does, so
   // `std::strcmp` is `strcmp`. Any other unmapped std name keeps its `std::` (an error naming it until the library or

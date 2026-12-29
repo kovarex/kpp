@@ -2891,11 +2891,13 @@
     // through the inline namespaces it is in too (toml's `toml::cxx::` of `toml::toml11_4_4_0::cxx::`: StdNamesFound's
     // visible). Only a name std has under a kpp name of the library, as stdFoundAt's; not one after `::`, `.` or `->`.
     // Of a longer name the NAME may qualify the rest, a member of the library's class (abseil's compare.h, `using
-    // std::strong_ordering;`, and int128.h's `absl::strong_ordering::less`, left as written until 2026-12-22).
+    // std::strong_ordering;`, and int128.h's `absl::strong_ordering::less`, left as written until 2026-12-22). A name after a
+    // `::` of its own is looked up in the global namespace alone (`::lib::string`).
     uint32_t stdFoundQualified(uint32_t i) const
     {
+      const bool global = fromGlobalNamespace(i);
       if (!headerStdNames || headerStdNames->empty() || toks[i].getKind() != TokenKind::Identifier ||
-          foundInWrittenScope(i) || (i > 0 && toks[i - 1].is(P::Tilde)))
+          (foundInWrittenScope(i) && !global) || (i > 0 && toks[i - 1].is(P::Tilde)))
         return UINT32_MAX;
       if (spelling(i) == "std")
         return UINT32_MAX;
@@ -2906,35 +2908,51 @@
       {
         qualifier += std::string(spelling(n)) + "::";
         n += 2;
-        if (stdQualifierFinds(qualifier, std::string(spelling(i)), std::string(spelling(n)), toks[i].offset))
+        if (stdQualifierFinds(qualifier, std::string(spelling(i)), std::string(spelling(n)), toks[i].offset, global))
           return n;
       }
       return UINT32_MAX;
     }
+    // Whether the name at token i is the first after a `::` that nothing qualifies, `return ::lib::f();`.
+    bool fromGlobalNamespace(uint32_t i) const
+    {
+      return i > 0 && toks[i - 1].is(P::ColonColon) &&
+             (i == 1 || !(toks[i - 2].getKind() == TokenKind::Identifier || toks[i - 2].is(P::Greater) ||
+                          toks[i - 2].is(P::Shr) || toks[i - 2].is(P::RParen)));
+    }
     // The token of NAME in the using-declaration at token i, `using std::NAME;` or one of another namespace's `using
-    // std::NAME;` (`using detail::enable_if_t;`), which names the library's; UINT32_MAX for another.
+    // std::NAME;` (`using detail::enable_if_t;`), which names the library's, or in `using ::int64_t;`, a number type's;
+    // UINT32_MAX for another. (`using ::std::int64_t;` too: until 2026-12-29 written `using i64;`, a parse error.)
     uint32_t stdNameOfUsing(uint32_t i) const
     {
       if (!toks[i].is(Kw::using_) || i + 4 >= toks.size())
         return UINT32_MAX;
-      uint32_t name = spelling(i + 1) == "std" && toks[i + 2].is(P::ColonColon) && toks[i + 3].getKind() == TokenKind::Identifier
-                        ? i + 3 : stdFoundQualified(i + 1);
+      const uint32_t first = toks[i + 1].is(P::ColonColon) ? i + 2 : i + 1;
+      uint32_t name = UINT32_MAX;
+      if (spelling(first) == "std" && first + 2 < toks.size() && toks[first + 1].is(P::ColonColon) &&
+          toks[first + 2].getKind() == TokenKind::Identifier)
+        name = first + 2;
+      else if (first == i + 2 && isNumberNameOfC(spelling(first)))
+        name = first;
+      else
+        name = stdFoundQualified(first);
       return name != UINT32_MAX && name + 1 < toks.size() && toks[name + 1].is(P::Semi) ? name : UINT32_MAX;
     }
     // Whether NAME qualified with qualifier (`cxx::`, `a::cxx::`; first is its first name), written at offset, is the
-    // library's name as stdFoundQualified says, for a qualified name in code and in a macro's text alike.
-    bool stdQualifierFinds(const std::string& qualifier, const std::string& first, const std::string& name, uint32_t offset) const
+    // library's name as stdFoundQualified says, for a qualified name in code and in a macro's text alike. C's names, which
+    // std has too, are among them (`math::sqrt`, `lib::int64_t`: until 2026-12-29 as written, "not declared"). global: a
+    // name of the global namespace's.
+    bool stdQualifierFinds(const std::string& qualifier, const std::string& first, const std::string& name, uint32_t offset,
+                           bool global = false) const
     {
       if (!headerStdNames || headerStdNames->empty() || first == "std")
         return false;
-      auto mapped = libraryNameOf(name);
-      if (mapped == stdNames.end() || mapped->second.compare(0, 5, "std::") != 0)
-        return false;
-      for (std::string around = namespaceAround(offset);;)
+      const bool known = libraryNameOf(name) != stdNames.end() || cStandardLibraryName(name);
+      for (std::string around = global ? std::string() : namespaceAround(offset);;)
       {
         std::string candidate = around + qualifier;
         for (const StdNamesFound& found : *headerStdNames)
-          if ((found.key == candidate || found.visible == candidate) && (found.all || found.names.count(name)))
+          if ((found.key == candidate || found.visible == candidate) && ((found.all && known) || found.names.count(name)))
           {
             auto own = scopeNames ? scopeNames->find(found.key) : ScopeNames::const_iterator();
             return !(scopeNames && own != scopeNames->end() && own->second.count(name));
@@ -6962,6 +6980,8 @@
             counts.add("bare ios_base in classes derived from a stream of the library converted as the library's");
           else if (!qualifiedStd)
             counts.add("bare std names a using-directive or a header's using-declaration finds converted as the library's");
+          if (qualifiedOther != UINT32_MAX && fromGlobalNamespace(i))
+            remove(toks[i - 1].offset, toks[i - 1].length);
           if (qualifiedStd && variants && !variants->all.empty() && (name == "get" || name == "holds_alternative" || name == "get_if" || name == "visit"))
             recordVariantUse(name, i);
           if (name == "source_location" && n + 4 < toks.size() && toks[n + 1].is(P::ColonColon) && spelling(n + 2) == "current" &&
@@ -7195,6 +7215,15 @@
               i = n; // (its template argument's tokens are converted as written)
               continue;
             }
+          }
+          if (n + 2 < toks.size() && toks[n + 1].is(P::ColonColon) && spelling(n + 2) == "traits_type" && isTextClassOfStd(name))
+          {
+            // The characters' traits by a stream's or a string's name, `file.peek() == std::ifstream::traits_type::eof()`:
+            // the library's CharTraits (until 2026-12-29 "std::InStream has no member 'traits_type'").
+            replace(t.offset, endOffset(n + 2) - t.offset, name[0] == 'w' ? "std::CharTraits<wchar_t>" : "std::CharTraits<char>");
+            counts.add("traits_type of a stream or a string written std::CharTraits");
+            i = n + 2;
+            continue;
           }
           if (name == "thread" && n + 2 < toks.size() && toks[n + 1].is(P::ColonColon) && spelling(n + 2) == "hardware_concurrency")
           {

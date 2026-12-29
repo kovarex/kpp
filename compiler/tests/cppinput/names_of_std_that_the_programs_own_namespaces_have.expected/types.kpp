@@ -1,0 +1,8 @@
+namespace lib
+{
+  inline namespace v1 {  }
+  struct Item { i64 wide; usize count; u8 small; std::String name; };
+}
+namespace math
+{
+}

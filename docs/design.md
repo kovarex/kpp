@@ -3304,6 +3304,10 @@ are in clib/, global as C has them, and C's `isnan`, `isinf`, `isfinite` and `si
 written `std::isnan`. In a C source (`--c-sources`) C's math functions stay C's, bare, with each float argument
 converted to double as C converts it: `std::sqrt` is C++'s overloads, a float for a float.
 
+A name of std or of the C library that a namespace of the program has by a using-declaration (`namespace lib { using
+::std::int64_t; using std::sqrt; }`), a source file's own namespaces too, is the library's where the program names it
+through that namespace: `lib::int64_t` is `i64`, `lib::sqrt(x)` `std::sqrt(x)`; the using-declaration goes.
+
 A bare call of the program's own function that is named as one of kpp's library alone (`toString`, `eraseIf`,
 `durationCast`), with an argument of std's, by which kpp finds the library's too, is written with its namespace:
 `::toString(view)`.
