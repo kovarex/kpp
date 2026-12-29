@@ -7096,7 +7096,13 @@ auto GlobalScope::Impl::definesDeclaration(FunctionDecl* def, FunctionDecl* decl
   // (A plain function's type tells it from its overloads, but for the library's types in the C++ that the converter reads,
   // which has none of the library: `void put(const std::vector<int>&)` beside `void put(const std::vector<std::string>&)`.
   // Until 2026-12-22 the first definition of the two was both declarations', which took the default arguments of both.)
-  if (def == declaration || (def->templateParams.empty() && !mentionsUnknown(matchedType(declaration))))
+  if (def == declaration)
+    return true;
+  // (Until 2026-12-29 the first definition of the two was both's: where `template <typename T> i32 Kind::make()` was defined before `i32
+  // Kind::make()`, a constant's call of the plain one ran the template's body.)
+  if (!headerFits(def, declaration, cls))
+    return false;
+  if (def->templateParams.empty() && !mentionsUnknown(matchedType(declaration)))
     return true;
   const uint32_t special = DF_Constructor | DF_Destructor | DF_Conversion;
   std::vector<FunctionDecl*> others;

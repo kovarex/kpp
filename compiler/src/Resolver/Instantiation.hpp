@@ -1264,6 +1264,14 @@
   }
   // Either of them.
   static bool isExplicitSpecialization(const FunctionDecl* f) { return isMemberSpecialization(f) || isFunctionSpecialization(f); }
+  // Whether def has the template parameters that a definition of declaration, a function of class cls or a free one, has: as many of its
+  // own, after the class's where it stands outside the class. (`static i32 make();` and `template <typename T> static i32 make();` are two
+  // functions of one type.)
+  static bool headerFits(const FunctionDecl* def, const FunctionDecl* declaration, Decl* cls)
+  {
+    const size_t around = cls && def->parent != cls ? effectiveParams(cls).size() : 0;
+    return isExplicitSpecialization(def) || def->templateParams.size() == around + declaration->templateParams.size();
+  }
   // Whether param, a template's parameter that the code of context has an argument for, is a name in that code: not where an
   // explicit specialization around it stands for the template, whose parameters it does not have (`T` in the body of
   // `template<> i32 size<i32>() {...}` is what the program declares, never the i32 that a call of size<i32> gives).
