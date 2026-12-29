@@ -1,0 +1,70 @@
+// A name that a using-directive in a function's block finds is written with the namespace in which the translation unit finds
+// it, `sound::volume`, where kpp, which sees every file's names, finds another file's beside it: front.cpp's, through the block's
+// second directive. A call whose arguments may bring another function in, and one of the functions of several namespaces, stays
+// bare below using-declarations of those that C++ has there. Until 2026-12-29 the names were left as written: a variable, a type and
+// a function that takes the arguments alike were errors, and front's function was called where it took them better (Scaled(2)
+// of an int, 502 for 104), without a word.
+
+// macro written out at its uses: SOUND_VOLUME
+
+struct Own
+{
+  i32 v = 0;
+};
+private i32 Weigh(Own) { return 5; }
+
+i32 Values()
+{
+  using namespace sound;
+  using namespace front;
+  i32 cells[sound::LIMIT] = {};
+  return sound::volume * 1000 + i32(sizeof(cells) / sizeof(cells[0])) * 10 + (sound::volume + 0);
+}
+
+i32 Types()
+{
+  using namespace sound;
+  using namespace front;
+  using enum sound::Level;
+  sound::Range range;
+  const sound::Box<i32> box{4};
+  return range.to + sound::Range{1}.to * 10 + box.size() * 100 + i32(DEEP) * 1000 + i32(sound::Level::LOW) * 10000;
+}
+
+i32 Calls()
+{
+  using namespace sound;
+  using namespace front;
+  i32 (*scaled)(f64) = &sound::Scaled;
+  return sound::Scaled(2) + sound::Half<i32>(8) + scaled(1);
+}
+
+i32 Several()
+{
+  using ::Weigh;
+  using horn::Weigh;
+  using sound::Weigh;
+  using namespace sound;
+  using namespace horn;
+  using namespace front;
+  return Weigh(Own()) * 100 + Weigh(3) + Weigh(2.5);
+}
+
+namespace app {
+struct Reader
+{
+  i32 Read() const
+  {
+    using namespace sound;
+    using namespace front;
+    return sound::volume + sound::Scaled(1);
+  }
+};
+}  // namespace app
+
+i32 main()
+{
+  if (Values() != 7207 || Types() != 34419 || Calls() != 211 || Several() != 516)
+    return 1;
+  return app::Reader().Read() == 109 && front::Known() == 1513 ? 0 : 2;
+}
