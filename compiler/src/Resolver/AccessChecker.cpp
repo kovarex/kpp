@@ -2467,8 +2467,8 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
       LocalContext room;
       const Ty* u = local ? convertType(v->type, contextOfLocal(v, ctx, room), depth + 1) : t;
       u = u ? types.unqualified(u) : nullptr;
-      if (!u || u->kind != TyKind::Class || types.isDependent(u) || member || (v->flags & (DF_Extern | DF_ExternC)) ||
-          (v->file && v->file->isImported))
+      if (!u || (u->kind != TyKind::Class && u->kind != TyKind::Lambda) || types.isDependent(u) || member ||
+          (v->flags & (DF_Extern | DF_ExternC)) || (v->file && v->file->isImported))
         return std::nullopt;
       return asRead(constEmpty(u, true, depth + 1), false, depth);
     }

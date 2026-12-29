@@ -1,0 +1,129 @@
+// spec: a constant expression makes the closure of a lambda without a lambda-capture of nothing, as a program does: a variable without an initializer, `F{}`, `F()` and an empty list, which a parameter, a member, an array's element or an assignment is given ([expr.prim.lambda.closure] 15, [expr.const] 5). A pointer to the function of such a closure calls the lambda, whose object no code makes with it
+// factorio: none; until 2026-12-29 no constant made one, "static assertion whose condition the compiler cannot evaluate yet", and the pointer named a function that was never emitted, an error of LLVM's
+extern "C" i32 printf(const char* format, ...);
+
+private constexpr auto adds = [](i32 value) { return value + 1; };
+
+private template<typename T>
+struct WithoutConst
+{
+  using Type = T;
+};
+
+template<typename T>
+struct WithoutConst<const T>
+{
+  using Type = T;
+};
+
+using Adds = typename WithoutConst<decltype(adds)>::Type;
+
+template<typename F>
+struct Holder
+{
+  F held;
+  i32 value = 4;
+  constexpr i32 run() const { return this.held(this.value); }
+};
+
+template<typename F>
+class Owner
+{
+public:
+  constexpr Owner() : f() {}
+  constexpr Owner(F given) : f(given) {}
+  constexpr void set(F given) { this.f = given; }
+  constexpr i32 run(i32 value) const { return this.f(value); }
+
+private:
+  F f;
+};
+
+constexpr i32 variables()
+{
+  Adds one;
+  Adds two{};
+  Adds three = {};
+  auto four = Adds{};
+  auto five = Adds();
+  Adds list[3] = {one};
+  return one(1) + two(1) + three(1) + four(1) + five(1) + list[2](1) + Adds{}(1) + Adds()(1);
+}
+
+constexpr i32 assigned()
+{
+  Adds one, two;
+  one = adds;
+  one = {};
+  one = {two};
+  Adds& same = (two = one);
+  Holder<Adds> holder{{}, 7}, other;
+  other = holder;
+  other.held = {};
+  Owner<Adds> owner;
+  owner.set(two);
+  owner.set({});
+  return &same == &two ? other.run() * 10 + owner.run(1) : 0;
+}
+
+constexpr i32 members()
+{
+  Holder<Adds> holder;
+  Holder<Adds> list[2] = {holder};
+  return Holder<Adds>{}.run() * 10 + list[1].run();
+}
+
+constexpr Adds given(Adds f = {})
+{
+  return f;
+}
+
+constexpr Adds none()
+{
+  return {};
+}
+
+template<typename F = Adds>
+constexpr i32 instance(i32 value)
+{
+  F f;
+  f = F{};
+  return F()(value) * 10 + f(value);
+}
+
+constexpr i32 pointed(i32 value)
+{
+  Adds f;
+  i32 (*pointer)(i32) = f;
+  return pointer(value);
+}
+
+constexpr Adds first;
+constexpr Adds second{};
+constexpr Adds third = {};
+
+struct Has
+{
+  static constexpr Adds member{};
+  static constexpr Holder<Adds> holder{};
+};
+
+static_assert(variables() == 16);
+static_assert(assigned() == 82);
+static_assert(members() == 55);
+static_assert(given()(1) + given({})(2) + none()(3) == 9);
+static_assert(instance(1) == 22);
+static_assert(pointed(6) == 7);
+static_assert(first(1) + second(2) + third(3) == 9);
+static_assert(Has::member(1) + Has::holder.run() == 7);
+
+private i32 seed = 1;
+
+i32 main()
+{
+  printf("%d %d %d\n", variables(), assigned(), members());
+  printf("%d %d\n", given()(seed) + given({})(2) + none()(3), instance(seed));
+  printf("%d\n", pointed(seed));
+  printf("%d %d\n", first(seed) + second(2) + third(3), Has::member(seed) + Has::holder.run());
+  return 0;
+}

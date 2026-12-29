@@ -1662,6 +1662,8 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
           return std::nullopt;
         return constEnumConstruct(t, values, depth + 1);
       }
+      if (t && noValue && types.unqualified(t)->kind == TyKind::Lambda)
+        return constEmpty(t, true, depth + 1); // `F{}` of a closure's type
       if (t && types.unqualified(t)->kind == TyKind::Vector)
       {
         // `__m128{x, y, z, w}`, `__m128{}`: the lanes, the rest zero (constVectorFrom); `__m128(v)` of a vector of the
@@ -3207,7 +3209,7 @@ auto GlobalScope::Impl::constListParameter(const Ty* type, BraceInitExpr* list, 
   -> std::optional<std::optional<ConstValue>>
 {
   const Ty* object = !list->text && type && type->isKnown() && !types.isDependent(type) && !mentionsUnknown(type) ? types.unqualified(types.stripRef(type)) : nullptr;
-  if (!object || (object->kind != TyKind::Class && object->kind != TyKind::Array) || isText(object))
+  if (!object || !(isObjectType(object) || object->kind == TyKind::Array) || isText(object))
     return std::nullopt;
   std::optional<ConstValue> made = constInitialize(object, list, ctx, depth + 1, nullptr, true);
   operand.place = made && type->isReference() ? constMaterialize(*made, type->inner) : std::nullopt;
@@ -3939,6 +3941,8 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
       if (const Ty* deduced = types.unqualified(types.stripRef(c->ty));
           deduced->kind == TyKind::Class && deduced->isKnown() && !types.isDependent(deduced) && !mentionsUnknown(deduced))
         t = deduced;
+    if (t && t->kind == TyKind::Lambda && c->args.empty())
+      return constEmpty(t, true, depth + 1); // `F()` of a closure's type
     if (!isObjectType(t) || isUndeducedClassTemplate(t))
       return std::nullopt;
     // `Point()`: value-initialized, `T()` and an alias's too (until 2026-12-22 those chose among the constructors the class
@@ -6747,6 +6751,10 @@ auto GlobalScope::Impl::constEmpty(const Ty* t, bool zero, int depth, const Cons
     return zero ? constConverted(ConstValue::integer(0), t) : std::optional<ConstValue>(ConstValue::unset(t));
   if (t->kind == TyKind::Vector)
     return zero ? constVectorFrom(t, {}, depth + 1) : std::optional<ConstValue>(ConstValue::unset(t)); // `__m128{}`: its lanes zero
+  // The closure of a lambda that captures nothing, which has a default constructor ([expr.prim.lambda.closure] 15). (Until
+  // 2026-12-29 no constant made one from nothing.)
+  if (t->kind == TyKind::Lambda)
+    return closureWithCaptures(t) ? std::nullopt : std::optional<ConstValue>(ConstValue::object(t, {}));
   if (t->kind == TyKind::Array)
   {
     if (t->count == 0)
@@ -8454,6 +8462,8 @@ auto GlobalScope::Impl::constInitializeIn(const Ty* t, Expr* init, const TypeCon
   if (u && u->kind == TyKind::Lambda && !t->isReference())
   {
     // `auto g = f;`, `return f;`, `Held(F f) : f(f) {}`: a closure copied or moved, and with it what it holds.
+    if (init->kind == NodeKind::BraceInitExpr && static_cast<BraceInitExpr*>(init)->args.empty())
+      return constEmpty(u, true, depth + 1, target); // `F f = {};`
     Expr* source = init->kind == NodeKind::BraceInitExpr && static_cast<BraceInitExpr*>(init)->args.size() == 1 ? static_cast<BraceInitExpr*>(init)->args[0] : init;
     std::optional<ConstValue> evaluated;
     if (std::optional<std::optional<ConstValue>> copied = constCopyInit(source, u, ctx, depth, true, false, &evaluated, target))
@@ -16704,7 +16714,8 @@ auto GlobalScope::Impl::constAssign(BinaryExpr* b, const TypeContext& ctx, int d
   const Ty* assigned = b->lhs->ty ? types.unqualified(types.stripRef(b->lhs->ty)) : nullptr;
   const bool takes = constIsScalarOperand(b->rhs) && (b->call == OperatorCall::Function || !assigned || assigned->kind == TyKind::Class);
   // (`a = {5, 6}`: the parameter that the list makes, of the operator function or of the implicit assignment)
-  auto* list = b->rhs->kind == NodeKind::BraceInitExpr && assigned && assigned->kind == TyKind::Class ? static_cast<BraceInitExpr*>(b->rhs) : nullptr;
+  const bool takesList = assigned && (assigned->kind == TyKind::Class || assigned->kind == TyKind::Lambda);
+  auto* list = takesList && b->rhs->kind == NodeKind::BraceInitExpr ? static_cast<BraceInitExpr*>(b->rhs) : nullptr;
   const Ty* listed = !list                                                        ? nullptr
                      : b->call == OperatorCall::Function                          ? constOperatorParameter(b, true, depth)
                      : b->call == OperatorCall::Builtin && P(b->op) == P::Assign ? types.rref(assigned)
