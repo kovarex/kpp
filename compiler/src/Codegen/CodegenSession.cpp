@@ -201,6 +201,14 @@ static void forEachOnThreads(unsigned threads, size_t count, const F& work)
     throw std::bad_alloc();
 }
 
+// How many threads emit a level of so many functions: one of a few is one thread's (waking another takes 50 us, a tenth of what
+// many a function takes), and until 2026-12-29 one of up to 63 was. The last levels of the game's debug build, each asked for
+// by the one before, took 24 ms so.
+static unsigned threadsForLevel(size_t count, unsigned threads)
+{
+  return unsigned(std::min<size_t>(threads, count < 64 ? 1 + count / 4 : count));
+}
+
 // SharedText::finish on `threads` threads, the same text: the entries sorted in parts at once and the parts merged pairwise,
 // level by level (equal entries are the same text, so the order of the merges does not show), then each part copied to its
 // place in the text and freed at once. (On one thread the shared declarations' finish was 12 ms of the game's debug build,
@@ -2447,9 +2455,9 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
           outOfMemory = true;
         }
       };
-      // (a level of few functions is one thread's, which the others help where these ask for many instances)
-      const unsigned used = count < 64 ? 1 : threads;
-      bool forOthers = false;
+      // (the others help where a level's functions ask for many instances)
+      const unsigned used = threadsForLevel(count, threads);
+      std::atomic<bool> forOthers{false};
       auto work = [&](unsigned i)
       {
         orOutOfMemory([&]
@@ -2464,7 +2472,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
         });
         orOutOfMemory([&]
         {
-          if (!global.typeQueuedInstances(used == 1 ? 16 : SIZE_MAX))
+          if (!global.typeQueuedInstances(used < threads ? 16 : SIZE_MAX))
             forOthers = true;
         });
       };
@@ -2535,13 +2543,13 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
           // The largest pieces first, as the stream compiles them (BackEndPool): by the text of the
           // definitions each module has at the barrier, nearly all of them the program functions'.
           std::vector<unsigned> order(sh.moduleCount);
+          std::iota(order.begin(), order.end(), 0u);
           std::vector<size_t> written(sh.moduleCount);
-          for (unsigned k = 0; k < sh.moduleCount; ++k)
+          forEachOnThreads(threads, sh.moduleCount, [&](size_t k)
           {
-            order[k] = k;
             for (const Shared::Definition& d : sh.definitions[k])
               written[k] += d.text.size();
-          }
+          });
           std::stable_sort(order.begin(), order.end(), [&](unsigned a, unsigned b) { return written[a] > written[b]; });
           std::atomic<unsigned> nextPiece{0};
           auto assemblePieces = [&](unsigned)
@@ -6761,7 +6769,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       for (size_t k; (k = next++) < level.size();)
         emitInstantiation(*emitters[i], level[k]);
     };
-    onThreads(level.size() < 64 ? 1u : session.threads, work);
+    onThreads(threadsForLevel(level.size(), session.threads), work);
     if (depth == 0)
       for (auto& em : emitters)
         for (const auto& [name, request] : em->levelRequests)
