@@ -1,0 +1,144 @@
+// spec: templates / a class template's instance whose pack is empty has its static assertions and its declarations checked where the program looks into it, as every other instance has
+// found 2026-12-29: none of them was: `Row<>` has no arguments, and kpp took it for the template itself; the program ran
+// error: the_instance_of_an_empty_pack_is_checked_as_every_other_is_error.kpp:27: error: static assertion failed: "held" (0 > 0) (in Held)
+// error: the_instance_of_an_empty_pack_is_checked_as_every_other_is_error.kpp:34: error: static assertion failed: "asked" (0 > 0) (in Asked)
+// error: the_instance_of_an_empty_pack_is_checked_as_every_other_is_error.kpp:37: error: static assertion failed: "named" (0 > 0) (in Named)
+// error: the_instance_of_an_empty_pack_is_checked_as_every_other_is_error.kpp:44: error: static assertion failed: "kinds" (0 > 0) (in Kinds)
+// error: the_instance_of_an_empty_pack_is_checked_as_every_other_is_error.kpp:47: error: static assertion failed: "made" (0 > 0) (in Made)
+// error: the_instance_of_an_empty_pack_is_checked_as_every_other_is_error.kpp:50: error: static assertion failed: "under" (0 > 0) (in Under)
+// error: the_instance_of_an_empty_pack_is_checked_as_every_other_is_error.kpp:53: error: static assertion failed: "part" (0 > 0) (in Part)
+// error: the_instance_of_an_empty_pack_is_checked_as_every_other_is_error.kpp:56: error: static assertion failed: "measured" (0 > 0) (in Measured)
+// error: the_instance_of_an_empty_pack_is_checked_as_every_other_is_error.kpp:59: error: static assertion failed: "passed" (0 > 0) (in Passed)
+// error: the_instance_of_an_empty_pack_is_checked_as_every_other_is_error.kpp:62: error: static assertion failed: "moved" (0 > 0) (in Moved)
+// error: the_instance_of_an_empty_pack_is_checked_as_every_other_is_error.kpp:65: error: static assertion failed: "reached" (0 > 0) (in Reached)
+// error: the_instance_of_an_empty_pack_is_checked_as_every_other_is_error.kpp:69: error: static assertion failed: "found" (0 > 0) (in Found)
+// error: the_instance_of_an_empty_pack_is_checked_as_every_other_is_error.kpp:73: error: static assertion failed: "chosen" (0 > 0) (in Chosen)
+// error: the_instance_of_an_empty_pack_is_checked_as_every_other_is_error.kpp:80: error: static assertion failed: "kept" (0 > 0) (in Kept)
+// error: the_instance_of_an_empty_pack_is_checked_as_every_other_is_error.kpp:89: error: static assertion failed: "inner" (0 > 0) (in Inner)
+// error: the_instance_of_an_empty_pack_is_checked_as_every_other_is_error.kpp:98: error: static assertion failed: "in" (0 > 0) (in In)
+// error: the_instance_of_an_empty_pack_is_checked_as_every_other_is_error.kpp:108: error: First has no member 'Type' (in Ts = )
+// error: the_instance_of_an_empty_pack_is_checked_as_every_other_is_error.kpp:110: error: First has no member 'Type' (in Ts = )
+// error: the_instance_of_an_empty_pack_is_checked_as_every_other_is_error.kpp:112: error: First has no member 'Type' (in Ts = )
+// error: the_instance_of_an_empty_pack_is_checked_as_every_other_is_error.kpp:114: error: First has no member 'Type' (in Ts = )
+// error: the_instance_of_an_empty_pack_is_checked_as_every_other_is_error.kpp:127: error: say says override and overrides no virtual function in Over (one that overrides in some instances alone says `override(condition)`): remove `override`
+// error: the_instance_of_an_empty_pack_is_checked_as_every_other_is_error.kpp:134: error: Quiet has no member 'v' (in Ts = )
+
+// (each use has a class template of its own)
+template <typename... Ts> struct Held { static_assert(sizeof...(Ts) > 0, "held"); i32 v = 1; };
+i32 held()
+{
+  Held<> r;
+  return r.v;
+}
+
+template <typename... Ts> struct Asked { static_assert(sizeof...(Ts) > 0, "asked"); constexpr static i32 VALUE = 1; };
+i32 asked() { return Asked<>::VALUE; }
+
+template <typename... Ts> struct Named { static_assert(sizeof...(Ts) > 0, "named"); using Inner = i32; };
+i32 named()
+{
+  typename Named<>::Inner x = 1;
+  return x;
+}
+
+template <typename... Ts> struct Kinds { static_assert(sizeof...(Ts) > 0, "kinds"); enum class Kind { First, Second }; };
+i32 kinds() { return i32(Kinds<>::Kind::Second); }
+
+template <typename... Ts> struct Made { static_assert(sizeof...(Ts) > 0, "made"); static i32 make() { return 1; } };
+i32 made() { return Made<>::make(); }
+
+template <typename... Ts> struct Under { static_assert(sizeof...(Ts) > 0, "under"); i32 v = 1; };
+struct Derived : Under<> { i32 w = 2; };
+
+template <typename... Ts> struct Part { static_assert(sizeof...(Ts) > 0, "part"); i32 v = 1; };
+struct Whole { Part<> part; };
+
+template <typename... Ts> struct Measured { static_assert(sizeof...(Ts) > 0, "measured"); i32 v = 1; };
+i32 measured() { return i32(sizeof(Measured<>)); }
+
+template <typename... Ts> struct Passed { static_assert(sizeof...(Ts) > 0, "passed"); i32 v = 1; };
+i32 pass(const Passed<>& p) { return p.v; }
+
+template <typename... Ts> struct Moved { static_assert(sizeof...(Ts) > 0, "moved"); i32 v = 1; };
+const Moved<>* move(const Moved<>* p) { return p + 1; }
+
+template <typename... Ts> struct Reached { static_assert(sizeof...(Ts) > 0, "reached"); i32 v = 1; };
+i32 reach(const Reached<>* p) { return p->v; }
+
+// (a call that looks for functions of the argument's class)
+template <typename... Ts> struct Found { static_assert(sizeof...(Ts) > 0, "found"); i32 v = 1; };
+template <typename U> i32 count(U* p) { return p == nullptr; }
+i32 found(Found<>* p) { return count(p); }
+
+template <typename... Ts> struct Chosen { static_assert(sizeof...(Ts) > 0, "chosen"); i32 v = 1; };
+i32 chosen()
+{
+  std::Conditional<false, i32, Chosen<>> x;
+  return x.v;
+}
+
+template <typename... Ts> struct Kept { static_assert(sizeof...(Ts) > 0, "kept"); i32 v = 1; };
+template <typename T> struct Keeper { T kept; };
+i32 kept()
+{
+  Keeper<Kept<>> k;
+  return k.kept.v;
+}
+
+// An instance of a pack that a template around it leaves empty.
+template <typename... Ts> struct Inner { static_assert(sizeof...(Ts) > 0, "inner"); i32 v = 1; };
+template <typename T, typename... Rest> i32 rest()
+{
+  Inner<Rest...> r;
+  return r.v;
+}
+i32 outer() { return rest<i32>(); }
+
+// A class in such an instance, and an enumeration.
+template <typename... Ts> struct Around { struct In { static_assert(sizeof...(Ts) > 0, "in"); i32 v = 1; }; };
+i32 around()
+{
+  typename Around<>::In i;
+  return i.v;
+}
+
+// What its declarations write.
+template <typename... Ts> struct First {};
+template <typename T, typename... Rest> struct First<T, Rest...> { using Type = T; };
+template <typename... Ts> struct Member { typename First<Ts...>::Type first; static i32 one() { return 1; } };
+i32 member() { return Member<>::one(); }
+template <typename... Ts> struct Takes { i32 v = 1; i32 take(typename First<Ts...>::Type) const { return 1; } };
+i32 takes(const Takes<>& t) { return t.v; }
+template <typename... Ts> struct Gives { i32 v = 1; typename First<Ts...>::Type give() const; };
+i32 gives(const Gives<>& g) { return g.v; }
+template <typename... Ts> struct Names { i32 v = 1; using Type = typename First<Ts...>::Type; };
+i32 names(const Names<>& n) { return n.v; }
+
+struct Quiet { i32 q = 1; };
+class Loud
+{
+public:
+  virtual ~Loud() {}
+  virtual i32 say() const { return 1; }
+};
+template <typename... Ts> class Over : public std::Conditional<(sizeof...(Ts) > 0), Loud, Quiet>
+{
+public:
+  virtual i32 say() const override { return 2; }
+  i32 v = 1;
+};
+i32 over(const Over<>& o) { return o.v; }
+
+template <typename... Ts> struct Brings : std::Conditional<(sizeof...(Ts) > 0), Held<i32>, Quiet>
+{
+  using std::Conditional<(sizeof...(Ts) > 0), Held<i32>, Quiet>::v;
+};
+i32 brings(const Brings<>& b) { return b.q; }
+
+i32 main()
+{
+  Derived d;
+  Whole w;
+  std::println(held() + asked() + named() + kinds() + made() + d.w + w.part.v + measured() + chosen() + kept() + outer() + around());
+  return 0;
+}

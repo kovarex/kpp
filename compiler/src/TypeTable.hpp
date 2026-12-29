@@ -281,13 +281,15 @@ public:
   // which has to be complete there, with the declarations of its members and its static_asserts ([temp.inst] 2, 3); a type that
   // only names it (`Node<T>* next;`, an argument of another's) does not. Likewise an instance's enumeration, whose members are
   // declarations as a class's are (design.md 8.4). Many ask, most of them again. True: this thread leaves it, for one of the three
-  // reasons below, and nobody has looked into it yet (GlobalScope::Impl::lookInto).
+  // reasons below, and nobody has looked into it yet (GlobalScope::Impl::lookInto). Until 2026-12-29 the instance whose pack, its
+  // one parameter, is empty was none here, as it has no arguments: nothing checked the declarations and the static_asserts of
+  // `Row<>`, SILENT.
   bool lookInto(const Ty* t)
   {
-    return (t->kind == TyKind::Class || t->kind == TyKind::Enum) && !t->args.empty() &&
-           !std::atomic_ref<uint8_t>(t->lookedInto).load(std::memory_order_relaxed) && !lookIntoFirst(t);
+    return (t->kind == TyKind::Class || t->kind == TyKind::Enum) && !std::atomic_ref<uint8_t>(t->lookedInto).load(std::memory_order_relaxed) &&
+           !lookIntoFirst(t);
   }
-  static bool isLookedInto(const Ty* t) { return std::atomic_ref<uint8_t>(t->lookedInto).load(std::memory_order_relaxed); }
+  static bool isLookedInto(const Ty* t) { return std::atomic_ref<uint8_t>(t->lookedInto).load(std::memory_order_relaxed) == 1; }
   // Those looked into so far, without qualifiers, from the from-th on, in the order they first were.
   std::vector<const Ty*> instancesLookedInto(size_t from = 0);
   // The instance's enumeration that this thread describes for a debugger (Emitter::debugTypeNodes), without qualifiers. That is no use
