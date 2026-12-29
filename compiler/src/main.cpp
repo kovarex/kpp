@@ -145,6 +145,9 @@ static int compilerMain(int argc, char** argv)
     return runServer(argv[2], argv[3], argv[4], compile);
   if (argc == 2 && std::string(argv[1]) == "--stop-all-servers")
     return stopAllServers();
+  // A release build's link (Driver/BackEnds.cpp), from the file that kpp wrote for it: `kpp --thin-link EXE.link.thin`.
+  if (argc == 3 && std::string(argv[1]) == "--thin-link")
+    return driver::runThinLink(argv[2]);
   // `--version` and `--help` alone, in a project's directory too; with other arguments, an error
   // (optionError).
   if (argc == 2 && std::string(argv[1]) == "--version")

@@ -816,17 +816,39 @@ of the same name, and its `read` is made by its first use.
 
 ## Release builds
 
-A release build (`--release`, -O2) compiles its modules to ThinLTO bitcode, and lld optimizes across them in the
-link on every thread, keeping each module's result in a cache beside the executable (`EXE.ltocache`). The cache
-keeps a module's result while the module and every module it imports from are unchanged, so each short function
-(under 300 lines of IR) goes where its callers are, as ThinLTO would import it (Emitter::placeShortDefinitions):
-called from one module, into that module; from several, into one of the first quarter of the modules, which are kept
-for them, beside the functions that the same modules call. What such a function calls is then mostly in its own module:
-ThinLTO imports half as much into the modules kept for them as it does where a hash of the name says which one, and
-optimizes what it imports in every module it imports it into. Long functions keep their module, and a module takes the
-files that follow one another by path, which call the same functions most. An edit of a long function, or of a short one
-called from one module, optimizes that module again; an edit of a short function called from many modules optimizes those
-that import from its module again.
-The instances whose code is the same are folded before they are placed (design.md 37), so ThinLTO optimizes each
-set's code once. clang verifies each module as it compiles it ([build.md](build.md)), so the link verifies none again.
-`--lto full` (a final build) optimizes the program as one module.
+A release build (`--release`, -O2) compiles its modules to ThinLTO bitcode, and the link optimizes across them. The
+link's command is kpp's own (`kpp --thin-link EXE.link.thin`, Driver/BackEnds.cpp), which runs the parts of ThinLTO
+one after another: lld reads each module's summary and writes down what the module imports from the others
+(`--thinlto-index-only`, `EXE.N.o.thinlto.bc`), a clang for each module optimizes it with what it imports and writes
+its native object (`-fthinlto-index`: the back ends, on every thread, nearly all of a release build's time), and lld
+links the objects. The back ends have the flags of lld's own, so the program is the one that lld's link alone makes.
+
+The back ends' objects are kept in the directory `EXE.backends`, the last four of each module, and one is taken again
+while all that it was made of is the same: the module, clang and its flags, what lld decided for the module, and each
+definition that it imports. An imported definition is compared in the text of its module (`clang -S -emit-llvm` of the
+bitcode that the object was made with and of today's): the function and all that its text names, its attributes, its
+types, the declarations of what it calls, its metadata with the lines of its code. So an edit of a function optimizes
+its own module again and those that import that function, not those that import others of its module; lines added
+above a function do the same for those that import one below them, and an edit taken back takes the objects it had. A
+static variable of a function that other modules import has its module's path in the name that they know it by, not
+the module's hash, which lld takes and which any edit of the module changes. `KPP_CHECK_BACK_ENDS=1` runs every back
+end and says an error where one writes another object than the kept one that the link takes (on in the spec suite).
+
+lld makes the whole link by itself for macOS and windows-gnu, where bitcode of a C library takes part (`-flto=thin`:
+what each module imports is decided for all of them at once), and where a part of the link fails. Its cache
+(`EXE.ltocache`) keeps a module's result while the module and every module that it imports anything from are the same.
+`EXE.backends/ran` says how many back ends the last link ran, or why lld made it alone, and `--verbose` shows it in a
+project's build; `EXE.backends/why` says for each one that ran what was other.
+
+Each short function (under 300 lines of IR) goes where its callers are, as ThinLTO would import it
+(Emitter::placeShortDefinitions): called from one module, into that module; from several, into one of the first
+quarter of the modules, which are kept for them, beside the functions that the same modules call. What such a function
+calls is then mostly in its own module: ThinLTO imports half as much into the modules kept for them as it does where a
+hash of the name says which one, and optimizes what it imports in every module it imports it into. Long functions keep
+their module, and a module takes the files that follow one another by path, which call the same functions most. An
+edit of a long function, or of a short one called from one module, optimizes that module again; an edit of a short
+function called from many modules optimizes those that import it again.
+
+The instances whose code is the same are folded before they are placed (design.md 37), so ThinLTO optimizes each set's
+code once. clang verifies each module as it compiles it ([build.md](build.md)), so a link of lld's alone verifies none
+again; a clang that runs a back end does. `--lto full` (a final build) optimizes the program as one module.

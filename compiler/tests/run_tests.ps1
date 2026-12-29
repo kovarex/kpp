@@ -70,6 +70,8 @@ Add 'trivial casts' (PsCheck 'tests\trivialcasts.ps1') -seconds 1
 Add 'cppinput' (PsCheck 'tests\cppinput.ps1') -seconds 30
 Add 'lto' (PsCheck 'tests\lto.ps1') -seconds 8
 Add 'processor' @('python', '-I', 'tests\processor.py', $kpp) -seconds 10
+# Which modules' back ends a ThinLTO link runs after an edit, and which objects it keeps (tests\thin_link.py).
+Add 'thin link' @('python', '-I', 'tests\thin_link.py', $kpp) -seconds 20
 Add 'profile guided' @('python', '-I', 'tests\profile_guided.py', $kpp) -seconds 25
 Add 'profile guided windows-gnu' @('python', '-I', 'tests\profile_guided.py', $kpp, 'windows-gnu', '..\build\llvm-mingw\llvm-mingw-20250114-ucrt-x86_64\bin\clang.exe') -seconds 25 -fullOnly $true
 Add 'sections' (PsCheck 'tests\sections.ps1') -seconds 2

@@ -1353,6 +1353,10 @@ jobs:
       - name: a conversion's names that differ in case
         run: python3 compiler/tests/case_names.py
 
+      # Which modules' back ends a release build's link runs after an edit, and which objects it keeps (tests/thin_link.py).
+      - name: a release build's link
+        run: python3 compiler/tests/thin_link.py
+
       # When a project's build links (tests/project_links.py): only where an object, a library or the link itself changed
       # since the program's last link, whichever build changed it.
       - name: a project's links

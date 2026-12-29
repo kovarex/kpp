@@ -1794,8 +1794,9 @@ void runCodegen(Build& build)
   {
     std::string objects, flags;
   };
-  // (asmOnly: --emit-asm's link, which writes the LTO modules' assembly as output's pieces)
-  auto linkLines = [&](const std::string& output = std::string(), bool asmOnly = false)
+  // (asmOnly: --emit-asm's link, which writes the LTO modules' assembly as output's pieces; inParts: the lines of a ThinLTO link
+  // that kpp runs in parts, without lld's own cache)
+  auto linkLines = [&](const std::string& output = std::string(), bool asmOnly = false, bool inParts = false)
   {
     LinkLines lines;
     for (const std::string& o : objects)
@@ -1818,10 +1819,12 @@ void runCodegen(Build& build)
     else if (thinLTO)
     {
       // lld runs the ThinLTO back ends on the compiler's threads, and keeps their results for the
-      // modules that did not change (the cache next to the executable).
+      // modules that did not change (the cache next to the executable), where kpp does not (BackEnds.cpp).
       // (--toolchain xcode: Apple's linker finishes it, with its own cache option and its own count of threads)
       response += std::string(xcodeToolchain() ? "" : "-fuse-ld=lld\n") + "-flto=thin\n" + optLevel + "\n";
-      if (xcodeToolchain())
+      if (inParts)
+        ;
+      else if (xcodeToolchain())
         response += "\"-Wl,-cache_path_lto," + slashes(options.exe) + ".ltocache\"\n";
       else if (options.target.msvc())
       {
@@ -2145,6 +2148,32 @@ void runCodegen(Build& build)
   elfLinkAsk.wait();
   if (!elfLinkAsk.arguments.empty() && elfLinkAsk.flags == lines.flags)
     linkCommand = elfLinkCommand(elfLinkAsk.arguments, options.exe, lines.objects);
+  if (thinLTO && !options.target.mac() && !options.target.gnu)
+  {
+    // kpp runs the modules' back ends itself, and keeps the objects of those that an edit does not reach: `kpp --thin-link`.
+    ThinLink parts;
+    parts.clang = platformClangPath();
+    parts.state = slashes(std::filesystem::absolute(options.exe).string()) + ".backends";
+    parts.threads = std::max(1u, options.threads);
+    parts.indexOption = options.target.msvc() ? "/thinlto-index-only:" : "--thinlto-index-only=";
+    parts.whole = responsePath;
+    parts.cache = slashes(std::filesystem::absolute(options.exe).string()) + ".ltocache";
+    parts.lines = linkLines(std::string(), false, true).flags;
+    // (as the modules were compiled, and what lld's own back ends do besides; the modules are verified, and --clang-flags are for
+    // their compiles alone: no link tells them to its back ends)
+    for (const std::string& flag : splitFlags(optLevel + targetFlags(options) + " " + compileFlags + " -faddrsig"))
+      if (flag != "-fverify-intermediate-code")
+        parts.backEnd.push_back(flag);
+    if (options.target.msvc()) // (lld's objects hold neither the time nor, for the debugger, the command)
+      parts.backEnd.insert(parts.backEnd.end(), {"-mno-incremental-linker-compatible", "-Xclang", "-gno-codeview-command-line"});
+    for (const std::string& o : objects)
+      if (std::error_code ec; !options.keepGoing || std::filesystem::exists(o, ec))
+        parts.modules.push_back(slashes(o));
+    const std::string file = options.exe + ".link.thin";
+    if (!writeFile(file, parts.text()))
+      return;
+    linkCommand = "\"" + compilerPath().string() + "\" --thin-link \"" + file + "\"";
+  }
   if (linkCommand.empty()) // (--toolchain xcode: Xcode's clang, which runs Apple's linker)
     linkCommand = "\"" + platformClangPath() + "\" @\"" + responsePath + "\"";
   std::string link = linkTemporaryFolder(options) + linkCommand;

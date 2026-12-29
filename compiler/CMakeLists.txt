@@ -34,6 +34,7 @@ add_executable(kpp
   src/main.cpp
   src/allocator.c
   src/allocator.cpp
+  src/Driver/BackEnds.cpp
   src/Driver/BodyGraft.cpp
   src/Driver/CImport.cpp
   src/Driver/Compile.cpp

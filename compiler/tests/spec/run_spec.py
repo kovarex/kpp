@@ -170,6 +170,9 @@ os.environ.setdefault("KPP_CHECK_BARRIER", "1")
 # A compile server's check of the pieces it keeps (KPP_CHECK_PIECES, docs/compile-speed.md, "Codegen's kept session"): each
 # kept piece is assembled too, and one whose text changed is said on stderr, which a step's build from scratch does not say.
 os.environ.setdefault("KPP_CHECK_PIECES", "1")
+# A release build's check of the back ends' objects it keeps (KPP_CHECK_BACK_ENDS, docs/compile-speed.md, "Release builds"): each
+# is made too, and one that is another now fails the build.
+os.environ.setdefault("KPP_CHECK_BACK_ENDS", "1")
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 COMPILER = os.path.dirname(os.path.dirname(HERE))

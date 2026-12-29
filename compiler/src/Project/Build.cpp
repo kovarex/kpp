@@ -649,6 +649,8 @@ namespace projects
       else
       {
         fs::remove(pending, ec);
+        if (line.find(" --thin-link ") != std::string::npos && std::find(args.begin(), args.end(), "--verbose") != args.end())
+          printf("link:    modules optimized: %s\n", readText(exe.string() + ".backends/ran").c_str()); // (BackEnds.cpp)
         if (!writeText(inputsFile, inputs, "the stamps of the link's inputs"))
           code = 1;
       }
@@ -832,7 +834,8 @@ namespace projects
   // its executable is stopped (the cell's own, and one started with other options: --verbose), and the
   // files go: the executable, what kpp and the link write beside it under its name (EXE.N.o and .hash,
   // the modules' objects and hashes; .ll; .link.pending, .command, .inputs and the response files;
-  // .debug; EXE.versions, the modules' earlier objects), and under its stem the .pdb, .ilk, .natvis, .lib
+  // .debug; EXE.versions, the modules' earlier objects; EXE.backends and EXE.ltocache, what a release build's
+  // link keeps for the next one), and under its stem the .pdb, .ilk, .natvis, .lib
   // and .exp. The C libraries' objects stay
   // (build\clib\, shared by the cells: Visual Studio's Rebuild of one project rebuilds no other, and kpp
   // measure's clean build is the same), and so does the opt-in shared object cache (KPP_OBJECT_CACHE,
@@ -856,6 +859,7 @@ namespace projects
                       }).empty();
     std::string name = exe.filename().string(), stem = exe.stem().string();
     static const char* const beside[] = {".pdb", ".ilk", ".natvis", ".natvis-files", ".lib", ".exp"};
+    static const char* const folders[] = {".versions", ".backends", ".ltocache"};
     std::error_code ec;
     std::vector<fs::path> doomed;
     for (fs::directory_iterator it(exe.parent_path(), ec), end; !ec && it != end; it.increment(ec))
@@ -866,7 +870,8 @@ namespace projects
         ours = ours || file == stem + extension;
       if (ours && it->is_regular_file(ec))
         doomed.push_back(it->path());
-      else if (file == name + ".versions" && it->is_directory(ec) && !it->is_symlink(ec))
+      else if (std::any_of(std::begin(folders), std::end(folders), [&](const char* folder) { return file == name + folder; }) && it->is_directory(ec) &&
+               !it->is_symlink(ec))
       {
         std::error_code inside; // (its own: one that fails there ends no more than that directory's listing)
         for (fs::directory_iterator kept(it->path(), inside), last; !inside && kept != last; kept.increment(inside))
@@ -883,7 +888,8 @@ namespace projects
         ++cleaned.files;
       else if (ec)
         fprintf(stderr, "warning: %s: %s could not be removed (%s)\n", p.name.c_str(), f.string().c_str(), ec.message().c_str());
-    fs::remove(exe.parent_path() / (name + ".versions"), ec); // (emptied above; a file of someone else's in it keeps it)
+    for (const char* folder : folders)
+      fs::remove(exe.parent_path() / (name + folder), ec); // (emptied above; a file of someone else's in it keeps it)
     return cleaned;
   }
 

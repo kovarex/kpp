@@ -33,7 +33,7 @@ steps and nothing like make: a build of kpp code is only the choice of kpp's arg
 | `--config N=V` | a constant `config::N` (bool, integer, enumerator, string) the code reads with `if constexpr` |
 | `--release` | the same as `--config debug=false` |
 | `--optimize`, `--no-optimize` | clang `-O2` (ThinLTO, a whole link) or `-O0`, whatever `config::debug` is; unset, `-O2` when `config::debug` is false |
-| `--lto thin\|full` | an optimized build's optimization across modules, in lld's link: ThinLTO (the default) or full LTO, one optimization over the whole program ("Whole-program optimization" below) |
+| `--lto thin\|full` | an optimized build's optimization across modules, in its link: ThinLTO (the default) or full LTO, one optimization over the whole program ("Whole-program optimization" below) |
 | `--lto-partitions N` | full LTO's code generated in N partitions (the default: one per thread); 1 when C libraries built with `-flto` join it |
 | `--opt-level N` | clang's `-O` for an optimized build's modules and its link: 2 (the default) or 3 |
 | `--profile-generate D` | an optimized build whose program counts what it runs and, as it ends, adds the counts to those in the directory D ("Profile guided optimization" below) |
@@ -60,7 +60,7 @@ unless `--optimize` or `--no-optimize` says otherwise (build.kpp's fastdebug is 
 | | `config::debug` true (default) | false (`--release`) |
 |---|---|---|
 | `assert` | compiled in | compiles to nothing (`release_assert` stays) |
-| clang (`--optimize` decides) | `-O0` | `-O2`, ThinLTO when there are several modules (lld runs the back ends) |
+| clang (`--optimize` decides) | `-O0` | `-O2`, ThinLTO when there are several modules (the link runs the back ends) |
 | link (`--optimize` decides) | link.exe for Windows with Visual Studio's toolchain, else lld; `--incremental-link` allowed | lld, whole program; `--incremental-link` is an error |
 | debug info | only with `--debug-info` (CodeView line tables, a PDB) | the same |
 | kpp inlining of trivial functions | on | on |
@@ -72,8 +72,9 @@ optimizes it once, and generates its code in one partition per thread (`/opt:lld
 `-flto` join it only with one partition (`--lto-partitions 1`): to generate the partitions in parallel, LLVM's module
 splitting makes every static that two partitions share external under its own name, which can collide with a system
 library's symbol of that name (SDL's hidapi with SETUPAPI.lib's and uuid.lib's). ThinLTO, the release default,
-optimizes each module with what it imports from the others, in parallel, and keeps the unchanged modules' results in
-a cache. `--opt-level 3` makes the modules' and the link's optimization `-O3` (lld's `/opt:lldlto=3`, `--lto-O3`).
+optimizes each module with what it imports from the others, in parallel, and keeps each module's result while the
+module and what it imports are the same ([compile-speed.md](compile-speed.md), "Release builds"). `--opt-level 3`
+makes the modules' and the link's optimization `-O3` (lld's `/opt:lldlto=3`, `--lto-O3`).
 Either way the C runtime is the static one (`/MT`: clang links libcmt, and the executable imports no VCRUNTIME or
 api-ms-win-crt DLL), and lld's LTO puts every function and datum in a section of its own, as `/Gy` and `/Gw` do, for
 `/OPT:REF`. kpp compiles every C library without stack cookies (`/GS-`, clang's `-fno-stack-protector`).
@@ -394,11 +395,12 @@ compiler/src/Project/ and projectlib/Project.kpp; tests/project.ps1 in run_tests
   - `--rebuild` builds the cells asked for from scratch, and `--clean` only takes their kpp build state away: every
     compile server whose build writes the cell's executable stopped, then the executable and what kpp and the link
     write beside it deleted: under its name (`EXE.N.o` and `.hash`, the modules' objects; `.ll`; `.link.pending`,
-    `.link.state`, `.command`, `.inputs` and the response files; `.debug`; the directory `EXE.versions`, the modules' earlier
-    objects) and under its stem (`.pdb`, `.ilk`, `.natvis`, `.lib`, `.exp`). It says how many files went. The C
-    libraries' objects stay (`build\clib\`, shared by every cell: a Rebuild of one Visual Studio project rebuilds no
-    other project, and `kpp measure`'s clean build keeps them too), and so does the opt-in shared object cache
-    (KPP_OBJECT_CACHE: keyed by all an object is made of, the compiler included, so it gives a rebuild nothing stale);
+    `.link.state`, `.command`, `.inputs` and the response files; `.debug`; the directories `EXE.versions`, the
+    modules' earlier objects, `EXE.backends` and `EXE.ltocache`, what a release build's link keeps) and under its stem
+    (`.pdb`, `.ilk`, `.natvis`, `.lib`, `.exp`). It says how many files went. The C libraries' objects stay
+    (`build\clib\`, shared by every cell: a Rebuild of one Visual Studio project rebuilds no other project, and `kpp
+    measure`'s clean build keeps them too), and so does the opt-in shared object cache (KPP_OBJECT_CACHE: keyed by all
+    an object is made of, the compiler included, so it gives a rebuild nothing stale);
   - `--check` runs kpp's check of each cell (its front end, which writes no executable) and nothing else: no C
     library compiles, no link, no step; it says `kpp: checked NAME (CONFIGURATION, ...)` and exits 0 when the check
     found no error;

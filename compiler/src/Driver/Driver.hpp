@@ -45,6 +45,7 @@
 #include <sstream>
 #include <vector>
 #include "host.hpp" // processId, openPipe
+#include "Driver/BackEnds.hpp"
 #include "Driver/LinePatch.hpp" // (namespace driver of its own: Build.hpp names LineMap)
 
 namespace driver
