@@ -1,0 +1,113 @@
+// spec: a lambda with a capture-default captures nothing that only the body of a `for constexpr` over no element names, a class without data members or an empty list of types (design.md 8.2, 23d)
+// found 2026-12-29: it captured all that the body names: `copied<>()` was "copying Moved, whose copy constructor is deleted", and an object that can be copied was, silently: `membersOf<Nothing>()` 1216 for 1101
+struct Counted
+{
+  i64 value;
+  static i32 live;
+  static i32 made;
+  Counted(i64 given) : value(given)
+  {
+    ++This::live;
+    ++This::made;
+  }
+  Counted(const Counted& other) : value(other.value)
+  {
+    ++This::live;
+    ++This::made;
+  }
+  ~Counted() { --This::live; }
+};
+i32 Counted::live = 0;
+i32 Counted::made = 0;
+struct Moved
+{
+  i64 value;
+  constexpr Moved(i64 given) : value(given) {}
+  Moved(const Moved&) = delete;
+};
+struct Nothing {};
+struct Two { i32 a = 1; i64 b = 2; };
+struct Pair { i64 x; i64 y; };
+template <i64 N> struct Num { static constexpr i64 value = N; };
+template <typename T> i64 membersOf()
+{
+  Counted a(4);
+  T object;
+  auto run = [=]
+  {
+    i64 sum = 1;
+    for constexpr (auto m : members(T))
+      sum = sum * 10 + a.value + i64(object.[m]);
+    return sum;
+  };
+  return run() * 1000 + Counted::live * 100 + i64(sizeof(run));
+}
+template <typename... Ts> constexpr i64 typesOf()
+{
+  Moved a(4);
+  Pair p{6, 9};
+  auto [first, second] = p;
+  auto run = [&]
+  {
+    i64 sum = first;
+    for constexpr (typename T : types<Ts...>)
+      sum = sum * 10 + a.value + second + i64(sizeof(T));
+    return sum;
+  };
+  return run() * 100 + i64(sizeof(run));
+}
+template <typename... Ts> constexpr i64 copied()
+{
+  Moved a(4);
+  auto run = [=]
+  {
+    i64 sum = 3;
+    for constexpr (typename T : types<Ts...>)
+      sum = sum * 10 + a.value + i64(sizeof(T));
+    return sum;
+  };
+  return run() * 100 + i64(sizeof(run));
+}
+// In a function that is no template too, and a loop for each element of another's.
+i64 plain()
+{
+  Counted a(4);
+  Counted b(5);
+  auto run = [=]
+  {
+    i64 sum = 1;
+    for constexpr (typename T : types<Nothing, Two>)
+    {
+      sum = sum * 10 + b.value;
+      for constexpr (auto m : members(T))
+        sum = sum * 10 + a.value + i64(sizeof(m.type));
+    }
+    for constexpr (typename T : types<Nothing, Nothing>)
+      for constexpr (auto m : members(T))
+        sum = sum * 10 + a.value + b.value + i64(sizeof(m.type));
+    return sum;
+  };
+  auto none = [=]
+  {
+    i64 sum = 1;
+    for constexpr (typename T : types<Nothing, Nothing>)
+    {
+      sum = sum * 10 + b.value;
+      for constexpr (auto m : members(T))
+        sum = sum * 10 + a.value + i64(sizeof(m.type));
+    }
+    return sum;
+  };
+  return (run() * 1000 + none()) * 10000 + Counted::live * 100 + i64(sizeof(run)) + i64(sizeof(none));
+}
+i32 main()
+{
+  i64 value = membersOf<Two>();
+  i64 none = membersOf<Nothing>();
+  std::println("members ", value, " ", none, " live ", Counted::live, " made ", Counted::made);
+  std::println("types   ", typesOf<i8, i32>(), " ", typesOf<>(), " ", Num<typesOf<i8, i32>()>::value, " ", Num<typesOf<>()>::value);
+  std::println("copied  ", copied<>(), " ", Num<copied<>()>::value);
+  value = plain();
+  std::println("plain   ", value, " live ", Counted::live, " made ", Counted::made);
+  return 0;
+}

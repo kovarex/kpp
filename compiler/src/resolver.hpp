@@ -1353,8 +1353,9 @@ public:
   // function met the lambda for that element, the nodes holding the last one's names and types; else as its nodes have them.
   LambdaNames closureNames(LambdaExpr* l, const Ty* closure);
   // Those that l's nodes have, held left out: of a private copy typed for the element whose code is emitted. everyBranch: also what
-  // the branches name that an `if constexpr` in it left out: the code that is emitted may leave out more than the walk did that made
-  // the closure (a generic lambda's copy for one call), and it finds the closure's fields by the names it has.
+  // the branches name that an `if constexpr` in it left out, and the patterns over no element: the code that is emitted may leave out
+  // more than the walk did that made the closure (a generic lambda's copy for one call, a pattern's for its last element), and it
+  // finds the closure's fields by the names it has.
   LambdaNames namesOfLambda(LambdaExpr* l, bool everyBranch = false);
   // The function or constructor of a template's instance whose run by the interpreter made closure, the closure type of a
   // lambda with nothing in its brackets written in it: the declaration a call of it names, its own template arguments and its

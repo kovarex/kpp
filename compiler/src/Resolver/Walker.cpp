@@ -451,8 +451,8 @@ static bool hasReturnOfValue(Stmt* body)
   return found;
 }
 
-// What an earlier walk decided of each `if constexpr` and `when` in body (IfStmt::constexprSeen, Decl::whenSeen), in the copies of its
-// loops' bodies too.
+// What an earlier walk decided of each `if constexpr` and `when` in body (IfStmt::constexprSeen, Decl::whenSeen), and whether each
+// expansion, fold and loop had an element (hadElements), in the copies of its loops' bodies too.
 static void forEachSeen(Stmt* body, const std::function<void(uint8_t&)>& each)
 {
   forEachNode(body, [&](Node* n)
@@ -461,9 +461,16 @@ static void forEachSeen(Stmt* body, const std::function<void(uint8_t&)>& each)
       each(static_cast<IfStmt*>(n)->constexprSeen);
     else if (n->kind == NodeKind::VariableDecl || n->kind == NodeKind::UsingAliasDecl || n->kind == NodeKind::ClassDecl || n->kind == NodeKind::EnumDecl)
       each(static_cast<Decl*>(n)->whenSeen);
+    else if (n->kind == NodeKind::UnaryExpr)
+      each(static_cast<UnaryExpr*>(n)->hadElements);
+    else if (n->kind == NodeKind::FoldExpr)
+      each(static_cast<FoldExpr*>(n)->hadElements);
     else if (n->kind == NodeKind::ForConstexprStmt)
+    {
+      each(static_cast<ForConstexprStmt*>(n)->hadElements);
       for (Stmt* copy : static_cast<ForConstexprStmt*>(n)->elementBodies)
         forEachSeen(copy, each);
+    }
   });
 }
 
@@ -21419,7 +21426,10 @@ auto GlobalScope::Impl::Walker::typeOfUnaryOperator(UnaryExpr* u, OperatorCall& 
     }
     if (u->ty && u->ty->kind == TyKind::Pack && keepsTypes(u))
       return u->ty;
-    if (const Ty* pack = typeOfExpansion(u))
+    const Ty* const pack = typeOfExpansion(u);
+    if (pack)
+      noteElements(u, !pack->args.empty());
+    if (pack)
       return pack;
   }
   // (`(Counter)(count)++` is `(Counter)((count)++)` in C++: until 2026-11-29 kpp incremented a Counter made of count)
@@ -27338,6 +27348,11 @@ auto GlobalScope::Impl::Walker::walkStmtUnchecked(Stmt* s) -> void
         std::vector<std::vector<std::string>> failures(everyAlternative ? elements.size() : 0);
         if (checked && !f->listed)
           f->listed = true;
+        if (checked)
+        {
+          noteElements(f, !elements.empty());
+          f->noElement = elements.empty();
+        }
         for (size_t i = 0; i < elements.size(); ++i)
         {
           element = elements[i];
@@ -29227,6 +29242,9 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         {
           if (const Ty* failed = probing || substituting ? unformedType(elements) : nullptr)
             return record(e, failed); // (`(use(t.name), ...)` where one element's class has no `name`)
+          noteElements(f, !elements->args.empty());
+          if (!probesSharedNodes())
+            f->noElement = elements->args.empty() ? (right ? 1 : 2) : 0;
           Expr* init = right ? f->rhs : f->lhs;
           const Ty* initType = init ? walkExpr(init) : nullptr;
           if (foldRefused(f, elements, right, initType))

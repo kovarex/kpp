@@ -72,7 +72,7 @@ struct MemberExpr : Expr { Expr* base; QualifiedName member; P op; uint8_t objec
 enum class OperatorCall : uint8_t { Undecided, Builtin, Function, Rewritten };
 // ofOffsetof: the `&` of what the parser reads offsetof(T, member) as: the place of the member itself, one that is a
 // reference too (where it is stored, not what it refers to), and never a class's own operator&.
-struct UnaryExpr : Expr { Expr* operand; uint32_t op; bool isKeyword : 1; bool postfix : 1; bool implicitThis : 1 = false; bool ofOffsetof : 1 = false; OperatorCall call = OperatorCall::Undecided; bool calleeMember = false; FunctionDecl* callee = nullptr; };
+struct UnaryExpr : Expr { Expr* operand; uint32_t op; bool isKeyword : 1; bool postfix : 1; bool implicitThis : 1 = false; bool ofOffsetof : 1 = false; OperatorCall call = OperatorCall::Undecided; bool calleeMember = false; uint8_t hadElements = 0; FunctionDecl* callee = nullptr; };
 // called: `(o.*p)(args)`, `(q->*p)(args)`, a .* or ->* that is a call's callee, the one use C++ allows the access of a
 // member function ([expr.mptr.oper] 6; the parser's).
 struct BinaryExpr : Expr { Expr* lhs; Expr* rhs; uint32_t op; bool isKeyword; OperatorCall call = OperatorCall::Undecided; bool calleeMember : 1 = false; bool called : 1 = false; bool rewrittenReversed : 1 = false; FunctionDecl* callee = nullptr; };
@@ -236,7 +236,10 @@ struct FunctionalCastExpr : Expr { Type* type; Span<Expr*> args; bool braced; };
 struct TypeidExpr : Expr { Node* operand; const Ty* operandType = nullptr; Decl* operandDecl = nullptr; bool qualifiedName = false; }; // qualifiedName: `qualifiednameof(x)`, a string literal (design.md 8.3)
 // call: what the walk that typed it found the operators of its steps (`E1 op E2`) to be, as a BinaryExpr's: Builtin, each of
 // them the built-in one; Function, one calls an operator function, mixed where another does not.
-struct FoldExpr : Expr { Expr* lhs; Expr* rhs; uint32_t op; OperatorCall call = OperatorCall::Undecided; bool mixed = false; };
+// noElement: 1 where the walk found no element for its pattern lhs, 2 for its pattern rhs; the other operand is what it gives.
+// hadElements (an expansion's too, UnaryExpr, whose type is a pack of none where it has no element): 1 where some element of the
+// expansions and loops around it had some here, gathered as IfStmt::constexprSeen is.
+struct FoldExpr : Expr { Expr* lhs; Expr* rhs; uint32_t op; OperatorCall call = OperatorCall::Undecided; bool mixed = false; uint8_t noElement = 0; uint8_t hadElements = 0; };
 // requires(params) { requirements; }: true when every requirement is well-typed for the types at
 // hand. value: the answer of the walk that typed the node (again per instantiation), 1 or 0; -1 not
 // decided: a template's own walk, code that no walk types (a default template argument, an array's
