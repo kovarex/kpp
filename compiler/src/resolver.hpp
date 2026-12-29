@@ -1193,6 +1193,9 @@ public:
   // What a using-declaration names (`using sky::float4;`: the struct), through a using-declaration it names in turn; d itself
   // when it is none, or names nothing found.
   Decl* throughUsing(Decl* d);
+  // Whether the arguments of a template around class c decide the base that c writes so: C++ looks no bare name in c up there
+  // ([temp.dep] 4). The template itself around c is none, `struct List<T>::Sorted : List<T>` ([temp.dep.type] 1).
+  bool dependentBase(ClassDecl* c, Type* base);
   // A count that changes whenever a compile server's edit indexes or unindexes declarations (unindexFunction, indexFunctions,
   // unindexMember, indexMembers): what definitionOf answers for a function stands while it is the same, a body's edit
   // keeping it (codegen keeps its answers for the instances it emitted between builds, Shared::Definition::Asked).

@@ -3163,6 +3163,11 @@ by one, again at every upstream update.
   what only other files declare of the name before that or beside it, in a namespace around the code or through a
   using-directive. Where C++ finds it in several namespaces (a function's name), or the conversion does not know where,
   it stays as it is written, and the report counts it.
+- A bare name in a class is that of a member where C++ finds one: the class's own or a base's, `this->` before a data
+  member's and a member function's. A base that the arguments of a template around the class decide is not looked in
+  ([temp.dep] 4): `pick(item)` in `struct Box : Base<T>` is the function in item's namespace though Base has a `pick`,
+  which a using-declaration of the class (`using Base<T>::pick;`) makes the member. A friend that the class declares is
+  no member of it.
 - A source file's using-directive at namespace scope goes, and the names it finds are written qualified by its
   namespace as the directive names it, `OIIO::ImageSpec` after `using namespace OIIO;`, an alias of the namespace (those
   of the namespace's inline namespaces too, those that its using-declarations bring there, `tasks::Priority` of `using
