@@ -4905,6 +4905,11 @@ auto GlobalScope::Impl::Walker::resolveTypeName(NamedType* t, const TypePlace& p
     l.decl = named;
     l.scope = named->ownScope;
   }
+  if (t->name.parts.size() > 1 && !whenQualifier(t->name, t->token))
+  {
+    t->resolved = nullptr;
+    return;
+  }
   // A name an earlier walk found among its function's local aliases, classes and enumerations, walked
   // again where those are not in scope (a copy typed on its own: typeOfSignatureExpression's probe,
   // which deduces a call's template arguments at compile time), names that declaration still, not
@@ -26562,7 +26567,7 @@ auto GlobalScope::Impl::Walker::checkDeclaredOnce(Decl* d, uint32_t symbol, uint
     return;
   // A `when` declaration whose condition this walk found false, or did not decide (a template's own walk of a condition on
   // its parameters), is not there to clash (design.md 19).
-  auto exists = [](const Decl* x) { return !x->when || x->whenKnown == 1; };
+  auto exists = [](const Decl* x) { return LocalStack::exists(x); };
   if (!exists(d))
     return;
   auto namesType = [](const Decl* x) { return x->kind == NodeKind::ClassDecl || x->kind == NodeKind::EnumDecl; };
@@ -26811,7 +26816,7 @@ auto GlobalScope::Impl::Walker::tupleBindings(VariableDecl* v, const Ty* object)
   locals.pop(mark);
 }
 
-auto GlobalScope::Impl::Walker::conditionText(Decl* d) -> std::string
+auto GlobalScope::Impl::Walker::conditionText(const Decl* d) -> std::string
 {
   const ParsedFile* f = d->file ? d->file : file;
   if (!d->when || !f || !f->tokens)
@@ -26862,12 +26867,13 @@ auto GlobalScope::Impl::Walker::whenUse(uint32_t symbol, uint32_t token, Decl* f
         locals.items[i].symbol == symbol && c && std::find(candidates.begin(), candidates.end(), c) == candidates.end())
     {
       candidates.push_back(c);
-      if (!c->when || c->whenKnown == 1)
+      const Decl* declaration = LocalStack::declaration(c);
+      if (LocalStack::exists(c))
         existing.push_back(c);
-      else if (c->whenKnown < 0)
+      else if (declaration->whenKnown < 0)
         undecided = true;
-      if (c->when)
-        conditions += (conditions.empty() ? "" : ", ") + conditionText(c);
+      if (declaration->when)
+        conditions += (conditions.empty() ? "" : ", ") + conditionText(declaration);
     }
   if (undecided)
     return candidates.size() == 1 ? found : nullptr; // (a lone one typed as itself; of several, the instances tell)
@@ -26892,7 +26898,9 @@ auto GlobalScope::Impl::Walker::whenLookup(Lookup& l, NameExpr* n) -> bool
   if (l.found == Found::Member && activeSubst && l.decl && l.decl->kind == NodeKind::VariableDecl && l.decl->when && l.decl->whenKnown < 0 &&
       !n->name.qualified())
     return whenMemberLookup(l, n);
-  if (l.found != Found::Local || !l.decl || !l.decl->when || n->name.parts.size() != 1)
+  if (n->name.parts.size() > 1)
+    return whenQualifier(n->name, n->token);
+  if (l.found != Found::Local || !l.decl || !LocalStack::declaration(l.decl)->when)
     return true;
   bool undecided = false;
   Decl* named = whenUse(n->name.parts[0].symbol, n->token, l.decl, undecided);
@@ -26901,6 +26909,16 @@ auto GlobalScope::Impl::Walker::whenLookup(Lookup& l, NameExpr* n) -> bool
   l.decl = named;
   n->resolved = named;
   return true;
+}
+
+// (Until 2026-12-29 nothing asked: `More::VALUE` had the value of the alias that is not there, silently.)
+auto GlobalScope::Impl::Walker::whenQualifier(const QualifiedName& name, uint32_t token) -> bool
+{
+  Decl* first = name.global || name.typeQualifier ? nullptr : locals.find(name.parts[0].symbol);
+  if (!first || !first->when || (first->kind == NodeKind::VariableDecl && !(first->flags & DF_Typedef)))
+    return true;
+  bool undecided = false;
+  return whenUse(name.parts[0].symbol, token, first, undecided) || undecided;
 }
 
 auto GlobalScope::Impl::Walker::whenMemberLookup(Lookup& l, NameExpr* n) -> bool
@@ -27013,9 +27031,14 @@ auto GlobalScope::Impl::Walker::walkLocalDecl(Decl* d) -> void
   if (!whenHolds(d))
   {
     // Declared all the same, absent (whenKnown 0): a use of its name finds it, never a name of an
-    // outer scope or of the library, and is an error unless it is discarded code (whenUse).
+    // outer scope or of the library, and is an error unless it is discarded code (whenUse). But where another `when` of the block
+    // declares the name, which exists, the name is that one's, wherever it stands: until 2026-12-29 `More::VALUE` and `Tag<more>`
+    // had the last one declared, silently (spec kpp/a_name_of_several_when_declarations_is_the_one_that_exists).
     walkWhenCondition(d);
+    const size_t before = locals.mark();
     declareLocal(d);
+    if (!blockStarts.empty())
+      locals.keepWhatExists(blockStarts.back(), before);
     return;
   }
   // Classes are in scope in their own bodies. A variable whose type is written is in scope
