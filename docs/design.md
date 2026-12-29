@@ -3208,6 +3208,21 @@ by one, again at every upstream update.
   it, or written with the namespace of the directive's place, `::pick(1)`), or two uses find the functions of different
   namespaces, using-declarations at the start of the use's block name what it finds, and a use in no block (a global
   variable's initializer) is an error.
+- The library's functions of a name are part of such a set: at the global level, where C's headers declare theirs and
+  a `using namespace std;` finds std's, and in a namespace that has std's by a using-declaration beside functions of
+  its own (`namespace jets { using std::sqrt; Jet sqrt(const Jet&); }`). A call of one of them is written with its
+  name in kpp and a call of the program's as any other name, as C++ chooses by the types that the translation unit
+  declares for the arguments and the parameters: `std::sqrt(4.0)` and `math::sqrt(4.0f)` for C++'s `sqrt(4.0)` and
+  `sqrt(4.0f)` beside a math::sqrt(float). Where a template's parameter decides or the conversion does not know a
+  type, and for a function's address, using-declarations at the start of the use's block name both, and the name stays
+  as it is written (`using math::sqrt; using std::sqrt;`). At the global level that is what the headers declare which
+  the translation unit includes: C's functions alone for the <cmath> and <cstdlib> of a program converted for Linux,
+  whose library is GCC's, and all of std's overloads for C's own <math.h> and <stdlib.h>, on the other platforms, and
+  where a `using namespace std;` reaches; <cctype>'s come by the streams' headers and <locale> too. A namespace's own
+  `using std::swap;` stays where a use in no block needs both, an alias's `decltype(swap(a, b))`. The conversion is an
+  error where another use needs both and is in no block or has a namespace before it (`lib::max(a, b)` in a template
+  or a macro), where one of them is the file's own function, whose name has the file's after it in kpp (`maxOfBelt`),
+  and where no header that the file includes is known to declare the library's.
 - A header's using-directive at file scope is private, and every file that the translation units read after the header
   writes it private too, at its start: the files that include it, directly or not, and the files that every
   translation unit reading one of those reads after it. Global, it would be every file's in kpp's one program, where
@@ -3416,10 +3431,12 @@ The converter writes `std::` for what the library declares, the built-in traits 
 alone declares stays `::malloc`; `std::remove` is the algorithm. A bare call that C++ resolves to the program's
 function by an argument stays bare, where kpp finds it by the argument too: `exp(angle)` beside the angle's namespace's
 `exp(Angle)`, `using std::swap; swap(a, b);` of a class whose namespace declares its swap, never the library's
-function of the name, which would take the argument only through a conversion. C's `NAN`, `INFINITY`, `HUGE_VAL`,
-`HUGE_VALF` and `HUGE_VALL` are in clib/, global as C has them, and C's `isnan`, `isinf`, `isfinite` and `signbit`,
-macros C writes bare, are written `std::isnan`. In a C source (`--c-sources`) C's math functions stay C's, bare, with
-each float argument converted to double as C converts it: `std::sqrt` is C++'s overloads, a float for a float.
+function of the name, which would take the argument only through a conversion. Where C++ finds functions of the
+program and of the library together by the name alone, the call is of the one that C++ chooses (section 15). C's
+`NAN`, `INFINITY`, `HUGE_VAL`, `HUGE_VALF` and `HUGE_VALL` are in clib/, global as C has them, and C's `isnan`,
+`isinf`, `isfinite` and `signbit`, macros C writes bare, are written `std::isnan`. In a C source (`--c-sources`) C's
+math functions stay C's, bare, with each float argument converted to double as C converts it: `std::sqrt` is C++'s
+overloads, a float for a float.
 
 A name of std or of the C library that a namespace of the program has by a using-declaration (`namespace lib { using
 ::std::int64_t; using std::sqrt; }`), a source file's own namespaces too, is the library's where the program names it

@@ -2211,6 +2211,8 @@
         if (start < written || reached || destructor || declared.count(name) || wordBefore(s, start) == "goto")
           continue;
         bool beforeColons = a + 1 < s.size() && s[a] == ':' && s[a + 1] == ':';
+        if (beforeColons)
+          findQualifiedBesideLibrarys(s, start, offset);
         if (std::string found = beforeColons && namespaces ? namespaceTheUnitFinds(name, offset) : std::string(); !found.empty())
         {
           out.append(s, written, start - written);
@@ -2231,6 +2233,10 @@
           qualified = true;
           counts.add("std names qualified with a namespace whose header's using-declaration or directive finds them written std's in a macro's text");
         }
+        else if (const std::optional<BesideLibrarys> beside = beforeColons ? std::nullopt : foundBesideLibrarys(name, offset);
+                 beside && (beside->found.size() != 1 || !beside->found.count("::") || (!beside->librarys.c && !beside->librarys.none)))
+          // (functions of the program and of the library, which its arguments choose among: named in the block of the use, as in code)
+          nameBesideLibrarys(name, offset, *beside, librarysNameOf(name, false));
         else if (const DirectiveRange* via = directiveFinding(name, offset, beforeColons, true);
             via && via->removed && !beforeColons && !declaredCloser(name, offset, via->at, true, false, true) &&
             staysBare(name, offset, UINT32_MAX, a < s.size() && (s[a] == '(' || s[a] == '<'), *via))
@@ -6248,6 +6254,17 @@
             insertBefore(t.offset, q->second);
             counts.add("types' plain names before a declarator that kpp's grammar reads as a call written qualified");
           }
+        // A function's name that the program and the library both have (writeBesideLibrarys). programs: the program's, which no step below
+        // may write as the library's.
+        bool programs = false;
+        if (functionsNamedAsLibrarys && t.getKind() == TokenKind::Identifier && nameExprTokens.count(i) &&
+            functionsNamedAsLibrarys->count(std::string(spelling(i))) && !(i + 1 < toks.size() && toks[i + 1].is(P::ColonColon)) &&
+            !foundInWrittenScope(i) && !memberAccessAt(i) && !offsetofMemberAt(i) && !declaredNameAt(i) && !enumeratorTokens.count(i) &&
+            writeBesideLibrarys(i, programs))
+          continue;
+        if (functionsNamedAsLibrarys && t.getKind() == TokenKind::Identifier && i + 2 < toks.size() && toks[i + 1].is(P::ColonColon) &&
+            (i > 0 && toks[i - 1].is(P::ColonColon) ? nameExprTokens.count(i - 1) != 0 : nameExprTokens.count(i) != 0) && writeQualifiedBesideLibrarys(i))
+          continue;
         // (In C++ not where a macro of the name holds, whose text is written below, as the preprocessor replaces it before
         // the name means anything: Blender's list_sort_impl.h, written in place in each file that sorts a list, declares
         // `typedef int (*CompareFn)(...)` under `#define CompareFn _BLI_LIST_SORT_PREFIX(CompareFn)`, a name of its own,
@@ -6698,6 +6715,10 @@
               for (uint32_t k = stdName + 2; k < end && !kept; ++k)
                 kept = toks[k].getKind() == TokenKind::Identifier && spelling(k) == name && !cRemoveAt(k) &&
                        (mayFindByArgument(name, k) || foundBesideMember(name, k));
+            else if (spelling(i + 1) == "std" && library == "std::" + name)
+              for (uint32_t k = stdName + 2; k < end && !kept; ++k)
+                kept = toks[k].getKind() == TokenKind::Identifier && spelling(k) == name && !cRemoveAt(k) && !foundInWrittenScope(k) && !memberAccessAt(k) &&
+                       !declaredNameAt(k) && keepsNamespacesUsing(name, t.offset, k);
             if (kept)
               keptStdUsings.push_back({name, t.offset, used.lastEnd});
             else
@@ -6751,7 +6772,7 @@
               continue;
             }
           }
-        if (t.getKind() == TokenKind::Identifier && !stdUsingNames.empty() &&
+        if (t.getKind() == TokenKind::Identifier && !stdUsingNames.empty() && !programs &&
             !foundInWrittenScope(i) &&
             !(i > 1 && toks[i - 1].is(P::Tilde) && (toks[i - 2].is(P::Dot) || toks[i - 2].is(P::Arrow)))) // (`s->~string()`: below)
           if (auto used = stdUsingNames.find(std::string(spelling(i)));
@@ -6982,7 +7003,9 @@
           counts.add("__FILE__, __LINE__, __FUNCTION__ replaced");
           continue;
         }
-        if (t.getKind() == TokenKind::Identifier && i + 1 < toks.size() && toks[i + 1].is(P::LParen) &&
+        if (programs && cMathClassification(std::string(spelling(i))))
+          keepBare(i);
+        if (t.getKind() == TokenKind::Identifier && i + 1 < toks.size() && toks[i + 1].is(P::LParen) && !programs &&
             !(i > 0 && (toks[i - 1].is(P::Dot) || toks[i - 1].is(P::Arrow) || toks[i - 1].is(P::ColonColon) || toks[i - 1].getKind() == TokenKind::Identifier ||
                         toks[i - 1].is(Kw::int_) || toks[i - 1].is(Kw::float_) || toks[i - 1].is(Kw::double_) || toks[i - 1].is(Kw::long_))))
         {
@@ -7020,8 +7043,8 @@
               continue;
           }
         }
-        if (t.getKind() == TokenKind::Identifier && i + 2 < toks.size() && !foundInWrittenScope(i) && !(i > 0 && toks[i - 1].getKind() == TokenKind::Identifier) &&
-            !shadowedAt(std::string(spelling(i)), t.offset, true))
+        if (t.getKind() == TokenKind::Identifier && i + 2 < toks.size() && !programs && !foundInWrittenScope(i) &&
+            !(i > 0 && toks[i - 1].getKind() == TokenKind::Identifier) && !shadowedAt(std::string(spelling(i)), t.offset, true))
         {
           // What C++ finds by its argument and kpp's std would too only for a class: `begin(cells)` of an array,
           // `get<Component>(chunk)` with its template arguments, `make_error_code(errc)` (design.md 16). With an argument:
@@ -7243,7 +7266,7 @@
         bool qualifiedStd = t.getKind() == TokenKind::Identifier && spelling(i) == "std" && toks[i + 1].is(P::ColonColon) &&
                             toks[i + 2].getKind() == TokenKind::Identifier;
         uint32_t qualifiedOther = qualifiedStd ? UINT32_MAX : stdFoundQualified(i);
-        if (qualifiedStd || qualifiedOther != UINT32_MAX || stdFoundBare(i) || streamBaseNameAt(i))
+        if (qualifiedStd || qualifiedOther != UINT32_MAX || (!programs && stdFoundBare(i)) || streamBaseNameAt(i))
         {
           const uint32_t n = qualifiedStd ? i + 2 : qualifiedOther != UINT32_MAX ? qualifiedOther : i;
           std::string name(spelling(n));
@@ -7804,10 +7827,12 @@
             }
           }
           counts.add(it == stdNames.end() ? "std::" + name + " (no mapping)" : "std renamed");
-          if (to.find("::") == std::string::npos && shadowedAt(to, t.offset))
+          if (to.find("::") == std::string::npos &&
+              ((qualifiedStd && functionsNamedAsLibrarys && functionsNamedAsLibrarys->count(name)) || shadowedAt(to, t.offset)))
           {
             // `std::string` inside a class or namespace with its own String, `std::next(source)` in
-            // a class whose base has a `next` member (Loader through UpdatableEntity's list hook).
+            // a class whose base has a `next` member (Loader through UpdatableEntity's list hook), `std::strcmp(a, b)` where a
+            // using-declaration of the program's own strcmp may reach it.
             to = "::" + to;
             counts.add("std name qualified as global");
           }
