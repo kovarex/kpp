@@ -1,0 +1,18 @@
+requires config::platform == Platform::Linux;
+// testing: a program that imports the C headers of what a death test calls (Blender does) has the functions as C declares them.
+
+extern "C" import "sys/prctl.h";
+extern "C" import "sys/resource.h";
+extern "C" import "sys/wait.h";
+extern "C" import "unistd.h";
+
+test anExpectedEndLeavesNoCoreDump
+{
+  rlimit limits{};
+  check(getrlimit(RLIMIT_CORE, &limits) == 0);
+  check(ends([]
+  {
+    fprintf(stderr, "dumpable %d", prctl(PR_GET_DUMPABLE, 0, 0, 0, 0));
+    abort();
+  }, KilledBySignal(6), "^dumpable 0$"));
+}

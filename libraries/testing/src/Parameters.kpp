@@ -1,0 +1,306 @@
+// Parameterized tests, as GoogleTest's TEST_P and INSTANTIATE_TEST_SUITE_P make them: a test's body is the member function
+// TestBody() of a class derived from its fixture, and it runs once with each value of the fixture's Instances.
+
+// What a fixture derives from to get a value, beside Test: GetParam() is the running test's.
+template<typename T>
+class WithParamInterface
+{
+public:
+  using ParamType = T;
+
+  virtual ~WithParamInterface() {}
+
+  static const T& GetParam()
+  {
+    release_assert(This::parameter, "GetParam() is called outside a parameterized test");
+    return *This::parameter;
+  }
+
+  // (addCases': the value of the test that runs next)
+  static void setParam(const T* value) { This::parameter = value; }
+
+private:
+  inline static const T* parameter = nullptr;
+};
+
+template<typename T>
+class TestWithParam : public Test, public WithParamInterface<T>
+{
+};
+
+// A value and its place among those of its Instances: what a function that names the tests takes.
+template<typename T>
+struct TestParamInfo
+{
+  T param;
+  usize index;
+};
+
+// Names a test by its value's text.
+class PrintToStringParamName
+{
+public:
+  template<typename T>
+  std::String operator()(const TestParamInfo<T>& info) const { return std::toString(info.param); }
+};
+
+// The values that a fixture's parameterized tests run with, INSTANTIATE_TEST_SUITE_P's: a variable of the program, which adds
+// itself to the fixture's. It holds a function that gives the values (Values, ValuesIn, Range, Bool, Combine), called when the
+// tests are listed, and one that names a value's test, by its index without one.
+template<typename Fixture>
+class Instances
+{
+public:
+  using T = typename Fixture::ParamType;
+  using Added = std::Function<void(const std::String& name, const T& value)>;
+
+  template<typename Source>
+  Instances(const char* prefix, Source values)
+  {
+    This::all().push_back([prefix, values](const Added& add)
+    {
+      This::addEach(prefix, values(), [](const TestParamInfo<T>& info) { return std::toString(info.index); }, add);
+    });
+  }
+
+  template<typename Source, typename Namer>
+  Instances(const char* prefix, Source values, Namer namer)
+  {
+    This::all().push_back([prefix, values, namer](const Added& add) { This::addEach(prefix, values(), namer, add); });
+  }
+
+  // (GTEST_ALLOW_UNINSTANTIATED_PARAMETERIZED_TEST's: the fixture's tests may run with no value)
+  Instances() { This::allowsNone() = true; }
+
+  static bool& allowsNone()
+  {
+    static bool allowed;
+    return allowed;
+  }
+
+  static void forEach(const Added& add)
+  {
+    for (const std::Function<void(const Added&)>& instances : This::all())
+      instances(add);
+  }
+
+private:
+  template<typename Generator, typename Namer>
+  static void addEach(const char* prefix, const Generator& generator, const Namer& namer, const Added& add)
+  {
+    std::Vector<T> values;
+    generator.addTo(values);
+    for (usize i = 0; i < values.size(); ++i)
+      add(std::toString(prefix, *prefix ? "/" : "", namer(TestParamInfo<T>{values[i], i})), values[i]);
+  }
+
+  static std::Vector<std::Function<void(const Added&)>>& all()
+  {
+    static std::Vector<std::Function<void(const Added&)>> list;
+    return list;
+  }
+};
+
+// Adds the test of Case, a class derived from Fixture, with each value that Fixture's Instances give, to the tests of the
+// `generate` that calls it.
+test template<typename Fixture, typename Case, typename Tests>
+void addCases(Tests& tests)
+{
+  using T = typename Fixture::ParamType;
+  usize count = 0;
+  Instances<Fixture>::forEach([&](const std::String& name, const T& value)
+  {
+    ++count;
+    tests.addTest(name, [value]
+    {
+      WithParamInterface<T>::setParam(&value);
+      Running<Case, Fixture> running;
+      running.TestBody();
+    });
+  });
+  if (!count && !Instances<Fixture>::allowsNone())
+    tests.addTest("none", [] { fail("no value is given for this parameterized test"); });
+}
+
+// Values(a, b, ...): these values.
+template<typename... Ts>
+class ValueList
+{
+  std::Tuple<Ts...> values;
+
+public:
+  ValueList(const Ts&... values) : values(values...) {}
+
+  template<typename T>
+  void addTo(std::Vector<T>& out) const
+  {
+    std::apply([&](const Ts&... each) { (out.push_back(static_cast<T>(each)), ...); }, this.values);
+  }
+};
+
+template<typename... Ts>
+ValueList<Ts...> Values(Ts... values)
+{
+  return ValueList<Ts...>(values...);
+}
+
+// ValuesIn(list): those of a container, an array or a braced list; ValuesIn(begin, end): of a range.
+template<typename E>
+class ValueRange
+{
+  std::Vector<E> values;
+
+public:
+  template<typename I>
+  ValueRange(I begin, I end)
+  {
+    for (; begin != end; ++begin)
+      this.values.push_back(*begin);
+  }
+
+  template<typename T>
+  void addTo(std::Vector<T>& out) const
+  {
+    for (const E& value : this.values)
+      out.push_back(static_cast<T>(value));
+  }
+};
+
+template<typename E>
+ValueRange<E> ValuesIn(std::InitializerList<E> values)
+{
+  return ValueRange<E>(values.begin(), values.end());
+}
+
+template<typename C>
+auto ValuesIn(const C& values)
+{
+  using E = std::RemoveConst<std::RemoveReference<decltype(*std::begin(values))>>;
+  return ValueRange<E>(std::begin(values), std::end(values));
+}
+
+template<typename I>
+auto ValuesIn(I begin, I end)
+{
+  using E = std::RemoveConst<std::RemoveReference<decltype(*begin)>>;
+  return ValueRange<E>(begin, end);
+}
+
+ValueList<bool, bool> Bool() { return Values(false, true); }
+
+// Range(begin, end, step): begin, begin + step, ... as long as they are less than end.
+template<typename E, typename Step>
+class SteppedRange
+{
+  E from, to;
+  Step step;
+
+public:
+  SteppedRange(const E& from, const E& to, const Step& step) : from(from), to(to), step(step) {}
+
+  template<typename T>
+  void addTo(std::Vector<T>& out) const
+  {
+    for (E value = this.from; value < this.to; value = static_cast<E>(value + this.step))
+      out.push_back(static_cast<T>(value));
+  }
+};
+
+template<typename E, typename Step = i32>
+SteppedRange<E, Step> Range(E from, E to, Step step = Step(1))
+{
+  return SteppedRange<E, Step>(from, to, step);
+}
+
+// Combine(a, b, ...): a tuple of a value of each, with every combination, the last varying fastest.
+template<typename... Gs>
+class Combination
+{
+  std::Tuple<Gs...> parts;
+
+public:
+  Combination(const Gs&... parts) : parts(parts...) {}
+
+  template<typename... Es>
+  void addTo(std::Vector<std::Tuple<Es...>>& out) const
+  {
+    std::Tuple<std::Vector<Es>...> values;
+    this.fill<0>(values);
+    std::Tuple<Es...> made;
+    this.combine<0>(values, made, out);
+  }
+
+private:
+  template<usize I, typename Lists>
+  void fill(Lists& values) const
+  {
+    if constexpr (I < sizeof...(Gs))
+    {
+      std::get<I>(this.parts).addTo(std::get<I>(values));
+      this.fill<I + 1>(values);
+    }
+  }
+
+  template<usize I, typename Lists, typename Made>
+  void combine(const Lists& values, Made& made, std::Vector<Made>& out) const
+  {
+    if constexpr (I == sizeof...(Gs))
+      out.push_back(made);
+    else
+      for (const auto& value : std::get<I>(values))
+      {
+        std::get<I>(made) = value;
+        this.combine<I + 1>(values, made, out);
+      }
+  }
+};
+
+template<typename... Gs>
+Combination<Gs...> Combine(const Gs&... parts)
+{
+  return Combination<Gs...>(parts...);
+}
+
+// Typed tests, as GoogleTest's TYPED_TEST_SUITE and TYPED_TEST make them: a fixture is a class template, and a test's body the
+// member function TestBody() of one that derives from it, which runs once for each type of the list.
+template<typename... Ts>
+struct Types
+{
+};
+
+// The types that a typed fixture's tests run for, a Types<...> or one type, and the class whose GetName<T>(index) names T's.
+template<typename List, typename Names = NamesByIndex>
+struct TypedSuite
+{
+};
+
+struct NamesByIndex
+{
+  template<typename T>
+  static std::String GetName(i32 index) { return std::toString(index); }
+};
+
+// Adds the test of Case for each type of Suite, a TypedSuite, to the tests of the `generate` that calls it.
+test template<template<typename> class Case, typename Suite, typename Tests>
+void addTypes(Tests& tests)
+{
+  addEachType<Case>(tests, Suite());
+}
+
+private test template<template<typename> class Case, typename Names, typename Tests, typename... Ts>
+void addEachType(Tests& tests, TypedSuite<Types<Ts...>, Names>)
+{
+  i32 index = 0;
+  for constexpr (typename T : types<Ts...>)
+    tests.addTest(Names::GetName<T>(index++), []
+    {
+      Running<Case<T>, typename Case<T>::TestFixture> running;
+      running.TestBody();
+    });
+}
+
+private test template<template<typename> class Case, typename Names, typename Tests, typename T>
+void addEachType(Tests& tests, TypedSuite<T, Names>)
+{
+  addEachType<Case>(tests, TypedSuite<Types<T>, Names>());
+}

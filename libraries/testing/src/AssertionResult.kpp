@@ -15,6 +15,15 @@ public:
     return this;
   }
 
+  // `<< std::endl`
+  AssertionResult& operator<<(std::OutStream& (*manipulator)(std::OutStream&))
+  {
+    std::OutStringStream stream;
+    manipulator(stream);
+    this.message << stream.str();
+    return this;
+  }
+
   const char* failure_message() const { return this.message.c_str(); }
 };
 

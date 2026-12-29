@@ -1,0 +1,78 @@
+requires config::platform != Platform::Windows;
+
+// Whether the body ends the copy, as `ended` says of its status (waitpid's), with the text among what it wrote to stderr: a
+// regular expression, or a matcher.
+test template<typename F, typename Ended, typename Text>
+bool ends(const F& body, const Ended& ended, const Text& text)
+{
+  i32 errors[2] = {}, news[2] = {}; // (pipes: from what the copy writes to stderr, and from what became of it where it goes on)
+  release_assert(posix::pipe(errors) == 0 && posix::pipe(news) == 0, "a death test gets no pipe");
+  fflush(nullptr); // (what is printed and not yet written would be written by the copy too)
+  const i32 copy = posix::fork();
+  release_assert(copy >= 0, "a death test gets no process");
+  if (copy == 0)
+  {
+    posix::dup2(errors[1], 2);
+    if constexpr (config::platform == Platform::Linux)
+      posix::prctl(4, u64(0), u64(0), u64(0), u64(0)); // (PR_SET_DUMPABLE: no core dump of an end that is expected)
+    currentSuite().tearDown = nullptr;
+    const char* what = "went on";
+    try
+    {
+      body();
+    }
+    catch (...)
+    {
+      what = "threw an exception";
+    }
+    posix::write(news[1], what, std::strlen(what));
+    posix::_exit(0);
+  }
+  posix::close(errors[1]);
+  posix::close(news[1]);
+  const std::String written = readAll(errors[0]), what = readAll(news[0]);
+  i32 status = 0;
+  posix::waitpid(copy, &status, 0);
+  if (!what.empty())
+    std::println("the body of a death test ", what);
+  else if (!ended(status))
+    std::println("the body of a death test ended with ", (status & 127) == 0 ? "exit code " : "signal ", (status & 127) == 0 ? status >> 8 & 255 : status & 127);
+  else if (hasText(written, text))
+    return true;
+  else
+    std::println("the body of a death test wrote other text");
+  std::println("  stderr: ", written);
+  return false;
+}
+
+private template<typename Text>
+bool hasText(const std::String& written, const Text& text)
+{
+  if constexpr (std::isBaseOf<MatcherBase, Text>)
+    return matches(written, text);
+  else
+    return std::regexSearch(written, std::Regex(text));
+}
+
+private std::String readAll(i32 file)
+{
+  std::String text;
+  char piece[4096];
+  for (i64 size = posix::read(file, piece, sizeof(piece)); size > 0; size = posix::read(file, piece, sizeof(piece)))
+    text.append(piece, usize(size));
+  posix::close(file);
+  return text;
+}
+
+namespace posix
+{
+  extern "C" i32 pipe(i32* ends);
+  extern "C" i32 fork();
+  extern "C" i32 waitpid(i32 process, i32* status, i32 options);
+  extern "C" i32 dup2(i32 from, i32 to);
+  extern "C" i32 prctl(i32 option, ...);
+  extern "C" i64 read(i32 file, void* buffer, size_t size);
+  extern "C" i64 write(i32 file, const void* buffer, size_t size);
+  extern "C" i32 close(i32 file);
+  extern "C" void _exit(i32 code);
+}

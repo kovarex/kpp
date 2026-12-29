@@ -1,0 +1,29 @@
+// Death tests: `check(ends([&] { stop(3); }, ExitedWithCode(3), "stopped"))` is `EXPECT_EXIT(stop(3), ExitedWithCode(3),
+// "stopped")`. The body runs in a copy of the process, so what it changes is changed there alone, and only the thread that runs
+// the test goes on in the copy (DeathPosix.kpp's ends).
+
+// EXPECT_DEATH's: it ends otherwise than with exit code 0.
+test template<typename F, typename Text>
+bool dies(const F& body, const Text& text)
+{
+  return ends(body, [](i32 status) { return status != 0; }, text);
+}
+
+// EXPECT_EXIT's predicates.
+class ExitedWithCode
+{
+  i32 code;
+
+public:
+  ExitedWithCode(i32 code) : code(code) {}
+  bool operator()(i32 status) const { return (status & 127) == 0 && (status >> 8 & 255) == this.code; }
+};
+
+class KilledBySignal
+{
+  i32 signal;
+
+public:
+  KilledBySignal(i32 signal) : signal(signal) {}
+  bool operator()(i32 status) const { return (status & 127) == this.signal; }
+};

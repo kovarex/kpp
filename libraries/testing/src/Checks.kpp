@@ -21,6 +21,17 @@ bool isDoubleEqual(f64 left, f64 right)
   return (a > b ? a - b : b - a) <= 4;
 }
 
+// EXPECT_STRCASEEQ's: two C strings that differ at most in the case of their letters of ASCII, or two null pointers.
+bool isEqualIgnoringCase(const char* left, const char* right)
+{
+  if (!left || !right)
+    return left == right;
+  auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? char(c + 32) : c; };
+  for (; *left && lower(*left) == lower(*right); ++left)
+    ++right;
+  return lower(*left) == lower(*right);
+}
+
 // EXPECT_ANY_THROW's: whether calling body throws. (A require that fails in it ends the test.)
 test template<typename F>
 bool throwsAny(F body)

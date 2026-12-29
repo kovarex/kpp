@@ -1,0 +1,34 @@
+// What the tests of main.cpp test.
+
+namespace numbers {
+struct Point {
+  f32 x, y;
+};
+
+inline bool is_even(i32 number) { return number % 2 == 0; }
+inline f32 area(bool circle, f32 size) { return circle ? 3.14159f * size * size : size * size; }
+
+inline std::Vector<i32> first_primes(i32 count)
+{
+  std::Vector<i32> primes;
+  for (i32 n = 2; i32(primes.size()) < count; n++) {
+    bool divided = false;
+    for (i32 prime : primes)
+      divided |= n % prime == 0;
+    if (!divided)
+      primes.push_back(n);
+  }
+  return primes;
+}
+
+inline i32 divide(i32 a, i32 b)
+{
+  if (b == 0) {
+    std::print(stderr, a, " is divided by zero\n");
+    abort();
+  }
+  return a / b;
+}
+
+[[noreturn]] inline void finish(i32 code) { exit(code); }
+}  // namespace numbers

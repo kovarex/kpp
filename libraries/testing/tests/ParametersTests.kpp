@@ -1,0 +1,137 @@
+// testing: a test for each value of a fixture's Instances, and for each type of a typed fixture's list.
+
+std::Vector<std::String> made; // (what the generated tests below say, in the order in which they run)
+
+class Numbers : public TestWithParam<i32>
+{
+public:
+  static void SetUpTestSuite() { made.push_back("suite"); }
+
+protected:
+  i32 twice = 0;
+  void SetUp() override { this.twice = This::GetParam() * 2; }
+};
+
+class Numbers_doubled_Test : public Numbers
+{
+public:
+  void TestBody() { made.push_back(std::toString("doubled ", this.twice)); }
+};
+
+class Numbers_negated_Test : public Numbers
+{
+public:
+  void TestBody() { made.push_back(std::toString("negated ", -This::GetParam())); }
+};
+
+private Instances<Numbers> Few_Numbers{"Few", [] { return Values(1, 2); }};
+private Instances<Numbers> Listed_Numbers{"", [] { return ValuesIn({7}); }, [](const TestParamInfo<i32>& info)
+{
+  return std::toString("seven", info.index);
+}};
+
+suite Numbers_doubled
+{
+  generate Cases { addCases<Numbers, Numbers_doubled_Test>(this); }
+}
+
+suite Numbers_negated
+{
+  generate Cases { addCases<Numbers, Numbers_negated_Test>(this); }
+}
+
+test aTestForEachValue
+{
+  made.clear();
+  for (const char* name : {"Numbers_doubled.Cases.Few/0", "Numbers_doubled.Cases.Few/1", "Numbers_doubled.Cases.seven0", "Numbers_negated.Cases.Few/1"})
+    require(runTest(name));
+  std::String all;
+  for (const std::String& each : made)
+    all << each << ", ";
+  // (the fixture's tests are one suite, whatever this process ran before: SetUpTestSuite() at most once)
+  check(all == "doubled 2, doubled 4, doubled 14, negated -2, " || all == "suite, doubled 2, doubled 4, doubled 14, negated -2, ");
+}
+
+class NoValue : public TestWithParam<i32>
+{
+};
+
+test class NoValue_never_Test : public NoValue
+{
+public:
+  void TestBody() { fail("a test without a value runs"); }
+};
+
+suite NoValue_allowed
+{
+  generate Cases { addCases<NoValue, NoValue_never_Test>(this); }
+}
+private Instances<NoValue> NoValue_instances{};
+
+template<typename T, typename Generator>
+std::Vector<T> valuesOf(const Generator& generator)
+{
+  std::Vector<T> values;
+  generator.addTo(values);
+  return values;
+}
+
+test valuesOfEachGenerator
+{
+  check(valuesOf<f64>(Values(1, 2.5, 3u)) == std::Vector<f64>{1.0, 2.5, 3.0});
+  check(valuesOf<std::String>(Values("a", std::String("b"))) == std::Vector<std::String>{"a", "b"});
+  const i32 array[] = {4, 5};
+  const std::Vector<i32> list = {4, 5, 6};
+  check(valuesOf<i32>(ValuesIn(array)) == std::Vector<i32>{4, 5});
+  check(valuesOf<i32>(ValuesIn(list)) == list);
+  check(valuesOf<i32>(ValuesIn(list.begin() + 1, list.end())) == std::Vector<i32>{5, 6});
+  check(valuesOf<bool>(Bool()) == std::Vector<bool>{false, true});
+  check(valuesOf<i32>(Range(10, 13)) == std::Vector<i32>{10, 11, 12});
+  check(valuesOf<i32>(Range(0, 10, 4)) == std::Vector<i32>{0, 4, 8});
+  check(valuesOf<f64>(Range(0.0, 1.0, 0.5)) == std::Vector<f64>{0.0, 0.5});
+}
+
+test combinationsOfValues
+{
+  std::String all;
+  for (const auto& [filled, size, name] : valuesOf<std::Tuple<bool, f32, std::String>>(Combine(Bool(), Values(1, 2), Values("x", "y"))))
+    all << (filled ? "filled " : "open ") << size << name << ", ";
+  check(all == "open 1x, open 1y, open 2x, open 2y, filled 1x, filled 1y, filled 2x, filled 2y, ");
+}
+
+template<typename T>
+class Limits : public Test
+{
+protected:
+  T three = T(3);
+};
+
+template<typename T>
+class Limits_sizes_Test : public Limits<T>
+{
+public:
+  using TestFixture = Limits<T>;
+  void TestBody() { made.push_back(std::toString(sizeof(T), " bytes, ", this.three)); }
+};
+
+class SizeNames
+{
+public:
+  template<typename T>
+  static std::String GetName(i32 index) { return std::toString("bytes", sizeof(T), "at", index); }
+};
+
+suite Limits_sizes
+{
+  generate Types { addTypes<Limits_sizes_Test, TypedSuite<Types<i8, f64>>>(this); }
+  generate Named { addTypes<Limits_sizes_Test, TypedSuite<Types<i16>, SizeNames>>(this); }
+  generate One { addTypes<Limits_sizes_Test, TypedSuite<i32>>(this); }
+}
+
+test aTestForEachType
+{
+  made.clear();
+  for (const char* name : {"Limits_sizes.Types.0", "Limits_sizes.Types.1", "Limits_sizes.Named.bytes2at0", "Limits_sizes.One.0"})
+    require(runTest(name));
+  check(made == std::Vector<std::String>{"1 bytes, 3", "8 bytes, 3", "2 bytes, 3", "4 bytes, 3"});
+}

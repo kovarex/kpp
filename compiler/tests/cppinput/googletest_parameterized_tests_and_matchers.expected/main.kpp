@@ -1,0 +1,161 @@
+// cppinput: GoogleTest's parameterized and typed tests become suites that generate a test for each value and type, and its
+// matchers and death tests checks of the library testing's functions (Converter/GoogleTests.inl)
+
+private using ::testing::Combine;
+private using ::testing::ElementsAre;
+private using ::testing::Eq;
+private using ::testing::Not;
+private using ::testing::Pointwise;
+private using ::testing::Values;
+
+namespace numbers {
+// A fixture with a parameter, run with several lists of them.
+
+class ParityTest : public ::testing::TestWithParam<i32> {
+ protected:
+  static i32 suites;
+  static void SetUpTestSuite() { suites++; }
+  void SetUp() override { this->twice_ = GetParam() * 2; }
+  i32 twice_ = 0;
+};
+i32 ParityTest::suites = 0;
+
+test class ParityTest_TwiceIsEven_Test : public ParityTest { public: void TestBody(); };
+suite ParityTest_TwiceIsEven { generate Cases { testing::addCases<ParityTest, ParityTest_TwiceIsEven_Test>(*this); } }
+test void ParityTest_TwiceIsEven_Test::TestBody()
+{
+  check(is_even(twice_), "of ", GetParam());
+  check(twice_ / 2 == GetParam());
+}
+
+test class ParityTest_NextIsOdd_Test : public ParityTest { public: void TestBody(); };
+suite ParityTest_NextIsOdd { generate Cases { testing::addCases<ParityTest, ParityTest_NextIsOdd_Test>(*this); } }
+test void ParityTest_NextIsOdd_Test::TestBody()
+{
+  const i32 next = this->GetParam() * 2 + 1;
+  require(!is_even(next));
+  check(suites >= 1);
+}
+
+private testing::Instances<ParityTest> Few_ParityTest_instances{"Few", [] { return Values(1, 2, 5); }};
+private testing::Instances<ParityTest> Range_ParityTest_instances{"Range", [] { return ::testing::Range(10, 20, 4); }};
+private const i32 listed[] = {7, 8};
+private testing::Instances<ParityTest> Listed_ParityTest_instances{"Listed", [] { return ::testing::ValuesIn(listed); }, ::testing::PrintToStringParamName()};
+
+// A parameter of several parts beside another base, with names of the tests.
+
+enum class Shape { Square, Circle };
+
+struct Drawing {
+  bool filled;
+};
+
+class DrawingTest : public Drawing, public ::testing::Test, public ::testing::WithParamInterface<std::Tuple<bool, Shape, f32>> {
+ public:
+  DrawingTest() { this->filled = std::get<0>(GetParam()); }
+};
+
+test class DrawingTest_Area_Test : public DrawingTest { public: void TestBody(); };
+suite DrawingTest_Area { generate Cases { testing::addCases<DrawingTest, DrawingTest_Area_Test>(*this); } }
+test void DrawingTest_Area_Test::TestBody()
+{
+  const Shape shape = std::get<1>(GetParam());
+  const f32 size = std::get<2>(GetParam());
+  check(filled == std::get<0>(GetParam()));
+  check(testing::isNear(area(shape == Shape::Circle, size), shape == Shape::Circle ? 3.1416f * size * size : size * size, 0.01f));
+}
+
+private testing::Instances<DrawingTest> DrawingTest_instances{"", [] { return Combine(::testing::Bool(), Values(Shape::Square, Shape::Circle), Values(0.5f, 2.0f)); }, [](const testing::TestParamInfo<DrawingTest::ParamType> &info) {
+                           const std::String name = std::get<0>(info.param) ? "filled" : "open";
+                           const bool square = std::get<1>(info.param) == Shape::Square;
+                           return name + (square ? "Square" : "Circle") + std::toString(info.index);
+                         }};
+
+// Tests of several types.
+
+template<typename T> class LimitTest : public testing::Test {
+ public:
+  T largest() const { return std::Limits<T>::max(); }
+  T value_ = T(3);
+};
+
+using LimitTypes = ::testing::Types<char, i16, f64>;
+private using LimitTest_types = testing::TypedSuite<LimitTypes>;
+
+test template<typename TypeParam> class LimitTest_LargerThanValue_Test : public LimitTest<TypeParam> { public: using TestFixture = LimitTest<TypeParam>; void TestBody(); };
+suite LimitTest_LargerThanValue { generate Types { testing::addTypes<LimitTest_LargerThanValue_Test, LimitTest_types>(*this); } }
+test template<typename TypeParam> void LimitTest_LargerThanValue_Test<TypeParam>::TestBody()
+{
+  TypeParam three = this->value_;
+  check(this->largest() > three);
+  check(TestFixture::largest() == std::Limits<TypeParam>::max());
+  check(sizeof(TypeParam) <= sizeof(f64));
+}
+
+// Matchers.
+
+private class IsPositiveMatcher : public testing::MatcherBase
+{
+  public: template<typename arg_type> bool matches(const arg_type& arg, [[maybe_unused]] testing::MatchResultListener* result_listener = testing::listener()) const;
+};
+private IsPositiveMatcher IsPositive() { return IsPositiveMatcher(); }
+template<typename arg_type> bool IsPositiveMatcher::matches(const arg_type& arg, [[maybe_unused]] testing::MatchResultListener* result_listener) const
+{
+  return arg > 0;
+}
+
+private template<typename expected_type, typename eps_type> class IsNearPointMatcher : public testing::MatcherBase
+{
+  public: expected_type expected;
+  eps_type eps;
+  IsNearPointMatcher() = delete;
+  IsNearPointMatcher(expected_type expected, eps_type eps) : expected(expected), eps(eps) {}
+  template<typename arg_type> bool matches(const arg_type& arg, [[maybe_unused]] testing::MatchResultListener* result_listener = testing::listener()) const;
+};
+private template<typename expected_type, typename eps_type> IsNearPointMatcher<expected_type, eps_type> IsNearPoint(expected_type expected, eps_type eps)
+{
+  return IsNearPointMatcher<expected_type, eps_type>(expected, eps);
+}
+template<typename expected_type, typename eps_type> template<typename arg_type> bool IsNearPointMatcher<expected_type, eps_type>::matches(const arg_type& arg, [[maybe_unused]] testing::MatchResultListener* result_listener) const
+{
+  const Point difference = {arg.x - expected.x, arg.y - expected.y};
+  if (std::abs(difference.x) > eps) {
+    *result_listener << "x is " << arg.x;
+    return false;
+  }
+  return std::abs(difference.y) <= eps;
+}
+
+test matchers_Lists
+{
+  const std::Vector<i32> primes = first_primes(4);
+  check(testing::matches(primes, ElementsAre(2, 3, 5, 7)));
+  check(testing::matches(primes, Not(ElementsAre(2, 3, 5))));
+  check(testing::matches(primes, Pointwise(Eq(), {2, 3, 5, 7})));
+  check(testing::matches(primes, ElementsAre(2, ::testing::_, IsPositive(), ::testing::Gt(5))));
+  check(testing::matches(primes, ::testing::Each(::testing::Lt(8))));
+  check(testing::matches(primes, ::testing::Contains(5)));
+  check(testing::matches(primes, ::testing::SizeIs(4)));
+  require(testing::matches(first_primes(0), ::testing::IsEmpty()));
+}
+
+test matchers_Values
+{
+  const Point p = {1.0f, 2.0f};
+  check(testing::matches(p, IsNearPoint(Point{1.001f, 2.0f}, 0.01f)), "p moved");
+  check(testing::matches(p, Not(IsNearPoint(Point{1.1f, 2.0f}, 0.01f))));
+  check(testing::matches(std::String("a square"), ::testing::HasSubstr("square")));
+  check(testing::matches(p.x, ::testing::AllOf(::testing::Ge(1.0f), ::testing::Le(1.5f))));
+  check(testing::matches(p.y, ::testing::FloatEq(2.0f)));
+  check(testing::matches(p.y, 2.0f));
+}
+
+// What ends the process.
+
+test divide_ByZeroDeathTest
+{
+  check(divide(6, 3) == 2);
+  check(testing::dies([&] { divide(1, 0); }, "divided by zero"));
+  check(testing::ends([&] { finish(3); }, ::testing::ExitedWithCode(3), ""));
+}
+}  // namespace numbers

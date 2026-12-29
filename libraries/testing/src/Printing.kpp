@@ -1,0 +1,88 @@
+// GoogleTest's PrintToString: a value as text, for a message. A number is written as std::toString does, text in quotes, the
+// elements of a container, an array, a pair or a tuple in brackets, what a stream takes as it writes it, and any other object
+// as its bytes.
+template<typename T>
+std::String PrintToString(const T& value)
+{
+  std::String text;
+  print(text, value);
+  return text;
+}
+
+private template<typename T>
+void print(std::String& text, const T& value)
+{
+  if constexpr (std::isSame<T, char>)
+    text << "'" << value << "' (" << i32(value) << ")";
+  else if constexpr (std::isArithmetic<T>)
+    text << std::toString(value);
+  else if constexpr (std::isSame<T, nullptr_t>)
+    text << "(nullptr)";
+  else if constexpr (std::isConvertible<const T&, const char*>)
+    text << (static_cast<const char*>(value) ? std::toString('"', std::StringView(static_cast<const char*>(value)), '"') : std::String("NULL"));
+  else if constexpr (std::isConvertible<const T&, std::StringView>)
+    text << '"' << std::StringView(value) << '"';
+  else if constexpr (std::isPointer<T>)
+    text << (value ? std::toString("0x", std::hex(reinterpret_cast<usize>(value))) : std::String("NULL"));
+  else if constexpr (requires { value.begin() != value.end(); } || std::isArray<T>)
+    printEach(text, value);
+  else if constexpr (requires { std::tupleSize<T>; std::get<0>(value); })
+    printParts(text, value, std::TupleIndices<T>());
+  else if constexpr (requires { value.has_value(); *value; })
+  {
+    text << '(';
+    if (value)
+      print(text, *value);
+    else
+      text << "nullopt";
+    text << ')';
+  }
+  else if constexpr (requires(std::OutStringStream & stream) { stream << value; })
+  {
+    std::OutStringStream stream;
+    stream << value;
+    text << stream.str();
+  }
+  else if constexpr (requires { value.appendTo(text); })
+    text << value;
+  else if constexpr (std::isEnum<T>)
+    text << std::toString(i64(value));
+  else
+    printBytes(text, reinterpret_cast<const u8*>(&value), sizeof(T));
+}
+
+// The first 32 elements, as `{ 1, 2, 3 }`.
+private template<typename T>
+void printEach(std::String& text, const T& list)
+{
+  i32 count = 0;
+  text << '{';
+  for (const auto& element : list)
+  {
+    text << (count ? ", " : " ");
+    if (++count > 32)
+    {
+      text << "...";
+      break;
+    }
+    print(text, element);
+  }
+  text << (count ? " }" : "}");
+}
+
+private template<typename T, usize... I>
+void printParts(std::String& text, const T& parts, std::IndexSequence<I...>)
+{
+  text << '(';
+  ((text << (I ? ", " : ""), print(text, std::get<I>(parts))), ...);
+  text << ')';
+}
+
+// `8-byte object <01-00 00-00 02-00 00-00>`
+private void printBytes(std::String& text, const u8* bytes, usize count)
+{
+  text << std::toString(count) << "-byte object <";
+  for (usize i = 0; i < count && i < 128; ++i)
+    text << (!i ? "" : i % 2 ? "-" : " ") << "0123456789ABCDEF"[bytes[i] >> 4] << "0123456789ABCDEF"[bytes[i] & 15];
+  text << (count > 128 ? " ...>" : ">");
+}

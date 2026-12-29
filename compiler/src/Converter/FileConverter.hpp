@@ -2327,7 +2327,7 @@
         seedTestMacros(catchMacros());
       }
       else if (googleTests)
-        seedTestMacros(googleTestMacros());
+        seedTestMacros(googleTestMacros(isHeader()));
       if (headerMacros)
         for (const auto& [name, macro] : *headerMacros)
         {

@@ -1,0 +1,35 @@
+requires config::platform != Platform::Windows;
+// testing: how a body ends the process that it runs in.
+
+extern "C" [[noreturn]] void _exit(i32 code);
+
+private [[noreturn]] void leave(i32 code, const char* text)
+{
+  fputs(text, stderr);
+  _exit(code);
+}
+
+test howAProcessEnds
+{
+  i32 calls = 0;
+  check(ends([&]
+  {
+    ++calls;
+    leave(3, "stopped by 3");
+  }, ExitedWithCode(3), "by [0-9]"));
+  check(calls == 0, "the body runs in a copy of the process");
+  check(dies([] { abort(); }, ""));
+  check(ends([] { raise(15); }, KilledBySignal(15), ""));
+  check(dies([] { leave(1, "one two"); }, HasSubstr("two")));
+}
+
+test whatIsNoSuchEnd
+{
+  check(!dies([] {}, ""));
+  check(!dies([] { leave(0, ""); }, ""));
+  check(!dies([] { throw 1; }, ""));
+  check(!dies([] { leave(1, "one"); }, "two"));
+  check(!ends([] { leave(4, ""); }, ExitedWithCode(3), ""));
+  check(!ends([] { abort(); }, ExitedWithCode(3), ""));
+  check(!ends([] { leave(3, ""); }, KilledBySignal(6), ""));
+}

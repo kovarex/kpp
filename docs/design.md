@@ -1671,8 +1671,11 @@ suite DragBuildingBelt depends DragBuilding, TransportBelt
   the test, where GoogleTest's returns from its function), and what is streamed into one its message. A fixture's
   `SetUp()` and `TearDown()`, the numbers compared within a tolerance and `GTEST_SKIP` are of kpp's library
   [testing](../libraries/testing/README.md), which the converted program uses (`use("testing")` in its build.kpp, or
-  `--library-root testing DIR`, with `--this-reference-library testing` beside `--this-pointer`). `TEST_P`,
-  `EXPECT_THAT`, death tests and GoogleMock stay macros, compile errors.
+  `--library-root testing DIR`, with `--this-reference-library testing` beside `--this-pointer`). A `TEST_P` or
+  `TYPED_TEST` is a suite whose `generate` adds a test for each value or type, and its body a member function of a test
+  class derived from the fixture; `EXPECT_THAT` is `check(testing::matches(value, matcher))`, a `MATCHER` a class and a
+  function (a source file's `private`), `EXPECT_DEATH` and `EXPECT_EXIT` `check(testing::dies(...))` and
+  `check(testing::ends(...))`. `TYPED_TEST_P` and GoogleMock's mocks stay macros, compile errors.
 
 ### 9. Exceptions and RTTI
 - kpp has exceptions, with C++'s `throw`/`try`/`catch` semantics, implemented on LLVM's unwinding: Windows SEH on

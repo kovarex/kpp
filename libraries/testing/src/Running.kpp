@@ -1,7 +1,8 @@
 // The fixture F around one test: its SetUpTestSuite() runs before F is constructed, where another fixture's test, or none,
 // ran before in the process, its SetUp() once F is constructed, and its TearDown() before F is destroyed, also after a
-// SetUp() that failed or skipped the test, whose body does not run then.
-test template<typename F>
+// SetUp() that failed or skipped the test, whose body does not run then. (Suite is the fixture whose first test a test may be:
+// F itself, or of a parameterized or typed test, whose F is a class of its own, the fixture that it derives from.)
+test template<typename F, typename Suite = F>
 class Running : private BeforeFixture, public F
 {
 public:
@@ -33,16 +34,28 @@ public:
 private:
   static bool enterSuite()
   {
-    static bool address;
     CurrentSuite& suite = currentSuite();
-    if (suite.fixture == &address)
+    bool& isSetUp = suiteIsSetUp<Suite>();
+    if (suite.fixture == &isSetUp)
       return false;
     suite.end();
-    F::SetUpTestCase();
-    F::SetUpTestSuite();
-    suite.fixture = &address;
+    if (!isSetUp || This::tearsSuiteDown())
+    {
+      F::SetUpTestCase();
+      F::SetUpTestSuite();
+    }
+    isSetUp = true;
+    suite.fixture = &isSetUp;
     suite.tearDown = &This::leaveSuite;
     return true;
+  }
+
+  // Whether the fixture has a TearDownTestSuite() of its own. Where it has none, what its SetUpTestSuite() made stays, and
+  // the process that comes to the fixture again, after other tests, finds it there: a second call may fail, as one that
+  // registers a name does.
+  static bool tearsSuiteDown()
+  {
+    return &F::TearDownTestSuite != &Test::TearDownTestSuite || &F::TearDownTestCase != &Test::TearDownTestCase;
   }
 
   static void leaveSuite()
@@ -64,7 +77,7 @@ public:
 class CurrentSuite
 {
 public:
-  const bool* fixture = nullptr; // (the address of a variable that each instance of Running has one of)
+  const bool* fixture = nullptr; // (its suiteIsSetUp)
   void (*tearDown)() = nullptr;
 
   ~CurrentSuite() { this.end(); }
@@ -83,4 +96,12 @@ CurrentSuite& currentSuite()
 {
   static CurrentSuite suite;
   return suite;
+}
+
+// Whether the SetUpTestSuite() of the fixture Suite has run in this process.
+template<typename Suite>
+bool& suiteIsSetUp()
+{
+  static bool isSetUp = false;
+  return isSetUp;
 }

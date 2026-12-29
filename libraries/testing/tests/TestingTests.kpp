@@ -58,6 +58,29 @@ test whatRunsAroundATest
                "suite ends, other, ");
 }
 
+class FixtureWithoutTearDown : public Test
+{
+public:
+  static void SetUpTestSuite() { ++This::setUps; }
+  static i32 setUps;
+};
+
+i32 FixtureWithoutTearDown::setUps = 0;
+
+suite FixturesWithoutTearDown
+{
+  test first : Running<FixtureWithoutTearDown> { check(This::setUps == 1); }
+  test other : Running<OtherFixture> {}
+  test second : Running<FixtureWithoutTearDown> { check(This::setUps == 1); }
+}
+
+test whatIsNotTornDownIsSetUpOnce
+{
+  for (const char* name : {"FixturesWithoutTearDown.first", "FixturesWithoutTearDown.other", "FixturesWithoutTearDown.second"})
+    require(runTest(name));
+  check(FixtureWithoutTearDown::setUps == 1);
+}
+
 test numbersNearEachOther
 {
   check(isNear(1.0, 1.05, 0.1));

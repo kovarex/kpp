@@ -1,0 +1,41 @@
+// Another source file with a matcher of its own of the same name, and a function that says why a check fails.
+
+namespace numbers {
+private template<typename expected_type, typename eps_type> class IsNearPointMatcher : public testing::MatcherBase
+{
+  public: expected_type expected;
+  eps_type eps;
+  IsNearPointMatcher() = delete;
+  IsNearPointMatcher(expected_type expected, eps_type eps) : expected(expected), eps(eps) {}
+  template<typename arg_type> bool matches(const arg_type& arg, [[maybe_unused]] testing::MatchResultListener* result_listener = testing::listener()) const;
+};
+private template<typename expected_type, typename eps_type> IsNearPointMatcher<expected_type, eps_type> IsNearPoint(expected_type expected, eps_type eps)
+{
+  return IsNearPointMatcher<expected_type, eps_type>(expected, eps);
+}
+template<typename expected_type, typename eps_type> template<typename arg_type> bool IsNearPointMatcher<expected_type, eps_type>::matches(const arg_type& arg, [[maybe_unused]] testing::MatchResultListener* result_listener) const
+{
+  return std::abs(arg.x - expected.x) <= eps;
+}
+
+private testing::AssertionResult is_doubled(const Point &p, const Point &from)
+{
+  if (p.x == from.x * 2 && p.y == from.y * 2) {
+    return testing::AssertionSuccess();
+  }
+  return testing::AssertionFailure() << std::endl
+                                     << "x is " << testing::PrintToString(p.x) << ", twice " << testing::PrintToString(from.x) << std::endl;
+}
+
+test points_Matcher
+{
+  check(testing::matches((Point{1.0f, 2.0f}), IsNearPoint(Point{1.25f, 9.0f}, 0.5)));
+}
+
+test points_Doubled
+{
+  check(is_doubled(Point{2.0f, 4.0f}, Point{1.0f, 2.0f}));
+  check(std::StringView(is_doubled(Point{2.5f, 4.0f}, Point{1.0f, 2.0f}).failure_message()) == "\nx is 2.5, twice 1\n");
+  check(testing::PrintToString(std::Vector<i32>{1, 2}) == "{ 1, 2 }");
+}
+}  // namespace numbers

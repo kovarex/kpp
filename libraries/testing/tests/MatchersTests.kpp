@@ -1,0 +1,121 @@
+// testing: which values each matcher matches.
+
+struct Point
+{
+  i32 x, y;
+  i32 sum() const { return this.x + this.y; }
+};
+
+test elementsOfAList
+{
+  const std::Vector<i32> primes = {2, 3, 5, 7};
+  const i32 reversed[] = {7, 5, 3, 2};
+  check(matches(primes, ElementsAre(2, 3, 5, 7)));
+  check(matches(reversed, ElementsAre(7, 5, 3, 2)));
+  check(!matches(primes, ElementsAre(2, 3, 5)));
+  check(!matches(primes, ElementsAre(2, 3, 5, 7, 11)));
+  check(matches(primes, ElementsAre(2, _, Lt(8), Gt(5))));
+  check(matches(std::Vector<i32>(), ElementsAre()));
+  check(matches(primes, ElementsAreArray({2, 3, 5, 7})));
+  check(matches(primes, ElementsAreArray(primes)));
+  check(!matches(primes, ElementsAreArray(reversed)));
+  check(!matches(primes, ElementsAreArray({2, 3, 5})));
+  check(!matches(primes, ElementsAreArray({2, 3, 5, 7, 11})));
+  check(matches(std::Vector<std::String>{"a", "b"}, ElementsAre("a", "b")));
+}
+
+test elementsInAnyOrder
+{
+  const std::Vector<i32> primes = {2, 3, 5, 7};
+  const i32 reversed[] = {7, 5, 3, 2};
+  check(matches(primes, UnorderedElementsAre(7, 5, 3, 2)));
+  check(matches(primes, UnorderedElementsAreArray(reversed)));
+  check(!matches(primes, UnorderedElementsAre(2, 3, 5)));
+  check(!matches(primes, UnorderedElementsAreArray({2, 3, 5, 7, 7})));
+  check(matches(primes, UnorderedElementsAre(_, Gt(2), Gt(2), Gt(5))), "_ takes 2, though it matches what the others need");
+  check(!matches(primes, UnorderedElementsAre(Gt(3), Gt(3), Gt(3), 2)));
+}
+
+test pairsOfElements
+{
+  const std::Vector<i32> primes = {2, 3, 5, 7};
+  check(matches(primes, Pointwise(Eq(), {2, 3, 5, 7})));
+  check(matches(primes, Pointwise(Le(), {2, 3, 5, 8})));
+  check(!matches(primes, Pointwise(Lt(), {2, 3, 5, 8})));
+  check(!matches(primes, Pointwise(Eq(), {2, 3, 5})));
+  check(!matches(primes, Pointwise(Eq(), {2, 3, 5, 7, 11})));
+  const std::Vector<f32> fractions = {0.5f, 1.5f};
+  check(matches(fractions, Pointwise(FloatNear(0.01f), {0.501f, 1.499f})));
+  check(!matches(fractions, Pointwise(FloatEq(), {0.501f, 1.499f})));
+  check(matches(std::Vector<std::String>{"a", "b"}, Pointwise(Eq(), {"a", "b"})));
+}
+
+test aList
+{
+  const std::Vector<i32> primes = {2, 3, 5, 7};
+  check(matches(primes, SizeIs(4)));
+  check(matches(primes, SizeIs(Gt(3))));
+  check(matches(std::Vector<i32>(), IsEmpty()));
+  check(matches(primes, Each(Lt(8))));
+  check(!matches(primes, Each(Lt(7))));
+  check(matches(primes, Contains(5)));
+  check(!matches(primes, Contains(6)));
+}
+
+test numbers
+{
+  check(matches(1.0f, AllOf(Ge(1.0f), Le(1.5f), Ne(1.2f))));
+  check(!matches(1.0f, AllOf(Ge(1.0f), Le(0.5f))));
+  check(matches(1.0f, AnyOf(3.0f, FloatEq(1.0f))));
+  check(matches(1.0f, Not(2.0f)));
+  check(matches(1.0, DoubleNear(1.01, 0.02)));
+  check(matches(0.1 + 0.2, DoubleEq(0.3)));
+  check(matches(0.0f / 0.0f, IsNan()));
+  check(matches(true, IsTrue()));
+  check(matches(false, IsFalse()));
+}
+
+test text
+{
+  check(matches("a square", HasSubstr("squ")));
+  check(matches(std::String("a square"), StartsWith("a ")));
+  check(matches("a square", EndsWith("are")));
+  check(matches("a square", StrEq("a square")));
+  check(matches("a square", StrNe("a circle")));
+  check(matches("a square", MatchesRegex("a s.*e")));
+  check(!matches("a square", MatchesRegex("s.*e")));
+  check(matches("a square", ContainsRegex("s.*e")));
+}
+
+test partsOfAnObject
+{
+  const Point point = {1, 2};
+  const Point* none = nullptr;
+  check(matches(point, Field(&Point::x, 1)));
+  check(matches(point, Property(&Point::sum, Gt(2))));
+  check(matches(&point, Pointee(Field(&Point::y, 2))));
+  check(!matches(none, Pointee(Field(&Point::y, 2))));
+  check(matches(none, IsNull()));
+  check(matches(&point, NotNull()));
+  check(matches(std::makePair(1, 2), Pair(1, Gt(1))));
+  check(matches(std::makePair(1, 2), Key(1)));
+  check(matches(std::Optional<i32>(4), Optional(4)));
+  check(!matches(std::Optional<i32>(), Optional(_)));
+  check(matches(5, ResultOf([](i32 value) { return value * 2; }, 10)));
+  check(matches(5, Truly([](i32 value) { return value == 5; })));
+}
+
+Matcher<i32> evenOr(i32 number)
+{
+  if (number % 2 == 0)
+    return A<i32>();
+  return AnyOf(number, Truly([](i32 value) { return value % 2 == 0; }));
+}
+
+test aMatcherOfAnyClass
+{
+  check(matches(3, evenOr(2)));
+  check(matches(3, evenOr(3)));
+  check(matches(4, evenOr(3)));
+  check(!matches(5, evenOr(3)));
+}

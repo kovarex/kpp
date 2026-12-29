@@ -1,0 +1,292 @@
+// GoogleMock's matchers: `check(matches(value, ElementsAre(1, 2, 3)))` is `EXPECT_THAT(value, ElementsAre(1, 2, 3))`. A
+// matcher is an object of a class that derives from MatcherBase, whose matches(value) decides; any other object matches the
+// values that equal it.
+
+class MatcherBase
+{
+};
+
+template<typename T, typename M>
+bool matches(const T& value, const M& matcher)
+{
+  if constexpr (std::isBaseOf<MatcherBase, M>)
+    return matcher.matches(value);
+  else
+    return value == matcher;
+}
+
+// The matcher that a function decides: all of those below.
+template<typename F>
+class FunctionMatcher : public MatcherBase
+{
+  F decides;
+
+public:
+  FunctionMatcher(const F& decides) : decides(decides) {}
+
+  template<typename T>
+  bool matches(const T& value) const { return this.decides(value); }
+};
+
+// A matcher of T values, whatever its own class: what a function returns that makes one or another.
+template<typename T>
+class Matcher : public MatcherBase
+{
+  using Value = std::RemoveReference<T>;
+  std::Function<bool(const Value&)> decides;
+
+public:
+  template<typename M>
+  implicit Matcher(const M& matcher) : decides([matcher](const Value& value) { return matches(value, matcher); }) {}
+
+  bool matches(const Value& value) const { return this.decides(value); }
+};
+
+// Any value.
+auto Anything() { return FunctionMatcher([]([[maybe_unused]] const auto& value) { return true; }); }
+const auto _ = Anything();
+
+template<typename T>
+auto An() { return Matcher<T>(Anything()); }
+template<typename T>
+auto A() { return Matcher<T>(Anything()); }
+
+// A comparison with a value; without one, of the two values of a pair (Pointwise's).
+template<typename E>
+auto Eq(E other) { return FunctionMatcher([other](const auto& value) { return value == other; }); }
+template<typename E>
+auto Ne(E other) { return FunctionMatcher([other](const auto& value) { return value != other; }); }
+template<typename E>
+auto Lt(E other) { return FunctionMatcher([other](const auto& value) { return value < other; }); }
+template<typename E>
+auto Le(E other) { return FunctionMatcher([other](const auto& value) { return value <= other; }); }
+template<typename E>
+auto Gt(E other) { return FunctionMatcher([other](const auto& value) { return value > other; }); }
+template<typename E>
+auto Ge(E other) { return FunctionMatcher([other](const auto& value) { return value >= other; }); }
+
+auto Eq() { return FunctionMatcher([](const auto& pair) { return std::get<0>(pair) == std::get<1>(pair); }); }
+auto Ne() { return FunctionMatcher([](const auto& pair) { return std::get<0>(pair) != std::get<1>(pair); }); }
+auto Lt() { return FunctionMatcher([](const auto& pair) { return std::get<0>(pair) < std::get<1>(pair); }); }
+auto Le() { return FunctionMatcher([](const auto& pair) { return std::get<0>(pair) <= std::get<1>(pair); }); }
+auto Gt() { return FunctionMatcher([](const auto& pair) { return std::get<0>(pair) > std::get<1>(pair); }); }
+auto Ge() { return FunctionMatcher([](const auto& pair) { return std::get<0>(pair) >= std::get<1>(pair); }); }
+
+auto IsNull() { return FunctionMatcher([](const auto& pointer) { return pointer == nullptr; }); }
+auto NotNull() { return FunctionMatcher([](const auto& pointer) { return pointer != nullptr; }); }
+auto IsTrue() { return FunctionMatcher([](const auto& value) { return bool(value); }); }
+auto IsFalse() { return FunctionMatcher([](const auto& value) { return !bool(value); }); }
+
+// Numbers with a fraction: at most four representable ones apart, or at most error.
+auto FloatEq(f32 other) { return FunctionMatcher([other](f32 value) { return isFloatEqual(value, other); }); }
+auto DoubleEq(f64 other) { return FunctionMatcher([other](f64 value) { return isDoubleEqual(value, other); }); }
+auto FloatNear(f32 other, f32 error) { return FunctionMatcher([other, error](f32 value) { return isNear(value, other, error); }); }
+auto DoubleNear(f64 other, f64 error) { return FunctionMatcher([other, error](f64 value) { return isNear(value, other, error); }); }
+auto FloatEq() { return FunctionMatcher([](const auto& pair) { return isFloatEqual(std::get<0>(pair), std::get<1>(pair)); }); }
+auto DoubleEq() { return FunctionMatcher([](const auto& pair) { return isDoubleEqual(std::get<0>(pair), std::get<1>(pair)); }); }
+auto FloatNear(f32 error) { return FunctionMatcher([error](const auto& pair) { return isNear(std::get<0>(pair), std::get<1>(pair), error); }); }
+auto DoubleNear(f64 error) { return FunctionMatcher([error](const auto& pair) { return isNear(std::get<0>(pair), std::get<1>(pair), error); }); }
+auto IsNan() { return FunctionMatcher([](const auto& value) { return std::isnan(value); }); }
+
+// Text.
+auto StrEq(const std::String& other) { return FunctionMatcher([other](std::StringView text) { return text == other; }); }
+auto StrNe(const std::String& other) { return FunctionMatcher([other](std::StringView text) { return text != other; }); }
+auto HasSubstr(const std::String& part) { return FunctionMatcher([part](std::StringView text) { return text.contains(part); }); }
+auto StartsWith(const std::String& part) { return FunctionMatcher([part](std::StringView text) { return text.starts_with(part); }); }
+auto EndsWith(const std::String& part) { return FunctionMatcher([part](std::StringView text) { return text.ends_with(part); }); }
+auto ContainsRegex(const std::String& pattern) { return FunctionMatcher([pattern](std::StringView text) { return std::regexSearch(text, std::Regex(pattern)); }); }
+auto MatchesRegex(const std::String& pattern) { return FunctionMatcher([pattern](std::StringView text) { return std::regexMatch(text, std::Regex(pattern)); }); }
+
+// Of other matchers.
+template<typename M>
+auto Not(M matcher) { return FunctionMatcher([matcher](const auto& value) { return !matches(value, matcher); }); }
+template<typename... Ms>
+auto AllOf(Ms... all) { return FunctionMatcher([all...](const auto& value) { return (matches(value, all) && ...); }); }
+template<typename... Ms>
+auto AnyOf(Ms... any) { return FunctionMatcher([any...](const auto& value) { return (matches(value, any) || ...); }); }
+
+// Of the elements of a container, an array or a braced list.
+auto IsEmpty() { return FunctionMatcher([](const auto& list) { return list.empty(); }); }
+template<typename M>
+auto SizeIs(M size) { return FunctionMatcher([size](const auto& list) { return matches(list.size(), size); }); }
+
+template<typename M>
+auto Each(M matcher)
+{
+  return FunctionMatcher([matcher](const auto& list)
+  {
+    for (const auto& value : list)
+      if (!matches(value, matcher))
+        return false;
+    return true;
+  });
+}
+
+template<typename M>
+auto Contains(M matcher) { return Not(Each(Not(matcher))); }
+
+// Each matcher its element, in their order.
+template<typename... Ms>
+auto ElementsAre(Ms... each)
+{
+  return FunctionMatcher([each...](const auto& list)
+  {
+    auto at = std::begin(list);
+    auto end = std::end(list);
+    return ((at != end && matches(*at++, each)) && ...) && at == end;
+  });
+}
+
+template<typename M>
+auto ElementsAreArray(std::InitializerList<M> each) { return elementsAreThose(std::Vector<M>(each)); }
+template<typename C>
+auto ElementsAreArray(const C& each) { return elementsAreThose(elementsOf(each)); }
+
+// Each matcher an element of its own, in any order.
+template<typename... Ms>
+auto UnorderedElementsAre(Ms... each)
+{
+  return FunctionMatcher([each...](const auto& list)
+  {
+    std::Vector<std::Vector<bool>> fits; // (of each element: which matchers match it)
+    for (const auto& value : list)
+      fits.push_back(std::Vector<bool>{matches(value, each)...});
+    return fits.size() == sizeof...(each) && isPairedUp(fits);
+  });
+}
+
+template<typename M>
+auto UnorderedElementsAreArray(std::InitializerList<M> each) { return unorderedElementsAreThose(std::Vector<M>(each)); }
+template<typename C>
+auto UnorderedElementsAreArray(const C& each) { return unorderedElementsAreThose(elementsOf(each)); }
+
+// The pair of each element and the one at its place in others: Pointwise(Eq(), {1, 2, 3}).
+template<typename M, typename E>
+auto Pointwise(M matcher, std::InitializerList<E> others) { return pointwiseWith(matcher, std::Vector<E>(others)); }
+template<typename M, typename C>
+auto Pointwise(M matcher, const C& others) { return pointwiseWith(matcher, elementsOf(others)); }
+
+// Of a part of the value.
+template<typename A, typename B>
+auto Pair(A first, B second)
+{
+  return FunctionMatcher([first, second](const auto& pair) { return matches(pair.first, first) && matches(pair.second, second); });
+}
+
+template<typename M>
+auto Key(M matcher) { return FunctionMatcher([matcher](const auto& pair) { return matches(pair.first, matcher); }); }
+template<typename M>
+auto Pointee(M matcher) { return FunctionMatcher([matcher](const auto& pointer) { return pointer != nullptr && matches(*pointer, matcher); }); }
+template<typename M>
+auto Optional(M matcher) { return FunctionMatcher([matcher](const auto& value) { return value.has_value() && matches(*value, matcher); }); }
+template<typename C, typename F, typename M>
+auto Field(F C::* field, M matcher) { return FunctionMatcher([field, matcher](const C& object) { return matches(object.*field, matcher); }); }
+
+template<typename C, typename R, typename M>
+auto Property(R (C::*property)() const, M matcher)
+{
+  return FunctionMatcher([property, matcher](const C& object) { return matches((object.*property)(), matcher); });
+}
+
+template<typename F, typename M>
+auto ResultOf(F function, M matcher) { return FunctionMatcher([function, matcher](const auto& value) { return matches(function(value), matcher); }); }
+template<typename F>
+auto Truly(F predicate) { return FunctionMatcher([predicate](const auto& value) { return bool(predicate(value)); }); }
+
+// What a MATCHER's body streams its explanation into. (A failed check shows its expression, so nothing is kept.)
+class MatchResultListener
+{
+public:
+  template<typename T>
+  MatchResultListener& operator<<([[maybe_unused]] const T& part) { return this; }
+};
+
+MatchResultListener* listener()
+{
+  static MatchResultListener shared;
+  return &shared;
+}
+
+// The elements of a container or an array, copied: a matcher outlives what it was made from.
+template<typename C>
+auto elementsOf(const C& list)
+{
+  std::Vector<std::RemoveConst<std::RemoveReference<decltype(*std::begin(list))>>> elements;
+  for (const auto& element : list)
+    elements.push_back(element);
+  return elements;
+}
+
+private template<typename M>
+auto elementsAreThose(const std::Vector<M>& each)
+{
+  return FunctionMatcher([each](const auto& list)
+  {
+    usize i = 0;
+    for (const auto& value : list)
+      if (i == each.size() || !matches(value, each[i++]))
+        return false;
+    return i == each.size();
+  });
+}
+
+private template<typename M>
+auto unorderedElementsAreThose(const std::Vector<M>& each)
+{
+  return FunctionMatcher([each](const auto& list)
+  {
+    std::Vector<std::Vector<bool>> fits;
+    for (const auto& value : list)
+    {
+      fits.push_back(std::Vector<bool>());
+      for (const M& matcher : each)
+        fits.back().push_back(matches(value, matcher));
+    }
+    return fits.size() == each.size() && isPairedUp(fits);
+  });
+}
+
+private template<typename M, typename E>
+auto pointwiseWith(const M& matcher, const std::Vector<E>& others)
+{
+  return FunctionMatcher([matcher, others](const auto& list)
+  {
+    usize i = 0;
+    for (const auto& value : list)
+    {
+      if (i == others.size() || !matches(std::Tuple<const std::RemoveReference<decltype(value)>&, const E&>(value, others[i]), matcher))
+        return false;
+      ++i;
+    }
+    return i == others.size();
+  });
+}
+
+// Whether every element can have a matcher of its own, where fits[element][matcher] says which ones match it: elements take
+// matchers one after the other, and one whose matchers are all taken makes their elements look for others.
+private bool isPairedUp(const std::Vector<std::Vector<bool>>& fits)
+{
+  std::Vector<usize> elementOf(fits.size(), usize(-1)); // (by matcher)
+  for (usize element = 0; element < fits.size(); ++element)
+  {
+    std::Vector<bool> asked(fits.size(), false);
+    if (!findsMatcher(fits, element, elementOf, asked))
+      return false;
+  }
+  return true;
+}
+
+private bool findsMatcher(const std::Vector<std::Vector<bool>>& fits, usize element, std::Vector<usize>& elementOf, std::Vector<bool>& asked)
+{
+  for (usize matcher = 0; matcher < fits.size(); ++matcher)
+    if (fits[element][matcher] && !asked[matcher])
+    {
+      asked[matcher] = true;
+      if (elementOf[matcher] == usize(-1) || findsMatcher(fits, elementOf[matcher], elementOf, asked))
+      {
+        elementOf[matcher] = element;
+        return true;
+      }
+    }
+  return false;
+}

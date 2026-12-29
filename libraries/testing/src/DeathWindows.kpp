@@ -1,0 +1,8 @@
+requires config::platform == Platform::Windows;
+
+// (Windows has no fork: a test that comes to its first death test is skipped there)
+test template<typename F, typename Ended, typename Text>
+bool ends(const F&, const Ended&, const Text&)
+{
+  skip("a death test, which needs fork");
+}

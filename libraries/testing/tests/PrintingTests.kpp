@@ -1,0 +1,48 @@
+// testing: a value as text (PrintToString), and a check's own message (AssertionResult).
+
+private struct Point
+{
+  i16 x = 1;
+  i16 y = 515;
+};
+
+private struct Named
+{
+  i32 id = 7;
+};
+
+private std::OutStream& operator<<(std::OutStream& stream, const Named& named) { return stream << "Named " << named.id; }
+
+test valuesAsText
+{
+  check(PrintToString(42) == "42");
+  check(PrintToString(0.1f) == "0.1");
+  check(PrintToString(true) == "true");
+  check(PrintToString('a') == "'a' (97)");
+  check(PrintToString("some text") == "\"some text\"");
+  check(PrintToString(std::String("other")) == "\"other\"");
+  check(PrintToString((const char*)nullptr) == "NULL");
+  check(PrintToString((const i32*)nullptr) == "NULL");
+  check(PrintToString(Named()) == "Named 7");
+  check(PrintToString(Point()) == "4-byte object <01-00 03-02>");
+}
+
+test listsAsText
+{
+  check(PrintToString(std::Vector<i32>{1, 2, 3}) == "{ 1, 2, 3 }");
+  check(PrintToString(std::Vector<i32>()) == "{}");
+  const i32 numbers[] = {4, 5};
+  check(PrintToString(numbers) == "{ 4, 5 }");
+  check(PrintToString(std::makePair(1, std::String("one"))) == "(1, \"one\")");
+  check(PrintToString(std::Tuple<i32, bool, f64>(1, false, 2.5)) == "(1, false, 2.5)");
+  check(PrintToString(std::Optional<i32>(5)) == "(5)");
+  check(PrintToString(std::Optional<i32>()) == "(nullopt)");
+  check(PrintToString(std::Vector<i32>(40)).endsWith("0, ... }"));
+}
+
+test messageOfAResult
+{
+  AssertionResult result = AssertionFailure() << "first" << std::endl << 2 << ", " << 0.5;
+  check(!result);
+  check(std::StringView(result.failure_message()) == "first\n2, 0.5");
+}
