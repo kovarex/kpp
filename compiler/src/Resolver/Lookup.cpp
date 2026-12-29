@@ -1329,7 +1329,7 @@ auto GlobalScope::Impl::nominatedBy(Scope* s, int depth) -> const std::vector<Sc
   return s->usingState.load(std::memory_order_acquire) == 2 ? s->usingScopes : none;
 }
 
-auto GlobalScope::Impl::namespaceNamed(const QualifiedName& name, Scope* context, const LocalStack* locals, int depth) -> Scope*
+auto GlobalScope::Impl::namespaceNamed(const QualifiedName& name, Scope* context, const LocalStack* locals, int depth, Lookup* two) -> Scope*
 {
   Scope* in = name.global ? &root : nullptr;
   if (name.empty() || name.typeQualifier || depth > maxNestedLevels)
@@ -1342,7 +1342,12 @@ auto GlobalScope::Impl::namespaceNamed(const QualifiedName& name, Scope* context
     if (!in)
       l = lookupUnqualified(part.symbol, context, locals, depth, true, true);
     else
-      lookupInScopeOrPrivate(in, context, part.symbol, l, depth, locals);
+      lookupInScopeOrPrivate(in, context, part.symbol, l, depth, locals, true);
+    if (two && l.ambiguousWith && !two->ambiguousWith)
+    {
+      *two = l;
+      two->twoAt = uint32_t(&part - name.parts.data);
+    }
     if (!l.scope || l.scope->kind != ScopeKind::Namespace)
       return nullptr;
     in = l.scope;
@@ -1378,6 +1383,8 @@ auto GlobalScope::Impl::ensureUsingEnums(Scope* cls, int depth) -> void
 
 auto GlobalScope::Impl::sharedByInstances(const Scope* s) -> bool
 {
+  if (s && s->kind == ScopeKind::Enum) // (one of a class template: each instance has its own)
+    s = s->parent;
   for (; s && s->kind == ScopeKind::Class; s = s->parent)
     if (!s->templateParams.empty())
       return true;
@@ -1391,24 +1398,97 @@ auto GlobalScope::Impl::isInstanceMember(const Decl* d) -> bool
   return d->kind == NodeKind::FunctionDecl || (d->kind == NodeKind::VariableDecl && !(d->flags & DF_Typedef));
 }
 
+auto GlobalScope::Impl::mayNameScope(Decl* d) -> bool
+{
+  bool dependent = false; // (from depth 0: throughUsing goes no further than some levels, and gives the using-declaration there)
+  return d && (namesScope(throughUsing(d, 0, &dependent)) || dependent);
+}
+
+auto GlobalScope::Impl::foundNoScope(const Lookup& l) -> bool
+{
+  if (l.found == Found::Dependent)
+    return false;
+  if (l.found == Found::No)
+    return l.absent && !mayNameScope(l.absent);
+  return !mayNameScope(l.decl) || (l.ambiguousWith && !mayNameScope(l.ambiguousWith));
+}
+
+auto GlobalScope::Impl::membersNamed(const Lookup& l, int depth) -> Lookup
+{
+  Lookup named = l;
+  for (int hops = 0; hops < 8 && named.decl && named.decl->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(named.decl)->isEnum &&
+                     (!named.overloads || named.overloads->size() == 1); ++hops)
+  {
+    const Lookup target = usingTarget(static_cast<UsingNameDecl*>(named.decl), depth + 1);
+    if (target.found != Found::Member || !target.decl)
+      break;
+    named = target;
+  }
+  return named;
+}
+
+auto GlobalScope::Impl::withNextBase(Lookup& out, const Lookup& r, uint32_t symbol, Scope* cls, int depth) -> void
+{
+  // (operator=: every class declares a copy assignment of its own, implicitly if not
+  // written, which hides the bases' ([class.copy.assign] 1): never ambiguous)
+  if (out.ambiguousWith || r.found == Found::Dependent || out.found == Found::Dependent || symbol == opSymbols[size_t(P::Assign)])
+    return;
+  // (the injected class names of two classes of one template, a specialization's among them: the template, written
+  // with arguments; bare, two classes, which lookupWritten and the type's walk report)
+  if (r.decl == out.decl && r.decl && r.decl->kind == NodeKind::ClassDecl && r.injectedOf != out.injectedOf)
+  {
+    if (!out.injectedAlso)
+      out.injectedAlso = r.injectedOf ? r.injectedOf : r.foundIn;
+    return;
+  }
+  if (r.injectedAlso && !out.injectedAlso)
+    out.injectedAlso = r.injectedAlso;
+  // (Until 2026-12-29 a static member that both bases name by a using-declaration was ambiguous where it was reached through an
+  // object, and one that a base declares beside another's using-declaration of it.)
+  const Lookup one = membersNamed(out, depth + 1);
+  const Lookup other = membersNamed(r, depth + 1);
+  const bool ofObjects = isInstanceMember(one.decl) || // (of a set of functions one that is not static is enough: two objects have it)
+                         (one.overloads && std::any_of(one.overloads->begin(), one.overloads->end(), [](const Entry& e) { return isInstanceMember(e.decl); }));
+  if (other.foundIn != one.foundIn || other.decl != one.decl || ofObjects)
+  {
+    out.ambiguousWith = r.decl;
+    out.ambiguousIn = r.foundIn;
+    return;
+  }
+  // (in a scope that the instances of a class template share, two bases may reach two of its instances, Box<i8>
+  // and Box<i16>, whose members are two: whoever knows the bases' arguments asks, ofTwoBases)
+  if (sharedByInstances(one.foundIn))
+  {
+    out.twiceIn = cls;
+    out.twiceOf = one.foundIn->kind == ScopeKind::Enum ? one.foundIn->parent : one.foundIn;
+  }
+}
+
 auto GlobalScope::Impl::lookupInScope(Scope* s, uint32_t symbol, Lookup& out, int depth, bool withUsing, bool skipDependentBases,
-                                      bool withTemplateParams, bool pastOwn) -> bool
+                                      bool withTemplateParams, bool pastOwn, bool scopesOnly) -> bool
 {
   if (depth > maxNestedLevels)
     return false;
-  if (const std::vector<Entry>* entries = pastOwn ? nullptr : s->find(symbol))
+  const std::vector<Entry>* entries = pastOwn ? nullptr : s->find(symbol);
+  Entry e = entries ? pick(*entries) : Entry{};
+  if (entries && scopesOnly && !mayNameScope(e.decl))
   {
-    Entry e = pick(*entries);
+    const auto named = std::find_if(entries->begin(), entries->end(), [&](const Entry& o) { return mayNameScope(o.decl); });
+    e = named != entries->end() ? *named : Entry{};
+    entries = e.decl ? entries : nullptr;
+  }
+  if (entries)
+  {
     out.decl = e.decl;
     out.scope = e.scope ? e.scope : scopeOfEntry(e, depth + 1);
     out.found = s->kind == ScopeKind::Namespace ? Found::Global : Found::Member;
     out.overloads = entries;
     out.foundIn = s;
     if (!s->inlineScopes.empty())
-      withInlineNamespaces(s, symbol, out, true, depth);
+      withInlineNamespaces(s, symbol, out, true, depth, scopesOnly);
     return true;
   }
-  if (Decl* a = pastOwn ? nullptr : s->findAbsent(symbol))
+  if (Decl* a = pastOwn ? nullptr : s->findAbsent(symbol); a && (!scopesOnly || mayNameScope(a)))
   {
     out.absent = a; // (the name is a false `when`'s here: no base's, no using's)
     out.foundIn = s;
@@ -1444,7 +1524,7 @@ auto GlobalScope::Impl::lookupInScope(Scope* s, uint32_t symbol, Lookup& out, in
           out.injectedOf = s;
           return true;
         }
-    if (!s->usingEnums.empty())
+    if (!s->usingEnums.empty() && !scopesOnly)
     {
       ensureUsingEnums(s, depth);
       if (s->usingEnumState.load(std::memory_order_acquire) == 2) // not while another thread fills them
@@ -1468,46 +1548,17 @@ auto GlobalScope::Impl::lookupInScope(Scope* s, uint32_t symbol, Lookup& out, in
         if (skipDependentBases && i < s->baseScopeDependent.size() && s->baseScopeDependent[i])
           continue; // (an unqualified name: never a dependent base's member, [temp.dep] 3)
         Lookup r;
-        if (!lookupMember(b, symbol, r, depth + 1)) // (a base's template parameters are no members of it, nor of this class)
+        if (!lookupMember(b, symbol, r, depth + 1, scopesOnly)) // (a base's template parameters are no members of it, nor of this class)
         {
           if (r.absent && !absentInBase.absent)
             absentInBase = r;
           continue;
         }
-        if (!any)
-        {
+        if (any)
+          withNextBase(out, r, symbol, s, depth);
+        else
           out = r;
-          any = true;
-          continue;
-        }
-        // (operator=: every class declares a copy assignment of its own, implicitly if not
-        // written, which hides the bases' ([class.copy.assign] 1): never ambiguous)
-        if (out.ambiguousWith || r.found == Found::Dependent || out.found == Found::Dependent || symbol == opSymbols[size_t(P::Assign)])
-          continue;
-        // (the injected class names of two classes of one template, a specialization's among them: the template, written
-        // with arguments; bare, two classes, which lookupWritten and the type's walk report)
-        if (r.decl == out.decl && r.decl && r.decl->kind == NodeKind::ClassDecl && r.injectedOf != out.injectedOf)
-        {
-          if (!out.injectedAlso)
-            out.injectedAlso = r.injectedOf ? r.injectedOf : r.foundIn;
-          continue;
-        }
-        if (r.injectedAlso && !out.injectedAlso)
-          out.injectedAlso = r.injectedAlso;
-        if (r.foundIn == out.foundIn && r.decl == out.decl && !isInstanceMember(r.decl))
-        {
-          // (in a scope that the instances of a class template share, two bases may reach two of its instances, Box<i8>
-          // and Box<i16>, whose members are two: the walker, which knows the bases' arguments, asks, twiceIn)
-          if (sharedByInstances(r.foundIn))
-          {
-            out.twiceIn = s;
-            out.twiceOf = r.foundIn;
-            out.twiceQualifier = false;
-          }
-          continue;
-        }
-        out.ambiguousWith = r.decl;
-        out.ambiguousIn = r.foundIn;
+        any = true;
       }
       if (any)
         return true;
@@ -1534,11 +1585,11 @@ auto GlobalScope::Impl::lookupInScope(Scope* s, uint32_t symbol, Lookup& out, in
   {
     // `Geo::version()` of `namespace Geo { inline namespace V2 { int version(); } }` ([namespace.def] 7;
     // until 2026-11-05 it did not resolve).
-    if (!s->inlineScopes.empty() && withInlineNamespaces(s, symbol, out, false, depth))
+    if (!s->inlineScopes.empty() && withInlineNamespaces(s, symbol, out, false, depth, scopesOnly))
       return true;
     // `namespace TileRenderLayer { enum class Enum {...}; using enum Enum; }`, then
     // `TileRenderLayer::GROUND_NATURAL`: the enumerators are the namespace's names.
-    if (!s->usingEnums.empty())
+    if (!s->usingEnums.empty() && !scopesOnly)
     {
       ensureUsingEnums(s, depth);
       if (s->usingEnumState.load(std::memory_order_acquire) == 2)
@@ -1552,7 +1603,7 @@ auto GlobalScope::Impl::lookupInScope(Scope* s, uint32_t symbol, Lookup& out, in
     if (withUsing && !s->usingDirectives.empty())
     {
       std::vector<Scope*> seen = {s};
-      return lookupThroughUsings(s, symbol, out, depth, seen);
+      return lookupThroughUsings(s, symbol, out, depth, seen, scopesOnly);
     }
   }
   return false;
@@ -1581,9 +1632,10 @@ auto GlobalScope::Impl::basesVaryByInstance(Scope* s, int depth) -> bool
   return false;
 }
 
-auto GlobalScope::Impl::lookupInClassAround(Scope* s, uint32_t symbol, Lookup& out, int depth, bool withTemplateParams, const Ty* instance) -> bool
+auto GlobalScope::Impl::lookupInClassAround(Scope* s, uint32_t symbol, Lookup& out, int depth, bool withTemplateParams, const Ty* instance,
+                                            bool scopesOnly) -> bool
 {
-  const bool found = lookupInScope(s, symbol, out, depth, true, true, withTemplateParams);
+  const bool found = lookupInScope(s, symbol, out, depth, true, true, withTemplateParams, false, scopesOnly);
   if (s->kind != ScopeKind::Class || !s->owner || s->owner->kind != NodeKind::ClassDecl || out.absent ||
       (found && (!out.foundIn || out.foundIn == s || out.foundIn->kind != ScopeKind::Class)))
     return found;
@@ -1595,7 +1647,7 @@ auto GlobalScope::Impl::lookupInClassAround(Scope* s, uint32_t symbol, Lookup& o
       here && here->kind == TyKind::Class && !types.isDependent(here))
   {
     out = Lookup{};
-    lookupThroughBaseInstances(here, symbol, out, depth + 1);
+    lookupThroughBaseInstances(here, symbol, out, depth + 1, scopesOnly);
     return out.found != Found::No;
   }
   if (out.found == Found::Dependent || !basesVaryByInstance(s, depth))
@@ -1606,13 +1658,13 @@ auto GlobalScope::Impl::lookupInClassAround(Scope* s, uint32_t symbol, Lookup& o
   // not declared (tbb's mail_outbox, whose atomic_proxy_ptr is of the class that its base padded<...> derives from).
   const Ty* self = selfType(s->owner);
   if (!types.isDependent(self))
-    lookupThroughBaseInstances(self, symbol, out, depth + 1);
-  else if (Lookup inBases; lookupInBaseInstances(self, s, symbol, inBases, depth + 1)) // (a template's bases that are the same in each instance)
+    lookupThroughBaseInstances(self, symbol, out, depth + 1, scopesOnly);
+  else if (Lookup inBases; lookupInBaseInstances(self, s, symbol, inBases, depth + 1, scopesOnly)) // (a template's bases that are the same in each instance)
     out = inBases;
   return out.found != Found::No;
 }
 
-auto GlobalScope::Impl::lookupThroughUsings(Scope* s, uint32_t symbol, Lookup& out, int depth, std::vector<Scope*>& seen) -> bool
+auto GlobalScope::Impl::lookupThroughUsings(Scope* s, uint32_t symbol, Lookup& out, int depth, std::vector<Scope*>& seen, bool scopesOnly) -> bool
 {
   if (depth > maxNestedLevels)
     return false;
@@ -1624,7 +1676,7 @@ auto GlobalScope::Impl::lookupThroughUsings(Scope* s, uint32_t symbol, Lookup& o
       continue;
     seen.push_back(u);
     Lookup one;
-    if (!lookupInScope(u, symbol, one, depth + 1, false))
+    if (!lookupInScope(u, symbol, one, depth + 1, false, false, true, false, scopesOnly))
     {
       if (one.absent)
       {
@@ -1632,7 +1684,7 @@ auto GlobalScope::Impl::lookupThroughUsings(Scope* s, uint32_t symbol, Lookup& o
           absent = one;
         continue;
       }
-      if (u->usingDirectives.empty() || !lookupThroughUsings(u, symbol, one, depth + 1, seen))
+      if (u->usingDirectives.empty() || !lookupThroughUsings(u, symbol, one, depth + 1, seen, scopesOnly))
       {
         if (one.absent && !absent.absent)
           absent = one;
@@ -1662,12 +1714,12 @@ auto GlobalScope::Impl::usingEnumFinds(Scope* e, uint32_t symbol, Lookup& out, i
   return true;
 }
 
-auto GlobalScope::Impl::withInlineNamespaces(Scope* s, uint32_t symbol, Lookup& out, bool found, int depth) -> bool
+auto GlobalScope::Impl::withInlineNamespaces(Scope* s, uint32_t symbol, Lookup& out, bool found, int depth, bool scopesOnly) -> bool
 {
   for (Scope* in : s->inlineScopes)
   {
     Lookup r;
-    if (depth > 16 || !lookupInScope(in, symbol, r, depth + 1, false))
+    if (depth > 16 || !lookupInScope(in, symbol, r, depth + 1, false, false, true, false, scopesOnly))
       continue;
     out = found ? sameNameTogether(out, r, depth + 1) : r;
     found = true;
@@ -1878,6 +1930,11 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
         return false;
       if (namesScope(target.decl) && target.decl->kind != NodeKind::TemplateParamDecl)
       {
+        // (what another base has of the name stays beside it: B's Inner in `struct Two : A, B` with A's `using Z::Inner;`)
+        target.ambiguousWith = l.ambiguousWith;
+        target.ambiguousIn = l.ambiguousIn;
+        target.twiceIn = l.twiceIn;
+        target.twiceOf = l.twiceOf;
         l = target;
         return true;
       }
@@ -1979,7 +2036,7 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
     for (Scope* s = context; owner && s; s = s->parent)
     {
       Lookup l;
-      if (s->kind != ScopeKind::Namespace && lookupInClassAround(s, symbol, l, depth, false) && found(l))
+      if (s->kind != ScopeKind::Namespace && lookupInClassAround(s, symbol, l, depth, false, nullptr, qualifierOnly) && found(l))
       {
         member = l;
         return true;
@@ -2205,8 +2262,8 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
       // taken, ahead of the global C++ takes: J's silent wrong answer.)
       // (in an explicit specialization of a member the class template's parameters are no names: until 2026-12-23 `T` was the
       // instance's argument there, silently where the program has a type `T`)
-      if (lookupInClassAround(s, symbol, out, depth, !specialization && !header && !renamedIn(), specialization ? instanceOfMemberSpecialization(specialization) : nullptr) &&
-          found(out))
+      if (lookupInClassAround(s, symbol, out, depth, !specialization && !header && !renamedIn(),
+                              specialization ? instanceOfMemberSpecialization(specialization) : nullptr, qualifierOnly) && found(out))
         return out;
       if (out.absent)
         return absentStop(out);
@@ -2423,11 +2480,25 @@ auto GlobalScope::Impl::throughUsing(Decl* d, int depth, bool* dependent) -> Dec
 
 auto GlobalScope::Impl::sameNameTogether(const Lookup& a0, const Lookup& b0, int depth) -> Lookup
 {
-  if ((a0.decl == b0.decl && a0.overloads == b0.overloads) || (a0.scope && a0.scope == b0.scope))
+  const bool oneScope = a0.scope && a0.scope == b0.scope;
+  if ((a0.decl == b0.decl && a0.overloads == b0.overloads) || (oneScope && !sharedByInstances(a0.scope)))
     return a0;
   Decl* entity = throughUsing(a0.decl, depth);
-  const bool one = entity && entity == throughUsing(b0.decl, depth);
+  Decl* const other = throughUsing(b0.decl, depth);
+  const bool one = entity && entity == other;
   if (one && entity->kind != NodeKind::FunctionDecl)
+    return a0;
+  // Two names of one type are one ([namespace.udir] 6), and names of two instances of a class template, whose scope is one, are two.
+  // (Until 2026-12-29 `Thing::V` of `using Thing = Box<i8>;` and `using Thing = Box<i16>;` in two namespaces that using-directives name
+  // was the first one's, silently, and two aliases of i32 were ambiguous.)
+  const auto aliased = [&](Decl* d) -> const Ty*
+  {
+    if (!d || !plainAliasType(d) || isNamespaceAlias(d))
+      return nullptr;
+    return outsideTemplates(d) ? declaredTypeOf(d, nullptr, depth + 1) : types.unknown();
+  };
+  const Ty *const type = aliased(entity), *const otherType = aliased(other);
+  if (type && otherType && (type == otherType || (oneScope && (!type->isKnown() || !otherType->isKnown()))))
     return a0;
   // (a using-declaration of functions: the functions it names)
   Lookup a = withNamespaceUsings(a0, depth);
@@ -4145,7 +4216,7 @@ auto GlobalScope::Impl::lookupQualified(const QualifiedName& name, Scope* contex
                                         const std::vector<Decl*>* elementPacks, uint32_t elementIndex) -> Lookup
 {
   Lookup l = lookupWritten(name, context, locals, depth, subst, elementPacks, elementIndex);
-  if (l.found == Found::No && name.parts.size() > 1 && !name.typeQualifier)
+  if (l.found == Found::No && l.twoAt == UINT32_MAX && name.parts.size() > 1 && !name.typeQualifier)
     l = lookupThroughTrait(name, context, locals, depth, subst, elementPacks, elementIndex);
   if (Decl* en = usingEnumerator(l.decl, depth))
     l.decl = en, l.overloads = nullptr, l.scope = nullptr;
@@ -4172,12 +4243,16 @@ auto GlobalScope::Impl::lookupThroughTrait(const QualifiedName& name, Scope* con
     rest.typeQualifier = &trait;
     rest.parts.data += n;
     rest.parts.count -= n;
-    return lookupWritten(rest, context, locals, depth + 1, subst, elementPacks, elementIndex);
+    Lookup l = lookupWritten(rest, context, locals, depth + 1, subst, elementPacks, elementIndex);
+    if (l.twoAt != UINT32_MAX)
+      l.twoAt += n;
+    return l;
   }
   return {};
 }
 
-auto GlobalScope::Impl::lookupInScopeOrPrivate(Scope* s, Scope* context, uint32_t symbol, Lookup& out, int depth, const LocalStack* locals) -> bool
+auto GlobalScope::Impl::lookupInScopeOrPrivate(Scope* s, Scope* context, uint32_t symbol, Lookup& out, int depth, const LocalStack* locals,
+                                               bool scopesOnly) -> bool
 {
   // A using-declaration does not find itself. What `private using ::price;` names is the global price, which the names of its
   // own audience, its own among them, hide in its file (narrower); what `using ::price;` at the top level names is what the
@@ -4211,21 +4286,22 @@ auto GlobalScope::Impl::lookupInScopeOrPrivate(Scope* s, Scope* context, uint32_
     }
     return true;
   };
+  auto narrower = [&](Scope* own) { return other(lookupInScope(own, symbol, out, depth, false, false, true, false, scopesOnly)); };
   auto widest = [&]
   {
     if (s == &root || s->library || (s->kind == ScopeKind::Namespace && !s->privateTo && anyNamespacePrivate.load(std::memory_order_relaxed)))
-      if (Scope* own = filePrivateScopeIn(privateFileFor(context, locals), s); own && other(lookupInScope(own, symbol, out, depth, false)))
+      if (Scope* own = filePrivateScopeIn(privateFileFor(context, locals), s); own && narrower(own))
         return true;
     // (`ns::helper`, `::helper`: a package's or a library's in the namespace, for its code, design.md 15)
     if (s->kind == ScopeKind::Namespace && !s->privateTo && !s->audience && anyAudience.load(std::memory_order_relaxed))
-      if (eachAudienceScopeIn(privateFileFor(context, locals), s, [&](Scope* own) { return other(lookupInScope(own, symbol, out, depth, false)); }))
+      if (eachAudienceScopeIn(privateFileFor(context, locals), s, narrower))
         return true;
-    return other(lookupMember(s, symbol, out, depth), false); // (`X::name`: a member of X, never X's template parameter of that name)
+    return other(lookupMember(s, symbol, out, depth, scopesOnly), false); // (`X::name`: a member of X, never X's template parameter of that name)
   };
   const bool found = widest();
   // (what is private to a list of functions and classes there beside it, for their code: it hides nothing, and nothing hides it)
   Lookup listed;
-  if (s->kind != ScopeKind::Namespace || !lookupListed(symbol, s, context, locals, listed, depth))
+  if (s->kind != ScopeKind::Namespace || !lookupListed(symbol, s, context, locals, listed, depth) || (scopesOnly && !mayNameScope(listed.decl)))
     return found;
   out = found ? sameNameTogether(out, listed, depth) : listed;
   return true;
@@ -4297,6 +4373,10 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
   if (name.alone() && name.parts[0].special == 0 && name.parts[0].symbol != UINT32_MAX)
   {
     out = lookupUnqualified(name.parts[0].symbol, context, locals, depth);
+    // (one that a `::` follows, cut from a longer name: a variable, a function or an enumerator of the name hides nothing there)
+    if (name.parts[0].qualifies && foundNoScope(out))
+      if (const Lookup scopes = lookupUnqualified(name.parts[0].symbol, context, locals, depth, true); scopes.found != Found::No)
+        out = scopes;
     if (out.found == Found::No)
       return {};
     if (out.found == Found::Dependent)
@@ -4322,8 +4402,6 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
   const Subst* around = withPacksWhole(own, wholeSubst);
   Scope* current = name.global ? &root : nullptr;
   const Ty* currentTy = nullptr; // the class current is the scope of, when its arguments are known
-  Scope* qualifierTwiceIn = nullptr; // (a qualifier's injected class name that two bases reach: Lookup::twiceQualifier)
-  Scope* qualifierTwiceOf = nullptr;
   bool closedPart = false;       // (Lookup::closedPart)
   bool openPart = false;         // (Lookup::openPart)
   if (name.typeQualifier)
@@ -4436,9 +4514,18 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
     Lookup step;
     if (current)
     {
-      lookupInScopeOrPrivate(current, context, part.symbol, step, depth, locals);
-      if (currentTy)
-        lookupThroughBaseInstances(currentTy, part.symbol, step, depth); // `G<0>::type` with G<N> : E<N> and E<0> a specialisation
+      const auto inCurrent = [&](Lookup& found, bool scopesOnly)
+      {
+        lookupInScopeOrPrivate(current, context, part.symbol, found, depth, locals, scopesOnly);
+        if (currentTy)
+          lookupThroughBaseInstances(currentTy, part.symbol, found, depth, scopesOnly); // `G<0>::type` with G<N> : E<N> and E<0> a specialisation
+      };
+      inCurrent(step, false);
+      // (before a `::` a variable, a function or an enumerator of the name hides nothing, [basic.lookup.qual] 1: until 2026-12-29
+      // `Two::Inner::DEEP` with a class Inner in one base and a function of the name in the other was an error)
+      if ((!last || part.qualifies) && foundNoScope(step))
+        if (Lookup scopes; inCurrent(scopes, true), scopes.found != Found::No)
+          step = scopes;
     }
     else
       step = lookupUnqualified(part.symbol, context, locals, depth, !last);
@@ -4517,21 +4604,17 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
       step.namedIn = current;
       step.closedPart = closedPart;
       step.openPart = openPart;
-      if (qualifierTwiceIn && !step.twiceIn)
-      {
-        step.twiceIn = qualifierTwiceIn;
-        step.twiceOf = qualifierTwiceOf;
-        step.twiceQualifier = true;
-      }
       return step;
     }
-    // A class template's injected class name, bare, that two bases have (`Box::make()` in `struct Two : Box<i8>, Box<i16>`):
-    // two classes when the bases are two instances, which the walker asks of the result (twiceQualifier).
-    if (!part.hasTemplateArgs && step.twiceIn && step.decl && step.decl->kind == NodeKind::ClassDecl && step.foundIn &&
-        step.foundIn->owner == step.decl)
+    // Two classes, enumerations or namespaces of the name, two bases' members or what two using-directives reach: nothing past it is
+    // found (Walker::reportUndeclared says why). So is a class template's injected class name, bare, that two bases have (`Box::make()`
+    // in `struct Two : Box<i8>, Box<i16>`). Until 2026-12-29 the rest was looked up in the first one's scope, silently.
+    if ((step.ambiguousWith || step.twiceIn) && (!current || currentTy || current->kind != ScopeKind::Class) &&
+        namesTwo(step, part, currentTy, own, depth))
     {
-      qualifierTwiceIn = step.twiceIn;
-      qualifierTwiceOf = step.twiceOf;
+      out = Lookup{};
+      out.twoAt = uint32_t(i);
+      return out;
     }
     // A specialization's own name, bare, as a qualifier in its code (`Box::id()` in `template<> struct Box<i32>`): the
     // specialization ([temp.local] 1), where the lookup found the template it specializes, as typeOfTypeDecl takes the bare

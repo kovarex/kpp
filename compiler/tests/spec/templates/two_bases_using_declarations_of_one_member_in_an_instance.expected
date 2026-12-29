@@ -1,0 +1,18 @@
+a parameter's base: 1 2 8 1 2 8 102 1
+one below it: 1 2 8 1 2 8 102 1
+one that inherits the member: 1 2 8 1 2 8 102 1
+two parameters: 1 2 8 1 2 8 102 1
+a pack: 1 2 8 1 2 8 102 1
+a parameter names the member: 1 2 8 1 2 8 102 1
+two that a parameter names: 1 2 8 1 2 8 102 1
+one instance: 2 20 28 2 20 28 220 2
+a set: 4 5 4 5
+a set in a plain class: 4 5 4 5
+in the class: 12
+one member: 111000
+one that a parameter names: 111000
+one instance: 111000
+two instances: 000000
+two classes: 000001
+one set: 000110
+two sets: 000000

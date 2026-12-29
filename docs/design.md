@@ -4698,6 +4698,28 @@ the other base's.
 - Two that take the arguments equally well are ambiguous, and so is a name that several bases have and no
   using-declaration decides. A member of a base that a class has twice is ambiguous though a using-declaration names it
   ([class.member.lookup]). Each of them is an error where the name is used.
+
+**A name that two bases have names nothing in the class** ([class.member.lookup] 6). Of `struct Both : A, B {}`, where A
+and B each declare a `made`, an `Inner`, ..., every use of such a name is an error: `both.n`, `both + 1`,
+`Both::made()`, `&Both::get`, `Both::Own value`, `Both::Inner::DEEP`, `This::made()` in the class's code,
+`friend Both::Inner;`, `using enum Both::Kind;`, a constructor's initializer. A requirement or a detection that writes
+it does not hold, and a candidate whose signature writes it drops out. The class's own declaration hides both.
+- The bases are those that the class has: an instance's as its arguments give them (`Pair<B>` of
+  `template<typename X> struct Pair : A, X {}` has A and B), a pack's, two instances of one template, and those of an
+  explicit specialization, which may lack the name or have it alone. How many classes lie between makes no difference.
+- Names of one type are one name (3), as two bases' aliases of i32 are, and so are the using-declarations of two bases
+  that name one static member, one constant, one type or the same static functions, in whatever order, where a
+  template's parameter gives the base or stands in the using-declaration too. A base that a class has twice gives it its
+  static members and types once, and each of its fields and member functions twice; functions of one name are one only
+  where all are static.
+- Before a `::` a namespace, a class, an enumeration, an alias or a template is looked for and nothing else
+  ([basic.lookup.qual] 1): `Both::Inner::DEEP` is A's where B's `Inner` is a function, and a class's own field `Inner`
+  hides no base's class there.
+- Names that two using-directives reach at one level go by the same rule ([namespace.udir] 6): functions are one
+  overload set, names of one type or one namespace are one name, others are ambiguous, before a `::` too. That is an
+  error in a requirement as elsewhere, as a name that no namespace declares is.
+- Where no parameter of a template decides the class, the error stands in the template, one that nothing instantiates
+  and a concept too; where one does, it is that of each instance that the program uses.
 - `delete` calls the `operator delete` that this lookup finds ([expr.delete] 10), behind a virtual destructor in the
   class of the object ([class.dtor] 13), and of two bases' that serve alike neither: an error. One whose requires
   clause does not hold is not among them.

@@ -1,0 +1,58 @@
+// spec: a name before a `::` names a namespace, a class, an enumeration, an alias or a template, and a variable, a function or an enumerator of the name hides none ([basic.lookup.qual] 1): `Inner::DEEP`, `Two::Inner::DEEP` and `Two::Inner::Deep` are the class's that one base has, beside another base's variable, function or enumerator of the name, beside the class's own one, beside what a namespace declares, and in an instance of a template
+// factorio: none; until 2026-12-29 the first thing of the name counted whatever it was: `OwnVariable::Inner::DEEP`, `OfParameter<WithInner>::Inner::DEEP` and `shop::Thing::V` were errors ("'OwnVariable::Inner' names no class, enumeration or namespace"), and a requirement about one did not hold, silently
+struct Inner { static constexpr i32 DEEP = 9; static i32 deep() { return 90; } using Deep = i64; };
+
+struct WithInner
+{
+  struct Inner { static constexpr i32 DEEP = 3; static i32 deep() { return 30; } using Deep = i16; };
+};
+struct WithVariable { static inline i32 Inner = 4; };
+struct WithFunction { static i32 Inner() { return 5; } };
+struct WithEnumerator { enum Kind : i32 { Inner = 6 }; };
+
+struct AfterVariable : WithVariable, WithInner { static i32 bare() { return Inner::DEEP + Inner::deep() + i32(sizeof(Inner::Deep)); } };
+struct BeforeVariable : WithInner, WithVariable { static i32 bare() { return Inner::DEEP + Inner::deep() + i32(sizeof(Inner::Deep)); } };
+struct AfterFunction : WithFunction, WithInner { static i32 bare() { return Inner::DEEP + Inner::deep() + i32(sizeof(Inner::Deep)); } };
+struct AfterEnumerator : WithEnumerator, WithInner { static i32 bare() { return Inner::DEEP + Inner::deep() + i32(sizeof(Inner::Deep)); } };
+struct OwnVariable : WithInner
+{
+  static inline i32 Inner = 7;
+  static i32 bare() { return Inner::DEEP + Inner::deep() + i32(sizeof(Inner::Deep)); }
+};
+struct OwnEnumerator : WithInner
+{
+  enum Kind : i32 { Inner = 8 };
+  static i32 bare() { return Inner::DEEP + Inner::deep() + i32(sizeof(Inner::Deep)); }
+};
+
+template<typename T> struct AfterParameter : T, WithInner
+{
+  static i32 bare() { return Inner::DEEP + Inner::deep() + i32(sizeof(Inner::Deep)); }
+};
+template<typename T> struct OfParameter : WithVariable, T {};
+
+namespace store { struct Thing { static constexpr i32 V = 1; static i32 v() { return 10; } }; }
+namespace shop { using namespace store; i32 Thing = 2; }
+
+template<typename T> i32 deep()
+{
+  typename T::Inner::Deep value = 1;
+  return T::Inner::DEEP + T::Inner::deep() + i32(sizeof(value));
+}
+
+template<typename T> concept Deep = requires { T::Inner::DEEP; T::Inner::deep(); typename T::Inner::Deep; };
+
+i32 main()
+{
+  std::println("bare: ", AfterVariable::bare(), " ", BeforeVariable::bare(), " ", AfterFunction::bare(), " ", AfterEnumerator::bare(), " ",
+               OwnVariable::bare(), " ", OwnEnumerator::bare(), " ", AfterParameter<WithVariable>::bare(), " ", AfterParameter<WithFunction>::bare());
+  std::println("qualified: ", AfterVariable::Inner::DEEP, AfterVariable::Inner::deep(), sizeof(AfterVariable::Inner::Deep), " ", BeforeVariable::Inner::DEEP,
+               AfterFunction::Inner::DEEP, AfterEnumerator::Inner::DEEP, OwnVariable::Inner::DEEP, OwnEnumerator::Inner::DEEP);
+  std::println("in an instance: ", OfParameter<WithInner>::Inner::DEEP, OfParameter<WithInner>::Inner::deep(), " ", deep<AfterVariable>(), " ",
+               deep<BeforeVariable>(), " ", deep<AfterFunction>(), " ", deep<AfterEnumerator>(), " ", deep<OwnVariable>(), " ",
+               deep<OwnEnumerator>(), " ", deep<OfParameter<WithInner>>(), " ", deep<AfterParameter<WithVariable>>());
+  std::println("requirements: ", Deep<AfterVariable>, " ", Deep<OwnVariable>, " ", Deep<OfParameter<WithInner>>, " ", Deep<WithVariable>);
+  std::println("the others: ", OwnVariable::Inner, i32(OwnEnumerator::Inner));
+  std::println("namespaces: ", shop::Thing::V, shop::Thing::v(), shop::Thing);
+  return 0;
+}

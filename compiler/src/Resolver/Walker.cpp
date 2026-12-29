@@ -916,9 +916,17 @@ static bool namesLibraryLiterals(const QualifiedName& name, const SymbolTable& s
 
 auto GlobalScope::Impl::Walker::namespaceOfDirective(const UsingDirectiveDecl* u) -> Scope*
 {
-  Scope* named = impl.namespaceNamed(u->name, scope, &locals, 0);
+  Lookup two;
+  Scope* named = impl.namespaceNamed(u->name, scope, &locals, 0, &two);
   if (u->name.empty() || !file || probing || activeSubst) // (a template's own walk says it)
     return named;
+  if (two.ambiguousWith) // (until 2026-12-29 the first one's names were brought in, silently)
+  {
+    QualifiedName upTo = u->name;
+    upTo.parts.count = two.twoAt + 1;
+    reportAmbiguity(two, upTo, u->token);
+    return named;
+  }
   if (!named && namesLibraryLiterals(u->name, symbols))
     return nullptr; // (its suffixes are known in every file, so it has nothing to bring in: design.md "Literal suffixes")
   if (named && named->library)
@@ -1142,6 +1150,18 @@ auto GlobalScope::Impl::Walker::reportUndeclared(const QualifiedName& name, uint
 {
   if ((at && at == undeclaredLater) || name.parts.empty())
     return;
+  if (name.parts.size() > 1 || replayingRequirements)
+  {
+    // A part before the last one that two bases, or two namespaces that using-directives name, have: what is wrong is that name,
+    // and nothing past it was looked for (Lookup::twoAt).
+    const Lookup l = lookupHere(name);
+    // (a requirement's, of two namespaces: reportAmbiguity left it here)
+    if (l.twoAt != UINT32_MAX || (replayingRequirements && l.ambiguousWith && !l.ambiguousIn))
+    {
+      reportAmbiguousName(l, name, token);
+      return;
+    }
+  }
   if (probing || substituting)
   {
     if (undeclaredSink && name.parts[0].symbol != UINT32_MAX)
@@ -2711,14 +2731,18 @@ auto GlobalScope::Impl::Walker::checkCastConst(NamedCastExpr* c, const Ty* from,
                             ": only const_cast does ([expr.static.cast] 1, [expr.reinterpret.cast] 2, [expr.dynamic.cast] 2)");
 }
 
+auto GlobalScope::Impl::Walker::countRefusal(const std::string& message) -> void
+{
+  if ((!probing && !substituting) || (!activeSubst && inGenericTemplate()))
+    return;
+  ++probeErrors;
+  if (usedError && usedError->empty())
+    *usedError = message;
+}
+
 auto GlobalScope::Impl::Walker::reportCheck(uint32_t token, const std::string& message, Node* because, bool codegenSays, bool alone) -> void
 {
-  if ((probing || substituting) && (activeSubst || !inGenericTemplate()))
-  {
-    ++probeErrors;
-    if (usedError && usedError->empty())
-      *usedError = message;
-  }
+  countRefusal(message);
   if (!file || file->isImported || probing || substituting)
     return;
   if (activeSubst)
@@ -4348,12 +4372,12 @@ auto GlobalScope::Impl::Walker::reportAmbiguity(const Lookup& l, const Qualified
   }
   if (reportTwiceReached(l, name, token))
     return;
-  if (l.ambiguousIn && !name.empty())
+  if (l.ambiguousIn)
   {
-    reportBaseAmbiguity(l, name.last().symbol, token);
+    reportOfTwoBases(l, name, token);
     return;
   }
-  if (!l.ambiguousWith || !l.decl || !file || name.parts.empty())
+  if (!l.ambiguousWith || !l.decl || name.parts.empty())
     return;
   std::string spelled;
   if (name.parts.size() == 1)
@@ -4385,23 +4409,47 @@ auto GlobalScope::Impl::Walker::reportAmbiguity(const Lookup& l, const Qualified
                           namespaceOf(l.decl) == namespaceOf(l.ambiguousWith);
   const uint32_t symbol = name.last().symbol;
   bool listed = impl.isListedName(symbol, l.decl) || impl.isListedName(symbol, l.ambiguousWith);
-  impl.reportCheckerError(file, token, "'" + spelled + "' is ambiguous: the one declared at " + impl.locationOf(l.decl->file, l.decl->token) + " and the one at " +
-                                           impl.locationOf(l.ambiguousWith->file, l.ambiguousWith->token) +
-                                           (listed                   ? " (a name private to a list of functions and classes hides none: design.md 15)"
-                                            : inlineNamespaces       ? " (an inline namespace's names are its enclosing namespace's too)"
-                                            : name.parts.size() == 1 ? " (a using-directive puts both at one level)"
-                                                                     : " (the namespace's using-directives reach both)"));
+  const std::string message = "'" + spelled + "' is ambiguous: the one declared at " + impl.locationOf(l.decl->file, l.decl->token) + " and the one at " +
+                              impl.locationOf(l.ambiguousWith->file, l.ambiguousWith->token) +
+                              (listed                   ? " (a name private to a list of functions and classes hides none: design.md 15)"
+                               : inlineNamespaces       ? " (an inline namespace's names are its enclosing namespace's too)"
+                               : name.parts.size() == 1 ? " (a using-directive puts both at one level)"
+                                                        : " (the namespace's using-directives reach both)");
+  countRefusal(message);
+  if (probing || substituting)
+  {
+    if (undeclaredSink) // (in a requirement too it is an error, as a name that no namespace declares: the walker that made the probe says it)
+      undeclaredSink->push_back({name, token, false});
+    return;
+  }
+  if (file)
+    impl.reportCheckerError(file, token, message);
+}
+
+auto GlobalScope::Impl::Walker::reportAmbiguousName(const Lookup& l, const QualifiedName& name, uint32_t token) -> void
+{
+  if (l.twoAt == UINT32_MAX)
+  {
+    reportAmbiguity(l, name, token);
+    return;
+  }
+  QualifiedName upTo = name;
+  upTo.parts.count = l.twoAt + 1;
+  reportAmbiguity(lookupHere(upTo), upTo, token);
 }
 
 // A class template's name alone in a class with two bases of that template's classes, one a specialization (`struct Two :
 // Box<f32>, Box<i16*>`): each base's injected class name is its own class, so the name is ambiguous ([temp.local] 4).
 auto GlobalScope::Impl::Walker::reportInjectedAmbiguity(const Lookup& l, uint32_t symbol, uint32_t token) -> void
 {
-  if (!l.injectedAlso || !file || probing || inGenericTemplate() || replayingRequirements)
+  if (!l.injectedAlso || inGenericTemplate() || replayingRequirements)
     return;
   std::string spelled(impl.symbols.name(symbol));
   std::string message = spelled + " is ambiguous: two bases are classes of the template " + spelled + ", each one named " + spelled +
                         " in the class (write the arguments, " + spelled + "<...>)";
+  countRefusal(message);
+  if (!file || probing || substituting)
+    return;
   if (activeSubst)
     reportInInstance(token, message);
   else
@@ -4415,10 +4463,9 @@ auto GlobalScope::Impl::Walker::reportTwiceReached(const Lookup& l, const Qualif
 {
   if (!l.twiceIn || l.ambiguousIn || name.empty())
     return false;
-  if (!l.twiceQualifier && name.last().hasTemplateArgs && l.decl && l.decl->kind == NodeKind::ClassDecl && l.foundIn && l.foundIn->owner == l.decl)
+  if (name.last().hasTemplateArgs && l.decl && l.decl->kind == NodeKind::ClassDecl && l.foundIn && l.foundIn->owner == l.decl)
     return false;
-  uint32_t symbol = l.twiceQualifier && name.parts.size() >= 2 ? name.parts[name.parts.size() - 2].symbol : name.last().symbol;
-  return reportTwoInstances(l, &name, symbol, token, nullptr);
+  return reportTwoInstances(l, &name, name.last().special == 2 ? impl.functionSymbol(name) : name.last().symbol, token, nullptr);
 }
 
 // A class's own type as this walk's instance has it: in a pattern typed for one element of a pack too, its packs whole.
@@ -4441,22 +4488,51 @@ auto GlobalScope::Impl::Walker::classAroundCode() -> const Ty*
   return nullptr;
 }
 
+auto GlobalScope::Impl::Walker::qualifierClass(const QualifiedName& name, uint32_t token) -> const Ty*
+{
+  NamedType written{};
+  written.kind = NodeKind::NamedType;
+  written.token = token;
+  written.name = name;
+  written.name.parts.count -= 1;
+  const Ty* q = typeOf(written.name.parts.empty() ? name.typeQualifier : &written); // (`decltype(both)::Own`)
+  q = q ? types.unqualified(types.stripRef(q)) : nullptr;
+  return q && q->kind == TyKind::Class && q->isKnown() && !types.isDependent(q) ? q : nullptr;
+}
+
+auto GlobalScope::Impl::Walker::classOfTwoBases(const Lookup& l, const QualifiedName& name, uint32_t token) -> const Ty*
+{
+  if (name.qualified())
+    return qualifierClass(name, token);
+  for (Scope* s = scope; s; s = s->parent)
+    if (s->kind == ScopeKind::Class && s->owner && s->owner->kind == NodeKind::ClassDecl)
+      if (const Ty* self = ofThisInstance(impl.selfType(s->owner)); self && self->kind == TyKind::Class && !types.isDependent(self) &&
+          impl.instantiationOfBase(self, s, l.foundIn, 0) && impl.instantiationOfBase(self, s, l.ambiguousIn, 0))
+        return self;
+  return nullptr;
+}
+
+auto GlobalScope::Impl::Walker::reportOfTwoBases(const Lookup& l, const QualifiedName& name, uint32_t token) -> void
+{
+  if (!l.ambiguousIn || name.empty())
+    return;
+  NamePart part = name.last();
+  if (part.special == 2)
+    part.symbol = impl.functionSymbol(name);
+  const Ty* of = classOfTwoBases(l, name, token);
+  if (!of || impl.ofTwoBases(of, part, l, 0, !name.qualified()))
+    reportBaseAmbiguity(l, part.symbol, token, of);
+}
+
 // The class whose two bases reach the lookup's declaration (Lookup::twiceIn) as this code sees it: the class the qualifier
 // names (`This::make()`, `Two::make()`, `Tpl<i8>::make()`), or a class around the code, or a base of one.
 auto GlobalScope::Impl::Walker::twiceInType(const Lookup& l, const QualifiedName* name, uint32_t token) -> const Ty*
 {
   Scope* cls = l.twiceIn;
-  if (name && name->parts.size() > 1 && !l.twiceQualifier)
+  if (name && name->qualified())
   {
-    QualifiedName qualifier = *name;
-    qualifier.parts.count -= 1;
-    NamedType written{};
-    written.kind = NodeKind::NamedType;
-    written.token = token;
-    written.name = qualifier;
-    const Ty* q = typeOf(&written);
-    q = q ? types.unqualified(types.stripRef(q)) : nullptr;
-    if (!q || q->kind != TyKind::Class || !q->isKnown() || types.isDependent(q))
+    const Ty* q = qualifierClass(*name, token);
+    if (!q)
       return nullptr;
     Scope* qs = impl.classScopeOf(q);
     return !qs ? nullptr : qs == cls ? q : impl.instantiationOfBase(q, qs, cls, 0);
@@ -4483,26 +4559,30 @@ auto GlobalScope::Impl::Walker::twiceInType(const Lookup& l, const QualifiedName
 // 2026-12-12 it was the first base's, silently.
 auto GlobalScope::Impl::Walker::reportTwoInstances(const Lookup& l, const QualifiedName* name, uint32_t symbol, uint32_t token, const Ty* self) -> bool
 {
-  if (!l.twiceIn || !l.twiceOf || !l.twiceOf->owner || !file || probing || inGenericTemplate() || replayingRequirements || symbol == UINT32_MAX)
+  const bool asks = probing || substituting;
+  if (!l.twiceIn || !l.twiceOf || !l.twiceOf->owner || (!file && !asks) || replayingRequirements || symbol == UINT32_MAX)
     return false;
   if (!self)
     self = twiceInType(l, name, token);
   if (!self || self->kind != TyKind::Class || types.isDependent(self) || impl.classScopeOf(self) != l.twiceIn)
     return false;
+  NamePart part = name ? name->last() : NamePart{};
+  part.symbol = symbol;
+  if (!impl.ofTwoBases(self, part, l, 0))
+    return false; // (one instance, or a type that the bases name alike)
   std::vector<const Ty*> instances;
   impl.instantiationsOfBase(self, l.twiceIn, l.twiceOf->owner, 0, instances);
-  if (instances.size() < 2)
-    return false;
-  std::string spelled(impl.symbols.name(symbol));
-  auto named = [&](const Ty* t)
-  {
-    std::string written = kppSpelling(t);
-    return written.empty() ? types.toString(t, &impl.symbols) : written;
-  };
-  std::string message = l.twiceQualifier ? spelled + " is ambiguous: two bases are classes of the template " + spelled + ", each one named " + spelled +
-                                               " in the class (write the arguments, " + spelled + "<...>)"
-                                         : "the member " + spelled + " is ambiguous: both bases " + named(instances[0]) + " and " + named(instances[1]) +
-                                               " have one";
+  std::erase_if(instances, [&](const Ty* t) { return impl.classScopeOf(t) != l.twiceOf; }); // (a specialization, whose members are its own)
+  const std::string spelled = impl.memberText(symbol);
+  const bool injected = l.decl && l.decl->kind == NodeKind::ClassDecl && l.foundIn && l.foundIn->owner == l.decl; // (`Box::make()`)
+  const std::string message = injected ? spelled + " is ambiguous: two bases are classes of the template " + spelled + ", each one named " + spelled +
+                                             " in the class (write the arguments, " + spelled + "<...>)"
+                              : instances.size() < 2 ? "the member " + spelled + " is ambiguous: two bases have one each"
+                                                     : "the member " + spelled + " is ambiguous: both bases " + baseText(instances[0]) + " and " +
+                                                           baseText(instances[1]) + " have one";
+  countRefusal(message);
+  if (asks)
+    return true;
   if (activeSubst)
     reportInInstance(token, message);
   else
@@ -4510,18 +4590,48 @@ auto GlobalScope::Impl::Walker::reportTwoInstances(const Lookup& l, const Qualif
   return true;
 }
 
-auto GlobalScope::Impl::Walker::reportBaseAmbiguity(const Lookup& l, uint32_t symbol, uint32_t token) -> void
+auto GlobalScope::Impl::Walker::baseText(const Ty* base) -> std::string
 {
-  if (!l.ambiguousIn || !l.foundIn || !file || probing || inGenericTemplate() || symbol == UINT32_MAX)
+  const Ty* named = impl.primaryInstance(base, 0); // (a specialization's: `Chain<0, 1>`)
+  const std::string written = kppSpelling(named);
+  return written.empty() ? types.toString(named, &impl.symbols) : written;
+}
+
+auto GlobalScope::Impl::Walker::reportBaseAmbiguity(const Lookup& l, uint32_t symbol, uint32_t token, const Ty* of) -> void
+{
+  if (!l.ambiguousIn || !l.foundIn)
     return;
-  auto className = [&](Scope* s)
+  // (the bases as the class has them, with their arguments, where it is known: a template's instances share one scope)
+  auto basesOf = [&](Scope* s)
   {
-    if (s && s->owner && s->owner->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(s->owner)->name.empty())
+    std::vector<const Ty*> bases;
+    if (of && s->owner)
+      impl.instantiationsOfBase(of, impl.classScopeOf(of), s->owner, 0, bases);
+    return bases;
+  };
+  auto className = [&](Scope* s, const std::vector<const Ty*>& bases)
+  {
+    if (!bases.empty())
+      return baseText(bases[0]);
+    if (s->owner && s->owner->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(s->owner)->name.empty())
       return std::string(impl.symbols.name(static_cast<ClassDecl*>(s->owner)->name.last().symbol));
     return std::string("?");
   };
-  impl.reportCheckerError(file, token, "the member " + std::string(impl.symbols.name(symbol)) + " is ambiguous: both bases " + className(l.foundIn) +
-                                           " and " + className(l.ambiguousIn) + " have one");
+  const std::vector<const Ty*> found = basesOf(l.foundIn);
+  if (l.foundIn == l.ambiguousIn && found.size() < 2) // (`struct Two : First, Second`, each with a base Root)
+  {
+    if (symbol != UINT32_MAX && !replayingRequirements && (of || !inGenericTemplate()))
+      reportName(token, "the member " + impl.memberText(symbol) + " is ambiguous: two bases have a base " + className(l.foundIn, found) + ", each its own");
+    return;
+  }
+  reportTwoBases(symbol, token, className(l.foundIn, found),
+                 l.foundIn == l.ambiguousIn ? baseText(found[1]) : className(l.ambiguousIn, basesOf(l.ambiguousIn)), of);
+}
+
+auto GlobalScope::Impl::Walker::reportTwoBases(uint32_t symbol, uint32_t token, const std::string& one, const std::string& other, const Ty* of) -> void
+{
+  if (symbol != UINT32_MAX && !replayingRequirements && (of || !inGenericTemplate())) // (a requirement about it is one not met)
+    reportName(token, "the member " + impl.memberText(symbol) + " is ambiguous: both bases " + one + " and " + other + " have one");
 }
 
 auto GlobalScope::Impl::Walker::resolveTypeName(NamedType* t, const TypePlace& place) -> void
@@ -8311,17 +8421,25 @@ auto GlobalScope::Impl::Walker::instantiationOfBase(const Ty* t, Scope* cls, Sco
 
 auto GlobalScope::Impl::Walker::memberOfInstantiatedBases(const Ty* t, Scope* cls, uint32_t symbol, uint32_t token) -> std::optional<MemberResult>
 {
-  if (!cls->owner || instantiatedBaseDepth > 16)
+  if (!cls->owner)
     return std::nullopt;
+  // (Until 2026-12-29 sixteen classes were looked through: a class seventeen bases below the one that has the member had none, and a
+  // requirement about it did not hold, silently.)
+  size_t around = 0;
+  for (const SearchedClass* s = searchedClasses; s; s = s->outer)
+    if (s->type == t || ++around > 1024) // (a class that is its own base through a template, or instances without end: errors of their own)
+      return std::nullopt;
+  const SearchedClass searched{t, searchedClasses};
+  const Restore outer(searchedClasses, std::exchange(searchedClasses, &searched));
   Subst own = impl.substFor(t);
   LocalStack params = impl.baseClauseLocals(cls);
   ParsedFile* file = cls->owner->file;
   TypeContext ctx{cls->parent, &params, own.pairs.empty() ? nullptr : &own, file ? file->tokens : nullptr, file ? file->text : std::string_view()};
   // Every base is searched: a name two bases declare (members of two different classes) is
-  // ambiguous, as C++'s member lookup says ([class.member.lookup] 6), never the first base's.
+  // ambiguous, as C++'s member lookup says ([class.member.lookup] 6), never the first base's. One static member that two bases have, or
+  // name by their using-declarations, is one (oneMember).
   std::optional<MemberResult> result;
   const Ty* resultBase = nullptr;
-  ++instantiatedBaseDepth;
   for (Type* b : cls->baseTypes)
     for (const Ty* bt : impl.baseInstances(b, ctx, 1))
     {
@@ -8336,12 +8454,9 @@ auto GlobalScope::Impl::Walker::memberOfInstantiatedBases(const Ty* t, Scope* cl
         result = std::move(r);
         resultBase = bt;
       }
-      else if (r.decl->parent != result->decl->parent && file && !probing && !inGenericTemplate())
-        impl.reportCheckerError(file, token,
-                                "the member " + std::string(impl.symbols.name(symbol)) + " is ambiguous: both bases " +
-                                    types.toString(resultBase, &impl.symbols) + " and " + types.toString(bt, &impl.symbols) + " have one");
+      else if (symbol != impl.opSymbols[size_t(P::Assign)] && !oneMember(impl, *result, resultBase, r, bt))
+        reportTwoBases(symbol, token, baseText(resultBase), baseText(bt), t);
     }
-  --instantiatedBaseDepth;
   return result;
 }
 
@@ -8744,6 +8859,41 @@ auto GlobalScope::Impl::Walker::memberNamed(Impl& impl, const Ty* t, uint32_t sy
   return found;
 }
 
+auto GlobalScope::Impl::Walker::oneMember(Impl& impl, const MemberResult& a, const Ty* aClass, const MemberResult& b, const Ty* bClass) -> bool
+{
+  const auto inObject = [](const Decl* d) { return Impl::isInstanceMember(d); };
+  if (a.decl->kind != NodeKind::FunctionDecl || b.decl->kind != NodeKind::FunctionDecl)
+    return a.decl == b.decl && a.in == b.in && !inObject(a.decl);
+  // (each function with the class that declares it: MemberResult::in is the class of the using-declaration that names it)
+  const MemberFunctions one = functionsOf(a);
+  const MemberFunctions other = functionsOf(b);
+  if (std::any_of(one.functions.begin(), one.functions.end(), inObject) || std::any_of(other.functions.begin(), other.functions.end(), inObject))
+    return false;
+  const auto ofOne = impl.functionsWithClasses(one, aClass);
+  const auto ofOther = impl.functionsWithClasses(other, bClass);
+  return ofOne.size() == ofOther.size() && std::is_permutation(ofOne.begin(), ofOne.end(), ofOther.begin());
+}
+
+auto GlobalScope::Impl::nameOneMember(const std::vector<const Ty*>& classes, uint32_t symbol) -> bool
+{
+  std::optional<Walker::MemberResult> one;
+  const Ty* of = nullptr;
+  for (const Ty* cls : classes)
+  {
+    if (!cls || cls->kind != TyKind::Class || types.isDependent(cls))
+      continue;
+    bool ambiguous = false;
+    Walker::MemberResult member = Walker::memberNamed(*this, cls, symbol, &ambiguous);
+    if (ambiguous || (one && member.decl && !Walker::oneMember(*this, *one, of, member, cls)))
+      return false;
+    if (one || !member.decl)
+      continue;
+    one = std::move(member);
+    of = cls;
+  }
+  return one.has_value();
+}
+
 auto GlobalScope::Impl::hiddenFriendClass(FunctionDecl* f, const std::vector<const Ty*>& argTypes) -> const Ty*
 {
   if (!f || !(f->flags & DF_Friend) || !(f->flags & DF_Static) || f->name.empty())
@@ -8865,6 +9015,20 @@ auto GlobalScope::Impl::declaringClass(const Ty* t, const FunctionDecl* f, const
   return nullptr;
 }
 
+auto GlobalScope::Impl::functionsWithClasses(const MemberFunctions& set, const Ty* t) -> std::vector<std::pair<const FunctionDecl*, const Ty*>>
+{
+  std::vector<std::pair<const FunctionDecl*, const Ty*>> functions;
+  for (size_t i = 0; i < set.functions.size(); ++i)
+  {
+    const int32_t instance = i < set.instances.entry.size() ? set.instances.entry[i] : -1;
+    const Ty* named = instance >= 0 && size_t(instance) < set.instances.classes.size() ? set.instances.classes[instance] : nullptr;
+    const std::pair<const FunctionDecl*, const Ty*> function{set.functions[i], declaringClass(t, set.functions[i], named)};
+    if (std::find(functions.begin(), functions.end(), function) == functions.end())
+      functions.push_back(function);
+  }
+  return functions;
+}
+
 auto GlobalScope::Impl::memberInstance(const Ty* t, FunctionDecl* f, const std::vector<const Ty*>& argTypes, const Ty* object) -> const Ty*
 {
   if (const std::vector<const Ty*> declaring = declaringClasses(t, f); declaring.size() < 2)
@@ -8897,15 +9061,9 @@ auto GlobalScope::Impl::namedInstances(const Ty* t, const FunctionDecl* f) -> st
   std::vector<const Ty*> named;
   if (declaringClasses(t, f).size() < 2)
     return named;
-  const MemberFunctions set = memberFunctions(t, functionSymbol(f->name));
-  for (size_t i = 0; i < set.functions.size(); ++i)
-    if (set.functions[i] == f)
-    {
-      const int32_t instance = i < set.instances.entry.size() ? set.instances.entry[i] : -1;
-      const Ty* in = declaringClass(t, f, instance >= 0 && size_t(instance) < set.instances.classes.size() ? set.instances.classes[instance] : nullptr);
-      if (in && std::find(named.begin(), named.end(), in) == named.end())
-        named.push_back(in);
-    }
+  for (const auto& [function, in] : functionsWithClasses(memberFunctions(t, functionSymbol(f->name)), t))
+    if (function == f && in)
+      named.push_back(in);
   return named;
 }
 
@@ -9101,30 +9259,30 @@ auto GlobalScope::Impl::Walker::memberOf(const Ty* objectTy, uint32_t symbol, co
   else
   {
     found = impl.lookupMember(cls, symbol, l, 0); // (a member, never the class template's parameter of the name)
-    reportBaseAmbiguity(l, symbol, token);
-    if (found && l.twiceIn && !l.ambiguousIn && !types.isDependent(t)) // (`two.make()`: two instances' members)
-      if (const Ty* self = l.twiceIn == cls ? types.unqualified(t) : impl.instantiationOfBase(types.unqualified(t), cls, l.twiceIn, 0))
-        reportTwoInstances(l, nullptr, symbol, token, self);
     // A class template's bases are linked to its scope once, without its arguments, so a base
     // the arguments choose (`struct X : BoolConstant<B>`, `Conditional<c, Value<T>, T>`) is
     // missing there or is some other class: an instantiation's members come from its own bases. So do those of any class
-    // that has, on the way to the class the member was found in, an instance that may be a specialization (replaceableBefore),
-    // or that found it in a template that has one: `struct Item : Mid<i32>` with `template<typename T> struct Mid : Shape<T>` and
+    // that has, on the way to the class the member was found in, an instance that may be a specialization, or that found it in
+    // a template that has one: `struct Item : Mid<i32>` with `template<typename T> struct Mid : Shape<T>` and
     // `template<> struct Shape<i32>`, and a class of a function's instance deriving from Shape<T>. (Until 2026-12-23 such a
-    // class's call of a member function was the general Shape's, on the specialization's object, silently.)
+    // class's call of a member function was the general Shape's, on the specialization's object, silently.) And those of a class
+    // that has such a base anywhere beside the one that the member was found in, which may have the name too (hasUnlinkedBase: until
+    // 2026-12-29 a member of `P<B>` with `template<typename T> struct P : A, T` that A and B both have was A's, silently).
     const bool inBase = found && l.foundIn && l.foundIn != cls && l.foundIn->kind == ScopeKind::Class && !types.isDependent(t);
-    const bool replaceable = inBase && impl.replaceableBefore(cls, l.foundIn, 0);
-    const bool specialized = inBase && Impl::replaceableBySpecialisation(l.foundIn->owner);
-    if ((impl.madeWithArguments(t) || replaceable || specialized) && !types.isDependent(t) && !cls->baseTypes.empty())
+    const bool varies = inBase && impl.hasUnlinkedBase(cls, 0, l.foundIn, l.ambiguousIn);
+    const bool specialized = inBase && (Impl::replaceableBySpecialisation(l.foundIn->owner) ||
+                                        (l.ambiguousIn && Impl::replaceableBySpecialisation(l.ambiguousIn->owner)));
+    bool viaOtherClass = false;
+    if ((impl.madeWithArguments(t) || varies || specialized) && !types.isDependent(t) && !cls->baseTypes.empty())
     {
-      bool viaOtherClass = false;
-      if (found && l.foundIn && l.foundIn != cls && l.foundIn->kind == ScopeKind::Class)
+      if (inBase)
       {
-        // (through the classes that the lookup went through, no specialization in the place of one: reachedAsFound)
+        // (through the classes that the lookup went through, no specialization in the place of one: reachedAsFound; of two instances of
+        // one template, Has<i8> and Has<i16>, one may be a specialization without the member)
         foundInBase = impl.reachedAsFound(t, cls, l.foundIn, 0) ? instantiationOfBase(t, cls, l.foundIn, 0) : nullptr;
-        viaOtherClass = !foundInBase;
+        viaOtherClass = !foundInBase || (l.ambiguousIn && !impl.reachedAsFound(t, cls, l.ambiguousIn, 0)) || (l.twiceIn && specialized);
       }
-      if ((!found && !l.absent) || viaOtherClass || replaceable) // (a false `when` member's name stops it: design.md 19)
+      if ((!found && !l.absent) || viaOtherClass || varies) // (a false `when` member's name stops it: design.md 19)
         if (std::optional<MemberResult> viaBase = memberOfInstantiatedBases(t, cls, symbol, token))
           return *viaBase;
       // Found only in a base class template's scope that t does not derive from (the primary's, where t's base is a
@@ -9145,6 +9303,14 @@ auto GlobalScope::Impl::Walker::memberOf(const Ty* objectTy, uint32_t symbol, co
       // through the bases as types.
       if (std::optional<MemberResult> viaBase = memberOfInstantiatedBases(t, cls, symbol, token))
         return *viaBase;
+    }
+    if (found && !viaOtherClass)
+    {
+      if (l.ambiguousIn && (types.isDependent(t) || impl.ofTwoBases(t, NamePart{.symbol = symbol}, l, 0)))
+        reportBaseAmbiguity(l, symbol, token, types.isDependent(t) ? nullptr : t);
+      if (l.twiceIn && !l.ambiguousIn && !types.isDependent(t)) // (`two.make()`: two instances' members)
+        if (const Ty* self = l.twiceIn == cls ? types.unqualified(t) : impl.instantiationOfBase(types.unqualified(t), cls, l.twiceIn, 0))
+          reportTwoInstances(l, nullptr, symbol, token, self);
     }
   }
   if (!found && l.absent && symbols.name(symbol) != "operator=") // (`operator=`: the implicit one, as when it is not declared at all)
@@ -16903,7 +17069,9 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
     checkQualifierTies(n->name, n->token); // `S<const int, int*>::v()`
     Lookup l = lookupHere(n->name);
     Impl::preferValue(l); // (`stat("/", &s)`: the function, not the struct's aggregate initialisation)
-    reportTwiceReached(l, n->name, n->token); // (`This::make()`, `make()`, `Box::make()` with two instances of Box as bases)
+    // (`This::make()`, `make()`, `Box::make()` with two instances of Box as bases, `Both::make()` of two bases' functions)
+    if (!reportTwiceReached(l, n->name, n->token))
+      reportOfTwoBases(l, n->name, n->token);
     if (!whenLookup(l, n))
     {
       record(n, types.unknown());
@@ -23987,13 +24155,16 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
       }
       // The template arguments that name a friend, `friend class List<Shut::Belt>;`: names of the class that it is in, which the
       // template named has to take.
-      if ((c->flags & DF_Friend) && !activeSubst && !c->name.empty() && c->name.last().hasTemplateArgs)
+      if ((c->flags & DF_Friend) && !activeSubst && !c->name.empty())
       {
         NamedType written{};
         written.kind = NodeKind::NamedType;
         written.token = c->token;
         written.name = c->name;
-        checkTemplateArguments(&written, impl.lookupTypeName(&written, scope, &locals, 0, activeSubst, elementPacks, elementIndex));
+        const Lookup l = impl.lookupTypeName(&written, scope, &locals, 0, activeSubst, elementPacks, elementIndex);
+        reportAmbiguousName(l, c->name, c->token); // (until 2026-12-29 the first one was the friend, silently)
+        if (c->name.last().hasTemplateArgs)
+          checkTemplateArguments(&written, l);
       }
       if (c->flags & DF_Friend)
         for (const NamePart& part : c->name.parts)
@@ -24328,6 +24499,7 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
         // access was checked as a member's object's, "Base::Base is protected, named in ..." of a base's protected constructor, as in
         // Eigen; spec classes/protected_constructor_of_a_base_named_by_a_typedef)
         const bool ofMember = l.decl && l.decl->kind == NodeKind::VariableDecl && !(l.decl->flags & DF_Typedef);
+        reportAmbiguousName(l, init.member, init.args.empty() || !init.args[0] ? f->token : init.args[0]->token);
         if (ofMember)
         {
           checkMemberInitializedOnce(l.decl, namedMembers, init.args.empty() || !init.args[0] ? f->token : init.args[0]->token);
@@ -25530,6 +25702,10 @@ auto GlobalScope::Impl::Walker::checkUsingNamesSomething(const UsingNameDecl* u,
 {
   if (activeSubst || probing || !file || file->isImported || u->isPack || u->name.empty() || u->name.typeQualifier) // (an instance's: its template's own walk said it)
     return;
+  // `using enum Both::Mode;` of two bases' Mode, `using Shop::Thing;` where Shop's using-directives reach two: until 2026-12-29 the
+  // first one's, silently. (A class's `using Base::f;`: checkUsingDeclaredMember.)
+  if (l.found != Found::No && !namesBaseMember(u))
+    reportAmbiguity(l, u->name, u->token);
   // (`namespace a { using b::count; } namespace b { using a::count; }`: each names the other's, and nothing declares one)
   bool nothing = l.found == Found::No;
   const Decl* next = u->isEnum ? nullptr : l.decl;

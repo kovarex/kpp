@@ -1,0 +1,52 @@
+// spec: a member that two bases of a class have is ambiguous ([class.member.lookup] 6) where it is named through the class too, not only through an object or where nothing calls it: `Both::made()`, `Both::over(1)`, `Both::many<i32>()`, `Both::Own(1)`, `Both::operator()(1)`, `This::made()`, `Below::made()` of a class with such a base, and of three bases the last one's; what a base's own declaration hides, and what one base alone has, is called
+// factorio: none; until 2026-12-29 the first base's was called, silently: this program compiled, and returned 24
+// error: a_member_of_two_bases_called_by_the_class_s_name_is_error.kpp:33: error: the member made is ambiguous: both bases A and B have one
+// error: a_member_of_two_bases_called_by_the_class_s_name_is_error.kpp:34: error: the member operator() is ambiguous: both bases A and B have one
+// error: a_member_of_two_bases_called_by_the_class_s_name_is_error.kpp:41: error: the member made is ambiguous: both bases A and B have one
+// error: a_member_of_two_bases_called_by_the_class_s_name_is_error.kpp:42: error: the member over is ambiguous: both bases A and B have one
+// error: a_member_of_two_bases_called_by_the_class_s_name_is_error.kpp:43: error: the member many is ambiguous: both bases A and B have one
+// error: a_member_of_two_bases_called_by_the_class_s_name_is_error.kpp:44: error: the member Own is ambiguous: both bases A and B have one
+// error: a_member_of_two_bases_called_by_the_class_s_name_is_error.kpp:45: error: the member made is ambiguous: both bases A and B have one
+// error: a_member_of_two_bases_called_by_the_class_s_name_is_error.kpp:46: error: the member made is ambiguous: both bases A and B have one
+struct A
+{
+  static i32 made() { return 1; }
+  static i32 over(i32) { return 1; }
+  static i32 over(i64) { return 2; }
+  template<typename U> static i32 many() { return 1; }
+  static i32 onlyHere() { return 5; }
+  i32 operator()(i32 v) const { return v; }
+  using Own = i32;
+};
+
+struct B
+{
+  static i32 made() { return 3; }
+  static i32 over(i8) { return 3; }
+  template<typename U> static i32 many() { return 3; }
+  i32 operator()(i32 v) const { return v + 1; }
+  using Own = i8;
+};
+
+struct Both : A, B
+{
+  static i32 inside() { return This::made(); }
+  i32 called() const { return This::operator()(1); }
+};
+struct Below : Both {};
+struct None {};
+struct Third : None, A, B {};
+struct Hiding : A, B { static i32 made() { return 7; } };
+
+i32 byName() { return Both::made(); }
+i32 overloaded() { return Both::over(1); }
+i32 ofTemplate() { return Both::many<i32>(); }
+i32 cast() { return Both::Own(1); }
+i32 ofBase() { return Below::made(); }
+i32 ofThree() { return Third::made(); }
+i32 right() { return Hiding::made() + Both::onlyHere() + Both::A::made() + Third::B::made(); }
+
+i32 main()
+{
+  return Both::inside() + Both().called() + byName() + overloaded() + ofTemplate() + cast() + ofBase() + ofThree() + right();
+}

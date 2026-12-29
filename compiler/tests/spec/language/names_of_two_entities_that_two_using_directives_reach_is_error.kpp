@@ -1,0 +1,62 @@
+// spec: a name that two using-directives reach in two namespaces, of two types, two templates or two namespaces, is ambiguous ([namespace.udir] 6) wherever it stands: alone as a type, before a `::`, through a namespace, in a using-declaration, `using enum`, a using-directive, a requirement
+// factorio: none; until 2026-12-29 the first namespace's was taken, silently, in thirteen of these fifteen uses: `length()` and `onlyInOne()` were errors
+// error: names_of_two_entities_that_two_using_directives_reach_is_error.kpp:40: error: 'both::Thing' is ambiguous: the one declared at
+// error: names_of_two_entities_that_two_using_directives_reach_is_error.kpp:41: error: 'both::Mode' is ambiguous: the one declared at
+// error: names_of_two_entities_that_two_using_directives_reach_is_error.kpp:43: error: 'Held' is ambiguous: the one declared at
+// error: names_of_two_entities_that_two_using_directives_reach_is_error.kpp:44: error: 'Length' is ambiguous: the one declared at
+// error: names_of_two_entities_that_two_using_directives_reach_is_error.kpp:45: error: 'Table' is ambiguous: the one declared at
+// error: names_of_two_entities_that_two_using_directives_reach_is_error.kpp:46: error: 'both::Thing' is ambiguous: the one declared at
+// error: names_of_two_entities_that_two_using_directives_reach_is_error.kpp:47: error: 'both::Thing' is ambiguous: the one declared at
+// error: names_of_two_entities_that_two_using_directives_reach_is_error.kpp:48: error: 'both::Thing' is ambiguous: the one declared at
+// error: names_of_two_entities_that_two_using_directives_reach_is_error.kpp:49: error: 'both::Mode' is ambiguous: the one declared at
+// error: names_of_two_entities_that_two_using_directives_reach_is_error.kpp:50: error: 'both::geometry' is ambiguous: the one declared at
+// error: names_of_two_entities_that_two_using_directives_reach_is_error.kpp:51: error: 'both::geometry' is ambiguous: the one declared at
+// error: names_of_two_entities_that_two_using_directives_reach_is_error.kpp:52: error: 'both::geometry' is ambiguous: the one declared at
+// error: names_of_two_entities_that_two_using_directives_reach_is_error.kpp:53: error: 'Mode' is ambiguous: the one declared at
+// error: names_of_two_entities_that_two_using_directives_reach_is_error.kpp:54: error: 'both::Thing' is ambiguous: the one declared at
+// error: names_of_two_entities_that_two_using_directives_reach_is_error.kpp:55: error: 'both::Thing' is ambiguous: the one declared at
+template<typename X> struct Box { static constexpr i32 SIZE = i32(sizeof(X)); };
+
+namespace red
+{
+  using Held = Box<i8>;
+  using Length = i32;
+  struct Thing { static constexpr i32 V = 1; static i32 v() { return 1; } using Own = i8; };
+  template<typename X> struct Table { static constexpr i32 ROWS = 1; };
+  enum class Mode : u8 { Off, On };
+  namespace geometry { i32 sides() { return 1; } }
+}
+namespace blue
+{
+  using Held = Box<i16>;
+  using Length = i64;
+  struct Thing { static constexpr i32 V = 2; static i32 v() { return 2; } using Own = i64; };
+  template<typename X> struct Table { static constexpr i32 ROWS = 2; };
+  enum class Mode : u8 { On, Off };
+  namespace geometry { i32 sides() { return 2; } i32 corners() { return 2; } }
+}
+namespace both { using namespace red; using namespace blue; }
+
+using both::Thing;
+using enum both::Mode;
+
+i32 held() { using namespace both; return Held::SIZE; }
+i32 length() { using namespace both; return i32(sizeof(Length)); }
+i32 number() { using namespace both; return Table<i8>::ROWS; }
+i32 value() { return both::Thing::V; }
+i32 call() { return both::Thing::v(); }
+i32 type() { return i32(sizeof(both::Thing::Own)); }
+i32 enumerator() { return i32(both::Mode::On); }
+i32 space() { return both::geometry::sides(); }
+i32 onlyInOne() { return both::geometry::corners(); }
+i32 directive() { using namespace both::geometry; return 1; }
+i32 enumeration() { using namespace both; using enum Mode; return 1; }
+template<typename T> i32 inTemplate() { return both::Thing::V + i32(sizeof(T)); }
+template<typename T> bool required() { return requires { both::Thing::V + T(); }; }
+i32 right() { return red::Thing::V + blue::Thing::v() + red::geometry::sides(); }
+
+i32 main()
+{
+  return held() + length() + number() + value() + call() + type() + enumerator() + space() + onlyInOne() + directive() + enumeration() + inTemplate<i32>() +
+         (required<i32>() ? 1 : 0) + right();
+}

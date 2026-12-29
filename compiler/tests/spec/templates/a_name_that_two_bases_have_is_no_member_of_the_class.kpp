@@ -1,0 +1,141 @@
+// spec: a name that two bases of a class have names no member of it ([class.member.lookup] 6): a requirement about it does not hold, and a signature, a default template argument, an alias and a partial specialization that write it do not form; the class's own one, and two bases' names of one type (3), are members
+// factorio: none; until 2026-12-29 all of these requirements and specializations held for a class of two bases, silently ("two bases: requirements 111111111 11111, ..., specializations 11"), and two aliases of one type were ambiguous
+struct A
+{
+  i32 get() const { return 1; }
+  static i32 made() { return 1; }
+  template<typename U> static i32 many() { return 1; }
+  i32 operator+(i32) const { return 1; }
+  i32 operator()(i32) const { return 1; }
+
+  using Own = i32;
+  template<typename U> using With = U;
+  static constexpr i32 LIMIT = 3;
+  i32 n = 1;
+};
+
+struct B
+{
+  i32 get() const { return 2; }
+  static i32 made() { return 2; }
+  template<typename U> static i32 many() { return 2; }
+  i32 operator+(i32) const { return 2; }
+  i32 operator()(i32) const { return 2; }
+
+  using Own = i8;
+  template<typename U> using With = U*;
+  static constexpr i32 LIMIT = 4;
+  i32 n = 2;
+};
+
+template<typename X> struct Some
+{
+  i32 get() const { return 3; }
+  static i32 made() { return 3; }
+  template<typename U> static i32 many() { return 3; }
+  i32 operator+(i32) const { return 3; }
+  i32 operator()(i32) const { return 3; }
+
+  using Own = X;
+  template<typename U> using With = U;
+  static constexpr i32 LIMIT = 5;
+  i32 n = 3;
+};
+
+struct Single : A {};
+struct Both : A, B {};
+struct Below : Both {};
+struct Instances : Some<i32>, Some<i8> {};
+template<typename... Ts> struct OfPack : Ts... {};
+struct Hiding : A, B
+{
+  i32 get() const { return 6; }
+  static i32 made() { return 6; }
+  template<typename U> static i32 many() { return 6; }
+  i32 operator+(i32) const { return 6; }
+  i32 operator()(i32) const { return 6; }
+
+  using Own = i64;
+  template<typename U> using With = U;
+  static constexpr i32 LIMIT = 6;
+  i32 n = 6;
+};
+struct Using : A, B
+{
+  using A::get;
+  using B::made;
+  using A::many;
+  using B::operator+;
+  using A::operator();
+  using B::Own;
+  using A::With;
+  using B::LIMIT;
+  using A::n;
+};
+
+template<i32 N> struct Num {};
+
+template<typename T> concept HasField = requires (T t) { t.n; };
+template<typename T> concept HasCall = requires (const T t) { t.get(); };
+template<typename T> concept HasStatic = requires { T::made(); };
+template<typename T> concept HasMany = requires { T::template many<i32>(); };
+template<typename T> concept HasPlus = requires (T t) { t + 1; };
+template<typename T> concept HasParentheses = requires (T t) { t(1); };
+template<typename T> concept HasConstant = requires { typename Num<T::LIMIT>; };
+template<typename T> concept HasType = requires { typename T::Own; };
+template<typename T> concept HasTemplate = requires { typename T::template With<i32>; };
+
+template<typename T> i32 inBody(T t)
+{
+  return (requires { t.n; } ? 1 : 0) + (requires { t.get(); } ? 10 : 0) + (requires { T::made(); } ? 100 : 0) +
+         (requires { typename T::Own; } ? 1000 : 0) + (requires { T::LIMIT; } ? 10000 : 0);
+}
+
+template<typename T> auto field(T t, i32) -> decltype(void(t.n), i32(1)) { return 1; }
+template<typename T> i32 field(T, i64) { return 0; }
+template<typename T> auto called(const T& t, i32) -> decltype(t.get()) { return 1; }
+template<typename T> i32 called(const T&, i64) { return 0; }
+template<typename T> auto made(T, i32) -> decltype(T::made()) { return 1; }
+template<typename T> i32 made(T, i64) { return 0; }
+template<typename T> i32 numbered(T, i32, Num<T::LIMIT>* = nullptr) { return 1; }
+template<typename T> i32 numbered(T, i64) { return 0; }
+template<typename T> i32 typed(T, i32, typename T::Own* = nullptr) { return 1; }
+template<typename T> i32 typed(T, i64) { return 0; }
+template<typename T> i32 applied(T, i32, typename T::template With<i32>* = nullptr) { return 1; }
+template<typename T> i32 applied(T, i64) { return 0; }
+template<typename T, typename U = typename T::Own> i32 byDefault(T, i32) { return 1; }
+template<typename T> i32 byDefault(T, i64) { return 0; }
+template<typename T> using OwnOf = typename T::Own;
+template<typename T> i32 byAlias(T, i32, OwnOf<T>* = nullptr) { return 1; }
+template<typename T> i32 byAlias(T, i64) { return 0; }
+
+template<typename T, typename = void> struct Called { static constexpr i32 VALUE = 0; };
+template<typename T> struct Called<T, std::VoidT<decltype(T::made())>> { static constexpr i32 VALUE = 1; };
+template<typename T, typename = void> struct Typed { static constexpr i32 VALUE = 0; };
+template<typename T> struct Typed<T, std::VoidT<typename T::Own>> { static constexpr i32 VALUE = 1; };
+
+template<typename T> void ask(const char* name)
+{
+  std::print(name, ": requirements ", HasField<T> ? 1 : 0, HasCall<T> ? 1 : 0, HasStatic<T> ? 1 : 0, HasMany<T> ? 1 : 0, HasPlus<T> ? 1 : 0);
+  std::print(HasParentheses<T> ? 1 : 0, HasConstant<T> ? 1 : 0, HasType<T> ? 1 : 0, HasTemplate<T> ? 1 : 0, " ", inBody(T()));
+  std::print(", signatures ", field(T(), 1), called(T(), 1), made(T(), 1), numbered(T(), 1), typed(T(), 1), applied(T(), 1));
+  std::println(byDefault(T(), 1), byAlias(T(), 1), ", specializations ", Called<T>::VALUE, Typed<T>::VALUE);
+}
+
+struct Twin { using Own = i32; };
+struct Alike : A, Twin {};
+
+i32 main()
+{
+  ask<Single>("one base");
+  ask<Hiding>("its own");
+  ask<Using>("using-declarations");
+  ask<Both>("two bases");
+  ask<Below>("a base with two");
+  ask<Instances>("two instances");
+  ask<OfPack<A>>("a pack of one base");
+  ask<OfPack<A, B>>("a pack of two");
+  // (one type of two names: clang takes it, g++ 13 does not)
+  std::println("one type: ", HasType<Alike> ? 1 : 0, typed(Alike(), 1), byDefault(Alike(), 1), byAlias(Alike(), 1), Typed<Alike>::VALUE);
+  return 0;
+}

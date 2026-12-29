@@ -376,6 +376,69 @@ auto GlobalScope::Impl::injectedClassIn(const Ty* of, const Lookup& l, int depth
   return cls ? instantiationOfBase(types.unqualified(types.stripRef(of)), cls, l.injectedOf ? l.injectedOf : l.foundIn, depth + 1) : nullptr;
 }
 
+auto GlobalScope::Impl::ofTwoBases(const Ty* t, const NamePart& part, const Lookup& l, int depth, bool bare) -> bool
+{
+  if (!l.ambiguousIn && (!l.twiceIn || !l.twiceOf || !l.twiceOf->owner))
+    return false;
+  t = types.unqualified(types.stripRef(t));
+  Scope* const cls = classScopeOf(t);
+  if (!cls || types.isDependent(t) || depth > maxNestedLevels)
+    return false;
+  if (!l.ambiguousIn) // (one instance that two bases reach is one class; none is of an enumeration that `using enum` names)
+  {
+    std::vector<const Ty*> instances;
+    if (const Ty* derived = instantiationOfBase(t, cls, l.twiceIn, depth + 1))
+      instantiationsOfBase(derived, l.twiceIn, l.twiceOf->owner, depth + 1, instances);
+    std::erase_if(instances, [&](const Ty* in) { return classScopeOf(in) != l.twiceOf; }); // (a specialization's members are its own)
+    if (instances.size() == 1)
+      return false;
+  }
+  const std::vector<const Ty*> bases = bare ? basesOfBareNames(t, cls, depth + 1) : directBaseInstances(t, cls, depth + 1);
+  const auto isUsing = [](const Decl* d) { return d && d->kind == NodeKind::UsingNameDecl; };
+  const auto mayBeType = [&](const Decl* d) { return isUsing(d) || (d && namesScope(d) && d->templateParams.empty()); };
+  const auto oneType = [&]
+  {
+    const Ty* one = nullptr;
+    for (const Ty* base : bases)
+    {
+      const Lookup in = base && base->kind == TyKind::Class ? instanceMember(base, part.symbol, depth + 1, part.qualifies) : Lookup{};
+      if (in.found == Found::No || !in.decl)
+        continue;
+      const Ty* const named = mayBeType(in.decl) ? typeFoundIn(types.unqualified(base), part.symbol, in, depth + 1) : nullptr;
+      if (!named || !named->isKnown() || (one && one != named))
+        return false;
+      one = named;
+    }
+    return one != nullptr;
+  };
+  if (mayBeType(l.decl) && (!l.ambiguousWith || mayBeType(l.ambiguousWith)) && oneType())
+    return false;
+  // (one static function or constant: two bases name it by their using-declarations, or one declares it and the other names it)
+  return part.qualifies || !(l.twiceIn || isUsing(l.decl) || isUsing(l.ambiguousWith)) || !nameOneMember(bases, part.symbol);
+}
+
+auto GlobalScope::Impl::namesTwo(const Lookup& l, const NamePart& part, const Ty* of, const TypeContext& ctx, int depth) -> bool
+{
+  if (!l.ambiguousIn && !l.twiceIn)
+    return l.ambiguousWith != nullptr;
+  // (the injected class name of two bases that are instances of one template is, with arguments, the template: [temp.local] 4)
+  if (!l.ambiguousIn && part.hasTemplateArgs && l.decl && l.foundIn && l.foundIn->owner == l.decl)
+    return false;
+  if (of)
+    return ofTwoBases(of, part, l, depth + 1);
+  Scope* const in = l.ambiguousIn ? l.ambiguousIn : l.twiceIn;
+  for (Scope* s = ctx.scope; s; s = s->parent)
+    if (s->kind == ScopeKind::Class && s->owner && s->owner->kind == NodeKind::ClassDecl)
+    {
+      Subst whole;
+      const Subst* const args = withPacksWhole(ctx, whole);
+      const Ty* const self = args ? substitute(selfType(s->owner), *args, depth + 1) : selfType(s->owner);
+      if (self && self->kind == TyKind::Class && !types.isDependent(self) && instantiationOfBase(self, s, in, depth + 1))
+        return ofTwoBases(self, part, l, depth + 1, true);
+    }
+  return false;
+}
+
 auto GlobalScope::Impl::memberTypeOf(const Ty* t, uint32_t symbol, int depth, bool orTemplate) -> const Ty*
 {
   Scope* inside = classScopeOf(t);
@@ -385,17 +448,7 @@ auto GlobalScope::Impl::memberTypeOf(const Ty* t, uint32_t symbol, int depth, bo
   lookupMember(inside, symbol, inner, depth + 1); // (`T::KeyType`: T's member, never its template's parameter KeyType)
   lookupThroughBaseInstances(t, symbol, inner, depth + 1); // (in the specialisation a base instance is)
   if (inner.found != Found::No && inner.decl)
-  {
-    if (const Ty* base = injectedClassIn(t, inner, depth + 1))
-      return base;
-    if ((inner.decl->kind == NodeKind::ClassDecl || inner.decl->kind == NodeKind::UsingAliasDecl) && !inner.decl->templateParams.empty())
-      return orTemplate ? memberTemplateIn(t, symbol, depth) : types.refused();
-    Subst s2 = memberSubst(t, inner.foundIn, depth + 1); // a member of a base: that base's arguments
-    TypeContext c2{inside, nullptr, &s2};
-    NamePart part{};
-    part.symbol = symbol;
-    return typeOfTypeDecl(inner.decl, inner, part, c2, depth + 1);
-  }
+    return typeFoundIn(t, symbol, inner, depth, orTemplate);
   if (types.isDependent(t) || inside->baseTypes.empty() || !inside->owner)
     return nullptr;
   Subst own = substFor(t);
@@ -420,6 +473,21 @@ auto GlobalScope::Impl::memberTypeOf(const Ty* t, uint32_t symbol, int depth, bo
   return nullptr;
 }
 
+auto GlobalScope::Impl::typeFoundIn(const Ty* t, uint32_t symbol, const Lookup& l, int depth, bool orTemplate) -> const Ty*
+{
+  if (const Ty* base = injectedClassIn(t, l, depth + 1))
+    return base;
+  NamePart part{};
+  part.symbol = symbol;
+  if (ofTwoBases(t, part, l, depth + 1))
+    return types.refused();
+  if ((l.decl->kind == NodeKind::ClassDecl || l.decl->kind == NodeKind::UsingAliasDecl) && !l.decl->templateParams.empty())
+    return orTemplate ? memberTemplateIn(t, symbol, depth) : types.refused();
+  const Subst own = memberSubst(t, l.foundIn, depth + 1); // a member of a base: that base's arguments
+  const TypeContext inside{classScopeOf(t), nullptr, &own};
+  return typeOfTypeDecl(l.decl, l, part, inside, depth + 1);
+}
+
 auto GlobalScope::Impl::typeNamedInClass(const Ty* t, const NamePart& part, const TypeContext& writtenIn, int depth) -> const Ty*
 {
   Scope* inside = classScopeOf(t);
@@ -428,9 +496,10 @@ auto GlobalScope::Impl::typeNamedInClass(const Ty* t, const NamePart& part, cons
   const auto* own = t->decl->kind == NodeKind::ClassDecl ? static_cast<const ClassDecl*>(t->decl) : nullptr;
   if (own && !part.hasTemplateArgs && !own->name.empty() && own->name.last().symbol == part.symbol)
     return t; // (its injected name; a specialization's scope holds none of its own)
-  Lookup l;
-  lookupMember(inside, part.symbol, l, depth + 1);
-  lookupThroughBaseInstances(t, part.symbol, l, depth + 1);
+  Lookup l = instanceMember(t, part.symbol, depth);
+  if (part.qualifies && foundNoScope(l)) // (a variable or a function of the name hides none before a `::`, [basic.lookup.qual] 1)
+    if (const Lookup scopes = instanceMember(t, part.symbol, depth, true); scopes.found != Found::No)
+      l = scopes;
   if (l.found == Found::No || !l.decl)
     return part.hasTemplateArgs ? nullptr : memberTypeOf(t, part.symbol, depth + 1, !writtenIn.ofPart);
   const bool type = l.decl->kind == NodeKind::ClassDecl || l.decl->kind == NodeKind::EnumDecl || l.decl->kind == NodeKind::UsingAliasDecl ||
@@ -440,6 +509,8 @@ auto GlobalScope::Impl::typeNamedInClass(const Ty* t, const NamePart& part, cons
     return nullptr; // (`T::template With<i8>` of a T whose With is no template)
   if (const Ty* base = part.hasTemplateArgs ? nullptr : injectedClassIn(t, l, depth + 1))
     return base;
+  if (ofTwoBases(t, part, l, depth + 1))
+    return types.refused();
   Subst under = memberSubst(t, l.foundIn, depth + 1);
   NamePart named{};
   named.symbol = part.symbol;
@@ -576,9 +647,7 @@ auto GlobalScope::Impl::memberTemplateIn(const Ty* in, uint32_t symbol, int dept
   Scope* inside = classScopeOf(in);
   if (!inside || depth > maxNestedLevels)
     return nullptr;
-  Lookup l;
-  lookupMember(inside, symbol, l, depth + 1);
-  lookupThroughBaseInstances(in, symbol, l, depth + 1);
+  const Lookup l = instanceMember(in, symbol, depth);
   if (l.found == Found::No || !l.decl)
     return nullptr;
   if (l.decl->kind == NodeKind::UsingNameDecl) // (`using Base<T>::With;`: the template of that class)
@@ -589,6 +658,8 @@ auto GlobalScope::Impl::memberTemplateIn(const Ty* in, uint32_t symbol, int dept
   }
   if ((l.decl->kind != NodeKind::ClassDecl && l.decl->kind != NodeKind::UsingAliasDecl) || l.decl->templateParams.empty())
     return nullptr;
+  if (NamePart part{.symbol = symbol}; ofTwoBases(in, part, l, depth + 1))
+    return types.refused();
   const Subst own = memberSubst(in, l.foundIn, depth + 1);
   return templateUnder(definitionFound(l), &own);
 }
@@ -728,24 +799,26 @@ auto GlobalScope::Impl::instantiationOfBase(const Ty* t, Scope* cls, Scope* in, 
   };
   // (the kept bases: converted at each lookup, `Level<N> : Mix<typename Level<N - 1>::First, typename Level<N - 1>::Second>`
   // took twice as long for each N)
-  if (!unqualified)
-    return within(directBaseInstances(t, cls, depth + 1));
+  return within(unqualified ? basesOfBareNames(t, cls, depth + 1) : directBaseInstances(t, cls, depth + 1));
+}
+
+auto GlobalScope::Impl::basesOfBareNames(const Ty* t, Scope* cls, int depth) -> std::vector<const Ty*>
+{
   LocalStack params = baseClauseLocals(cls);
   if (!holdsTemplateParams(params))
-    return within(directBaseInstances(t, cls, depth + 1));
+    return directBaseInstances(t, cls, depth);
   Subst own = substFor(t);
   ParsedFile* file = cls->owner->file;
   TypeContext ctx{cls->parent, &params, own.pairs.empty() ? nullptr : &own, file ? file->tokens : nullptr, file ? file->text : std::string_view()};
+  std::vector<const Ty*> bases;
   for (Type* b : cls->baseTypes)
   {
-    // An unqualified name's lookup searches no base that depends on the template's parameters
-    // ([temp.dep] 3; ensureBases' baseScopeDependent), whatever that base is in t.
-    if (const Ty* written = convertType(b, TypeContext{cls->parent, &params, nullptr}, depth + 1); written && types.isDependent(written))
+    if (const Ty* written = convertType(b, TypeContext{cls->parent, &params, nullptr}, depth); written && types.isDependent(written))
       continue;
-    if (const Ty* found = within(baseInstances(b, ctx, depth + 1)))
-      return found;
+    const std::vector<const Ty*> made = baseInstances(b, ctx, depth);
+    bases.insert(bases.end(), made.begin(), made.end());
   }
-  return nullptr;
+  return bases;
 }
 
 auto GlobalScope::Impl::replaceableBySpecialisation(const Decl* d) -> bool
@@ -783,7 +856,7 @@ auto GlobalScope::Impl::reachedAsFound(const Ty* t, Scope* cls, Scope* in, int d
   return false;
 }
 
-auto GlobalScope::Impl::lookupThroughBaseInstances(const Ty* t, uint32_t symbol, Lookup& l, int depth) -> void
+auto GlobalScope::Impl::lookupThroughBaseInstances(const Ty* t, uint32_t symbol, Lookup& l, int depth, bool scopesOnly) -> void
 {
   if (!t || t->kind != TyKind::Class || !t->decl || depth > maxNestedLevels || types.isDependent(t))
     return;
@@ -793,23 +866,30 @@ auto GlobalScope::Impl::lookupThroughBaseInstances(const Ty* t, uint32_t symbol,
   if (l.found != Found::No)
   {
     // Found in the class itself, in a base no specialisation can replace, or in the base t
-    // derives from as found (reachedAsFound): the static lookup is t's. A class nested in a template that has a
+    // derives from as found (reachedAsFound), with no base beside it that the static lookup does not know as t's (a parameter,
+    // `struct P : A, T`, or one that a specialization may stand for): the static lookup is t's. A class nested in a template that has a
     // specialisation can be replaced too, with it: `SelectIfImpl<C>::template Apply<T1, T2>` is
     // the primary's Apply for one C and SelectIfImpl<false>'s for another (until 2026-12-02 the
     // primary's member was every instance's, silently: `SelectIfCond<false, i32, f64>::which` 1).
     // So is a class that the primary of such a template derives from, `template<typename C, typename D> struct Impl :
     // Own`: the member of a partial specialization that does not derive from Own, or whose own hides Own's (until
     // 2026-12-22 `Holder<i32>::value` with `template<typename C> struct Holder : Impl<C, bool>` was Own's, silently).
-    Scope* in = l.foundIn;
+    Scope* const in = l.foundIn;
     if (!in || in == cls || in->kind != ScopeKind::Class || !in->owner)
       return;
-    if (!replaceableBefore(cls, in, depth + 1) && (!replaceableBySpecialisation(in->owner) || reachedAsFound(t, cls, in, depth + 1)))
+    const auto asFound = [&](Scope* s) { return !replaceableBySpecialisation(s->owner) || reachedAsFound(t, cls, s, depth + 1); };
+    if (!hasUnlinkedBase(cls, depth + 1, in, l.ambiguousIn) && asFound(in) && (!l.ambiguousIn || asFound(l.ambiguousIn)) &&
+        !(l.twiceIn && replaceableBySpecialisation(in->owner))) // (of Has<i8> and Has<i16> one may be a specialization without the member)
+    {
+      settleTwoBases(t, symbol, l, depth + 1, scopesOnly);
       return;
+    }
   }
   Lookup instead;
-  if (lookupInBaseInstances(t, cls, symbol, instead, depth + 1))
+  if (lookupInBaseInstances(t, cls, symbol, instead, depth + 1, scopesOnly))
   {
     l = instead;
+    settleTwoBases(t, symbol, l, depth + 1, scopesOnly);
     return;
   }
   // Found only in a base class template's scope that t does not derive from (the static lookup's bases: the primary's
@@ -826,18 +906,31 @@ auto GlobalScope::Impl::lookupThroughBaseInstances(const Ty* t, uint32_t symbol,
   l = Lookup{};
 }
 
-auto GlobalScope::Impl::instanceMember(const Ty* t, uint32_t symbol, int depth) -> Lookup
+auto GlobalScope::Impl::settleTwoBases(const Ty* t, uint32_t symbol, Lookup& l, int depth, bool scopesOnly) -> void
+{
+  const auto isUsing = [](const Decl* d) { return d && d->kind == NodeKind::UsingNameDecl; };
+  if (!l.ambiguousIn || (!isUsing(l.decl) && !isUsing(l.ambiguousWith)))
+    return;
+  NamePart part{.symbol = symbol};
+  part.qualifies = scopesOnly;
+  if (ofTwoBases(t, part, l, depth + 1))
+    return;
+  l.ambiguousWith = nullptr;
+  l.ambiguousIn = nullptr;
+}
+
+auto GlobalScope::Impl::instanceMember(const Ty* t, uint32_t symbol, int depth, bool scopesOnly) -> Lookup
 {
   Lookup l;
   if (Scope* s = classScopeOf(t))
   {
-    lookupMember(s, symbol, l, depth + 1);
-    lookupThroughBaseInstances(types.unqualified(types.stripRef(t)), symbol, l, depth + 1);
+    lookupMember(s, symbol, l, depth + 1, scopesOnly);
+    lookupThroughBaseInstances(types.unqualified(types.stripRef(t)), symbol, l, depth + 1, scopesOnly);
   }
   return l;
 }
 
-auto GlobalScope::Impl::lookupInBaseInstances(const Ty* t, Scope* cls, uint32_t symbol, Lookup& out, int depth) -> bool
+auto GlobalScope::Impl::lookupInBaseInstances(const Ty* t, Scope* cls, uint32_t symbol, Lookup& out, int depth, bool scopesOnly) -> bool
 {
   if (!cls || depth > maxNestedLevels || cls->baseTypes.empty() || !cls->owner)
     return false;
@@ -850,32 +943,15 @@ auto GlobalScope::Impl::lookupInBaseInstances(const Ty* t, Scope* cls, uint32_t 
     if (!bs)
       continue;
     Lookup l;
-    lookupMember(bs, symbol, l, depth + 1);
-    lookupThroughBaseInstances(bt, symbol, l, depth + 1);
+    lookupMember(bs, symbol, l, depth + 1, scopesOnly);
+    lookupThroughBaseInstances(bt, symbol, l, depth + 1, scopesOnly);
     if (l.found == Found::No)
       continue;
-    if (!any)
-    {
+    if (any)
+      withNextBase(out, l, symbol, cls, depth);
+    else
       out = l;
-      any = true;
-      continue;
-    }
-    // Two bases that have the name: one static member, type or enumerator reached twice is one
-    // name; anything else is ambiguous, as lookupInScope has it ([class.member.lookup] 6).
-    if (out.ambiguousWith || l.found == Found::Dependent || out.found == Found::Dependent || symbol == opSymbols[size_t(P::Assign)])
-      continue;
-    if (l.foundIn == out.foundIn && l.decl == out.decl && !isInstanceMember(l.decl))
-    {
-      if (sharedByInstances(l.foundIn)) // (two instances of a class template, maybe: Walker::reportTwoInstances asks)
-      {
-        out.twiceIn = cls;
-        out.twiceOf = l.foundIn;
-        out.twiceQualifier = false;
-      }
-      continue;
-    }
-    out.ambiguousWith = l.decl;
-    out.ambiguousIn = l.foundIn;
+    any = true;
   }
   return any;
 }
@@ -4192,6 +4268,19 @@ auto GlobalScope::Impl::convertTypeNow(Type* t, const TypeContext& ctx, int dept
       // Under an instantiation the qualifier's arguments are known: `Pick<1, A, B>::Type` with
       // A = int finds the member in the specialisation those arguments pick.
       Lookup l = lookupTypeName(n, ctx, depth + 1);
+      // A name that two bases or two namespaces have, a qualifier's or the last one, names no type (namesTwo): a candidate that
+      // writes it is out, a specialization that asks for it does not match.
+      if (l.twoAt != UINT32_MAX)
+        return types.refused();
+      if (l.ambiguousWith || l.twiceIn)
+      {
+        const bool ofClass = n->name.qualified() && (l.ambiguousIn || l.twiceIn);
+        const size_t before = n->name.parts.size() - 1;
+        const Ty* q = !ofClass ? nullptr : before ? namePrefixType(n, before, ctx, depth) : convertType(n->name.typeQualifier, ctx, depth + 1);
+        q = q ? types.unqualified(q) : nullptr;
+        if ((!ofClass || (q && q->kind == TyKind::Class)) && namesTwo(l, n->name.last(), q, ctx, depth))
+          return types.refused();
+      }
       // The class or enumeration a function's body declares, which the walk found where the name is written (n->resolved).
       auto localTypeDecl = [&](Decl* r)
       {

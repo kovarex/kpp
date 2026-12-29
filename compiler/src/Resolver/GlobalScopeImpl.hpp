@@ -714,7 +714,9 @@ namespace resolver_detail
     Scope* twiceIn = nullptr;      // a class two of whose bases reach the declaration in twiceOf, a scope that the instances of a
     Scope* twiceOf = nullptr;      // class template share: two of its instances (Box<i8>, Box<i16>) have two members of the name,
                                    // ambiguous ([class.member.lookup] 6), which the walker, knowing the bases' arguments, reports
-    bool twiceQualifier = false;   // twiceOf is the qualifier's class, whose injected class name two bases have (`Box::make()`)
+    // Of a qualified name that found nothing: which of its names, before a `::`, is of two classes, enumerations or namespaces, two
+    // bases' members or what two namespaces that using-directives name declare (`Both::Inner::LIMIT`, namesTwo; the walker says so).
+    uint32_t twoAt = UINT32_MAX;
     // Of a qualified name, for the access checks: the scope its last name was looked up in (foundIn, or of a class deriving from
     // foundIn's), and whether a name before the last may be a member that the code may not name (Walker::noteNamesBefore).
     Scope* namedIn = nullptr;

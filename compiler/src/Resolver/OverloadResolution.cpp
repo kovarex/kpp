@@ -369,7 +369,7 @@ auto GlobalScope::Impl::isBaseClass(const Ty* base, const Ty* derived) -> bool
   return (linked || !derived->args.empty() || hasUnlinkedBase(cls)) && derivesFrom(derived, base);
 }
 
-auto GlobalScope::Impl::hasUnlinkedBase(Scope* cls, int depth) -> bool
+auto GlobalScope::Impl::hasUnlinkedBase(Scope* cls, int depth, const Scope* in, const Scope* also) -> bool
 {
   if (!cls || depth > maxNestedLevels || cls->baseTypes.empty())
     return false;
@@ -377,7 +377,7 @@ auto GlobalScope::Impl::hasUnlinkedBase(Scope* cls, int depth) -> bool
   if (cls->baseScopes.size() < cls->baseTypes.size())
     return true;
   for (Scope* b : cls->baseScopes)
-    if (replaceableBySpecialisation(b->owner) || hasUnlinkedBase(b, depth + 1))
+    if (b != in && b != also && (replaceableBySpecialisation(b->owner) || hasUnlinkedBase(b, depth + 1, in, also)))
       return true;
   return false;
 }

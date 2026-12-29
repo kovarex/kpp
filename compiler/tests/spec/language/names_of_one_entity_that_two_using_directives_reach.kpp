@@ -1,0 +1,65 @@
+// spec: names that two using-directives reach are one name where they name one type or one namespace ([namespace.udir] 6): two aliases of a class, of one instance of a class template or of a number type, an alias beside the class itself, two aliases of a namespace. A class before a `::` is found beside a function of the name ([basic.lookup.qual] 1)
+// factorio: none; until 2026-12-29 two aliases of one type were ambiguous ("'Length' is ambiguous: the one declared at ... and the one at ...")
+struct Item
+{
+  static constexpr i32 LIMIT = 6;
+  static i32 made() { return 7; }
+
+  i32 count = 4;
+};
+template<typename X> struct Box { static constexpr i32 SIZE = i32(sizeof(X)); X x = 5; };
+namespace shapes { i32 sides() { return 4; } struct Square { i32 side = 3; }; }
+
+namespace red
+{
+  using Thing = Item;
+  using Held = Box<i16>;
+  using Length = i32;
+  struct Whole { static constexpr i32 PARTS = 8; i32 n = 9; };
+  namespace geometry = ::shapes;
+  struct Beside { static constexpr i32 DEEP = 1; static i32 deep() { return 2; } using Own = i8; };
+  i32 Reversed() { return 3; }
+}
+namespace blue
+{
+  using Thing = Item;
+  using Held = Box<i16>;
+  using Length = i32;
+  using Whole = red::Whole;
+  namespace geometry = ::shapes;
+  i32 Beside() { return 4; }
+  struct Reversed { static constexpr i32 DEEP = 5; static i32 deep() { return 6; } using Own = i16; };
+}
+namespace both { using namespace red; using namespace blue; }
+
+using namespace red;
+using namespace blue;
+
+template<typename T> i32 inTemplate(T more)
+{
+  Thing thing;
+  Length length = 1;
+  return thing.count * 1000 + Thing::LIMIT * 100 + Held::SIZE * 10 + length + i32(more) + Beside::DEEP * 10000;
+}
+
+i32 local()
+{
+  using namespace both;
+  Thing thing;
+  return thing.count * 100 + Thing::made() * 10 + Reversed::DEEP;
+}
+
+i32 main()
+{
+  Thing thing;
+  Held held;
+  Length length = 2;
+  Whole whole;
+  std::println("types: ", thing.count, Thing::LIMIT, Thing::made(), held.x, Held::SIZE, length, sizeof(Length), whole.n, Whole::PARTS);
+  std::println("a namespace: ", geometry::sides(), geometry::Square().side);
+  std::println("before a double colon: ", Beside::DEEP, Beside::deep(), sizeof(Beside::Own), " ", Reversed::DEEP, Reversed::deep(), sizeof(Reversed::Own));
+  std::println("through a namespace: ", both::Thing::LIMIT, both::Thing().count, both::Beside::DEEP, both::Reversed::deep(), sizeof(both::Length));
+  std::println("in a template: ", inTemplate(i32(3)));
+  std::println("in a block: ", local());
+  return 0;
+}

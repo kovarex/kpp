@@ -53,7 +53,9 @@
 
   // Whether a class's bases, as its scope and its bases' scopes link them (once, without
   // arguments), leave one out: a base its arguments decide, a specialization among them, or one outside the program.
-  bool hasUnlinkedBase(Scope* cls, int depth = 0);
+  // in, also: two bases that are not asked, nor what they derive from: those that a name was found in, which another base, one left
+  // out, may have too, or a specialization in the place of one on the way to them.
+  bool hasUnlinkedBase(Scope* cls, int depth = 0, const Scope* in = nullptr, const Scope* also = nullptr);
 
   // Is `base` a (transitive) base class scope of `derived`?
   bool isBaseScope(Scope* base, Scope* derived, int depth = 0);

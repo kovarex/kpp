@@ -91,7 +91,18 @@
   // declared in); null when t has none. A base that is a template parameter (`template<class T>
   // struct Const : T` over a Map) is searched as the class it is for t: its scope has no such base.
   // The name alone of a member template is no type (types.refused()), the template itself with orTemplate.
+  // One that two bases have is none either (ofTwoBases).
   const Ty* memberTypeOf(const Ty* t, uint32_t symbol, int depth, bool orTemplate = false);
+  // The type that l, the lookup of the member symbol of class type t, found (memberTypeOf's second half): null or not known where it
+  // is no type.
+  const Ty* typeFoundIn(const Ty* t, uint32_t symbol, const Lookup& l, int depth, bool orTemplate = false);
+  // Whether l, the lookup of a member of class type t by the name part, found two: two bases have one each (Lookup::ambiguousIn), or
+  // both are instances of the class template that declares it (twiceIn). [class.member.lookup] 6: the name is ambiguous. Names of one
+  // type, in all the bases that have the name, are one (3). bare: written without a qualifier in t's code (basesOfBareNames).
+  bool ofTwoBases(const Ty* t, const NamePart& part, const Lookup& l, int depth, bool bare = false);
+  // Whether l, the lookup of the name part, found two entities: two bases' members (ofTwoBases) of the class of, or, where the name has
+  // no qualifier (of null), of a class around the code of ctx; or what two namespaces that using-directives name declare.
+  bool namesTwo(const Lookup& l, const NamePart& part, const Ty* of, const TypeContext& ctx, int depth);
 
   // Whether l, a lookup of a name without arguments, found the injected class name of a class template or of a specialization
   // of one ([class.pre] 2), which names an instance: the one the class it was looked up in is or derives from.
@@ -116,6 +127,9 @@
   // is cls; null when in is no base of it. unqualified: through the bases an unqualified name's
   // lookup in cls searches, none that depends on cls's template parameters.
   const Ty* instantiationOfBase(const Ty* t, Scope* cls, Scope* in, int depth, bool unqualified = false);
+  // The bases of class type t (scope cls) that a name written bare in its code is looked for in: those that do not depend on the
+  // parameters of its template ([temp.dep] 3; ensureBases' baseScopeDependent), whatever a dependent one is in t.
+  std::vector<const Ty*> basesOfBareNames(const Ty* t, Scope* cls, int depth);
 
   // l, the lookup of symbol in the scope of class type t (t's arguments known), made right for
   // t's bases as its arguments pick them: a member found in a base class template's primary
@@ -123,11 +137,15 @@
   // one (`template<int N> struct G : E<N>` with `template<> struct E<0>`: G<0>'s `type` is
   // E<0>'s); a member the static lookup did not find is looked for in t's base instances
   // (`template<int N> struct M : M<N - 1>`, whose own scope has no base, and M<0> a
-  // specialisation: M<1>'s `type` is M<0>'s). Unchanged otherwise.
-  void lookupThroughBaseInstances(const Ty* t, uint32_t symbol, Lookup& l, int depth);
+  // specialisation: M<1>'s `type` is M<0>'s); one that it found in a base may be another base's too, which
+  // it does not know (`template<typename T> struct P : A, T`). Unchanged otherwise. scopesOnly: lookupInScope's.
+  void lookupThroughBaseInstances(const Ty* t, uint32_t symbol, Lookup& l, int depth, bool scopesOnly = false);
+  // Takes the ambiguity from l where a base names by a using-declaration, which the lookup without t's arguments did not follow, the very
+  // member that the other base has (ofTwoBases): `using X::LIMIT;` in the one and `using Z::LIMIT;` in the other, with Z for X.
+  void settleTwoBases(const Ty* t, uint32_t symbol, Lookup& l, int depth, bool scopesOnly);
   // The member symbol of class type t, its own or a base's, as t's bases are (lookupThroughBaseInstances): nothing found where t
   // is no class or has none.
-  Lookup instanceMember(const Ty* t, uint32_t symbol, int depth);
+  Lookup instanceMember(const Ty* t, uint32_t symbol, int depth, bool scopesOnly = false);
   // Whether a class template on the way from class scope cls to its base `in`, neither of them itself, has a specialisation:
   // for some arguments that is the base instead, with members that hide in's, or without in for a base.
   bool replaceableBefore(Scope* cls, Scope* in, int depth);
@@ -143,7 +161,7 @@
   // The lookup of symbol in t's base instances (lookupThroughBaseInstances applied to each): the
   // first that has it, ambiguousWith set when another has another member of the name; false when
   // none does.
-  bool lookupInBaseInstances(const Ty* t, Scope* cls, uint32_t symbol, Lookup& out, int depth);
+  bool lookupInBaseInstances(const Ty* t, Scope* cls, uint32_t symbol, Lookup& out, int depth, bool scopesOnly = false);
 
   // Every instance of the class template primary, or of one of its specializations, that class type t (scope cls) is
   // or derives from, directly or not, each once: Holder<2, int>, Holder<1, double> and Holder<0, String> of a tuple

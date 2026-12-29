@@ -1,0 +1,56 @@
+// spec: in a template's code a member that two bases of the instance's class have is an error of the instance ([class.member.lookup] 6): `this.n`, `This::made()`, `T::made()`, `T::Inner::DEEP`, `t.n`, `t + 1`, where the class around the code or the type that a parameter names has one base by a parameter; an instance whose bases have one each compiles, and a member function that nothing calls is not judged
+// factorio: none; until 2026-12-29 the first base's was taken, silently: this program compiled, and returned 22
+// error: a_member_of_two_bases_in_an_instance_is_error.kpp:33: error: the member n is ambiguous: both bases A and B have one (in X = B)
+// error: a_member_of_two_bases_in_an_instance_is_error.kpp:34: error: the member made is ambiguous: both bases A and B have one (in X = B)
+// error: a_member_of_two_bases_in_an_instance_is_error.kpp:35: error: the member Inner is ambiguous: both bases A and B have one (in X = B)
+// error: a_member_of_two_bases_in_an_instance_is_error.kpp:39: error: the member n is ambiguous: both bases A and B have one (in T = Pair<B>)
+// error: a_member_of_two_bases_in_an_instance_is_error.kpp:40: error: the member made is ambiguous: both bases A and B have one (in T = Pair<B>)
+// error: a_member_of_two_bases_in_an_instance_is_error.kpp:41: error: the member Inner is ambiguous: both bases A and B have one (in T = Pair<B>)
+// error: a_member_of_two_bases_in_an_instance_is_error.kpp:42: error: the member operator+ is ambiguous: both bases A and B have one (in T = Pair<B>)
+// error: a_member_of_two_bases_in_an_instance_is_error.kpp:45: error: the member n is ambiguous: both bases A and B have one (in T = Pair<B>)
+struct A
+{
+  static i32 made() { return 1; }
+  i32 operator+(i32 v) const { return v + 1; }
+
+  struct Inner { static constexpr i32 DEEP = 1; };
+  i32 n = 1;
+};
+
+struct B
+{
+  static i32 made() { return 2; }
+  i32 operator+(i32 v) const { return v + 2; }
+
+  struct Inner { static constexpr i32 DEEP = 2; };
+  i32 n = 2;
+};
+
+struct Alone { i32 other = 3; };
+
+template<typename X> struct Pair : A, X
+{
+  i32 field() const { return this.n; }
+  i32 called() const { return This::made(); }
+  i32 deep() const { return This::Inner::DEEP; }
+  i32 unused() const { return this.n + This::made(); }
+};
+
+template<typename T> i32 fieldOf(const T& t) { return t.n; }
+template<typename T> i32 madeOf(const T&) { return T::made(); }
+template<typename T> i32 deepOf(const T&) { return T::Inner::DEEP; }
+template<typename T> i32 plusOf(const T& t) { return t + 1; }
+template<typename T> i32 inLambda(const T& t)
+{
+  auto read = [&](auto more) { return t.n + more; };
+  return read(1);
+}
+
+i32 main()
+{
+  Pair<Alone> right;
+  i32 sum = right.field() + right.called() + right.deep() + right.unused() + fieldOf(right) + madeOf(right) + deepOf(right) + plusOf(right) + inLambda(right);
+  Pair<B> p;
+  sum += p.field() + p.called() + p.deep() + fieldOf(p) + madeOf(p) + deepOf(p) + plusOf(p) + inLambda(p);
+  return sum;
+}

@@ -585,6 +585,11 @@ auto GlobalScope::Impl::namePartText(const NamePart& p) const -> std::string
   return debugName(p.symbol);
 }
 
+auto GlobalScope::Impl::memberText(uint32_t symbol) const -> std::string
+{
+  return symbol == opSymbols[size_t(P::LParen)] ? "operator()" : symbol == opSymbols[size_t(P::LBracket)] ? "operator[]" : debugName(symbol);
+}
+
 auto GlobalScope::Impl::accessName(Decl* d) -> std::string
 {
   std::string name;
