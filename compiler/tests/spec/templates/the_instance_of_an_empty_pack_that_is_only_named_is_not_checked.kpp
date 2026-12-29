@@ -1,0 +1,59 @@
+// spec: templates / a template that refuses an empty pack may be named with one, given as an argument, and have its arguments deduced, as in C++
+
+template <typename... Ts>
+struct Row
+{
+  static_assert(sizeof...(Ts) > 0, "a row holds something");
+  Row(Ts... given) : count(i32(sizeof...(given))) {}
+  i32 count;
+};
+
+// Named: a pointer to one, a declaration of a function, a reference that is given on, an argument of another template.
+struct Holder
+{
+  Row<>* row = nullptr;
+  Row<>& (*next)(Row<>&) = nullptr;
+};
+Row<> made(Row<> of);
+bool none(const Row<>* row) { return row == nullptr; }
+template <typename T> struct Tag { constexpr static i32 VALUE = 5; };
+template <typename T> struct IsRow { constexpr static bool VALUE = false; };
+template <typename... Ts> struct IsRow<Row<Ts...>> { constexpr static bool VALUE = true; };
+template <typename... Ts> struct Count { constexpr static i32 VALUE = i32(sizeof...(Ts)); };
+
+// The template as an argument: a call looks for functions beside it, and into no instance of it.
+template <template <typename...> class TT> struct Of { i32 v = 3; };
+template <template <typename...> class TT> i32 value(const Of<TT>& of) { return of.v; }
+struct Around
+{
+  template <typename... Ts> struct In { static_assert(sizeof...(Ts) > 0, "a member holds something"); };
+};
+template <typename T>
+struct Outer
+{
+  template <typename... Ts> struct In { static_assert(sizeof...(Ts) > 0, "an instance's member holds something"); };
+};
+template <template <typename...> class TT, typename... Ts> i32 countOf(TT<Ts...>* row, Ts... given)
+{
+  TT<Ts...> other(given...);
+  return row->count + other.count;
+}
+
+// A specialization for no arguments, explicit and partial.
+template <typename... Ts> struct Cell { static_assert(sizeof...(Ts) > 0, "a cell holds something"); i32 v = 1; };
+template <> struct Cell<> { i32 v = 7; };
+template <typename T, typename... Ts> struct Line { static_assert(sizeof...(Ts) > 0, "a line holds something"); i32 v = 1; };
+template <typename T> struct Line<T> { i32 v = 9; };
+
+i32 main()
+{
+  Holder h;
+  Row row(1, 2.5, 'c');
+  Row<i32> one(4);
+  std::println(h.row == nullptr && h.next == nullptr, " ", none(nullptr), " ", row.count, " ", one.count);
+  std::println(Tag<Row<>>::VALUE, " ", IsRow<Row<>>::VALUE, " ", IsRow<i32>::VALUE, " ", Count<Row<>, Row<i32>>::VALUE, " ", std::isSame<Row<>, Row<i32>>, " ",
+               sizeof(Row<>*));
+  std::println(value(Of<Row>{}), " ", value(Of<Around::In>{}), " ", value(Of<Outer<i32>::In>{}), " ", countOf(&row, 1, 2.5, 'c'));
+  std::println(Cell<>{}.v, " ", Cell<i32>{}.v, " ", Line<i32>{}.v, " ", Line<i32, i8>{}.v);
+  return 0;
+}
