@@ -900,6 +900,9 @@
   static bool mentionsAuto(const Ty* t, int depth = 0);
   // Whether t is made of a type that nothing tells yet (TypeContext::matched).
   static bool mentionsUntold(const Ty* t, int depth = 0);
+  // Whether t says all that a declaration writes for it: neither what a part of it is unknown, `Num<sizeof(T)>`, nor the type of an
+  // expression that the template's parameters decide, `decltype(v.count)`, which are told by their words (writtenDifference).
+  static bool tellsAll(const Ty* t) { return !mentionsUnknown(t) && !mentionsUntold(t); }
   // The type t as a pattern that arguments are matched with: what an expression of its template's parameters decides in it is unknown, as
   // a value that they compute is, and typed again once they are known.
   const Ty* asPattern(const Ty* t);
