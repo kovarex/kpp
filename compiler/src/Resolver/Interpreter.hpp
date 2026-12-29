@@ -2542,6 +2542,9 @@
   // local class, enumeration or alias, the enumerators of a `using enum Kind;`, the declaration a `using sp::Level;` names,
   // a `using namespace Verse;`. names starts as base's locals the first time, and inner (base with them) reads them.
   // Each of them that has the name of a variable or parameter of the run hides that one: hidden.
+  // Whether d, which a statement of a function declares, exists where the constant ctx runs it: false where a `when` declares it whose
+  // condition is false (design.md 19), nothing where that cannot be told.
+  std::optional<bool> constExists(const Decl* d, const TypeContext& ctx, int depth);
   void constDeclaredNames(Stmt* s, const TypeContext& base, std::optional<LocalStack>& names, TypeContext& inner, ConstHidden& hidden);
 
   // The variables that s declares, a declaration statement, a range-for's variable or null, where one's name hides a name that

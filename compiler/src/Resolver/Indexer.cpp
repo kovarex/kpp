@@ -1111,16 +1111,20 @@ auto GlobalScope::Impl::collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalSt
 {
   if (!s || s->token > at || depth > 64)
     return;
+  const size_t block = out.mark();
   auto declared = [&](Stmt* st)
   {
     if (st && st->kind == NodeKind::DeclStmt)
       for (Decl* d : static_cast<DeclStmt*>(st)->decls)
         if (d->endToken && d->endToken <= at)
         {
+          const size_t before = out.mark();
           if (d->kind != NodeKind::VariableDecl || (d->flags & DF_Typedef))
             pushVisibleLocalAlias(d, out);
           else
             pushNamesOf(d, out, variables);
+          if (!LocalStack::exists(d))
+            out.keepWhatExists(block, before); // (as the walk has them: Walker::walkLocalDecl)
         }
   };
   // (`if (i32 Count = ...)`: a declaration as the condition)
