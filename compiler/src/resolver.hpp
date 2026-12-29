@@ -1352,8 +1352,10 @@ public:
   // Those of lambda l's closure of type closure, l the lambda its class names: for a closure of one element as the walk of the
   // function met the lambda for that element, the nodes holding the last one's names and types; else as its nodes have them.
   LambdaNames closureNames(LambdaExpr* l, const Ty* closure);
-  // Those that l's nodes have, held left out: of a private copy typed for the element whose code is emitted.
-  LambdaNames namesOfLambda(LambdaExpr* l);
+  // Those that l's nodes have, held left out: of a private copy typed for the element whose code is emitted. everyBranch: also what
+  // the branches name that an `if constexpr` in it left out: the code that is emitted may leave out more than the walk did that made
+  // the closure (a generic lambda's copy for one call), and it finds the closure's fields by the names it has.
+  LambdaNames namesOfLambda(LambdaExpr* l, bool everyBranch = false);
   // The function or constructor of a template's instance whose run by the interpreter made closure, the closure type of a
   // lambda with nothing in its brackets written in it: the declaration a call of it names, its own template arguments and its
   // class's type (null: none). Its code alone emits the lambda's call operator, so a constant that holds the lambda's function
@@ -1371,10 +1373,10 @@ public:
   // inside it (its parameters, its locals, nested lambdas' own), which is no capture; C++ declares a
   // name before its uses, so it is in inner before a use is reached. useTypes, when given, gets the
   // type of each used local's first name expression. keptBranches: an `if constexpr` its instance
-  // decided names only what the kept branch names (not in a generic lambda, whose one closure serves
-  // every call's instance of the body). bindingUses, when given, gets each structured binding the
-  // body names, once, in the order first written. The code generator's capture list is made from it,
-  // and so is closureValueParts.
+  // decided names only what the kept branch names (in a generic lambda one that the function around it
+  // decides: what its own parameters decide is left to each call, and the closure holds what both branches name).
+  // bindingUses, when given, gets each structured binding the body names, once, in the order first
+  // written. The code generator's capture list is made from it, and so is closureValueParts.
   void lambdaNames(Node* n, std::unordered_set<Decl*>& inner, std::vector<Decl*>& used, bool& usesThis,
                    std::unordered_map<Decl*, const Ty*>* useTypes = nullptr, int depth = 0, bool keptBranches = false,
                    std::vector<BindingUse>* bindingUses = nullptr);

@@ -1,0 +1,221 @@
+// spec: [stmt.if] 2, [expr.prim.lambda.capture] 7: a generic lambda in a function template captures nothing that only a branch names which the template's arguments discard, as the condition of its `if constexpr` depends on nothing of the lambda's own; where it does, also behind a `&&`, both branches count
+// found 2026-12-29: it captured what every branch names: a structured binding was "the closure of a lambda in ... could not be laid out (codegen does not support a capture of the structured binding second whose type the code generator could not work out yet)", an object "copying Moved, whose copy constructor is deleted", and what could be copied was, or was not where another thread had not walked the template yet: one program built eight times gave its closure three sizes
+struct Pair { i64 x; i64 y; };
+struct Counted
+{
+  i64 value;
+  static i32 live;
+  static i32 made;
+  constexpr Counted(i64 given) : value(given)
+  {
+    ++This::live;
+    ++This::made;
+  }
+  Counted(const Counted& other) : value(other.value)
+  {
+    ++This::live;
+    ++This::made;
+  }
+  ~Counted() { --This::live; }
+};
+i32 Counted::live = 0;
+i32 Counted::made = 0;
+struct Moved
+{
+  i64 value;
+  constexpr Moved(i64 given) : value(given) {}
+  Moved(const Moved&) = delete;
+};
+template <i64 N> struct Num { static constexpr i64 value = N; };
+template <typename A, typename B> concept Wider = sizeof(A) > sizeof(B);
+
+// What T decides: the closure has the one binding that the branch left names (8 bytes).
+template <typename T> constexpr i64 bound()
+{
+  Pair p{6, 9};
+  auto [first, second] = p;
+  auto run = [=](auto z)
+  {
+    if constexpr (sizeof(T) > 2)
+      return i64(z) * 10 + first;
+    else
+      return i64(z) * 10 + second;
+  };
+  return run(1) * 100 + i64(sizeof(run));
+}
+// (by a constant of the function, of the body, and by a concept)
+template <typename T> constexpr i64 named()
+{
+  Pair p{6, 9};
+  auto [first, second] = p;
+  constexpr bool big = sizeof(T) > 2;
+  auto run = [=](auto z)
+  {
+    using Asked = T;
+    constexpr bool bigger = sizeof(Asked) > 4;
+    i64 sum = i64(z);
+    if constexpr (big)
+      sum = sum * 10 + first;
+    if constexpr (bigger)
+      sum = sum * 10 + second;
+    if constexpr (Wider<T, i64>)
+      sum = sum * 10 + p.x;
+    return sum;
+  };
+  return run(1) * 100 + i64(sizeof(run));
+}
+// An object that can't be copied, named in the branch left out alone, and one whose copies count.
+template <typename T> i64 moved()
+{
+  Counted kept(4);
+  Moved other(5);
+  auto run = [=](auto z)
+  {
+    if constexpr (sizeof(T) > 2)
+      return i64(z) * 10 + kept.value;
+    else
+      return i64(z) * 10 + other.value;
+  };
+  return run(1) * 100 + Counted::live * 10 + i64(sizeof(run)) / 8;
+}
+template <typename T> i64 counted()
+{
+  Counted a(4);
+  Counted b(5);
+  auto run = [=](auto z)
+  {
+    if constexpr (sizeof(T) > 2)
+      return i64(z) * 10 + a.value;
+    else
+      return i64(z) * 10 + b.value;
+  };
+  return run(1) * 100 + Counted::live * 10 + i64(sizeof(run)) / 8;
+}
+// What the lambda's own parameter has a part in is each call's to decide, whatever T says: both bindings (16 bytes).
+template <typename T> constexpr i64 both()
+{
+  Pair p{6, 9};
+  auto [first, second] = p;
+  auto run = [=](auto z)
+  {
+    if constexpr (sizeof(T) > 2 && sizeof(z) > 2)
+      return i64(z) * 10 + first;
+    else
+      return i64(z) * 10 + second;
+  };
+  return (run(1) * 100 + run(i8(2))) * 100 + i64(sizeof(run));
+}
+template <typename T> constexpr i64 either()
+{
+  Pair p{6, 9};
+  auto [first, second] = p;
+  auto run = [&]<typename Z>(Z z)
+  {
+    if constexpr (sizeof(T) > 2 || sizeof(Z) > 2)
+      return i64(z) * 10 + first;
+    else
+      return i64(z) * 10 + second;
+  };
+  return (run(1) * 100 + run(i8(2))) * 100 + i64(sizeof(run));
+}
+template <typename T> constexpr i64 through()
+{
+  Pair p{6, 9};
+  auto [first, second] = p;
+  auto alias = [=](auto z)
+  {
+    using Z = decltype(z);
+    if constexpr (sizeof(T) > 2 && sizeof(Z) > 2)
+      return i64(z) * 10 + first;
+    else
+      return i64(z) * 10 + second;
+  };
+  auto constant = [=](auto z)
+  {
+    constexpr bool big = sizeof(z) > 2;
+    if constexpr (sizeof(T) > 2 && big)
+      return i64(z) * 10 + first;
+    else
+      return i64(z) * 10 + second;
+  };
+  auto asked = [=](auto z)
+  {
+    if constexpr (Wider<T, decltype(z)>)
+      return i64(z) * 10 + first;
+    else
+      return i64(z) * 10 + second;
+  };
+  return ((alias(1) * 100 + constant(1)) * 100 + asked(1)) * 1000000 + (i64(sizeof(alias)) * 100 + i64(sizeof(constant))) * 100 + i64(sizeof(asked));
+}
+// Lambdas in the lambda, and one that is not generic around or in it.
+template <typename T> constexpr i64 nested()
+{
+  Pair p{6, 9};
+  auto [first, second] = p;
+  auto run = [=](auto z)
+  {
+    return [=](auto y)
+    {
+      if constexpr (sizeof(T) > 2)
+        return i64(z) * 10 + first + i64(y);
+      else
+        return i64(z) * 10 + second + i64(y);
+    }(100);
+  };
+  auto inner = [=](auto z)
+  {
+    return i64(z) + [=]
+    {
+      if constexpr (sizeof(T) > 2)
+        return first;
+      else
+        return second;
+    }();
+  };
+  auto own = [=](auto z)
+  {
+    return i64(z) + [=](auto y)
+    {
+      if constexpr (sizeof(T) > 2 && sizeof(y) > 2)
+        return first + i64(y);
+      else
+        return second + i64(y);
+    }(100);
+  };
+  return ((run(1) * 1000 + inner(10)) * 1000 + own(10)) * 1000000 + (i64(sizeof(run)) * 100 + i64(sizeof(inner))) * 100 + i64(sizeof(own));
+}
+template <typename T> struct Holder
+{
+  i64 own = 3;
+  template <typename U> constexpr i64 use() const
+  {
+    Pair p{6, 9};
+    auto [first, second] = p;
+    auto run = [&](auto z)
+    {
+      if constexpr (sizeof(T) > sizeof(U))
+        return i64(z) * 10 + first;
+      else if constexpr (sizeof(T) == sizeof(U))
+        return i64(z) * 10 + second;
+      else
+        return i64(z) * 10 + this.own;
+    };
+    return run(1) * 100 + i64(sizeof(run));
+  }
+};
+i32 main()
+{
+  std::println("bound    ", bound<i32>(), " ", bound<i8>(), " ", Num<bound<i32>()>::value, " ", Num<bound<i8>()>::value);
+  std::println("named    ", named<i64>(), " ", named<i32>(), " ", named<i8>(), " ", Num<named<i64>()>::value, " ", Num<named<i32>()>::value, " ", Num<named<i8>()>::value);
+  i64 value = moved<i32>();
+  std::println("moved    ", value, " live ", Counted::live, " made ", Counted::made);
+  value = counted<i32>();
+  i64 other = counted<i8>();
+  std::println("counted  ", value, " ", other, " live ", Counted::live, " made ", Counted::made);
+  std::println("both     ", both<i32>(), " ", both<i8>(), " ", Num<both<i32>()>::value, " ", Num<both<i8>()>::value);
+  std::println("either   ", either<i32>(), " ", either<i8>(), " ", Num<either<i32>()>::value, " ", Num<either<i8>()>::value);
+  std::println("through  ", through<i64>(), " ", through<i8>(), " ", Num<through<i64>()>::value, " ", Num<through<i8>()>::value);
+  std::println("nested   ", nested<i32>(), " ", nested<i8>(), " ", Num<nested<i32>()>::value, " ", Num<nested<i8>()>::value);
+  std::println("holder   ", Holder<i64>().use<i32>(), " ", Holder<i32>().use<f32>(), " ", Holder<i8>().use<i32>());
+  return 0;
+}
