@@ -3067,6 +3067,17 @@ by one, again at every upstream update.
   Foo.cpp: one file in kpp, which sees its private names), nor for a name another file spells, which stays private,
   its use in the header an error: global, it would meet that file's name, or overload it, where C++ keeps the two
   apart.
+- C++: a source file's `static` function that a template of a header finds by an argument stays global, its `static`
+  gone: `Keys<Shared>`, whose hash() calls `typeHash(key)`, takes the `static unsigned typeHash(const Shared&)` of the
+  file that has it instantiated, and in kpp the instance, made from the header's file, sees no other file's private
+  names. It is a function that a template in a header the file includes, directly or not, calls bare with as many
+  arguments as it takes, and that takes a class or an enumeration of its namespace, or an instance of a template for
+  one. It stays private where that type is the file's own, whose instances see the file's names; where another file
+  declares a function of the name there with the same parameters, or a type of the name; where the C library has a
+  function of the name; and for the file's own header (Foo.h beside Foo.cpp). An unnamed namespace's function is private
+  as any: an argument finds it by a class of that namespace alone. A global operator stays private too, and an
+  instance's use of it is an error. (Another file's call whose argument converts to that type finds the function as
+  well, beside those that C++ has there.)
 - A source file's own declaration of a function that the program defines nowhere with its parameters, and that the
   file never names after it, goes: C++ sees it in that translation unit only, after it, where nothing calls it, and in
   kpp every file would see it beside the program's function of its name, the file's code before it too (Blender's

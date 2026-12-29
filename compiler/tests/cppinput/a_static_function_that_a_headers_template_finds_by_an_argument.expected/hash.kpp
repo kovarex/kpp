@@ -1,0 +1,6 @@
+inline u32 typeHash(u64 value) { return u32(value % 1000) + 1000; }
+inline u32 weigh(u64 value) { return u32(value % 1000) + 2000; }
+namespace lib
+{
+  inline u32 rate(u64 value) { return u32(value % 1000) + 3000; }
+}

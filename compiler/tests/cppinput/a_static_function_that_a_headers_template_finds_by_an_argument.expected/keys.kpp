@@ -1,0 +1,13 @@
+template <typename K>
+struct Keys
+{
+  K key;
+  u32 hash() const { return typeHash(this->key); }
+  u32 weight() const { return weigh(this->key); }
+  template <typename T> static u32 both(const T& t, i32 more) { return typeHash(t, more); }
+  static u32 plain(i32 v) { return v + 1; }
+};
+namespace lib
+{
+  template <typename K> u32 rated(const K& key) { return rate(key); }
+}
