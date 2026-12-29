@@ -2260,7 +2260,7 @@
             if (r)
               member = r->parent && r->parent->kind == NodeKind::ClassDecl &&
                        (r->kind == NodeKind::FunctionDecl || (r->kind == NodeKind::VariableDecl && !(r->flags & DF_Typedef) && isDataMember(r))) &&
-                       !(r->flags & DF_Static);
+                       !(r->flags & (DF_Static | DF_Friend));
             else // (unresolved, but spelled like a member)
               member = memberNames(owner).count(n->name.parts[0].symbol) != 0;
             // (Not one that a using-declaration in the function hides: OpenImageIO's `using pvt::heapsize;` in
