@@ -3300,7 +3300,7 @@ auto GlobalScope::Impl::Walker::argsConcrete(TypeTable& types, const Ty* t) -> b
   // destructor's call of truncate was ambiguous: both its `requires` hold for a type that is not known. One of a name declared
   // nowhere, an error where it is written, is checked: a compile server takes it out again once the name is declared.)
   for (const Ty* a : t->args)
-    if (types.isDependent(a) || Impl::mentionsUnknown(a, 0, false))
+    if (types.isDependent(a) || Impl::mentionsUnknown(a, false))
       return false;
   return true;
 }

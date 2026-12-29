@@ -5944,20 +5944,22 @@ auto GlobalScope::Impl::containsAuto(const Ty* t) const -> bool
   return false;
 }
 
-auto GlobalScope::Impl::mentionsUnknown(const Ty* t, int depth, bool drafts) -> bool
+// The answer is kept in the type, which never changes (a draft is one from the start). Until 2026-12-29 each question walked the whole
+// type, down to 16 levels: 3.7 % of the processor time of Blender's clean debug build, whose Eigen expressions are types of many levels.
+auto GlobalScope::Impl::mentionsUnknown(const Ty* t, bool drafts) -> bool
 {
-  if (!t || depth > 16)
+  if (!t)
     return false;
-  if (!t->isKnown() || (drafts && t->kind == TyKind::Class && t->decl && (t->decl->attributes & ATTR_Draft)))
-    return true;
-  if (t->isBraceList() && t->inner && t->inner->args.empty())
-    return false; // (`{}`: a list of no elements, whose element's type is none)
-  if (mentionsUnknown(t->inner, depth + 1, drafts))
-    return true;
-  for (const Ty* a : t->args)
-    if (mentionsUnknown(a, depth + 1, drafts))
-      return true;
-  return false;
+  const int at = drafts ? 2 : 0;
+  std::atomic_ref<uint8_t> kept(t->unknownIn);
+  if (const int known = kept.load(std::memory_order_relaxed) >> at & 3)
+    return known == 2;
+  auto in = [&](const Ty* part) { return mentionsUnknown(part, drafts); };
+  // (`{}`: a list of no elements, whose element's type is none)
+  const bool found = !t->isKnown() || (drafts && t->kind == TyKind::Class && t->decl && (t->decl->attributes & ATTR_Draft)) ||
+                     (!(t->isBraceList() && t->inner && t->inner->args.empty()) && (in(t->inner) || std::any_of(t->args.begin(), t->args.end(), in)));
+  kept.fetch_or(uint8_t((found ? 2 : 1) << at), std::memory_order_relaxed);
+  return found;
 }
 
 auto GlobalScope::Impl::mentionsRefused(const Ty* t, int depth) -> bool

@@ -103,6 +103,10 @@ struct Ty
   // this mark (TypeTable::expansion). A pack's parameter has it, as `Ts...` (TypeTable::param); without it, it is an element of the
   // pack, what the pack's name is in an expansion's pattern: `Row<Pair<Ts, Row<Ts...>>...>` holds both.
   bool isExpansion = false;
+  // Whether an unknown type is anywhere in the type (GlobalScope::Impl::mentionsUnknown): 0 not worked out yet, 1 none, 2 one is;
+  // and in the next two bits the same where a draft counts as one. No part of the type's identity. Written from several threads,
+  // through atomic_ref.
+  mutable uint8_t unknownIn = 0;
   int64_t value = 0; // Value kinds; a brace list's designators (TypeTable::designatorsOf)
   const Ty* inner = nullptr;
   Span<const Ty*> args;

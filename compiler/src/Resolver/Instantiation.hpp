@@ -852,7 +852,7 @@
 
   // Whether an unknown type or a draft (an unresolved name's placeholder class) is anywhere in t
   // (`Map<?, int>`: an argument a declaration's context could not resolve). drafts false: an unknown type alone.
-  static bool mentionsUnknown(const Ty* t, int depth = 0, bool drafts = true);
+  static bool mentionsUnknown(const Ty* t, bool drafts = true);
 
   // Whether a type that does not form (TypeTable::refused) is anywhere in t, `Take<typename T::Own>` for a T whose Own is a constant:
   // then t does not form either, where another unknown part says that nothing tells.
