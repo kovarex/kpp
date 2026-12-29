@@ -6541,6 +6541,9 @@ auto GlobalScope::Impl::lambdaNames(Node* n, std::unordered_set<Decl*>& inner, s
   // (what was decided last is the last element's. Until 2026-12-29 `[&] { for constexpr (typename T : types<f64, i8>) { if constexpr
   // (sizeof(T) > 2) use(a); } }` did not capture a, "used outside its function".)
   auto taken = [&](int8_t known, uint8_t seen) { return everyElement && seen ? seen : uint8_t(known ? 1 : 2); };
+  // Whether the pattern of an expansion or a fold, or the body of a `for constexpr`, names nothing: it is instantiated for no element.
+  // (Until 2026-12-29 `[=] { use((a + args)...); }` held a copy of a where args has none, an error where a cannot be copied.)
+  auto forNone = [&](bool noElement, uint8_t hadElements) { return keptBranches && noElement && !(everyElement && hadElements); };
   auto visitExprs = [&](Span<Expr*> es) { for (Expr* e : es) visit(e); };
   // One that the body names, by symbol, of type where it does.
   auto named = [&](Decl* d, uint32_t symbol, const Ty* type)
@@ -6604,7 +6607,7 @@ auto GlobalScope::Impl::lambdaNames(Node* n, std::unordered_set<Decl*>& inner, s
       // (`&Holder::count`, a pointer to the member, names no object)
       auto* u = static_cast<UnaryExpr*>(n);
       if (expansionPattern(u) != u)
-        visitForElements(u->operand);
+        visitForElements(forNone(u->ty && u->ty->kind == TyKind::Pack && u->ty->args.empty(), u->hadElements) ? nullptr : u->operand);
       else if (!(!u->isKeyword && P(u->op) == P::Amp && u->operand && u->operand->kind == NodeKind::NameExpr && u->ty && types.stripRef(u->ty)->kind == TyKind::MemberPointer))
         visit(u->operand);
       break;
@@ -6624,7 +6627,13 @@ auto GlobalScope::Impl::lambdaNames(Node* n, std::unordered_set<Decl*>& inner, s
     case NodeKind::BraceInitExpr: visitExprs(static_cast<BraceInitExpr*>(n)->args); break;
     case NodeKind::ThrowExpr: visit(static_cast<ThrowExpr*>(n)->operand); break;
     case NodeKind::ParenExpr: visit(static_cast<ParenExpr*>(n)->inner); break;
-    case NodeKind::FoldExpr: visitForElements(static_cast<FoldExpr*>(n)->lhs); visitForElements(static_cast<FoldExpr*>(n)->rhs); break; // (`(show(ts), ...)`)
+    case NodeKind::FoldExpr: // (`(show(ts), ...)`)
+    {
+      auto* f = static_cast<FoldExpr*>(n);
+      visitForElements(forNone(f->noElement == 1, f->hadElements) ? nullptr : f->lhs);
+      visitForElements(forNone(f->noElement == 2, f->hadElements) ? nullptr : f->rhs);
+      break;
+    }
     case NodeKind::NameofExpr: visit(static_cast<NameofExpr*>(n)->operand); break;
     case NodeKind::NoexceptExpr: break; // (its operand is not evaluated)
     case NodeKind::LambdaExpr:
@@ -6695,11 +6704,14 @@ auto GlobalScope::Impl::lambdaNames(Node* n, std::unordered_set<Decl*>& inner, s
       visit(static_cast<RangeForStmt*>(n)->body);
       break;
     case NodeKind::ForConstexprStmt:
-      for (Stmt* each : static_cast<ForConstexprStmt*>(n)->elementBodies)
+    {
+      auto* f = static_cast<ForConstexprStmt*>(n);
+      for (Stmt* each : f->elementBodies)
         visitForElements(each);
-      if (static_cast<ForConstexprStmt*>(n)->elementBodies.empty())
-        visitForElements(static_cast<ForConstexprStmt*>(n)->body);
+      if (f->elementBodies.empty())
+        visitForElements(forNone(f->noElement, f->hadElements) ? nullptr : f->body);
       break;
+    }
     case NodeKind::WhileStmt: visit(static_cast<WhileStmt*>(n)->cond); visit(static_cast<WhileStmt*>(n)->body); break;
     case NodeKind::DoStmt: visit(static_cast<DoStmt*>(n)->body); visit(static_cast<DoStmt*>(n)->cond); break;
     case NodeKind::SwitchStmt:

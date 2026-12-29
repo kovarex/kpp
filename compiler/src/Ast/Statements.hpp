@@ -45,7 +45,8 @@ struct RangeForStmt : Stmt { Decl* var; Expr* range; Stmt* body; FunctionDecl* b
 // whose static_asserts nothing has asked and whose body has no copies. In a loop without copies body's nodes hold what the last
 // element's walk found (types, the functions the calls choose), and a constant runs a copy of the code whose loops have a body for
 // each element (Impl::constantsBody).
-struct ForConstexprStmt : Stmt { Decl* var; Node* list; Stmt* body; Span<Stmt*> elementBodies; Span<ForConstexprStmt*> innerLoops; uint32_t elementMark = 0; bool listed = false; bool bodiesKept = false; };
+// noElement, hadElements: as FoldExpr's.
+struct ForConstexprStmt : Stmt { Decl* var; Node* list; Stmt* body; Span<Stmt*> elementBodies; Span<ForConstexprStmt*> innerLoops; uint32_t elementMark = 0; bool listed = false; bool bodiesKept = false; bool noElement = false; uint8_t hadElements = 0; };
 // f->elementBodies as other threads see them: all, or none yet (and then no innerLoops either). One that copies the code that the
 // loop is in, or looks among the statements around a member function of a class of the loop's body for what they declare, reads them
 // while the loop's walk makes them.
