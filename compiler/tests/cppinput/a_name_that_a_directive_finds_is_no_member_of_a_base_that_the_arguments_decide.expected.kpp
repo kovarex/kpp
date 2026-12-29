@@ -1,0 +1,72 @@
+// cppinput: a member of a base that a template's arguments decide hides no name that a using-directive finds ([temp.dep] 4): `min(a, b)`, `vector<T>`, `Item` and `limit` in `struct Box : Base<T>` are std's and lib's, though Base has all of them, and are written with their namespace. In `struct Row : Box<int>`, whose base is one instance, and in `struct Brought : Base<T>` with a using-declaration of each, they are Base's. Until 2026-12-30 they stayed bare in Box too, "not declared"
+
+namespace lib
+{
+struct Item
+{
+  i32 v = 4;
+};
+inline i32 limit = 50;
+inline i32 pick(i32 x) { return 10 + x; }
+} // namespace lib
+
+template <typename T>
+struct Base
+{
+  T min(T a, T b) const { return a + b; }
+  struct Item
+  {
+    i32 v = 900;
+  };
+  enum
+  {
+    vector = 5
+  };
+  i32 limit = 600;
+  i32 pick(i32 x) const { return 700 + x; }
+};
+template <typename T>
+struct Box : Base<T>
+{
+  T low(T a, T b) const { return std::min(a, b); }
+  i32 many(T a) const
+  {
+    std::Vector<T> all(4, a);
+    return i32(all.size());
+  }
+  i32 own(T x) const
+  {
+    lib::Item item;
+    return item.v + lib::limit + lib::pick(x);
+  }
+};
+template <typename T>
+struct Brought : Base<T>
+{
+  using typename Base<T>::Item;
+  using Base<T>::limit;
+  using Base<T>::pick;
+  i32 own(T x) const
+  {
+    Item item;
+    return item.v + this->limit + this->pick(x);
+  }
+};
+struct Row : Box<i32>
+{
+  i32 low(i32 a, i32 b) const { return this->min(a, b); }
+  i32 own(i32 x) const
+  {
+    Item item;
+    return item.v + this->limit + this->pick(x) + vector;
+  }
+};
+
+i32 main()
+{
+  const Box<i32> box;
+  const Brought<i32> brought;
+  const Row row;
+  std::print(i32(box.low(4, 9)), " ", box.many(1), " ", box.own(1), " ", brought.own(1), " ", row.low(4, 9), " ", row.own(1), "\n");
+  return box.low(4, 9) == 4 && box.many(1) == 4 && box.own(1) == 65 && brought.own(1) == 2201 && row.low(4, 9) == 13 && row.own(1) == 2206 ? 0 : 1;
+}

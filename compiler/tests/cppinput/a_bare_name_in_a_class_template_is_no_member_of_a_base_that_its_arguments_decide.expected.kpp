@@ -1,0 +1,130 @@
+// cppinput: C++ looks a bare name in a class template up in no base that the template's arguments decide ([temp.dep] 4): `pick(item)` in `struct Box : Base<T>` is the function in the item's namespace, though Base has a pick, which only `this->pick`, the base's name or a using-declaration of the class means. Until 2026-12-30 the conversion wrote `this->pick(item)`, silently Base's. A base that no argument decides, the instance that a class derives from and the template itself around a class have their members found
+
+namespace shop
+{
+struct Item
+{
+  i32 price;
+};
+i32 pick(const Item& item) { return item.price; }
+} // namespace shop
+
+template <typename T>
+struct Base
+{
+  i32 pick(const shop::Item& item) const { return 100 + item.price; }
+  i32 count = 9;
+};
+struct Plain
+{
+  i32 pick(const shop::Item& item) const { return 200 + item.price; }
+};
+
+template <typename T>
+struct Box : Base<T>
+{
+  i32 bare(const T& item) const { return pick(item); }
+  i32 inLambda(const T& item) const
+  {
+    return [&](const auto& x) { return pick(x); }(item);
+  }
+  i32 written(const T& item) const { return this->pick(item) + this->count; }
+};
+template <typename T>
+struct Brought : Base<T>
+{
+  using Base<T>::pick;
+  i32 bare(const T& item) const { return this->pick(item); }
+};
+template <typename T>
+struct OfPlain : Plain
+{
+  i32 bare(const T& item) const { return this->pick(item); }
+};
+template <typename T>
+struct OfInstance : Base<i32>
+{
+  i32 bare(const T& item) const { return this->pick(item); }
+};
+template <typename T>
+struct Sized : Base<char[sizeof(T)]>
+{
+  i32 bare(const T& item) const { return pick(item); }
+};
+struct Last : Box<shop::Item>
+{
+  template <typename U>
+  i32 bare(const U& item) const { return this->pick(item); }
+};
+
+template <typename T>
+struct Around
+{
+  struct Low
+  {
+    i32 pick(const shop::Item& item) const { return 300 + item.price; }
+  };
+  struct High : Low
+  {
+    i32 bare(const T& item) const { return pick(item); }
+  };
+};
+template <typename T>
+struct List
+{
+  i32 pick(const shop::Item& item) const { return 400 + item.price; }
+  struct Sorted;
+};
+template <typename T>
+struct List<T>::Sorted : List<T>
+{
+  i32 bare(const T& item) const { return this->pick(item); }
+};
+
+template <typename T>
+i32 valueOf(Handle<T>* handle) { return handle->value; }
+template <typename T>
+struct Counted
+{
+  template <typename H>
+  i32 valueOf(H* handle) { return 500 + handle->value; }
+};
+template <typename T>
+struct Handle : Counted<T>
+{
+  T value = 5;
+  template <typename U>
+  friend i32 valueOf(Handle<U>* handle);
+  i32 bare() { return valueOf(this); }
+};
+
+template <typename T>
+i32 inFunction(const T& item)
+{
+  struct Low
+  {
+    i32 pick(const shop::Item& of) const { return 600 + of.price; }
+  };
+  struct High : Low
+  {
+    i32 bare(const T& of) const { return pick(of); }
+  };
+  return High().bare(item);
+}
+
+i32 main()
+{
+  const shop::Item item{1};
+  const Box<shop::Item> box;
+  const i32 here[] = {box.bare(item), box.inLambda(item), Sized<shop::Item>().bare(item), Around<shop::Item>::High().bare(item), inFunction(item)};
+  const i32 members[] = {box.written(item), Brought<shop::Item>().bare(item), OfPlain<shop::Item>().bare(item), OfInstance<shop::Item>().bare(item), Last().bare(item), List<shop::Item>::Sorted().bare(item)};
+  i32 right = 0;
+  for (i32 value : here)
+    right += value == 1;
+  const i32 expected[] = {110, 101, 201, 101, 101, 401};
+  for (i32 i = 0; i < 6; ++i)
+    right += members[i] == expected[i];
+  right += Handle<i32>().bare() == 5;
+  std::print(right, " of 12\n");
+  return right == 12 ? 0 : 1;
+}

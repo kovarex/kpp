@@ -2276,7 +2276,7 @@
             if (r)
               member = r->parent && r->parent->kind == NodeKind::ClassDecl &&
                        (r->kind == NodeKind::FunctionDecl || (r->kind == NodeKind::VariableDecl && !(r->flags & DF_Typedef) && isDataMember(r))) &&
-                       !(r->flags & DF_Static);
+                       !(r->flags & (DF_Static | DF_Friend));
             else // (unresolved, but spelled like a member)
               member = memberNames(owner).count(n->name.parts[0].symbol) != 0;
             // (The function that a call finds by a using-declaration of the class, `using Base::derived;`, where the base is one
