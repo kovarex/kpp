@@ -103,7 +103,7 @@ auto GlobalScope::Impl::enclosingInstance(const Ty* t, int depth) -> const Ty*
   Decl* around = t->decl->parent;
   if (t->args.empty())
     return types.classType(around, {});
-  const Subst arguments = substFor(t);
+  const Subst arguments = substNaming(t);
   return substitute(selfType(around), arguments, depth);
 }
 
@@ -283,9 +283,14 @@ auto GlobalScope::Impl::thisOf(const FunctionDecl* f, const Ty* object) -> const
 
 auto GlobalScope::Impl::substFor(const Ty* classTy) -> Subst
 {
-  Subst s;
   if (classTy)
     lookInto(classTy); // (a declaration in it is read with them)
+  return substNaming(classTy);
+}
+
+auto GlobalScope::Impl::substNaming(const Ty* classTy) -> Subst
+{
+  Subst s;
   // (An enum of a class template's instance has the instance's arguments: `Flag<A>::Enum::True`.)
   if (!classTy || !classTy->decl || (classTy->kind != TyKind::Class && classTy->kind != TyKind::Enum))
     return s;

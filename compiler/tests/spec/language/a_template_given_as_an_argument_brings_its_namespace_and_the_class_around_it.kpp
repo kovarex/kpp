@@ -1,0 +1,51 @@
+// spec: language / a template given as an argument brings its namespace and the class that it is a member of to the lookup of a call's functions, not its own hidden friends, its bases or a check of its instance without arguments ([basic.lookup.argdep] 3)
+// found 2026-12-29: `pick(Of<Row>{}, 1)` called the hidden friend of Row, silently: 1 for 2; the call with One's was no valid code for LLVM, Crate's ambiguous, and Outer's a failed static assertion
+template <template <typename...> class TT> struct Of {};
+
+// (each hidden friend takes its call better than the function that the call sees)
+template <typename... Ts> struct Row { friend i32 pick(Of<Row>, i32) { return 1; } };
+i32 pick(Of<Row>, i64) { return 2; }
+template <typename T> struct One { friend i32 pick(Of<One>, i32) { return 3; } };
+i32 pick(Of<One>, i64) { return 4; }
+
+// The class that the template is a member of brings its friends, a class template's instance too.
+struct Around
+{
+  template <typename... Ts> struct In {};
+  friend i32 pick(Of<In>, i32) { return 5; }
+};
+i32 pick(Of<Around::In>, i64) { return 6; }
+
+template <typename T>
+struct Outer
+{
+  template <typename... Ts> struct In { static_assert(sizeof...(Ts) > 0, "a member holds something"); };
+  friend i32 pick(Of<In>, T) { return 7; }
+};
+i32 pick(Of<Outer<i32>::In>, i64) { return 8; }
+
+// So does the template's namespace, and not that of its base; an alias that gives its arguments on is the template that it names.
+namespace base
+{
+  struct Base {};
+  template <typename T> i32 cost(T, i32) { return 9; }
+}
+namespace shop
+{
+  template <typename... Ts> struct Crate : base::Base {};
+  template <typename... Ts> using Same = Row<Ts...>;
+  template <typename T> i32 cost(T, i32) { return 10; }
+}
+template <typename... Ts> struct Plain : base::Base {};
+template <typename T> i32 cost(T, i64) { return 11; }
+
+i32 main()
+{
+  Row<> r;
+  One<i32> o;
+  (void)r;
+  (void)o;
+  std::println(pick(Of<Row>{}, 1), " ", pick(Of<One>{}, 1), " ", pick(Of<Around::In>{}, 1), " ", pick(Of<Outer<i32>::In>{}, 1));
+  std::println(cost(Of<shop::Crate>{}, 1), " ", cost(Of<shop::Same>{}, 1), " ", cost(Of<Plain>{}, 1), " ", cost(Plain<>{}, 1));
+  return 0;
+}
