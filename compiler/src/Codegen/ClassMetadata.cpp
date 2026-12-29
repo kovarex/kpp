@@ -1106,6 +1106,35 @@ auto codegen::Emitter::packInitializerOf(const Ty* t, const Ty* baseTy, Span<Fun
   return nullptr;
 }
 
+auto codegen::Emitter::checkInitializerPacks(const Ty* t, const FunctionDecl::CtorInit& init, Node* at) -> void
+{
+  const TemplateArgs args = initializerArgs(t, at);
+  const ArgsScope scope(*this, &args);
+  NamedType named{};
+  named.kind = NodeKind::NamedType;
+  named.token = at ? at->token : 0;
+  named.name = init.member;
+  std::vector<Decl*> packs, values;
+  typePacksIn(&named, packs);
+  for (Expr* a : init.args)
+  {
+    packsIn(a, values, 1); // (an argument `args...` expands on its own)
+    typePacksIn(a, packs, 1);
+  }
+  std::optional<size_t> count;
+  const auto expands = [&](size_t elements)
+  {
+    if (count && *count != elements)
+      fail(at, "the constructor initializer `" + sym(init.member.last().symbol) + "(...)...` expands packs of different lengths, " +
+                 std::to_string(*count) + " and " + std::to_string(elements));
+    count = elements;
+  };
+  for (Decl* d : packs)
+    expands(boundPack(d)->args.size());
+  for (Decl* d : values)
+    expands(packLocals[d].size());
+}
+
 auto codegen::Emitter::bindReferenceMember(const std::string& fieldAddr, const Ty* refTy, Expr* source, Node* at, bool ofAggregate, bool direct) -> void
 {
   withSingleElement(source, at, [&](Expr* one)
@@ -1705,6 +1734,7 @@ auto codegen::Emitter::checkInitializersNamed(const Ty* t, const StructInfo& inf
       continue;
     if (init.isPack)
     {
+      checkInitializerPacks(t, init, at);
       auto isBase = [&](const Ty* element)
       {
         return std::any_of(info.bases.begin(), info.bases.end(), [&](const auto& b) { return canonicalClass(info.fieldTypes[b.second], at) == element; });
