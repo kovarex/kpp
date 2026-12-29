@@ -8,7 +8,7 @@ to go. This test takes that program's place (PR_SET_CHILD_SUBREAPER) and asks fo
 - a build whose server crashes goes on by itself.
 Then it asks at once, as a system's first process does, and the server goes while `--stop-server` has the file open that says
 whether it is a zombie: that is an end as any other."""
-import ctypes, os, re, shutil, subprocess, sys, tempfile, threading, time
+import ctypes, os, re, resource, shutil, subprocess, sys, tempfile, threading, time
 
 KPP = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(__file__), "..", "build", "kpp"))
 PR_SET_CHILD_SUBREAPER = 36
@@ -57,6 +57,10 @@ def children():
 
 
 def main():
+    # (the servers that crash here leave no core dump, which a desktop may show as a crash: with a limit of one byte the kernel gives
+    # it to no handler either; a limit of none cannot be raised)
+    if resource.getrlimit(resource.RLIMIT_CORE)[1] != 0:
+        resource.setrlimit(resource.RLIMIT_CORE, (1, 1))
     if ctypes.CDLL(None, use_errno=True).prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:
         sys.exit("server ends: FAILED: no PR_SET_CHILD_SUBREAPER")
     directory = tempfile.mkdtemp(prefix="kpp-server-ends-")
