@@ -1,0 +1,42 @@
+// spec: [temp.variadic] 8, [expr.const]: a constant calls a member function, a lambda or a closure with the elements of `args...`, however many arguments that makes: the overload of so many parameters, with defaults for the rest
+// found 2026-12-29: an expansion counted as one argument, so `object.pair(args...)` of a pair(i32, i32), and a lambda called so, were no constants
+struct Object
+{
+  i32 x = 7;
+  constexpr i32 total(i32 v, i32 a, i32 b) const { return v + a + 10 * b; }
+  constexpr i32 pair(i32 a, i32 b) const { return a + 10 * b; }
+  constexpr i32 pair(i32 a, i32 b, i32 c) const { return a + 10 * b + 100 * c; }
+  constexpr i32 pair(i32 a) const { return a + 5000; }
+  constexpr i32 pair() const { return 77; }
+  constexpr i32 changed(i32 a, i32 b) { this.x += a; return a + 10 * b + this.x; }
+  constexpr i32 defaults(i32 a, i32 b = 3, i32 c = 4) const { return a + 10 * b + 100 * c; }
+  constexpr i32 none() const { return this.x; }
+  template <typename... Ts> constexpr i32 inside(Ts... ts) { return this.changed(ts...) + this.pair(ts...) + this.defaults(ts...) + 1000 * this.x; }
+};
+template <typename... Ts> constexpr i32 calls(Ts... ts)
+{
+  Object o;
+  const Object* p = &o;
+  return o.total(1, ts...) + 3 * p->pair(ts...) + 7 * o.pair(ts..., 4) + 13 * o.changed(ts...) + 17 * o.x + 19 * Object().defaults(ts...) + 23 * Object().inside(ts...);
+}
+template <typename... Ts> constexpr i32 lambdas(Ts... ts)
+{
+  i32 kept = 9;
+  auto plain = [](i32 a, i32 b) { return a - b; };
+  auto closure = [kept](i32 a, i32 b, i32 c = 2) { return (kept * a + b) * c; };
+  return plain(ts...) * 1000 + closure(ts...) * 10 + [](i32 a, i32 b) { return a * b; }(ts...);
+}
+template <typename... Ts> constexpr i32 nothing(Ts... ts)
+{
+  Object o;
+  auto five = []() { return 5; };
+  return o.none(ts...) + 10 * five(ts...) + 100 * o.pair(ts...) + 100000 * o.pair(9, ts...);
+}
+template <i32... Ns> constexpr i32 numbers() { Object o; return o.pair(Ns...) + o.pair((Ns * 2)..., 1); }
+i32 main()
+{
+  constexpr i32 a = calls(i8(2), i16(3)), b = lambdas(i8(5), i64(3)), c = nothing(), d = numbers<4, 6>();
+  std::println("constant ", a, " ", b, " ", c, " ", d);
+  std::println("run ", calls(i8(2), i16(3)), " ", lambdas(i8(5), i64(3)), " ", nothing(), " ", numbers<4, 6>());
+  return 0;
+}
