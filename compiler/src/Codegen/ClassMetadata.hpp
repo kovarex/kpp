@@ -312,6 +312,8 @@
     // whose element names base `baseTy` of class t, and that element (element): the initializer's
     // name converted with the class's packs bound to each element in turn. Null if none does.
     const FunctionDecl::CtorInit* packInitializerOf(const Ty* t, const Ty* baseTy, Span<FunctionDecl::CtorInit> inits, size_t& element, Node* at);
+    // Refuses init, one with `...` of a constructor of t, whose name and arguments name packs of different lengths ([temp.variadic] 8).
+    void checkInitializerPacks(const Ty* t, const FunctionDecl::CtorInit& init, Node* at);
 
     // Runs emit with the default member initializer of v, a member of the class t whose object is
     // at addr: the initializer as typed for t's instantiation, with `this` the object, t the class
