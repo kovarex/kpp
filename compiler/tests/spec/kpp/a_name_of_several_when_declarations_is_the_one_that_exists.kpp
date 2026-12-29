@@ -1,0 +1,75 @@
+// spec: where several `when` declarations of a block declare one name (design.md 19), the name is the one that exists, whatever uses it and in whatever order they stand: in front of `::`, as a template's argument, in a class or a lambda of the function, an enumerator too
+// found 2026-12-29: only a name alone asked which exists: `More::VALUE` and `Tag<more>` had the last one declared, at run time too, silently: of `when (sizeof(T) > 2) using More = Tag<3>; when (sizeof(T) <= 2) using More = Tag<5>;` `aliases<i32>()` was 555 for 333; and two enumerations with an enumerator of one name were "'MOST' is declared twice in this block"
+template <i64 N> struct Tag { static constexpr i64 VALUE = N; };
+template <i64 N> struct Num { static constexpr i64 value = N; };
+template <typename T> constexpr i64 aliases()
+{
+  when (sizeof(T) > 2) using More = Tag<3>;
+  when (sizeof(T) <= 2) using More = Tag<5>;
+  auto run = [] { return More::VALUE; };
+  return More::VALUE * 100 + run() * 10 + Tag<More::VALUE>::VALUE;
+}
+template <typename T> constexpr i64 reversed()
+{
+  when (sizeof(T) <= 2) typedef Tag<5> More;
+  when (sizeof(T) > 2) typedef Tag<3> More;
+  return More::VALUE * 10 + i64(sizeof(char[More::VALUE]));
+}
+template <typename T> constexpr i64 constants()
+{
+  when (sizeof(T) <= 2) constexpr i64 more = 5;
+  when (sizeof(T) > 2) constexpr i64 more = 3;
+  return Tag<more>::VALUE * 10 + more;
+}
+template <typename T> constexpr i64 classes()
+{
+  when (sizeof(T) > 2) struct More { static constexpr i64 VALUE = 3; u8 bytes[6]; };
+  when (sizeof(T) <= 2) struct More { static constexpr i64 VALUE = 5; u8 bytes[2]; };
+  return More::VALUE * 10 + i64(sizeof(More));
+}
+template <typename T> constexpr i64 enumerators()
+{
+  when (sizeof(T) > 2) enum Kind { FIRST = 1, MOST = 3 };
+  when (sizeof(T) <= 2) enum Kind { FIRST = 2, MOST = 5 };
+  return i64(MOST) * 100 + i64(Kind::MOST) * 10 + Tag<FIRST>::VALUE;
+}
+// Used by a class that the function declares, and in a block in it, where the name of a block around is hidden.
+template <typename T> constexpr i64 within()
+{
+  using More = Tag<9>;
+  i64 sum = More::VALUE;
+  {
+    when (sizeof(T) <= 2) using More = Tag<5>;
+    when (sizeof(T) > 2) using More = Tag<3>;
+    struct In
+    {
+      i64 made = More::VALUE;
+      constexpr i64 give() const { return Tag<More::VALUE>::VALUE; }
+    };
+    if (sum > 0)
+      sum = sum * 100 + In().made * 10 + In().give();
+  }
+  return sum * 10 + More::VALUE;
+}
+i64 loop()
+{
+  i64 sum = 0;
+  for constexpr (typename T : types<i8, i32, i16>)
+  {
+    when (sizeof(T) > 2) using More = Tag<3>;
+    when (sizeof(T) <= 2) using More = Tag<5>;
+    sum = sum * 10 + More::VALUE;
+  }
+  return sum;
+}
+i32 main()
+{
+  std::println("aliases     ", aliases<i32>(), " ", aliases<i8>(), " ", Num<aliases<i32>()>::value, " ", Num<aliases<i8>()>::value);
+  std::println("reversed    ", reversed<i32>(), " ", reversed<i8>(), " ", Num<reversed<i32>()>::value, " ", Num<reversed<i8>()>::value);
+  std::println("constants   ", constants<i32>(), " ", constants<i8>(), " ", Num<constants<i32>()>::value, " ", Num<constants<i8>()>::value);
+  std::println("classes     ", classes<i32>(), " ", classes<i8>(), " ", Num<classes<i32>()>::value, " ", Num<classes<i8>()>::value);
+  std::println("enumerators ", enumerators<i32>(), " ", enumerators<i8>(), " ", Num<enumerators<i32>()>::value, " ", Num<enumerators<i8>()>::value);
+  std::println("within      ", within<i32>(), " ", within<i8>(), " ", Num<within<i32>()>::value, " ", Num<within<i8>()>::value);
+  std::println("loop        ", loop());
+  return 0;
+}

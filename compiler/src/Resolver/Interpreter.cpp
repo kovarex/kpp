@@ -19395,6 +19395,15 @@ auto GlobalScope::Impl::ConstHidden::show() -> void
   named.clear();
 }
 
+auto GlobalScope::Impl::constExists(const Decl* d, const TypeContext& ctx, int depth) -> std::optional<bool>
+{
+  if (!d->when)
+    return true;
+  ConstTemps temps; // a full expression of its own
+  const std::optional<bool> holds = constCondition(d->when, ctx, depth + 1);
+  return constEndTemps(temps, depth, holds.has_value()) ? holds : std::nullopt;
+}
+
 auto GlobalScope::Impl::constDeclaredNames(Stmt* s, const TypeContext& base, std::optional<LocalStack>& names, TypeContext& inner, ConstHidden& hidden) -> void
 {
   if (!s || s->kind != NodeKind::DeclStmt)
@@ -19404,6 +19413,8 @@ auto GlobalScope::Impl::constDeclaredNames(Stmt* s, const TypeContext& base, std
     if (d->kind != NodeKind::UsingAliasDecl && d->kind != NodeKind::ClassDecl && d->kind != NodeKind::EnumDecl &&
         d->kind != NodeKind::UsingNameDecl && d->kind != NodeKind::UsingDirectiveDecl &&
         (d->kind != NodeKind::VariableDecl || !(d->flags & DF_Typedef)))
+      continue;
+    if (constExists(d, inner, 0) == std::optional<bool>(false))
       continue;
     if (!names)
       names = localsOf(base);
@@ -19425,7 +19436,8 @@ auto GlobalScope::Impl::constVariableNames(Node* s, std::optional<LocalStack>& n
       constVariableNames(d, names, inner);
     return;
   }
-  if (s->kind != NodeKind::VariableDecl || (static_cast<VariableDecl*>(s)->flags & DF_Typedef) || !hidesAName(static_cast<VariableDecl*>(s), *inner.locals))
+  if (s->kind != NodeKind::VariableDecl || (static_cast<VariableDecl*>(s)->flags & DF_Typedef) || !hidesAName(static_cast<VariableDecl*>(s), *inner.locals) ||
+      constExists(static_cast<Decl*>(s), inner, 0) == std::optional<bool>(false))
     return;
   if (!names)
     names = localsOf(inner);
@@ -19971,6 +19983,13 @@ auto GlobalScope::Impl::constStatementIn(Stmt* s, const TypeContext& ctx, std::v
     case NodeKind::DeclStmt:
       for (Decl* d : static_cast<DeclStmt*>(s)->decls)
       {
+        // (Until 2026-12-29 no condition was asked: of `when (A) const i32 more = 3; when (!A) const i32 more = 5;` a constant had the 5
+        // whatever A is, silently: spec kpp/when_in_a_constant_is_decided_as_at_run_time.)
+        const std::optional<bool> exists = constExists(d, ctx, depth);
+        if (!exists)
+          return ConstFlow::Failed;
+        if (!*exists)
+          continue;
         if (d->kind == NodeKind::StaticAssertDecl || d->kind == NodeKind::UsingAliasDecl || d->kind == NodeKind::EmptyDecl ||
             d->kind == NodeKind::UsingDirectiveDecl || d->kind == NodeKind::UsingNameDecl) // (names the walk bound where written)
           continue;

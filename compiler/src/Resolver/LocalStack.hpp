@@ -117,6 +117,19 @@ struct LocalStack
     if (symbol != UINT32_MAX)
       items.push_back({symbol, token, decl});
   }
+  // The declaration whose `when`, if it has one, decides whether d, a local, exists (design.md 19): an enumerator's enumeration.
+  static const Decl* declaration(const Decl* d) { return d->kind == NodeKind::EnumeratorDecl && d->parent ? d->parent : d; }
+  // Whether d exists here: not where that condition is false, nor where it is not known (a template's own walk).
+  static bool exists(const Decl* d) { return !declaration(d)->when || declaration(d)->whenKnown == 1; }
+  // The names on top, from `from` on, are those of a declaration that does not exist here. One that another declaration of its block
+  // has, whose names start at `block`, and which exists, is that one's: whatever looks for the name finds it. (One that no other has
+  // stays: a use of it is an error, never what a block around it declares.)
+  void keepWhatExists(size_t block, size_t from)
+  {
+    for (size_t i = items.size(); i-- > from;)
+      if (std::any_of(items.begin() + block, items.begin() + from, [&](const Item& other) { return other.symbol == items[i].symbol && other.decl && exists(other.decl); }))
+        items.erase(items.begin() + i);
+  }
   Decl* find(uint32_t symbol) const
   {
     const Item* item = innermost(symbol);
