@@ -467,7 +467,8 @@
     void initializeAnonymous(const std::string& addr, const Ty* t, ClassDecl* c, Span<FunctionDecl::CtorInit> inits, Node* at, bool zeroed = false);
 
     // The type of member m of union t (every member at the union's start, field 0 standing for none
-    // of them): a data member's, or an anonymous struct's with the union's arguments.
+    // of them): a data member's, or an anonymous struct's with the union's arguments. (A struct's bit field too, whose field is
+    // the unit that holds it.)
     const Ty* unionMemberType(const Ty* t, Decl* m, Node* at);
 
     // Whether every element of the brace list converts to the element type of the InitializerList
