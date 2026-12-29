@@ -1,0 +1,2 @@
+private u32 weigh(const Shared& s) { return u32(s.id) * 3; }
+i32 second() { return i32(weigh(Shared{3})); }

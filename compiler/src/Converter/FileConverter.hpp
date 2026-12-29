@@ -6193,10 +6193,12 @@
     };
     std::vector<BodyBlock> bodyBlocks;
     // Whether kpp finds a function of a namespace from another file than its own: not one of an unnamed namespace, a static
-    // one or one that no other file declares, which are their file's own there too, and no specialization, which its
-    // template finds.
+    // one or one that no other file declares, which are their file's own there too (but for those that a header's template finds),
+    // and no specialization, which its template finds.
     bool seenFromOtherFiles(const FunctionDecl* f) const
     {
+      if (foundByArgument && foundByArgument->count(f))
+        return true;
       if ((f->flags & (DF_Static | DF_Specialization)) != 0 || f->name.last().hasTemplateArgs || (ownFunctions && ownFunctions->count(f)))
         return false;
       for (const Decl* p = f->parent; p; p = p->parent)
@@ -7416,6 +7418,9 @@
     // The functions a source file defines at a namespace's scope that no other file declares, whose name one spells all the
     // same (convertToKpp's, collectOwnFunctions): private.
     const std::set<const Decl*>* ownFunctions = nullptr;
+    // The functions that C++ keeps to a source file and that a header's template finds by an argument (convertToKpp's,
+    // collectFoundByArgument): global, not private.
+    const std::set<const Decl*>* foundByArgument = nullptr;
     // The names that a namespace declares and one around it does too (convertToKpp's, collectNamesDeclaredAround), and which of the
     // files that declare one in a namespace write it private (collectPrivateNames).
     const std::unordered_set<std::string>* namesDeclaredAround = nullptr;
