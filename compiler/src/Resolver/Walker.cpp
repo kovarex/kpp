@@ -15772,6 +15772,15 @@ auto GlobalScope::Impl::Walker::bindFunctionNamesOfConstruction(const Ty* t, con
   bindFunctionNamesToConstructor(t, args);
 }
 
+auto GlobalScope::Impl::Walker::bindCastOperand(Expr* operand, const Ty* t) -> void
+{
+  Expr* one[1] = {operand};
+  if (operand && t && types.unqualified(t)->kind == TyKind::Class)
+    bindFunctionNamesOfConstruction(t, Span<Expr*>{one, 1});
+  else
+    bindTemplateAddresses(operand, t);
+}
+
 auto GlobalScope::Impl::Walker::parenthesisedTypeCallee(Expr* e) -> NameExpr*
 {
   if (!e || e->kind != NodeKind::CallExpr)
@@ -17788,6 +17797,7 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
       record(n, t);
       if (l.decl && l.decl->kind == NodeKind::TemplateParamDecl && !static_cast<TemplateParamDecl*>(l.decl)->isType)
         return callResultOfValue(t && t->kind == TyKind::Value && t->inner ? t->inner : t, c); // `func(a, b)`: a call through a constant parameter
+      bindFunctionNamesToConstructor(t, c->args); // `T(pick)`
       return t;
     }
     // `save(t)` in a member of a class with `using Vector2::save;` beside its own save overloads.
@@ -20450,6 +20460,10 @@ auto GlobalScope::Impl::Walker::typeOfBinary(BinaryExpr* b) -> const Ty*
   recordOperatorCall(b, t, b->lhs, b->rhs, call, callee, member);
   if (call == OperatorCall::Function && callee && !b->isKeyword)
     bindOperatorOperands(callee, member, b->lhs, b->rhs);
+  // (`handlers = {&open, &close};` by the assignment that a class has of itself, of an object made of the list)
+  else if (!b->isKeyword && P(b->op) == P::Assign && b->lhs->ty && b->rhs->kind == NodeKind::BraceInitExpr)
+    if (const Ty* object = types.unqualified(types.stripRef(b->lhs->ty)); object->kind == TyKind::Class)
+      bindTemplateAddresses(b->rhs, object);
   // (which way a rewritten comparison takes its operands, for codegen and the interpreter, which find its operator again)
   if (!probesSharedNodes())
     b->rewrittenReversed = call == OperatorCall::Rewritten && rewrittenReversed;
@@ -28104,6 +28118,9 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         {
           bool ambiguous;
           std::vector<FunctionDecl*> tied;
+          std::optional<WalkedArgs> functions; // (`handlers[&open]`)
+          if (std::any_of(i->args.begin(), i->args.end(), namesAFunction))
+            functions.emplace(*this, i->args);
           std::vector<const Ty*> indexTypes = argTypesOf(i->args);
           if (leftToInstances(r.decl, r.overloads, indexTypes))
             return record(e, unknown(Why::None));
@@ -28115,6 +28132,8 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
             reportAmbiguousOperator(i->token, P::LBracket, operands, tied, &r.subst);
             checkConstObjectCall(f, base, i->token); // (`o[0]` of a const or volatile o by a member without the qualifier)
             recordObjectOperator(i->callee, ambiguous ? nullptr : f);
+            if (functions && !ambiguous)
+              bindFunctionNamesOfCall(f, &r.subst, NamePart{}, i->args, impl.declaredTypeOf(f, &r.subst, 0));
             if (const Ty* failed = unformedArgument(i->args))
               return record(e, failed);
             return record(e, returnTypeOfCall(f, &r.subst, i->args, nullptr));
@@ -28459,7 +28478,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       objectThisWherePointer(c->operand, t); // `(void*)this`
       // `(double (*)(double))twice`: an overloaded function's name takes the overload of the cast's
       // type ([over.over] 1, an explicit conversion), as an initializer's does; it took the first one
-      bindTemplateAddresses(c->operand, t);
+      bindCastOperand(c->operand, t);
       operand = c->operand && c->operand->ty ? c->operand->ty : operand;
       if (!castFormed(c, c->operand, operand, t)) // `(Number)2`
         return record(e, unknown(Why::Overload));
@@ -28477,7 +28496,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       objectThisWherePointer(c->operand, t); // `static_cast<Base*>(this)`
       if (c->castKind == Kw::static_cast_)
       {
-        bindTemplateAddresses(c->operand, t); // (`static_cast<long long (*)(long long)>(twice)`: as the C-style cast above)
+        bindCastOperand(c->operand, t); // (`static_cast<long long (*)(long long)>(twice)`: as the C-style cast above)
         operand = c->operand && c->operand->ty ? c->operand->ty : operand;
       }
       if (c->castKind == Kw::static_cast_ || (t && t->isReference()))
