@@ -238,6 +238,9 @@
     // whose walk adds one is not met, as C++'s overload resolution finds no candidate for it (until 2026-11-18 the
     // requirement was met, `requires { value.f(); }` true for a const value).
     uint32_t probeErrors = 0;
+    // Whether nobody reads the words of an error that the walk finds now: a question's (probing, substituting), which counts it, or whose
+    // first error has given its words (usedError).
+    bool wordsUnread() const { return (probing || substituting) && !(usedError && usedError->empty()); }
     bool inSpecializationPattern = false; // a class's or a variable's specialization's arguments, which no instance walks again
     // A probe's names that nothing declares, kept for the walker that made it (a requires-expression in a template's own
     // walk or in a function that is no template), which reports them: in a requirement that depends on nothing they are
