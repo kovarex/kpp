@@ -162,10 +162,11 @@ struct ParsedFile
   // names the closures, the path's hash the private entities.
   uint32_t lambdaTag = 0;
   std::vector<Diagnostic> diagnostics;
-  // C++ the converter reads: the `<` of each template argument list with `&&` or `||` at its top level that kpp's own
-  // reading takes for a comparison (design.md 22), whose arguments the converter writes in parentheses. A speculative parse
-  // may repeat one.
-  std::vector<uint32_t> logicalArgumentLists;
+  // C++ the converter reads: each template argument list, and a lambda's template parameters, by the tokens of its `<` and of
+  // the `>` that ends it (of a `>>` the first half), in the order of their ends. logical: a list with `&&` or `||` at its top
+  // level that kpp's own reading takes for a comparison (design.md 22), whose arguments the converter writes in parentheses.
+  struct TemplateList { uint32_t open, close; bool logical; };
+  std::vector<TemplateList> templateLists;
   // The struct rule's breaks in it (design.md "struct and class": a struct is a public value type),
   // which the resolver reports as errors under kpp --struct-rule.
   std::vector<Diagnostic> structRule;

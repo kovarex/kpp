@@ -2614,7 +2614,9 @@
         return false;
       uint32_t j = n + 2;
       for (int depth = 0; j < toks.size(); ++j)
-        if (toks[j].is(P::LParen) || toks[j].is(P::LBrace) || toks[j].is(P::LBracket))
+        if (uint32_t end = templateListEnd(j); end != UINT32_MAX)
+          j = end;
+        else if (toks[j].is(P::LParen) || toks[j].is(P::LBrace) || toks[j].is(P::LBracket))
           ++depth;
         else if ((toks[j].is(P::RParen) || toks[j].is(P::RBrace) || toks[j].is(P::RBracket)) && depth-- == 0)
           break;
@@ -3370,8 +3372,22 @@
           break;
       return last - 1;
     }
+    // The `>` that ends the template argument list, or the lambda's template parameters, whose `<` is token k, as the parse of
+    // the file read it; UINT32_MAX where that `<` compares.
+    uint32_t templateListEnd(uint32_t k) const
+    {
+      if (!toks[k].is(P::Less))
+        return UINT32_MAX;
+      if (templateListEnds.empty())
+        for (const ParsedFile::TemplateList& list : in.parsed->templateLists)
+          templateListEnds.emplace(list.open, list.close);
+      auto list = templateListEnds.find(k);
+      return list != templateListEnds.end() ? list->second : UINT32_MAX;
+    }
+    mutable std::unordered_map<uint32_t, uint32_t> templateListEnds;
     // The token ranges [first, end) of the arguments from token at to the call's closing
-    // parenthesis, by depth; the last range's end is that parenthesis.
+    // parenthesis, by depth; the last range's end is that parenthesis. (Until 2026-12-29 the commas of a template argument list
+    // were the call's: `printf("%d %lld\n", digits<4, 2>(), a)` became `printf("%d %lld\n", digits<4, i64(2>()), a)`.)
     std::vector<std::pair<uint32_t, uint32_t>> argumentRanges(uint32_t at)
     {
       std::vector<std::pair<uint32_t, uint32_t>> out;
@@ -3379,7 +3395,9 @@
       {
         uint32_t end = at;
         for (int depth = 0; end < toks.size(); ++end)
-          if (toks[end].is(P::LParen) || toks[end].is(P::LBracket) || toks[end].is(P::LBrace))
+          if (uint32_t close = templateListEnd(end); close != UINT32_MAX)
+            end = close;
+          else if (toks[end].is(P::LParen) || toks[end].is(P::LBracket) || toks[end].is(P::LBrace))
             ++depth;
           else if (toks[end].is(P::RParen) || toks[end].is(P::RBracket) || toks[end].is(P::RBrace))
           {
@@ -5032,11 +5050,7 @@
         bool expansion = call->args[i]->kind == NodeKind::UnaryExpr && static_cast<UnaryExpr*>(call->args[i])->op == uint32_t(P::Ellipsis);
         if (expansion)
         {
-          uint32_t end = at;
-          for (int depth = 0; end < close && !(depth == 0 && toks[end].is(P::Comma)); ++end)
-            depth += toks[end].is(P::LParen) || toks[end].is(P::LBracket) || toks[end].is(P::LBrace)   ? 1
-                   : toks[end].is(P::RParen) || toks[end].is(P::RBracket) || toks[end].is(P::RBrace) ? -1
-                                                                                                    : 0;
+          uint32_t end = argumentRanges(at).front().second;
           while (end > at && !toks[end].is(P::Ellipsis)) // (its `...`, the last token of the argument)
             --end;
           remove(endOffset(end - 1), endOffset(end) - endOffset(end - 1));
@@ -5682,13 +5696,15 @@
     }
 
     // The arguments of a template argument list with `&&` or `||` at their top level, which kpp reads as a comparison
-    // (design.md 22) and C++, which knows the template, as its arguments (ParsedFile::logicalArgumentLists): in parentheses,
+    // (design.md 22) and C++, which knows the template, as its arguments (ParsedFile::TemplateList::logical): in parentheses,
     // as rtm's vector4f.h `rtm_impl::static_condition<(comp0 == mix4::a || comp0 == mix4::x) && (comp1 == mix4::b || ...)>::test()`
     // is, 17 "'test' is not declared" of kpp's check of Unreal until 2026-12-22.
     void parenthesizeLogicalTemplateArguments()
     {
-      for (uint32_t open : std::set<uint32_t>(in.parsed->logicalArgumentLists.begin(), in.parsed->logicalArgumentLists.end()))
+      for (const auto& [open, end, isLogical] : in.parsed->templateLists)
       {
+        if (!isLogical)
+          continue;
         uint32_t close = open > 0 ? templateArgumentsEnd(open) : UINT32_MAX;
         bool logical = false;
         for (uint32_t k = open + 1, first = k, nested = 0, angle = 0; close != UINT32_MAX && k <= close; ++k)
@@ -7434,13 +7450,8 @@
                   else if (depth == 0 && (toks[k].is(P::Star) || toks[k].is(P::Amp) || toks[k].is(P::AndAnd) || toks[k].is(Kw::const_) ||
                                           toks[k].is(Kw::volatile_)))
                     cast = true;
-                for (uint32_t k = after + 1, depth = 0; k < close && cast; ++k)
-                  if (toks[k].is(P::LParen) || toks[k].is(P::LBracket) || toks[k].is(P::LBrace))
-                    ++depth;
-                  else if ((toks[k].is(P::RParen) || toks[k].is(P::RBracket) || toks[k].is(P::RBrace)) && depth > 0)
-                    --depth;
-                  else if (depth == 0 && toks[k].is(P::Comma))
-                    cast = false; // (more than one argument: C++ refuses it, and so does kpp what is written below)
+                if (cast && after < close && argumentRanges(after + 1).size() > 1)
+                  cast = false; // (more than one argument: C++ refuses it, and so does kpp what is written below)
                 if (cast)
                 {
                   replace(t.offset, endOffset(n + 1) - t.offset, "static_cast<");
