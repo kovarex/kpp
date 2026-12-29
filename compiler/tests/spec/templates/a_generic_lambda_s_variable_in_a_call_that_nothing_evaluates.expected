@@ -1,0 +1,24 @@
+calls 2 4 2 2
+calls 2 false
+calls 8 8 8 8
+calls 8 false
+typed 4 2 2 2
+typed 8 8 8 8
+instance 2 4 1
+instance 1 4 1
+instance 2 8 8
+instance 8 8 8
+nested 8 2 8
+loop 1 2
+loop 2 2
+loop 8 2
+captured 8 8
+each 2 4
+variables 2 1 2
+variables 2
+each 8 8
+variables 8 1 8
+variables 8
+constants 8 2 2
+constants 32 8 8
+measured 2

@@ -6240,7 +6240,8 @@ auto GlobalScope::Impl::dependentPart(Expr* e) const -> bool
   bool found = false;
   forEachNode(e, [&](Node* n)
   {
-    found = found || (n->kind >= NodeKind::NameExpr && static_cast<Expr*>(n)->ty && types.isDependent(static_cast<Expr*>(n)->ty));
+    const Ty* t = n->kind >= NodeKind::NameExpr ? static_cast<Expr*>(n)->ty : nullptr;
+    found = found || (t && t->kind != TyKind::Function && types.isDependent(t)); // (a function template's name has the template's own type)
   });
   return found;
 }

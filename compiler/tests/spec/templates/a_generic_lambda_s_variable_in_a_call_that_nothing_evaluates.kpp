@@ -1,0 +1,140 @@
+// spec: `sizeof(same(n))` in a generic lambda, where the type of its variable n makes the function that same is, is of the type that n has in that call, in plain functions, instances, lambdas in lambdas and loops, and in constants
+// factorio: none; on 2026-12-29, in release 0.2.3609 and the next, each such sizeof was an error, "this sizeof is no constant the compiler could evaluate: an expression here has no type"; until then `sizeof(V(1) + n)` in a lambda `[]<typename V>(V value)`, `sizeof(T(1) + n)` in a function template's instance and `alignof(decltype(same(n)))` were one, "codegen does not support this sizeof yet"
+i8 pick(i8 value) { return value; }
+i16 pick(i16 value) { return value; }
+i64 pick(i64 value) { return value; }
+template<typename U> constexpr U same(U value) { return value; }
+template<typename U> U made() { return U(1); }
+template<typename U> U larger(const U& a, const U& b) { return a < b ? b : a; }
+template<typename U> struct Box
+{
+  U held = U(1);
+
+  U get() const { return this.held; }
+};
+
+// `same(n)`, whose function the type of n makes, an i16 in the first call and an i64 in the second.
+void calls()
+{
+  const auto show = [](auto value)
+  {
+    auto n = pick(value);
+    std::println("calls ", sizeof(same(n)), " ", sizeof(same(same(n)) + 1), " ", sizeof(made<decltype(n)>()), " ",
+                 sizeof(larger(n, n)));
+    std::println("calls ", alignof(decltype(same(n))), " ", noexcept(same(n)));
+  };
+  show(i16(1));
+  show(i64(1));
+}
+
+// The lambda's own parameter by its name, and a class of it.
+void typed()
+{
+  const auto show = []<typename V>(V value)
+  {
+    auto n = pick(value);
+    auto box = Box<V>{n};
+    auto copy = same(box);
+    std::println("typed ", sizeof(V(1) + n), " ", sizeof(same(box).held), " ", sizeof(copy.get()), " ", sizeof(same(copy).get()));
+  };
+  show(i16(1));
+  show(i64(1));
+}
+
+// In an instance of a function template the lambda is a copy that belongs to the instance, and each call has one more.
+template<typename T> void instance()
+{
+  const auto show = [](auto value)
+  {
+    auto n = pick(value);
+    std::println("instance ", sizeof(same(n)), " ", sizeof(T(1) + n), " ", sizeof(larger(T(1), T(n))));
+  };
+  show(i16(1));
+  show(T(1));
+}
+
+// A lambda in a lambda, in a loop over types, in a lambda without parameters that captures.
+void nested()
+{
+  [](auto outer)
+  {
+    auto k = pick(outer);
+    [k](auto inner)
+    {
+      auto n = pick(inner);
+      std::println("nested ", sizeof(same(n)), " ", sizeof(same(k)), " ", sizeof(same(n + k)));
+    }(i64(1));
+  }(i16(1));
+  for constexpr (typename Each : types<i8, i16, i64>)
+  {
+    auto n = pick(Each(1));
+    [&](auto value)
+    {
+      auto m = same(value);
+      std::println("loop ", sizeof(same(n)), " ", sizeof(same(m)));
+    }(i16(1));
+  }
+  [](auto value)
+  {
+    auto n = pick(value);
+    [n, m = pick(value)] { std::println("captured ", sizeof(same(n)), " ", sizeof(same(m))); }();
+  }(i64(1));
+}
+
+// Variables of other kinds: of a range-for, bound to parts, of a class that the lambda declares.
+void variables()
+{
+  const auto show = [](auto value)
+  {
+    struct Local { decltype(value) held; };
+    std::Vector<decltype(value)> all;
+    all.push_back(value);
+    for (auto each : all)
+      std::println("each ", sizeof(same(each)), " ", sizeof(same(each) + 1));
+    std::Pair<decltype(value), i8> both(value, 1);
+    auto [first, second] = both;
+    auto local = Local{value};
+    auto again = same(local);
+    std::println("variables ", sizeof(same(first)), " ", sizeof(same(second)), " ", sizeof(same(again)));
+    std::println("variables ", sizeof(same(again).held));
+  };
+  show(i16(1));
+  show(i64(1));
+}
+
+// Where a constant is asked for: an array's bound, a decltype, the constant of a call.
+void constants()
+{
+  const auto show = [](auto value)
+  {
+    auto n = pick(value);
+    i32 row[sizeof(same(n))] = {};
+    decltype(same(n)) m = n;
+    decltype(same(m)) k = m;
+    constexpr auto one = same(decltype(n)(1));
+    static_assert(sizeof(same(one)) == sizeof(n));
+    std::println("constants ", sizeof(row), " ", sizeof(k), " ", sizeof(same(one)));
+  };
+  show(i16(1));
+  show(i64(1));
+}
+
+constexpr i32 measured()
+{
+  return [](auto value) { auto n = same(value); return i32(sizeof(same(n))); }(i16(1));
+}
+
+static_assert(measured() == 2);
+
+i32 main()
+{
+  calls();
+  typed();
+  instance<i8>();
+  instance<i64>();
+  nested();
+  variables();
+  constants();
+  std::println("measured ", measured());
+  return 0;
+}

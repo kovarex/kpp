@@ -5085,10 +5085,18 @@ auto GlobalScope::Impl::walkInSignature(Node* written, const TypeContext& ctx, N
   // The parameters and locals of a function that e names, as the walk bound them, where the context does not hold them (a
   // type in a function's body typed anew under an instance's arguments where the code generator or the evaluator asks,
   // whose context has the body's aliases, not its variables): found first, as where e is written. (One the context holds,
-  // the same declaration or an instance's copy of it, stays the context's.) Until 2026-12-01 looked up past them, so
+  // the same declaration or an instance's copy of it, stays the context's, but where the walk of that one left its type open
+  // and that of e's own copy tells it: `auto n = pick(v);` of a generic lambda `[](auto v) { ... }`, whose body each call's
+  // arguments have a copy of.) Until 2026-12-01 looked up past them, so
   // `decltype(proj(std::declval<const T&>()))` of a parameter proj was no type, or a global proj's, silently.
   std::vector<std::pair<uint32_t, Decl*>> named;
   std::vector<const Node*> own; // (what a lambda in e declares, whose copy has its own: the first `v` of `[](auto v) { return v; }(v)`)
+  const auto told = [&](const Decl* d)
+  {
+    const auto known = [&](const Ty* t) { return t && t->isKnown() && !types.isDependent(t) && !containsAuto(t); };
+    return d->kind != NodeKind::VariableDecl || known(d->cachedType.load(std::memory_order_acquire)) ||
+           (static_cast<const VariableDecl*>(d)->init && known(static_cast<const VariableDecl*>(d)->init->ty));
+  };
   forEachNode(written, [&](Node* n) {
     if (n->kind == NodeKind::ParamDecl || n->kind == NodeKind::VariableDecl)
       own.push_back(n);
@@ -5107,7 +5115,8 @@ auto GlobalScope::Impl::walkInSignature(Node* written, const TypeContext& ctx, N
   {
     if (std::find(own.begin(), own.end(), d) != own.end())
       continue;
-    if (Decl* held = probe.locals.find(symbol); !held || (held != d && (held->token != d->token || held->file != d->file)))
+    if (Decl* held = probe.locals.find(symbol);
+        !held || (held != d && (held->token != d->token || held->file != d->file || (told(d) && !told(held)))))
       probe.locals.push(symbol, d);
   }
   const Ty* t = typed ? probe.walkExpr(typed) : nullptr;

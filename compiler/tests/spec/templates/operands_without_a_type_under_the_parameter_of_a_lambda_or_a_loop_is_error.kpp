@@ -1,0 +1,116 @@
+// spec: an operand that has no type with one of the arguments that a generic lambda, a `for constexpr` or a member template gets is an error for that argument alone, in an instance of a template as in plain code; one that names nothing declared there is the instance's error, whether the lambda is called or not
+// factorio: none; on 2026-12-29, in release 0.2.3609 and the next, most of these lines had the false error "an expression here has no type" of the whole instance beside theirs, or instead of it; until then the wrong uses in subscript, closure, localClass, Host, notCalled and plain compiled, silently
+// error: operands_without_a_type_under_the_parameter_of_a_lambda_or_a_loop_is_error.kpp:33: error: Bare has no operator[] that takes (int32) (in T = int8, __auto_0 = Bare)
+// error: operands_without_a_type_under_the_parameter_of_a_lambda_or_a_loop_is_error.kpp:39: error: Bare has no member 'size' (in T = int8, __auto_0 = Bare)
+// error: operands_without_a_type_under_the_parameter_of_a_lambda_or_a_loop_is_error.kpp:48: error: Bare has no operator[] that takes (int32) (in T = int8, __auto_0 = Bare)
+// error: operands_without_a_type_under_the_parameter_of_a_lambda_or_a_loop_is_error.kpp:60: error: Bare has no operator[] that takes (int32) (in T = int8, __auto_0 = Bare)
+// error: operands_without_a_type_under_the_parameter_of_a_lambda_or_a_loop_is_error.kpp:73: error: Bare has no operator[] that takes (int32) (in T = Full, Each = Bare)
+// error: operands_without_a_type_under_the_parameter_of_a_lambda_or_a_loop_is_error.kpp:83: error: Bare has no operator[] that takes (int32) (in T = int8, U = Bare)
+// error: operands_without_a_type_under_the_parameter_of_a_lambda_or_a_loop_is_error.kpp:93: error: Bare has no operator[] that takes (int32) (in T = int8, __auto_0 = Bare)
+// error: operands_without_a_type_under_the_parameter_of_a_lambda_or_a_loop_is_error.kpp:101: error: Bare has no operator[] that takes (int32) (in T = Bare)
+// error: operands_without_a_type_under_the_parameter_of_a_lambda_or_a_loop_is_error.kpp:107: error: Bare has no operator[] that takes (int32) (in __auto_0 = Bare)
+// no-warning: an expression here has no type
+// no-warning: is called, and is no function
+struct Full
+{
+  i32 x = 0;
+
+  i32 operator[](i32 i) const { return i; }
+  i32 size() const { return 1; }
+};
+
+struct Bare { i32 v = 0; };
+
+Full pick(Full value) { return value; }
+Bare pick(Bare value) { return value; }
+i32 pick(i32 value) { return value; }
+template<typename U> U same(U value) { return value; }
+i32 twice(i32 n) { return n * 2; }
+template<i32 N> struct Num { static constexpr i32 VALUE = N; };
+
+template<typename T> i32 subscript()
+{
+  const auto measure = [](auto value) { [[maybe_unused]] auto n = pick(value); return i32(sizeof(twice(n[1])) + sizeof(T)); };
+  return measure(Full()) + measure(Bare());
+}
+
+template<typename T> i32 member()
+{
+  const auto measure = [](auto value) { [[maybe_unused]] auto n = pick(value); return i32(sizeof(twice(n.size())) + sizeof(T)); };
+  return measure(Full()) + measure(Bare());
+}
+
+template<typename T> i32 closure()
+{
+  const auto measure = [](auto value)
+  {
+    [[maybe_unused]] auto inner = [value](i32) { return pick(value); };
+    return i32(sizeof(twice(inner(1)[1])) + sizeof(T));
+  };
+  return measure(Full()) + measure(Bare());
+}
+
+template<typename T> i32 localClass()
+{
+  const auto measure = [](auto value)
+  {
+    struct Local
+    {
+      decltype(pick(value)) held;
+      i32 size() const { return i32(sizeof(twice(this.held[1])) + sizeof(T)); }
+    };
+    return Local().size();
+  };
+  return measure(Full()) + measure(Bare());
+}
+
+template<typename T> i32 loop()
+{
+  i32 sum = 0;
+  for constexpr (typename Each : types<Full, Bare, T>)
+  {
+    [[maybe_unused]] auto n = pick(Each());
+    sum += noexcept(twice(n[1])) ? 1 : 2;
+  }
+  return sum;
+}
+
+template<typename T> struct Host
+{
+  template<typename U> i32 sizes(U value) const
+  {
+    [[maybe_unused]] auto n = pick(value);
+    decltype(n[1])* pointer = nullptr;
+    return (pointer ? 1 : 2) + i32(sizeof(T));
+  }
+};
+
+template<typename T> i32 constant()
+{
+  const auto measure = [](auto value)
+  {
+    [[maybe_unused]] auto n = pick(value);
+    return Num<i32(sizeof(n[1]))>::VALUE + i32(sizeof(T));
+  };
+  return measure(Full()) + measure(Bare());
+}
+
+// What names nothing that the lambda declares is told by the instance alone, whether the lambda is called or not.
+template<typename T> i32 notCalled()
+{
+  [[maybe_unused]] const auto measure = [](auto) { return i32(sizeof(twice(T()[1]))); };
+  return 1;
+}
+
+i32 plain()
+{
+  const auto measure = [](auto value) { [[maybe_unused]] auto n = pick(value); return i32(sizeof(twice(same(n)[1]))); };
+  return measure(Full()) + measure(Bare());
+}
+
+i32 main()
+{
+  i32 sum = subscript<i8>() + member<i8>() + closure<i8>() + localClass<i8>() + loop<Full>() + constant<i8>();
+  sum += Host<i8>().sizes(Full()) + Host<i8>().sizes(Bare()) + notCalled<Full>() + notCalled<Bare>() + plain();
+  return sum;
+}
