@@ -1,0 +1,50 @@
+// spec: templates/a_function_template_declared_again_in_other_words_is_one -- a declaration of a function template that names its parameters otherwise, or a type by an alias of it, declares the same template
+// found 2026-12-29: with the words of two declarations compared, so that those that say different things are two templates, these stay one: no call and no `&measure<T>` is ambiguous
+using Size = usize;
+struct Crate { using Weight = i32; i32 weight; };
+template <typename T> struct Held { };
+
+template <typename T> auto measure(const T& t) -> decltype(t.weight);
+template <typename U> auto measure(const U& other) -> decltype(other.weight);
+template <typename T> auto room(const T& t) -> decltype(Size(t.weight));
+template <typename T> auto room(const T& t) -> decltype(usize(t.weight));
+template <typename T, std::EnableIf<(sizeof(T) > 2), i32> = 0> i32 grade(const T& t);
+template <typename U, std::EnableIf<(sizeof(U) > 2), i32>> i32 grade(const U& u);
+template <typename T, template <typename> typename = Held> i32 templated(const T& t);
+template <typename U, template <typename X> typename> i32 templated(const U& u);
+template <typename T, template <typename X, X> typename... > i32 several(const T& t);
+template <typename U, template <typename Y, Y> typename... > i32 several(const U& t);
+namespace depot
+{
+  struct Box { i32 v = 0; };
+  template <typename T> concept Weighed = requires (T t) { t.weight; };
+  template <typename T> i32 shelf(const T& t, decltype(void(Box()), t.weight) = 0);
+  template <typename T> requires Weighed<T> i32 rack(const T& t);
+}
+template <typename T> i32 depot::shelf(const T& t, decltype(void(depot::Box()), t.weight) more) { return t.weight + more + 100; }
+template <typename T> requires depot::Weighed<T> i32 depot::rack(const T& t) { return t.weight + 200; }
+
+template <typename X> struct Scale
+{
+  using Value = X;
+  template <typename T> auto of(const T& t) const -> decltype(Value(t.weight));
+  template <typename T> static i32 twice(const T& t, decltype(t.weight) = 0);
+};
+template <typename Y> template <typename U> auto Scale<Y>::of(const U& u) const -> decltype(typename Scale<Y>::Value(u.weight)) { return Y(u.weight) + Y(1); }
+template <typename Y> template <typename U> i32 Scale<Y>::twice(const U& u, decltype(u.weight) more) { return 2 * u.weight + more; }
+
+template <typename T> concept One = requires { &measure<T>; &room<T>; &grade<T>; &templated<T>; &depot::shelf<T>; &depot::rack<T>; &Scale<i64>::template of<T>; &Scale<i64>::template twice<T>; };
+
+i32 main()
+{
+  const Crate crate{2};
+  std::println(One<Crate>, " ", measure(crate), " ", room(crate), " ", grade(crate), " ", templated(crate), " ", several(crate));
+  std::println(depot::shelf(crate), " ", depot::shelf(crate, 5), " ", depot::rack(crate), " ", Scale<i64>().of(crate), " ", Scale<i64>::twice(crate), " ", Scale<i64>::twice(crate, 7));
+  return 0;
+}
+
+template <typename T> auto measure(const T& t) -> decltype(t.weight) { return t.weight + 10; }
+template <typename T> auto room(const T& t) -> decltype(Size(t.weight)) { return Size(t.weight) + 20; }
+template <typename T, std::EnableIf<(sizeof(T) > 2), i32>> i32 grade(const T& t) { return t.weight + 30; }
+template <typename T, template <typename> typename> i32 templated(const T& t) { return t.weight + 40; }
+template <typename T, template <typename Z, Z> typename... > i32 several(const T& t) { return t.weight + 50; }

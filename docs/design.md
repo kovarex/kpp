@@ -296,14 +296,14 @@ Clang's model, one file at a time with every name declared before its use, canno
   a std::Function. A generic lambda whose written result or parameter's type does not form for the arguments, or one of
   whose other parameters an argument does not convert to, does not take them: `std::isInvocable` is false, a requirement
   that calls it is not met, and of several functions another is called.
-- **Two templates that differ in such an expression or value alone are two** ([temp.over.link] 4 to 6), as
-  `f(T& h, Same<decltype(h.count)>*)` and `f(T& h, Same<decltype(h.big)>*)` are, or `g(T, Num<i32(sizeof(T))>)` and
-  `g(T, Num<i32(alignof(T))>)`; what their parameters are called does not count, and a parameter of the class around one
-  is what it stands for: in a class made for Host, `Num<i32(X::COUNT + sizeof(U))>` is
-  `Num<i32(Host::COUNT + sizeof(T))>`. Each definition is its own declaration's, a call that both take is ambiguous, a
-  class's own function does not hide the other one that a using-declaration brings in, and two such alias templates of
-  one name are an error. A friend declaration of a function template lets in the one that it writes alone, with the
-  parameters, the result and the requires clause that it has there.
+- **Two templates that differ in such an expression, value or constraint alone are two** ([temp.over.link] 4 to 6), from
+  their declarations on, as `f(T& h, Same<decltype(h.count)>*)` and `f(T& h, Same<decltype(h.big)>*)` are, or
+  `g(T, Num<i32(sizeof(T))>)` and `g(T, Num<i32(alignof(T))>)`; what their parameters are called does not count, nor an
+  alias for what it names, and a parameter of the class around one is what it stands for: in a class made for Host,
+  `Num<i32(X::COUNT + sizeof(U))>` is `Num<i32(Host::COUNT + sizeof(T))>`. Each definition is its own declaration's, a
+  call that both take is ambiguous, a class's own function does not hide the other one that a using-declaration brings
+  in, and two such alias templates of one name are an error. A friend declaration of a function template lets in the one
+  that it writes alone, with the parameters, the result and the requires clause that it has there.
 - **What orders two function templates** is what their parameters deduce ([temp.deduct.partial]). A parameter, or the
   part of one, that deduces nothing counts for neither, but a template parameter that it names must be deduced by
   another: `f(T*, typename Id<T*>::Type)` is more specialized than `f(T, typename Id<T>::Type)`, while `f(A, B)` and

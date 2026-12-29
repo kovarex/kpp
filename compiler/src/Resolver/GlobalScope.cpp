@@ -2669,7 +2669,7 @@ std::vector<std::string> GlobalScope::topLevelClashes(unsigned threads)
         return false;
       decided = decided || unknown;
     }
-    return !decided || impl->writtenDifference(a, nullptr, ta, true) == impl->writtenDifference(b, nullptr, ta, true);
+    return !decided || impl->writtenDifference(a, nullptr, ta, Impl::Words::Qualified) == impl->writtenDifference(b, nullptr, ta, Impl::Words::Qualified);
   };
   // The type a top-level declaration names (a class, an enum, an alias), or null: two declarations
   // naming one type are one name (`typedef struct LoadF {...} LoadF;`, an alias written in two files).
@@ -3382,14 +3382,14 @@ Decl* GlobalScope::definitionOf(Decl* d)
         return bodies[0];
       // (several of its type: the one that writes what f does, definesDeclaration)
       if (bodies.size() > 1)
-        for (bool qualified : {true, false})
+        for (Impl::Words words : {Impl::Words::Qualified, Impl::Words::LastParts, Impl::Words::Meant})
         {
-          std::string written = impl->writtenDifference(f, nullptr, ft, qualified);
+          std::string written = impl->writtenDifference(f, nullptr, ft, words);
           std::vector<FunctionDecl*> alike;
           for (FunctionDecl* body : bodies)
-            if (impl->writtenDifference(body, nullptr, ft, qualified) == written)
+            if (impl->writtenDifference(body, nullptr, ft, words) == written)
               alike.push_back(body);
-          if (alike.size() == 1 || (qualified && !alike.empty()))
+          if (alike.size() == 1 || (words != Impl::Words::LastParts && !alike.empty()))
             return alike[0];
         }
       // (of C linkage, and defined in another namespace: linkCFunctions)
