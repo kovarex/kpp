@@ -94,7 +94,7 @@
 
   // A cached answer's collected reads replayed (replayCollected), its body runs through ranBody, its constants' initializers
   // read through readInitializer, the values it took through tookValue, the instances it left through lookInto.
-  void replayUses(const std::vector<CollectedUse>& uses);
+  void replayUses(const std::vector<CollectedUse>& uses, const void* of = nullptr); // (of: replayCollected's)
   // The instance t is looked into for whoever asks (TypeTable::lookInto). Where that leaves it, a cached answer that is being computed
   // tells its later askers. Until 2026-12-28 it did not: a static_assert that fails, in a class that a requires clause looks into, was
   // not reported for the call that asks the clause where an expansion's pattern without elements had asked it first, SILENT (spec

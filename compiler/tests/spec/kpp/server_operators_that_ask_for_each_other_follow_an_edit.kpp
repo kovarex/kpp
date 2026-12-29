@@ -1,0 +1,263 @@
+// spec: two templates `operator<<` that each ask whether another `<<` takes a type are candidates of each other's question; what a thread remembers of such an answer while it computes it is gone with the build, so an edit that gives a type the other operator changes the answers for it, and only for it
+// steps: any
+//--- step: the program
+template<typename To>
+struct Insertable
+{
+  template<typename T>
+  auto Requires(To to, T& value) -> decltype(to << value);
+};
+template<typename Concept, typename... Ts>
+char (&resolve(decltype(&Concept::Requires<Ts...>)*))[2];
+template<typename Concept, typename... Ts>
+char (&resolve(...))[1];
+template<typename Concept, typename... Args>
+constexpr bool models = sizeof(resolve<Concept, Args...>(nullptr)) == 2;
+
+struct Archive
+{
+  i32 count = 0;
+};
+struct Slot
+{
+  Archive* archive = nullptr;
+};
+template<typename T, std::EnableIf<!models<Insertable<Archive&>, T> && models<Insertable<Slot>, T>, i32> = 0>
+Archive& operator<<(Archive& archive, T& object)
+{
+  archive.count += 100;
+  Slot slot{&archive};
+  slot << object;
+  return archive;
+}
+template<typename T, std::EnableIf<models<Insertable<Archive&>, T> && !models<Insertable<Slot>, T>, i32> = 0>
+void operator<<(Slot slot, T& object)
+{
+  slot.archive->count += 1000;
+  *slot.archive << object;
+}
+
+struct First
+{
+  i32 value = 1;
+};
+struct Second
+{
+  i32 value = 2;
+};
+Archive& operator<<(Archive& archive, First& object) { archive.count += object.value; return archive; }
+void operator<<(Slot slot, Second& object) { slot.archive->count += object.value * 10; }
+
+template<typename T>
+i32 inserted()
+{
+  Archive archive;
+  Slot slot{&archive};
+  T object;
+  archive << object;
+  slot << object;
+  return archive.count;
+}
+
+i32 main()
+{
+  std::println(inserted<First>(), " ", inserted<Second>(), " ", models<Insertable<Slot>, i32*>);
+  return 0;
+}
+// expect: 1002 140 false
+//--- step: each has the other operator
+template<typename To>
+struct Insertable
+{
+  template<typename T>
+  auto Requires(To to, T& value) -> decltype(to << value);
+};
+template<typename Concept, typename... Ts>
+char (&resolve(decltype(&Concept::Requires<Ts...>)*))[2];
+template<typename Concept, typename... Ts>
+char (&resolve(...))[1];
+template<typename Concept, typename... Args>
+constexpr bool models = sizeof(resolve<Concept, Args...>(nullptr)) == 2;
+
+struct Archive
+{
+  i32 count = 0;
+};
+struct Slot
+{
+  Archive* archive = nullptr;
+};
+template<typename T, std::EnableIf<!models<Insertable<Archive&>, T> && models<Insertable<Slot>, T>, i32> = 0>
+Archive& operator<<(Archive& archive, T& object)
+{
+  archive.count += 100;
+  Slot slot{&archive};
+  slot << object;
+  return archive;
+}
+template<typename T, std::EnableIf<models<Insertable<Archive&>, T> && !models<Insertable<Slot>, T>, i32> = 0>
+void operator<<(Slot slot, T& object)
+{
+  slot.archive->count += 1000;
+  *slot.archive << object;
+}
+
+struct First
+{
+  i32 value = 1;
+};
+struct Second
+{
+  i32 value = 2;
+};
+void operator<<(Slot slot, First& object) { slot.archive->count += object.value * 10; }
+Archive& operator<<(Archive& archive, Second& object) { archive.count += object.value; return archive; }
+
+template<typename T>
+i32 inserted()
+{
+  Archive archive;
+  Slot slot{&archive};
+  T object;
+  archive << object;
+  slot << object;
+  return archive.count;
+}
+
+i32 main()
+{
+  std::println(inserted<First>(), " ", inserted<Second>(), " ", models<Insertable<Slot>, i32*>);
+  return 0;
+}
+// expect: 120 1004 false
+//--- step: the first has both
+template<typename To>
+struct Insertable
+{
+  template<typename T>
+  auto Requires(To to, T& value) -> decltype(to << value);
+};
+template<typename Concept, typename... Ts>
+char (&resolve(decltype(&Concept::Requires<Ts...>)*))[2];
+template<typename Concept, typename... Ts>
+char (&resolve(...))[1];
+template<typename Concept, typename... Args>
+constexpr bool models = sizeof(resolve<Concept, Args...>(nullptr)) == 2;
+
+struct Archive
+{
+  i32 count = 0;
+};
+struct Slot
+{
+  Archive* archive = nullptr;
+};
+template<typename T, std::EnableIf<!models<Insertable<Archive&>, T> && models<Insertable<Slot>, T>, i32> = 0>
+Archive& operator<<(Archive& archive, T& object)
+{
+  archive.count += 100;
+  Slot slot{&archive};
+  slot << object;
+  return archive;
+}
+template<typename T, std::EnableIf<models<Insertable<Archive&>, T> && !models<Insertable<Slot>, T>, i32> = 0>
+void operator<<(Slot slot, T& object)
+{
+  slot.archive->count += 1000;
+  *slot.archive << object;
+}
+
+struct First
+{
+  i32 value = 1;
+};
+struct Second
+{
+  i32 value = 2;
+};
+void operator<<(Slot slot, First& object) { slot.archive->count += object.value * 10; }
+Archive& operator<<(Archive& archive, First& object) { archive.count += object.value; return archive; }
+Archive& operator<<(Archive& archive, Second& object) { archive.count += object.value; return archive; }
+
+template<typename T>
+i32 inserted()
+{
+  Archive archive;
+  Slot slot{&archive};
+  T object;
+  archive << object;
+  slot << object;
+  return archive.count;
+}
+
+i32 main()
+{
+  std::println(inserted<First>(), " ", inserted<Second>(), " ", models<Insertable<Slot>, i32*>);
+  return 0;
+}
+// expect: 11 1004 false
+//--- step: all as it was
+template<typename To>
+struct Insertable
+{
+  template<typename T>
+  auto Requires(To to, T& value) -> decltype(to << value);
+};
+template<typename Concept, typename... Ts>
+char (&resolve(decltype(&Concept::Requires<Ts...>)*))[2];
+template<typename Concept, typename... Ts>
+char (&resolve(...))[1];
+template<typename Concept, typename... Args>
+constexpr bool models = sizeof(resolve<Concept, Args...>(nullptr)) == 2;
+
+struct Archive
+{
+  i32 count = 0;
+};
+struct Slot
+{
+  Archive* archive = nullptr;
+};
+template<typename T, std::EnableIf<!models<Insertable<Archive&>, T> && models<Insertable<Slot>, T>, i32> = 0>
+Archive& operator<<(Archive& archive, T& object)
+{
+  archive.count += 100;
+  Slot slot{&archive};
+  slot << object;
+  return archive;
+}
+template<typename T, std::EnableIf<models<Insertable<Archive&>, T> && !models<Insertable<Slot>, T>, i32> = 0>
+void operator<<(Slot slot, T& object)
+{
+  slot.archive->count += 1000;
+  *slot.archive << object;
+}
+
+struct First
+{
+  i32 value = 1;
+};
+struct Second
+{
+  i32 value = 2;
+};
+Archive& operator<<(Archive& archive, First& object) { archive.count += object.value; return archive; }
+void operator<<(Slot slot, Second& object) { slot.archive->count += object.value * 10; }
+
+template<typename T>
+i32 inserted()
+{
+  Archive archive;
+  Slot slot{&archive};
+  T object;
+  archive << object;
+  slot << object;
+  return archive.count;
+}
+
+i32 main()
+{
+  std::println(inserted<First>(), " ", inserted<Second>(), " ", models<Insertable<Slot>, i32*>);
+  return 0;
+}
+// expect: 1002 140 false

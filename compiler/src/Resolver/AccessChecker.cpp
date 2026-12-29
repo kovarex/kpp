@@ -2094,7 +2094,7 @@ auto GlobalScope::Impl::noteOwnSizeAsked(const Ty* t, bool underlying) -> bool
 
 auto GlobalScope::Impl::noteOwnSize(const EnumeratorDecl* by, const Ty* of, bool underlying, int level) -> void
 {
-  cycleCutAt = std::min(cycleCutAt, level);
+  cutAnswers(level);
   ownSizeAsked.by = by;
   ownSizeAsked.of = of;
   ownSizeAsked.underlying = underlying;

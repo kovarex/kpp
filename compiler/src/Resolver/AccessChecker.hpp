@@ -841,6 +841,7 @@
       deepestNames = names;
       deepestCalls = calls;
       deepestLevels = ++cachedLevels;
+      cutsAt(cachedLevels).evaluation = ++evaluationsBegun;
       if (cachedLevels == 1)
         outermostTrips = evaluationTrips;
       ok = cachedLevels <= maxNestedLevels && evaluationTrips - outermostTrips < maxTrips;
@@ -849,7 +850,9 @@
     }
     ~CachedEvaluation()
     {
-      --cachedLevels;
+      cutsAt(cachedLevels).evaluation = 0;
+      if (--cachedLevels == 0 && anyUnderWay)
+        forgetUnderWay();
       cycleCutAt = std::min(outerCut, cycleCutAt);
       deepestNames = std::max(outerNames, deepestNames);
       deepestCalls = std::max(outerCalls, deepestCalls);
@@ -923,12 +926,38 @@
   };
   static thread_local std::vector<TypeInProgress> typesInProgress;
   static thread_local int cycleCutAt;
+  // What cuts were made at each level, by a count of this thread's (cutClock): the last one through the evaluation of that level itself,
+  // which goes on as long as it does, and the last one through anything else that began there, which may end before it.
+  struct CutsAt
+  {
+    uint64_t evaluation; // the CachedEvaluation of that level that goes on, by a number that no other has (0: none does)
+    uint64_t own;
+    uint64_t other;
+  };
+  static constinit thread_local CutsAt cutLevels[maxNestedLevels + 2];
+  static constinit thread_local uint64_t cutClock;
+  static constinit thread_local uint64_t evaluationsBegun;
+  static constinit thread_local bool anyUnderWay; // (AnswersUnderWay)
+  static CutsAt& cutsAt(int level) { return cutLevels[std::min(level, maxNestedLevels + 1)]; }
+  // What is computed is cut short by something that began at that level, 0 where nobody around it is to keep what it computed.
+  static void cutAnswers(int level)
+  {
+    cycleCutAt = std::min(cycleCutAt, level);
+    cutsAt(level).other = ++cutClock;
+  }
   // What began at that level, for the same arguments, is asked for again: a cycle, cut there. The base clauses that this thread has begun
   // to read since are on the way round (goRound). (What is cut for another reason, a bound met or a lookup's guard, which
   // knows a declaration alone, not its arguments, tells no cycle.)
   void cutCycle(int level)
   {
+    cutAnswers(level);
+    goRound(level);
+  }
+  // The same of what the evaluation of that level computes itself.
+  void cutEvaluation(int level)
+  {
     cycleCutAt = std::min(cycleCutAt, level);
+    cutsAt(level).own = ++cutClock;
     goRound(level);
   }
   // A lookup's guard cuts it short (lookupCuts): what it asks for began at that level, 0 where another thread decides that it is cut.

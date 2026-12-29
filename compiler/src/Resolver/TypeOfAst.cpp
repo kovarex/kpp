@@ -742,7 +742,7 @@ auto GlobalScope::Impl::toldOfUse(const TemplateUse& use, UseAsked asked, const 
   for (const UseInProgress& u : usesInProgress)
     if (u.asked == asked && u.use->of == use.of && u.use->written == use.written && sameArguments(&u.use->subst, &use.subst))
     {
-      cutCycle(u.level);
+      cutEvaluation(u.level);
       return cut;
     }
   LayoutOfItsOwn layout;

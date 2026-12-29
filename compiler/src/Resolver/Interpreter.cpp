@@ -434,7 +434,7 @@ auto GlobalScope::Impl::forgetComputedAnswers(const std::function<bool(const Col
   uncachedConstLayouts.clear(); // (no asker finds one again)
 }
 
-auto GlobalScope::Impl::replayUses(const std::vector<CollectedUse>& uses) -> void
+auto GlobalScope::Impl::replayUses(const std::vector<CollectedUse>& uses, const void* of) -> void
 {
   // (a run's use is a function's body, a constant's initializer or an enumerator's written value, by its declaration)
   auto ran = [&](const void* what)
@@ -463,7 +463,7 @@ auto GlobalScope::Impl::replayUses(const std::vector<CollectedUse>& uses) -> voi
     return;
   }
   // (names and uses that this unit and collection took from it already: nothing is new, and no one else is told of them)
-  if (!constHooks() && !layoutsUnderWay && !measuredInto && replayedWhole(uses))
+  if (!constHooks() && !layoutsUnderWay && !measuredInto && replayedWhole(uses, of))
     return;
   bool told = false;
   for (const auto& [kind, what] : uses)
@@ -495,7 +495,7 @@ auto GlobalScope::Impl::replayUses(const std::vector<CollectedUse>& uses) -> voi
       lookInto(static_cast<const Ty*>(what));
       told = told || !TypeTable::isLookedInto(static_cast<const Ty*>(what)); // (left again: the unit's next asker may be another)
     }
-  replayCollected(uses, told);
+  replayCollected(uses, told, of);
 }
 
 auto GlobalScope::Impl::tookValue(const TakenValue& taken) -> void
@@ -763,7 +763,7 @@ auto GlobalScope::Impl::declaredUnderlying(const Ty* t, const Subst* local, Enum
         {
           if (!evaluation.tripped() && !evaluation.cutFromOutside())
             continue;
-          cycleCutAt = 0;
+          cutAnswers(0);
           return nullptr;
         }
         // (One that a template's body declares as written is an int in the template's own walk, whatever its values: they may name the

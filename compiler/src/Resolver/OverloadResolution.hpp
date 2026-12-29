@@ -803,7 +803,7 @@
       return compute();
     if (askedNesting() >= maxAsked)
     {
-      cycleCutAt = std::min(cycleCutAt, 0);
+      cutAnswers(0);
       return compute();
     }
     const Restore nesting(askedNesting(), askedNesting()++);

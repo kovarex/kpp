@@ -106,6 +106,18 @@ What the arguments that a partial specialization writes convert to is kept in th
 match of a name of its template asks for them. An answer that was computed while the values of an enumeration that it
 names are still being found, before its size is known, is not kept.
 
+### Answers under way
+
+A computation that meets itself again, a declaration's type asked for while that type is computed, has no answer there,
+and what is computed with that is the answer for the way its asker came alone: asked from the top, it can be another. A
+cycle cuts such an answer from outside, and no cache keeps it. But the computations around it ask it again and again:
+two templates `operator<<(Archive&, T&)` that each ask whether some other `<<` takes a T are candidates of each other's
+question, and each step of an overload resolution asks for a candidate's signature anew. So a thread keeps such an
+answer for itself for as long as the computation that cut it goes on (Resolver/AnswersUnderWay.hpp): whoever asks again
+within it comes by the same way, reads what computing the answer read, and is cut where that was cut. An answer that is
+not known is kept in the same way until the thread's outermost computation ends. This holds for declared types and for
+the values of variable templates.
+
 ### Inlining trivial functions
 
 A debug build compiles at -O0, where LLVM inlines nothing across modules, so calls of small accessors (`move`,
