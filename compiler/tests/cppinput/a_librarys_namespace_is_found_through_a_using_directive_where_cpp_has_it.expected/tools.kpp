@@ -1,0 +1,2 @@
+private using namespace files;
+inline std::String Stem(const std::String& name) { return path(name).stem().string(); }

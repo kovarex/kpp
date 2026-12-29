@@ -4164,6 +4164,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   // them, and the file converter removes them, FileConverter::collectDirectiveRanges. A header's in a namespace are every
   // file's; a header's at file scope, which this collects none of, is private to it and its readers, below.)
   std::map<std::string, std::set<std::string>> writtenDirectives;
+  std::set<std::string> namespaceAliases; // (the program's other names of namespaces, `namespace fs = std::filesystem;`, by their keys)
   std::map<const ConvertInput*, std::map<std::string, std::set<std::string>>> sourceDirectives, headerDirectives;
   for (const ConvertInput& in : inputs)
     if (in.parsed && !in.parsed->isImported)
@@ -4183,6 +4184,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         for (const auto& [scope, names] : aliases)
         {
           scopeNames[scope];
+          namespaceAliases.insert(scope);
           namespaceFiles[scope].push_back(uint32_t(&in - inputs.data()));
           (source ? written : writtenDirectives)[scope].insert(names.begin(), names.end());
         }
@@ -4271,13 +4273,14 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     // through them a directive after them may find its own (namespaceNominated). Each header's once asked.
     std::map<size_t, std::vector<std::string>> fileScopeKeys;
     std::function<const std::vector<std::string>&(size_t)> fileScopeKeysOf;
-    // The namespace that a header's using-directive at file scope names; none for std's. own: those before it in the header.
+    // The namespace that a header's using-directive at file scope names; of std's only one that stays (keptNamespaceOfStd). own:
+    // those before it in the header.
     auto fileScopeNamespace = [&](size_t h, const UsingDirectiveDecl* d, const std::vector<std::string>& own) -> std::string
     {
       const std::string name = nameText(d->name, symbols);
       const std::string_view bare = std::string_view(name).substr(name.compare(0, 2, "::") == 0 ? 2 : 0);
       if (bare == "std" || bare.compare(0, 5, "std::") == 0)
-        return std::string();
+        return keptNamespaceOfStd(bare) ? std::string(bare) + "::" : std::string();
       std::vector<std::pair<std::string, std::string>> directives;
       auto see = [&](const std::vector<std::string>& keys)
       {
@@ -5572,6 +5575,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     fc.namespaceFunctionDecls = &namespaceFunctionDecls;
     fc.macroNamespaceFunctions = &macroNamespaceFunctions;
     fc.inlineNamespaces = &inlineNamespaces;
+    fc.namespaceAliases = &namespaceAliases;
     fc.variableTemplateNames = &variableTemplateNames;
     fc.fmtFormatFunctions = &fmtFormatFunctions;
     fc.fmtFormatFunctionNames = &fmtFormatFunctionNames;
