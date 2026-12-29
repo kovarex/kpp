@@ -2170,6 +2170,27 @@
                             P(static_cast<BinaryExpr*>(binary->rhs)->op) != P::Plus && P(static_cast<BinaryExpr*>(binary->rhs)->op) != P::Minus &&
                             P(static_cast<BinaryExpr*>(binary->rhs)->op) != P::Star && P(static_cast<BinaryExpr*>(binary->rhs)->op) != P::Slash &&
                             P(static_cast<BinaryExpr*>(binary->rhs)->op) != P::Percent);
+              // (the program's own operator<< may take a std::string on its left too: then the library's is called by
+              // its name. Until 2026-12-29 `out += text` in such an operator called the operator itself, without end.)
+              if (ownAppendFoundAt(toks[op].offset, rhsType))
+              {
+                const uint32_t before = endOffset(op - 1);
+                const std::string_view between = std::string_view(in.text).substr(before, toks[op].offset - before);
+                const bool blank = between.find_first_not_of(' ') == std::string_view::npos;
+                insertBefore(toks[firstTokenOf(binary->lhs)].offset, "std::operator<<(");
+                replace(blank ? before : toks[op].offset, blank ? endOffset(op) - before : toks[op].length, ",");
+                if (asChar || cText)
+                  insertBefore(toks[end].offset, ")");
+                insertBefore(toks[end].offset, ")");
+                if (asChar || cText)
+                  insertBefore(toks[rhsFirst].offset, asChar ? "char(" : "std::StringView(");
+                counts.add("std::string += written std::operator<<(s, x) beside an operator<< of the program's");
+                parenthesizeComparedComparisons(binary, false);
+                walkExpr(binary->lhs, owner);
+                walkExpr(binary->rhs, owner);
+                parenthesizeComparedComparisons(binary, true);
+                break;
+              }
               replace(toks[op].offset, toks[op].length, "<<");
               if (asChar || cText || loose)
               {

@@ -2228,6 +2228,89 @@
       }
       return isStdStringType(plainTypeOf(e));
     }
+    // Whether `text << right`, as `text += right` of a std::string at offset is written, may call an operator<< of the
+    // program's: one of a namespace around it, one that a using-directive there finds, or one of the right side's class or its
+    // namespace, which takes a std::string on its left, by a template's parameter too, and the right side or what that
+    // converts to. The library's takes a Text, whose pieces come after every conversion (design.md 14).
+    bool ownAppendFoundAt(uint32_t offset, Type* right)
+    {
+      if (!namespaceOperators)
+        return false;
+      const Decl* given = namedTypeDecl(right);
+      if (given && given->kind != NodeKind::ClassDecl)
+        given = nullptr;
+      // (the class of the right side's type, or one of its bases)
+      std::function<bool(const Decl*, const Decl*, int)> derives = [&](const Decl* from, const Decl* to, int depth)
+      {
+        if (!from || from->kind != NodeKind::ClassDecl || depth > 8)
+          return false;
+        const Span<ClassDecl::Base>& bases = static_cast<const ClassDecl*>(from)->bases;
+        return from == to || std::any_of(bases.begin(), bases.end(), [&](const ClassDecl::Base& base)
+                             {
+                               return derives(namedTypeDecl(base.type), to, depth + 1);
+                             });
+      };
+      auto converts = [&](const Decl* to)
+      {
+        const Span<Decl*>& members = static_cast<const ClassDecl*>(to)->members;
+        return std::any_of(members.begin(), members.end(), [&](Decl* m)
+        {
+          return m->kind == NodeKind::FunctionDecl && (m->flags & DF_Constructor) && !(m->flags & DF_Explicit) &&
+                 convertingConstructor(static_cast<FunctionDecl*>(m));
+        });
+      };
+      auto takes = [&](const FunctionDecl* f)
+      {
+        if (f->name.empty() || f->name.last().special != 2 || P(f->name.last().opToken) != P::Shl || f->params.size() != 2 ||
+            f->params[0]->kind != NodeKind::ParamDecl || f->params[1]->kind != NodeKind::ParamDecl)
+          return false;
+        Type* left = static_cast<ParamDecl*>(f->params[0])->type;
+        const Decl* leftDecl = namedTypeDecl(left);
+        if (!isStdStringType(left) && !(leftDecl && leftDecl->kind == NodeKind::TemplateParamDecl))
+          return false;
+        const Decl* taken = namedTypeDecl(static_cast<ParamDecl*>(f->params[1])->type);
+        return !taken || (taken->kind != NodeKind::ClassDecl && taken->kind != NodeKind::EnumDecl) ||
+               (taken->kind == NodeKind::ClassDecl && (derives(given, taken, 0) || converts(taken)));
+      };
+      std::vector<std::string> pending;
+      std::set<std::string> seen;
+      auto look = [&](const std::string& space)
+      {
+        if (seen.insert(space).second)
+          pending.push_back(space);
+      };
+      for (std::string space = namespaceAround(offset); !space.empty(); space = keyAround(space))
+        look(space);
+      look("");
+      for (const DirectiveRange& r : directiveRanges)
+        if (r.begin <= offset && offset < r.end)
+          look(r.key);
+      if (given)
+      {
+        std::string space;
+        for (const std::string& name : namespaceNamesAround(given, symbols))
+          space = namespaceKey(space, name);
+        look(space);
+        for (const Decl* m : static_cast<const ClassDecl*>(given)->members)
+          if ((m->flags & DF_Friend) && m->kind == NodeKind::FunctionDecl && takes(static_cast<const FunctionDecl*>(m)))
+            return true;
+      }
+      while (!pending.empty())
+      {
+        const std::string space = std::move(pending.back());
+        pending.pop_back();
+        if (auto own = namespaceOperators->find(space);
+            own != namespaceOperators->end() && std::any_of(own->second.begin(), own->second.end(), takes))
+          return true;
+        if (namespaceDirectives)
+          if (auto nominated = namespaceDirectives->find(space); nominated != namespaceDirectives->end())
+            for (const std::string& next : nominated->second)
+              look(next);
+        for (const std::string& next : inlineNamespacesOf(space))
+          look(next);
+      }
+      return false;
+    }
     // Whether a type is an integer other than char, which C++ appends to a std::string as one char and
     // kpp's `<<` as its digits (unsigned char, uint8_t, int...).
     bool isNonCharInteger(Type* type, int depth = 0)

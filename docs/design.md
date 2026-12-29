@@ -2350,8 +2350,9 @@ one after another, with nothing parsed.
 - **`<<` chains appends**, as a serialiser's saving does (`>>` stays the reading direction): `out << left << " = " <<
   right;` calls each piece's `appendTo` on `out` and returns `out`. **`<<` is the only append**: String has no `+=`,
   so `s += 65` cannot be read as a character or as "65"; the converter writes C++'s `std::string +=` as `<<` (`out <<
-  char(x)` where C++ appended an integer as a character). A `<<` chain into a String mixed with `&`, `|` or `^` without
-  parentheses is a compile error, since `&` binds looser than `<<`.
+  char(x)` where C++ appended an integer as a character), and as a call, `std::operator<<(out, x)`, where an
+  `operator<<` of the program's takes a string on its left too, which C++'s `+=` never calls. A `<<` chain into a String
+  mixed with `&`, `|` or `^` without parentheses is a compile error, since `&` binds looser than `<<`.
 - **`a + b` stays** for one-liners: a new String, when one side is a String or StringView and the other has `appendTo`
   (`String s = "x = " + equation;`), or when both sides are C text: string literals, char arrays or char pointers
   (`"names." + kind.str()`, `p + q`), so joining two strings never depends on whether one is C text. The library's

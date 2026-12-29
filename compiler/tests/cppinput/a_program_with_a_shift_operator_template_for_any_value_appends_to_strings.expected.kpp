@@ -1,0 +1,50 @@
+// cppinput: so in a program whose operator<< is a template that takes any value, or whatever stands on its left (until
+// 2026-12-29 `out += textOf(value)` in the first was a call of that operator itself, for the std::String).
+
+private std::String textOf(i32 value) { return value == 1 ? "one" : "many"; }
+private std::String textOf(const char* value) { return value[0] == 'd' ? "d!" : "?"; }
+
+namespace values
+{
+template <typename T>
+std::String& operator<<(std::String& out, const T& value)
+{
+  std::operator<<(out, '<');
+  return std::operator<<(out, textOf(value));
+}
+
+private std::String made()
+{
+  std::String text;
+  text << 1 << 2;
+  std::operator<<(text, " and ");
+  text << "d";
+  return text;
+}
+}
+
+namespace anywhere
+{
+template <typename Out, typename T>
+Out& operator<<(Out& out, const T& value)
+{
+  out.append(textOf(value));
+  return out;
+}
+
+private std::String made()
+{
+  std::String text;
+  text << 1 << 2;
+  std::operator<<(text, "d");
+  text << "d";
+  return text;
+}
+}
+
+i32 main()
+{
+  if (values::made() != "<one<many and <d!")
+    return 1;
+  return anywhere::made() == "onemanydd!" ? 0 : 2;
+}

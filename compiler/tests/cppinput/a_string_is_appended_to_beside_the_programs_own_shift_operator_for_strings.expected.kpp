@@ -1,0 +1,58 @@
+// cppinput: `out += text` of a std::String in a program that has an operator<< of its own for a std::String calls the
+// library's operator (until 2026-12-29 it was written `out << text`, which called the program's: in that operator
+// itself without end)
+
+std::String& operator<<(std::String& out, const std::String& text)
+{
+  std::operator<<(out, '[');
+  std::operator<<(out, text);
+  std::operator<<(out, "]");
+  return out;
+}
+
+struct Name
+{
+  std::String text;
+  friend std::String& operator<<(std::String& out, const Name& name)
+  {
+    std::operator<<(out, "name ");
+    std::operator<<(out, name.text);
+    return out;
+  }
+};
+
+private std::String joined(const char* first, bool yes, u8 last)
+{
+  std::String out;
+  std::operator<<(out, std::StringView(first));
+  std::operator<<(out, std::StringView(yes ? "+" : "-"));
+  std::operator<<((std::operator<<(out, 'a')), 'b');
+  std::operator<<(out, char(last));
+  std::String* there = &out;
+  std::operator<<(*there, std::String("end") + "!");
+  return out;
+}
+
+struct Holder
+{
+  std::String texts[2];
+  void add(const std::String& text) { std::operator<<(this->texts[1], text); std::operator<<(this->texts[0], this->texts[1]); }
+};
+
+i32 main()
+{
+  std::String all;
+  all << std::String("one");
+  all << Name{"two"};
+  std::operator<<(all, "three");
+  std::StringView view = " four";
+  std::operator<<(all, view);
+  if (all != "[one]name twothree four")
+    return 1;
+  if (joined("x", true, 'c') != "x+abcend!")
+    return 2;
+  Holder holder;
+  holder.add("p");
+  holder.add("q");
+  return holder.texts[0] == "ppq" && holder.texts[1] == "pq" ? 0 : 3;
+}
