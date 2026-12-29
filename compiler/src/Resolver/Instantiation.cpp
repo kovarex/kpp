@@ -4535,11 +4535,12 @@ auto GlobalScope::Impl::convertTypeNow(Type* t, const TypeContext& ctx, int dept
       if (l.openPart)
       {
         // `typename Traits<T>::Type::Own`, `typename Policy::Own` with `using Policy = typename Select<T>::Type;`: the Own of whichever class the
-        // arguments make of the qualifier. (Not where the qualifier is a class that no specialization stands for, whatever its arguments:
-        // `typename Outer<T>::Inner`.) Until 2026-12-27 the one that the primary templates give, silently, where Own is no template's
-        // member: a function's result `typename Traits<T>::Type::Own` was that for every T.
+        // arguments make of the qualifier, and nothing is deduced from it ([temp.deduct.type] 5.1). Until 2026-12-27 the one that the primary
+        // templates give, silently, where Own is no template's member: a function's result `typename Traits<T>::Type::Own` was that for every
+        // T. Until 2026-12-29 so where no specialization stands for the qualifier: `typename Outer<i32>::Inner<T>::Type` was the T that
+        // Inner says, deduced from the argument.
         const Ty* qualifier = namePrefixType(n, n->name.parts.size() - 1, ctx, depth);
-        if (qualifier && (qualifier->kind == TyKind::DependentMember || specializationMayStandFor(qualifier, depth)))
+        if (qualifier && (qualifier->kind == TyKind::DependentMember || (qualifier->kind == TyKind::Class && types.isDependent(qualifier))))
           return openMember(qualifier, n->name.last(), ctx, depth);
       }
       if ((n->name.parts.size() > 1 || n->name.typeQualifier) && !n->name.last().hasTemplateArgs && foundInjectedClass(l))

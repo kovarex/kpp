@@ -1,0 +1,94 @@
+// spec: a parameter whose type is a member of a class that a template's parameter decides deduces nothing from its argument ([temp.deduct.type] 5.1), whatever stands before the member: a class template, a member template of a class or of another template's instance, an alias of one, a class in one; the parameter comes from another argument, from what the call writes, or the function is no candidate
+// found 2026-12-29: beside Unreal's Lyra (its delegates); `typename Outer<i32>::Inner<T>::Type` was what the unspecialized Inner writes, T, so that `only(n)` called the template instead of `only(...)`, silently, and `remove(&this, &Listener::heard)` below, in a const function, had no function that took it: T was const Listener from one argument and Listener from the other
+template <typename A, typename B> struct Two { A a; B b; };
+template <typename U> struct Id
+{
+  using Type = U;
+  using Pointer = U*;
+  struct Part { U u; };
+  template <typename V> using With = V;
+  template <typename V> struct In { V v; };
+  struct Nest { using Type = U; };
+};
+template <typename O> struct Outer { template <typename U> struct Inner { using Type = U; using Pointer = U*; struct Part { U u; }; template <typename V> using Pair = Two<U, V>; }; };
+struct Plain { template <typename U> struct Inner { using Type = U; }; };
+template <typename U> using Alias = Id<U>;
+template <typename U> using Deep = Outer<i64>::Inner<U>;
+template <typename U> struct Uses { using Self = Id<U>; };
+using Fixed = Outer<i32>;
+
+template <typename T> constexpr i32 only(i32 (*)[1], typename Outer<i32>::template Inner<T>::Type) { return 1; }
+constexpr i32 only(i32 (*)[1], ...) { return 2; }
+template <typename T> constexpr i32 only(i32 (*)[2], typename Outer<T>::template Inner<i32>::Pointer) { return 1; }
+constexpr i32 only(i32 (*)[2], ...) { return 2; }
+template <typename T> constexpr i32 only(i32 (*)[3], typename Plain::template Inner<T>::Type) { return 1; }
+constexpr i32 only(i32 (*)[3], ...) { return 2; }
+template <typename T> constexpr i32 only(i32 (*)[4], typename Alias<T>::Type) { return 1; }
+constexpr i32 only(i32 (*)[4], ...) { return 2; }
+template <typename T> constexpr i32 only(i32 (*)[5], typename Deep<T>::Part) { return 1; }
+constexpr i32 only(i32 (*)[5], ...) { return 2; }
+template <typename T> constexpr i32 only(i32 (*)[6], typename Uses<T>::Self::Type) { return 1; }
+constexpr i32 only(i32 (*)[6], ...) { return 2; }
+template <typename T> constexpr i32 only(i32 (*)[7], typename Id<T>::Nest::Type) { return 1; }
+constexpr i32 only(i32 (*)[7], ...) { return 2; }
+template <typename T> constexpr i32 only(i32 (*)[8], typename Id<T>::template With<T>) { return 1; }
+constexpr i32 only(i32 (*)[8], ...) { return 2; }
+template <typename T> constexpr i32 only(i32 (*)[9], typename Id<T>::template In<i32>) { return 1; }
+constexpr i32 only(i32 (*)[9], ...) { return 2; }
+template <typename T> constexpr i32 only(i32 (*)[10], const Two<i32, typename Fixed::Inner<T>::Type>&) { return 1; }
+constexpr i32 only(i32 (*)[10], ...) { return 2; }
+// (what names the class itself deduces: `Outer<i32>::Inner<T>`, and an alias template of a class that is known)
+template <typename T> constexpr i32 only(i32 (*)[11], Outer<i32>::Inner<T>) { return 1; }
+constexpr i32 only(i32 (*)[11], ...) { return 2; }
+template <typename T> constexpr i32 only(i32 (*)[12], Id<i8>::With<T>) { return 1; }
+constexpr i32 only(i32 (*)[12], ...) { return 2; }
+template <i32 K> constexpr i32 (*at)[K] = nullptr;
+
+template <typename T> i32 beside(T, typename Outer<i32>::template Inner<T>::Type) { return i32(sizeof(T)); }
+template <typename T> i32 beside(T, ...) { return -1; }
+template <typename T> i32 order(T, typename Outer<i32>::template Inner<T>::Type) { return 1; }
+template <typename T> i32 order(T, T) { return 2; }
+template <typename T> struct Made { i32 v = i32(sizeof(T)); Made(typename Outer<T>::template Inner<T>::Type) {} };
+template <typename T> i32 alone(typename Outer<i32>::template Inner<T>::Pointer) { return i32(sizeof(T)); }
+template <typename X> constexpr bool called = requires(X x) { alone(x); };
+template <typename X> constexpr bool addressed = requires(i32 (*p)(X)) { p = &alone; };
+template <typename X> constexpr bool made = requires(X x) { Made(x); };
+template <typename O> struct Has
+{
+  using Of = Outer<O>;
+  template <typename T> i32 m(typename Of::template Inner<T>::Type) const { return 1; }
+  i32 m(...) const { return 2; }
+  template <typename T> auto pair(T t, typename Of::template Inner<T>::Type u) const -> typename Of::template Inner<T>::template Pair<i8> { return {T(t + u), 7}; }
+};
+
+struct Event
+{
+  template <typename C> struct Resolver { using Method = void (C::*)(i32); };
+  template <typename C> i32 remove(C* c, typename Event::Resolver<C>::Method m) { return c && m ? 1 : 0; }
+};
+struct Listener
+{
+  Event* event;
+  void heard(i32) {}
+  i32 off() const { return this.event->remove(&this, &Listener::heard); }
+};
+
+i32 main()
+{
+  i32 n = 1;
+  Outer<i64>::Inner<i32>::Part part{1};
+  Id<i32>::In<i32> in{1};
+  Outer<i32>::Inner<i32> inner;
+  std::println(only(at<1>, n), only(at<2>, &n), only(at<3>, n), only(at<4>, n), only(at<5>, part), only(at<6>, n), only(at<7>, n), only(at<8>, n), only(at<9>, in),
+               only(at<10>, Two<i32, i32>{1, 2}), " ", only(at<11>, inner), only(at<12>, n));
+  constexpr i32 k = only(at<1>, 5) * 10 + only(at<8>, 5);
+  std::println(k, " ", only<i32>(at<1>, n), only<i32>(at<2>, &n), only<i32>(at<5>, part), only<i32>(at<8>, n), only<i32>(at<9>, in));
+  std::println(beside(i64(1), n), " ", beside(i8(1), n), " ", order(n, n), " ", alone<i32>(&n), " ", Made<i16>(4).v);
+  std::println(called<i32*>, " ", addressed<i32*>, " ", made<i32>);
+  Has<i8> has;
+  std::println(has.m(n), has.m<i32>(n), " ", has.pair(i64(40), 2).a, " ", has.pair(i64(40), 2).b);
+  Event event;
+  Listener listener{&event};
+  std::println(listener.off());
+  return 0;
+}
