@@ -304,6 +304,9 @@ Clang's model, one file at a time with every name declared before its use, canno
   call that both take is ambiguous, a class's own function does not hide the other one that a using-declaration brings
   in, and two such alias templates of one name are an error. A friend declaration of a function template lets in the one
   that it writes alone, with the parameters, the result and the requires clause that it has there.
+- **A plain function and a template of its type are two as well**, and so are two templates whose headers have other
+  parameters: `static i32 make();` and `template <typename T> static i32 make();` of one class have each the definition
+  that has its header.
 - **What orders two function templates** is what their parameters deduce ([temp.deduct.partial]). A parameter, or the
   part of one, that deduces nothing counts for neither, but a template parameter that it names must be deduced by
   another: `f(T*, typename Id<T*>::Type)` is more specialized than `f(T, typename Id<T>::Type)`, while `f(A, B)` and
