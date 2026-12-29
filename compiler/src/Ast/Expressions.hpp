@@ -93,11 +93,12 @@ struct DefaultArgumentExpr : Expr { uint32_t param = 0; };
 // apart: `Build(forward<A>(a)...)` given (MapPosition, BuildMode) as `Build(<a's element 0>, <default>, <a's element 1>)`.
 // pattern: the expansion's (a forward, move or name of the parameter pack, evaluated once); index: the element; ty: its type.
 struct PackElementExpr : Expr { Expr* pattern = nullptr; uint32_t index = 0; };
-// nameof(x): the last name of x as a string literal. Without an operand: text's spelling (the parser's `__kpp_text X`, design.md
+// nameof(x): the last name of x as a string literal, text (of `p.[m]`, the member's, which the walk of each element writes:
+// UINT32_MAX until then). Without an operand: `__func__`'s, or text's spelling (the parser's `__kpp_text X`, design.md
 // 8.7). GCC's and clang's `__PRETTY_FUNCTION__` in a function's body: pretty is the function whose body it is in (in a lambda's
 // body, lambda is that lambda, and nestedLambda says it is in another lambda's body of the same function), text clang's for
 // the instance walked, which the walk writes (Walker::prettyFunctionText): UINT32_MAX until then, and where clang's text is
-// out of the walk's reach (an error there).
+// out of the walk's reach (an error there). Each is typed as the lvalue it is, `const char(&)[N]`.
 struct NameofExpr : Expr
 {
   Expr* operand;
