@@ -26755,6 +26755,10 @@ auto GlobalScope::Impl::Walker::whenHolds(Decl* d) -> bool
   if (!activeSubst && (impl.converting || (inGenericTemplate() && !configCondition(d->when))))
     return true; // (a template's own walk decides only a condition of config constants and literals)
   std::optional<bool> known = impl.constCondition(d->when, ctx(), 0);
+  // (a generic lambda's in a template: walked for an instance's arguments, or for a call's in the template's own walk, which say
+  // nothing of the other's parameters. Until 2026-12-29 each `when` there was the error below.)
+  if (!known && activeSubst && inGenericTemplate())
+    return true;
   if (!known)
   {
     impl.reportCheckerError(file, d->when->token, "a when condition is a constant expression, as if constexpr's (design.md 19)");
