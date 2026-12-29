@@ -526,7 +526,8 @@
       return std::string();
     }
     // A namespace's ScopeNames key as it is written before a name at offset, so that kpp finds that namespace: after `::` where a
-    // namespace, a class or a template around the code, any file's, declares a namespace or a type of its first name.
+    // namespace, a class or a template around the code, any file's, declares a namespace or a type of its first name, or a
+    // using-directive before the code finds one.
     std::string writtenAt(const std::string& key, uint32_t offset) const
     {
       if (key.compare(0, 2, "::") == 0)
@@ -540,6 +541,10 @@
       for (const ScopeRange& r : scopeRanges)
         if (r.begin <= offset && offset < r.end)
           if (auto declared = names.find(r.key); declared != names.end() && declared->second.count(first))
+            return "::" + key;
+      for (const auto* ranges : {&readRanges, &leakedRanges})
+        for (const LeakedRange& r : *ranges)
+          if (r.begin <= offset && offset < r.end && namespaceFinds(r.key, first, true))
             return "::" + key;
       return key;
     }
@@ -5426,12 +5431,9 @@
     struct OwnStdSpecialization { uint32_t first, end, name; std::string libraryName; };
     std::vector<OwnStdSpecialization> ownStdSpecializations;
     const std::vector<StdNamesFound>* headerStdNames = nullptr;
-    // The program's namespaces of a name that a namespace declares inside another namespace of the name's (Blender's
-    // blender::ed::animrig and blender::animrig), by the name, as ScopeNames keys, and those of them this file's
-    // translation unit declares, in the file and the headers it includes, directly or not (convertToKpp): where C++ finds
-    // a namespace of such a name further out than kpp does (namespaceAsTranslationUnitFinds).
-    const std::map<std::string, std::set<std::string>>* nestedNamespaces = nullptr;
-    const std::set<std::string>* visibleNamespaces = nullptr;
+    // The names that two of the program's namespaces have, or a namespace and a type (convertToKpp): where C++ may find another
+    // of them than kpp does (namespaceAsTranslationUnitFinds).
+    const std::unordered_set<std::string>* sharedNamespaceNames = nullptr;
     // The token after the block that has a `using namespace std::chrono;` (0: none), where std::chrono's names are
     // found bare.
     uint32_t chronoUsingEnd = 0;
@@ -6206,6 +6208,13 @@
           return false;
       return true;
     }
+    // Of ofName, the functions of one name in one namespace: one that its file only declares is its definitions', which are the
+    // file's own together.
+    bool seenFromOtherFiles(const FunctionDecl* f, const std::vector<const FunctionDecl*>& ofName) const
+    {
+      return seenFromOtherFiles(f) && (f->body || std::none_of(ofName.begin(), ofName.end(), [&](const FunctionDecl* other)
+                                                               { return other->file == f->file && ownFunctions && ownFunctions->count(other); }));
+    }
     // The functions of <cmath> whose bare calls the token pass writes with `std::`.
     static const std::set<std::string_view>& cMathWrittenStd()
     {
@@ -6247,21 +6256,25 @@
     // key, "" the global one), each as it is written before the name (`::`, `lib::`): that one, where this file's translation
     // unit declares the name in it before offset, the ones of what the using-declarations in it name, and the ones that the
     // using-directives whose names are found at its level do ([basic.lookup.unqual], [namespace.udir] 2). library: whether a
-    // using-declaration names the library's there.
-    std::set<std::string> namespacesFoundAt(const std::string& scope, const std::string& name, uint32_t offset, bool& library) const
+    // using-declaration names the library's there. typeAlone: namespacesFound's.
+    std::set<std::string> namespacesFoundAt(const std::string& scope, const std::string& name, uint32_t offset, bool& library, bool typeAlone = false) const
     {
       std::set<std::string> found;
       auto declares = [&](const std::string& space)
-      { return namespaceNameFiles->count(space + name) && unitDeclares(space, name) && !declaredLaterHere(space, name, offset); };
+      {
+        return namespaceNameFiles->count(space + name) && (!typeAlone || typeNamedIn(space, name)) && unitDeclares(space, name) &&
+               !declaredLaterHere(space, name, offset);
+      };
       const std::vector<std::string> within = scope.empty() ? std::vector<std::string>() : inlineNamespacesOf(scope); // (whose names are its own)
       if (!scope.empty() && (declares(scope) || std::any_of(within.begin(), within.end(), declares)))
         found.insert(scope);
-      if (scope.empty() && globalFunctionFiles && globalFunctionFiles->count(name) && unitDeclaresGlobalFunction(name) &&
+      if (scope.empty() && !typeAlone && globalFunctionFiles && globalFunctionFiles->count(name) && unitDeclaresGlobalFunction(name) &&
           !functionsDeclaredLater(std::string(), name, offset))
         found.insert("::");
       usingDeclarationsIn(scope, name, [&](const UsingDeclarationTarget& target, const std::string& space)
       {
-        if (!unitReads(target.file) || (target.file == inputIndex && target.offset > offset))
+        if (!unitReads(target.file) || (target.file == inputIndex && target.offset > offset) ||
+            (typeAlone && !space.empty() && !typeNamedIn(space == "::" ? std::string("(global)") : space, name)))
           return;
         if (!space.empty())
           found.insert(space);
@@ -6270,45 +6283,90 @@
       });
       for (const LeakedRange& r : readRanges)
         if (r.begin <= offset && offset < r.end && r.at == scope)
-          namespacesFound(r.key, name, found, true);
+          namespacesFound(r.key, name, found, true, typeAlone);
       for (const DirectiveRange& r : directiveRanges)
         if (r.removed && r.begin <= offset && offset < r.end && r.at == scope)
-          namespacesFound(r.key, name, found, true);
+          namespacesFound(r.key, name, found, true, typeAlone);
       if (scope.empty() && fileScopeDirectives)
         for (const std::string& key : *fileScopeDirectives)
-          namespacesFound(key, name, found, true);
+          namespacesFound(key, name, found, true, typeAlone);
       return found;
+    }
+    // Whether this file finds, in kpp, what another one declares of the name in the namespace of the ScopeNames key scope ("" the
+    // global one): one that its file writes private, kpp finds in that file (this one's, where the two are one output file).
+    bool seenFromOutside(const std::string& scope, const std::string& name) const
+    {
+      auto functions = namespaceFunctionDecls->find(scope + name);
+      if (functions != namespaceFunctionDecls->end())
+        return std::any_of(functions->second.begin(), functions->second.end(),
+                           [&](const FunctionDecl* f) { return seenFromOtherFiles(f, functions->second) || (f->file != in.parsed && sameOutputFile(f->file, in.parsed)); });
+      auto owners = privateNames ? privateNames->end() : PrivateNames::const_iterator();
+      if (!privateNames || (owners = privateNames->find(scope + name)) == privateNames->end())
+        return true; // (a type or a variable)
+      auto files = namespaceNameFiles->find(scope + name);
+      return files == namespaceNameFiles->end() || std::any_of(files->second.begin(), files->second.end(), [&](uint32_t file)
+      {
+        auto own = owners->second.find(file);
+        return own == owners->second.end() || sameOutputFile(own->second, in.parsed);
+      });
+    }
+    // The namespaces where kpp finds the name through a using-directive naming the namespace of the ScopeNames key that this file's
+    // translation unit reads, and C++ does not: only files that the unit does not read declare it there (typeAlone: namespacesFound's).
+    void anothersFound(const std::string& key, const std::string& name, std::set<std::string>& out, bool typeAlone) const
+    {
+      std::set<std::string> all, own;
+      namespacesFound(key, name, all, false, typeAlone);
+      if (all.empty())
+        return;
+      namespacesFound(key, name, own, true, typeAlone);
+      for (const std::string& space : all)
+        if (!own.count(space) && seenFromOutside(space == "::" ? std::string() : space, name))
+          out.insert(space);
+    }
+    // Whether a using-directive that C++'s translation unit has finds the name at offset, and kpp finds one that only other files
+    // declare through another, one that the unit does not read (leakedRanges) or one whose namespace those files are in.
+    bool besideAnothersDirective(const std::string& name, uint32_t offset) const
+    {
+      if (!namespaceNameFiles || !namespaceFunctionDecls || !scopeNames)
+        return false;
+      bool found = false, another = false;
+      auto look = [&](const std::string& key)
+      {
+        std::set<std::string> others;
+        found = found || namespaceFinds(key, name, false, true);
+        if (!another)
+          anothersFound(key, name, others, false);
+        another = another || !others.empty();
+      };
+      for (const LeakedRange& r : readRanges)
+        if (r.begin <= offset && offset < r.end)
+          look(r.key);
+      if (fileScopeDirectives)
+        for (const std::string& key : *fileScopeDirectives)
+          look(key);
+      if (!found)
+        return false;
+      return another || std::any_of(leakedRanges.begin(), leakedRanges.end(), [&](const LeakedRange& r)
+                                    { return r.begin <= offset && offset < r.end && namespaceFinds(r.key, name); });
     }
     // What C++ finds of an unqualified name written at offset, where kpp, which sees the whole program, finds before it a
     // declaration of the name in a namespace nearer to it that no file of this one's translation unit has (unitDeclares),
     // or that this file has only further down (declaredLaterHere): that one hides C++'s. Or finds one beside it through a
-    // header's using-directive that the translation unit does not read (leakedRanges). Nothing where kpp finds C++'s alone.
+    // header's using-directive that the translation unit does not read (leakedRanges), or in another file's part of the
+    // namespace that one it reads names (anothersFound). Nothing where kpp finds C++'s alone.
     // C++ takes the innermost scope around the name that has it, of the translation unit's: a namespace's own declarations
     // (its inline namespaces' too), what a using-declaration in it names, and what the using-directives whose names are
-    // found at its level do ([basic.lookup.unqual], [namespace.udir] 2).
-    std::optional<HiddenName> hiddenNameFinding(const std::string& name, uint32_t offset)
+    // found at its level do ([basic.lookup.unqual], [namespace.udir] 2). typeAlone: namespacesFound's. Until 2026-12-29 what a
+    // directive finds in other files' parts of its namespace was left out: a function of a program has two
+    // directives and names the variables of a namespace of the file's own, and another file has a namespace of that name within
+    // the second directive's; and a function of that kind was called where it took the arguments better, silently.
+    std::optional<HiddenName> hiddenNameFinding(const std::string& name, uint32_t offset, bool typeAlone = false)
     {
       if (in.c || !namespaceNameFiles || !namespaceFunctionDecls || !scopeNames || !includedInputs || inputIndex >= includedInputs->size())
         return std::nullopt;
       if (unitFiles.empty())
         unitFiles = unitFilesOf(inputIndex, *includedInputs, readBeforeInEveryUnit);
-      auto seenFromOutside = [&](const std::string& scope)
-      {
-        // (one that its file writes private, kpp finds in that file: this one's, where the two are one output file)
-        auto functions = namespaceFunctionDecls->find(scope + name);
-        if (functions != namespaceFunctionDecls->end())
-          return std::any_of(functions->second.begin(), functions->second.end(),
-                             [&](const FunctionDecl* f) { return seenFromOtherFiles(f) || (f->file != in.parsed && sameOutputFile(f->file, in.parsed)); });
-        auto owners = privateNames ? privateNames->end() : PrivateNames::const_iterator();
-        if (!privateNames || (owners = privateNames->find(scope + name)) == privateNames->end())
-          return true; // (a type or a variable)
-        auto files = namespaceNameFiles->find(scope + name);
-        return files == namespaceNameFiles->end() || std::any_of(files->second.begin(), files->second.end(), [&](uint32_t file)
-        {
-          auto own = owners->second.find(file);
-          return own == owners->second.end() || sameOutputFile(own->second, in.parsed);
-        });
-      };
+      auto named = [&](const std::string& space) { return !typeAlone || typeNamedIn(space, name); };
       // The namespaces around the name and the global one, the innermost first, each with its inline namespaces, whose
       // names are its own; and at each the namespaces of what only kpp finds there, by a directive (leaked) or otherwise.
       struct Level
@@ -6323,7 +6381,13 @@
       {
         for (const LeakedRange& r : leakedRanges)
           if (r.begin <= offset && offset < r.end && r.at == level.scope)
-            namespacesFound(r.key, name, level.leaked, false);
+            namespacesFound(r.key, name, level.leaked, false, typeAlone);
+        for (const LeakedRange& r : readRanges)
+          if (r.begin <= offset && offset < r.end && r.at == level.scope)
+            anothersFound(r.key, name, level.leaked, typeAlone);
+        if (level.scope.empty() && fileScopeDirectives)
+          for (const std::string& key : *fileScopeDirectives)
+            anothersFound(key, name, level.leaked, typeAlone);
         hidden = hidden || !level.others.empty() || !level.leaked.empty();
       };
       for (const std::string& scope : namespacesAround(offset))
@@ -6334,19 +6398,19 @@
             if (key.size() > scope.size() && key.compare(0, scope.size(), scope) == 0 && inlineBetween(scope, key))
               level.spaces.push_back(key);
         for (const std::string& space : level.spaces)
-          if (namespaceNameFiles->count(space + name) &&
-              (unitDeclares(space, name) ? declaredLaterHere(space, name, offset) : seenFromOutside(space)))
+          if (namespaceNameFiles->count(space + name) && named(space) &&
+              (unitDeclares(space, name) ? declaredLaterHere(space, name, offset) : seenFromOutside(space, name)))
             level.others.insert(space);
         usingDeclarationsIn(scope, name, [&](const UsingDeclarationTarget& target, const std::string& space)
         {
-          if (!unitFiles[target.file] && !space.empty())
+          if (!unitFiles[target.file] && !space.empty() && named(space == "::" ? std::string("(global)") : space))
             level.others.insert(space);
         });
         addLeaked(level);
         levels.push_back(std::move(level));
       }
       Level outermost;
-      if (globalFunctionFiles && globalFunctionFiles->count(name) && !unitDeclaresGlobalFunction(name) && seenFromOutside(std::string()))
+      if (!typeAlone && globalFunctionFiles && globalFunctionFiles->count(name) && !unitDeclaresGlobalFunction(name) && seenFromOutside(std::string(), name))
         outermost.others.insert("::");
       addLeaked(outermost);
       levels.push_back(std::move(outermost));
@@ -6357,7 +6421,7 @@
       std::set<std::string> before, beside;         // (the namespaces of what kpp finds before it, and with it)
       for (const Level& level : levels)
       {
-        found = namespacesFoundAt(level.scope, name, offset, out.library);
+        found = namespacesFoundAt(level.scope, name, offset, out.library, typeAlone);
         if (!found.empty() || out.library)
         {
           // (the namespace's own beside another file's are one name of it, which nothing tells apart; what a using-directive
@@ -6381,7 +6445,7 @@
       if (before.empty())
         return std::nullopt;
       for (const auto* locals : {&localNames, &localTypeNames, &closerEnumerators, &localClassMembers, &blockUsingDeclaredNames})
-        if (auto l = locals->find(name); l != locals->end())
+        if (auto l = locals->find(name); l != locals->end() && !(typeAlone && (locals == &localNames || locals == &closerEnumerators)))
           for (auto [declared, end] : l->second)
             if (declared <= offset && offset < end)
               return std::nullopt;
@@ -6406,11 +6470,11 @@
       // beside ceres' own cosh(const Jet<T, N>&) of a header that the file does not read, was "a call that did not resolve".)
       static const std::set<std::string_view> macros = {"isfinite", "isinf", "isnan", "isnormal", "signbit"};
       auto library = stdNames.find(name);
-      if (found.empty() && !out.library && !program && cStandardLibraryName(name) &&
+      if (found.empty() && !out.library && !typeAlone && !program && cStandardLibraryName(name) &&
           (library == stdNames.end() || (library->second == "std::" + name && !cMathWrittenStd().count(name) && !macros.count(name))))
         found.insert("::");
       // (a global class, alias or variable that this file's translation unit declares)
-      if (found.empty() && !out.library && globalNamed(name) && unitDeclares("(global)", name))
+      if (found.empty() && !out.library && globalNamed(name) && named("(global)") && unitDeclares("(global)", name))
         found.insert("::");
       return out;
     }
@@ -6428,30 +6492,52 @@
       const uint32_t offset = toks[i].offset;
       const auto own = laterNames().find(name);
       later = own != laterNames().end() && std::any_of(own->second.begin(), own->second.end(), [&](const LaterName& l) { return offset < l.from; });
-      if (!later && !(namesDeclaredAround && namesDeclaredAround->count(name)))
+      if (!later && !(namesDeclaredAround && namesDeclaredAround->count(name)) && !besideAnothersDirective(name, offset))
         return std::string();
-      const std::optional<HiddenName> hidden = hiddenNameFinding(name, offset);
+      // (before `::` and after a class-key C++ looks for types and namespaces alone)
+      const bool typeAlone = elaboratedTypeUseAt(i) || (i + 1 < toks.size() && toks[i + 1].is(P::ColonColon));
+      const std::optional<HiddenName> hidden = hiddenNameFinding(name, offset, typeAlone);
       later = later && hidden && std::any_of(hidden->hiding.begin(), hidden->hiding.end(),
                                              [&](const std::string& space) { return declaredLaterHere(space, name, offset); });
       if (!hidden || (!later && hidden->library))
         return std::string();
-      if (!later)
-      {
-        // (before `::` and after a class-key C++ looks for types and namespaces alone, and a namespace's name is
-        // namespaceAsTranslationUnitFinds')
-        const bool typeAlone = elaboratedTypeUseAt(i) || (i + 1 < toks.size() && toks[i + 1].is(P::ColonColon));
-        for (const auto* spaces : {&hidden->hiding, &hidden->found})
-          for (const std::string& space : *spaces)
-          {
-            const bool atGlobalScope = space == "::";
-            if ((namespaceFiles && namespaceFiles->count((atGlobalScope ? std::string() : space) + name + "::")) ||
-                (typeAlone && !typeNamedIn(atGlobalScope ? std::string("(global)") : space, name)))
-              return std::string();
-          }
-      }
-      if (hidden->found.empty() && !hidden->library && elaboratedTypeUseAt(i))
+      // (a namespace's name is namespaceAsTranslationUnitFinds')
+      auto isNamespace = [&](const std::string& space) { return namespaceFiles && namespaceFiles->count((space == "::" ? std::string() : space) + name + "::"); };
+      if (!later && (std::any_of(hidden->found.begin(), hidden->found.end(), isNamespace) ||
+                     (!typeAlone && std::all_of(hidden->hiding.begin(), hidden->hiding.end(), isNamespace))))
+        return std::string();
+      if (hidden->found.empty() && !hidden->library && elaboratedTypeUseAt(i) && !usingEnumNameAt(i))
         return std::string();
       return hidden->found.size() == 1 && !hidden->library ? *hidden->found.begin() : std::string("?");
+    }
+    // The same for an unqualified name in a macro's text written out at offset, as it is written before the name; "" where kpp finds
+    // what C++ does, where the conversion does not know what that is, and where a using-declaration in the block says it
+    // (writeHiddenFunctionUsings): a called one's, whose arguments may bring another function or that two namespaces' functions are.
+    // typeAlone: before `::`.
+    std::string scopeBeforeHiddenNameInText(const std::string& name, uint32_t offset, bool typeAlone, bool called)
+    {
+      if (!(namesDeclaredAround && namesDeclaredAround->count(name)) && !besideAnothersDirective(name, offset))
+        return std::string();
+      const std::optional<HiddenName> hidden = hiddenNameFinding(name, offset, typeAlone);
+      if (!hidden)
+        return std::string();
+      const std::set<std::string>& found = hidden->found;
+      auto isNamespace = [&](const std::string& space) { return namespaceFiles && namespaceFiles->count((space == "::" ? std::string() : space) + name + "::"); };
+      if (std::any_of(found.begin(), found.end(), isNamespace) ||
+          (!typeAlone && std::all_of(hidden->hiding.begin(), hidden->hiding.end(), isNamespace)))
+        return std::string();
+      if (found.size() == 1 && !hidden->library && !(called && anotherByArgument(name, UINT32_MAX, found)))
+      {
+        counts.add("names in a macro's text that kpp finds in another file's declaration beside C++'s or before it, qualified by the namespace C++ finds them in");
+        return writtenAt(*found.begin(), offset);
+      }
+      const BodyBlock* block = called && !found.empty() && !hidden->library ? blockForUsing(name, offset) : nullptr;
+      if (block)
+        for (const std::string& space : found)
+          hiddenFunctionUsings.push_back({*block, name, writtenAt(space, offset)});
+      counts.add(block ? "names in a macro's text that kpp finds in another file's declaration beside C++'s or before it, which a using-declaration in the block of the use names"
+                       : "names in a macro's text that kpp finds in another file's declaration beside C++'s or before it, left as written: what C++ finds there the conversion does not know");
+      return std::string();
     }
     // Whether this file's translation unit (unitDeclares) has the file a declaration stands in.
     bool unitHas(const Decl* d) const
@@ -6590,6 +6676,7 @@
       // written); otherwise, as the conversion does not know; or in another namespace than kpp: scope.
       enum class Found { AsInCpp, BesideIt, Unknown, Elsewhere } found = Found::AsInCpp;
       std::string scope;       // the namespace, as it is written before the name: `::`, `lib::`
+      std::vector<std::string> others; // more of them, whose functions are one overload set with that one's
       bool byArgument = false; // an argument may find another function too
       std::string hiding;      // the namespace of the declaration that only kpp finds
     };
@@ -6633,7 +6720,7 @@
         {
           if (auto fs = namespaceFunctionDecls->find(space + name); fs != namespaceFunctionDecls->end())
             for (const FunctionDecl* f : fs->second)
-              if (const bool later = declaredLaterHere(space, name, toks[i].offset); unit ? unitHas(f) && !later : later || (!unitHas(f) && seenFromOtherFiles(f)))
+              if (const bool later = declaredLaterHere(space, name, toks[i].offset); unit ? unitHas(f) && !later : later || (!unitHas(f) && seenFromOtherFiles(f, fs->second)))
                 out.push_back(f);
         };
         add(written == "::" ? std::string() : written);
@@ -6701,10 +6788,16 @@
       if (found.empty() && !library)
         if (auto b = std::find_if(brought.begin(), brought.end(), [](const BroughtFunction& b) { return b.takes && !b.space.empty(); }); b != brought.end())
           found.insert(b->space);
-      if (found.size() != 1 || library) // (two namespaces' functions, or the library's beside them)
+      if (found.empty() || library) // (or the library's beside them)
+        return out;
+      if (found.size() > 1 && !std::all_of(found.begin(), found.end(), [&](const std::string& space) { return !functionsIn(space, true).empty(); }))
         return out;
       out.found = HiddenFunction::Found::Elsewhere;
       out.scope = *found.begin();
+      out.others.assign(std::next(found.begin()), found.end());
+      out.byArgument = !out.others.empty();
+      if (out.byArgument)
+        return out;
       // (a type's name, a call that makes a value of the type, is no function: C++ looks for none by an argument there)
       const std::string space = out.scope == "::" ? std::string() : out.scope;
       auto types = scopeTypeNames ? scopeTypeNames->find(space.empty() ? std::string("(global)") : space) : decltype(scopeTypeNames->end()){};
@@ -6890,15 +6983,16 @@
     }
     // The namespaces whose own declarations of `name` a using-directive naming the namespace of the ScopeNames key finds, as
     // namespaceFinds looks for one (with unit, those of this file's translation unit). One that an inline namespace declares is
-    // the one's around it, which finds it (until 2026-12-28 none's).
-    void namespacesFound(const std::string& key, const std::string& name, std::set<std::string>& out, bool unit) const
+    // the one's around it, which finds it (until 2026-12-28 none's). typeAlone: those that declare a namespace or a type of the
+    // name, which alone C++ looks for before `::` and after a class-key ([basic.lookup.qual] 1, [basic.lookup.elab]).
+    void namespacesFound(const std::string& key, const std::string& name, std::set<std::string>& out, bool unit, bool typeAlone = false) const
     {
       std::vector<std::string> pending{key};
       std::set<std::string> seen{key};
       auto declares = [&](const std::string& scope)
       {
         auto it = scopeNames->find(scope);
-        return it != scopeNames->end() && it->second.count(name) && (!unit || unitDeclares(scope, name));
+        return it != scopeNames->end() && it->second.count(name) && (!typeAlone || typeNamedIn(scope, name)) && (!unit || unitDeclares(scope, name));
       };
       while (!pending.empty())
       {
@@ -6907,7 +7001,7 @@
         const std::vector<std::string> within = inlineNamespacesOf(scope);
         if (declares(scope) || std::any_of(within.begin(), within.end(), declares))
           out.insert(scope);
-        for (const std::string& space : usingDeclarationSpaces(scope, name, false, unit))
+        for (const std::string& space : usingDeclarationSpaces(scope, name, typeAlone, unit))
           out.insert(space == "(global)" ? std::string("::") : space);
         if (namespaceDirectives)
           if (auto nominated = namespaceDirectives->find(scope); nominated != namespaceDirectives->end())
@@ -7110,7 +7204,7 @@
     // only once their arguments' rewrites are known, after its using-declarations (writeDirectiveFunctions).
     void noteDirectiveFunctionsOfMacros()
     {
-      if (localMacroUses.empty() || std::none_of(directiveRanges.begin(), directiveRanges.end(), [](const DirectiveRange& r) { return r.removed; }))
+      if (localMacroUses.empty() || in.c)
         return;
       const auto savedCounts = counts;
       const size_t savedErrors = errors.size(), savedTodos = todos.size();
