@@ -4588,65 +4588,24 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       if (!readAll[k].empty() && inputs[k].parsed && !inputs[k].parsed->isImported && !inputs[k].c)
         readDirectives[&inputs[k]].assign(readAll[k].begin(), readAll[k].end());
   }
-  // The namespaces of a name that a namespace declares inside another namespace of the name (Blender's blender::ed::animrig,
-  // which editors/animation's own files declare, inside blender, which declares blender::animrig), and of each file those
-  // of them its translation unit declares, in the file and the headers it includes, directly or not: kpp finds the inner
-  // one from any namespace inside its own, C++ only where the translation unit declares it
-  // (FileConverter::namespaceAsTranslationUnitFinds).
-  std::map<std::string, std::set<std::string>> nestedNamespaces;
-  std::map<const ConvertInput*, std::set<std::string>> visibleNamespaces;
+  // The names that two of the program's namespaces have (Blender's blender::ed::animrig, which editors/animation's own files
+  // declare, beside blender::animrig), or a namespace and a type in one: kpp, which sees every file's, may find another of them
+  // than C++ does (FileConverter::namespaceAsTranslationUnitFinds).
+  std::unordered_set<std::string> sharedNamespaceNames;
   {
-    std::vector<std::set<std::string>> declaredNamespaces(inputs.size());
-    std::map<std::string, std::set<std::string>> namespacesNamed;
-    auto lastName = [](const std::string& key)
+    std::unordered_set<std::string> namespaceNames;
+    for (const auto& [key, files] : namespaceFiles)
     {
-      size_t cut = key.size() < 3 ? std::string::npos : key.rfind("::", key.size() - 3);
-      return cut == std::string::npos ? key.substr(0, key.size() - 2) : key.substr(cut + 2, key.size() - cut - 4);
-    };
-    auto around = [&](const std::string& key) { return key.substr(0, key.size() - lastName(key).size() - 2); };
-    for (size_t k = 0; k < inputs.size(); ++k)
-      if (inputs[k].parsed && !inputs[k].parsed->isImported && !inputs[k].c)
-      {
-        collectNamespacePaths(inputs[k].parsed->decls, "", symbols, declaredNamespaces[k]);
-        for (const std::string& key : declaredNamespaces[k])
-          namespacesNamed[lastName(key)].insert(key);
-      }
-    for (const auto& [name, keys] : namespacesNamed)
-      for (const std::string& inner : keys)
-        for (const std::string& outer : keys)
-          if (inner != outer && around(inner).size() > around(outer).size() && around(inner).compare(0, around(outer).size(), around(outer)) == 0)
-            nestedNamespaces[name] = keys;
-    if (!nestedNamespaces.empty())
-    {
-      std::vector<std::vector<const std::string*>> own(inputs.size());
-      for (size_t k = 0; k < inputs.size(); ++k)
-        for (const std::string& key : declaredNamespaces[k])
-          if (nestedNamespaces.count(lastName(key)))
-            own[k].push_back(&key);
-      std::vector<char> reachedAlready(inputs.size(), 0);
-      std::vector<size_t> reached;
-      for (size_t k = 0; k < inputs.size(); ++k)
-      {
-        if (!inputs[k].parsed || inputs[k].parsed->isImported || inputs[k].c)
-          continue;
-        std::set<std::string>& visible = visibleNamespaces[&inputs[k]];
-        reached.assign(1, k);
-        reachedAlready[k] = 1;
-        for (size_t at = 0; at < reached.size(); ++at)
-        {
-          for (const std::string* key : own[reached[at]])
-            visible.insert(*key);
-          for (size_t header : includedInputs[reached[at]])
-            if (!reachedAlready[header])
-            {
-              reachedAlready[header] = 1;
-              reached.push_back(header);
-            }
-        }
-        for (size_t f : reached)
-          reachedAlready[f] = 0;
-      }
+      const size_t cut = key.size() < 3 ? std::string::npos : key.rfind("::", key.size() - 3);
+      std::string name = key.size() < 3 ? std::string() : cut == std::string::npos ? key.substr(0, key.size() - 2) : key.substr(cut + 2, key.size() - cut - 4);
+      if (!namespaceNames.insert(name).second)
+        sharedNamespaceNames.insert(std::move(name));
     }
+    for (const auto& [scope, names] : scopeTypeNames)
+      if (const bool global = scope == "(global)"; global || namespaceFiles.count(scope))
+        for (const std::string& name : names)
+          if (namespaceNames.count(name) && !namespaceFiles.count((global ? std::string() : scope) + name + "::"))
+            sharedNamespaceNames.insert(name);
   }
   collectAnonymousVariants(inputs, symbols, scopeNames, namespaceDirectives, leakedDirectives, usingDeclarationTargets, namespaceNameFiles,
                            includedInputs, readBeforeInEveryUnit, variants);
@@ -5622,12 +5581,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       fc.fileScopeDirectives = &reading->second;
     if (auto reading = fileScopeUsings.find(&in); reading != fileScopeUsings.end())
       fc.fileScopeUsings = &reading->second;
-    if (!nestedNamespaces.empty())
-      if (auto visible = visibleNamespaces.find(&in); visible != visibleNamespaces.end())
-      {
-        fc.nestedNamespaces = &nestedNamespaces;
-        fc.visibleNamespaces = &visible->second;
-      }
+    fc.sharedNamespaceNames = &sharedNamespaceNames;
     fc.libraryTypes = &libraryTypes;
     fc.opaqueKept = &opaqueKept;
     fc.programNames = &programNames;
