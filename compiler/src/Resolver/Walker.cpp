@@ -11128,9 +11128,10 @@ auto GlobalScope::Impl::Walker::constructionRefused(const Ty* t, const std::vect
          impl.constructible(t, argTypes, kept ? Impl::Reach::Kept : Impl::Reach::All) == std::optional<bool>(false);
 }
 
-// Whether e names a function (`pick`, `&pick`, `(pick)`), or is a list with an element that does.
+// Whether e names a function (`pick`, `&pick`, `(pick)`), or is a list with an element that does, or an expansion of either.
 static bool namesAFunction(const Expr* e)
 {
+  e = expansionPattern(e);
   while (e && e->kind == NodeKind::ParenExpr)
     e = static_cast<const ParenExpr*>(e)->inner;
   if (e && e->kind == NodeKind::BraceInitExpr)
@@ -11899,7 +11900,7 @@ auto GlobalScope::Impl::Walker::bindFunctionNameUse(NameExpr* n) -> void
 auto GlobalScope::Impl::Walker::unboundFunctionName(const Expr* a) const -> bool
 {
   Expr* address = nullptr;
-  const NameExpr* n = functionNamed(const_cast<Expr*>(a), address);
+  const NameExpr* n = functionNamed(const_cast<Expr*>(expansionPattern(a)), address);
   return n && std::any_of(functionNameUses.begin(), functionNameUses.end(), [&](const FunctionNameUse& use) { return use.name == n && !use.bound; });
 }
 
@@ -11932,6 +11933,7 @@ auto GlobalScope::Impl::Walker::checkFunctionNamesBound(size_t from) -> void
     std::string written;
     for (const NamePart& part : use.name->name.parts)
       written += (written.empty() ? "" : "::") + std::string(symbols.name(part.symbol));
+    const Restore ofElement(activeSubst, std::exchange(activeSubst, use.element ? use.element.get() : activeSubst));
     const std::vector<Entry>* joined = nullptr;
     std::vector<FunctionDecl*> named = functionsFound(use.name, &joined);
     if (use.wanted && joined)
@@ -12081,17 +12083,38 @@ auto GlobalScope::Impl::Walker::argumentsToDeduceFrom(FunctionDecl* f, const Sub
 GlobalScope::Impl::Walker::WalkedArgs::WalkedArgs(Walker& w, const Span<Expr*>& args, std::vector<const Ty*>&& given)
   : w(w), savedArgs(w.walkedArgs), savedTypes(std::move(w.walkedArgTypes)), savedSets(Impl::functionSets)
 {
+  auto take = [&](FunctionSet& set, const Ty*& type)
+  {
+    // (Where the functions' types are not known yet, such an argument decides nothing, and leftToInstances leaves the call; a template's
+    // name keeps its dependent type.)
+    const bool ofTemplates = set.name->name.last().hasTemplateArgs || std::none_of(set.functions.begin(), set.functions.end(), Impl::isPlainFunction);
+    if (!w.undecided())
+      type = w.types.functionSet(uint32_t(sets.size()));
+    else if (!ofTemplates)
+      type = w.types.unknown();
+    sets.push_back(std::move(set));
+  };
   for (size_t i = 0; i < args.size() && i < given.size(); ++i)
     if (FunctionSet set; w.functionSetArgument(args[i], set))
+      take(set, given[i]);
+    else if (given[i] && given[i]->kind == TyKind::Pack && expansionPattern(args[i]) != args[i] && namesAFunction(args[i]))
     {
-      // (Where the functions' types are not known yet, such an argument decides nothing, and leftToInstances leaves the call; a template's
-      // name keeps its dependent type.)
-      const bool ofTemplates = set.name->name.last().hasTemplateArgs || std::none_of(set.functions.begin(), set.functions.end(), Impl::isPlainFunction);
-      if (!w.undecided())
-        given[i] = w.types.functionSet(uint32_t(sets.size()));
-      else if (!ofTemplates)
-        given[i] = w.types.unknown();
-      sets.push_back(std::move(set));
+      // (`&Traits<Ts>::get...`: each element is a set of its own)
+      Expr* const pattern = static_cast<UnaryExpr*>(args[i])->operand;
+      std::vector<const Ty*> elements(given[i]->args.begin(), given[i]->args.end());
+      w.forEachElementOf(pattern, [&](size_t k)
+      {
+        FunctionSet one;
+        if (k >= elements.size() || !w.functionSetArgument(pattern, one))
+          return;
+        if (w.activeSubst)
+        {
+          one.element = std::make_shared<const Subst>(*w.activeSubst);
+          one.ctx.subst = one.element.get();
+        }
+        take(one, elements[k]);
+      });
+      given[i] = w.types.pack(Span<const Ty*>{elements.data(), uint32_t(elements.size())});
     }
   w.walkedArgs = args.data;
   w.walkedArgTypes = std::move(given);
@@ -12164,24 +12187,24 @@ auto GlobalScope::Impl::Walker::functionSetArgument(Expr* a, FunctionSet& out) -
   return true;
 }
 
-auto GlobalScope::Impl::Walker::bindTemplateAddress(Expr* a, const Ty* target) -> void
+auto GlobalScope::Impl::Walker::bindTemplateAddress(Expr* a, const Ty* target) -> const Ty*
 {
   Expr* address = nullptr;
   NameExpr* n = functionNamed(a, address);
   if (!n || !target)
-    return;
+    return nullptr;
   const std::vector<Entry>* joined = nullptr;
   std::vector<FunctionDecl*> functions = functionsFound(n, &joined);
   if (functions.empty())
     functions.push_back(static_cast<FunctionDecl*>(n->resolved)); // (a name that its own lookup does not find again)
   if (const FunctionDecl* only = impl.onlyFunction(functions); only && only->templateParams.empty() && !joined && !namesInstances(n, functions))
-    return;
+    return nullptr;
   const Ty* t = types.unqualified(types.stripRef(target));
   if (t->kind == TyKind::Class)
   {
     // `Holder held = over;`, `take(over)` of a take(Holder): the function that a constructor of the class which converts takes.
     if (!t->isKnown() || types.isDependent(t))
-      return;
+      return nullptr;
     const Ty* told = nullptr;
     {
       Expr* one[1] = {a};
@@ -12194,14 +12217,14 @@ auto GlobalScope::Impl::Walker::bindTemplateAddress(Expr* a, const Ty* target) -
       tellArgument(a, told);
     else
       tellOwnFunction(a);
-    return;
+    return told && !told->isFunctionSet() ? told : nullptr;
   }
   const bool toMember = t->kind == TyKind::MemberPointer;
   const Ty* want = t->kind == TyKind::Pointer || toMember ? t->inner : t;
   if (!want || want->kind != TyKind::Function || !want->isKnown() || types.isDependent(want))
   {
     tellOwnFunction(a);
-    return;
+    return nullptr;
   }
   // (`&(Reader::read)` is no pointer to a member: functionSetArgument)
   const bool parenthesized = address && static_cast<UnaryExpr*>(address)->operand != n;
@@ -12227,7 +12250,7 @@ auto GlobalScope::Impl::Walker::bindTemplateAddress(Expr* a, const Ty* target) -
   if (!chosen)
   {
     tellOwnFunction(a);
-    return;
+    return nullptr;
   }
   const Ty* function = chosen->type->inner;
   n->resolved = chosen->target->decl;
@@ -12237,6 +12260,7 @@ auto GlobalScope::Impl::Walker::bindTemplateAddress(Expr* a, const Ty* target) -
   if (address)
     recordNamed(static_cast<UnaryExpr*>(address)->operand, function);
   tellArgument(a, address ? chosen->type : function);
+  return address ? chosen->type : function;
 }
 
 auto GlobalScope::Impl::Walker::recordNamed(Expr* e, const Ty* type) -> void
@@ -12270,24 +12294,27 @@ auto GlobalScope::Impl::Walker::bindInitializerAddresses(VariableDecl* v, Expr* 
     bindTemplateAddresses(init, declared);
 }
 
-auto GlobalScope::Impl::Walker::bindTemplateAddresses(Expr* e, const Ty* target, int depth) -> void
+auto GlobalScope::Impl::Walker::bindTemplateAddresses(Expr* e, const Ty* target, int depth) -> const Ty*
 {
   if (!e || !target || depth > 8 || !namesAFunction(e))
-    return;
+    return nullptr;
   const Ty* t = types.unqualified(types.stripRef(target));
   if (t->kind == TyKind::Function)
     t = types.pointer(t); // `int (&r)(double) = twice;` chooses as a pointer does
-  if (e->kind != NodeKind::BraceInitExpr)
+  if (expansionPattern(e) != e)
   {
-    bindTemplateAddress(e, t);
-    return;
+    // (elements that all initialize the same: an InitializerList's)
+    bindExpandedAddresses(static_cast<UnaryExpr*>(e), std::vector<const Ty*>(e->ty && e->ty->kind == TyKind::Pack ? e->ty->args.size() : 0, t), depth);
+    return nullptr;
   }
+  if (e->kind != NodeKind::BraceInitExpr)
+    return bindTemplateAddress(e, t);
   auto* list = static_cast<BraceInitExpr*>(e);
   if (t->isScalar())
   {
     if (list->args.size() == 1 && list->designators.empty())
       bindTemplateAddresses(list->args[0], t, depth + 1); // `Fn p{twice};`, `return {twice};`
-    return;
+    return nullptr;
   }
   if (!list->designators.empty())
   {
@@ -12298,20 +12325,20 @@ auto GlobalScope::Impl::Walker::bindTemplateAddresses(Expr* e, const Ty* target,
       if (list->designators[i] != UINT32_MAX)
         if (VariableDecl* member = impl.designatedMember(def, arguments, list->designators[i]).member)
           bindTemplateAddresses(list->args[i], impl.declaredTypeOf(member, arguments.empty() ? nullptr : &arguments, 0), depth + 1);
-    return;
+    return nullptr;
   }
   if ((t->kind != TyKind::Class && t->kind != TyKind::Array) || !t->isKnown() || types.isDependent(t))
-    return;
+    return nullptr;
   if (impl.isInitializerList(t))
   {
     if (!t->args.empty())
       for (Expr* a : list->args)
         bindTemplateAddresses(a, t->args[0], depth + 1);
-    return;
+    return nullptr;
   }
   Scope* s = t->kind == TyKind::Class ? impl.classScopeOf(t) : nullptr;
   if (t->kind == TyKind::Class && (!s || !s->owner || s->owner->kind != NodeKind::ClassDecl))
-    return;
+    return nullptr;
   ClassDecl* cls = s ? static_cast<ClassDecl*>(s->owner) : nullptr;
   Subst subst = cls ? impl.substFor(t) : Subst{};
   // A class with constructors: the elements of the one InitializerList of functions that a constructor takes
@@ -12337,12 +12364,84 @@ auto GlobalScope::Impl::Walker::bindTemplateAddresses(Expr* e, const Ty* target,
   {
     for (Expr* a : list->args)
       bindTemplateAddresses(a, listed[0], depth + 1);
-    return;
+    return nullptr;
   }
   if (constructors)
     bindFunctionNamesOfConstruction(t, list->args);
   else
     bindListedAddresses(t, list->args, depth);
+  return nullptr;
+}
+
+auto GlobalScope::Impl::Walker::bindEachAddress(const std::vector<Expr*>& from, const std::vector<const Ty*>& targets, int depth) -> void
+{
+  for (size_t i = 0, next = 0; i < from.size() && i < targets.size(); i = next)
+  {
+    next = i + 1;
+    if (!from[i] || expansionPattern(from[i]) == from[i])
+    {
+      bindTemplateAddresses(from[i], targets[i], depth);
+      continue;
+    }
+    while (next < from.size() && from[next] == from[i])
+      ++next;
+    std::vector<const Ty*> own(targets.begin() + i, targets.begin() + std::min(next, targets.size()));
+    own.resize(next - i);
+    if (namesAFunction(from[i]))
+      bindExpandedAddresses(static_cast<UnaryExpr*>(from[i]), own, depth);
+  }
+}
+
+auto GlobalScope::Impl::Walker::bindExpandedAddresses(UnaryExpr* u, const std::vector<const Ty*>& targets, int depth) -> void
+{
+  Expr* const pattern = u->operand;
+  if (const PatternElement element = elementOf(pattern))
+  {
+    // (the walk for the element that the code generator emits; the instance's walk chose for the others)
+    const uint32_t k = element.index;
+    const ElementScope scope(*this, pattern);
+    if (k < targets.size())
+      bindTemplateAddresses(pattern, targets[k], depth + 1);
+    return;
+  }
+  if (!u->ty || u->ty->kind != TyKind::Pack || u->ty->args.size() != targets.size() || keepsTypes(u))
+    return;
+  std::vector<const Ty*> elements(u->ty->args.begin(), u->ty->args.end());
+  std::vector<const Ty*> given = elements; // (of a call's argument: what no function is chosen for stays without a type)
+  for (size_t i = 0; walkedArgs && i < walkedArgTypes.size(); ++i)
+    if (walkedArgs[i] == u && walkedArgTypes[i] && walkedArgTypes[i]->kind == TyKind::Pack && walkedArgTypes[i]->args.size() == elements.size())
+      given.assign(walkedArgTypes[i]->args.begin(), walkedArgTypes[i]->args.end());
+  std::vector<FunctionNameUse> unbound;
+  forEachElementOf(pattern, [&](size_t k)
+  {
+    const size_t uses = functionNameUses.size();
+    walkExpr(pattern);
+    if (const Ty* chosen = bindTemplateAddresses(pattern, targets[k], depth + 1))
+      elements[k] = given[k] = chosen;
+    else if (const FunctionSet* set = Impl::functionSetOf(given[k]); set && set->own)
+      given[k] = set->own;
+    for (; functionNameUses.size() > uses; functionNameUses.pop_back())
+      if (FunctionNameUse& use = functionNameUses.back(); !use.bound)
+      {
+        use.element = activeSubst ? std::make_shared<const Subst>(*activeSubst) : nullptr;
+        unbound.push_back(use);
+      }
+  });
+  // A name is one node for all the elements: bound where it is for each of them.
+  for (const FunctionNameUse& one : unbound)
+  {
+    bool noted = false;
+    for (FunctionNameUse& use : functionNameUses)
+      if (use.name == one.name)
+      {
+        noted = true;
+        use = one;
+      }
+    if (!noted)
+      functionNameUses.push_back(one);
+  }
+  record(u, types.pack(Span<const Ty*>{elements.data(), uint32_t(elements.size())}));
+  tellArgument(u, types.pack(Span<const Ty*>{given.data(), uint32_t(given.size())}));
 }
 
 auto GlobalScope::Impl::Walker::bindListedAddresses(const Ty* t, Span<Expr*> elements, int depth) -> void
@@ -12350,8 +12449,12 @@ auto GlobalScope::Impl::Walker::bindListedAddresses(const Ty* t, Span<Expr*> ele
   if (std::none_of(elements.begin(), elements.end(), namesAFunction))
     return;
   for (const ListedValues& values : listedValues(elements))
+  {
+    std::vector<const Ty*> targets(values.from.size());
     for (const ListedPart& part : listedParts(t, elements, values))
-      bindTemplateAddresses(values.from[part.element], part.part, depth + 1);
+      targets[part.element] = part.part;
+    bindEachAddress(values.from, targets, depth + 1);
+  }
 }
 
 auto GlobalScope::Impl::Walker::namesMemberOfObject(const NameExpr* n, const Decl* d) -> bool
@@ -12390,8 +12493,9 @@ auto GlobalScope::Impl::Walker::bindFunctionNames(Span<const Ty*> params, const 
     return;
   std::vector<Expr*> from; // the argument that each is, an expansion for each of its elements
   argTypesOf(args, &from);
-  for (size_t i = 0; i < from.size() && i < params.size(); ++i)
-    bindTemplateAddresses(from[i], params[i]);
+  std::vector<const Ty*> targets(params.begin(), params.end());
+  targets.resize(std::max(targets.size(), from.size())); // (an expansion's elements beyond the parameters have no target)
+  bindEachAddress(from, targets, 0);
 }
 
 auto GlobalScope::Impl::Walker::bindFunctionNamesOfCall(FunctionDecl* f, const Subst* classSubst, const NamePart& namePart, const Span<Expr*>& args, const Ty* fnTy)
@@ -20780,12 +20884,38 @@ auto GlobalScope::Impl::Walker::memberPointerAccess(BinaryExpr* b, const Ty* lef
 
 auto GlobalScope::Impl::Walker::typeOfExpansion(UnaryExpr* u) -> const Ty*
 {
+  std::vector<const Ty*> elements, lists;
+  const bool ofLists = packPattern(u)->kind == NodeKind::BraceInitExpr;
+  const std::optional<size_t> count = forEachElementOf(u->operand, [&](size_t)
+  {
+    const Ty* e = walkExpr(u->operand);
+    elements.push_back(e ? e : types.unknown());
+    if (ofLists)
+      lists.push_back(braceListType(packPattern(u), impl.braceListDecl(), types));
+  }, true);
+  if (!lists.empty())
+    expandedLists.push_back({u, std::move(lists)});
+  // (an element without a type once more, last: what its walk leaves in the nodes tells why it has none, untypedPart)
+  const size_t none = size_t(std::find_if(elements.begin(), elements.end(), [](const Ty* e) { return !e->isKnown() && !e->isFunctionSet(); }) - elements.begin());
+  if (none + 1 < elements.size())
+    forEachElementOf(u->operand, [&](size_t i)
+    {
+      if (i == none)
+        walkExpr(u->operand);
+    });
+  if (count && *count == 0)
+    record(u->operand, types.pack({}));
+  return count ? types.pack(Span<const Ty*>{elements.data(), uint32_t(elements.size())}) : nullptr;
+}
+
+auto GlobalScope::Impl::Walker::forEachElementOf(Expr* pattern, const std::function<void(size_t)>& walk, bool resolveNames) -> std::optional<size_t>
+{
   // Inside another expansion's pattern, typed for one of its elements: this expansion expands its
   // packs whole (`sumAll(args, args...)...`, [temp.variadic] 5), not the element's (until 2026-11-09 the inner
   // `args...` was that one element, sumAll(args, args...) of two arguments, which instantiated sumAll<uint32, uint32>).
   Subst storage;
   const Subst* whole = impl.withPacksWhole(ctx(), storage);
-  Decl* pd = whole ? packParamIn(u->operand) : nullptr;
+  Decl* pd = whole ? packParamIn(pattern) : nullptr;
   const Ty* pt = pd ? packType(pd, whole) : nullptr;
   // A pattern of no function parameter pack, of a template parameter pack: `get(Is)...` and `t.get<Is>()...` of `int... Is`
   // (the index-sequence idiom), `sizeof(Ts)...`, as the code generator expands it (typePacksIn). Until 2026-11-22 it was
@@ -20797,7 +20927,7 @@ auto GlobalScope::Impl::Walker::typeOfExpansion(UnaryExpr* u) -> const Ty*
   std::vector<Decl*> templatePacks;
   if (!pd && whole)
   {
-    impl.packsNamedIn(u->operand, *whole, templatePacks, 0, &locals, scope);
+    impl.packsNamedIn(pattern, *whole, templatePacks, 0, &locals, scope);
     if (!templatePacks.empty())
     {
       pd = templatePacks[0];
@@ -20805,7 +20935,7 @@ auto GlobalScope::Impl::Walker::typeOfExpansion(UnaryExpr* u) -> const Ty*
     }
   }
   if (!pt || pt->kind != TyKind::Pack)
-    return nullptr;
+    return std::nullopt;
   const Subst* caller = activeSubst;
   Restore substitution(activeSubst);
   activeSubst = whole;
@@ -20814,6 +20944,8 @@ auto GlobalScope::Impl::Walker::typeOfExpansion(UnaryExpr* u) -> const Ty*
   Restore packsRestore(elementPacks);
   elementPacks = nullptr;
   size_t n = pt->args.size();
+  if (n == 0 && !resolveNames)
+    return n;
   if (n == 0)
   {
     // No element: C++ instantiates no pattern, so nothing is typed, counted or an error; its names are still resolved, on a
@@ -20829,8 +20961,8 @@ auto GlobalScope::Impl::Walker::typeOfExpansion(UnaryExpr* u) -> const Ty*
     probe.thisType = thisType;
     const Restore classes(TypeTable::patternWhole(), std::exchange(TypeTable::patternWhole(), true));
     const Restore none(walksNoElement, std::exchange(walksNoElement, true));
-    probe.walkExpr(u->operand);
-    return record(u->operand, types.pack({}));
+    probe.walkExpr(pattern);
+    return n;
   }
   const Subst* outer = activeSubst;
   // The packs the pattern expands, each bound to its element in a walk of it, every other pack whole: the packs it names
@@ -20842,40 +20974,22 @@ auto GlobalScope::Impl::Walker::typeOfExpansion(UnaryExpr* u) -> const Ty*
   std::vector<Decl*> expanded = templatePacks;
   if (pd && expanded.empty())
   {
-    impl.packsNamedIn(u->operand, *outer, expanded, 0, &locals, scope);
+    impl.packsNamedIn(pattern, *outer, expanded, 0, &locals, scope);
     if (pd->kind == NodeKind::ParamDecl)
       impl.packsNamedIn(static_cast<ParamDecl*>(pd)->type, *outer, expanded, 0, &locals, scope);
   }
   // (an init-capture's pack is bound by its local, typed as the element)
-  std::vector<std::pair<Decl*, const Ty*>> captured = capturedPacksIn(u->operand);
+  std::vector<std::pair<Decl*, const Ty*>> captured = capturedPacksIn(pattern);
   std::erase_if(captured, [&](const auto& pack) { return pack.second->args.size() != n; });
-  std::vector<const Ty*> elements, lists;
-  const bool ofLists = packPattern(u)->kind == NodeKind::BraceInitExpr;
-  const auto walkElement = [&](size_t i)
+  size_t i = 0;
+  forEachElement(expanded, n, caller, [&]
   {
     size_t mark = locals.mark();
     pushCapturedElements(captured, i);
-    const Ty* e = walkExpr(u->operand);
+    walk(i++);
     locals.pop(mark);
-    return e ? e : types.unknown();
-  };
-  forEachElement(expanded, n, caller, [&]
-  {
-    elements.push_back(walkElement(elements.size()));
-    if (ofLists)
-      lists.push_back(braceListType(packPattern(u), impl.braceListDecl(), types));
   });
-  if (ofLists)
-    expandedLists.push_back({u, std::move(lists)});
-  // (an element without a type once more, last: what its walk leaves in the nodes tells why it has none, untypedPart)
-  const size_t none = size_t(std::find_if(elements.begin(), elements.end(), [](const Ty* e) { return !e->isKnown() && !e->isFunctionSet(); }) - elements.begin());
-  if (size_t i = 0; none + 1 < n)
-    forEachElement(expanded, n, caller, [&]
-    {
-      if (i++ == none)
-        walkElement(none);
-    });
-  return types.pack(Span<const Ty*>{elements.data(), uint32_t(elements.size())});
+  return n;
 }
 
 auto GlobalScope::Impl::Walker::forEachElement(const std::vector<Decl*>& packs, size_t count, const Subst* around, const std::function<void()>& walk)
