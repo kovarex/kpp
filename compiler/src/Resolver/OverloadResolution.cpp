@@ -4257,12 +4257,14 @@ auto GlobalScope::Impl::constraintValue(Expr* e, Decl* f, const Subst& s, int de
       // 5), a substitution failure, so not satisfied ([temp.constr.atomic] 3), where it was no constant and the call an
       // error ("the requires clause of TTuple cannot be evaluated").
       std::optional<size_t> count;
+      LocalStack around = locals();
+      const TypeContext ctx = contextOf(f, around, &s);
       for (Expr* side : {static_cast<FoldExpr*>(e)->lhs, static_cast<FoldExpr*>(e)->rhs})
       {
         Subst probe = s;
         for (int guard = 0; side && guard < 8; ++guard)
         {
-          Decl* pack = packNamedIn(side, probe);
+          Decl* pack = packNamedIn(side, probe, 0, ctx.locals, ctx.scope);
           const Ty* bound = pack ? probe.find(pack) : nullptr;
           if (!bound || bound->kind != TyKind::Pack)
             break;
