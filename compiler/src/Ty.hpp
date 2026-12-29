@@ -99,8 +99,8 @@ struct Ty
   // Whether the type depends on a template parameter, with none bound (TypeTable::isDependent): 0 not worked out yet, 1 no,
   // 2 yes. No part of the type's identity. Written from several threads, through atomic_ref.
   mutable uint8_t dependence = 0;
-  // A class template's instance: 1 once something has looked into it (TypeTable::lookInto). No part of the type's identity.
-  // Written from several threads, through atomic_ref.
+  // Whether something has looked into this instance of a class template (TypeTable::lookInto): 0 nothing yet, 1 yes, 2 it is no
+  // instance. No part of the type's identity. Written from several threads, through atomic_ref.
   mutable uint8_t lookedInto = 0;
   // In a list of arguments (a class's, a template template parameter's, a function type's parameters): the expansion of a pattern
   // whose packs are not bound, the `Opt<Ts>...` of `Row<Opt<Ts>...>`, which stands for an argument per element: the pattern with

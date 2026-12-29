@@ -308,6 +308,11 @@ bool& TypeTable::checkAlone()
 
 bool TypeTable::lookIntoFirst(const Ty* t)
 {
+  if (!t->decl || !ofInstance(t))
+  {
+    std::atomic_ref<uint8_t>(t->lookedInto).store(2, std::memory_order_relaxed);
+    return true;
+  }
   const Ty* bare = unqualified(t);
   if (bare == described() || patternWhole() || checkAlone())
     return isLookedInto(bare);
