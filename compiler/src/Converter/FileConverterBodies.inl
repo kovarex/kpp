@@ -192,6 +192,133 @@
       if (last)
         caseEndingStatements.insert(toks[last->token].offset);
       removeTrailingBreak(last, beforeLast); // (the last group's)
+      declareBeforeLabels(b);
+    }
+
+    // The declarations in a case's statements that a later case names. C++'s switch is one scope, `case 0: int count; ...
+    // case 1: count = 2;`, and jumps past a declaration that runs nothing; kpp's cases are a scope each, and all see what the
+    // body declares before its first label. They are written there (switchDeclarations): a variable without an initializer, a
+    // static one of a literal, a type, another name. One stays where it is, the error "'count' is not declared" as until
+    // 2026-12-29, where a case before it has the name for something else.
+    void declareBeforeLabels(const BlockStmt* b)
+    {
+      if (!b->endToken || !toks[b->token].is(P::LBrace))
+        return;
+      const uint32_t begin = endOffset(b->token);
+      auto isLabel = [&](Stmt* s) { return s->kind == NodeKind::CaseStmt || s->kind == NodeKind::DefaultStmt || writesLabel(s); };
+      size_t first = 0;
+      while (first < b->stmts.size() && !isLabel(b->stmts[first]))
+        ++first;
+      // Whether the tokens [from, to) name what `symbol` is there but for one of the body's own locals declared after `declared`
+      auto names = [&](uint32_t symbol, uint32_t from, uint32_t to, uint32_t declared)
+      {
+        const std::string name(symbols.name(symbol));
+        for (uint32_t k = from; k < to; ++k)
+        {
+          if (toks[k].getKind() != TokenKind::Identifier || toks[k].id != symbol ||
+              (k > 0 && (toks[k - 1].is(P::Dot) || toks[k - 1].is(P::Arrow) || toks[k - 1].is(P::ColonColon))))
+            continue;
+          bool another = false;
+          for (const auto* locals : {&localNames, &localTypeNames})
+            if (auto l = locals->find(name); l != locals->end())
+              for (auto [at, end] : l->second)
+                another = another || (at > declared && at <= toks[k].offset && toks[k].offset < end);
+          if (!another)
+            return true;
+        }
+        return false;
+      };
+      std::vector<std::pair<uint32_t, uint32_t>> moved; // (their tokens)
+      uint32_t label = UINT32_MAX;                      // (the next one after the statement)
+      for (size_t i = b->stmts.size(); i-- > first;)
+      {
+        if (isLabel(b->stmts[i]))
+          label = b->stmts[i]->token;
+        std::vector<uint32_t> declared;
+        if (label == UINT32_MAX || b->stmts[i]->kind != NodeKind::DeclStmt ||
+            !namesDeclaredForAllCases(static_cast<DeclStmt*>(b->stmts[i]), declared))
+          continue;
+        const uint32_t from = b->stmts[i]->token;
+        uint32_t to = b->stmts[i + 1]->token;
+        while (to > from && !toks[to - 1].is(P::Semi))
+          --to;
+        const bool asked = std::any_of(declared.begin(), declared.end(), [&](uint32_t symbol)
+        {
+          return names(symbol, label, b->endToken, endOffset(to - 1)) ||
+                 std::any_of(moved.begin(), moved.end(), [&](const std::pair<uint32_t, uint32_t>& other)
+                 {
+                   return names(symbol, other.first, other.second, endOffset(to - 1));
+                 });
+        });
+        if (to == from || !asked || std::any_of(declared.begin(), declared.end(), [&](uint32_t symbol)
+                                    {
+                                      return names(symbol, b->token + 1, from, begin);
+                                    }))
+          continue;
+        moved.push_back({from, to});
+      }
+      for (size_t i = moved.size(); i-- > 0;)
+      {
+        switchDeclarations.push_back({begin, toks[b->stmts[first]->token].offset, toks[moved[i].first].offset,
+                                      endOffset(moved[i].second - 1)});
+        counts.add("declarations of a case that a later one names written before the first label");
+      }
+    }
+
+    // The names that a declaration in a case's statements declares, false for one that does not go before the first label:
+    // what runs there, an initializer or a constructor, would not.
+    bool namesDeclaredForAllCases(const DeclStmt* s, std::vector<uint32_t>& names)
+    {
+      auto isLiteral = [](Expr* value)
+      {
+        bool literal = true;
+        forEachNodeExcept(
+            value,
+            [&](Node* n)
+            {
+              auto* name = n->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(n) : nullptr;
+              literal = literal && n->kind != NodeKind::CallExpr && n->kind != NodeKind::NewExpr &&
+                        n->kind != NodeKind::LambdaExpr && n->kind != NodeKind::FunctionalCastExpr &&
+                        (!name || (name->resolved && name->resolved->kind == NodeKind::EnumeratorDecl));
+            },
+            [](Node*) { return false; });
+        return literal;
+      };
+      for (Decl* d : s->decls)
+        if (d->kind == NodeKind::VariableDecl)
+        {
+          auto* v = static_cast<VariableDecl*>(d);
+          if (v->name.empty() || !v->structuredBindings.empty())
+            return false;
+          if (v->init && !(d->flags & DF_Typedef))
+          {
+            const Ty* t = d->flags & DF_Static ? global.typeOfDecl(v) : nullptr;
+            while (t && t->kind == TyKind::Array)
+              t = t->inner;
+            if (!t || !t->isScalar() || !isLiteral(v->init))
+              return false;
+          }
+          names.push_back(v->name.last().symbol);
+        }
+        else if (d->kind == NodeKind::UsingAliasDecl)
+          names.push_back(static_cast<UsingAliasDecl*>(d)->name);
+        else if (d->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(d)->name.empty())
+          names.push_back(static_cast<ClassDecl*>(d)->name.last().symbol);
+        else if (d->kind == NodeKind::EnumDecl)
+        {
+          auto* e = static_cast<EnumDecl*>(d);
+          if (!e->name.empty())
+            names.push_back(e->name.last().symbol);
+          for (Decl* value : e->isClass ? Span<Decl*>() : e->enumerators)
+            names.push_back(static_cast<EnumeratorDecl*>(value)->name);
+        }
+        else if (d->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(d)->isEnum)
+          names.push_back(static_cast<UsingNameDecl*>(d)->name.last().symbol);
+        else if (d->kind == NodeKind::FunctionDecl)
+          names.push_back(static_cast<FunctionDecl*>(d)->name.last().symbol);
+        else
+          return false;
+      return true;
     }
 
     // Whether the statement runs nothing: an empty one, or one declaring only names (a using-declaration, `using enum`, a

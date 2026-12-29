@@ -1,0 +1,104 @@
+// cppinput: a name that one case of a switch declares and a later one has: C++'s switch is one scope, kpp's cases are
+// one each, and all see what the body declares before its first label, so the declaration is written there (until
+// 2026-12-29 "'x' is not declared"): a variable without an initializer, a static one of a literal, a type, an
+// enumeration. A case's own stays.
+struct Point { i32 x, y; };
+i32 count = 100;
+
+private i32 one(i32 n)
+{
+  switch (n) { i32 x; case 0: x = 1; return x; case 1: x = 2; return x + 5; }
+  return 0;
+}
+private i32 two(i32 n)
+{
+  i32 total = 0;
+  switch (n)
+  { // of a number
+    i32 left;
+    case 0:
+      total += count * 2;
+    case 1:
+      // (what is left)
+      left = 5;
+      total += left;
+    case 2:
+      left = 7;
+      total += left;
+    case 3:
+      i32 own;
+      own = 9;
+      total += own;
+  }
+  return total;
+}
+private i32 three(i32 n)
+{
+  i32 total = 0;
+  for (i32 i = 0; i < 4; ++i)
+    switch (n + i)
+    {
+      struct Pair { i32 a, b; };
+      enum { Low = 3, High };
+      using Number = i64;
+      typedef u8 Byte;
+      Pair pair;
+      default:
+      case 1:
+        pair.a = Low;
+        total += pair.a;
+      case 2:
+      {
+        Pair other = {High, 2};
+        total += other.a * other.b + i32(sizeof(Number));
+      }
+      case 3:
+        pair = {1, 2};
+        total += pair.b + i32(sizeof(Byte)) * 100;
+    }
+  return total;
+}
+private i32 four(i32 n)
+{
+  switch (n)
+  {
+    i32 inner, others[3];
+    Point p;
+    case 0:
+    {
+      i32 inner;
+      inner = 3;
+      return inner;
+    }
+    case 1:
+      inner = 1;
+      others[0] = 2;
+      p.x = 4;
+      fallthrough;
+    case 2:
+      inner = 10;
+      others[1] = 20;
+      p.y = 30;
+      switch (n)
+      {
+        static i32 calls = 5;
+        static const char* const texts[] = {"none", "some"};
+        case 1:
+          return ++calls + inner + others[1] + p.y + i32(texts[1][0]);
+        case 2:
+          return ++calls + inner;
+        default:
+          return i32(texts[0][0]);
+      }
+  }
+  return -1;
+}
+
+i32 main()
+{
+  bool right = one(0) == 1 && one(1) == 7 && one(2) == 0;
+  right = right && two(0) == 200 && two(1) == 5 && two(2) == 7 && two(3) == 9;
+  right = right && three(0) == 121 && three(1) == 121 && three(2) == 118 && three(3) == 102 && three(4) == 0;
+  right = right && four(0) == 3 && four(1) == 181 && four(2) == 17 && four(3) == -1;
+  return right ? 0 : 1;
+}

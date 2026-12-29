@@ -6373,6 +6373,10 @@ The converter writes C++'s switches by these rules (FileConverterBodies.inl's wa
   labels stay apart, the first given `fallthrough;`, beside a `default` (`case A: fallthrough; default:`, as
   `default: fallthrough; case B:`), where a macro's use writes the next, for a range (`case 1 ... 5:`), and where a
   preprocessor line is between them (an `#if` the conversion may drop with what follows).
+- A declaration among a case's statements that a later case names (`case 0: int count; ... case 1: count = 2;`, one
+  scope in C++, whose jump past it is allowed as it runs nothing) goes before the switch's first label: a variable
+  without an initializer, a static one of a literal, a type, another name; not where a case before it has the name for
+  something else, whose later uses stay an error.
 
 ### Explicit by default
 

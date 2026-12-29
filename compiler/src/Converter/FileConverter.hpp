@@ -4152,6 +4152,27 @@
           edits.push_back({d.at, 0, " = " + applyEdits(edits, d.begin, d.end, true)});
         std::stable_sort(edits.begin(), edits.end(), byOffset);
       }
+      // The declarations of a switch's case that a later case names (declareBeforeLabels), now that the edits inside them are
+      // known: each on a line before the first label's, or where that stands on the line of the body's `{`, after this.
+      for (const SwitchDeclaration& d : switchDeclarations)
+      {
+        const std::string written = applyEdits(edits, d.begin, d.end, true);
+        size_t line = text.rfind('\n', d.label);
+        line = line == std::string_view::npos ? 0 : line + 1;
+        const std::string indent(text.substr(line, d.label - line));
+        size_t next = text.find('\n', d.body);
+        const std::string rest(text.substr(d.body, next == std::string_view::npos ? 0 : next - d.body));
+        const size_t comment = rest.find_first_not_of(" \t\r");
+        const bool ownLine = indent.find_first_not_of(" \t") == std::string::npos && next != std::string_view::npos &&
+                             next < d.label && (comment == std::string::npos || rest.compare(comment, 2, "//") == 0);
+        if (ownLine)
+          edits.push_back({uint32_t(next + 1), 0, indent + written + "\n", true});
+        else
+          edits.push_back({d.body, 0, " " + written, true});
+        const bool betweenSpaces = d.end < text.size() && text[d.end] == ' ' && d.begin > 0 && text[d.begin - 1] == ' ';
+        removeWholeLine(d.begin, d.end + (betweenSpaces ? 1 : 0));
+        std::stable_sort(edits.begin(), edits.end(), byOffset);
+      }
       // Switches with a label nested in another statement (noteNestedCaseLabels), now that the edits inside them are
       // known: each becomes one replacement, which cancels them, the innermost first.
       for (auto [begin, end] : nestedLabelSwitches)
@@ -7033,6 +7054,13 @@
     // use there whose expansion ends with a `break;` at its top level ends its case with it (Blender's
     // node_shader_vector_transform.cc: `case WORLD: SWITCH_SPACE_TYPE("world");`, whose expansion ends `} break;`).
     std::set<uint32_t> caseEndingStatements;
+    // The declarations in a case's statements that a later case names (declareBeforeLabels), [begin, end), of a switch whose
+    // body begins at `body` and has its first label at `label`: a nested switch's before those around it.
+    struct SwitchDeclaration
+    {
+      uint32_t body = 0, label = 0, begin = 0, end = 0;
+    };
+    std::vector<SwitchDeclaration> switchDeclarations;
     // The switches whose bodies have a label nested in another statement (noteNestedCaseLabels), their text's
     // [begin, end), innermost first; and per function (its range's begin, UINT32_MAX outside one) how many switches
     // rewriteNestedCaseLabels gave labels of the function, for their names.
