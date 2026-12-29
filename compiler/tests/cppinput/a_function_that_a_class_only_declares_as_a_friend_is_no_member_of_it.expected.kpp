@@ -1,0 +1,60 @@
+// cppinput: a bare call of a function that its class, or a base, only declares as a friend is the function around the class, `this->` before it in no code: in a template and in a lambda, whose call is chosen for each instance, until 2026-12-30 `this->hashOf(value)`, "has no member 'hashOf'". A member of the friend's name is found first
+
+template <typename T>
+T* valueOf(Handle<T>* handle) { return &handle->value; }
+template <typename T>
+const T* valueOf(const Handle<T>* handle) { return &handle->value; }
+template <typename T>
+struct Handle
+{
+  T value = 3;
+  template <typename U>
+  friend U* valueOf(Handle<U>* handle);
+  template <typename U>
+  friend const U* valueOf(const Handle<U>* handle);
+  T get() const { return *valueOf(this); }
+  void set(T to) { *valueOf(this) = to; }
+};
+
+u32 hashOf(i32 value) { return u32(value); }
+struct Params
+{
+  i32 a = 1, b = 2;
+  friend u32 hashOf(const Params& key);
+  u32 plain() const { return ::hashOf(*this); }
+  u32 combined() const
+  {
+    u32 hash = 0;
+    auto combine = [&hash](const auto&... values) { ([&] { hash = hash * 10 + ::hashOf(values); }(), ...); };
+    combine(this->a, this->b, 5);
+    return hash;
+  }
+};
+u32 hashOf(const Params& key) { return key.combined() + 1; }
+struct Named : Params
+{
+  template <typename... Ts>
+  u32 each(const Ts&... values) const { return (::hashOf(values) + ... + 0u); }
+};
+struct Both
+{
+  i32 v = 4;
+  friend i32 weigh(const Both& both);
+  i32 weigh(i32 x) const { return 100 + x; }
+  template <typename T>
+  i32 member(T x) const { return this->weigh(x); }
+};
+i32 weigh(const Both& both) { return both.v; }
+
+i32 main()
+{
+  Handle<i32> handle;
+  const i32 before = handle.get();
+  handle.set(8);
+  const Params params;
+  std::print(before, " ", i32(handle.get()), " ", params.plain(), " ", params.combined(), " ", Named().each(params, 7), " ", Both().member(1), " ", weigh(Both()), "\n");
+  return before == 3 && handle.get() == 8 && params.plain() == 126 && params.combined() == 125 && Named().each(params, 7) == 133 && Both().member(1) == 101 &&
+             weigh(Both()) == 4
+           ? 0
+           : 1;
+}
