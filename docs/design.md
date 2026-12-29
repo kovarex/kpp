@@ -3929,9 +3929,9 @@ A member is named through the class, so that a new local or global never changes
   the class as it stands.
 
 **Dependent bases:** an unqualified name in a class template never finds a member of a base that depends on its
-parameters (`template<class T> struct D : B<T>`): it is what the scopes around the class have, the global, as in C++,
-which looks such a name up where the template is written ([temp.dep] 3); `this.size` reaches the base's member, and a
-base that does not depend (`B<i32>`) is searched as any base.
+parameters (`template<class T> struct D : B<T>`; `B<N + 1>` and `B<sizeof(T)>`, whose argument they compute, too): it is
+what the scopes around the class have, the global, as in C++, which looks such a name up where the template is written
+([temp.dep] 3); `this.size` reaches the base's member, and a base that does not depend (`B<i32>`) is searched as any base.
 
 ### 23d. `this` is a reference
 `this` names the object, everywhere, in every kpp file, the stdlib's too; C++ the converter reads and C headers keep
