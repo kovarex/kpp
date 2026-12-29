@@ -106,6 +106,9 @@ What the arguments that a partial specialization writes convert to is kept in th
 match of a name of its template asks for them. An answer that was computed while the values of an enumeration that it
 names are still being found, before its size is known, is not kept.
 
+Whether a concept holds for its arguments is kept too, once for all the functions that it constrains, and so is what
+else a call asks of a function and its arguments (Question, Resolver/OverloadResolution.hpp).
+
 ### Answers under way
 
 A computation that meets itself again, a declaration's type asked for while that type is computed, has no answer there,

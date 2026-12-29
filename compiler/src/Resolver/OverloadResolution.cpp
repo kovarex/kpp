@@ -4789,11 +4789,27 @@ auto GlobalScope::Impl::conceptInstanceValue(VariableDecl* concept_, const Subst
     else
       given.push_back(a);
   }
-  std::optional<bool> holds = conceptHolds(concept_, given, 1);
+  std::optional<bool> holds = conceptHoldsNow(concept_, given, 1); // (its value is kept: variableInstanceValue)
   return holds ? std::optional<ConstValue>(ConstValue::integer(*holds, types.boolType())) : std::nullopt;
 }
 
 auto GlobalScope::Impl::conceptHolds(VariableDecl* concept_, const std::vector<const Ty*>& given, int depth) -> std::optional<bool>
+{
+  if (!concept_ || !concept_->init || depth > 16 || concept_->templateParams.empty())
+    return std::nullopt;
+  // Until 2026-12-30 each function that a concept constrains asked it anew for the types that it is given, and a class's functions often
+  // write one between them: a smart pointer's constructors, assignments and comparisons do (Unreal's TSharedPtr). What constrains them is
+  // kept for each function alone (constraintsHoldFor).
+  const auto known = [&](const Ty* a) { return a && a->isKnown() && !a->isRefused() && !types.isDependent(a) && !mentionsUnknown(a); };
+  if (!std::all_of(given.begin(), given.end(), known))
+    return conceptHoldsNow(concept_, given, depth);
+  if (askedNesting() >= maxAsked) // (its own depth ends a recursion then, as it does where nothing is kept)
+    return cutAnswers(0), conceptHoldsNow(concept_, given, depth);
+  const Ty* const pack = types.pack(Span<const Ty*>{const_cast<const Ty**>(given.data()), uint32_t(given.size())});
+  return askedOnce({Question::ConceptHolds, concept_, nullptr, pack}, [&] { return conceptHoldsNow(concept_, given, 1); });
+}
+
+auto GlobalScope::Impl::conceptHoldsNow(VariableDecl* concept_, const std::vector<const Ty*>& given, int depth) -> std::optional<bool>
 {
   if (!concept_ || !concept_->init || depth > 16 || concept_->templateParams.empty())
     return std::nullopt;
