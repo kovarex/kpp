@@ -2506,9 +2506,23 @@ auto GlobalScope::Impl::templateNamed(const QualifiedName& name, const Lookup& l
     return templateUnder(d, nullptr);
   // Until 2026-12-26 a class template without them, one and the same for every instance around it, silently (Take<Outer<i64>::Inner>
   // was Take<Outer<i8>::Inner>), and an alias template named through an instance with the parameters themselves.
+  const Subst own = classArgumentsNamed(name, l, d, ctx, depth);
+  return templateUnder(d, &own);
+}
+
+auto GlobalScope::Impl::classArgumentsNamed(const QualifiedName& name, const Lookup& l, Decl* d, const TypeContext& ctx, int depth) -> Subst
+{
+  Subst named;
+  const Span<Decl*> params = parametersAround(d);
+  if (params.empty())
+    return named;
   const Subst in = name.qualified() ? qualifierSubst(name, ctx, depth, l.foundIn) : baseSubstForUnqualified(l, ctx, depth);
   Subst whole;
-  return templateUnder(d, in.pairs.empty() ? withPacksWhole(ctx, whole) : &in);
+  const Subst* own = in.pairs.empty() ? withPacksWhole(ctx, whole) : &in;
+  for (Decl* p : params)
+    if (const Ty* a = own ? own->find(p) : nullptr)
+      named.pairs.push_back({p, a});
+  return named;
 }
 
 auto GlobalScope::Impl::templateGiven(const QualifiedName& name, const Lookup& l, const TypeContext& ctx, int depth) -> const Ty*
@@ -4602,7 +4616,18 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
       {
         // An alias template: its type with the written arguments (and defaults) substituted.
         Span<Decl*> params = u->templateParams;
+        // A member alias template's arguments, defaults and type: the class's arguments, its packs whole, its own arguments written
+        // in the pattern. (Until 2026-12-02 the defaults had none, `template <typename U, typename V = T> using With =
+        // Pair<U, V>;` was Pair<U, T> with T unbound, codegen's "a class not instantiated yet": spec
+        // templates/member_alias_template_default_names_the_class_parameter. Until 2026-12-29 the written ones had none for the
+        // types of their constant parameters: of `template <T V> using Of = Held<V>;` in Outer<i64> `Outer<i64>::Of<5>` was an
+        // int32's Held, silently, and a test whether a member forms `template <typename U, T U::*> using Has` was answered without
+        // T: spec templates/a_constant_of_a_member_template_has_the_type_that_its_class_gives.) Not the arguments of another use of
+        // the alias that this one stands in: until 2026-12-24 a default was taken from there, SILENTLY (spec
+        // templates/alias_template_s_default_argument_in_its_own_use).
         Subst s;
+        Subst whole;
+        s.addAround(classPacksWhole(whole), params);
         std::vector<const Ty*> args;
         for (size_t i = 0; i < params.size(); ++i)
         {
@@ -4625,14 +4650,6 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
           s.pairs.push_back({params[i], args.back()});
         }
         const size_t written = args.size();
-        // A member alias template's defaults and type: the class's arguments, its packs whole, its own arguments written in
-        // the pattern. (Until 2026-12-02 the defaults had none, `template <typename U, typename V = T> using With =
-        // Pair<U, V>;` was Pair<U, T> with T unbound, codegen's "a class not instantiated yet": spec
-        // templates/member_alias_template_default_names_the_class_parameter.) Not the arguments of another use of the alias that
-        // this one stands in: until 2026-12-24 a default was taken from there, SILENTLY (spec
-        // templates/alias_template_s_default_argument_in_its_own_use).
-        Subst whole;
-        s.addAround(classPacksWhole(whole), params);
         LocalStack own(u); // the alias's parameters, found by name while its type is converted, by a default those before it
         for (Decl* param : params)
         {

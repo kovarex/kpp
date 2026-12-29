@@ -1,0 +1,53 @@
+// spec: a specialization of a member template for a constant whose type the class around it gives, `template <> struct Num<5>` and `template <typename U> struct Pick<U, &run>` of `template <T N> struct Num` and `template <typename U, i32 (*F)(T)> struct Pick` in Outer<T>, is taken for that constant in every instance of the class, and a function's name in it is the one of the type that the instance gives ([temp.spec.partial.match], [temp.expl.spec])
+// found 2026-12-29: none was ever taken for a number, silently, so that `Outer<i64>::Num<5>` was the general template's; for a function of several of its name an error, "a constant the compiler could not evaluate"
+i32 run(i32) { return 1; }
+i32 run(i64) { return 2; }
+i32 stop(i32) { return 3; }
+i32 stop(i64) { return 4; }
+
+template <typename T> struct Outer
+{
+  template <T N> struct Num { static constexpr i32 V = 1; };
+  template <> struct Num<5> { static constexpr i32 V = 2; };
+
+  template <typename U, T N> struct Of { static constexpr i32 V = 1; };
+  template <typename U> struct Of<U, 5> { static constexpr i32 V = 2; };
+  template <typename U> struct Of<U*, 6> { static constexpr i32 V = 3; };
+
+  template <T N, T M> struct Two { static constexpr i32 V = 1; };
+  template <T N> struct Two<N, 5> { static constexpr i32 V = 2; };
+  template <T N> struct Two<N, N> { static constexpr i32 V = 3; };
+
+  template <T... Ns> struct Row { static constexpr i32 V = 1; };
+  template <> struct Row<1, 5> { static constexpr i32 V = 2; };
+  template <T N> struct Row<N, 6> { static constexpr i32 V = 3; };
+  template <T N, T... Ns> struct Row<7, N, Ns...> { static constexpr i32 V = 4; };
+
+  static i32 numbers() { return Num<5>::V * 100000 + Num<6>::V * 10000 + Of<i8, 5>::V * 1000 + Of<i8, 6>::V * 100 + Of<i8*, 6>::V * 10 + Of<i8*, 7>::V; }
+  static i32 pairs() { return Two<1, 5>::V * 100 + Two<4, 4>::V * 10 + Two<1, 2>::V; }
+  static i32 rows() { return Row<1, 5>::V * 1000 + Row<1, 6>::V * 100 + Row<7, 5, 3>::V * 10 + Row<1, 7>::V; }
+};
+
+template <typename T> struct Chosen
+{
+  template <i32 (*F)(T)> struct Pick { static i32 call() { return F(T(0)); } };
+  template <> struct Pick<&run> { static i32 call() { return 10 + run(T(0)); } };
+  template <typename U, i32 (*F)(T)> struct Of { static i32 call() { return F(T(0)); } };
+  template <typename U> struct Of<U, &run> { static i32 call() { return 10 + run(T(0)); } };
+  template <typename U> struct Of<U*, &stop> { static i32 call() { return 20 + stop(T(0)); } };
+  static i32 all() { return Pick<&run>::call() * 10000 + Pick<&stop>::call() * 1000 + Of<i8*, &stop>::call() * 10 + Of<i8, &stop>::call(); }
+};
+
+struct Derived : public Outer<i64>
+{
+  static i32 numbers() { return Num<5>::V * 100 + Of<i8, 5>::V * 10 + Of<i8*, 6>::V; }
+};
+
+i32 main()
+{
+  std::println(Outer<i32>::numbers(), " ", Outer<i64>::numbers(), " ", Outer<u8>::Num<5>::V, " ", Outer<u8>::Num<6>::V, " ", Derived::numbers());
+  std::println(Outer<i32>::pairs(), " ", Outer<i64>::pairs(), " ", Outer<u8>::Two<1, 5>::V, " ", Outer<u8>::Two<4, 4>::V);
+  std::println(Outer<i32>::rows(), " ", Outer<i64>::rows(), " ", Outer<u8>::Row<1, 5>::V, " ", Outer<u8>::Row<7, 5, 3>::V);
+  std::println(Chosen<i32>::all(), " ", Chosen<i64>::all(), " ", Chosen<i64>::Pick<&run>::call(), " ", Chosen<i64>::Of<i8, &run>::call());
+  return 0;
+}

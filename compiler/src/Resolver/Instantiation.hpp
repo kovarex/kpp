@@ -580,6 +580,9 @@
   // A template as a template template argument, of a name found as l: its class (or the alias) with the arguments of the class
   // templates around it alone, those of the instance that the name names it in (`Take<Outer<i64>::Inner>`).
   const Ty* templateNamed(const QualifiedName& name, const Lookup& l, const TypeContext& ctx, int depth);
+  // The arguments of the classes around d, a member template that the name finds: those of the class that its qualifier names, of the base
+  // that has it, or of the code's own class.
+  Subst classArgumentsNamed(const QualifiedName& name, const Lookup& l, Decl* d, const TypeContext& ctx, int depth);
   // The template that a name written without arguments, found as l, is where a template is asked for: that of a class or alias
   // template (templateNamed), also one that a using-declaration brings in (`using lib::Box;`, and `using Host<T>::Box;` of a class,
   // whose member the class that names it has under its arguments). Null where it names none. Until 2026-12-27 the class of a
