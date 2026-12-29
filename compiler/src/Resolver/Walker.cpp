@@ -25730,9 +25730,13 @@ auto GlobalScope::Impl::writtenThroughArguments(Decl* c) -> std::vector<WrittenP
   };
   if (cls)
   {
+    const size_t mark = own.mark();
+    if (c->ownScope) // (looked up from around the class: enterWrittenPart)
+      pushHeaderNames(c->ownScope, own);
     for (const ClassDecl::Base& b : cls->bases)
       add(c, b.type, lexicalScopeOf(c), TypePlace{TypePlace::Type, "a class's base is a class"}, false, b.isPack);
     add(c, cls->alignment, lexicalScopeOf(c), operand);
+    own.pop(mark);
   }
   else if (!c->templateParams.empty()) // (a class template's own enumeration is a declaration of the class's instance, below)
     addEnumeration(enumeration, lexicalScopeOf(c));
@@ -25958,6 +25962,10 @@ auto GlobalScope::Impl::enterWrittenPart(Walker& w, const Ty* cls, Decl* c, cons
     for (Decl* p : part.code->templateParams)
       if (p->kind == NodeKind::TemplateParamDecl)
         w.locals.push(static_cast<TemplateParamDecl*>(p)->name, p);
+  // (a base and an alignment are looked up from around the class, where nothing else tells the names of its own header:
+  // `template<typename Head> struct Row<Head>::Count : Number<sizeof(Head)>`)
+  if (part.code == c && c->ownScope && part.scope != c->ownScope)
+    pushHeaderNames(c->ownScope, w.locals);
   pushFunctionParams(part.code, w.locals); // (`auto f(T t) -> decltype(...)`)
   w.scope = part.scope;
   // (`this` as walkDecl has it in the class's members)

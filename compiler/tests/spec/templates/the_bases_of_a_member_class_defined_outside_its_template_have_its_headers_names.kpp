@@ -1,0 +1,123 @@
+// spec: a member class of a class template that is defined outside it, `template<typename Head, i32 Tail> struct Row<Head, Tail>::Count : Number<Tail>`: its bases and its alignment name the template's parameters as that definition's header does, `Head` and `Tail`, ahead of the program's own types and constants of these names; the names that the template itself gives them, `First` and `Rest`, are the program's there ([basic.scope.temp], [temp.local] 7), of a member class of such a class and of a partial specialization's too
+// found 2026-12-29 by a table of 160 uses: kpp 0.2.3624 prints 61 404 41 for the first line's 3 24 3 and 401 for the third's 21, takes the template's own First and Rest in the second where it does not refuse the class for its `super`, and knows none of the header's names in the base of an instance that a reference is bound to a member of
+template<i32 N>
+struct Number
+{
+  static constexpr i32 value = N;
+};
+
+template<typename A, typename B>
+struct Sizes
+{
+  static constexpr i32 value = i32(sizeof(A) * 10 + sizeof(B));
+};
+
+struct First
+{
+  i64 cells[4];
+};
+
+struct Head
+{
+  i64 cells[5];
+};
+
+constexpr i32 Rest = 50;
+constexpr i32 Tail = 60;
+
+template<typename First, i32 Rest>
+struct Row
+{
+  struct Count;
+  struct Both;
+  struct Measured;
+  struct OfProgram;
+  struct Counted;
+  struct Last;
+  struct Aligned;
+  struct Inner;
+};
+
+// the header's names
+template<typename Head, i32 Tail>
+struct Row<Head, Tail>::Count : Number<Tail + 1>
+{
+};
+
+template<typename Head, i32 Tail>
+struct Row<Head, Tail>::Both : Sizes<Head, i32>
+{
+};
+
+template<typename Head, i32 Tail>
+struct Row<Head, Tail>::Measured : std::IntegralConstant<i32, i32(sizeof(Head)) + 1>
+{
+};
+
+// the program's names, which the template gives its parameters
+template<typename Head, i32 Tail>
+struct Row<Head, Tail>::OfProgram : Sizes<First, i32>
+{
+};
+
+template<typename Head, i32 Tail>
+struct Row<Head, Tail>::Counted : Number<Rest + 1>
+{
+};
+
+template<typename Head, i32 Tail>
+struct Row<Head, Tail>::Last : Head, Sizes<First, Head>
+{
+};
+
+template<typename Head, i32 Tail>
+struct alignas(Number<Tail * 4>::value) Row<Head, Tail>::Aligned
+{
+  i8 v;
+};
+
+// a member class in one that is defined outside, each with a header of its own
+template<typename Head, i32 Tail>
+struct Row<Head, Tail>::Inner : Sizes<Head, i8>
+{
+  struct Deep;
+
+  struct Here : Sizes<Head, First>
+  {
+  };
+};
+
+template<typename Rest, i32 First>
+struct Row<Rest, First>::Inner::Deep : Sizes<Head, Rest>
+{
+  static constexpr i32 SIZE = i32(sizeof(Rest)) * 100 + First;
+};
+
+// a partial specialization's
+template<typename First, i32 Rest>
+struct Row<First *, Rest>
+{
+  struct Count;
+};
+
+template<typename Head, i32 Tail>
+struct Row<Head *, Tail>::Count : Sizes<Head, First>, Number<Tail>
+{
+};
+
+struct Small
+{
+  i16 v;
+};
+
+i32 main()
+{
+  using Used = Row<Small, 2>;
+  std::println(Used::Count::value, " ", Used::Both::value, " ", Used::Measured::value);
+  std::println(Used::OfProgram::value, " ", Used::Counted::value, " ", Used::Last::value, " ", alignof(Used::Aligned));
+  std::println(Used::Inner::value, " ", Used::Inner::Here::value, " ", Used::Inner::Deep::value, " ", Used::Inner::Deep::SIZE);
+  std::println(Row<i8 *, 3>::Count::Sizes<i8, First>::value, " ", Row<i8 *, 3>::Count::Number<3>::value);
+  constexpr i32 folded = Used::Both::value * 1000 + Used::OfProgram::value;
+  std::println(folded);
+  return 0;
+}
