@@ -60,6 +60,7 @@ add_executable(kpp
   src/Resolver/Lookup.cpp
   src/Resolver/AudienceLists.cpp
   src/Resolver/InstanceTasks.cpp
+  src/Resolver/AnswersUnderWay.cpp
   src/Resolver/AccessChecker.cpp
   src/Resolver/ByteLayout.cpp
   src/Resolver/TypeOfAst.cpp

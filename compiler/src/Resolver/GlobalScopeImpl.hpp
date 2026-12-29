@@ -615,19 +615,24 @@ struct CollectNothing
 // A cached answer's collected reads, replayed into the asker's unit (and an outer collection).
 // (Impl::replayUses: a body run tells the code generator's hooks too.)
 // (Once into a unit and a collection: an answer asked again replays nothing new, recentLists. told: it holds what each asker is told
-// though its unit took it, a body run or an error; such a list is under another key, so that replayedWhole does not find it.)
-inline size_t listHash(const std::vector<CollectedUse>& uses) { return size_t(reinterpret_cast<uintptr_t>(uses.data()) >> 4); }
-inline bool replayedWhole(const std::vector<CollectedUse>& uses)
+// though its unit took it, a body run or an error; such a list is under another key, so that replayedWhole does not find it. of: what
+// tells the list from every other where its storage does not, which another may have after it within one build: AnswerUnderWay.)
+inline const void* listKey(const std::vector<CollectedUse>& uses, const void* of) { return of ? of : uses.data(); }
+inline size_t listHash(const std::vector<CollectedUse>& uses, const void* of)
 {
-  return recentLists && (recordingInto || usesCollector) && !uses.empty() && recentLists->has(uses.data(), listHash(uses));
+  return size_t(of ? reinterpret_cast<uintptr_t>(of) >> 1 : reinterpret_cast<uintptr_t>(uses.data()) >> 4);
 }
-inline void replayCollected(const std::vector<CollectedUse>& uses, bool told)
+inline bool replayedWhole(const std::vector<CollectedUse>& uses, const void* of)
+{
+  return recentLists && (recordingInto || usesCollector) && !uses.empty() && recentLists->has(listKey(uses, of), listHash(uses, of));
+}
+inline void replayCollected(const std::vector<CollectedUse>& uses, bool told, const void* of = nullptr)
 {
   if ((!recordingInto && !usesCollector) || uses.empty())
     return;
   if (!recentLists)
     recentLists = madeOfThread<Recent<const void*>, 3>();
-  if (recentLists->taken(reinterpret_cast<const char*>(uses.data()) + told, listHash(uses)))
+  if (recentLists->taken(static_cast<const char*>(listKey(uses, of)) + told, listHash(uses, of)))
     return;
   for (const auto& [kind, what] : uses)
     if (kind == 0)
@@ -915,6 +920,7 @@ struct GlobalScope::Impl
 #include "AccessChecker.hpp"
 #include "Interpreter.hpp"
 #include "Instantiation.hpp"
+#include "AnswersUnderWay.hpp"
 #include "OverloadResolution.hpp"
 #include "Walker.hpp"
 #include "InstanceTasks.hpp"

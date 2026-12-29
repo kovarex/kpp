@@ -1334,7 +1334,7 @@ auto GlobalScope::Impl::askedInItself(size_t i, const BaseQuestion& question, Cl
   const int level = basesInProgress[i].level;
   if (basesInProgress[i].given)
   {
-    cycleCutAt = std::min(cycleCutAt, level);
+    cutAnswers(level);
     out.list = *basesInProgress[i].given;
     return;
   }
@@ -1347,11 +1347,11 @@ auto GlobalScope::Impl::askedInItself(size_t i, const BaseQuestion& question, Cl
   {
     // (an answer that is noted for the end is one for every asker)
     if (question.of == Of::Nothing || answersInClause(i))
-      cycleCutAt = std::min(cycleCutAt, level);
+      cutAnswers(level);
     out.leftOut = true;
     return noteQuestion(t, question);
   }
-  cycleCutAt = std::min(cycleCutAt, level);
+  cutAnswers(level);
   if (goOnWithout(i + 1, false))
   {
     out.list.assign(1, {types.unknown(), 0}); // (for a clause that is left out)
@@ -5857,8 +5857,15 @@ auto GlobalScope::Impl::declaredTypeOf(Decl* d, const Subst* subst, int /*depth*
   for (const TypeInProgress& p : typesInProgress)
     if (p.decl == d && sameArguments(p.subst, subst))
     {
-      cutCycle(p.level);
+      cutEvaluation(p.level);
       return types.unknown();
+    }
+  // (one that this thread has while what cut it goes on)
+  if (keep)
+    if (const TypeUnderWay* underWay = typeUnderWay(keptHash, d, *subst, exact))
+    {
+      const Ty* const type = underWay->type;
+      return replayUnderWay(*underWay) ? type : types.unknown();
     }
   // Under a substitution, one computed earlier in the outermost such computation (SubstTypeMemo).
   std::optional<SubstTypeMemo> ownMemo;
@@ -5921,6 +5928,9 @@ auto GlobalScope::Impl::declaredTypeOf(Decl* d, const Subst* subst, int /*depth*
     InProgress(const InProgress&) = delete;
     InProgress& operator=(const InProgress&) = delete;
   } inProgress(d, useCache ? nullptr : subst);
+  std::optional<BegunUnderWay> begun;
+  if (keep)
+    begun.emplace();
   uint64_t cuts = lookupCuts;
   const Ty* result = computeDeclaredType(d, subst, 0, ofPattern);
   // A cycle cut through an outer computation's declaration: this answer holds for the way in this
@@ -5941,13 +5951,22 @@ auto GlobalScope::Impl::declaredTypeOf(Decl* d, const Subst* subst, int /*depth*
       substTypeMemo->types.emplace();
     substTypeMemo->types->emplace(std::move(memoKey), SubstTypeMemo::Entry{result, level.needed(), collected->uses, layoutNeeded});
   }
-  if (keep && result->isKnown() && !containsAuto(result) && !mentionsUnknown(result) && !level.tripped() && !cutFromOutside && lookupCuts == cuts &&
-      !(exact && layoutNeeded))
+  const bool known = keep && result->isKnown() && !containsAuto(result) && !mentionsUnknown(result);
+  if (known && !level.tripped() && !cutFromOutside && lookupCuts == cuts && !(exact && layoutNeeded))
   {
     // (Another thread's where that one was first: the same type but for a closure in it, `using Rule = decltype([](T a) {...});`,
     // which each computation makes anew.)
     DeclaredAnswer answer{d, *subst, exact, keptHash, result, collected->uses, level.needed()};
     result = keptShard.keep(std::make_unique<DeclaredAnswer>(std::move(answer)), same)->type;
+  }
+  // (a result that is deduced yet is told once it is)
+  else if (TypeUnderWay underWay; keep && !containsAuto(result) && !(exact && layoutNeeded) && begun->ends(underWay, level, *collected, known))
+  {
+    underWay.decl = d;
+    underWay.subst = *subst;
+    underWay.exact = exact;
+    underWay.type = result;
+    answersUnderWay->types.emplace(keptHash, std::move(underWay));
   }
   if (useCache && result->isKnown() && !containsAuto(result) && !level.tripped() && !cutFromOutside)
     if (std::optional<uint32_t> needed = packNesting(level.needed()))
@@ -5977,7 +5996,7 @@ auto GlobalScope::Impl::defaultArgument(TemplateParamDecl* p, const Decl* holder
   for (const TypeInProgress& t : typesInProgress)
     if (t.decl == p && sameArguments(t.subst, &subst))
     {
-      cutCycle(t.level);
+      cutEvaluation(t.level);
       return types.unknown();
     }
   LayoutOfItsOwn layout;
@@ -6596,7 +6615,7 @@ auto GlobalScope::Impl::resultForms(FunctionDecl* f, const Subst& s) -> bool
   for (const TypeInProgress& p : typesInProgress)
     if (p.decl == f && sameArguments(p.subst, &s))
     {
-      cutCycle(p.level);
+      cutEvaluation(p.level);
       return true; // (asked in computing it: nothing tells)
     }
   CachedEvaluation level;

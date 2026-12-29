@@ -2011,7 +2011,7 @@
       checkAgain(r);
     const bool built = waitBuilt(r->state, r->owner, &r->level);
     if (!built)
-      cycleCutAt = std::min(cycleCutAt, 0); // (what this thread computes on the way in rests on what is not there yet: no answer to keep)
+      cutAnswers(0); // (what this thread computes on the way in rests on what is not there yet: no answer to keep)
     return built;
   }
   void forgetReportsOf(const std::vector<const InstanceRecord*>& records);

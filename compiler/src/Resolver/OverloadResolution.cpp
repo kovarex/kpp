@@ -3746,7 +3746,7 @@ auto GlobalScope::Impl::whenMemberHolds(Decl* m, const Subst& subst, int depth) 
   {
     for (Deciding* d = deciding; d; d = d->outer)
       d->asked = true;
-    cycleCutAt = std::min(cycleCutAt, 0); // (an answer that counts such a member is none to keep: the condition would read it later)
+    cutAnswers(0); // (an answer that counts such a member is none to keep: the condition would read it later)
     return std::nullopt;
   };
   for (const Deciding* d = deciding; d; d = d->outer)
@@ -4590,9 +4590,23 @@ auto GlobalScope::Impl::variableInstanceValue(VariableDecl* source, Subst source
   for (const ValueInProgress& p : valuesInProgress)
     if (Span<const void* const> a = arguments(*p.key), b = arguments(key); std::equal(a.begin(), a.end(), b.begin(), b.end()))
     {
-      cutCycle(p.level);
+      cutEvaluation(p.level);
       ++valueCycles;
       return std::nullopt;
+    }
+  // (one that this thread has while what cut it goes on)
+  size_t hash = 0;
+  for (const void* k : key)
+    hash = (hash ^ (reinterpret_cast<uintptr_t>(k) >> 4)) * 0x9E3779B97F4A7C15ull;
+  if (keep)
+    if (const ValueUnderWay* underWay = valueUnderWay(hash, key))
+    {
+      const std::optional<ConstValue> value = underWay->value;
+      if (!replayUnderWay(*underWay))
+        return std::nullopt;
+      if (value)
+        told(*value, false);
+      return value;
     }
   if (!stackRoomLeft()) // (its expressions' depth starts afresh)
     return evaluationTrip("an evaluation nested deeper than the compiler's stack"), std::nullopt;
@@ -4601,6 +4615,7 @@ auto GlobalScope::Impl::variableInstanceValue(VariableDecl* source, Subst source
   CachedEvaluation evaluation;
   if (!evaluation.ok)
     return std::nullopt;
+  const BegunUnderWay begun;
   readInitializer(source); // (whose walk may decide it anew where nothing that this reads says so: `sizeof(T) == sizeof(made())`)
   struct InProgress
   {
@@ -4658,6 +4673,12 @@ auto GlobalScope::Impl::variableInstanceValue(VariableDecl* source, Subst source
   {
     std::erase_if(collected.uses, [](const CollectedUse& u) { return u.first == USE_TakenValue; }); // (its own stands for those it took)
     variableTemplateValues.keep(key, *value, collected.uses, evaluation.needed());
+  }
+  else if (ValueUnderWay underWay; keep && !(exact && layoutNeeded) && begun.ends(underWay, evaluation, collected, value.has_value()))
+  {
+    underWay.key = key;
+    underWay.value = value;
+    answersUnderWay->values.emplace(hash, std::move(underWay));
   }
   if (value)
     told(*value, keeps);
@@ -4850,7 +4871,7 @@ auto GlobalScope::Impl::requirementsHold(RequiresExpr* r, Decl* owner, const Sub
     }
   if (inProgress.size() >= 16)
   {
-    cycleCutAt = std::min(cycleCutAt, inProgress.front().level);
+    cutAnswers(inProgress.front().level);
     return false;
   }
   inProgress.push_back({r, std::vector<Subst::Pair>(s.pairs.begin(), s.pairs.end()), cachedLevels});
@@ -5067,7 +5088,7 @@ auto GlobalScope::Impl::walkInSignature(Node* written, const TypeContext& ctx, N
     return nullptr;
   if (nesting.depth > 8)
   {
-    cycleCutAt = std::min(cycleCutAt, nesting.baseLevel);
+    cutAnswers(nesting.baseLevel);
     return nullptr;
   }
   OrdinaryLayout ordinary;
