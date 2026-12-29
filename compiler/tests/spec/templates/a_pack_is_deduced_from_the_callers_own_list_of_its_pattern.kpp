@@ -1,0 +1,49 @@
+// spec: [temp.deduct.type] 8: a pack deduced from `List<Ts*...>` has the elements of the argument's list, also where the argument is the calling template's own `List<Ts*...>`, whose pack has the same name, and beside another pack of the call with more or fewer elements
+// found 2026-12-30 by Blender's conversion (FN_lazy_function_execute.hh): one element was deduced for all of them, an error at `sizeof...` and at a parameter that is a reference
+template <typename... Ts> struct List {};
+template <typename T> struct Id {};
+template <typename... As> constexpr i32 code()
+{
+  const i32 sizes[] = {0, i32(sizeof(As))...};
+  i32 all = 0;
+  for (i32 s : sizes)
+    all = all * 10 + s;
+  return all;
+}
+
+template <typename... Ts> constexpr i32 pointers(List<Ts*...>&) { return code<Ts...>() * 10 + i32(sizeof...(Ts)); }
+template <typename... Ts> constexpr i32 wrapped(const List<Id<Ts>...>&) { return code<Ts...>() * 10 + i32(sizeof...(Ts)); }
+template <typename... Ts> constexpr i32 nested(List<List<Ts*>...>) { return code<Ts...>() * 10 + i32(sizeof...(Ts)); }
+template <typename... Us, typename... Ts> constexpr i32 both(List<Us...>&, List<Ts*...>&) { return code<Us...>() * 10000 + code<Ts...>(); }
+template <typename... Ts> struct Table
+{
+  template <typename... Us> static constexpr i32 row(List<Us...>&, List<Ts*...>&) { return code<Us...>() * 10000 + code<Ts...>(); }
+};
+
+template <typename... Ts> constexpr i32 outerPointers(List<Ts*...> list) { return pointers(list); }
+template <typename... Ts> constexpr i32 outerWrapped(List<Id<Ts>...> list) { return wrapped(list); }
+template <typename... Ts> constexpr i32 outerNested(List<List<Ts*>...> list) { return nested(list); }
+template <typename... Us, typename... Ts> constexpr i32 outerBoth(List<Us...> us, List<Ts*...> ts) { return both(us, ts); }
+template <typename... Us, typename... Ts> constexpr i32 turned(List<Us*...> us, List<Ts...> ts) { return both(ts, us); }
+template <typename... Us, typename... Ts> constexpr i32 inTable(List<Us...> us, List<Ts*...> ts) { return Table<Ts...>::row(us, ts); }
+
+i32 main()
+{
+  constexpr i32 alone[] = {outerPointers(List<>()), outerPointers(List<i16*>()), outerPointers(List<i8*, i64*, i32*>()),
+                           outerWrapped(List<>()), outerWrapped(List<Id<i16>>()), outerWrapped(List<Id<i8>, Id<i64>, Id<i32>>()),
+                           outerNested(List<>()), outerNested(List<List<i16*>>()), outerNested(List<List<i8*>, List<i64*>, List<i32*>>())};
+  constexpr i32 two[] = {outerBoth(List<>(), List<i8*, i64*>()), outerBoth(List<i32>(), List<i8*, i64*, i16*>()), outerBoth(List<i32, i8, i64>(), List<i16*>()), outerBoth(List<i32, i8>(), List<>()),
+                         turned(List<i8*, i64*>(), List<i32>()), turned(List<i16*>(), List<i32, i8, i64>()), inTable(List<i32>(), List<i8*, i64*, i16*>()), inTable(List<i32, i8, i64>(), List<i16*>())};
+  std::print("constant");
+  for (i32 v : alone)
+    std::print(" ", v);
+  std::print(" |");
+  for (i32 v : two)
+    std::print(" ", v);
+  std::println("");
+  std::println("run ", outerPointers(List<>()), " ", outerPointers(List<i16*>()), " ", outerPointers(List<i8*, i64*, i32*>()), " ", outerWrapped(List<>()), " ", outerWrapped(List<Id<i16>>()), " ",
+               outerWrapped(List<Id<i8>, Id<i64>, Id<i32>>()), " ", outerNested(List<>()), " ", outerNested(List<List<i16*>>()), " ", outerNested(List<List<i8*>, List<i64*>, List<i32*>>()));
+  std::println("run ", outerBoth(List<>(), List<i8*, i64*>()), " ", outerBoth(List<i32>(), List<i8*, i64*, i16*>()), " ", outerBoth(List<i32, i8, i64>(), List<i16*>()), " ", outerBoth(List<i32, i8>(), List<>()), " ",
+               turned(List<i8*, i64*>(), List<i32>()), " ", turned(List<i16*>(), List<i32, i8, i64>()), " ", inTable(List<i32>(), List<i8*, i64*, i16*>()), " ", inTable(List<i32, i8, i64>(), List<i16*>()));
+  return 0;
+}

@@ -1,0 +1,70 @@
+// spec: [temp.variadic] 5, [temp.deduct.call]: an expansion expands the pack that its pattern names where it is written: a call from a template whose own pack has the name of the called template's changes nothing, whatever that pack holds
+// found 2026-12-29: with the caller's pack empty, a result `std::Array<i8, (1 + ... + Id<Ts>::size)>` had 1 byte for 10 and `Numbers<code<Id<Ts>...>()>` was Numbers<0>, silently, and `i32 (*)(Row<Id<Ts>...>)` was another type; `each(FnOf<Ts>... fs)` deduced nothing, and a noexcept condition was no constant
+template <typename T> using FnOf = i32 (*)(T);
+template <typename T> struct Id { static constexpr i32 size = i32(sizeof(T)); };
+template <typename T, typename U> struct Both {};
+template <usize N> struct Num {};
+template <i32... Ks> struct Numbers { static constexpr i32 sum = (0 + ... + Ks); };
+template <typename... As> constexpr i32 code()
+{
+  const i32 sizes[] = {0, i32(sizeof(As))...};
+  i32 all = 0;
+  for (i32 s : sizes)
+    all = all * 10 + s;
+  return all;
+}
+template <typename... As> struct Row { static constexpr i32 width = code<As...>(); };
+constexpr i32 small(i8 v) { return v + 1; }
+constexpr i32 large(i64 v) { return i32(v) + 2; }
+
+// what a result says of the pack
+template <typename... Ts> constexpr Numbers<(1 + ... + Id<Ts>::size)> folded(Ts...) { return {}; }
+template <typename... Ts> constexpr Numbers<Id<Ts>::size...> listed(Ts...) { return {}; }
+template <typename... Ts> constexpr std::Array<i8, (1 + ... + Id<Ts>::size)> sized(Ts...) { return {}; }
+template <typename... Ts> constexpr Numbers<code<Id<Ts>..., Ts...>()> coded(Ts...) { return {}; }
+template <usize... Ts> constexpr Numbers<(5 + ... + i32(Ts))> counted(Num<Ts>...) { return {}; }
+template <typename... Ts> constexpr i32 (*function(Ts...))(Row<Id<Ts>...>) { return nullptr; }
+// what is deduced through a pattern
+template <typename... Ts> constexpr i32 each(FnOf<Ts>... fs) { return code<Ts...>() * 100 + (0 + ... + fs(Ts(3))); }
+template <typename T, typename... Ts> constexpr i32 beside(T, Both<T, Ts>...) { return code<T, Ts...>(); }
+template <typename... Ts> constexpr i32 row(const Row<Id<Ts>...>&, i32 k = (3 + ... + Id<Ts>::size)) { return code<Ts...>() * 100 + k; }
+template <typename... Ts> struct Made
+{
+  i32 v;
+  constexpr Made(FnOf<Ts>...) : v(code<Ts...>()) {}
+};
+// a condition, a default argument and a requirement
+template <typename... Ts> constexpr i32 quiet(Ts...) noexcept((1 + ... + Id<Ts>::size) == 10) { return 1; }
+template <typename... Ts, i32 N = (2 + ... + Id<Ts>::size)> constexpr i32 given(Ts...) { return N; }
+template <typename... Ts> requires ((0 + ... + Id<Ts>::size) == 9) constexpr i32 asked(Ts...) { return 6; }
+constexpr i32 asked(...) { return 7; }
+
+template <typename... Ts> constexpr i32 results(Ts...)
+{
+  return decltype(folded(i8(1), i64(2)))::sum * 1000000 + decltype(listed(i8(1), i64(2)))::sum * 100000 +
+         decltype(counted(Num<3>(), Num<4>()))::sum * 1000 + (std::isSame<decltype(function(i8(1), i64(2))), i32 (*)(Row<Id<i8>, Id<i64>>)> ? 20 : 30) +
+         (decltype(coded(i8(1), i64(2)))::sum == 1118 ? 1 : 2) + (sizeof(sized(i8(1), i64(2))) == 10 ? 0 : 500);
+}
+template <typename... Ts> constexpr i32 deduced(Ts...) { return each(&small, &large) + beside(i16(1), Both<i16, i8>(), Both<i16, i64>()) * 10000 + Made(&small, &large).v * 100; }
+template <typename... Ts> constexpr i32 defaults(Ts...)
+{
+  return row(Row<Id<i8>, Id<i64>>()) * 1000 + given(i8(1), i64(2)) * 10 + asked(i8(1), i64(2)) - 6 + (noexcept(quiet(i8(1), i64(2))) ? 0 : 5);
+}
+// a pack of its own length, and one that shrinks
+template <typename... Ts> constexpr i32 own(Ts... ts) { return each<Ts...>(FnOf<Ts>([](Ts v) { return i32(v) * 2; })...) + decltype(folded(ts...))::sum; }
+constexpr i32 rest() { return 5; }
+template <typename T, typename... Ts> constexpr i32 rest(Id<T>, Id<Ts>... others) { return i32(sizeof(T)) + 10 * rest(others...); }
+template <typename... Ts> constexpr i32 shrinking(Ts...) { return rest(Id<Ts>()...); }
+
+i32 main()
+{
+  constexpr i32 none[] = {results(), deduced(), defaults(), own(), shrinking()};
+  constexpr i32 one[] = {results(i16(1)), deduced(i16(1)), defaults(i16(1)), own(i16(1)), shrinking(i16(1))};
+  constexpr i32 three[] = {results(1, 2, 3), deduced(1, 2, 3), defaults(1, 2, 3), own(1, i8(2), i16(3)), shrinking(1, i8(2), i16(3))};
+  for (const i32* values : {none, one, three})
+    std::println("constant ", values[0], " ", values[1], " ", values[2], " ", values[3], " ", values[4]);
+  std::println("run ", results(), " ", deduced(), " ", defaults(), " ", own(), " ", shrinking());
+  std::println("run ", results(i16(1)), " ", deduced(i16(1)), " ", defaults(i16(1)), " ", own(i16(1)), " ", shrinking(i16(1)));
+  std::println("run ", results(1, 2, 3), " ", deduced(1, 2, 3), " ", defaults(1, 2, 3), " ", own(1, i8(2), i16(3)), " ", shrinking(1, i8(2), i16(3)));
+  return 0;
+}
