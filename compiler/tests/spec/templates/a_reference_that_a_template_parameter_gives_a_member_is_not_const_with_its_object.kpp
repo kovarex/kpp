@@ -1,0 +1,74 @@
+// spec: [expr.ref] 7.1, [dcl.type.cv] 5: a data member whose type is a reference names the object that it refers to, which is const only where that type says it: the const of the object around it adds none, also where a template's argument makes the member a reference
+// found 2026-12-29: through a const `Box<Grid&>` of a `template <typename T> struct Box { T value; }`, `box.value[0] = 9` called Grid's const operator[] and wrote into the copy that it returned, silently, outside Box's own functions; a constant had 9
+struct Grid
+{
+  i32 cells[4] = {1, 2, 3, 4};
+  constexpr i32& operator[](i32 i) { return this.cells[i]; }
+  constexpr i32 operator[](i32 i) const { return this.cells[3 - i]; }
+};
+template <typename T> struct Box { T value; };
+template <typename T, typename U> struct Two { T first; U second; };
+template <typename T> struct Outer
+{
+  Box<T> box;
+  constexpr i32 first() const { return this.box.value[0]; }
+  constexpr void put(i32 a) const { this.box.value[0] = a; }
+};
+struct Fixed { Box<Grid&> box; constexpr i32 first() const { return this.box.value[0]; } };
+template <typename T> struct Derived : public Box<T> { };
+template <typename T> struct Kept
+{
+  T value;
+  constexpr Kept(T given) : value(given) {}
+  constexpr i32 first() const { return this.value[0]; }
+};
+
+constexpr i32 written()
+{
+  Grid g;
+  const Box<Grid&> box{g};
+  const Box<Grid&> copied = box; // (names the same Grid)
+  const Box<Grid&>* p = &copied;
+  const Box<Grid&> several[1] = {box};
+  const Two<i32, Grid&> two{1, g};
+  const Derived<Grid&> derived{g};
+  box.value[0] = 5;
+  p->value[1] = 6;
+  (several[0].value)[2] = 7;
+  two.second[3] = 8;
+  derived.value[0] += 4;
+  return g.cells[0] * 1000 + g.cells[1] * 100 + g.cells[2] * 10 + g.cells[3];
+}
+constexpr i32 inClasses()
+{
+  Grid g;
+  const Outer<Grid&> outer{Box<Grid&>{g}};
+  outer.put(9);
+  const Fixed fixed{Box<Grid&>{g}};
+  const Kept<Grid&> kept(g);
+  return g.cells[0] * 1000 + outer.first() * 100 + fixed.first() * 10 + kept.first();
+}
+// (a const object's own part, and one that a reference to const names, are const)
+constexpr i32 constOnes()
+{
+  Grid g;
+  const Box<Grid> own{g};
+  const Box<const Grid&> seen{g};
+  Box<const Grid&> plain{g};
+  const Kept<Grid> kept(g);
+  return own.value[0] * 1000 + seen.value[0] * 100 + plain.value[0] * 10 + kept.first();
+}
+template <typename T> constexpr i32 inTemplate()
+{
+  Grid g;
+  const Box<T> box{g};
+  return box.value[0];
+}
+
+i32 main()
+{
+  constexpr i32 a = written(), b = inClasses(), c = constOnes(), d = inTemplate<Grid&>(), e = inTemplate<Grid>();
+  std::println(a, " ", b, " ", c, " ", d, " ", e);
+  std::println(written(), " ", inClasses(), " ", constOnes(), " ", inTemplate<Grid&>(), " ", inTemplate<Grid>());
+  return 0;
+}
