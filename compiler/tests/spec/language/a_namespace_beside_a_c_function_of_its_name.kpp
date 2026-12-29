@@ -1,0 +1,25 @@
+// spec: a namespace of the program may have the name of a function of the C library's, which every file sees whether it asks for it or not: before `::` the name is the namespace, called or taken by its address the function
+// found 2026-12-29: `time(nullptr)` beside `namespace time` was an error of code generation, "taking the address of time"; in C++ the two are an error where the file includes time.h
+namespace time
+{
+  constexpr i64 HOUR = 3600;
+  i64 hours(i64 n) { return n * HOUR; }
+}
+namespace signal
+{
+  i32 calls = 0;
+}
+
+struct Clock
+{
+  time_t (*now)(time_t*) = &time;
+  bool runs() const { return this.now(nullptr) >= time::hours(1) && time(nullptr) >= time::HOUR; }
+};
+
+i32 main()
+{
+  using namespace signal;
+  ++calls;
+  std::println(time::hours(2), " ", time(nullptr) > 0, " ", Clock().runs(), " ", signal::calls);
+  return 0;
+}
