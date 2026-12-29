@@ -452,6 +452,133 @@ static std::string expandSystemMacroCall(const SystemMacros& macros, const std::
   return expanded;
 }
 
+namespace
+{
+  // Windows' macros of nothing: its functions' calling conventions, and the pointers of its 16-bit days.
+  const std::set<std::string, std::less<>> windowsMacrosOfNothing = {"NTAPI",            "WINAPI", "APIENTRY", "CALLBACK",
+                                                                     "STDMETHODCALLTYPE", "FAR",    "NEAR"};
+
+  // Where a name stands in a file's code: the offset of the last character of the code before it (npos: none), where the
+  // declaration or statement that it is in begins, and the bracket that is open around it.
+  struct CodePlace
+  {
+    size_t before = std::string::npos, statement = 0;
+    std::vector<char> open;
+    // The next character of the code, c at offset i.
+    void add(size_t i, char c)
+    {
+      before = i;
+      if (c == '(' || c == '[' || c == '{')
+        open.push_back(c);
+      else if ((c == ')' || c == ']' || c == '}') && !open.empty())
+        open.pop_back();
+      if (c == ';' || c == '{' || c == '}')
+        statement = i + 1;
+    }
+  };
+
+  // Whether such a macro can be what ends at offset `to` of a file's code t, from the code around it: one stands in a
+  // declaration's type (`LRESULT CALLBACK WndProc(`, `int FAR* p`, `(WINAPI *Fn)(HWND)`, `std::function<BOOL
+  // CALLBACK(HWND)>`). An operand, a declared or a qualified name (`x < NEAR`, `enum { NEAR, FAR }`, `float NEAR = 0.1f;`,
+  // `Range::NEAR`, `NEAR(x)`) is none.
+  bool macroOfNothingPlace(const std::string& t, const CodePlace& place, size_t to)
+  {
+    auto codeAfter = [&](size_t i)
+    {
+      while (i < t.size())
+        if (size_t comment = commentEnd(t, i); comment != std::string::npos)
+          i = comment;
+        else if (isspace((unsigned char)t[i]) || t[i] == '\\')
+          ++i;
+        else
+          break;
+      return i;
+    };
+    auto at = [&](size_t i) { return i < t.size() ? t[i] : '\0'; };
+    const size_t next = codeAfter(to);
+    const char c = at(next), second = at(next + 1);
+    // the character before it, and the word that it ends
+    const size_t before = place.before;
+    const char last = at(before), lastButOne = before == 0 ? '\0' : at(before - 1);
+    size_t wordAt = before == std::string::npos ? 0 : before + 1;
+    while (wordAt > 0 && isIdentChar(t[wordAt - 1]))
+      --wordAt;
+    const std::string word = before == std::string::npos ? std::string() : t.substr(wordAt, before + 1 - wordAt);
+    if (last == '.' || (last == ':' && lastButOne == ':') || (last == '>' && lastButOne == '-'))
+      return false; // (a member, a qualified name)
+    // (after a function's parameters: `[](HWND) CALLBACK -> BOOL {`, `HRESULT f() const STDMETHODCALLTYPE = 0;`)
+    static const std::set<std::string, std::less<>> afterParameters = {"const",    "volatile", "noexcept",
+                                                                       "override", "final",    "mutable"};
+    size_t head = wordAt;
+    while (head > 0 && isspace((unsigned char)t[head - 1]))
+      --head;
+    const bool parameters = last == ')' || (afterParameters.count(word) && head > 0 && t[head - 1] == ')');
+    // (where only an operand can follow; `*`, `&` and `>` end a type too)
+    static const std::set<std::string, std::less<>> beforeOperand = {
+      "return", "case", "throw", "co_return", "co_yield", "co_await", "new", "delete", "sizeof", "else", "do", "not"};
+    const bool operand =
+      beforeOperand.count(word) || (last && strchr("=+-/%<!~|^?,:", last)) || (last == '&' && lastButOne == '&');
+    switch (c)
+    {
+      case ',':
+      case ')':
+        // (in parentheses, whole, it may be what a macro is given: `DLL_FUNCTION(BOOL, WINAPI, GetX)`; a parameter's name
+        // follows its type, an enumerator stands in braces)
+        return !place.open.empty() && place.open.back() == '(' && (last == '(' || last == ',');
+      case '}': case ']': case '.': case '+': case '/': case '%': case '<': case '>': case '!': case '?': case '|': case '^':
+        return false;
+      case '[':
+        return second == '[';
+      case '=':
+        return parameters && second != '=';
+      case '-':
+        return parameters && second == '>';
+      case ':':
+        return second == ':' ? next != to : parameters; // (`void WINAPI ::Start()`; `NEAR::value`)
+      case '&':
+        return second != '&' && !operand;
+      case '*':
+        return !operand;
+      case ';':
+        return parameters || (!isIdentChar(last) && !operand && !(last && strchr("*&>(", last)));
+      case '{':
+      {
+        // (`Range NEAR{0, 1};` declares it, `[](HWND) -> BOOL CALLBACK {` does not)
+        static const std::set<std::string, std::less<>> declares = {"struct", "class", "union", "enum", "namespace"};
+        if (operand || last == '(' || declares.count(word))
+          return false;
+        return word.empty() || parameters ||
+               t.substr(place.statement, before + 1 - place.statement).find("->") != std::string::npos;
+      }
+      case '(':
+      {
+        // A call or an object made, `NEAR(x)`; a function's own name, `float NEAR(float x);`, where the declaration has only a
+        // type before it. Not a pointer's declarator, `BOOL CALLBACK (*fn)(HWND)`, nor a function's in parentheses, `int
+        // WINAPI (WinMain)(...)`, nor a function's type, `using Fn = BOOL CALLBACK(HWND)`.
+        const char inside = at(codeAfter(next + 1));
+        if (inside == '*' || inside == '&' || inside == '^')
+          return true;
+        if (operand || !last || strchr(";{}(", last))
+          return false;
+        size_t close = closingParenthesis(t, next);
+        if (close == std::string::npos || at(codeAfter(close + 1)) == '(')
+          return true;
+        int angles = 0;
+        for (size_t i = place.statement; i <= before;)
+          if (size_t skipped = commentEnd(t, i); skipped != std::string::npos || (skipped = quotedEnd(t, i)) != std::string::npos)
+            i = skipped;
+          else if (t[i] == '=' || t[i] == '(')
+            return true;
+          else
+            angles += t[i] == '<' ? 1 : t[i] == '>' ? -1 : 0, ++i;
+        return angles > 0;
+      }
+      default:
+        return true;
+    }
+  }
+}
+
 // Takes out of a file's configured text, for the parse, what is no C++ to the parser and what the
 // conversion writes differently, recording each in `blanked` with its replacement (offsets stay):
 // the empty macros the converter drops (BEGIN_SUPPRESS_CONVERSIONS before a definition, FAR in a
@@ -460,9 +587,11 @@ static std::string expandSystemMacroCall(const SystemMacros& macros, const std::
 // `STACK_OF(X509) *ca`, `struct stack_st_X509 *ca`, its tag for the parse), one of type words and qualifiers
 // (systemTypes: X11's `_Xconst char *name`, `const char *name`), and
 // MSVC's structured exception handling, `__try` (try) and `__except (filter)` (catch (...)), which
-// the parse reads as two blocks. Comments, literals and preprocessor lines are left alone.
-static void blankForParse(Preprocessed& p, const CMacros* cMacros = nullptr, const SystemMacros* systemMacros = nullptr,
-                          const SystemTypes* systemTypes = nullptr)
+// the parse reads as two blocks. Comments, literals and preprocessor lines are left alone, and so are the macros of the
+// file's own that have the names of the converter's (ownMacros); Windows' of nothing and FORMAT_STRING( wait in
+// Preprocessed::hiddenNames until every file is read.
+static void blankForParse(Preprocessed& p, const std::set<std::string>& ownMacros, const CMacros* cMacros = nullptr,
+                          const SystemMacros* systemMacros = nullptr, const SystemTypes* systemTypes = nullptr)
 {
   std::string& t = p.configured;
   auto blank = [&](size_t from, size_t to, std::string replacement)
@@ -643,6 +772,7 @@ static void blankForParse(Preprocessed& p, const CMacros* cMacros = nullptr, con
     return at < t.size() && strchr(",)]};:", t[at]);
   };
   bool lineStart = true;
+  CodePlace place;
   for (size_t i = 0; i < t.size();)
   {
     char c = t[i];
@@ -662,6 +792,7 @@ static void blankForParse(Preprocessed& p, const CMacros* cMacros = nullptr, con
       // A preprocessor line, continuations included.
       while (i < t.size() && t[i] != '\n')
         i += t[i] == '\\' && i + 1 < t.size() && t[i + 1] == '\n' ? 2 : 1;
+      place.statement = i;
       continue;
     }
     lineStart = false;
@@ -686,16 +817,19 @@ static void blankForParse(Preprocessed& p, const CMacros* cMacros = nullptr, con
         std::string close = ")" + t.substr(i + 2, open - i - 2) + "\"";
         size_t end = t.find(close, open);
         i = end == std::string::npos ? t.size() : end + close.size();
+        place.before = i - 1;
         continue;
       }
     }
     if (size_t literal = quotedEnd(t, i); literal != std::string::npos)
     {
       i = literal;
+      place.before = i - 1;
       continue;
     }
     if (!(isalpha((unsigned char)c) || c == '_') || (i > 0 && isIdentChar(t[i - 1])))
     {
+      place.add(i, c);
       ++i;
       continue;
     }
@@ -756,13 +890,12 @@ static void blankForParse(Preprocessed& p, const CMacros* cMacros = nullptr, con
     }
     else if (name == "FORMAT_STRING" && call)
     {
-      size_t close = closing(open);
-      if (close != std::string::npos)
-      {
-        blank(i, open + 1, "");
-        blank(close, close + 1, "");
-      }
+      // (a parameter's: another of the name, `const char* FORMAT_STRING(int code);`, is the program's function)
+      const char before = place.before == std::string::npos ? '\0' : t[place.before];
+      if (size_t close = closing(open); close != std::string::npos)
+        p.hiddenNames.push_back({name, uint32_t(i), uint32_t(open + 1), uint32_t(close), before == '(' || before == ','});
       end = open + 1;
+      place.add(open, '(');
     }
     else if (auto type = systemTypes ? systemTypes->find(name) : SystemTypes::const_iterator();
              systemTypes && type != systemTypes->end() && !(i > 0 && (t[i - 1] == '.' || t[i - 1] == '>')))
@@ -1034,7 +1167,9 @@ static void blankForParse(Preprocessed& p, const CMacros* cMacros = nullptr, con
         }
       }
     }
-    else if (auto known = knownMacros.find(name); known != knownMacros.end() && known->second.empty())
+    else if (windowsMacrosOfNothing.count(name))
+      p.hiddenNames.push_back({name, uint32_t(i), uint32_t(end), 0, macroOfNothingPlace(t, place, end)});
+    else if (auto known = knownMacros.find(name); known != knownMacros.end() && known->second.empty() && !ownMacros.count(name))
     {
       // Called, it goes with its arguments (FORMAT_ATTR(4, 5), ZoneScopedNC("name", color)).
       size_t close = call ? closing(open) : std::string::npos;
@@ -1042,6 +1177,8 @@ static void blankForParse(Preprocessed& p, const CMacros* cMacros = nullptr, con
         end = close + 1;
       blank(i, end, "");
     }
+    if (!isspace((unsigned char)t[end - 1])) // (what is blanked is no code)
+      place.before = end - 1;
     i = end;
   }
 }
@@ -1157,6 +1294,8 @@ struct SourceConfiguration::Impl
       {
         const Run& run = runs[running.back()];
         reaches[run.root][j].push_back(run.parent == SIZE_MAX ? at : run.at);
+        if (run.parent == SIZE_MAX)
+          includeLines[run.root].push_back({at, j});
       }
       IncludeSite site{i, here, hereSystem, hereOnce, at, name, angled};
       return of(j, &site);
@@ -1518,7 +1657,49 @@ struct SourceConfiguration::Impl
   {
     SystemMacros macros = systemMacros(*results[i]);
     SystemTypes types = systemTypesOf(i);
-    blankForParse(*results[i], cBuild ? &cMacros : nullptr, macros.empty() ? nullptr : &macros, types.empty() ? nullptr : &types);
+    blankForParse(*results[i], ownMacros[i], cBuild ? &cMacros : nullptr, macros.empty() ? nullptr : &macros,
+                  types.empty() ? nullptr : &types);
+    if (hidesNames)
+      hideNames(i);
+  }
+
+  // The names of the macros that the conversion writes by name which are the program's own, by file: a macro of its own or
+  // something else that has the name (OwnMacros.inl). knownMacrosDefined: those that a file of the program defines as the
+  // conversion knows them. hidesNames: whether each file's are known, so that the others are hidden from the parse.
+  std::vector<std::set<std::string>> ownMacros;
+  std::set<std::string> knownMacrosDefined;
+  bool hidesNames = false;
+  // What a name is from a place in a file's text on: the macro that the conversion knows (Known: a #define of it), no macro
+  // (Undefined: after an #undef line), or the program's own (Own: a macro of another text, or a declaration; Declared: a
+  // declaration that may stand beside the macro, the program's own where the name is no macro). fallback: a #define that C++
+  // reads only while the name is no macro (MacroLine).
+  struct NameAt
+  {
+    enum class Is : uint8_t
+    {
+      Known,
+      Undefined,
+      Own,
+      Declared
+    };
+    uint32_t at;
+    std::string name;
+    Is is;
+    bool fallback = false;
+  };
+  using NamesAt = std::map<size_t, std::vector<NameAt>>; // (by file, in order)
+  NamesAt macroNames;                                    // the #define and #undef lines that C++ reads
+  std::vector<size_t> readersOf(const NamesAt& names) const;
+  void placeMacroNames(size_t i);
+  void findOwnMacros();
+  void findOwnNames();
+  void findDeclaredNames(const std::vector<ConvertInput>& inputs, SymbolTable& symbols);
+  void addOwnNames(const NamesAt& names);
+  void hideNames(size_t i);
+  const std::set<std::string>* ownMacrosOf(const std::filesystem::path& p) const
+  {
+    const size_t i = indexOf(p);
+    return i < ownMacros.size() ? &ownMacros[i] : nullptr;
   }
 
   // An include cycle's run (atInclude) of a file, kept until `of` has preprocessed the file: compared with it there,
@@ -1581,6 +1762,8 @@ struct SourceConfiguration::Impl
   std::vector<Run> runs;
   std::vector<size_t> running, ofRun;
   std::vector<std::map<size_t, std::vector<uint32_t>>> reaches;
+  // By file, the #include lines that its run by `of` reads, in order: the offset and the file included.
+  std::vector<std::vector<std::pair<uint32_t, size_t>>> includeLines;
   struct Running
   {
     Impl& impl;
@@ -1596,7 +1779,10 @@ struct SourceConfiguration::Impl
       impl.runs.push_back(run);
       impl.running.push_back(impl.runs.size() - 1);
       if (!included)
+      {
         impl.ofRun[file] = impl.runs.size() - 1;
+        impl.includeLines[file].clear();
+      }
     }
     ~Running() { impl.running.pop_back(); }
   };
@@ -1922,6 +2108,7 @@ struct SourceConfiguration::Impl
     running.clear();
     ofRun.assign(paths.size(), SIZE_MAX);
     reaches.assign(paths.size(), {});
+    includeLines.assign(paths.size(), {});
     sites.clear();
     resultFiles.clear();
   }

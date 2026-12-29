@@ -2167,8 +2167,11 @@ name-checked, so it may name what only the other configuration declares.
   config::debug is false).
 - A choices file takes a group no `if constexpr` can choose between from one configuration for both, with the reason.
 - The converter's own rewrite of a header's macro stands over the header's definition: ALWAYS_INLINE, nothing under
-  DEBUG and `__forceinline` otherwise, is `[[forceinline]]` in both. A function-like macro that is nothing in one
-  configuration is expanded to nothing at its uses.
+  DEBUG and `__forceinline` otherwise, is `[[forceinline]]` in both. It is for the macro that the converter knows, by its
+  text, or where a header outside the program has it (Windows' TEXT and CALLBACK, `<cmath>`'s M_PI). What a program has
+  of its own under such a name, a macro of another meaning (`#define LOG_DEBUG(x) std::cerr << x`) or a declaration (a
+  class RGB, an enumerator NEAR), is converted as its other names are, in its file and in those that C++ reads after it.
+- A function-like macro that is nothing in one configuration is expanded to nothing at its uses.
 
 **A final release as config::finalRelease.** A release that ships (FINAL_RELEASE, PACKAGED_BUILD, ALL_IN_ONE, which
 come and go together) is one more configuration: `kpp --convert-final` converts it (with --convert-marks), and

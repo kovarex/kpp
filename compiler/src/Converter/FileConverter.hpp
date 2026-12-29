@@ -2356,10 +2356,8 @@
           // The macros the converter rewrites by name keep their rewrite (convertTokens writes
           // Util/Enums.hpp's ENUM as a readable class, ...); the first header to define a name gives
           // its definition.
-          static const std::set<std::string> rewrittenByName = {"ENUM", "ENUM_IMPL", "ENUM_IMPL_NOSTRING", "BITFIELD", "MAKE_OPTIONAL"};
-          if (((knownMacros.count(name) || knownFunctionMacros.count(name) || argumentMacros.count(name) || argumentMacroFor(name)) &&
-               !ownMacro(name)) ||
-              rewrittenByName.count(name) || localMacros.count(name) || kppReleaseAssert(name, macro.first, macro.second))
+          if ((writtenByName(name) && !ownMacro(name)) || localMacros.count(name) ||
+              kppReleaseAssert(name, macro.first, macro.second))
             continue;
           LocalMacro m;
           m.params = macro.first;
@@ -5359,12 +5357,11 @@
       auto found = cMacroDeclarations->find(name);
       return found != cMacroDeclarations->end() ? found->second : nullptr;
     }
-    // The macros of a library's header that this file reaches, or that it is, which have the names of the macros
-    // the conversion writes by name for the game (overrides/own-macros.txt: re2's util/logging.h's LOG, LOG_ERROR,
-    // ...): the header's own, converted as its other macros are, and the conversion's writing of the name stands
-    // aside (knownMacros, knownFunctionMacros, argumentMacros).
-    std::set<std::string> ownMacroNames;
-    bool ownMacro(const std::string& name) const { return ownMacroNames.count(name) != 0; }
+    // The names among the macros that the conversion writes by name (writtenByName) that are the program's own in this file
+    // (OwnMacros.inl: re2's util/logging.h's LOG, LOG_ERROR, ..., a class RGB): converted as its other names are, the
+    // conversion's writing of the name standing aside.
+    const std::set<std::string>* ownMacroNames = nullptr;
+    bool ownMacro(const std::string& name) const { return ownMacroNames && ownMacroNames->count(name) != 0; }
     // C++: the macro constants of this file that its conversion wrote at the file's scope so far, at its top level or
     // before the namespace or the function they were defined in, which a later constant's value may name where it goes
     // there too (convertPreprocessor: ED_transform.hh's `#define P_MIRROR_DUMMY (P_MIRROR | (1 << 1))`).

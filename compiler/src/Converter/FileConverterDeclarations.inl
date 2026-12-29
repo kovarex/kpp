@@ -2770,7 +2770,10 @@
       // (the class's name as the conversion writes it: where an object-like macro spells the constructor's name, its
       // body, as each use of the name is written out; Eigen's ReturnByValue.h `#define Unusable YOU_ARE_TRYING_TO_...`
       // before `class Unusable { Unusable(const Unusable&) {} ... };`, whose deleted line named the macro)
+      // (and where windows.h's macro names the class otherwise, `struct GetMessage { explicit GetMessage(int); }`, that name)
       std::string written = name;
+      if (auto known = knownMacros.find(name); known != knownMacros.end() && !ownMacro(name) && isPlainName(known->second))
+        written = known->second;
       for (uint32_t k = first->token; k < first->endToken && k + 1 < toks.size(); ++k)
       {
         if (!toks[k + 1].is(P::LParen) || spelling(k) != name)

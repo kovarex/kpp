@@ -3837,8 +3837,9 @@ static std::string collectBitfieldMacro(const std::vector<ConvertInput>& inputs)
 // The classes Factorio's ENUM(Name, ...) and BITFIELD(Name, ...) define at namespace scope, by
 // qualified name (`ns::Name`). The resolver sees the macro's use, not the class the converter writes
 // for it, so a forward declaration of one (Entity.hpp's `class DrawingFlags;`) finds no definition;
-// with this set it goes as any class's forward declaration does.
-static std::set<std::string> collectMacroClasses(const std::vector<ConvertInput>& inputs)
+// with this set it goes as any class's forward declaration does. ownMacroIn: whether a macro is one of an input's own.
+static std::set<std::string> collectMacroClasses(const std::vector<ConvertInput>& inputs,
+                                                 const std::function<bool(size_t, const std::string&)>& ownMacroIn)
 {
   std::set<std::string> classes;
   for (const ConvertInput& in : inputs)
@@ -3875,7 +3876,8 @@ static std::set<std::string> collectMacroClasses(const std::vector<ConvertInput>
       }
       else if (toks[k].getKind() == TokenKind::Identifier && (spelling(k) == "ENUM" || spelling(k) == "BITFIELD") && k + 2 < toks.size() &&
                toks[k + 1].is(P::LParen) && toks[k + 2].getKind() == TokenKind::Identifier &&
-               depth == (namespaces.empty() ? 0 : namespaces.back().second))
+               depth == (namespaces.empty() ? 0 : namespaces.back().second) &&
+                       !ownMacroIn(size_t(&in - inputs.data()), std::string(spelling(k))))
       {
         std::string qualified;
         for (const auto& [name, inside] : namespaces)

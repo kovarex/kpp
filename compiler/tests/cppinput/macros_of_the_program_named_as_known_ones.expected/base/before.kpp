@@ -1,0 +1,3 @@
+// The known one, as the conversion writes it: its argument.
+
+inline const char* plainTitle() { return "plain"; }

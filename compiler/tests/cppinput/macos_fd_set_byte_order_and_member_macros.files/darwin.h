@@ -35,10 +35,11 @@ inline void __darwin_fd_clr(int fd, fd_set* p)
 		p->fds_bits[(unsigned long)fd / 32] &= ~((__int32_t)(((unsigned long)1) << ((unsigned long)fd % 32)));
 }
 
+// (with the texts that the conversion has for them: any other would be a macro of the program's own, which keeps it)
 #define FD_SET(n, p) __darwin_fd_set((n), (p))
 #define FD_CLR(n, p) __darwin_fd_clr((n), (p))
-#define FD_ISSET(n, p) __darwin_fd_isset((n), (p))
-#define FD_ZERO(p) (*(p) = fd_set())
+#define FD_ISSET(n, p) (__darwin_fd_isset((n), (p)) != 0)
+#define FD_ZERO(p) (*(fd_set*)(p) = fd_set{})
 
 inline __uint16_t _OSSwapInt16(__uint16_t data) { return (__uint16_t)(data << 8 | data >> 8); }
 inline __uint32_t _OSSwapInt32(__uint32_t data) { return (data << 24) | ((data & 0xff00) << 8) | ((data >> 8) & 0xff00) | (data >> 24); }

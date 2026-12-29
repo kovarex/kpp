@@ -438,6 +438,7 @@ void cStatementMacroEnds(std::vector<Token>& tokens, std::string_view text, cons
 #include "Converter/CMacros.inl"
 #include "Converter/SourceConfiguration.inl"
 #include "Converter/NamespaceBlocks.inl"
+#include "Converter/OwnMacros.inl"
 #include "Converter/HeaderMacros.inl"
 #include "Converter/MacroArguments.inl"
 #include "Converter/ProgramPasses.inl"

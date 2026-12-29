@@ -6235,7 +6235,8 @@
           // (a known macro's spelling stands for every platform's: SDL_stdinc.h's alloca is
           // `__builtin_alloca` on Linux and `_alloca` on Windows, `__builtin_alloca` on both)
           if (auto alias = headerAliases->find(std::string(spelling(i)));
-              alias != headerAliases->end() && !knownMacros.count(alias->first) && !aliasedFunctionMacroAt(i))
+              alias != headerAliases->end() && (!knownMacros.count(alias->first) || ownMacro(alias->first)) &&
+              !aliasedFunctionMacroAt(i))
           {
             replace(t.offset, t.length, scopedQualified(alias->second));
             counts.add("C header alias macros expanded");
@@ -7694,7 +7695,8 @@
           // Util/Enums.hpp: ENUM(Name, Type, A, B, ...) is a class holding an `enum class Enum` with
           // conversions, validation, str() and parsing from text; ENUM_IMPL is that class's body and
           // ENUM_IMPL_NOSTRING the body without the text part. Expanded as the macros expand.
-          if ((name == "ENUM" || name == "ENUM_IMPL" || name == "ENUM_IMPL_NOSTRING") && toks[i + 1].is(P::LParen))
+          if ((name == "ENUM" || name == "ENUM_IMPL" || name == "ENUM_IMPL_NOSTRING") && toks[i + 1].is(P::LParen) &&
+              !ownMacro(name))
           {
             std::vector<std::string> args;
             uint32_t j = i + 2;
@@ -7732,7 +7734,7 @@
             todo(t.offset, name + " with arguments that are not single names: left as written");
           }
           // BITFIELD(Name, member1, member2, ...) -> class Name : public BitFieldBase { enum class Enum { members }; using enum Enum; ... }
-          if (name == "BITFIELD" && toks[i + 1].is(P::LParen))
+          if (name == "BITFIELD" && toks[i + 1].is(P::LParen) && !ownMacro(name))
           {
             int depth = 0;
             uint32_t j = i + 1;
@@ -7885,7 +7887,7 @@
           }
           // MAKE_OPTIONAL(BaseClass, EmptyExpr) -> what the macro defines: the OptionalEmptyValue<BaseClass>
           // specialisation returning EmptyExpr, and `using OptionalBaseClass = Optional<BaseClass>;`.
-          if (name == "MAKE_OPTIONAL" && toks[i + 1].is(P::LParen))
+          if (name == "MAKE_OPTIONAL" && toks[i + 1].is(P::LParen) && !ownMacro(name))
           {
             int depth = 0;
             uint32_t j = i + 1;

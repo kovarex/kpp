@@ -1336,8 +1336,9 @@
   // without calling conventions, which kpp has none of (SSE.hpp's `#define VCALL __vectorcall` is
   // nothing), the spliced and string macros it names (in objects) written out in turn
   // (lobject.h's ClosureHeader begins with CommonHeader), and without its pragma operators of diagnostics
-  // (diagnosticPragmaEnd).
-  std::string splicedMacroText(std::string body, const std::map<std::string, std::string>& objects, int depth = 0)
+  // (diagnosticPragmaEnd). own: the names of the conversion's macros that are the file's own.
+  std::string splicedMacroText(std::string body, const std::map<std::string, std::string>& objects,
+                               const std::set<std::string>* own, int depth = 0)
   {
     body = commentsAsSpaces(withoutDiagnosticPragmas(body)); // (outside its literals: a `"/*"` is no comment)
     static const std::set<std::string> conventions = {"__vectorcall", "__cdecl", "__stdcall", "__fastcall", "__thiscall"};
@@ -1363,14 +1364,14 @@
           out += "nullptr"; // lobject.h's NILCONSTANT, `{NULL}, LUA_TNIL`
           continue;
         }
-        if (auto known = knownMacros.find(word); known != knownMacros.end())
+        if (auto known = knownMacros.find(word); known != knownMacros.end() && !(own && own->count(word)))
         {
           out += known->second; // as at its uses in the source (NILCONSTANT's LUA_TNIL: 0, whose #define goes)
           continue;
         }
         auto o = objects.find(word);
         if (o != objects.end() && depth < 8 && (isSplicedMacroBody(o->second) || isStringLiterals(o->second) || readsMemberOrElement(o->second)))
-          out += splicedMacroText(o->second, objects, depth + 1);
+          out += splicedMacroText(o->second, objects, own, depth + 1);
         else
           out += word;
       }
@@ -1385,7 +1386,8 @@
   // written out (splicedMacroText), text C++ splices in: a declaration's attributes, each a macro of its own. None for any
   // other text, and while one of the names is a macro whose text is not known yet (unresolved).
   std::optional<std::string> splicedNamesText(const std::string& body, const std::map<std::string, std::string>& objects,
-                                              const std::function<bool(const std::string&)>& unresolved)
+                                              const std::function<bool(const std::string&)>& unresolved,
+                                              const std::set<std::string>* own)
   {
     bool namesMacro = false;
     for (size_t i = 0; i < body.size();)
@@ -1406,7 +1408,7 @@
         return std::nullopt;
     if (!namesMacro)
       return std::nullopt;
-    std::string text = splicedMacroText(body, objects);
+    std::string text = splicedMacroText(body, objects, own);
     return isSplicedMacroBody(text) ? std::optional(std::move(text)) : std::nullopt;
   }
 

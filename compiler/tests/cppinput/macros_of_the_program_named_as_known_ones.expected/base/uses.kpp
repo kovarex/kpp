@@ -1,0 +1,4 @@
+// (without an #include of macros.h, whose macros these are)
+inline f32 depthOf(i32 plane) { return plane == 1 ? NEAR : FAR; }
+
+inline i32 twice(i32 value) { return ((0) * 100 + (0) * 10 + (value)) + note((value), "debug"); }

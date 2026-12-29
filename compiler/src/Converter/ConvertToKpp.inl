@@ -63,11 +63,12 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         // (Two files whose paths differ only in the case of letters, which Linux tells apart: pathKeyOf, by which a file is
         // found here, takes them for one, as Windows does, and one of them was left out of the conversion, silently.)
         auto [same, first] = pathed.emplace(pathKeyOf(in.path), &in);
-        if (std::error_code ec; !first && same->second->path != in.path && !std::filesystem::equivalent(same->second->path, in.path, ec))
+        if (std::error_code ec;
+            !first && same->second->path != in.path && !std::filesystem::equivalent(same->second->path, in.path, ec))
         {
           fprintf(stderr,
-                  "%s: error: the path of this file and that of %s differ only in the case of letters, and the converter takes them for "
-                  "one, as Windows does: one of the two would be left out; rename one, or leave it out (--exclude)\n",
+                  "%s: error: the path of this file and that of %s differ only in the case of letters, and the converter takes "
+                  "them for one, as Windows does: one of the two would be left out; rename one, or leave it out (--exclude)\n",
                   in.path.generic_string().c_str(), same->second->path.generic_string().c_str());
           ++convertErrors;
           continue;
@@ -811,17 +812,24 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     total.add("files preprocessed again for them, as they include them, directly or not", configuration->impl->filesPreprocessedAgain);
     total.add("passes of that preprocessing", configuration->impl->includerPasses);
   }
-  // A library header's macros that have the names of macros the conversion writes by name for the game
-  // (knownMacros, knownFunctionMacros, argumentMacros: the game's Log.hpp's LOG, LOG_ERROR, ...; overrides/own-
-  // macros.txt, `FILE: NAME NAME ...` per line, # starts a comment): the header's own, in it and in the files that
-  // reach it (FileConverter::ownMacro), converted as its other macros are. re2's util/logging.h, whose
-  // `LOG(severity)` streams into a LogMessage (`LOG(ERROR) << "bad " << x`, LOG_ERROR being `LogMessage(__FILE__,
-  // __LINE__)`), where the game's LOG calls Logging::log. FILE is the input whose path ends with it (an entry whose
-  // FILE is no input of this conversion is skipped, as in-place-includes.txt's are); a NAME the conversion does not
-  // write by name, or that FILE does not #define, is an error.
-  std::vector<std::set<std::string>> ownMacrosOf(inputs.size());
-  if (std::string list; !overridesDir.empty() && readFile(overridesDir / "own-macros.txt", list))
+  // The names of macros that the conversion writes by name which are the program's own (OwnMacros.inl), in input k: the
+  // configuration found those that its files define as macros; with those that they declare, and with overrides/own-
+  // macros.txt's, a header's macros that the conversion is told of (`FILE: NAME NAME ...` per line, # starts a comment),
+  // its own in it and in the files read after it. FILE is the input whose path ends with it (an entry whose FILE is no
+  // input of this conversion is skipped, as in-place-includes.txt's are); a NAME the conversion does not write by name, or
+  // that FILE does not #define, is an error.
+  auto ownMacrosIn = [&](size_t k) { return configuration ? configuration->impl->ownMacrosOf(inputs[k].path) : nullptr; };
+  auto ownMacroIn = [&](size_t k, const std::string& name)
   {
+    const std::set<std::string>* own = ownMacrosIn(k);
+    return own && own->count(name) != 0;
+  };
+  if (configuration)
+    configuration->impl->findDeclaredNames(inputs, symbols);
+  if (std::string list; configuration && !overridesDir.empty() && readFile(overridesDir / "own-macros.txt", list))
+  {
+    using NameAt = SourceConfiguration::Impl::NameAt;
+    SourceConfiguration::Impl::NamesAt listed;
     std::string listPath = (overridesDir / "own-macros.txt").generic_string();
     auto lower = [](std::string s)
     {
@@ -894,7 +902,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         at = nameEnd;
       }
       for (const std::string& name : names)
-        if (!knownMacros.count(name) && !knownFunctionMacros.count(name) && !argumentMacros.count(name))
+        if (!writtenByName(name))
         {
           fprintf(stderr, "%s:%d: error: %s is no macro the conversion writes by name\n", listPath.c_str(), lineNumber, name.c_str());
           ++convertErrors;
@@ -904,9 +912,11 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           fprintf(stderr, "%s:%d: error: %s does not #define %s\n", listPath.c_str(), lineNumber, file.c_str(), name.c_str());
           ++convertErrors;
         }
-        else
-          ownMacrosOf[header].insert(name);
+        else if (size_t i = configuration->impl->indexOf(inputs[header].path); i != SIZE_MAX)
+          listed[i].push_back({UINT32_MAX - 1, name, NameAt::Is::Own}); // (at its end: not in the headers that it includes)
     }
+    if (!listed.empty())
+      configuration->impl->addOwnNames(listed);
   }
   // The macros of the `included` headers, each directory's together, and which directory each
   // header's file name belongs to.
@@ -2581,7 +2591,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
               out.emplace(name, target);
               more = true;
             }
-            else if (std::optional<std::string> spliced = splicedNamesText(target, out, unresolved))
+            else if (std::optional<std::string> spliced = splicedNamesText(target, out, unresolved, ownMacrosIn(k)))
             {
               out.emplace(name, std::move(*spliced));
               more = true;
@@ -3211,7 +3221,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     // (nor one the converter rewrites, nor one of the macro headers' strings and names, which every file gets too)
     std::set<std::string, std::less<>> candidates;
     for (const auto& [name, count] : definitions)
-      if (count == 1 && !undefined.count(name) && !givenEverywhere(name) && !knownMacros.count(name) && !headerObjects.count(name))
+      if (count == 1 && !undefined.count(name) && !givenEverywhere(name) &&
+          (!knownMacros.count(name) || ownMacroIn(definer.at(name), name)) && !headerObjects.count(name))
         candidates.insert(name);
     // (an object-like macro's text where the converter writes it out at its uses: a string, a name, text it splices)
     auto writtenOutText = [&](const std::string& name) -> const std::string*
@@ -3670,7 +3681,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           given.text += in.text.substr(tk[k - 1].offset + tk[k - 1].length, tk[k].offset - tk[k - 1].offset - tk[k - 1].length);
         std::string spelled(in.text.substr(tk[k].offset, tk[k].length));
         auto known = tk[k].getKind() == TokenKind::Identifier ? knownMacros.find(spelled) : knownMacros.end();
-        given.text += known != knownMacros.end() ? known->second : spelled;
+        given.text += known != knownMacros.end() && !ownMacroIn(size_t(&in - inputs.data()), spelled) ? known->second : spelled;
       }
       for (uint32_t k = fromTok; k < end; ++k)
         given.tokens.append(k == fromTok ? "" : " ").append(in.text.substr(tk[k].offset, tk[k].length));
@@ -3900,7 +3911,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
                                     (r->kind == NodeKind::VariableDecl && (r->flags & DF_Typedef))))
           programNames.typeNames.insert(std::string(symbols.name(t->name.last().symbol)));
       });
-  std::set<std::string> macroClasses = collectMacroClasses(inputs);
+  std::set<std::string> macroClasses = collectMacroClasses(inputs, ownMacroIn);
   std::string bitfieldMacro = collectBitfieldMacro(inputs);
   InlineBodies inlineBodies;
   for (const ConvertInput& in : inputs)
@@ -5527,19 +5538,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       fc.objectMacros = visibleObjectMacros(ip->second, &fc.functionMacrosSeen);
       fc.objectMacroOfFileAt = objectMacroOfFileAt;
       fc.includedObjectTextAt = includedObjectTextAt;
-      // (the library headers' own macros of the names the conversion writes, of this file and those it reaches)
-      {
-        std::set<size_t> seen;
-        std::function<void(size_t)> visit = [&](size_t h)
-        {
-          if (!seen.insert(h).second)
-            return;
-          fc.ownMacroNames.insert(ownMacrosOf[h].begin(), ownMacrosOf[h].end());
-          for (size_t inc : includedInputs[h])
-            visit(inc);
-        };
-        visit(ip->second);
-      }
+      fc.ownMacroNames = ownMacrosIn(ip->second);
       // (and the object-like ones a shared header gets: pool_type.hpp's EMPTY_BASES, readCommonMacros)
       if (!in.c && sharedHeader(ip->second))
         for (const auto& [name, file] : commonMacrosOf(ip->second))
@@ -5681,7 +5680,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         fc.cSystemIncludes = &cSystemIncludes;
       fc.includedElsewhere = includedElsewhere[ip->second];
       for (const auto& [name, body] : headerObjects)
-        if (!knownMacros.count(name)) // the converter's own rewrite (SDL_PRIs64) stands
+        if (!knownMacros.count(name) || fc.ownMacro(name)) // the converter's own rewrite (SDL_PRIs64) stands
           fc.objectMacros.emplace(name, body);
     }
     fc.variants = &variants;

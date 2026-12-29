@@ -326,6 +326,16 @@
     };
     std::map<std::string, Differing> differing;
     std::vector<Blank> blanked;
+    // The names that the parse must not see (blankForParse), until every file is read: Windows' macros of nothing
+    // (`LRESULT CALLBACK WndProc(`) and the game's FORMAT_STRING around a parameter, [from, to) with its `(`, close its `)`;
+    // macro: whether one can stand there, where a program may have an enumerator NEAR (SourceConfiguration's findOwnNames).
+    struct HiddenName
+    {
+      std::string name;
+      uint32_t from, to, close;
+      bool macro;
+    };
+    std::vector<HiddenName> hiddenNames;
     // C: a use of a macro whose expansion declares (blankForParse's CMacros::declaration), which the conversion writes as
     // one replacement of [begin, end) once the edits inside the arguments it keeps are known: pieces[k] before the kth
     // argument's text [args[k].first, args[k].second) and pieces.back() after the last (local macros are written so too).
@@ -2769,6 +2779,18 @@
       return nullptr;
     auto k = knownFunctionMacros.find(name);
     return k == knownFunctionMacros.end() ? nullptr : &k->second;
+  }
+
+  // The game's macros of a class that the conversion writes as classes (FileConverterTokens.inl): Util/Enums.hpp's enumeration
+  // with its values' names, its class of bits, its Optional's empty value.
+  const std::set<std::string> macrosWrittenAsClasses = {"ENUM", "ENUM_IMPL", "ENUM_IMPL_NOSTRING", "BITFIELD", "MAKE_OPTIONAL"};
+
+  // Whether the conversion writes a macro of this name by its name, wherever a file has it and it is no macro of the
+  // program's own (OwnMacros.inl).
+  bool writtenByName(const std::string& name)
+  {
+    return knownMacros.count(name) || knownFunctionMacros.count(name) || argumentMacroFor(name) ||
+           macrosWrittenAsClasses.count(name);
   }
 
   // Header macros the conversion defines its own way, wherever a header defines them. UnitTest++'s

@@ -1,0 +1,2 @@
+// One of the header's own, up to its end, and an #undef line of one that no file has before it.
+inline bool broken(i32 code) { return ((code) != 0); }

@@ -1763,8 +1763,8 @@
         return nullptr;
       if (scope && cStandardName(name))
         return nullptr;
-      if (knownFunctionMacros.count(name))
-        return nullptr; // (trio's FORMAT_STRING, a SAL annotation's name too, whose #define is not read as one)
+      if (knownFunctionMacros.count(name) && !ownMacro(name))
+        return nullptr;
       if (auto known = cOwnConstants.find(name); known != cOwnConstants.end())
         return known->second.empty() ? nullptr : &known->second;
       cOwnConstants[name] = std::string(); // (also while its body is checked: a cycle is no constant)

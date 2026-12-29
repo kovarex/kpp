@@ -1,0 +1,38 @@
+// A class with a constructor, one without, enumerators, constants, a function, a member, an alias and a namespace.
+class RGB
+{
+public:
+  RGB() = delete;
+  RGB(i32 red, i32 green, i32 blue) : value(red * 100 + green * 10 + blue) {}
+  i32 value;
+};
+
+// (one that windows.h's macro calls GetMonitorInfoA, in the whole conversion)
+struct GetMonitorInfoA
+{
+  GetMonitorInfoA() = delete;
+  GetMonitorInfoA(i32 index) : size(index * 3) {}
+  i32 size;
+};
+
+enum Plane { NEAR = 3, FAR };
+
+enum class Kind { TEXT, VOID, ENUM, FAILED };
+
+const f64 M_PI = 3.25;
+
+struct Range
+{
+  i32 WINAPI;
+  i32 CALLBACK[2];
+  i32 LOG_INFO(i32 value) const { return value + this->WINAPI; }
+};
+
+namespace LOG_DATA
+{
+  i32 count = 5;
+}
+
+using REFIID = long;
+
+template <class T, i32 NULLS> T verify(T value) { return value + NULLS; }

@@ -1,0 +1,3 @@
+// (without an #include of names.h, which declares these)
+inline i32 isNear(Plane plane) { return plane == NEAR; }
+inline RGB gray(i32 value) { return RGB(value, value, value); }

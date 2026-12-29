@@ -1,0 +1,2 @@
+// The known one, its argument, after that #undef line.
+inline i32 firstOf(const char* text, i32 otherwise) { return *text != 0 ? *text : otherwise; }

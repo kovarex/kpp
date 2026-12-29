@@ -31,4 +31,5 @@ inline CFStringRef __CFStringMakeConstantString(const char* cStr)
 	return &strings[count++];
 }
 
-#define CFSTR(cStr) __CFStringMakeConstantString("" cStr "")
+// (the SDK's is `("" cStr "")`; any text but the one that the conversion has is a macro of the program's own, which keeps it)
+#define CFSTR(cStr) __CFStringMakeConstantString(cStr)

@@ -1,0 +1,11 @@
+// macro written out at its uses: SCALE_H
+
+/* As zconf.h has it: nothing, as Windows' own. */
+
+extern "C" int scaled(const int  *values, int count)
+{
+  int sum = 0, i;
+  for (i = 0; i < count; ++i)
+    sum += ((values[i]) * 2);
+  return sum;
+}
