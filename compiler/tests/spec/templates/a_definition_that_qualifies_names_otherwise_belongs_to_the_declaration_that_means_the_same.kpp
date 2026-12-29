@@ -1,0 +1,36 @@
+// spec: templates/a_definition_that_qualifies_names_otherwise_belongs_to_the_declaration_that_means_the_same -- of two function templates that differ in what an expression or a constraint of their signature names, `requires shop::Priced<T>` beside `requires yard::Priced<T>`, a definition that writes the names with other namespaces before them, `requires ::yard::Priced<T>`, is the one of the declaration that names the same
+// found 2026-12-29: the two declarations were one whose names had the same last parts, so both definitions were its: "Crate has no member 'load'", "the function g is defined twice"
+struct Crate { i32 weight; };
+struct Bag { i64 load; };
+struct Both { i32 weight; i64 load; };
+namespace shop { template <typename T> concept Priced = requires (T t) { t.weight; }; i32 count(const Crate& v) { return v.weight; } }
+namespace yard { template <typename T> concept Priced = requires (T t) { t.load; }; i32 count(const Bag& v) { return i32(v.load); } }
+namespace lib
+{
+  template <typename T> i32 f(const T& v) requires shop::Priced<T>;
+  template <typename T> i32 f(const T& v) requires yard::Priced<T>;
+  template <typename T> i32 g(const T& v, decltype(shop::count(v)) = 0);
+  template <typename T> i32 g(const T& v, decltype(yard::count(v)) = 0);
+  template <typename X> struct Box
+  {
+    template <typename T> i32 f(const T& v) requires shop::Priced<T>;
+    template <typename T> i32 f(const T& v) requires yard::Priced<T>;
+    template <typename T> static auto g(const T& v) -> decltype(shop::count(v));
+    template <typename T> static auto g(const T& v) -> decltype(yard::count(v));
+  };
+}
+template <typename T> i32 lib::f(const T& v) requires ::yard::Priced<T> { return i32(v.load) + 20; }
+template <typename T> i32 lib::f(const T& v) requires ::shop::Priced<T> { return v.weight + 10; }
+template <typename T> i32 lib::g(const T& v, decltype(::yard::count(v)) more) { return i32(v.load) + more + 40; }
+template <typename T> i32 lib::g(const T& v, decltype(::shop::count(v)) more) { return v.weight + more + 30; }
+template <typename X> template <typename T> i32 lib::Box<X>::f(const T& v) requires ::yard::Priced<T> { return i32(v.load) + 60; }
+template <typename X> template <typename T> i32 lib::Box<X>::f(const T& v) requires ::shop::Priced<T> { return v.weight + 50; }
+template <typename X> template <typename T> auto lib::Box<X>::g(const T& v) -> decltype(::yard::count(v)) { return i32(v.load) + 80; }
+template <typename X> template <typename T> auto lib::Box<X>::g(const T& v) -> decltype(::shop::count(v)) { return v.weight + 70; }
+template <typename T> concept F = requires (const T& v) { lib::f(v); };
+i32 main()
+{
+  std::println(lib::f(Crate{1}), " ", lib::f(Bag{2}), " ", lib::g(Crate{1}), " ", lib::g(Bag{2}), " ", F<Both>);
+  std::println(lib::Box<i8>().f(Crate{1}), " ", lib::Box<i8>().f(Bag{2}), " ", lib::Box<i8>::g(Crate{1}), " ", lib::Box<i8>::g(Bag{2}));
+  return 0;
+}

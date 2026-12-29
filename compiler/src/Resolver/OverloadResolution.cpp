@@ -6665,7 +6665,7 @@ auto GlobalScope::Impl::sameFunction(FunctionDecl* a, FunctionDecl* b, bool anyS
       (tellsAll(type) && plainHeaders(a, b) && !constrained(a) && !constrained(b) && !((writes(a) | writes(b)) & WRITES_Forming)))
     return true;
   const auto alike = [&](Words words) { return writtenDifference(a, cls, type, words) == writtenDifference(b, cls, type, words); };
-  return alike(Words::LastParts) || alike(Words::Meant);
+  return alike(Words::Qualified) || alike(Words::Meant);
 }
 
 namespace
@@ -6692,6 +6692,7 @@ namespace
     {
       if (!n)
         return "-;";
+      noteCalls(n);
       auto toldOf = [this](Node* part, std::string& out)
       {
         const Ty* t = told(part);
@@ -6700,6 +6701,46 @@ namespace
       };
       return writtenText(n, [this](const QualifiedName& q, std::string& out, std::unordered_set<const Node*>& seenTo) { add(q, out, seenTo); },
                          [this](uint32_t symbol) { place(symbol); }, told ? toldOf : std::function<bool(Node*, std::string&)>()) + ";";
+    }
+
+    // Notes the names in n of functions that the arguments of their calls may bring others for: `weigh` of `weigh(v)`, unqualified, whose
+    // argument the parameters decide. C++ compares such a name as it is written, whatever it finds there ([temp.over.link] 5).
+    void noteCalls(Node* n)
+    {
+      if (!declared)
+        return;
+      std::unordered_set<uint32_t> own; // (the parameters of a requires-expression or a lambda in n)
+      forEachNode(n, [&](Node* x)
+      {
+        if (x->kind == NodeKind::ParamDecl)
+          own.insert(static_cast<ParamDecl*>(x)->name);
+      });
+      forEachNode(n, [&](Node* x)
+      {
+        auto* call = x->kind == NodeKind::CallExpr ? static_cast<CallExpr*>(x) : nullptr;
+        const QualifiedName* q = call && call->callee->kind == NodeKind::NameExpr ? &static_cast<NameExpr*>(call->callee)->name : nullptr;
+        if (!q || !q->alone() || q->last().special || places.count(q->last().symbol))
+          return;
+        bool decided = false;
+        const auto look = [&](Node* y)
+        {
+          const QualifiedName* name = y->kind == NodeKind::NameExpr    ? &static_cast<NameExpr*>(y)->name
+                                      : y->kind == NodeKind::NamedType ? &static_cast<NamedType*>(y)->name
+                                                                       : nullptr;
+          decided = decided || (y->kind == NodeKind::ThisExpr && ofTemplate) || (name && (ofParameter(*name) || (name->alone() && own.count(name->last().symbol))));
+        };
+        for (Expr* argument : call->args)
+          forEachNode(argument, look);
+        const Decl* const named = decided ? declared(*q) : nullptr; // (`Size(v)` of a type is a conversion)
+        if (decided && (!named || named->kind == NodeKind::FunctionDecl))
+          byArgument.insert(q);
+      });
+    }
+
+    // Whether q begins with a parameter's name, or with the name of the class template around the declaration.
+    bool ofParameter(const QualifiedName& q)
+    {
+      return !q.global && !q.typeQualifier && !q.empty() && (places.count(q.parts[0].symbol) || (ofTemplate && isClass(q.parts[0])));
     }
 
     // What told says that a node is, as the text of a name that stands for a type; a pack is its elements, one after another.
@@ -6748,8 +6789,6 @@ namespace
     // type is (`decltype(void(v.count))`), or a member of one that an alias template leaves out (`std::VoidT<typename T::Own>`).
     bool saysMore(Node* n, const Ty* t)
     {
-      const auto ofParameter = [this](const QualifiedName& q)
-      { return !q.global && !q.typeQualifier && !q.empty() && (places.count(q.parts[0].symbol) || (ofTemplate && isClass(q.parts[0]))); };
       const std::function<bool(const Ty*)> holdsMember = [&](const Ty* part)
       { return part && (part->kind == TyKind::DependentMember || holdsMember(part->inner) || std::any_of(part->args.begin(), part->args.end(), holdsMember)); };
       const bool told = holdsMember(t);
@@ -6805,10 +6844,21 @@ namespace
       }
       if (around)
         out += "=" + std::to_string(uintptr_t(around)) + " ";
-      // (a name of a namespace's by its declaration, however it is qualified: `LIMIT` after `using lib::LIMIT;` is `lib::LIMIT`)
-      const Decl* const named = around || !declared ? nullptr : declared(q);
-      if (named && std::none_of(q.parts.begin(), q.parts.end(), [](const NamePart& part) { return part.hasTemplateArgs; }))
-        from = q.parts.size() - 1;
+      // (a name of a namespace's by its declaration, however it is qualified: `LIMIT` after `using lib::LIMIT;` is `lib::LIMIT`, and
+      // `Box<T>::of` there `lib::Box<T>::of`)
+      size_t known = from;
+      while (known + 1 < q.parts.size() && !q.parts[known].hasTemplateArgs)
+        ++known;
+      QualifiedName upTo = q;
+      upTo.parts.count = uint32_t(known + 1);
+      const bool byName = byArgument.count(&q) != 0;
+      const Decl* const named = around || byName || !declared ? nullptr : declared(upTo);
+      if (named)
+        from = known;
+      else if (byName)
+        out += "~ ";
+      else if (qualified && q.global && from == 0)
+        out += ":: ";
       for (size_t i = 0; i < from; ++i)
         for (Node* a : q.parts[i].templateArgs)
           seenTo.insert(a);
@@ -6821,7 +6871,7 @@ namespace
           out += "$" + std::to_string(placed->second);
         else if (const Ty* argument = alone ? argumentOf(part.symbol) : nullptr)
           out += "=" + std::to_string(uintptr_t(argument));
-        else if (named && i + 1 == q.parts.size())
+        else if (named && i == known)
           out += "@" + std::to_string(uintptr_t(named));
         else if (qualified || i + 1 == q.parts.size() || !part.templateArgs.empty())
           out += "#" + std::to_string(part.symbol) + "," + std::to_string(part.special) + "," + std::to_string(part.opToken);
@@ -6849,6 +6899,7 @@ namespace
     std::function<const Ty*(Node*)> told; // (what a type, a name or a literal is, for one that says it by that: writtenText)
     std::vector<std::string> classArguments;
     std::unordered_map<uint32_t, uint32_t> places;
+    std::unordered_set<const QualifiedName*> byArgument; // (noteCalls)
     uint32_t next = 0;
   };
 }
@@ -7130,13 +7181,13 @@ auto GlobalScope::Impl::definesDeclaration(FunctionDecl* def, FunctionDecl* decl
   if (others.empty())
     return true;
   const Ty* type = matchedType(declaration);
-  for (Words words : {Words::Qualified, Words::LastParts, Words::Meant})
+  for (Words words : {Words::Qualified, Words::Meant, Words::LastParts})
   {
     std::string written = writtenDifference(def, cls, type, words);
     bool own = writtenDifference(declaration, cls, type, words) == written;
     bool another = std::any_of(others.begin(), others.end(), [&](FunctionDecl* o) { return writtenDifference(o, cls, type, words) == written; });
     if (own || another)
-      return own && (words != Words::LastParts || !another); // (two alike to the last name are one function declared twice)
+      return own && (words != Words::LastParts || !another); // (two whose names' last parts are alike are two functions)
   }
   return false;
 }
