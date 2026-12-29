@@ -1,0 +1,169 @@
+// spec: [class.base.init], [temp.variadic] 5: an expansion of base initializers initializes the base that each element of its packs names, with that element's arguments, and none where the packs are empty
+// found 2026-12-29: `Parms(Cs... args) : Parm<Ts>(args)... {}` of a Parms<> was an error, "names no direct base or data member of Parms", and no constant had an object made by such a constructor, whatever its packs
+template <i64 N> struct Num { static constexpr i64 value = N; };
+template <typename T> struct Id { using Type = T; static constexpr i32 size = sizeof(T); };
+constexpr i32 code(i8) { return 1; }
+constexpr i32 code(i32) { return 2; }
+constexpr i32 code(i64) { return 3; }
+constexpr i32 code(f64) { return 4; }
+
+template <typename T, i32 N = 0> struct Part
+{
+  T v = 9;
+  i32 how = 0;
+  constexpr Part() = default;
+  constexpr Part(T given) : v(given), how(1) {}
+  constexpr Part(T given, i32 other) : v(given), how(10 + other) {}
+};
+
+// the elements' own functions, conversions and constants
+template <typename... Ts> struct Calls : Part<Ts>...
+{
+  constexpr Calls(Ts... given) : Part<Ts>(given + 1, code(given))... {}
+  constexpr i64 sum() const { return (0 + ... + (i64(this.Part<Ts>::v) * 100 + this.Part<Ts>::how)); }
+};
+constexpr i64 calls()
+{
+  Calls<i8, i64, i32> made(1, 2, 3);
+  return made.sum() * 10000 + i64(made.Part<i8>::how) * 100 + made.Part<i64>::how;
+}
+
+// a type's index beside it, in braces
+template <typename Is, typename... Ts> struct RowOf;
+template <i32... Is, typename... Ts> struct RowOf<std::IntegerSequence<i32, Is...>, Ts...> : Part<Ts, Is>...
+{
+  constexpr RowOf(Ts... given) : Part<Ts, Is>{given, Is * 3}... {}
+  constexpr RowOf(std::StringView) : Part<Ts, Is>()... {}
+  constexpr i64 sum() const { return (0 + ... + (i64(this.Part<Ts, Is>::v) * 100 + this.Part<Ts, Is>::how)); }
+};
+template <typename... Ts> using Row = RowOf<std::MakeIntegerSequence<i32, sizeof...(Ts)>, Ts...>;
+constexpr i64 rows()
+{
+  Row<i32, i32, i8> same(4, 5, 6);
+  Row<i32, i32, i8> defaults("x");
+  Row<> none;
+  return same.sum() * 100000 + defaults.sum() * 10 + none.sum();
+}
+
+// forwarded: moved from or copied
+struct Held
+{
+  i32 v;
+  i32 moves = 0;
+  constexpr Held(i32 v) : v(v) {}
+  constexpr Held(const Held& other) : v(other.v), moves(other.moves) {}
+  constexpr Held(Held&& other) : v(other.v), moves(other.moves + 1) { other.v = -1; }
+};
+template <typename T, i32 N> struct Keeps
+{
+  T kept;
+  template <typename U> constexpr Keeps(U&& given) : kept(std::forward<U>(given)) {}
+};
+template <typename Is, typename... Ts> struct BoxOf;
+template <i32... Is, typename... Ts> struct BoxOf<std::IntegerSequence<i32, Is...>, Ts...> : Keeps<Ts, Is>...
+{
+  template <typename... Us> constexpr BoxOf(Us&&... given) : Keeps<Ts, Is>(std::forward<Us>(given))... {}
+};
+constexpr i64 forwards()
+{
+  Held first(5), second(6);
+  BoxOf<std::IntegerSequence<i32, 0, 1>, Held, Held> box(first, std::move(second));
+  return ((i64(box.Keeps<Held, 0>::kept.v) * 10 + box.Keeps<Held, 0>::kept.moves) * 10 + box.Keeps<Held, 1>::kept.v) * 10000 +
+         box.Keeps<Held, 1>::kept.moves * 1000 + first.v * 100 + (second.v + 1) * 10 + 7;
+}
+
+// references to the arguments
+template <typename T> struct Refers
+{
+  T& at;
+  constexpr Refers(T& given) : at(given) {}
+};
+template <typename... Ts> struct Ties : Refers<Ts>...
+{
+  constexpr Ties(Ts&... given) : Refers<Ts>(given)... {}
+};
+constexpr i64 ties()
+{
+  i32 a = 1;
+  i8 b = 2;
+  Ties<i32, i8> tied(a, b);
+  tied.Refers<i32>::at = 7;
+  tied.Refers<i8>::at += 3;
+  return a * 10 + b;
+}
+
+// every element with all the values, and constants alone
+template <typename T> struct All
+{
+  i64 total;
+  template <typename... Vs> constexpr All(Vs... given) : total(((i64(sizeof(T)) * 1000) + ... + i64(given))) {}
+};
+template <typename... Ts> struct Each : All<Ts>...
+{
+  constexpr Each(Ts... given) : All<Ts>(given..., sizeof(Ts))... {}
+  constexpr Each(std::StringView) : All<Ts>(3)... {}
+};
+constexpr i64 each()
+{
+  Each<i32, i8> made(20, 30);
+  Each<i32, i8> three("x");
+  return (made.All<i32>::total * 10000 + made.All<i8>::total) * 10000 + three.All<i32>::total + three.All<i8>::total;
+}
+
+// the pack's own name, beside another base and members, in the order of the bases
+struct Log { i32 n = 0; i32 order = 0; constexpr i32 next(i32 who) { this.order = this.order * 10 + who; return ++this.n; } };
+struct First { i32 at; constexpr First(Log& log) : at(log.next(1)) {} };
+struct Second { i32 at; constexpr Second(Log& log) : at(log.next(2)) {} };
+struct Third { i32 at; constexpr Third(Log& log) : at(log.next(3)) {} };
+template <typename... Bases> struct Mixed : Third, Bases...
+{
+  i32 own;
+  constexpr Mixed(Log& log) : own(log.next(4)), Bases(log)..., Third(log) {}
+};
+constexpr i64 mixed()
+{
+  Log log;
+  Mixed<Second, First> made(log);
+  i64 ordered = log.order;
+  Mixed<> alone(log);
+  return ordered * 1000000 + made.First::at * 100000 + made.Second::at * 10000 + made.Third::at * 1000 + made.own * 100 + alone.own * 10 + alone.Third::at;
+}
+
+// (a class for each result, a base for each argument: empty packs beside a base of its own, and alone)
+template <typename T, u32 Index> struct Parm
+{
+  T member;
+  template <u32 CallIndex> requires (Index == CallIndex) constexpr i32 moveOut(const T& out) const { return i32(this.member) + i32(out); }
+};
+template <typename T> struct Return { T value = {}; };
+template <typename Fn, typename Seq> struct Parms;
+template <typename R, typename... As, u32... Is> struct Parms<R(As...), std::IntegerSequence<u32, Is...>> : Parm<As, Is>..., Return<R>
+{
+  using Parm<As, Is>::moveOut...;
+  template <typename... Cs> implicit constexpr Parms(Cs&&... args) : Parm<As, Is>{ std::forward<Cs>(args) }... { }
+};
+template <typename... As, u32... Is> struct Parms<void(As...), std::IntegerSequence<u32, Is...>> : Parm<As, Is>...
+{
+  using Parm<As, Is>::moveOut...;
+  template <typename... Cs> implicit constexpr Parms(Cs&&... args) : Parm<As, Is>{ std::forward<Cs>(args) }... { }
+};
+template <typename R, typename... As, u32... Is> constexpr i32 call(std::IntegerSequence<u32, Is...>, As... as)
+{
+  Parms<R(As...), std::IntegerSequence<u32, Is...>> parms(as...);
+  if constexpr (std::isSame<R, void>)
+    return i32(sizeof...(As)) + (0 + ... + parms.template moveOut<Is>(as));
+  else
+    return i32(sizeof...(As)) + (0 + ... + parms.template moveOut<Is>(as)) + i32(parms.value) + 100;
+}
+constexpr i64 parms()
+{
+  return (i64(call<i32>(std::IntegerSequence<u32>())) * 10 + call<void>(std::IntegerSequence<u32>())) * 1000000 +
+         call<i64>(std::IntegerSequence<u32, 0, 1>(), 5, i8(6)) * 1000 + call<void>(std::IntegerSequence<u32, 0>(), 7);
+}
+
+i32 main()
+{
+  std::println("constant ", Num<calls()>::value, " ", Num<rows()>::value, " ", Num<forwards()>::value, " ", Num<ties()>::value, " ", Num<each()>::value, " ", Num<mixed()>::value, " ", Num<parms()>::value);
+  std::println("run      ", calls(), " ", rows(), " ", forwards(), " ", ties(), " ", each(), " ", mixed(), " ", parms());
+  return 0;
+}

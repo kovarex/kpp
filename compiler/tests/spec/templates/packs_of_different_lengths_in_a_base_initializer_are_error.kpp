@@ -1,0 +1,31 @@
+// spec: [temp.variadic] 8: the packs that an expansion of base initializers names, in the bases' name and in the arguments, have one length
+// found 2026-12-29: `Parms<i32> more(5, 6)` compiled without a word, the argument beyond the bases left out; in a constant no such constructor could run
+// error: packs_of_different_lengths_in_a_base_initializer_are_error.kpp:20: error: the constructor initializer `Parm(...)...` expands packs of different lengths, 2 and 3 (in Outside<int32, int8>::Outside<int32, int8, int32, int8, int32>(int32, int32, int8, int32), requested by outside())
+// error: packs_of_different_lengths_in_a_base_initializer_are_error.kpp:24: note: in instantiation of Outside<int32, int8>::Outside<int32, int8, int32, int8, int32>(int32, int32, int8, int32) requested here
+// error: packs_of_different_lengths_in_a_base_initializer_are_error.kpp:14: error: the constructor initializer `Parm(...)...` expands packs of different lengths, 0 and 1 (in Parms::Parms<int32>(int32), requested by none())
+// error: packs_of_different_lengths_in_a_base_initializer_are_error.kpp:23: note: in instantiation of Parms::Parms<int32>(int32) requested here
+// error: packs_of_different_lengths_in_a_base_initializer_are_error.kpp:14: error: the constructor initializer `Parm(...)...` expands packs of different lengths, 1 and 2 (in Parms<int32>::Parms<int32, int32>(int32, int32), requested by more())
+// error: packs_of_different_lengths_in_a_base_initializer_are_error.kpp:21: note: in instantiation of Parms<int32>::Parms<int32, int32>(int32, int32) requested here
+// error: packs_of_different_lengths_in_a_base_initializer_are_error.kpp:14: error: the constructor initializer `Parm(...)...` expands packs of different lengths, 2 and 1 (in Parms<int32, int8>::Parms<int32>(int32), requested by fewer())
+// error: packs_of_different_lengths_in_a_base_initializer_are_error.kpp:22: note: in instantiation of Parms<int32, int8>::Parms<int32>(int32) requested here
+template <typename T> struct Parm { T member = 4; constexpr Parm() = default; constexpr Parm(T given) : member(given) {} };
+template <typename... Ts> struct Parms : Parm<Ts>...
+{
+  template <typename... Us> constexpr Parms(Us... args) : Parm<Ts>(args)... { }
+};
+template <typename... Ts> struct Outside : Parm<Ts>...
+{
+  template <typename... Us> Outside(i32 factor, Us... args);
+};
+template <typename... Ts> template <typename... Us> Outside<Ts...>::Outside(i32 factor, Us... args) : Parm<Ts>(Ts(args * factor))... { }
+i32 more() { Parms<i32> made(5, 6); return made.member; }
+i32 fewer() { Parms<i32, i8> made(5); return made.Parm<i32>::member; }
+i32 none() { Parms<> made(5); return i32(sizeof(made)); }
+i32 outside() { Outside<i32, i8> made(2, 5, i8(6), 7); return made.Parm<i32>::member; }
+i32 main()
+{
+  Parms<i32, i8> right(5, i8(6));
+  Outside<i32, i8> both(2, 5, i8(6));
+  std::println(right.Parm<i8>::member, both.Parm<i8>::member, more(), fewer(), none(), outside());
+  return 0;
+}
