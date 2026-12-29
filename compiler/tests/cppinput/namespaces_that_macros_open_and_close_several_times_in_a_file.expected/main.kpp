@@ -1,0 +1,23 @@
+// cppinput: macros that open and close namespaces, whose braces stand partly in their texts and partly after their
+// uses, several times in a file (toml++'s TOML_NAMESPACE_START { ... } TOML_NAMESPACE_END;): the parse reads the file
+// only where all of them are written out (until 2026-12-29 one at a time, "expected '}' to close namespace").
+
+namespace lib { inline namespace v3
+{
+	struct Table { i32 rows = 4; };
+}
+} static_assert(true);
+
+namespace lib { inline namespace v3 { namespace impl
+{
+	i32 rowsOf(const Table& table) { return table.rows; }
+}
+} } static_assert(true);
+
+namespace lib { inline namespace v3
+{
+	i32 doubled(const Table& table) { return shown(impl::rowsOf(table)); }
+}
+} static_assert(true);
+
+i32 main() { return lib::doubled(lib::Table{}) == 9 && lib::v3::shown(1) == 3 ? 0 : 1; }

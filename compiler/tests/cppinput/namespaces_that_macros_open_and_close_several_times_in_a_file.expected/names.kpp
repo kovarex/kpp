@@ -1,0 +1,17 @@
+const auto LIB_MAJOR = 3;
+// macro written out at its uses: LIB_NAMESPACE_START
+// macro written out at its uses: LIB_NAMESPACE_END
+// macro written out at its uses: LIB_IMPL_NAMESPACE_START
+// macro written out at its uses: LIB_IMPL_NAMESPACE_END
+
+namespace lib { inline namespace v3 { namespace impl
+{
+	inline i32 hidden(i32 value) { return value * 2; }
+}
+} } static_assert(true);
+
+namespace lib { inline namespace v3
+{
+	inline i32 shown(i32 value) { return impl::hidden(value) + 1; }
+}
+} static_assert(true);

@@ -3158,7 +3158,9 @@ by one, again at every upstream update.
   (`UNPACK3_EX(&, v, )`), one that defines functions or variables (`ProcDef(voronoi);`), a brace of an initializer's
   (`END_DVAR_TYPEDEF, };`), an enumeration's type (`enum Kind KIND_REPR {`), the head of a block (abseil's
   `ABSL_INTERNAL_TRY { ... }`), and with one that closes braces those before it that open them (mantaflow's
-  `LOOP_NEIGHBORS_BEGIN(...) ... LOOP_NEIGHBORS_END`). A macro that a header has only from the files including it
+  `LOOP_NEIGHBORS_BEGIN(...) ... LOOP_NEIGHBORS_END`), all of a file's where they open and close its namespaces
+  (toml++'s `TOML_NAMESPACE_START { ... } TOML_NAMESPACE_END;`, `namespace toml { inline namespace v3` and `}
+  static_assert(true)`). A macro that a header has only from the files including it
   (Eigen's `if EIGEN_PREDICT_FALSE (done)` in Visitor.h) is written out where every one of them defines it alike.
   Constants in it keep their names, and so do system headers' macros. A use whose text has a count (`__COUNTER__`) or
   makes a name of its line's number stays, and so does a statement that the parse reads neither way: a parse error,

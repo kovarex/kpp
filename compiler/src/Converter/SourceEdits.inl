@@ -4450,7 +4450,9 @@ namespace
   // - for the first statement in braces, those before the braces, alone and with them (abseil's `ABSL_INTERNAL_TRY { f(); }`);
   // - those before the braces that end right before it (ufbx's `typedef enum ufbx_axis UFBX_ENUM_REPR { ... } ufbx_axis;`,
   //   `: int`), alone, with those in the braces and with these and them;
-  // - the one before it whose text opens or closes a brace (Blender's `END_DVAR_TYPEDEF, };`, a `}`).
+  // - the one before it whose text opens or closes a brace (Blender's `END_DVAR_TYPEDEF, };`, a `}`), and all of those
+  //   together (toml++'s `TOML_NAMESPACE_START { ... } TOML_NAMESPACE_END;`, twice in a file: `namespace toml { inline namespace
+  //   v3` and `} static_assert(true)`, whose missing braces are an error at the file's end).
   // Any other error stays, with its statement as it is, a construct that the parse does not read. A use whose arguments go
   // on over lines is written on its first line, as many line breaks after it (argumentsAsWritten). Empty where it writes
   // none out.
@@ -4593,13 +4595,10 @@ namespace
           continue;
       }
       std::vector<size_t> unbalanced;
-      for (size_t u = size_t(std::lower_bound(uses.begin(), uses.end(), begin, [](const Preprocessed::MacroUse& use, uint32_t at) { return use.at < at; }) -
-                             uses.begin());
-           unbalanced.empty() && u-- > 0;)
-        if (!out[u] && asCppHas(u))
-          if (auto [depth, closesOutside] = macroBraces(asCppHas(u)->text); depth != 0 || closesOutside)
-            unbalanced.push_back(u);
-      if (!readsFurther(unbalanced))
+      for (size_t u : usesIn(0, begin))
+        if (auto [depth, closesOutside] = macroBraces(asCppHas(u)->text); depth != 0 || closesOutside)
+          unbalanced.push_back(u);
+      if (unbalanced.empty() || (!readsFurther({unbalanced.back()}) && !readsFurther(unbalanced)))
         done = std::max(end, *error + 1);
     }
     return std::find(out.begin(), out.end(), 1) == out.end() ? std::string() : withUsesOut(text, nullptr);

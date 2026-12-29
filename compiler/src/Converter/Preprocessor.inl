@@ -881,12 +881,13 @@
       text.pop_back();
     // (a namespace's name that macros make, json.hpp's `inline namespace NLOHMANN_JSON_NAMESPACE_CONCAT(
     // NLOHMANN_JSON_ABI_TAGS, NLOHMANN_JSON_NAMESPACE_VERSION) {`, written out whole, as C has it: `json_abi_v3_11_3`,
-    // where it is a name so, or names joined by `::`)
-    std::vector<std::pair<size_t, size_t>> made; // (from `namespace` to its `{`)
+    // where it is a name so, or names joined by `::`; also one whose `{` stands after the use, toml++'s
+    // `inline namespace TOML_CONCAT(TOML_EVAL_BOOL_, TOML_EXCEPTIONS)(impl_ex, impl_noex)`)
+    std::vector<std::pair<size_t, size_t>> made; // (from `namespace` to its `{`, or the text's end)
     identifiersIn(text, 0, text.size(), false, [&](const std::string& word, size_t at)
     {
-      size_t from = at + word.size(), open = text.find('{', from);
-      if (word == "namespace" && open != std::string::npos && text.find('(', from) < open)
+      const size_t from = at + word.size(), open = std::min(text.find('{', from), text.size());
+      if (word == "namespace" && text.find('(', from) < open)
         made.push_back({from, open});
     });
     for (auto m = made.rbegin(); m != made.rend(); ++m)
@@ -917,7 +918,7 @@
         else
           break;
       if (k == written.size() && !nameNext)
-        text.replace(m->first, m->second - m->first, " " + name + " ");
+        text.replace(m->first, m->second - m->first, " " + name + (m->second < text.size() ? " " : ""));
     }
     return text;
   }
