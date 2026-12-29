@@ -864,6 +864,8 @@ auto GlobalScope::Impl::initializerLambda(const FunctionDecl* f, uint32_t at) ->
 {
   if (!f || f->ctorInits.empty() || (f->body && f->body->token <= at))
     return nullptr;
+  if (const Decl* last = f->params.empty() ? nullptr : f->params[f->params.size() - 1]; last && at <= last->token)
+    return nullptr; // (the initializers stand between the parameters and the body)
   LambdaExpr* found = nullptr;
   forEachInitializerPart(f, [&](Node* part) { found = found ? found : lambdaAround(part, at); });
   return found;
@@ -1191,10 +1193,16 @@ auto GlobalScope::Impl::collectVisibleLocalAliases(Stmt* s, uint32_t at, LocalSt
       break;
     }
     case NodeKind::DeclStmt:
-      for (Decl* d : static_cast<DeclStmt*>(s)->decls)
+    {
+      // (a declaration's own token, where the type of a local variable is asked for, stands in no lambda that its statement holds)
+      const Span<Decl*>& decls = static_cast<DeclStmt*>(s)->decls;
+      if (std::any_of(decls.begin(), decls.end(), [&](const Decl* d) { return d && d->token == at; }))
+        break;
+      for (Decl* d : decls)
         if (inLambda({d}))
           break;
       break;
+    }
     case NodeKind::ExprStmt: inLambda({static_cast<ExprStmt*>(s)->expr}); break;
     case NodeKind::ReturnStmt: inLambda({static_cast<ReturnStmt*>(s)->value}); break;
     case NodeKind::AssertStmt: inLambda({static_cast<AssertStmt*>(s)->cond}); break;

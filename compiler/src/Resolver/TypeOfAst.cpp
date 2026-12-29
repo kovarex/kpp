@@ -1454,19 +1454,25 @@ auto GlobalScope::Impl::isTypeTraitName(uint32_t symbol) -> bool
          name == "Conditional" || name == "EnableIf" || name == "VariantAlternative";
 }
 
+// (a trait is named with its arguments: asked first, before its name is compared with every trait's)
+static bool writesArguments(const QualifiedName& name)
+{
+  return !name.empty() && name.last().hasTemplateArgs && name.last().symbol != UINT32_MAX;
+}
+
 auto GlobalScope::Impl::typeTraitPart(const QualifiedName& name, Scope* scope, const LocalStack* locals, int depth) -> const NamePart*
 {
-  return traitPart(name, !name.empty() && name.last().symbol != UINT32_MAX && isTypeTraitName(name.last().symbol), scope, locals, depth);
+  return traitPart(name, writesArguments(name) && isTypeTraitName(name.last().symbol), scope, locals, depth);
 }
 
 auto GlobalScope::Impl::boolTraitPart(const QualifiedName& name, Scope* scope, const LocalStack* locals, int depth) -> const NamePart*
 {
-  return traitPart(name, !name.empty() && name.last().symbol != UINT32_MAX && isBoolTraitName(name.last().symbol), scope, locals, depth);
+  return traitPart(name, writesArguments(name) && isBoolTraitName(name.last().symbol), scope, locals, depth);
 }
 
 auto GlobalScope::Impl::traitPart(const QualifiedName& name, bool isTrait, Scope* scope, const LocalStack* locals, int depth) -> const NamePart*
 {
-  if (!isTrait || !name.last().hasTemplateArgs)
+  if (!isTrait)
     return nullptr;
   if (!stdScope)
     return name.parts.size() == 1 ? &name.parts[0] : nullptr;
@@ -2409,9 +2415,11 @@ auto GlobalScope::Impl::directBases(const Ty* t, ClassDecl* def, std::vector<con
     }
     return true;
   };
+  Subst s = substFor(t);
+  if (def->bases.empty())
+    return true;
   DeclContext dc;
   declContextFor(def, dc);
-  Subst s = substFor(t);
   TypeContext ctx{dc.scope, &dc.params, s.pairs.empty() ? nullptr : &s, def->file ? def->file->tokens : nullptr,
                   def->file ? def->file->text : std::string_view()};
   for (const ClassDecl::Base& b : def->bases)

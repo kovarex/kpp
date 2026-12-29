@@ -214,6 +214,14 @@ auto GlobalScope::Impl::pick(const std::vector<Entry>& entries) -> Entry
   return *best;
 }
 
+auto GlobalScope::Impl::namesNumberType(const QualifiedName& name, Scope* context, const LocalStack* locals) -> bool
+{
+  if (converting || !name.alone() || name.parts[0].hasTemplateArgs || name.parts[0].special != 0 || !isKppNumberName(name.parts[0].symbol))
+    return false;
+  const ParsedFile* file = privateFileFor(context, locals);
+  return !file || !file->isImported;
+}
+
 auto GlobalScope::Impl::privateFileFor(Scope* context, const LocalStack* locals) -> const ParsedFile*
 {
   if (locals && locals->writtenIn)
@@ -1879,22 +1887,33 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
   // name is: in a member's definition outside the template, whose header names the parameters ([basic.scope.temp]). Until
   // 2026-12-23 both names found it: with `struct T { ... };` in the program, `T` in `template<typename U> i32 Box<U>::count
   // = i32(sizeof(T));` was the argument of `template<typename T> struct Box`, silently.
-  const Decl* renamedIn = locals && !renamedHeaders.empty() ? outsideDefinitionAround(locals->code) : nullptr;
-  if (renamedIn && !renamedHeaders.count(renamedIn->templateParams[0]))
-    renamedIn = nullptr;
+  // (Looked for once, and only where a parameter is found or the search comes to a class: most names are neither.)
+  const Decl* definitionAround = nullptr;
+  bool definitionKnown = !locals || renamedHeaders.empty();
+  auto renamedIn = [&]
+  {
+    if (!definitionKnown)
+    {
+      definitionKnown = true;
+      definitionAround = outsideDefinitionAround(locals->code);
+      if (definitionAround && !renamedHeaders.count(definitionAround->templateParams[0]))
+        definitionAround = nullptr;
+    }
+    return definitionAround;
+  };
   auto namedOtherwise = [&](const Decl* param)
   {
-    if (!renamedIn && !anyHeaderParams)
+    if (!anyHeaderParams && !renamedIn())
       return false;
     for (Scope* s = context; s; s = s->parent)
     {
-      if (!renamedIn && !s->headerParams.empty())
+      if (!s->headerParams.empty() && !renamedIn())
       {
         const Span<Decl*> params = effectiveParams(s->owner);
         return std::find(params.begin(), params.end(), param) != params.end() && parameterByHeader(s, symbol, nullptr) != param;
       }
       if (std::find(s->templateParams.begin(), s->templateParams.end(), param) != s->templateParams.end())
-        return renamedIn != nullptr;
+        return renamedIn() != nullptr;
     }
     return false;
   };
@@ -1989,7 +2008,7 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
   if (!chainAsked && !frames && !listed && !specialization && answersKept.load(std::memory_order_relaxed) &&
       !(locals && std::any_of(locals->items.begin(), locals->items.end(), [](const LocalStack::Item& i) { return i.symbol == LocalStack::usingDirective; })))
     if (Lookup kept = keptChain(symbol, context, locals, qualifierOnly, namespaceOnly);
-        !renamedIn || !kept.decl || kept.decl->kind != NodeKind::TemplateParamDecl)
+        !kept.decl || kept.decl->kind != NodeKind::TemplateParamDecl || !renamedIn())
       return kept;
   // A using-directive makes the nominated namespace's names visible as if declared in the nearest namespace enclosing
   // both the directive and that namespace ([namespace.udir] 2), and those of the namespaces its own directives nominate,
@@ -2029,7 +2048,7 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
   const Scope* header = nullptr; // the member class around the name whose definition outside its template names the parameters
   for (Scope* s = context, *passed = nullptr; s; passed = s, s = s->parent)
   {
-    if (!header && !renamedIn && !s->headerParams.empty())
+    if (!header && !s->headerParams.empty() && !renamedIn())
       header = s;
     // Past a local class's scope: the locals of the function it is declared in (down to the
     // floor of the class around that function, if it is a member function of a local class too).
@@ -2075,7 +2094,7 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
       // taken, ahead of the global C++ takes: J's silent wrong answer.)
       // (in an explicit specialization of a member the class template's parameters are no names: until 2026-12-23 `T` was the
       // instance's argument there, silently where the program has a type `T`)
-      if (lookupInClassAround(s, symbol, out, depth, !specialization && !renamedIn && !header, specialization ? instanceOfMemberSpecialization(specialization) : nullptr) &&
+      if (lookupInClassAround(s, symbol, out, depth, !specialization && !header && !renamedIn(), specialization ? instanceOfMemberSpecialization(specialization) : nullptr) &&
           found(out))
         return out;
       if (out.absent)
@@ -4076,6 +4095,22 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
   Lookup out;
   if (name.empty() || depth > 24)
     return out;
+  // A name of one part is what the code around it sees: it asks for nothing of what the parts of a qualified name are found by.
+  if (name.alone() && name.parts[0].special == 0 && name.parts[0].symbol != UINT32_MAX)
+  {
+    out = lookupUnqualified(name.parts[0].symbol, context, locals, depth);
+    if (out.found == Found::No)
+      return {};
+    if (out.found == Found::Dependent)
+    {
+      out.parameterPart = 0;
+      return out;
+    }
+    out.namedIn = nullptr;
+    out.closedPart = false;
+    out.openPart = false;
+    return out;
+  }
   // The name's own nodes (its type qualifier, its template arguments) as a pack expansion's pattern typed
   // for one element sees them: `(IsRef<Ts>::v + ...)` over <int&, int&> is IsRef<int&>'s v, a partial
   // specialization's, for each element (it took the primary's for every one: IsRef<Pack> matched none).

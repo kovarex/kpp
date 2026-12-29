@@ -4008,6 +4008,8 @@ auto GlobalScope::Impl::convertType(Type* t, const TypeContext& ctx, int depth) 
       auto* n = static_cast<NamedType*>(t);
       if (n->name.empty())
         return types.unknown();
+      if (!n->elaborated && !n->sizeofOperand && namesNumberType(n->name, ctx.scope, ctx.locals))
+        return builtinByName(n->name.parts[0].symbol);
       // `typename decltype(t.make())::made`: the decltype converted here, where the function whose parameters it may name
       // is known (lookupTypeName's context has none), then the member in the class it gives. Until 2026-11-10 such a
       // return type was no type under the deduced arguments, so its function never resolved (A's
@@ -5425,10 +5427,39 @@ auto GlobalScope::Impl::deducedFromInitializer(const Ty* t, VariableDecl* v, con
   return deduceClassArgs(t, argTypes, init, list);
 }
 
+auto GlobalScope::Impl::namesNothingAround(const Decl* d) -> bool
+{
+  const Type* t = nullptr;
+  if (d->kind == NodeKind::ParamDecl)
+    t = static_cast<const ParamDecl*>(d)->isPack ? nullptr : static_cast<const ParamDecl*>(d)->type;
+  else if (d->kind == NodeKind::VariableDecl)
+    t = d->builtin || static_cast<const VariableDecl*>(d)->name.parts.size() > 1 ? nullptr : static_cast<const VariableDecl*>(d)->type;
+  while (t)
+    switch (t->kind)
+    {
+      case NodeKind::BuiltinType: return true;
+      case NodeKind::NamedType:
+      {
+        const auto* named = static_cast<const NamedType*>(t);
+        const LocalStack code(d);
+        return !named->elaborated && !named->sizeofOperand && namesNumberType(named->name, nullptr, &code);
+      }
+      case NodeKind::ConstType: t = static_cast<const ConstType*>(t)->inner; break;
+      case NodeKind::PointerType: t = static_cast<const PointerType*>(t)->pointee; break;
+      case NodeKind::LRefType: t = static_cast<const LRefType*>(t)->referenced; break;
+      case NodeKind::RRefType: t = static_cast<const RRefType*>(t)->referenced; break;
+      default: return false;
+    }
+  return false;
+}
+
 auto GlobalScope::Impl::computeDeclaredType(Decl* d, const Subst* subst, int depth, bool ofPattern) -> const Ty*
 {
   DeclContext dc;
-  declContextFor(d, dc);
+  if (namesNothingAround(d)) // (what is declared around it, a function's locals up to it, is collected for no name then)
+    dc.params = LocalStack(d);
+  else
+    declContextFor(d, dc);
   Subst withInstance; // `const PrototypeType* prototype` in a class of an instance's body
   if (instanceSubstOf(d))
   {
@@ -7435,6 +7466,8 @@ auto GlobalScope::Impl::packParamsIn(const Ty* t, std::vector<Decl*>& out, int d
 
 auto GlobalScope::Impl::parametersUnder(Span<Decl*> own, Span<const Ty*> patterns, const Subst& s, bool variadic) -> const Ty*
 {
+  if (std::none_of(own.begin(), own.end(), [](const Decl* d) { return d->kind == NodeKind::TemplateParamDecl && static_cast<const TemplateParamDecl*>(d)->isPack; }))
+    return substitute(types.function(types.voidType(), patterns, variadic), s);
   std::vector<const Ty*> written;
   for (const Ty* pattern : patterns)
   {

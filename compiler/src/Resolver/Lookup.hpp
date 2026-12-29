@@ -39,6 +39,9 @@
   Scope* privateScopeFor(Scope* context, const LocalStack* locals = nullptr);
   // That file (privateScopeFor's).
   const ParsedFile* privateFileFor(Scope* context, const LocalStack* locals = nullptr);
+  // Whether name, written there, is one of kpp's number types (design.md 13), which no declaration replaces in kpp code: a lookup
+  // finds none (lookupUnqualified), and builtinByName has its type.
+  bool namesNumberType(const QualifiedName& name, Scope* context, const LocalStack* locals);
 
   // file's private names (design.md 15) that stand before the namespace s: its top-level ones where s is the global
   // scope (or the scoped library's namespace its top level is in), else those it declares in s's blocks (null: none).

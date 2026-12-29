@@ -748,6 +748,9 @@
   // Whether the type of f's result, unless it is a trailing one, forms under s. Only it is typed: a parameter's type may look
   // into a class that a candidate ruled out by its result does not (standsBeforeParameters).
   bool resultForms(FunctionDecl* f, const Subst& s);
+  // Whether the type that the variable or parameter d writes names nothing that is declared: `bool`, a number (namesNumberType),
+  // `const u8*`.
+  bool namesNothingAround(const Decl* d);
   // `auto operator<=>(...)` as written: its return type a plain `auto` (no constraint, not decltype(auto)).
   static bool autoThreeWay(const FunctionDecl* f);
   // A class's defaulted `auto operator<=>` (a member or friend defaulted in it, or a member defaulted after it), whose type

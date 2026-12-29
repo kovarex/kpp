@@ -4124,6 +4124,12 @@ auto GlobalScope::Impl::Walker::resolveTypeName(NamedType* t, const TypePlace& p
 {
   if (t->name.empty())
     return;
+  if (!t->elaborated && impl.namesNumberType(t->name, scope, &locals)) // (nothing to look up, and nothing to check)
+  {
+    t->resolved = nullptr;
+    ++stats.typesBuiltinByName;
+    return;
+  }
   Lookup l = impl.lookupTypeName(t, scope, &locals, 0, activeSubst, elementPacks, elementIndex);
   reportAmbiguity(l, t->name, t->token);
   noteImplicitMember(t, t->name, l, false); // (a constant the parser read as a type: `Box<limit>`, `sizeof(limit)`)
@@ -22325,7 +22331,8 @@ auto GlobalScope::Impl::Walker::checkRole(TypeRole role, const Type* t) -> void
     return;
   if (role != TypeRole::MemberClass) // (what the writing alone tells: a class, a number and a pointer may have any other role)
   {
-    if (written->kind == NodeKind::PointerType || written->kind == NodeKind::MemberPointerType)
+    if (written->kind == NodeKind::PointerType || written->kind == NodeKind::MemberPointerType ||
+        (written->kind == NodeKind::BuiltinType && static_cast<const BuiltinType*>(written)->keyword != Kw::void_))
       return;
     if ((written->kind == NodeKind::LRefType || written->kind == NodeKind::RRefType) &&
         (role == TypeRole::Object || role == TypeRole::Referenced || role == TypeRole::Result))
