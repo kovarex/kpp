@@ -1,0 +1,78 @@
+// spec: a part of a constant that its value does not need is judged with each instance of the template that writes it: `M ? 3 : T()[1]` and `M || !T()` of an M of 1 are no constants of a T without an operator[], of one that converts to no bool, in template arguments, static_assert, `if constexpr`, the bounds of arrays, the values of constexpr variables and static members, enumerators and aliases ([temp.inst], [over.match.oper] 3, [conv.general] 4); a static member's value counts only where the member is used ([temp.inst] 3)
+// factorio: none; found by comparing generated templates with clang, until 2026-12-28 each of these eleven places compiled without an error, for no code is generated for a constant whose value is known
+// error: constant_with_a_part_left_out_that_has_no_type_in_an_instance_is_error.kpp:18: error: Bare has no operator[] that takes (int32) (in T = Bare, M = 1)
+// error: constant_with_a_part_left_out_that_has_no_type_in_an_instance_is_error.kpp:20: error: a class (Bare) does not convert to bool: it has no conversion operator that gives one (in T = Bare, M = 1)
+// error: constant_with_a_part_left_out_that_has_no_type_in_an_instance_is_error.kpp:24: error: a class (Bare) does not convert to bool: it has no conversion operator that gives one (in T = Bare, M = 1)
+// error: constant_with_a_part_left_out_that_has_no_type_in_an_instance_is_error.kpp:30: error: a class (Bare) does not convert to bool: it has no conversion operator that gives one (in T = Bare, M = 1)
+// error: constant_with_a_part_left_out_that_has_no_type_in_an_instance_is_error.kpp:37: error: Bare has no operator[] that takes (int32) (in T = Bare, M = 1)
+// error: constant_with_a_part_left_out_that_has_no_type_in_an_instance_is_error.kpp:43: error: Bare has no operator[] that takes (int32) (in T = Bare, M = 1)
+// error: constant_with_a_part_left_out_that_has_no_type_in_an_instance_is_error.kpp:47: error: Bare has no operator[] that takes (int32) (in T = Bare, M = 1)
+// error: constant_with_a_part_left_out_that_has_no_type_in_an_instance_is_error.kpp:57: error: a class (Bare) does not convert to bool: it has no conversion operator that gives one (in T = Bare, M = 1)
+// error: constant_with_a_part_left_out_that_has_no_type_in_an_instance_is_error.kpp:61: error: Bare has no operator[] that takes (int32) (in T = Bare, M = 1)
+// error: constant_with_a_part_left_out_that_has_no_type_in_an_instance_is_error.kpp:67: error: Bare has no operator[] that takes (int32) (in T = Bare, M = 1)
+// error: constant_with_a_part_left_out_that_has_no_type_in_an_instance_is_error.kpp:71: error: Bare has no operator[] that takes (int32) (in T = Bare, M = 1)
+struct Bare { i32 size = 1; };
+template<i32 N>
+struct Num { i32 n = N; };
+template<typename T, i32 M>
+i32 argument() { return Num<(M ? 3 : T()[1])>().n; }
+template<typename T, i32 M>
+i32 negated() { return Num<(M || !T())>().n; }
+template<typename T, i32 M>
+i32 asserted()
+{
+  static_assert(M || !T());
+  return 1;
+}
+template<typename T, i32 M>
+i32 chosen()
+{
+  if constexpr (M || !T())
+    return 1;
+  return 2;
+}
+template<typename T, i32 M>
+i32 bounded()
+{
+  i32 row[M ? 3 : T()[1]] = {};
+  return sizeof(row);
+}
+template<typename T, i32 M>
+i32 valued()
+{
+  constexpr i32 VALUE = M ? 3 : T()[1];
+  return VALUE;
+}
+template<typename T, i32 M>
+struct Member { static constexpr i32 VALUE = M ? 3 : T()[1]; };
+template<typename T, i32 M>
+struct Unused
+{
+  static constexpr i32 VALUE = M ? 3 : T()[1];
+  i32 n = 1;
+};
+template<typename T, i32 M>
+struct Asserted
+{
+  static_assert(M || !T());
+  i32 n = 1;
+};
+template<typename T, i32 M>
+struct Bounded { i32 row[M ? 3 : T()[1]] = {}; };
+template<typename T, i32 M>
+struct Counted
+{
+  enum Kind
+  {
+    First = M ? 3 : T()[1]
+  };
+};
+template<typename T, i32 M>
+struct Aliased { using Made = Num<(M ? 3 : T()[1])>; };
+i32 main()
+{
+  std::println("", argument<Bare, 1>(), negated<Bare, 1>(), asserted<Bare, 1>(), chosen<Bare, 1>(), bounded<Bare, 1>());
+  std::println("", valued<Bare, 1>(), Member<Bare, 1>::VALUE, Unused<Bare, 1>().n, Asserted<Bare, 1>().n, sizeof(Bounded<Bare, 1>));
+  std::println("", i32(Counted<Bare, 1>::First), Aliased<Bare, 1>::Made().n);
+  return 0;
+}

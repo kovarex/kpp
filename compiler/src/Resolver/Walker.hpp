@@ -482,7 +482,7 @@
     // The same of the constant that a declaration, a label or a condition of the build asks for, of type to ([expr.const] 10): an
     // enumerator's value, an array's bound, a bit field's width, an alignment, a case label, a static_assert's and an `if
     // constexpr`'s condition. True when it reported.
-    bool checkConstantConverts(Expr* constant, const Ty* to);
+    bool checkConstantConverts(Expr* constant, const Ty* to, bool walked = true); // (walked: by this walk, whose types its parts have)
     // An alignas's value: a number, or the name of a type, whose alignment is meant.
     void checkAlignment(Expr* alignment);
     // The condition of a statement, of ?: or of an assert, walked: it is made a bool as `bool b(condition)` is ([conv.general] 4),
@@ -630,7 +630,7 @@
     void checkArrayBounds(VariableDecl* v);
     // The same of an array type written anywhere else: a pointer's or a reference's (`i32 (*p)[n]`), an alias's, a template's argument,
     // a cast's, all but the first of `new T[2][n]`.
-    void checkWrittenBound(ArrayType* a);
+    void checkWrittenBound(ArrayType* a, bool walked = true);
     // Whether this is the walk of a template's code whose instances tell what constant is, written for constant parameter p after
     // the arguments `earlier` (null: the bound of an array): what no parameter decides is told once, in the template's own walk,
     // and what those of a class around decide with its instance.

@@ -4066,11 +4066,13 @@ auto GlobalScope::Impl::namesRefused(Node* n, const Subst& s) -> bool
   return !without.pairs.empty() && mentionsBound(n, without);
 }
 
-// Whether x has an operand that nothing evaluates: `sizeof(h[1])`, `noexcept(h(1))`, `typeid(h.x)`.
+// Whether x has an operand that nothing evaluates: `sizeof(h[1])`, `noexcept(h(1))`, `typeid(h.x)`, `decltype(h[1])`.
 static bool measuresExpression(const Node* x)
 {
   if (x->kind == NodeKind::NoexceptExpr || x->kind == NodeKind::TypeidExpr)
     return true;
+  if (x->kind == NodeKind::DecltypeType)
+    return !static_cast<const DecltypeType*>(x)->isAuto;
   const auto* z = x->kind == NodeKind::SizeofExpr ? static_cast<const SizeofExpr*>(x) : nullptr;
   return z && !z->isPack && (z->operand || (z->type && z->type->kind == NodeKind::ArrayType)); // (`sizeof(h[1])`: a type to the parser)
 }
@@ -4084,12 +4086,13 @@ auto GlobalScope::Impl::holdsOperand(Node* n) -> bool
 
 auto GlobalScope::Impl::mayMeanNothing(Node* n, const TypeContext& ctx) -> bool
 {
-  bool writes = false;
+  bool writes = leavesPartsOut(n);
   std::vector<const Node*> called; // (the names of the functions that calls name: whether one takes the call, the call tells)
   forEachNode(n, [&](Node* x) {
     const QualifiedName* name = x->kind == NodeKind::NamedType ? &static_cast<NamedType*>(x)->name
                                 : x->kind == NodeKind::NameExpr ? &static_cast<NameExpr*>(x)->name : nullptr;
-    writes = writes || x->kind == NodeKind::MemberExpr || measuresExpression(x);
+    writes = writes || x->kind == NodeKind::MemberExpr || measuresExpression(x) ||
+             (x->kind == NodeKind::FunctionalCastExpr && static_cast<FunctionalCastExpr*>(x)->braced); // (`i32{T()}` that narrows)
     if (x->kind == NodeKind::CallExpr)
       called.push_back(static_cast<CallExpr*>(x)->callee);
     if (writes || !name || name->parts.empty())
@@ -4115,7 +4118,7 @@ auto GlobalScope::Impl::refusedUnder(Node* written, const TypeContext& ctx) -> b
   const Restore why(constWhy());
   Node* copy = nullptr;
   bool refused = false;
-  walkInSignature(written, ctx, copy, nullptr, true, nullptr, OperandOf::None, refused);
+  walkInSignature(written, ctx, copy, nullptr, true, nullptr, OperandOf::Constant, refused);
   return refused;
 }
 
@@ -4151,13 +4154,43 @@ auto GlobalScope::Impl::constraintValue(Expr* e, Decl* f, const Subst& s, int de
   // ([temp.constr.atomic] 3). Until 2026-12-22 the types and the access were not asked, until 2026-12-27 a type that the argument
   // lacks was not, and it held, silently (templates/clause_that_writes_a_type_its_argument_lacks_is_not_satisfied).
   auto formsHere = [&](const TypeContext& ctx, bool known) { return !namesRefused(e, s) && (!known || formsUnder(e, f, ctx, depth + 1)); };
+  auto isNot = [](const UnaryExpr* u) { return u->isKeyword ? Kw(u->op) == Kw::not_ : P(u->op) == P::Bang; };
+  // The concept that `has_str<T>` names, null where it names none.
+  auto conceptNamed = [&](const QualifiedName& name, const TypeContext& ctx) -> VariableDecl* {
+    return name.last().hasTemplateArgs ? conceptOf(throughNamespaceUsing(lookupQualified(name, ctx.scope, ctx.locals, depth + 1), depth).decl) : nullptr;
+  };
+  // Whether the operand of a `!` is asked for its truth by itself, as a constraint is: a trait or a concept (whose arguments may not
+  // form), a requires-expression, a fold, and what `!`, `&&` and `||` make of them. Every other `!E` is the evaluator's as a whole: a
+  // class may have an `operator!` of its own.
+  std::function<bool(Expr*)> asksTraits = [&](Expr* x) -> bool
+  {
+    switch (x ? x->kind : NodeKind::LiteralExpr)
+    {
+      case NodeKind::ParenExpr: return asksTraits(static_cast<ParenExpr*>(x)->inner);
+      case NodeKind::UnaryExpr: return isNot(static_cast<UnaryExpr*>(x)) && asksTraits(static_cast<UnaryExpr*>(x)->operand);
+      case NodeKind::BinaryExpr:
+      {
+        auto* b = static_cast<BinaryExpr*>(x);
+        const bool logical = b->isKeyword ? Kw(b->op) == Kw::and_ || Kw(b->op) == Kw::or_ : P(b->op) == P::AndAnd || P(b->op) == P::OrOr;
+        return logical && asksTraits(b->lhs) && asksTraits(b->rhs);
+      }
+      case NodeKind::NameExpr:
+      {
+        LocalStack own = locals();
+        const TypeContext ctx = contextOf(f, own, &s);
+        const QualifiedName& name = static_cast<NameExpr*>(x)->name;
+        return boolTraitPart(name, ctx.scope, ctx.locals, depth + 1) || conceptNamed(name, ctx);
+      }
+      default: return x && (x->kind == NodeKind::RequiresExpr || x->kind == NodeKind::FoldExpr);
+    }
+  };
   switch (e->kind)
   {
     case NodeKind::ParenExpr: return constraintValue(static_cast<ParenExpr*>(e)->inner, f, s, depth + 1, local, failed);
     case NodeKind::UnaryExpr:
     {
       auto* u = static_cast<UnaryExpr*>(e);
-      if (u->isKeyword ? Kw(u->op) == Kw::not_ : P(u->op) == P::Bang)
+      if (isNot(u) && asksTraits(u->operand))
       {
         // `!E` is one atomic constraint, E with it ([temp.constr.normal] 1 makes atomic constraints of all but `&&` and `||`):
         // where a part of E does not form for the arguments, it is not satisfied, as E is. Until 2026-12-14 the `!` took the
@@ -4223,9 +4256,8 @@ auto GlobalScope::Impl::constraintValue(Expr* e, Decl* f, const Subst& s, int de
   const NamePart* trait = name ? boolTraitPart(name->name, ctx.scope, ctx.locals, depth + 1) : nullptr;
   // `has_str<T>` with `template<class T> concept has_str = requires(const T& value) { value.str(); };`: the atomic constraints of the
   // concept, each judged for the arguments alone that it names ([temp.constr.normal] 1.4).
-  if (name && !trait && name->name.last().hasTemplateArgs)
-    if (VariableDecl* concept_ = conceptOf(throughNamespaceUsing(lookupQualified(name->name, ctx.scope, &own, depth + 1), depth).decl))
-      return conceptValue(concept_, name->name, name->token, f, ctx, depth + 1);
+  if (VariableDecl* concept_ = name && !trait ? conceptNamed(name->name, ctx) : nullptr)
+    return conceptValue(concept_, name->name, name->token, f, ctx, depth + 1);
   const bool known = argumentsKnown(f, s);
   if (!formsHere(ctx, known))
     return doesNotForm();
@@ -4244,43 +4276,27 @@ auto GlobalScope::Impl::constraintValue(Expr* e, Decl* f, const Subst& s, int de
   // so: `requires (sizeof(ElementType) > 0 && !TIsZeroConstructType<ElementType>::Value)`. Asked before the expression is
   // evaluated, whose sizeof would be an error of its own in the code generator's evaluation. Only a type with all its
   // arguments known: a variable's sizeof (`sizeof(v)`, which the parser reads as a type) stays the interpreter's.
-  std::function<bool(Expr*, int)> sizeless = [&](Expr* x, int at) -> bool
+  auto sizeless = [&](const SizeofExpr* z)
   {
-    if (!x || at > 16)
+    if (z->isPack || !z->type || z->operand)
       return false;
-    switch (x->kind)
-    {
-      case NodeKind::ParenExpr: return sizeless(static_cast<ParenExpr*>(x)->inner, at + 1);
-      case NodeKind::UnaryExpr: return sizeless(static_cast<UnaryExpr*>(x)->operand, at + 1);
-      case NodeKind::BinaryExpr: return sizeless(static_cast<BinaryExpr*>(x)->lhs, at + 1) || sizeless(static_cast<BinaryExpr*>(x)->rhs, at + 1);
-      case NodeKind::ConditionalExpr:
-      {
-        auto* c = static_cast<ConditionalExpr*>(x);
-        return sizeless(c->cond, at + 1) || sizeless(c->then, at + 1) || sizeless(c->else_, at + 1);
-      }
-      case NodeKind::SizeofExpr:
-      {
-        auto* z = static_cast<SizeofExpr*>(x);
-        if (z->isPack || !z->type || z->operand)
-          return false;
-        if (z->type->kind == NodeKind::NamedType)
-          if (Decl* named = sizeofOperandDecl(static_cast<NamedType*>(z->type), ctx, depth + 1);
-              named && (((named->kind == NodeKind::VariableDecl || named->kind == NodeKind::ParamDecl) && !(named->flags & DF_Typedef)) ||
-                        named->kind == NodeKind::EnumeratorDecl))
-            return false;
-        const Ty* q = convertType(z->type, ctx, depth + 1);
-        q = q ? types.unqualified(types.stripRef(q)) : nullptr;
-        if (!q || !q->isKnown() || types.isDependent(q) || mentionsUnknown(q))
-          return false;
-        if (q->kind == TyKind::Void || q->kind == TyKind::Function || (q->kind == TyKind::Array && q->count == 0))
-          return true;
-        return q->kind == TyKind::Class && !q->isBraceList() && q->decl && q->decl->kind == NodeKind::ClassDecl && !classDefinition(q);
-      }
-      default:
+    if (z->type->kind == NodeKind::NamedType)
+      if (Decl* named = sizeofOperandDecl(static_cast<NamedType*>(z->type), ctx, depth + 1);
+          named && (((named->kind == NodeKind::VariableDecl || named->kind == NodeKind::ParamDecl) && !(named->flags & DF_Typedef)) ||
+                    named->kind == NodeKind::EnumeratorDecl))
         return false;
-    }
+    const Ty* q = convertType(z->type, ctx, depth + 1);
+    q = q ? types.unqualified(types.stripRef(q)) : nullptr;
+    if (!q || !q->isKnown() || types.isDependent(q) || mentionsUnknown(q))
+      return false;
+    if (q->kind == TyKind::Void || q->kind == TyKind::Function || q->isUnboundedArray())
+      return true;
+    return q->kind == TyKind::Class && !q->isBraceList() && q->decl && q->decl->kind == NodeKind::ClassDecl && !classDefinition(q);
   };
-  if (sizeless(e, 0))
+  bool measuresNothing = false;
+  forEachNodeExcept(e, [&](Node* n) { measuresNothing = measuresNothing || (n->kind == NodeKind::SizeofExpr && sizeless(static_cast<SizeofExpr*>(n))); },
+                    [](const Node* n) { return n->kind == NodeKind::RequiresExpr || n->kind == NodeKind::LambdaExpr; });
+  if (measuresNothing)
     return doesNotForm();
   if (std::optional<bool> v = constCondition(e, ctx, depth + 1))
     return v;
@@ -4290,9 +4306,8 @@ auto GlobalScope::Impl::constraintValue(Expr* e, Decl* f, const Subst& s, int de
   // nothing declares (`requires (noSuchTrait<T>)`: no substitution fails there, the callers name it).
   if (!known)
     return std::nullopt;
-  // (An operator has a type whatever its operands are, `Holder<F>::Value == 7` is a bool: one that names what the class does not
-  // have is told above, formsHere.)
-  if (const Ty* t = typeOfSignatureExpression(e, ctx); t && t->isKnown())
+  // (An operator has a type whatever its operands are, `Holder<F>::Value == 7`, `!T()` is a bool: the walk asks each part.)
+  if (const Ty* t = typeOfSignatureExpression(e, ctx, nullptr, nullptr, true, nullptr, OperandOf::Constant); t && t->isKnown())
     return std::nullopt;
   return undeclaredNameIn(e, f, own, depth + 1).empty() ? doesNotForm() : std::nullopt;
 }

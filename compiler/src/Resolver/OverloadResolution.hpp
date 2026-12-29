@@ -528,7 +528,7 @@
   bool namesRefused(Node* n, const Subst& s);
   // Whether n writes what the arguments of the code around it may leave without a meaning: a member of what they decide (`T::Own`,
   // `Traits<T>::size`, `decltype(v)::Own`, `this.size`), an alias template's instance, whose type may be one, or an expression that
-  // nothing evaluates (`sizeof(h[1])`), which only a walk of it says to be none.
+  // nothing evaluates (`sizeof(h[1])`) or that a constant's value may leave out (leavesPartsOut), which only a walk of it says to be none.
   bool mayMeanNothing(Node* n, const TypeContext& ctx);
   // Whether n holds such an expression that nothing evaluates.
   static bool holdsOperand(Node* n);

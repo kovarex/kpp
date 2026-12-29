@@ -104,6 +104,32 @@ auto GlobalScope::Impl::Walker::untypedPart(Expr* e) const -> Expr*
   return told ? found : nullptr;
 }
 
+// Whether an enumerator's value needs its own, by the enumerators of its enumeration that it names.
+static bool needsItself(const EnumeratorDecl* enumerator)
+{
+  std::vector<const EnumeratorDecl*> needed{enumerator};
+  for (size_t i = 0; i < needed.size(); ++i)
+  {
+    bool itself = false;
+    forEachNode(needed[i]->value, [&](Node* n)
+    {
+      const QualifiedName* name = n->kind == NodeKind::NameExpr ? &static_cast<const NameExpr*>(n)->name : nullptr;
+      if (!name || name->empty())
+        return;
+      for (const Decl* d : static_cast<const EnumDecl*>(enumerator->parent)->enumerators)
+        if (const auto* other = d->kind == NodeKind::EnumeratorDecl ? static_cast<const EnumeratorDecl*>(d) : nullptr; other && other->name == name->last().symbol)
+        {
+          itself = itself || other == enumerator;
+          if (std::find(needed.begin(), needed.end(), other) == needed.end())
+            needed.push_back(other);
+        }
+    });
+    if (itself)
+      return true;
+  }
+  return false;
+}
+
 auto GlobalScope::Impl::Walker::untypedText(const Expr* e) const -> std::string
 {
   const auto made = [&](const Expr* x) { return x && x->ty ? types.unqualified(types.stripRef(x->ty)) : types.unknown(); };
@@ -117,6 +143,11 @@ auto GlobalScope::Impl::Walker::untypedText(const Expr* e) const -> std::string
   };
   switch (e->kind)
   {
+    case NodeKind::NameExpr:
+      if (const Decl* named = static_cast<const NameExpr*>(e)->resolved; named && named->kind == NodeKind::EnumeratorDecl && named->parent && named->parent->kind == NodeKind::EnumDecl)
+        if (const auto* enumerator = static_cast<const EnumeratorDecl*>(named); needsItself(enumerator))
+          return "the enumerator " + impl.debugName(enumerator->name) + " has no value: it needs its own";
+      break;
     case NodeKind::MemberExpr:
     {
       const auto* m = static_cast<const MemberExpr*>(e);
@@ -2306,8 +2337,10 @@ auto GlobalScope::Impl::Walker::checkConvertsDirectly(const Span<Expr*>& args, c
   }
 }
 
-auto GlobalScope::Impl::Walker::checkConstantConverts(Expr* constant, const Ty* to) -> bool
+auto GlobalScope::Impl::Walker::checkConstantConverts(Expr* constant, const Ty* to, bool walked) -> bool
 {
+  if (walked && !checkUnevaluated(constant)) // (code generation, which says what has no type, sees no constant)
+    return true;
   if ((probing && !asksAccess) || !constant || constant->kind == NodeKind::BraceInitExpr || !constant->ty || !constant->ty->isKnown() || !to)
     return false;
   const Ty* given = argumentType(constant, constant->ty, types);
@@ -3197,7 +3230,7 @@ auto GlobalScope::Impl::Walker::instancesTell(Node* constant, TemplateParamDecl*
   return !of || !of->isKnown() || types.isDependent(of) || impl.decidedByArguments(constant, scope, &locals, activeSubst);
 }
 
-auto GlobalScope::Impl::Walker::checkWrittenBound(ArrayType* a) -> void
+auto GlobalScope::Impl::Walker::checkWrittenBound(ArrayType* a, bool walked) -> void
 {
   ValueName named;
   if (!a->size || (file && file->isImported) || undecidedBranches > 0 || instancesTell(a->size) ||
@@ -3209,7 +3242,7 @@ auto GlobalScope::Impl::Walker::checkWrittenBound(ArrayType* a) -> void
   const std::optional<int64_t> n = impl.constEval(a->size, ctx());
   const std::string why = Impl::constWhy();
   if (n && *n >= 0)
-    checkConstantConverts(a->size, types.sizeType());
+    checkConstantConverts(a->size, types.sizeType(), walked);
   else
     reportName(a->size->token, n ? "the bound of an array is negative (" + std::to_string(*n) + ")"
                                  : "the bound of an array is no constant ([dcl.array] 1)" + (why.empty() ? std::string() : ": " + why), n ? nullptr : a->size);
@@ -4752,7 +4785,7 @@ auto GlobalScope::Impl::Walker::checkNamesIn(Node* root) -> void
       eachElement(static_cast<FoldExpr*>(n)->rhs);
     }
     else if (n->kind == NodeKind::ArrayType)
-      checkWrittenBound(static_cast<ArrayType*>(n));
+      checkWrittenBound(static_cast<ArrayType*>(n), false);
     else if (auto* t = n->kind == NodeKind::NamedType ? static_cast<NamedType*>(n) : nullptr; t && !t->name.empty())
     {
       if (t->name.last().hasTemplateArgs)
@@ -11372,6 +11405,8 @@ auto GlobalScope::Impl::Walker::walkTemplateArgument(Node* arg) -> void
   walkingTemplateArgument = outer;
   for (Impl::ArgumentsTold* told = Impl::argumentsTold; told && told->locals == &locals; told = told->outer)
     told->forget(arg);
+  if (arg && arg->kind >= NodeKind::NameExpr)
+    checkUnevaluated(static_cast<Expr*>(arg));
   // `Given<Local<i64>::shared>`: a name that was read as a type and is a function's (`&Local<i64>::shared` was told in its walk).
   auto* named = arg && arg->kind == NodeKind::NamedType ? static_cast<NamedType*>(arg) : nullptr;
   if (!named || !named->resolved || named->resolved->kind != NodeKind::FunctionDecl || !named->name.qualified())
@@ -13543,6 +13578,11 @@ auto GlobalScope::Impl::Walker::checkEnumeratorFits(EnumDecl* e, EnumeratorDecl*
     checkConstantConverts(en->value, types.intType(32));
     return;
   }
+  if (!checkUnevaluated(en->value))
+  {
+    count.known = false;
+    return;
+  }
   // (a class template's own enumeration, of a dependent type `Table<V>::Index`, is checked in each instance,
   // checkInstanceEnumerators: this walk reports nothing of a generic template, reportCheck)
   const Ty* enumType = impl.enumTypeIn(e, activeSubst);
@@ -15294,7 +15334,7 @@ auto GlobalScope::Impl::Walker::checkCaseTypes(SwitchStmt* w) -> void
     {
       Expr* e = k == 0 ? c->value : k <= c->moreValues.size() ? c->moreValues[k - 1] : c->rangeEnd;
       const Ty* lt = e ? e->ty : nullptr;
-      if (!lt || !lt->isKnown() || types.isDependent(lt) || Impl::mentionsUnknown(lt))
+      if (!checkUnevaluated(e) || !lt || !lt->isKnown() || types.isDependent(lt) || Impl::mentionsUnknown(lt))
         continue;
       lt = types.unqualified(types.stripRef(lt));
       if (!switched || (!scoped(switched) && lt->kind != TyKind::Enum))
@@ -24504,8 +24544,12 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
           !retypingElements && !probing)
       {
         const Ty* type = deducedHere ? deducedHere : declared;
+        checkUnevaluated(v->init);
         impl.checkConstexprVariable(v, type, ctx(), activeSubst && !plainElementWalks && !initializerOf ? bodyOf : nullptr, file);
       }
+      // Any other variable but a function's own that starts as a constant: no code is generated for its initializer either.
+      else if (v->init && !(v->flags & DF_Typedef) && (!bodyOf || (v->flags & DF_Static)) && !probing && untypedPart(v->init) && impl.constValue(v->init, ctx()))
+        checkUnevaluated(v->init);
       checkAbstractObject(v, deducedHere ? deducedHere : declared);
       if (member && !probing && !retypingElements && file && !file->isImported)
         if (const std::string wrong = impl.referenceInUnion(v, declared); !wrong.empty())
@@ -24824,8 +24868,9 @@ auto GlobalScope::Impl::writtenThroughArguments(Decl* c) -> std::vector<WrittenP
   {
     if (!n)
       return;
-    // (a member of another class is named with a qualifier, or through an object, by an operator too)
-    bool member = false;
+    // (a member of another class is named with a qualifier, or through an object, by an operator too; a constant leaves out parts that
+    // nothing but a walk judges)
+    bool member = leavesPartsOut(n);
     auto ofObject = [](const Expr* e) { return e && (!e->ty || !e->ty->isScalar()); };
     forEachNode(n, [&](Node* x)
     {
@@ -25078,6 +25123,8 @@ auto GlobalScope::Impl::checkInstanceDeclarations(const Ty* cls, Decl* c, const 
         w.walkExpansionPattern(written, part.place);
       else
         w.walkNode(written, part.place);
+      if (!isTypeNode(written))
+        w.checkUnevaluated(static_cast<Expr*>(written));
       if (part.names)
         checkAccessIn(part.code, w.namingClasses, cls, written, {}, report);
     }
@@ -25176,7 +25223,7 @@ auto GlobalScope::Impl::refusedName(Decl* code, Node* written, const TypeContext
   const Restore why(constWhy());
   Node* copy = nullptr;
   bool fails = false;
-  walkInSignature(written, ctx, copy, nullptr, true, nullptr, OperandOf::None, fails, &refused);
+  walkInSignature(written, ctx, copy, nullptr, true, nullptr, OperandOf::Constant, fails, &refused);
   return refused;
 }
 

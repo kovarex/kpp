@@ -509,9 +509,10 @@
   Expr* constOfInstance(Expr* e, const TypeContext& ctx);
   // e as a walk in ctx types it now: a copy, null where it has no type there.
   Expr* constTyped(Expr* e, const TypeContext& ctx);
-  // What an expression that is typed on its own is the operand of. A decltype makes no object of its last call's result
-  // ([dcl.type.decltype] 2); neither it nor a sizeof evaluates the operand.
-  enum class OperandOf : uint8_t { None, Decltype, Sizeof };
+  // What an expression that is typed on its own is the operand of, or a constant (a template argument, a condition), whose value may leave
+  // out a part of it. A decltype makes no object of its last call's result ([dcl.type.decltype] 2); neither it nor a sizeof evaluates
+  // the operand.
+  enum class OperandOf : uint8_t { None, Decltype, Sizeof, Constant };
   // The type of e, which is not evaluated, or holds what is not (of), as a walk in ctx makes it now; typed the walked copy. Null where e
   // is no expression under ctx's arguments: constWhy says why, unless it has said something before.
   const Ty* typeUnder(Expr* e, const TypeContext& ctx, OperandOf of, Node** typed = nullptr);

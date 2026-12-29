@@ -1469,16 +1469,26 @@ std::vector<std::string> GlobalScope::checkerErrors(size_t instancesChecked, con
   std::lock_guard lock(impl->checkerErrorsMutex);
   std::unordered_set<std::string> all; // (rendered: two errors that read the same are one)
   std::unordered_set<std::string> messages;
+  struct HeldBack
+  {
+    const CheckerError* error;
+    ErrorLists beside;
+  };
+  std::vector<HeldBack> heldBack; // (those that another error in their text hides, which may be hidden itself)
+  auto ofUnknown = [&](const CheckerError& e) { return missing && std::any_of(e.madeFor.begin(), e.madeFor.end(), [&](const Ty* t) { return holdUnknown.at(t); }); };
   // (the name's own error is shown, the program's or one of beside, the errors of the same instance)
   auto hidden = [&](const CheckerError& e, const ErrorLists& beside)
   {
     auto misses = [](const auto* errors) { return std::any_of(errors->begin(), errors->end(), [](const CheckerError& other) { return other.missesName(); }); };
-    if (e.alone && impl->errorOn(e.file, e.because, beside, false, false)) // (one that follows is not shown beside this one)
+    if (e.alone && impl->errorOn(e.file, e.because, beside, [&](const CheckerError& other) { return other.because != e.because && !other.follows; }))
+    {
+      heldBack.push_back({&e, beside}); // (one that follows is not shown beside this one)
       return true;
+    }
     if ((e.follows || e.because) && (missing || std::any_of(beside.begin(), beside.end(), misses)) &&
-        (e.follows || impl->errorOn(e.file, e.because, beside, false)))
+        (e.follows || impl->errorOn(e.file, e.because, beside, [&](const CheckerError& other) { return other.because != e.because; })))
       return true;
-    return missing && std::any_of(e.madeFor.begin(), e.madeFor.end(), [&](const Ty* t) { return holdUnknown.at(t); });
+    return ofUnknown(e);
   };
   auto say = [&](const CheckerError& e, const ErrorLists& beside)
   {
@@ -1589,6 +1599,17 @@ std::vector<std::string> GlobalScope::checkerErrors(size_t instancesChecked, con
       for (size_t comma = text.find(", ", in); !known && comma != std::string::npos; comma = text.find(", ", comma + 2))
         known = all.count(text.substr(0, comma) + ")") > 0;
     if (!known)
+      all.insert(std::move(text));
+  }
+  // Of errors that hide each other (each one's text names what the other is in, two enumerators of one enumeration) the first is shown.
+  std::sort(heldBack.begin(), heldBack.end(), [&](const HeldBack& a, const HeldBack& b) { return key(a.error->text()) < key(b.error->text()); });
+  for (const auto& [error, beside] : heldBack)
+  {
+    auto shown = [&, because = error->because](const CheckerError& other)
+    {
+      return other.because != because && !other.follows && (saidByCodegen(other) || all.count(other.text()));
+    };
+    if (std::string text = error->text(); !ofUnknown(*error) && !messages.count(withoutInstance(text)) && !impl->errorOn(error->file, error->because, beside, shown))
       all.insert(std::move(text));
   }
   std::vector<std::string> out(all.begin(), all.end());
@@ -4394,6 +4415,7 @@ auto GlobalScope::Impl::checkInitializer(VariableDecl* v, const Subst& args, Exp
     w.initializerOf = checked;
     w.localTypesKept = closuresKept;
     const Ty* initTy = w.walkExpr(copy);
+    w.checkUnevaluated(copy); // (a part that a constant's value leaves out: code generation never sees it)
     const Ty* declared = declaredTypeOf(v, &subst, 0);
     if (declared && declared->isKnown() && !containsAuto(declared) && !mentionsUnknown(declared))
     {

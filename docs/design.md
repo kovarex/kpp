@@ -130,16 +130,17 @@ Clang's model, one file at a time with every name declared before its use, canno
     on it: "this constant in the type of f cannot be evaluated for T = X, so whether the call may take it is not known".
 - **Constraints.** A requires clause is evaluated for a call's deduced arguments: its `!`, `&&`, `||` and parentheses
   over traits (`isIntegral<T>`), concepts, boolean variable templates (`hasBegin<C>`), requires-expressions (each
-  requirement must type-check for the arguments) and any other constant expression (`N1 * D2 <= N2 * D1`). Its names
-  are looked up for those arguments: `Holder<F>::Value` is the Value of the specialization of Holder that F picks. A
-  part that does not form for them (`decltype(declval<T>().str())` for a T without `str()`, `Holder<F>::Value == 7`
-  where that specialization declares no Value, `isSame<Take<typename T::Own>, i32>` for a T without an Own) is false,
-  as C++'s substitution failure is, and so is a `!` over it, which C++ takes for one atomic constraint with it. A clause
-  naming something nothing declares (a member that neither the class template nor any of its specializations declares),
-  or one that cannot be evaluated once every argument is known, is an error, never a silent pass; while an argument is
-  still dependent, the clause waits. A call of a function nothing declares names one where an argument is a type
-  (`__is_union(T)`, a compiler's built-in kpp has none of); a call given values only is looked up again in the instance,
-  as C++'s argument-dependent lookup is, and one that finds nothing there is a substitution failure.
+  requirement must type-check for the arguments) and any other constant expression (`N1 * D2 <= N2 * D1`, `!T()`, which
+  asks T's own `operator!`). Its names are looked up for those arguments: `Holder<F>::Value` is the Value of the
+  specialization of Holder that F picks. A part that does not form for them (`decltype(declval<T>().str())` for a T
+  without `str()`, `Holder<F>::Value == 7` where that specialization declares no Value,
+  `isSame<Take<typename T::Own>, i32>` for a T without an Own) is false, as C++'s substitution failure is, and so is a
+  `!` over it, which C++ takes for one atomic constraint with it. A clause naming something nothing declares (a member
+  that neither the class template nor any of its specializations declares), or one that cannot be evaluated once every
+  argument is known, is an error, never a silent pass; while an argument is still dependent, the clause waits. A call of
+  a function nothing declares names one where an argument is a type (`__is_union(T)`, a compiler's built-in kpp has none
+  of); a call given values only is looked up again in the instance, as C++'s argument-dependent lookup is, and one that
+  finds nothing there is a substitution failure.
   - A constrained template parameter (`template<SmallInt T>`, `template<SameSize<int> T>`, a pack's `template<Small...
     Ts>`) checks its concept as a requires clause would, `C<T, X...>`, for each element of a pack. A constrained
     placeholder parameter (`Integral auto x`) is its invented template parameter's constraint; a constant template
@@ -455,13 +456,14 @@ Clang's model, one file at a time with every name declared before its use, canno
   `std::AddLvalueReference<void>` is void. A function is declared by the name of its type with `extern` alone:
   `extern "C" Unary abs;` of `using Unary = i32(i32);`.
 - **An expression that nothing evaluates is judged as one that is**: the operand of `decltype`, `sizeof`, `alignof`,
-  `noexcept` and `typeid`, and what a requirement writes. One of its parts that is no expression leaves the whole
-  without a type, whatever stands around the part. `sizeof(twice(host[1]))` of a Host without an `operator[]` is an
-  error, "Host has no operator[] that takes (int32)", in an instance the instance's, "(in T = Host)". In a function's
-  type, a default template argument, a partial specialization or a requires clause such a part leaves the template out,
-  and a requirement that writes one is not met: `requires (T t) { taken(t.size()); }` of a T without a `size`. A part of
-  a constant that its value does not need counts too: `Count<true ? 4 : sizeof(host[1])>` is no type. A requires
-  clause's `&&` and `||` alone stop at the condition that decides ([temp.constr.op]).
+  `noexcept` and `typeid`, what a requirement writes, and the part of a constant that its value does not need. One of
+  its parts that is no expression leaves the whole without a type, whatever stands around the part.
+  `sizeof(twice(host[1]))` of a Host without an `operator[]` is an error, "Host has no operator[] that takes (int32)",
+  and so are `static_assert(true || host[1])` and `Count<(true ? 4 : host[1])>`; in an instance it is the instance's,
+  "(in T = Host)". In a function's type, a default template argument, a partial specialization or a requires clause such
+  a part leaves the template out, and a requirement that writes one is not met: `requires (T t) { taken(t.size()); }` of
+  a T without a `size`. `Count<(N || T::LIMIT)>*` is the type of no parameter for a T without a LIMIT, whatever N is. A
+  requires clause's `&&` and `||` alone stop at the condition that decides ([temp.constr.op]).
 - The template arguments that a call writes, and those of its class, are put into the parameters' types before the call
   deduces the others ([temp.arg.explicit] 3): `take<Host>(with)` of a `take(typename T::template With<U>*)` takes a
   `Host::With<i32>*` and makes U an i32.

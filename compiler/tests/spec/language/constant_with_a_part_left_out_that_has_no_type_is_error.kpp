@@ -1,0 +1,87 @@
+// spec: a part of a constant that its value does not need is judged as the rest of it is, in every place that takes a constant: an operator that the class lacks (`true || Bare()[1]`, `true ? 3 : Bare()[1]`, `true || Bare() + 1`), a condition of a class that converts to no bool (`true || !Bare()`), a function template that the arguments leave out (`true || small<i64>()`): template arguments, static_assert, `if constexpr`, noexcept(...), a case's value, the bounds of arrays, a bit field's width, alignas, enumerators, and the values of variables that are no function's own ([over.match.oper] 3, [conv.general] 4, [expr.const])
+// factorio: none; found by comparing generated templates with clang, until 2026-12-28 24 of these 26 places compiled without an error, for no code is generated for a constant whose value is known (the operator+ and the call of the function template were errors)
+// error: constant_with_a_part_left_out_that_has_no_type_is_error.kpp:35: error: Bare has no operator[] that takes (int32)
+// error: constant_with_a_part_left_out_that_has_no_type_is_error.kpp:36: error: Bare has no operator[] that takes (int32)
+// error: constant_with_a_part_left_out_that_has_no_type_is_error.kpp:37: error: Bare has no operator[] that takes (int32)
+// error: constant_with_a_part_left_out_that_has_no_type_is_error.kpp:38: error: Bare has no operator[] that takes (int32)
+// error: constant_with_a_part_left_out_that_has_no_type_is_error.kpp:39: error: Bare has no operator[] that takes (int32)
+// error: constant_with_a_part_left_out_that_has_no_type_is_error.kpp:40: error: Bare has no operator[] that takes (int32)
+// error: constant_with_a_part_left_out_that_has_no_type_is_error.kpp:41: error: Bare has no operator[] that takes (int32)
+// error: constant_with_a_part_left_out_that_has_no_type_is_error.kpp:42: error: Bare has no operator[] that takes (int32)
+// error: constant_with_a_part_left_out_that_has_no_type_is_error.kpp:46: error: Bare has no operator[] that takes (int32)
+// error: constant_with_a_part_left_out_that_has_no_type_is_error.kpp:50: error: Bare has no operator[] that takes (int32)
+// error: constant_with_a_part_left_out_that_has_no_type_is_error.kpp:52: error: Bare has no operator[] that takes (int32)
+// error: constant_with_a_part_left_out_that_has_no_type_is_error.kpp:55: error: Bare has no operator[] that takes (int32)
+// error: constant_with_a_part_left_out_that_has_no_type_is_error.kpp:56: error: Bare has no operator[] that takes (int32)
+// error: constant_with_a_part_left_out_that_has_no_type_is_error.kpp:57: error: Bare has no operator[] that takes (int32)
+// error: constant_with_a_part_left_out_that_has_no_type_is_error.kpp:58: error: Bare has no operator[] that takes (int32)
+// error: constant_with_a_part_left_out_that_has_no_type_is_error.kpp:62: error: a class (Bare) does not convert to bool: it has no conversion operator that gives one
+// error: constant_with_a_part_left_out_that_has_no_type_is_error.kpp:63: error: no operator+ between Bare and int32
+// error: constant_with_a_part_left_out_that_has_no_type_is_error.kpp:64: error: Bare has no operator[] that takes (int32)
+// error: constant_with_a_part_left_out_that_has_no_type_is_error.kpp:65: error: no small takes (): with T = int64, its constraints are not satisfied (line 34)
+// error: constant_with_a_part_left_out_that_has_no_type_is_error.kpp:66: error: a class (Bare) does not convert to bool: it has no conversion operator that gives one
+// error: constant_with_a_part_left_out_that_has_no_type_is_error.kpp:67: error: a class (Bare) does not convert to bool: it has no conversion operator that gives one
+// error: constant_with_a_part_left_out_that_has_no_type_is_error.kpp:68: error: Bare has no operator[] that takes (int32)
+// error: constant_with_a_part_left_out_that_has_no_type_is_error.kpp:69: error: Bare has no operator[] that takes (int32)
+// error: constant_with_a_part_left_out_that_has_no_type_is_error.kpp:70: error: Bare has no operator[] that takes (int32)
+// error: constant_with_a_part_left_out_that_has_no_type_is_error.kpp:72: error: a class (Bare) does not convert to bool: it has no conversion operator that gives one
+// error: constant_with_a_part_left_out_that_has_no_type_is_error.kpp:76: error: Bare has no operator[] that takes (int32)
+struct Bare { i32 size = 1; };
+template<i32 N>
+struct Num { i32 n = N; };
+template<typename T>
+  requires (sizeof(T) == 4)
+constexpr i32 small() { return 4; }
+static_assert(true || Bare()[1]);
+constexpr bool FLAG = true || Bare()[1];
+const bool PLAIN = true || Bare()[1];
+i32 started = true ? 3 : Bare()[1];
+using Alias = Num<(true ? 3 : Bare()[1])>;
+i32 taken(Num<(true ? 3 : Bare()[1])> number) { return number.n; }
+void quiet() noexcept(true || Bare()[1]) {}
+template<i32 N = (true ? 3 : Bare()[1])>
+struct Filled { i32 n = N; };
+enum class Kind
+{
+  First = true ? 3 : Bare()[1]
+};
+enum Old
+{
+  Second = true ? 3 : Bare()[1]
+};
+struct alignas(true ? 8 : Bare()[1]) Aligned { i32 n = 1; };
+struct Parts
+{
+  static constexpr bool FLAG = true || Bare()[1];
+  static i32 started = true ? 3 : Bare()[1];
+  i32 row[true ? 3 : Bare()[1]] = {};
+  i32 bits : (true ? 3 : Bare()[1]);
+};
+i32 inside(i32 n)
+{
+  Num<(true || !Bare())> negated;
+  Num<(true || Bare() + 1)> added;
+  Num<(true ? 3 : Bare()[1])> indexed;
+  Num<(true || small<i64>())> called;
+  static_assert(true || !Bare());
+  constexpr bool SET = true || !Bare();
+  i32 row[true ? 3 : Bare()[1]] = {};
+  static i32 kept = true ? 3 : Bare()[1];
+  auto* made = new i32[2][true ? 3 : Bare()[1]];
+  delete[] made;
+  if constexpr (true || !Bare())
+    n += 1;
+  switch (n)
+  {
+    case (true ? 3 : Bare()[1]):
+      return 2;
+  }
+  return negated.n + added.n + indexed.n + called.n + (SET ? 1 : 0) + row[0] + kept;
+}
+i32 main()
+{
+  Parts parts;
+  std::println("", inside(1), taken(Num<3>()), Filled<>().n, i32(Kind::First), i32(Second), Aligned().n, parts.bits, Alias().n);
+  quiet();
+  return FLAG && PLAIN && Parts::FLAG ? started + Parts::started : 0;
+}

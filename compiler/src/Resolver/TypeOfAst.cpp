@@ -858,14 +858,13 @@ auto GlobalScope::Impl::namesArguments(Node* value, const Subst& naming, const D
 
 auto GlobalScope::Impl::leavesPartsOut(Node* value) -> bool
 {
-  bool shortens = false, judged = false;
+  bool leaves = false;
   forEachNode(value, [&](Node* n)
   {
     const auto* b = n->kind == NodeKind::BinaryExpr ? static_cast<const BinaryExpr*>(n) : nullptr;
-    shortens = shortens || n->kind == NodeKind::ConditionalExpr || (b && !b->isKeyword && (P(b->op) == P::AndAnd || P(b->op) == P::OrOr));
-    judged = judged || n->kind == NodeKind::CallExpr || n->kind == NodeKind::MemberExpr || n->kind == NodeKind::IndexExpr;
+    leaves = leaves || n->kind == NodeKind::ConditionalExpr || (b && !b->isKeyword && (P(b->op) == P::AndAnd || P(b->op) == P::OrOr));
   });
-  return shortens && judged;
+  return leaves;
 }
 
 auto GlobalScope::Impl::constantTaken(Node* value, NamedType* of, size_t part, size_t index, Decl* code, const Subst* naming, const TypeContext& ctx,
@@ -1081,7 +1080,8 @@ auto GlobalScope::Impl::constantForms(Node* value, Decl* code, NamedType* of, si
     std::optional<int64_t> n = constEval(static_cast<Expr*>(value), ctx);
     if (!n && valueCycles != cycles)
       return Formed::No;
-    Formed formed = n ? (*n > 0 ? Formed::Yes : Formed::No) : expressionForms(value, types.sizeType(), false, ctx, depth);
+    // (one with a value need not form all the same: `u8 (*)[T().size]` of a T whose default constructor is deleted)
+    Formed formed = n && *n <= 0 ? Formed::No : expressionForms(value, n ? nullptr : types.sizeType(), n.has_value(), ctx, depth);
     return formed != Formed::No && !constantAccessible(value, nullptr, code, ctx, depth, note) ? Formed::No : typesForm(formed);
   }
   // The parameter it is given to, and the arguments that parameter's type may name (`Check<T, &T::size>` of
@@ -1183,10 +1183,14 @@ auto GlobalScope::Impl::expressionForms(Node* value, const Ty* target, bool know
     case NodeKind::ArrayType: e = static_cast<ArrayType*>(value)->asIndex; break;
     default: e = static_cast<Expr*>(value); break;
   }
-  Expr* typed = nullptr;
-  const Ty* t = typeOfSignatureExpression(e, ctx, &typed, nullptr, true);
+  Node* walked = nullptr;
+  bool refused = false; // (the evaluator may have a value all the same: `Num<T().size>` of a T whose default constructor is deleted)
+  const Ty* t = walkInSignature(e, ctx, walked, nullptr, true, nullptr, OperandOf::Constant, refused);
+  auto* const typed = static_cast<Expr*>(walked);
   constWhy() = why;
-  if (known && (!t || !t->isKnown()))
+  if (refused)
+    t = types.unknown();
+  else if (known && (!t || !t->isKnown()))
     return Formed::Yes;
   if (!t)
     return Formed::Undecided; // (too deep to follow)
@@ -6280,7 +6284,7 @@ auto GlobalScope::Impl::errorsOfInstance(const FunctionDecl* f, const LambdaExpr
   return lists;
 }
 
-auto GlobalScope::Impl::errorOn(const ParsedFile* file, Node* n, const ErrorLists& instances, bool causedByIt, bool followers) -> bool
+auto GlobalScope::Impl::errorOn(const ParsedFile* file, Node* n, const ErrorLists& instances, const std::function<bool(const CheckerError&)>& counts) -> bool
 {
   if (!n)
     return false;
@@ -6363,8 +6367,9 @@ auto GlobalScope::Impl::errorOn(const ParsedFile* file, Node* n, const ErrorList
   auto here = [&](const CheckerError& e)
   {
     auto of = places.find(e.file);
-    return (causedByIt || e.because != n) && (followers || !e.follows) && of != places.end() &&
-           std::any_of(of->second.begin(), of->second.end(), [&](const auto& place) { return e.token >= place.first && e.token <= place.second; });
+    return of != places.end() &&
+           std::any_of(of->second.begin(), of->second.end(), [&](const auto& place) { return e.token >= place.first && e.token <= place.second; }) &&
+           (!counts || counts(e));
   };
   return std::any_of(checkerErrorSet.begin(), checkerErrorSet.end(), [&](const auto& entry) { return here(entry.first); }) ||
          std::any_of(instances.begin(), instances.end(), [&](const auto* errors) { return std::any_of(errors->begin(), errors->end(), here); });

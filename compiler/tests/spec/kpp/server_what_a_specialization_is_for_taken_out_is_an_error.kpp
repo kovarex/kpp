@@ -97,7 +97,7 @@ i32 main()
   return 0;
 }
 // error: special.kpp:6: error: 'Whole' is not declared
-// error: special.kpp:14: error: the requires clause of a partial specialization of Kind cannot be evaluated for its arguments
+// error: special.kpp:14: error: 'Whole' is not declared
 //--- file: names.kpp
 struct Item { i32 x = 1; };
 i32 beside() { return 1; }
@@ -186,7 +186,7 @@ i32 main()
 // error: special.kpp:4: error: 'Item' is not declared
 // error: special.kpp:6: error: 'Whole' is not declared
 // error: special.kpp:10: error: 'Item' is not declared
-// error: special.kpp:14: error: the requires clause of a partial specialization of Kind cannot be evaluated for its arguments
+// error: special.kpp:14: error: 'Whole' is not declared
 //--- file: names.kpp
 i32 beside() { return 2; }
 //--- file: special.kpp

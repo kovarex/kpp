@@ -1,0 +1,159 @@
+// spec: every part of a constant that a template's declaration writes must form, the one that `||`, `&&` or `?` leaves out too, whatever it is: a name, an object that no constructor makes, a call that no function takes, the size of what has none, a condition ([temp.deduct.general] 8, [temp.constr.atomic] 3). A requires clause that writes `!T()` asks T's own `operator!`
+// factorio: none; until 2026-12-28 `Num<(N || T::LIMIT)>` was a type for N = 1 and a T without a LIMIT, silently, and `requires (!T())` was an error for a T that has no `!`, and never asked the one of a class that has (clang 19 and g++ 13 print what is expected here)
+struct Full
+{
+  i32 count = 4;
+
+  Full() {}
+
+  static i32 make() { return 4; }
+  static constexpr i32 LIMIT = 4;
+};
+
+struct Bare
+{
+  i32 size = 1;
+
+  Bare() {}
+};
+
+class Unmade
+{
+public:
+  Unmade() = delete;
+  Unmade(const i32*, i32 n) : count(n), rest(n) {}
+
+  i32 getRest() const { return this.rest; }
+
+  i32 count = 4;
+
+private:
+  i32 rest = 0;
+};
+
+struct Reversed // `!` of it is its own
+{
+  i32 n = 1;
+
+  Reversed() {}
+
+  bool operator!() const { return true; }
+  implicit operator bool() const { return true; }
+};
+
+struct Always
+{
+  i32 n = 1;
+
+  Always() {}
+
+  implicit operator bool() const { return true; }
+};
+
+struct Row
+{
+  i32 n = 1;
+
+  Row() {}
+
+  i32 operator[](i32) const { return 7; }
+  bool operator!() const { return true; }
+};
+
+template<i32 N> struct Num { i32 n = N; };
+template<typename T> requires (sizeof(T) == 4) constexpr i32 SMALL = 4;
+template<typename T> requires (sizeof(T) == 4) i32 small() { return 4; }
+
+template<i32 N, typename T> i32 name(Num<(N || T::LIMIT)>*) { return 1; }
+template<i32 N, typename T> i32 name(...) { return 2; }
+template<i32 N, typename T> i32 call(Num<(N ? 1 : T::make())>*) { return 1; }
+template<i32 N, typename T> i32 call(...) { return 2; }
+template<i32 N, typename T> i32 object(Num<(N ? 1 : T().count)>*) { return 1; }
+template<i32 N, typename T> i32 object(...) { return 2; }
+template<i32 N, typename T> i32 size(Num<(N || sizeof(T) == 4)>*) { return 1; }
+template<i32 N, typename T> i32 size(...) { return 2; }
+template<i32 N, typename T> i32 variable(Num<(N || SMALL<T> == 4)>*) { return 1; }
+template<i32 N, typename T> i32 variable(...) { return 2; }
+template<i32 N, typename T> i32 function(Num<(N ? 1 : small<T>())>*) { return 1; }
+template<i32 N, typename T> i32 function(...) { return 2; }
+template<i32 N, typename T> i32 sum(Num<(N ? 1 : T() + 1)>*) { return 1; }
+template<i32 N, typename T> i32 sum(...) { return 2; }
+template<i32 N, typename T> i32 condition(Num<(N ? 1 : T() ? 2 : 3)>*) { return 1; }
+template<i32 N, typename T> i32 condition(...) { return 2; }
+template<i32 N, typename T> i32 narrowed(Num<(N ? 1 : i32{T()})>*) { return 1; }
+template<i32 N, typename T> i32 narrowed(...) { return 2; }
+
+template<i32 N, typename T> i32 bound(u8 (*)[N ? 4 : T().count]) { return 1; }
+template<i32 N, typename T> i32 bound(...) { return 2; }
+template<i32 N, typename T, typename = void> struct Partial { static constexpr i32 VALUE = 2; };
+template<i32 N, typename T> struct Partial<N, T, std::VoidT<Num<(N || T::LIMIT)>>> { static constexpr i32 VALUE = 1; };
+template<i32 N, typename T> auto result(i32) -> std::Conditional<true, i32, Num<(N || T::LIMIT)>> { return 1; }
+template<i32 N, typename T> i32 result(i64) { return 2; }
+template<i32 N, typename T> requires (N ? true : T::LIMIT == 4) i32 clause(i32) { return 1; }
+template<i32 N, typename T> i32 clause(i64) { return 2; }
+template<i32 N, typename T> i32 required() { return requires { typename Num<(N || T::LIMIT)>; } ? 1 : 2; }
+
+template<typename T> requires (T().count == 4) i32 counted(i32) { return 1; } // the value is there, the object is not
+template<typename T> i32 counted(i64) { return 2; }
+template<typename T> i32 countedBound(u8 (*)[T().count]) { return 1; }
+template<typename T> i32 countedBound(...) { return 2; }
+template<typename T> i32 countedArgument(Num<T().count>*) { return 1; }
+template<typename T> i32 countedArgument(...) { return 2; }
+template<typename T> requires (i32{T()} == 0) i32 kept(i32) { return 1; }
+template<typename T> i32 kept(i64) { return 2; }
+template<typename T> requires (i32(sizeof(T)) >= 0) i32 sized(i32) { return 1; }
+template<typename T> i32 sized(i64) { return 2; }
+template<typename T> requires (small<T>() == 4) i32 taken(i32) { return 1; }
+template<typename T> i32 taken(i64) { return 2; }
+template<typename T> requires (T() ? false : true) i32 chosen(i32) { return 1; }
+template<typename T> i32 chosen(i64) { return 2; }
+template<typename T> requires (!T()) i32 negated(i32) { return 1; }
+template<typename T> i32 negated(i64) { return 2; }
+template<typename T> concept Zero = !T();
+
+template<i32 N, typename T> struct Held // the member's value is judged where the member is used
+{
+  static constexpr i32 VALUE = N ? 3 : T()[1];
+  i32 n = 1;
+};
+
+template<i32 N, typename T>
+i32 inside() // the same in a body, where every part is there
+{
+  static_assert(N || !T());
+  constexpr i32 VALUE = N ? 3 : T()[1];
+  if constexpr (N || !T())
+    return Num<(N ? 3 : T()[1])>().n + VALUE;
+  return 0;
+}
+
+i32 main()
+{
+  std::println("name ", name<0, Full>(nullptr), name<1, Full>(nullptr), name<0, Bare>(nullptr), name<1, Bare>(nullptr));
+  std::println("call ", call<0, Full>(nullptr), call<1, Full>(nullptr), call<0, Bare>(nullptr), call<1, Bare>(nullptr));
+  std::println("object ", object<0, Full>(nullptr), object<1, Full>(nullptr), object<0, Unmade>(nullptr),
+               object<1, Unmade>(nullptr));
+  std::println("size ", size<0, i32>(nullptr), size<1, i32>(nullptr), size<0, void>(nullptr), size<1, void>(nullptr));
+  std::println("variable ", variable<0, i32>(nullptr), variable<1, i32>(nullptr), variable<0, i64>(nullptr),
+               variable<1, i64>(nullptr));
+  std::println("function ", function<0, i32>(nullptr), function<1, i32>(nullptr), function<0, i64>(nullptr),
+               function<1, i64>(nullptr));
+  std::println("sum ", sum<0, i32>(nullptr), sum<1, i32>(nullptr), sum<0, Bare>(nullptr), sum<1, Bare>(nullptr));
+  std::println("condition ", condition<0, i32>(nullptr), condition<1, i32>(nullptr), condition<0, Bare>(nullptr),
+               condition<1, Bare>(nullptr));
+  std::println("narrowed ", narrowed<0, i16>(nullptr), narrowed<1, i16>(nullptr), narrowed<0, f64>(nullptr),
+               narrowed<1, f64>(nullptr));
+  std::println("bound ", bound<0, Full>(nullptr), bound<1, Full>(nullptr), bound<0, Unmade>(nullptr), bound<1, Unmade>(nullptr));
+  std::println("partial ", Partial<0, Full>::VALUE, Partial<1, Full>::VALUE, Partial<0, Bare>::VALUE, Partial<1, Bare>::VALUE);
+  std::println("result ", result<0, Full>(1), result<1, Full>(1), result<0, Bare>(1), result<1, Bare>(1));
+  std::println("clause ", clause<0, Full>(1), clause<1, Full>(1), clause<0, Bare>(1), clause<1, Bare>(1));
+  std::println("required ", required<0, Full>(), required<1, Full>(), required<0, Bare>(), required<1, Bare>());
+  std::println("whole ", counted<Full>(1), counted<Unmade>(1), countedBound<Full>(nullptr), countedBound<Unmade>(nullptr),
+               countedArgument<Full>(nullptr), countedArgument<Unmade>(nullptr));
+  std::println("whole ", kept<i16>(1), kept<f64>(1), sized<i32>(1), sized<i32(i32)>(1), taken<i32>(1), taken<i64>(1),
+               chosen<i32>(1), chosen<Bare>(1));
+  std::println("negated ", negated<i32>(1), negated<Bare>(1), negated<Always>(1), negated<Reversed>(1));
+  std::println("negated ", Zero<i32>, Zero<Bare>, Zero<Always>, Zero<Reversed>);
+  std::println("inside ", inside<0, Row>(), " ", inside<1, Row>(), " ", Held<0, Row>::VALUE, Held<1, Row>::VALUE, Held<1, Bare>().n);
+  return 0;
+}
