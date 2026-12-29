@@ -430,6 +430,8 @@
     std::vector<size_t> values;
   };
   std::optional<ConstPacks> constPacksIn(Expr* pattern, const TypeContext& ctx);
+  // How many arguments args give, an expansion one for each element of its pack; none where a pack is not known.
+  std::optional<size_t> constArgumentCount(Span<Expr*> args, const TypeContext& ctx);
   // The values a pack expansion's pattern gives (a fold's operands too): the pattern once per element, each template
   // parameter pack it names bound to that element's type and each function parameter pack to that element's value. each: is
   // given an element's value as it is evaluated (its place and category last in places and categories), and says whether to

@@ -2851,6 +2851,19 @@ auto GlobalScope::Impl::constPacksIn(Expr* pattern, const TypeContext& ctx) -> s
   return packs;
 }
 
+auto GlobalScope::Impl::constArgumentCount(Span<Expr*> args, const TypeContext& ctx) -> std::optional<size_t>
+{
+  size_t count = 0;
+  for (Expr* a : args)
+    if (!constIsExpansion(a))
+      ++count;
+    else if (const std::optional<ConstPacks> packs = constPacksIn(static_cast<UnaryExpr*>(a)->operand, ctx))
+      count += packs->count;
+    else
+      return std::nullopt;
+  return count;
+}
+
 auto GlobalScope::Impl::constExpand(Expr* pattern, const TypeContext& ctx, int depth, std::vector<std::optional<ConstPlace>>* places, std::vector<uint8_t>* categories, std::vector<const Ty*>* elementTypes, bool backwards, const std::function<bool(const ConstValue&)>* each,
                                     const std::vector<const Ty*>* parameters, size_t firstParameter, size_t first)
   -> std::optional<std::vector<ConstValue>>
@@ -4434,6 +4447,9 @@ auto GlobalScope::Impl::constMemberCall(CallExpr* c, const TypeContext& ctx, int
   // `object.A::f()` (named with its class): the function the walk chose, run on the object's part of
   // its class, no virtual call ([class.virtual] 16).
   bool qualified = m->member.parts.size() > 1;
+  const std::optional<size_t> count = constArgumentCount(c->args, ctx);
+  if (!count)
+    return std::nullopt;
   if (!m->base || m->dynamicMember || m->member.parts.empty() || (qualified && !(m->resolved && m->resolved->kind == NodeKind::FunctionDecl)))
     return std::nullopt;
   if (!qualified && m->op == P::Arrow && m->resolved && m->resolved->kind == NodeKind::VariableDecl && !(m->resolved->flags & (DF_Static | DF_Typedef)))
@@ -4508,9 +4524,9 @@ auto GlobalScope::Impl::constMemberCall(CallExpr* c, const TypeContext& ctx, int
           if (!d || d->kind != NodeKind::FunctionDecl || (d->flags & DF_Static))
             return false;
           auto* fd = static_cast<FunctionDecl*>(d);
-          if (c->args.size() > fd->params.size())
+          if (*count > fd->params.size())
             return false;
-          for (size_t i = c->args.size(); i < fd->params.size(); ++i)
+          for (size_t i = *count; i < fd->params.size(); ++i)
             if (fd->params[i]->kind != NodeKind::ParamDecl || !static_cast<ParamDecl*>(fd->params[i])->defaultValue)
               return false;
           return true;
@@ -4565,13 +4581,14 @@ auto GlobalScope::Impl::constMemberCall(CallExpr* c, const TypeContext& ctx, int
       return false;
     // As many arguments as parameters, or fewer and defaults for the rest (`moveToBlock(n)` of
     // `moveToBlock(int, bool strong = true)`), in the declaration or the definition; a trailing
-    // parameter pack takes any number (`emplace_back(Args&&... args)`).
+    // parameter pack takes any number (`emplace_back(Args&&... args)`). (Until 2026-12-29 an expansion counted as one:
+    // `move(args...)` of a move(i32, i32) was no constant.)
     auto* fd = static_cast<FunctionDecl*>(d);
     FunctionDecl* def = constDefinition(fd);
     bool pack = !fd->params.empty() && static_cast<ParamDecl*>(fd->params[fd->params.size() - 1])->isPack;
-    if (c->args.size() > fd->params.size() && !pack)
+    if (*count > fd->params.size() && !pack)
       return false;
-    for (size_t i = c->args.size(); i < fd->params.size(); ++i)
+    for (size_t i = *count; i < fd->params.size(); ++i)
       if (!static_cast<ParamDecl*>(fd->params[i])->defaultValue && !static_cast<ParamDecl*>(fd->params[i])->isPack &&
           !(def && i < def->params.size() && static_cast<ParamDecl*>(def->params[i])->defaultValue))
         return false;
@@ -11661,7 +11678,8 @@ auto GlobalScope::Impl::constCallClosure(LambdaExpr* l, const ConstValue& closur
   bool variadic = !l->params.empty() && l->params[l->params.size() - 1]->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(l->params[l->params.size() - 1])->isPack;
   // (one that the run holds no value of, constUnread: `auto next = [n](i32 x) { return x > 0 ? x : n; };`, no constexpr)
   const bool unread = closure.isUnset();
-  if (!l->body || (c->args.size() > l->params.size() && !variadic) || !constClosureCaptures(l, closure.type, captures) ||
+  const std::optional<size_t> count = constArgumentCount(c->args, ctx);
+  if (!l->body || !count || (*count > l->params.size() && !variadic) || !constClosureCaptures(l, closure.type, captures) ||
       (!unread && (!closure.isObject() || !closure.parts || captures.size() != closure.parts->size())))
     return std::nullopt;
   // A generic lambda (`[](auto a, auto b) { return a + b; }`): the instance of its call operator
@@ -11928,7 +11946,8 @@ auto GlobalScope::Impl::constDeducedClassResult(const Ty* closure) -> const Ty*
 auto GlobalScope::Impl::constCallLambda(LambdaExpr* l, CallExpr* c, const TypeContext& ctx, int depth, std::optional<ConstPlace>* returnPlace)
   -> std::optional<ConstValue>
 {
-  if (!l->body || !l->templateParams.empty() || !l->captures.empty() || l->defaultCapture || c->args.size() > l->params.size())
+  const std::optional<size_t> count = constArgumentCount(c->args, ctx);
+  if (!l->body || !l->templateParams.empty() || !l->captures.empty() || l->defaultCapture || !count || *count > l->params.size())
     return std::nullopt;
   if (l->ty && mayHaveForConstexpr(l->body))
     l = constLambdaNodes(l, l->ty); // (its loops with a body for each element)
