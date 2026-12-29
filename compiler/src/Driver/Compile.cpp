@@ -1133,6 +1133,9 @@ int compile(int argc, char** argv)
         fprintf(stderr, "%s", errors.c_str());
         return 1;
       }
+      // (and a macro's literals that go over line ends, as C and C++ read them)
+      for (std::string* text : editTexts)
+        joinDirectiveLiterals(*text, options.cSources);
       // (and the lines of raw string literals that start with a `#`, a shader's `#version`, which are no directives)
       if (!options.cSources)
         for (std::string* text : editTexts)

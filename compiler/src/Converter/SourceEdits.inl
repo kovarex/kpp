@@ -2344,6 +2344,132 @@ namespace
   }
 }
 
+// The literals and names of a text's directives that go over line ends, each on one line. C and C++ take a line splice, a `\`
+// that ends a line, out before they read tokens ([lex.phases] 2): `#define USAGE "convert \` with `FILE"` on the next line is
+// "convert FILE". The passes over a macro's text take one for a space, which it is between two tokens; until 2026-12-29 they
+// did in a literal too, and the converted text had that space without a word. The line ends taken out go behind the directive,
+// so that the lines after it keep their numbers. In a C++ raw string literal line ends are text, a `\` before one too, and
+// the directive goes on with it: its lines are written as literals one after the other, `"one\n" "two"`.
+void joinDirectiveLiterals(std::string& text, bool c)
+{
+  const bool spliced = text.find("\\\n") != std::string::npos || text.find("\\\r\n") != std::string::npos;
+  if (!spliced && (c || text.find("R\"") == std::string::npos))
+    return;
+  // (where the splice at k ends, past its line end; k where none is there)
+  auto spliceEnd = [&](size_t k)
+  {
+    if (k >= text.size() || text[k] != '\\')
+      return k;
+    return text.compare(k + 1, 1, "\n") == 0 ? k + 2 : text.compare(k + 1, 2, "\r\n") == 0 ? k + 3 : k;
+  };
+  std::string out;
+  size_t copied = 0;
+  bool lineStart = true;
+  CToken t;
+  for (size_t i = 0; c ? cNextToken(text, i, lineStart, t) : cppNextTextToken(text, i, lineStart, t);)
+  {
+    if (t.kind != CToken::Kind::Directive || text.find('\n', t.begin) >= t.end)
+      continue;
+    std::string joined, lineEnds; // the directive's text, and the line ends taken out of it
+    bool changed = false;
+    // (the splices from k on, which is moved past them)
+    auto takeSplices = [&](size_t& k)
+    {
+      for (size_t end; k < t.end && (end = spliceEnd(k)) > k; k = end)
+        lineEnds.append(text, k + 1, end - k - 1);
+    };
+    for (size_t k = t.begin; k < t.end;)
+    {
+      if (size_t end = commentEnd(text, k); end != std::string::npos)
+      {
+        end = text[k + 1] == '/' ? t.end : std::min(end, t.end); // (a splice continues a line comment)
+        joined.append(text, k, end - k);
+        k = end;
+      }
+      else if (size_t raw = c ? std::string::npos : rawStringEnd(text, k); raw != std::string::npos)
+      {
+        if (text.find('\n', k) < raw)
+        {
+          size_t prefix = k - 1;
+          while (prefix > t.begin && isIdentChar(text[prefix - 1]))
+            --prefix;
+          joined.pop_back(); // (the `R`)
+          const size_t open = text.find('(', k), close = raw - (open - k) - 1;
+          for (size_t from = open + 1;;)
+          {
+            const size_t end = std::min(text.find('\n', from), close);
+            const bool carriage = end < close && end > from && text[end - 1] == '\r';
+            if (from > open + 1 && from < close)
+              joined.append(text, prefix, k - 1 - prefix);
+            if (from == open + 1 || from < close)
+            {
+              joined += '"';
+              for (size_t at = from; at < end - (carriage ? 1 : 0); ++at)
+                joined += text[at] == '"' || text[at] == '\\' ? std::string("\\") + text[at] : std::string(1, text[at]);
+              joined += end < close ? "\\n\"" : "\"";
+            }
+            if (end == close)
+              break;
+            joined += carriage ? " \\\r\n" : " \\\n";
+            from = end + 1;
+          }
+          changed = true;
+        }
+        else
+          joined.append(text, k, raw - k);
+        k = raw;
+      }
+      else if (text[k] == '"' || (text[k] == '\'' && !isDigitSeparator(text, k)))
+      {
+        const size_t from = k, taken = lineEnds.size();
+        const char quote = text[k++];
+        std::string literal(1, quote);
+        for (takeSplices(k); k < t.end && text[k] != quote && text[k] != '\n'; takeSplices(k))
+        {
+          if (text[k] == '\\' && k + 1 < t.end)
+          {
+            literal += text[k++];
+            takeSplices(k); // (between the `\` and what it escapes)
+            if (k == t.end)
+              break;
+          }
+          literal += text[k++];
+        }
+        const bool closed = k < t.end && text[k] == quote;
+        k += closed;
+        if (closed && lineEnds.size() > taken)
+        {
+          joined += literal + quote;
+          changed = true;
+        }
+        else // (one that nothing closes, an apostrophe in an #error's words, is no literal)
+        {
+          lineEnds.resize(taken);
+          joined.append(text, from, k - from);
+        }
+      }
+      else if (isIdentChar(text[k]))
+      {
+        joined += text[k++];
+        if (const size_t end = spliceEnd(k); end > k && end < t.end && isIdentChar(text[end]))
+        {
+          takeSplices(k);
+          changed = true;
+        }
+      }
+      else
+        joined += text[k++];
+    }
+    if (!changed)
+      continue;
+    out.append(text, copied, t.begin - copied);
+    out += joined + lineEnds;
+    copied = t.end;
+  }
+  if (copied > 0)
+    text = out.append(text, copied, std::string::npos);
+}
+
 // C++: the lines of raw string literals that start with a `#`, and a `/*` in them, are the literals' text, no directives
 // and no comment: a mark in each (rawStringMark) keeps every pass over a text's lines from taking it for one, one before the
 // end of a literal of several lines tells them where code goes on, and the files are written without them. A program that

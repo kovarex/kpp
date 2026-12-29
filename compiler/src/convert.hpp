@@ -146,6 +146,9 @@ std::string applyConvertSourceEdits(const std::filesystem::path& overridesDir, c
 // source edits. Returns the errors, empty if none.
 std::string applyConvertInPlaceIncludes(const std::filesystem::path& overridesDir, const std::filesystem::path& convertBase,
                                         const std::vector<std::filesystem::path>& paths, const std::vector<std::string*>& texts);
+// The literals and names of an input's directives that go over line ends each on one line, with the text that C (c) or C++
+// reads there (Converter/SourceEdits.inl), before anything reads the directives.
+void joinDirectiveLiterals(std::string& text, bool c);
 // The `#`s that start a line and the `/*`s of a C++ input's raw string literals marked as their text
 // (Converter/SourceEdits.inl), before anything reads them as directives and comments; the files are written without the marks.
 void markRawStrings(std::string& text);

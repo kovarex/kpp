@@ -1,0 +1,21 @@
+/* cppinput: C's macros as a_macros_literals_that_go_over_line_ends_are_joined.cpp has C++'s: a string literal that a `\` at
+   a line's end continues on the next line is one text, where the conversion put a space between the two, without a word. */
+
+private const auto NUMBER = 1234;
+
+private const char *together = "to\
+gether";
+
+private const char *shown(const char *text) { return *text == 'a' ? "[a]" : "[]"; }
+
+int main(void)
+{
+  if (strcmp("convert FILE", "convert FILE") != 0 || sizeof("convert FILE") != 13)
+    return 1;
+  if (!(strcmp(shown("a"), "[" "a" "]") == 0) || !(strcmp(shown(""), "[" "" "]") == 0))
+    return 2;
+  if ('x' != 'x' || NUMBER != 1234)
+    return 3;
+  std::print((const char*)("convert FILE"), ", ", together, "\n");
+  return strcmp(together, "together") == 0 ? 0 : 4;
+}

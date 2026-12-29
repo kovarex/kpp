@@ -1,0 +1,40 @@
+// cppinput: a macro's string literal that a `\` at a line's end continues on the next line is one text, as C++ takes such
+// a `\` and the line end out before it reads tokens; so is a name or a number. The converter took them for a space, which
+// they are between two tokens, and "one \" that goes on with "two" was "one  two" in the converted text, without a word.
+// In a raw string literal both are its text, a `\` before the line end or none, and the literal's lines are written one
+// after the other; so are they where a macro makes an argument's spelling a string.
+// found by a C++ program written to compare what the conversion keeps of raw string literals
+private const auto USAGE = "convert FILE";
+
+private const auto LETTER = 'x';
+
+private const auto NUMBER = 1234;
+
+private const auto SHADER = "#version 330 \\\n"  "void \"main\"()\n"  "{}\n";
+// macro written out at its uses: NONE
+
+private const auto LAST = 7;
+private bool same(const char *a, const char *b)
+{
+  for (; *a && *a == *b; ++a)
+    ++b;
+  return *a == *b;
+}
+
+private const char *shown(const char *text) { return *text == 'a' ? "[a]" : "[]"; }
+
+i32 main()
+{
+  if (!same("convert FILE", "convert FILE") || sizeof("convert FILE") != 13)
+    return 1;
+  if (!same(shown("a"), "[" "a" "]") || !same(shown(""), "[" "" "]"))
+    return 2;
+  i32 one_count = 5;
+  if (LETTER != 'x' || NUMBER != 1234 || one_count != 5)
+    return 3;
+  if (!same("#version 330 \\\n"  "void \"main\"()\n"  "{}\n", "#version 330 \\\nvoid \"main\"()\n{}\n") || !same("it's /* \"a\"\nb", "it's /* \"a\"\n" "b"))
+    return 4;
+  if (!same("\"one\"", "\"one\"") || !same("R\"(o\n\"ne)\"", "R\"(o\n\"ne)\""))
+    return 5;
+   return LAST - 7;
+}

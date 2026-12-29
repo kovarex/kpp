@@ -259,7 +259,8 @@
         trailing = " " + body.substr(comment);
         body = body.substr(0, comment);
       }
-      while (!body.empty() && isspace((unsigned char)body.back()))
+      // (a `\` at its end continues it onto an empty line)
+      while (!body.empty() && (isspace((unsigned char)body.back()) || body.back() == '\\'))
         body.pop_back();
       while (!body.empty() && isspace((unsigned char)body.front()))
         body.erase(body.begin());

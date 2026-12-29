@@ -24,19 +24,19 @@
         if (space)
           out += ' ';
         space = false;
-        if (c == '"' || (c == '\'' && !isDigitSeparator(argument, i)))
+        if (const size_t end = quotedEnd(argument, i); end != std::string::npos)
         {
-          size_t j = i + 1;
-          if (size_t raw = rawStringEnd(argument, i); raw != std::string_view::npos)
-            j = raw - 1;
-          while (j < argument.size() && argument[j] != c && argument[j] != '\n')
-            j += argument[j] == '\\' && j + 1 < argument.size() ? 2 : 1;
-          size_t end = std::min(j + 1, argument.size());
+          // (a literal's spelling: in a raw string literal its line ends too, in another none, as a `\` before one takes it out)
+          const bool raw = rawStringEnd(argument, i) != std::string_view::npos;
           for (size_t k = i; k < end; ++k)
           {
-            if (argument[k] == '"' || argument[k] == '\\')
-              out += '\\';
-            out += argument[k];
+            const size_t lineEnd = argument.compare(k + 1, 1, "\r") == 0 ? k + 2 : k + 1;
+            if (argument[k] == '\\' && !raw && lineEnd < end && argument[lineEnd] == '\n')
+              k = lineEnd;
+            else if (argument[k] == '\n')
+              out += "\\n";
+            else if (argument[k] != '\r')
+              out += argument[k] == '"' || argument[k] == '\\' ? std::string("\\") + argument[k] : std::string(1, argument[k]);
           }
           i = end;
           continue;
