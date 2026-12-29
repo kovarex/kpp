@@ -6510,6 +6510,13 @@ auto GlobalScope::Impl::Walker::resolveName(NameExpr* e) -> const Ty*
   if (usingNames)
     if (Subst s = impl.memberSubst(usingNames, l.foundIn, 0); !s.pairs.empty())
       return memberThroughThis(l, impl.declaredTypeOf(l.decl, &s, 0), e);
+  // A bare name (where `this` is C++'s pointer) of a member that a base has, a class template's instance: `value` in a class that
+  // derives from Holder<i32>, as `this->value`. Until 2026-12-29 its type was the template's own, "codegen does not support the
+  // type T".
+  if (l.found == Found::Member && l.decl && l.decl->kind == NodeKind::VariableDecl && !(l.decl->flags & DF_Typedef) &&
+      l.decl->templateParams.empty() && e->name.parts.size() == 1 && !e->name.typeQualifier)
+    if (Subst s = impl.baseSubstForUnqualified(l, ctx(), 0); !s.pairs.empty())
+      return memberThroughThis(l, impl.namedType(l.decl, &s), e);
   return memberThroughThis(l, typeOfResolvedName(l, e->name.last(), e), e);
 }
 
@@ -16767,11 +16774,12 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
           if (!qualifier.find(p.param))
             qualifier.pairs.push_back(p); // the base instances the using-declarations reach
       }
-      else if (n->name.parts.size() == 1 && l.found == Found::Member && activeSubst && l.foundIn && l.foundIn->kind == ScopeKind::Class &&
+      else if (n->name.parts.size() == 1 && l.found == Found::Member && l.foundIn && l.foundIn->kind == ScopeKind::Class &&
                l.foundIn->owner)
       {
         // `construct(...)` in a member of UniquePointer<T>: the member of this instantiation (or of
-        // the base it was found in), whose parameter types and constraints need T.
+        // the base it was found in: `value()` in a class that derives from Holder<i32>), whose parameter types and constraints
+        // need T.
         for (const Subst::Pair& p : impl.baseSubstForUnqualified(l, ctx(), 0).pairs)
           if (!qualifier.find(p.param))
             qualifier.pairs.push_back(p);
@@ -16790,9 +16798,10 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
         // (In an expansion's pattern, `Nums<(size<Ts> * count())...>`, the class's own with its packs whole.)
         Subst whole;
         const Span<Decl*> own = Impl::classParamsOf(d);
-        for (const Subst::Pair& p : impl.withPacksWhole(ctx(), whole, &own)->pairs)
-          if (!qualifier.find(p.param) && !ownOfCandidate(p.param))
-            qualifier.pairs.push_back(p);
+        if (activeSubst)
+          for (const Subst::Pair& p : impl.withPacksWhole(ctx(), whole, &own)->pairs)
+            if (!qualifier.find(p.param) && !ownOfCandidate(p.param))
+              qualifier.pairs.push_back(p);
       }
       const Subst* classSubst = qualifier.empty() ? nullptr : &qualifier;
       std::vector<FunctionDecl*> tied;

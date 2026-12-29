@@ -1,0 +1,67 @@
+// spec: under --this-pointer (C++'s meaning of `this` and bare members), a bare name of a member that a class inherits from a class template's instance has the instance's type, as `this->name` has: a data member, a static one, a member function and a static one, in a class that is no instance, in one derived from it, in a member defined outside the class, in a lambda, and in an instance of another class template; until 2026-12-29 its type was the template's own parameter, "codegen does not support the type T"
+// factorio: none; found by GoogleTest's `GetParam()` in a fixture that derives from `TestWithParam<int>`
+// kpp: --this-pointer
+extern "C" i32 printf(const char* format, ...);
+
+template<typename T> class Holder
+{
+public:
+  static const T& shared() { return common; }
+  T twice() const { return value + value; }
+  void set(const T& given) { value = given; }
+
+  T value = T(3);
+  inline static T common = T(5);
+};
+
+template<typename T> class Between : public Holder<T>
+{
+public:
+  T list[2] = {T(1), T(2)};
+};
+
+class Whole : public Holder<i32>
+{
+public:
+  Whole() { value = shared() + 1; }
+  i32 all() const { return value * 100 + twice() + common; }
+};
+
+class Broken : public Between<f64>
+{
+public:
+  f64 all();
+  auto later() { return [this](f64 a) { return value * a + list[1] + shared(); }; }
+};
+
+f64 Broken::all()
+{
+  set(2.5);
+  value += 0.25;
+  return value * 100 + twice() + common + list[1];
+}
+
+class Heir : public Broken
+{
+public:
+  f64 half() const { return value / 2; }
+};
+
+template<typename T> class Mixed : public Holder<i32>
+{
+public:
+  T other = T(value) / 2;
+  auto sum() const { return value + other + shared(); }
+};
+
+i32 main()
+{
+  Whole whole;
+  printf("%d\n", whole.all());
+  Broken broken;
+  printf("%g\n", broken.all());
+  printf("%g\n", broken.later()(2));
+  printf("%g\n", Heir().half());
+  printf("%g %d\n", Mixed<f64>().sum(), Mixed<i32>().sum());
+  return 0;
+}
