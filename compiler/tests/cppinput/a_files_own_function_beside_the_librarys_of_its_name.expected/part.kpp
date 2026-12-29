@@ -1,0 +1,2 @@
+private f64 minOfpart(f64 a, f64 b) { return (a < b ? a : b) + 200; }
+i32 part() { return minOfpart(1.5, 2.5) == 201.5 && std::min(3, 4) == 3 ? 0 : 4; }
