@@ -786,6 +786,8 @@ const Ty* TypeTable::memberPointer(const Ty* member, const Ty* cls)
       mapped.push_back(memberPointer(memberPack ? member->args[i] : member, classPack ? cls->args[i] : cls));
     return pack(Span<const Ty*>{mapped.data(), uint32_t(mapped.size())});
   }
+  if (cls)
+    cls = unqualified(cls); // (`i32 C::*` with C = const Item names the class Item: one type with `i32 Item::*`)
   Ty t{TyKind::MemberPointer};
   t.inner = member;
   t.decl = cls && cls->kind == TyKind::Class ? cls->decl : nullptr;
