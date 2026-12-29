@@ -3037,6 +3037,13 @@
     // given to the names there where the condition asks for what a call gives too (asksForCallsType): the closure holds them (lambdaNames),
     // and no walk of this code resolves them. (The template's own may have, or not yet, which decided what the closure held.)
     void nameVariablesLeftOut(Node* condition, Stmt* branch);
+    // What the walk of e, an expansion, a fold or a `for constexpr`, found: some elements, or none (hadElements).
+    template<typename Expansion>
+    void noteElements(Expansion* e, bool some)
+    {
+      if (!probesSharedNodes() && !retypingElements)
+        e->hadElements = uint8_t((elementWalks ? e->hadElements : 0) | (some ? 1 : 0));
+    }
 
     // `when (condition)` on a local (design.md 19): decided as if constexpr's condition is, in an
     // instance and in a function that is no template; false, the variable does not exist: nothing of

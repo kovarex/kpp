@@ -1,0 +1,117 @@
+// spec: [temp.variadic] 8, [expr.prim.lambda.capture] 7: the pattern of an expansion or a fold over a pack without elements is instantiated for none, so a lambda with a capture-default around it captures nothing that the pattern alone names
+// found 2026-12-29: it captured all that the pattern names: `moved<>()` was "copying Moved, whose copy constructor is deleted", and an object that can be copied was, silently: `called()` 11216 208 for 11216 101
+struct Counted
+{
+  i64 value;
+  static i32 live;
+  static i32 made;
+  Counted(i64 given) : value(given)
+  {
+    ++This::live;
+    ++This::made;
+  }
+  Counted(const Counted& other) : value(other.value)
+  {
+    ++This::live;
+    ++This::made;
+  }
+  ~Counted() { --This::live; }
+};
+i32 Counted::live = 0;
+i32 Counted::made = 0;
+struct Moved
+{
+  i64 value;
+  constexpr Moved(i64 given) : value(given) {}
+  Moved(const Moved&) = delete;
+};
+struct Pair { i64 x; i64 y; };
+template <i64 N> struct Num { static constexpr i64 value = N; };
+constexpr i64 total() { return 0; }
+template <typename X, typename... Xs> constexpr i64 total(X first, Xs... rest) { return i64(first) + total(rest...); }
+
+template <typename... Ts> i64 folded(const Ts&... given)
+{
+  Counted a(4);
+  Counted start(1);
+  auto run = [=] { return (start.value + ... + (a.value * i64(given))); };
+  return run() * 1000 + Counted::live * 100 + i64(sizeof(run));
+}
+template <typename... Ts> i64 called(const Ts&... given)
+{
+  Counted a(4);
+  auto run = [=] { return total((a.value + i64(given))...); };
+  return run() * 1000 + Counted::live * 100 + i64(sizeof(run));
+}
+// What can't be copied, and a structured binding, by reference what is there.
+template <typename... Ts> constexpr i64 moved(const Ts&... given)
+{
+  Moved a(4);
+  Pair p{6, 9};
+  auto [first, second] = p;
+  auto run = [=](auto z)
+  {
+    i64 sum = first + i64(z);
+    ((sum = sum * 10 + a.value + second + i64(given)), ...);
+    return sum;
+  };
+  return run(1) * 100 + i64(sizeof(run));
+}
+template <typename... Ts> constexpr i64 referred(const Ts&... given)
+{
+  Moved a(4);
+  Pair p{6, 9};
+  auto [first, second] = p;
+  auto run = [&]
+  {
+    i64 sum = first;
+    ([&] { sum = sum * 10 + a.value + second + i64(given); }(), ...);
+    return sum;
+  };
+  return run() * 100 + i64(sizeof(run));
+}
+// A generic lambda's own pack: what each call expands, the closure holds, whichever call has no element.
+template <typename T> constexpr i64 own(T given)
+{
+  i64 a = 4;
+  auto run = [=](auto... zs)
+  {
+    i64 sum = 7;
+    ((sum = sum * 10 + a + i64(zs) + i64(given)), ...);
+    return sum;
+  };
+  return (run() * 1000 + run(1, 2)) * 100 + i64(sizeof(run));
+}
+// Two expansions, one in the other's pattern.
+template <typename... Rows> struct Table
+{
+  template <typename... Ts> static i64 inner(const Ts&... given)
+  {
+    Counted a(4);
+    Counted b(5);
+    auto run = [=]
+    {
+      i64 sum = 3;
+      ((sum = sum * 10 + b.value * i64(sizeof(Rows)) + total((a.value + i64(given))...)), ...);
+      return sum;
+    };
+    return run() * 1000 + Counted::live * 100 + i64(sizeof(run));
+  }
+};
+i32 main()
+{
+  i64 value = folded(1, 2);
+  i64 none = folded();
+  std::println("folded   ", value, " ", none, " live ", Counted::live, " made ", Counted::made);
+  value = called(1, 2);
+  none = called();
+  std::println("called   ", value, " ", none, " live ", Counted::live, " made ", Counted::made);
+  std::println("moved    ", moved(), " ", Num<moved()>::value);
+  std::println("referred ", referred(1, 2), " ", referred(), " ", Num<referred()>::value);
+  std::println("own      ", own(100), " ", Num<own(100)>::value);
+  value = Table<i8, i32>::inner(1, 2);
+  none = Table<i8, i32>::inner();
+  i64 empty = Table<>::inner(1);
+  std::println("inner    ", value, " ", none, " ", empty, " live ", Counted::live, " made ", Counted::made);
+  return 0;
+}
