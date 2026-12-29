@@ -1018,14 +1018,27 @@
           return t != texts.end() && isPlainName(t->second.first) && t->second.first != name && !isTypeName(t->second.first) ? &t->second.first : nullptr;
         };
         if (!isHeader() && !includedElsewhere && std::any_of(texts.begin(), texts.end(), [&](const auto& t) { return otherName(t.first) != nullptr; }))
+        {
+          auto declares = [&](std::string name)
+          {
+            for (const std::string* text = otherName(name); text; text = otherName(name))
+            {
+              if (!declaringMacros.insert(name).second)
+                break;
+              objectMacros.emplace(name, *text);
+              name = *text;
+            }
+          };
           for (uint32_t i = 0; i < toks.size(); ++i)
             if (toks[i].getKind() == TokenKind::Identifier && texts.count(std::string(spelling(i))) && declaredNameAt(i))
-              for (std::string name(spelling(i)); const std::string* text = otherName(name); name = *text)
-              {
-                if (!declaringMacros.insert(name).second)
-                  break;
-                objectMacros.emplace(name, *text);
-              }
+              declares(std::string(spelling(i)));
+          // (and one that names a GoogleTest test, in code or in a macro's text: Cycles' util_half_test.h, `#define
+          // TEST_CATEGORY_NAME util_half` and `TEST(TEST_CATEGORY_NAME, half_to_float)`, where util_half names nothing)
+          if (googleTests)
+            for (const std::string& name : googleTestNames(text))
+              if (texts.count(name))
+                declares(name);
+        }
         // (a macro whose text names one of them, `#define TOTAL (LIMIT * 2)`, varies as a variable's value would: written
         // out at its uses, where the preprocessor rescans it, LIMIT's text there the one that holds there; a constant
         // would have one of LIMIT's texts for every use)

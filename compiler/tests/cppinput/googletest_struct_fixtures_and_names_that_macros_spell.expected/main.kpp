@@ -1,0 +1,52 @@
+// cppinput: GoogleTest's macros hand their arguments on to macros of its own, so that a test's name may be a macro: its
+// text is the name. And a fixture that is a struct is a class in kpp, as every class with virtual functions is.
+// found by Blender (Cycles' tests of half floats, `TEST(TEST_CATEGORY_NAME, float_to_half)`, and libmv's VectorTest)
+
+// macro written out at its uses: CATEGORY
+private const auto WIDTH = 8;
+private using FIXTURE = Counted;
+
+test half_rounds
+{
+  check(WIDTH == 8);
+}
+
+test half_8
+{
+  check(WIDTH * 2 == 16);
+}
+
+test half_each_WIDTH { check(WIDTH == 8); }
+
+class Counted : public ::testing::Test {
+public:
+  Counted() { this->made = 3; }
+  i32 made = 0;
+};
+
+test Counted_starts : testing::Running<FIXTURE>
+{
+  check(made == 3);
+}
+
+// A struct that derives from such a struct, and one whose base is written without an access.
+class More : public Counted {
+public:
+  void SetUp() override { this->made++; }
+};
+
+test More_8 : testing::Running<More>
+{
+  check(made == 4);
+}
+
+class Doubled : public testing::TestWithParam<i32> {
+public:
+  i32 twice() const { return GetParam() * 2; }
+};
+
+test class Doubled_half_Test : public Doubled { public: void TestBody(); };
+suite Doubled_half { generate Cases { testing::addCases<Doubled, Doubled_half_Test>(*this); } }
+test void Doubled_half_Test::TestBody() { check(twice() / 2 == GetParam()); }
+
+private testing::Instances<Doubled> half_Doubled_instances{"half", [] { return testing::Values(1, 2); }};

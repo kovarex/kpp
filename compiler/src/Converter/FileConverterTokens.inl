@@ -347,6 +347,11 @@
                                  "this header (C11 6.10.3.1): the header's one text cannot be each one's");
           a = e - 1;
         }
+        if (m.handsOn && (stringize || pasted))
+        {
+          std::vector<std::string> hidden = rescanned ? *rescanned : std::vector<std::string>();
+          return preExpandedSpelling(spelling, useOffset, &hidden);
+        }
         if (stringize || pasted || member)
           return spelling;
         bool rewritten = (rescanned ? withoutRescanMarks(argument) : argument) != spelling;
@@ -650,12 +655,14 @@
         if (!argument)
           out.append(b, i, j - i);
         else if (stringize)
-          out += stringized(*argument);
+          out += stringized(m.handsOn ? preExpandedSpelling(*argument, useOffset, &hidden, depth + 1) : *argument);
         else
         {
           size_t next = b.find_first_not_of(" \t", j);
           bool pasteAfter = next != std::string::npos && b.compare(next, 2, "##") == 0;
-          out += pasteBefore || pasteAfter ? *argument : preExpandedSpelling(*argument, useOffset, &hidden, depth + 1);
+          out += (pasteBefore || pasteAfter) && !m.handsOn
+                   ? *argument
+                   : preExpandedSpelling(*argument, useOffset, &hidden, depth + 1);
         }
         i = j;
       }
@@ -4270,6 +4277,12 @@
           return true;
       return false;
     }
+    // (a base that no input declares is one by its name: GoogleTest's Test, polymorphicClasses)
+    bool polymorphicLibraryClass(const Type* base) const
+    {
+      return base && base->kind == NodeKind::NamedType && !static_cast<const NamedType*>(base)->resolved && polymorphicClasses &&
+             polymorphicClasses->count(nameText(static_cast<const NamedType*>(base)->name, symbols));
+    }
     bool polymorphicClass(const ClassDecl* c, int depth)
     {
       if (!c || depth > 16)
@@ -4277,7 +4290,9 @@
       if (declaresVirtualFunction(c))
         return true;
       for (const ClassDecl::Base& b : c->bases)
-        if (b.type && b.type->kind == NodeKind::NamedType)
+        if (polymorphicLibraryClass(b.type))
+          return true;
+        else if (b.type && b.type->kind == NodeKind::NamedType)
           if (Decl* d = static_cast<NamedType*>(b.type)->resolved)
           {
             Decl* def = global.definitionOf(d);
@@ -4368,6 +4383,7 @@
       for (const ClassDecl::Base& b : c->bases)
       {
         privateBase = privateBase || b.access == Access::Private || b.access == Access::Protected;
+        polymorphicBase = polymorphicBase || polymorphicLibraryClass(b.type);
         if (b.type && b.type->kind == NodeKind::NamedType)
           if (Decl* d = static_cast<NamedType*>(b.type)->resolved)
             if (Decl* def = global.definitionOf(d); def && def->kind == NodeKind::ClassDecl)

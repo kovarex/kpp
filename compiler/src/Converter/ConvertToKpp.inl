@@ -3928,6 +3928,10 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       collectBraceableClasses(in.parsed->decls, global, symbols, braceableClasses, otherTypeNames);
       collectPolymorphicClasses(in.parsed->decls, global, polymorphicClasses);
     }
+  // (and those of the library testing's that a test's fixture derives from, which no input declares: libmv's `struct
+  // VectorTest : public testing::Test`)
+  if (std::find(googleTestFiles.begin(), googleTestFiles.end(), true) != googleTestFiles.end())
+    polymorphicClasses.insert({"testing::Test", "testing::TestWithParam", "testing::WithParamInterface"});
   Variants variants;
   std::map<std::string, ClassBases> classBases;
   // The files that declare each name of a namespace's scope, by the namespace's ScopeNames key and the name

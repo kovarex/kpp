@@ -1896,6 +1896,9 @@
       uint32_t from = 0, to = UINT32_MAX; // the text where this definition holds: from its #define to an #undef or the next #define
       bool system = false;                // (C: a system header's, systemMacros)
       std::string name;                   // its name; another name for a macro (`#define setobj2s setobj`) has that macro's
+      // (GoogleTest's: it hands its arguments on to macros of its own, which paste and stringize them with the macros in
+      // them written out, C11 6.10.3.1)
+      bool handsOn = false;
     };
     // The game's release_assert (Util/ReleaseAssert.hpp), `do { if (!(value)) F(__FILE__, __LINE__,
     // #value); } while (false)`: kpp's own release_assert statement, which takes the file, the line
@@ -2311,13 +2314,15 @@
     {
       // A file that includes Catch2's header: its macros as kpp's tests (CatchTests.inl), over a header's of
       // their names.
-      auto seedTestMacros = [&](const std::map<std::string, std::pair<std::vector<std::string>, std::string>>& macros)
+      using TestMacros = std::map<std::string, std::pair<std::vector<std::string>, std::string>>;
+      auto seedTestMacros = [&](const TestMacros& macros, bool handsOn = false)
       {
         for (const auto& [name, macro] : macros)
         {
           LocalMacro m;
           m.params = macro.first;
           m.body = macro.second;
+          m.handsOn = handsOn;
           localMacros[name].push_back(m);
         }
       };
@@ -2327,7 +2332,7 @@
         seedTestMacros(catchMacros());
       }
       else if (googleTests)
-        seedTestMacros(googleTestMacros(isHeader()));
+        seedTestMacros(googleTestMacros(isHeader()), true);
       if (headerMacros)
         for (const auto& [name, macro] : *headerMacros)
         {

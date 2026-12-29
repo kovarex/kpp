@@ -132,6 +132,42 @@ static const std::map<std::string, std::pair<std::vector<std::string>, std::stri
   return macros[header];
 }
 
+// The words that name the tests of a GoogleTest file's text, in code or in its macros' texts: those that are whole
+// arguments of the macros that define tests (`TEST(TEST_CATEGORY_NAME, half_to_float)`).
+std::set<std::string> googleTestNames(std::string_view text)
+{
+  static const std::set<std::string_view> definers = {
+    "TEST",       "TEST_F",           "TEST_P",          "INSTANTIATE_TEST_SUITE_P", "INSTANTIATE_TEST_CASE_P",
+    "TYPED_TEST", "TYPED_TEST_SUITE", "TYPED_TEST_CASE",
+  };
+  std::set<std::string> names;
+  for (size_t at = text.find("TEST"); at != std::string_view::npos; at = text.find("TEST", at))
+  {
+    size_t begin = at, end = at;
+    while (begin > 0 && isIdentChar(text[begin - 1]))
+      --begin;
+    while (end < text.size() && isIdentChar(text[end]))
+      ++end;
+    at = end;
+    size_t k = text.find_first_not_of(" \t", end);
+    if (!definers.count(text.substr(begin, end - begin)) || k == std::string_view::npos || text[k] != '(')
+      continue;
+    // (from the `(` or a `,` to the next `,` or the `)`, over a macro's lines too)
+    while (text[k] != ')')
+    {
+      const size_t word = std::min(text.find_first_not_of(" \t\r\n\\", k + 1), text.size());
+      size_t after = word;
+      while (after < text.size() && isIdentChar(text[after]))
+        ++after;
+      k = text.find_first_not_of(" \t\r\n\\", after);
+      if (after == word || k == std::string_view::npos || (text[k] != ',' && text[k] != ')'))
+        break;
+      names.emplace(text.substr(word, after - word));
+    }
+  }
+  return names;
+}
+
 // The marks of GoogleTest's macros in a written file resolved: what is streamed into a check, its message arguments;
 // EXPECT_STREQ's texts, StringViews (a null pointer stays one: `text == nullptr`).
 static std::string withGoogleTestsResolved(std::string text, Counts& counts)
