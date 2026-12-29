@@ -1,0 +1,75 @@
+// spec: a call whose reference result is a base of the object it returns (`const Base& base() const { return this; }`) names the base's part in a constant expression as in the program: its own operators run, its address is the part's, and what is assigned to it changes the part alone; silent until 2026-12-29: the base's operator[] of such a call was the derived class's, and a pointer to it was the object's address
+// factorio: none
+extern "C" i32 printf(const char* format, ...);
+
+struct Base
+{
+  i32 own = 1;
+  constexpr i32 operator[](i32 a) const { return a + this.own; }
+};
+
+struct Other
+{
+  i32 first = 7;
+};
+
+struct Derived : Other, Base
+{
+  i32 own = 2;
+  constexpr i32 operator[](i32 a) const { return a * 100; }
+  constexpr const Base& base() const { return this; }
+  constexpr Base& changed() { return this; }
+};
+
+struct Holder
+{
+  Derived d;
+  constexpr const Base& operator*() const { return this.d; }
+  constexpr Base& operator()() { return this.d; }
+};
+
+private constexpr const Base& baseOf(const Derived& d) { return d; }
+private constexpr Base& changedOf(Derived& d) { return d; }
+private constexpr const Base& through(const Derived& d) { return baseOf(d); }
+private constexpr const Base& either(const Derived& a, const Derived& b, bool first) { return first ? a : b; }
+private constexpr i32 at(const Base& b, i32 a) { return b[a]; }
+
+private constexpr i32 whole(const Derived& d) { return d.first * 100 + d.own * 10 + d.Base::own; }
+
+private constexpr i32 form(i32 which)
+{
+  Derived d;
+  Holder h;
+  Base other;
+  other.own = 5;
+  switch (which)
+  {
+    case 0: return d.base()[3] * 100 + baseOf(d)[3] * 10 + through(d)[3];
+    case 1: return either(d, h.d, true)[3] * 100 + (*h)[3] * 10 + h()[3];
+    case 2: return at(baseOf(d), 3);
+    case 3:
+    {
+      const Base& part = baseOf(d);
+      const Base* pointer = &d.base();
+      return part[3] * 100 + (*pointer)[3] * 10 + i32(pointer == static_cast<const Base*>(&d));
+    }
+    case 4: return [](const Derived& x) -> const Base& { return x; }(d)[3];
+    case 5: d.changed() = other; return whole(d);
+    case 6: h() = other; return whole(h.d);
+    case 7: changedOf(d) = Base{}; ++changedOf(d).own; return whole(d);
+    default: std::swap(changedOf(d), other); return whole(d) * 10 + other.own;
+  }
+}
+
+private template<i32 N> constexpr i32 constant = form(N);
+
+i32 main()
+{
+  i32 which = 0;
+  for (i32 c : {constant<0>, constant<1>, constant<2>, constant<3>, constant<4>, constant<5>, constant<6>, constant<7>, constant<8>})
+  {
+    printf("%d %d\n", form(which), c);
+    ++which;
+  }
+  return 0;
+}

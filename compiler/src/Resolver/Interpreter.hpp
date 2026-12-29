@@ -542,6 +542,8 @@
   // The path from an object of class from to its base subobject of class to (`OptionalMapPosition`
   // given where a `MapPosition` is wanted: slicing), or nullopt when to is no base of from.
   std::optional<ConstPath> constBasePath(const Ty* from, const Ty* to, int depth);
+  // The same of an object's class have and a class or a closure, which a class may derive from, want; nullopt for other types.
+  std::optional<ConstPath> constPartPath(const Ty* have, const Ty* want, int depth);
   // `Right::x` of an object: the path to the part of the qualifier's class, moving objectType to
   // it (the empty path, objectType as it is, for no such qualifier: a base there twice needs it).
   // (throughObject: `object.Right::x`, whose class names Right before the code around does: memberQualifier)

@@ -4646,6 +4646,11 @@ auto GlobalScope::Impl::constBasePath(const Ty* from, const Ty* to, int depth) -
   return found;
 }
 
+auto GlobalScope::Impl::constPartPath(const Ty* have, const Ty* want, int depth) -> std::optional<ConstPath>
+{
+  return have && have->kind == TyKind::Class && isObjectType(want) ? constBasePath(have, want, depth) : std::nullopt;
+}
+
 auto GlobalScope::Impl::constQualifierPath(const Ty*& objectType, const QualifiedName& name, const TypeContext& ctx, int depth, bool throughObject)
   -> ConstPath
 {
@@ -18671,6 +18676,18 @@ auto GlobalScope::Impl::constStatementIn(Stmt* s, const TypeContext& ctx, std::v
         ConstPlace resolved = constResolve(*at);
         resolved.type = at->type;
         resolved.bits = at->bits;
+        // `const Base& base() const { return this; }`: the base's part of the object. (Until 2026-12-29 the place of all of it:
+        // `derived.base()[3]` ran the derived class's own operator[], silently, and `derived.base() = other;` was no constant.)
+        const Ty* const have = at->type ? types.unqualified(types.stripRef(at->type)) : nullptr;
+        const Ty* const returned = ctx.returnType && ctx.returnType->isReference() ? ctx.returnType : nullptr;
+        const Ty* const want = returned ? types.unqualified(types.stripRef(returned)) : nullptr;
+        if (have != want)
+          if (const std::optional<ConstPath> base = constPartPath(have, want, depth + 1))
+          {
+            resolved.path.append(base->begin(), base->end());
+            resolved.type = want;
+            resolved.bits = 0;
+          }
         if (resolved.env == ctx.env)
         {
           // A reference parameter holding its argument's value (`max(1, 2)`'s): that value, which
