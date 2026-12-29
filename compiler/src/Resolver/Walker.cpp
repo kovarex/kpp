@@ -101,7 +101,35 @@ auto GlobalScope::Impl::Walker::untypedPart(Expr* e) const -> Expr*
       for (const NamePart& part : static_cast<NameExpr*>(n)->name.parts)
         told = told && std::none_of(part.templateArgs.begin(), part.templateArgs.end(), [&](Node* a) { return impl.namesOpen(a, here); });
   }, apart);
-  return told ? found : nullptr;
+  return told && !waitsForParameter(found) ? found : nullptr;
+}
+
+auto GlobalScope::Impl::Walker::waitsForParameter(Node* n) const -> bool
+{
+  // (in a probe and under a substitution a parameter without an argument is one that nothing deduced: nobody asks again)
+  const Decl* const parameter = probing || substituting ? nullptr : unboundParameter();
+  if (!parameter)
+    return false;
+  const auto under = [&](const Decl* d) { return d && d->file == parameter->file && d->token >= parameter->token && d->token <= n->token; };
+  const auto declaredUnder = [&](const auto& self, const Ty* t, int depth) -> bool
+  {
+    if (!t || depth > 16)
+      return false;
+    const bool declared = (t->kind == TyKind::Class || t->kind == TyKind::Enum || t->kind == TyKind::Lambda) && under(t->decl);
+    return declared || self(self, t->inner, depth + 1) || std::any_of(t->args.begin(), t->args.end(), [&](const Ty* a) { return self(self, a, depth + 1); });
+  };
+  bool waits = false;
+  forEachNode(n, [&](Node* x)
+  {
+    const Ty* t = x->kind >= NodeKind::NameExpr ? static_cast<Expr*>(x)->ty : nullptr;
+    const QualifiedName* name = x->kind == NodeKind::NamedType ? &static_cast<NamedType*>(x)->name : x->kind == NodeKind::NameExpr ? &static_cast<NameExpr*>(x)->name : nullptr;
+    const Decl* named = !waits && name && !name->global && !name->parts.empty() ? locals.find(name->parts[0].symbol) : nullptr;
+    const bool object = named && (named->kind == NodeKind::ParamDecl || (named->kind == NodeKind::VariableDecl && !(named->flags & DF_Typedef)));
+    // (a function template's name has the template's own type)
+    waits = waits || (t && t->kind != TyKind::Function && types.isDependent(t)) || declaredUnder(declaredUnder, t, 0) ||
+            (under(named) && (!object || !t || Impl::mentionsUnknown(t)));
+  });
+  return waits;
 }
 
 // Whether an enumerator's value needs its own, by the enumerators of its enumeration that it names.
@@ -1133,7 +1161,7 @@ auto GlobalScope::Impl::Walker::reportUndeclared(const QualifiedName& name, uint
   // `decltype(object->AsShared())::Mode` in a template's own walk, the operand having no type there (a member of an object
   // whose type depends on the template's parameters): its instances judge the name, in the class the operand has there.
   // (Until 2026-12-01 "'Mode' is not declared", Unreal's TDelegate::CreateSP.)
-  if (name.typeQualifier && inGenericTemplate() && !activeSubst)
+  if (name.typeQualifier && (activeSubst ? waitsForParameter(name.typeQualifier) : inGenericTemplate()))
     if (const Ty* q = typeOf(name.typeQualifier); !q || !q->isKnown() || types.isDependent(q))
       return;
   // What the code generator implements by name, macros of the C headers: va_start and its kin,
@@ -23196,12 +23224,12 @@ auto GlobalScope::Impl::Walker::signatureFromWalk(FunctionDecl* f) -> bool
   return found;
 }
 
-auto GlobalScope::Impl::Walker::inGenericTemplate() const -> bool
+auto GlobalScope::Impl::Walker::unboundParameter() const -> const Decl*
 {
   for (const LocalStack::Item& item : locals.items)
     if (item.decl && item.decl->kind == NodeKind::TemplateParamDecl && (!activeSubst || !activeSubst->find(item.decl)))
-      return true;
-  return false;
+      return item.decl;
+  return nullptr;
 }
 
 auto GlobalScope::Impl::Walker::replacedBySpecialization(Decl* d) -> bool
@@ -27222,7 +27250,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         auto* named = inner && inner->kind == NodeKind::NamedType ? static_cast<NamedType*>(inner) : nullptr;
         Decl* r = named && named->sizeofOperand ? named->resolved : nullptr;
         if (r && (r->kind == NodeKind::ParamDecl || (r->kind == NodeKind::VariableDecl && !(r->flags & DF_Typedef))))
-          if (const Ty* element = typeOf(z->type); !element || !element->isKnown())
+          if (const Ty* element = typeOf(z->type); (!element || !element->isKnown()) && !waitsForParameter(z->type))
           {
             std::string name(symbols.name(named->name.last().symbol));
             std::string op = z->sizeofKind == Kw::alignof_ ? "alignof" : "sizeof";

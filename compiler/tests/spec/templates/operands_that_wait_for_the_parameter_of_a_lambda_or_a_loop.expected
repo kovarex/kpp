@@ -1,0 +1,24 @@
+variables 2 4 2 4 4
+variables 2 4 6 2 true 4
+variables 8 8 8 8 8
+variables 8 8 24 8 true 8
+objects 2 4 2 2
+objects 2 2 false true
+each 2 4
+objects 8 8 8 8
+objects 8 8 false true
+each 8 8
+lambdas 2 4 6 5
+lambdas 2 42 4
+lambdas 8 8 6 5
+lambdas 8 88 8
+classes 2 4 2 24
+classes 8 8 8 88
+elements 1 4 4 1 true
+elements 2 4 4 2 true
+member first 4 1
+member second 8 8
+host 42 42 41 88
+member template 41 88
+nested 1 4 1
+nested 8 8 8

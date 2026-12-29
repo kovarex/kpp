@@ -248,9 +248,14 @@
     // nothing else is said of it. In a probe it counts as an error. Whether there is none.
     bool checkUnevaluated(Expr* operand);
     // The first part of e that has no type while each of its own parts has one; null where there is none, or where one of its own is
-    // not told yet (the variable of a `for constexpr` in a lambda). Of an expansion, in an instance, what its walk left of the first
-    // element that has one (typeOfExpansion).
+    // not told yet (the variable of a `for constexpr` in a lambda, and what that one decides: waitsForParameter). Of an expansion, in
+    // an instance, what its walk left of the first element that has one (typeOfExpansion).
     Expr* untypedPart(Expr* e) const;
+    // Whether n names something that code under unboundParameter() declares and whose type that one decides, or has a part of such a
+    // type: `n` of `auto n = pick(v);` in a generic lambda `[](auto v) { ... }`, a call of a lambda written there, a member of a class
+    // declared there. An instance walks that code once without an argument for the parameter, and then for each call's (for each
+    // element of a `for constexpr`): that walk tells what n is.
+    bool waitsForParameter(Node* n) const;
     // Why e has none: "int32 has no member 'x'".
     std::string untypedText(const Expr* e) const;
     // Whether sizeof (alignof, with alignment) of a t, or of an expression of that type, is ill-formed ([expr.sizeof] 1,
@@ -2827,7 +2832,10 @@
     // return type or a parameter's.
     static bool signatureFromWalk(FunctionDecl* f);
 
-    bool inGenericTemplate() const;
+    bool inGenericTemplate() const { return unboundParameter(); }
+    // The first of them: a parameter of the template whose own walk this is; in an instance, that of a generic lambda or of a local
+    // class's member template there, or the variable of a `for constexpr` whose body is walked before its elements.
+    const Decl* unboundParameter() const;
 
     // Whether d is in an instance of a function template that an explicit specialisation replaces
     // for these arguments (`template<> SpriteDrawOrder* DrawOrderProvider::allocate()`): that body

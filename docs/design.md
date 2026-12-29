@@ -460,10 +460,12 @@ Clang's model, one file at a time with every name declared before its use, canno
   its parts that is no expression leaves the whole without a type, whatever stands around the part.
   `sizeof(twice(host[1]))` of a Host without an `operator[]` is an error, "Host has no operator[] that takes (int32)",
   and so are `static_assert(true || host[1])` and `Count<(true ? 4 : host[1])>`; in an instance it is the instance's,
-  "(in T = Host)". In a function's type, a default template argument, a partial specialization or a requires clause such
-  a part leaves the template out, and a requirement that writes one is not met: `requires (T t) { taken(t.size()); }` of
-  a T without a `size`. `Count<(N || T::LIMIT)>*` is the type of no parameter for a T without a LIMIT, whatever N is. A
-  requires clause's `&&` and `||` alone stop at the condition that decides ([temp.constr.op]).
+  "(in T = Host)". What the parameter of a generic lambda or the variable of a `for constexpr` decides is judged with
+  each of its arguments, in an instance too. In a function's type, a default template argument, a partial specialization
+  or a requires clause such a part leaves the template out, and a requirement that writes one is not met:
+  `requires (T t) { taken(t.size()); }` of a T without a `size`. `Count<(N || T::LIMIT)>*` is the type of no parameter
+  for a T without a LIMIT, whatever N is. A requires clause's `&&` and `||` alone stop at the condition that decides
+  ([temp.constr.op]).
 - The template arguments that a call writes, and those of its class, are put into the parameters' types before the call
   deduces the others ([temp.arg.explicit] 3): `take<Host>(with)` of a `take(typename T::template With<U>*)` takes a
   `Host::With<i32>*` and makes U an i32.

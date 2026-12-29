@@ -1,0 +1,168 @@
+// spec: what the parameter of a generic lambda, the variable of a `for constexpr` or the parameter of a member template decides has its type once that parameter has an argument, in an instance of a template as in plain code: variables, calls of closures, members of a local class, and every size, decltype, noexcept and constant made of them
+// factorio: none; on 2026-12-29, in release 0.2.3609 and the next, nearly every such line of an instance was an error, `sizeof(n + 1)` of `auto n = pick(value);` for example, "an expression here has no type"; until then `sizeof(three[0])` of a `decltype(n) three[3]`, `sizeof(box[0])` and `&decltype(box)::held` were one
+// The same operand is an i8, an i16, an i64 by the overload that the parameter's type chooses.
+i8 pick(i8 value) { return value; }
+i16 pick(i16 value) { return value; }
+i64 pick(i64 value) { return value; }
+constexpr i8 twice(i8 value) { return i8(value * 2); }
+constexpr i16 twice(i16 value) { return i16(value * 2); }
+constexpr i64 twice(i64 value) { return value * 2; }
+template<i32 N> struct Num { static constexpr i32 value = N; };
+template<typename T> struct Box
+{
+  T held = T(1);
+  using Type = T;
+  constexpr T get() const { return this.held; }
+  constexpr T operator[](i32) const { return this.held; }
+};
+Box<i8> boxed(i8) { return {}; }
+Box<i16> boxed(i16) { return {}; }
+Box<i64> boxed(i64) { return {}; }
+struct Pair
+{
+  i8 first = 1;
+  i64 second = 2;
+};
+
+template<typename T> void variables()
+{
+  const auto show = [](auto value)
+  {
+    auto n = pick(value);
+    auto* p = &n;
+    auto& r = n;
+    decltype(n) m = n;
+    decltype(n + n) both = n + m;
+    decltype(n) three[3] = {n, m, r};
+    std::println("variables ", sizeof(n), " ", sizeof(n + 1), " ", sizeof(*p), " ", sizeof(p[0] + 1), " ", sizeof(r + 1));
+    std::println("variables ", sizeof(m), " ", sizeof(both), " ", sizeof(three), " ", sizeof(three[0]), " ", noexcept(n + 1), " ",
+                 Num<i32(sizeof(n + n))>::value);
+  };
+  show(T(1));
+  show(i64(1));
+}
+
+template<typename T> void objects()
+{
+  const auto show = [](auto value)
+  {
+    auto box = boxed(value);
+    using Of = decltype(box);
+    Of other;
+    auto member = &decltype(box)::held;
+    std::Vector<decltype(box.get())> list;
+    list.push_back(box.held);
+    std::println("objects ", sizeof(box.held), " ", sizeof(box.get() + 1), " ", sizeof(box[0]), " ", sizeof(other.held));
+    std::println("objects ", sizeof(box.*member), " ", sizeof(list[0]), " ", requires { box.none(); }, " ",
+                 requires { box.get() + 1; });
+    for (auto each : list)
+      std::println("each ", sizeof(each), " ", sizeof(each + 1));
+  };
+  show(T(1));
+  show(i64(1));
+}
+
+template<typename T> void lambdas()
+{
+  const auto show = [](auto value)
+  {
+    using Value = decltype(value);
+    auto inner = [](i32 k) { return pick(Value(k)); };
+    constexpr auto doubled = [](i32 k) { return twice(Value(k)); };
+    constexpr auto four = doubled(2);
+    decltype(inner(1)) n = inner(1);
+    auto nested = [n](auto k) { return i32(sizeof(n + 1)) * 10 + i32(sizeof(pick(k))); };
+    std::println("lambdas ", sizeof(inner(1)), " ", sizeof(n + 1), " ", Num<i32(doubled(3))>::value, " ",
+                 Num<i32(four + 1)>::value);
+    std::println("lambdas ", sizeof(doubled(1)), " ", nested(value), " ", [k = pick(value)] { return sizeof(k + 1); }());
+  };
+  show(T(1));
+  show(i64(1));
+}
+
+template<typename T> void classes()
+{
+  const auto show = [](auto value)
+  {
+    struct Local
+    {
+      decltype(pick(value)) held = 1;
+      auto get() const { return this.held; }
+      i32 size() const { return i32(sizeof(this.held)) * 10 + i32(sizeof(this.get() + 1)); }
+    };
+    Local local;
+    std::println("classes ", sizeof(local.held), " ", sizeof(Local().held + 1), " ", sizeof(local.get()), " ", local.size());
+  };
+  show(T(1));
+  show(i64(1));
+}
+
+template<typename T, typename... Ts> void elements()
+{
+  for constexpr (typename Each : types<Ts...>)
+  {
+    auto n = pick(Each(1));
+    auto inner = [](i32 k) { return pick(Each(k)); };
+    decltype(n) m = n;
+    std::println("elements ", sizeof(n), " ", sizeof(n + 1), " ", sizeof(m + n), " ", sizeof(inner(1)), " ", noexcept(n + 1));
+  }
+  T object;
+  for constexpr (auto member : members(T))
+  {
+    auto n = pick(object.[member]);
+    std::println("member ", member.name, " ", sizeof(n + 1), " ", sizeof(boxed(n).held));
+  }
+}
+
+template<typename T> struct Host
+{
+  static inline i32 shared = [](auto value) { auto n = pick(value); return i32(sizeof(n + 1) * 10 + sizeof(boxed(n)[0])); }(T(1));
+  i32 own = [](auto value) { auto n = pick(value); return i32(sizeof(n + 1) * 10 + sizeof(boxed(n).held)); }(T(1));
+  template<typename U> i32 sizes(U value) const
+  {
+    auto n = pick(value);
+    const auto more = [&](auto k) { return i32(sizeof(n + k)) * 10 + i32(sizeof(n)); };
+    return more(value);
+  }
+};
+
+template<typename T> i32 memberTemplate()
+{
+  struct Local
+  {
+    template<typename U> i32 sizes(U value) const
+    {
+      auto n = pick(value);
+      return i32(sizeof(n + 1)) * 10 + i32(sizeof(boxed(n).held));
+    }
+  };
+  return Local().sizes(T(1));
+}
+
+// A lambda in a loop in a lambda: each waits for its own.
+template<typename T> void nested()
+{
+  const auto show = [](auto value)
+  {
+    for constexpr (typename Each : types<i8, decltype(value)>)
+      [](auto inner)
+      {
+        auto n = pick(inner);
+        std::println("nested ", sizeof(n), " ", sizeof(n + 1), " ", sizeof(boxed(n).get()));
+      }(Each(1));
+  };
+  show(T(1));
+}
+
+i32 main()
+{
+  variables<i16>();
+  objects<i16>();
+  lambdas<i16>();
+  classes<i16>();
+  elements<Pair, i8, i16>();
+  std::println("host ", Host<i16>::shared, " ", Host<i16>().own, " ", Host<i16>().sizes(i8(1)), " ", Host<i16>().sizes(i64(1)));
+  std::println("member template ", memberTemplate<i8>(), " ", memberTemplate<i64>());
+  nested<i64>();
+  return 0;
+}
