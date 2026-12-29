@@ -2476,27 +2476,12 @@
       }
       if (open >= toks.size() || !toks[open].is(P::LParen))
         return;
-      uint32_t argStart = open + 1, k = open + 1;
-      for (int depth = 0; k < toks.size(); ++k)
-      {
-        const Token& tk = toks[k];
-        if (tk.is(P::LParen) || tk.is(P::LBracket) || tk.is(P::LBrace))
-          ++depth;
-        else if (tk.is(P::RParen) || tk.is(P::RBracket) || tk.is(P::RBrace))
-        {
-          if (depth-- == 0)
-            break;
-        }
-        else if (tk.is(P::Comma) && depth == 0)
-        {
-          use.args.push_back({toks[argStart].offset, endOffset(k - 1)});
-          argStart = k + 1;
-        }
-      }
-      if (k >= toks.size() || !toks[k].is(P::RParen) || k == argStart)
+      const std::vector<std::pair<uint32_t, uint32_t>> ranges = argumentRanges(open + 1);
+      if (ranges.empty() || ranges.back().second >= toks.size() || !toks[ranges.back().second].is(P::RParen) || ranges.back().first == ranges.back().second)
         return;
-      use.args.push_back({toks[argStart].offset, endOffset(k - 1)});
-      use.end = endOffset(k);
+      for (const auto& [first, end] : ranges)
+        use.args.push_back({toks[first].offset, endOffset(end - 1)});
+      use.end = endOffset(ranges.back().second);
       variantUses.push_back(std::move(use));
     }
 
