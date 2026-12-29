@@ -1,0 +1,319 @@
+// spec: a function of a class template's instance follows the edits made while the one function that asks for the instance has an error, a mistyped name, typed in the same edit or before it: the functions that call it, and the instance's table where it is virtual, are kept, and the program is whole once the name is right (docs/compile-speed.md, "Edits with errors stay incremental")
+// factorio: none; until 2026-12-30 the function went with the instance that nobody asked for, and nothing made it again: "undefined symbol: Row<Item>::width() const", referenced by Table<Item>::size() const, or by vtable.Frame<Item>, until what names it was edited
+// steps: incremental
+//--- step: the program
+struct Item { i32 id = 1; };
+using Production = Item;
+constexpr i32 LIMIT = 5;
+
+template<typename S> class Frame
+{
+public:
+  virtual ~Frame() = default;
+  virtual i32 height() const { return LIMIT + this.kept; }
+  i32 kept = 2;
+};
+template<typename S> class Row
+{
+public:
+  [[noinline]] i32 width() const { return LIMIT * 10 + this.kept; }
+  i32 kept = 3;
+};
+template<typename S> class Table
+{
+public:
+  [[noinline]] i32 size() const { return this.row.width() + 1; }
+  Row<S> row;
+};
+template<typename T> [[noinline]] i32 heightOf(const T& t) { return t.height(); }
+
+[[noinline]] i32 all()
+{
+  Frame<Production> frame;
+  Table<Production> table;
+  return heightOf(frame) * 1000 + table.size();
+}
+
+i32 main()
+{
+  std::println("", all());
+  return 0;
+}
+// expect: 7054
+//--- step: the alias mistyped, and another limit
+struct Item { i32 id = 1; };
+using Prodction = Item;
+constexpr i32 LIMIT = 6;
+
+template<typename S> class Frame
+{
+public:
+  virtual ~Frame() = default;
+  virtual i32 height() const { return LIMIT + this.kept; }
+  i32 kept = 2;
+};
+template<typename S> class Row
+{
+public:
+  [[noinline]] i32 width() const { return LIMIT * 10 + this.kept; }
+  i32 kept = 3;
+};
+template<typename S> class Table
+{
+public:
+  [[noinline]] i32 size() const { return this.row.width() + 1; }
+  Row<S> row;
+};
+template<typename T> [[noinline]] i32 heightOf(const T& t) { return t.height(); }
+
+[[noinline]] i32 all()
+{
+  Frame<Production> frame;
+  Table<Production> table;
+  return heightOf(frame) * 1000 + table.size();
+}
+
+i32 main()
+{
+  std::println("", all());
+  return 0;
+}
+// error: .kpp:28: error: 'Production' is not declared
+// error: .kpp:29: error: 'Production' is not declared
+//--- step: the alias right again
+struct Item { i32 id = 1; };
+using Production = Item;
+constexpr i32 LIMIT = 6;
+
+template<typename S> class Frame
+{
+public:
+  virtual ~Frame() = default;
+  virtual i32 height() const { return LIMIT + this.kept; }
+  i32 kept = 2;
+};
+template<typename S> class Row
+{
+public:
+  [[noinline]] i32 width() const { return LIMIT * 10 + this.kept; }
+  i32 kept = 3;
+};
+template<typename S> class Table
+{
+public:
+  [[noinline]] i32 size() const { return this.row.width() + 1; }
+  Row<S> row;
+};
+template<typename T> [[noinline]] i32 heightOf(const T& t) { return t.height(); }
+
+[[noinline]] i32 all()
+{
+  Frame<Production> frame;
+  Table<Production> table;
+  return heightOf(frame) * 1000 + table.size();
+}
+
+i32 main()
+{
+  std::println("", all());
+  return 0;
+}
+// expect: 8064
+//--- step: mistyped where it is used, and the first limit
+struct Item { i32 id = 1; };
+using Production = Item;
+constexpr i32 LIMIT = 5;
+
+template<typename S> class Frame
+{
+public:
+  virtual ~Frame() = default;
+  virtual i32 height() const { return LIMIT + this.kept; }
+  i32 kept = 2;
+};
+template<typename S> class Row
+{
+public:
+  [[noinline]] i32 width() const { return LIMIT * 10 + this.kept; }
+  i32 kept = 3;
+};
+template<typename S> class Table
+{
+public:
+  [[noinline]] i32 size() const { return this.row.width() + 1; }
+  Row<S> row;
+};
+template<typename T> [[noinline]] i32 heightOf(const T& t) { return t.height(); }
+
+[[noinline]] i32 all()
+{
+  Frame<Prodction> frame;
+  Table<Prodction> table;
+  return heightOf(frame) * 1000 + table.size();
+}
+
+i32 main()
+{
+  std::println("", all());
+  return 0;
+}
+// error: .kpp:28: error: 'Prodction' is not declared
+// error: .kpp:29: error: 'Prodction' is not declared
+//--- step: right again
+struct Item { i32 id = 1; };
+using Production = Item;
+constexpr i32 LIMIT = 5;
+
+template<typename S> class Frame
+{
+public:
+  virtual ~Frame() = default;
+  virtual i32 height() const { return LIMIT + this.kept; }
+  i32 kept = 2;
+};
+template<typename S> class Row
+{
+public:
+  [[noinline]] i32 width() const { return LIMIT * 10 + this.kept; }
+  i32 kept = 3;
+};
+template<typename S> class Table
+{
+public:
+  [[noinline]] i32 size() const { return this.row.width() + 1; }
+  Row<S> row;
+};
+template<typename T> [[noinline]] i32 heightOf(const T& t) { return t.height(); }
+
+[[noinline]] i32 all()
+{
+  Frame<Production> frame;
+  Table<Production> table;
+  return heightOf(frame) * 1000 + table.size();
+}
+
+i32 main()
+{
+  std::println("", all());
+  return 0;
+}
+// expect: 7054
+//--- step: mistyped
+struct Item { i32 id = 1; };
+using Production = Item;
+constexpr i32 LIMIT = 5;
+
+template<typename S> class Frame
+{
+public:
+  virtual ~Frame() = default;
+  virtual i32 height() const { return LIMIT + this.kept; }
+  i32 kept = 2;
+};
+template<typename S> class Row
+{
+public:
+  [[noinline]] i32 width() const { return LIMIT * 10 + this.kept; }
+  i32 kept = 3;
+};
+template<typename S> class Table
+{
+public:
+  [[noinline]] i32 size() const { return this.row.width() + 1; }
+  Row<S> row;
+};
+template<typename T> [[noinline]] i32 heightOf(const T& t) { return t.height(); }
+
+[[noinline]] i32 all()
+{
+  Frame<Prodction> frame;
+  Table<Prodction> table;
+  return heightOf(frame) * 1000 + table.size();
+}
+
+i32 main()
+{
+  std::println("", all());
+  return 0;
+}
+// error: .kpp:28: error: 'Prodction' is not declared
+// error: .kpp:29: error: 'Prodction' is not declared
+//--- step: another limit meanwhile
+struct Item { i32 id = 1; };
+using Production = Item;
+constexpr i32 LIMIT = 7;
+
+template<typename S> class Frame
+{
+public:
+  virtual ~Frame() = default;
+  virtual i32 height() const { return LIMIT + this.kept; }
+  i32 kept = 2;
+};
+template<typename S> class Row
+{
+public:
+  [[noinline]] i32 width() const { return LIMIT * 10 + this.kept; }
+  i32 kept = 3;
+};
+template<typename S> class Table
+{
+public:
+  [[noinline]] i32 size() const { return this.row.width() + 1; }
+  Row<S> row;
+};
+template<typename T> [[noinline]] i32 heightOf(const T& t) { return t.height(); }
+
+[[noinline]] i32 all()
+{
+  Frame<Prodction> frame;
+  Table<Prodction> table;
+  return heightOf(frame) * 1000 + table.size();
+}
+
+i32 main()
+{
+  std::println("", all());
+  return 0;
+}
+// error: .kpp:28: error: 'Prodction' is not declared
+// error: .kpp:29: error: 'Prodction' is not declared
+//--- step: right at last
+struct Item { i32 id = 1; };
+using Production = Item;
+constexpr i32 LIMIT = 7;
+
+template<typename S> class Frame
+{
+public:
+  virtual ~Frame() = default;
+  virtual i32 height() const { return LIMIT + this.kept; }
+  i32 kept = 2;
+};
+template<typename S> class Row
+{
+public:
+  [[noinline]] i32 width() const { return LIMIT * 10 + this.kept; }
+  i32 kept = 3;
+};
+template<typename S> class Table
+{
+public:
+  [[noinline]] i32 size() const { return this.row.width() + 1; }
+  Row<S> row;
+};
+template<typename T> [[noinline]] i32 heightOf(const T& t) { return t.height(); }
+
+[[noinline]] i32 all()
+{
+  Frame<Production> frame;
+  Table<Production> table;
+  return heightOf(frame) * 1000 + table.size();
+}
+
+i32 main()
+{
+  std::println("", all());
+  return 0;
+}
+// expect: 9074

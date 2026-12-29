@@ -65,6 +65,7 @@ struct CodegenSession
   // names that went for them, which no text may have once the build is done.
   std::vector<std::pair<FunctionDecl*, std::string>> renamed;
   std::vector<std::string> oldNames;
+  NameKeySet wentWithInstance; // the functions that a build's rounds dropped with their class instances (goesWithInstance)
 };
 
 void CodegenSessionDeleter::operator()(CodegenSession* session) const
@@ -4160,6 +4161,7 @@ CodegenResult rebuildLLVM(CodegenSession& session, const std::vector<FunctionDec
   if (!session.emitters.empty())
     session.emitters[0]->global.countSetAside();
   session.oldNames.clear();
+  session.wentWithInstance.clear();
   std::vector<std::string> unreached;
   std::vector<const Ty*> unused;
   CodegenResult out = rebuildModules(session, changedBodies, movedLines, movedPositions, replaced, replacedLambdas, added, removed, changedLayouts, readingLayouts,
@@ -4192,6 +4194,20 @@ CodegenResult rebuildLLVM(CodegenSession& session, const std::vector<FunctionDec
     session.usable = false;
     out = CodegenResult();
     out.declined = "the functions made on demand that no text reaches did not end" + (unreached.empty() ? std::string() : " (" + unreached.front() + ")");
+  }
+  // A function that went with its class's instance and that a text that stays names all the same: a later build that reaches this text
+  // would find no such function.
+  erase_if(session.wentWithInstance, [&](const std::string& name) { return session.shared->requested.contains(name); });
+  if (rebuilt && !session.wentWithInstance.empty())
+  {
+    auto onParts = [&](size_t parts, const auto& work) { forEachOnThreads(std::min(session.threads, 16u), parts, work); };
+    if (const NameKeySet named = namedByKept(*session.shared, session.wentWithInstance, {}, onParts); !named.empty())
+    {
+      rebuilt = false;
+      session.usable = false;
+      out = CodegenResult();
+      out.declined = "a text that stays names " + *std::min_element(named.begin(), named.end()) + ", which went with its class's instance";
+    }
   }
   out.droppedUnreached = dropped;
   if (rebuilt && !session.emitters.empty())
@@ -5813,6 +5829,57 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         return true;
     return false;
   };
+  // But in a build with errors the texts that stay name it, those of the functions made for these instances and the instances' tables, and
+  // the instance is asked for again once the function that asked for it is right. So there it is emitted again, as any other function
+  // made on demand that such a build keeps, where each declaration that it is made of is one of the program's now: the instance asked for
+  // then is the same one. (One made of a declaration that is no more, `&A::w` above, goes; rebuildLLVM asks whether a text that stays
+  // names it.) Until 2026-12-30 it went here too, and nothing made it again: `using Prodction = Item;`, a mistyped name, in the same
+  // edit as another value of a constant that `Row<Item>::width` reads gave a program that did not link once the name was right
+  // ("undefined symbol: Row<Item>::width() const", named by the kept Table<Item>::size, or by the table of a class with virtual
+  // functions), or whose module LLVM refused ("use of undefined value"), until the next edit of what names it; spec
+  // kpp/server_instance_of_a_function_with_an_error_follows_the_edits_of_that_time.
+  const bool failedChecks = !goneInstances.empty() && e.global.hasCheckerErrors();
+  auto declaredNow = [](const Decl* d)
+  {
+    auto among = [&](const Span<Decl*>& list) { return std::find(list.data, list.data + list.count, d) != list.data + list.count; };
+    for (; d; d = d->parent)
+    {
+      const Decl* in = d->parent;
+      if (in ? in->kind == NodeKind::FunctionDecl : d->kind == NodeKind::TemplateParamDecl)
+        return true; // (a function's local: goneDecl and goneClasses find those that go)
+      if (!in ? !d->file || !among(d->file->decls)
+              : in->kind == NodeKind::ClassDecl       ? !among(static_cast<const ClassDecl*>(in)->members)
+                : in->kind == NodeKind::NamespaceDecl ? !among(static_cast<const NamespaceDecl*>(in)->decls)
+                                                      : in->kind != NodeKind::EnumDecl || (!among(static_cast<const EnumDecl*>(in)->members) &&
+                                                                                           !among(static_cast<const EnumDecl*>(in)->enumerators)))
+        return false;
+    }
+    return true;
+  };
+  std::unordered_map<const Ty*, bool> standsIn;
+  std::function<bool(const Ty*)> typeStands = [&](const Ty* t)
+  {
+    if (!t)
+      return true;
+    if (auto known = standsIn.find(t); known != standsIn.end())
+      return known->second;
+    standsIn[t] = true;
+    bool stands = (e.isLambda(t) || declaredNow(t->decl)) && typeStands(t->inner);
+    for (const Ty* a : t->args)
+      stands = stands && typeStands(a);
+    return standsIn[t] = stands;
+  };
+  auto goesWithInstance = [&](const Instantiation& inst)
+  {
+    if (!forGoneInstance(inst))
+      return false;
+    if (!failedChecks || !typeStands(inst.classTy))
+      return true;
+    for (const auto& pair : inst.args.pairs)
+      if (!typeStands(pair.second))
+        return true;
+    return false;
+  };
   // An instance made for the closure of a lambda whose writer is emitted again for its moved lines alone (the same closure,
   // sameClosures): it owns the instances of the lambda's generic call operator it asked for (`f::__lambda_..._0::operator()<int32>`,
   // asked for by `applyAll<closure>`'s calls), whose lines are the writer's: emitted again with them, as their owner's emission
@@ -6119,7 +6186,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       bool layoutDropped = layoutsGo && usesDropped(d);
       bool again = forOld || inlinesEdited || instanceOfEdited(d) || layoutDropped || (local && d.asked.hasLambda && forMovedClosure(*d.emitted)) ||
                    positionsMovedIn.holdsOwnerOf(d);
-      forOld = forOld || (again && forGoneInstance(*d.emitted)); // (dropped, not emitted again: see forGoneInstance)
+      forOld = forOld || (again && goesWithInstance(*d.emitted)); // (dropped, not emitted again: see forGoneInstance)
       if (again)
       {
         // Its own definition, emitted again with the body it had (a layout it used changed, a body it inlined was edited, a
@@ -6149,6 +6216,8 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         else
         {
           releaseName(d.name);
+          if (goesWithInstance(*d.emitted))
+            session.wentWithInstance.insert(d.name);
           if (const StructInfo* info = d.emitted->classTy ? layoutFor(d.emitted->classTy) : nullptr; info && info->polymorphic && mayBeSlot(d.emitted->f))
             polymorphicDropped.push_back({e.types.unqualified(d.emitted->classTy), d.name});
         }
@@ -6382,9 +6451,11 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     for (auto& [name, inst] : erroredInstances)
     {
       const bool templateGone = std::find(removed.begin(), removed.end(), inst.f) != removed.end() || renamedTemplates.count(inst.f) || goneDecl(inst.f);
-      if (!templateGone && (forGoneClass(inst) || forGoneInstance(inst) || forOldClosure(inst)))
+      if (!templateGone && (forGoneClass(inst) || goesWithInstance(inst) || forOldClosure(inst)))
       {
         releaseName(name); // (made for the new class, or the new lambda, by its first use)
+        if (goesWithInstance(inst))
+          session.wentWithInstance.insert(name);
         continue;
       }
       if (!owners.insert(name).second)

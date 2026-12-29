@@ -753,7 +753,9 @@ value), whose code is there all the same. What the checker found wrong in an ins
 and constants that use the copy: after each edit the uses of the wrong ones are looked for among what the program is
 made of now, and where one counts no more, codegen runs in full. In a build with errors, what the functions use that
 no text reaches counts for nothing: one with such a use goes as an instance with an error does, the code of the others
-stays until the first build without one, and what they use counts again in a build whose text reaches them. A copy
+stays until the first build without one, and what they use counts again in a build whose text reaches them. Until then
+that code follows the edits as all other code does, also that of a class instance which nothing asks for while a
+function has an error (`Frame<Item>`, its name mistyped where it is used): asked for again, it is whole. A copy
 that a constant ran and an edit has checked again counts by that constant still, though the edit changed only what a
 branch that the constant did not take reads. A check (`--check`, an editor's) with the checker's errors generates no
 code, its kept session left as it was: codegen keeps no session across an error that follows from a checker's, so that
