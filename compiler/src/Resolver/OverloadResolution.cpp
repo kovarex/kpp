@@ -6369,7 +6369,6 @@ auto GlobalScope::Impl::checkCFunctionTypes() -> void
                                " here and " + types.toString(firstType, &symbols) + " at " + locationOf(first->file, first->token));
     }
   }
-  cFunctions.clear();
 }
 
 auto GlobalScope::Impl::closureCall(const Ty* lambdaTy) -> ClosureCall*

@@ -769,28 +769,20 @@ void GlobalScope::finishIndex(unsigned threads)
   // A later declaration of an extern "C" function with its parameter types is that function, with
   // C linkage; an overload (`float sqrtf2(float)` beside C's `double sqrtf2(double)`) is not.
   for (auto& [c, e] : impl->externCRedeclarations)
-  {
-    const Ty* ct = impl->declaredTypeOf(c, nullptr, 0);
-    const Ty* et = impl->declaredTypeOf(e, nullptr, 0);
-    if (ct && et && ct->isKnown() && ct->kind == TyKind::Function && et->kind == TyKind::Function && ct->args.size() == et->args.size())
+    if (impl->redeclaresC(c, e))
     {
-      bool same = true;
-      for (size_t i = 0; i < ct->args.size(); ++i)
-        same = same && impl->types.unqualified(ct->args[i]) == impl->types.unqualified(et->args[i]);
-      if (same)
-      {
-        e->flags |= DF_ExternC;
-        // (its type, kept above, is a C function's now: one that takes or returns a class by value passes it as C does. Until
-        // 2026-12-22 the kept one stayed, so that the two were an overload set, ambiguous in every call and in `&name`)
-        e->cachedType.store(nullptr, std::memory_order_release);
-      }
+      e->flags |= DF_ExternC;
+      // (its type, kept above, is a C function's now: one that takes or returns a class by value passes it as C does. Until
+      // 2026-12-22 the kept one stayed, so that the two were an overload set, ambiguous in every call and in `&name`)
+      e->cachedType.store(nullptr, std::memory_order_release);
     }
-  }
-  impl->externCRedeclarations.clear();
   // A C function is one function whatever namespace declares it (C++ [dcl.link] 6), so two
   // declarations of one name with two types (a header's and the library's) are an error, never two
   // overloads a call chooses between.
   impl->checkCFunctionTypes();
+  impl->linkCFunctions();
+  impl->cFunctions.clear();
+  impl->externCRedeclarations.clear();
   // An out-of-line member definition that matches no declaration of its class is an error, as in
   // C++: never a definition silently dropped (its calls would fail only at link time). So is one of no class at all: until
   // 2026-12-22 `void Missing::f() {...}` was a function that nothing could name, silently, and `i32 Known::missing = 3;` a variable.
@@ -930,13 +922,15 @@ void GlobalScope::settleDefaulted(FunctionDecl* def)
 // that adds one sees it too (and C++ rejects that call). Until 2026-11-06 no declaration took `f()`.
 void GlobalScope::mergeDefaultArguments(FunctionDecl* f)
 {
-  Decl* definition = definitionOf(f);
+  // (a C function's definition in another namespace, linkCFunctions, has default arguments of its own: [dcl.fct.default] 4)
+  auto defined = [&](Decl* d) { return impl->cDefinitions.count(d) ? f : definitionOf(d); };
+  Decl* definition = defined(f);
   std::vector<FunctionDecl*> declarations;
   auto add = [&](Decl* d)
   {
     if (d->kind != NodeKind::FunctionDecl || d->file != f->file || static_cast<FunctionDecl*>(d)->params.size() != f->params.size())
       return;
-    if (definitionOf(d) == definition && std::find(declarations.begin(), declarations.end(), d) == declarations.end())
+    if (defined(d) == definition && std::find(declarations.begin(), declarations.end(), d) == declarations.end())
       declarations.push_back(static_cast<FunctionDecl*>(d));
   };
   add(f);
@@ -3106,6 +3100,9 @@ Decl* GlobalScope::definitionOf(Decl* d)
           if (alike.size() == 1 || (qualified && !alike.empty()))
             return alike[0];
         }
+      // (of C linkage, and defined in another namespace: linkCFunctions)
+      if (auto it = impl->cDefinitions.find(f); it != impl->cDefinitions.end())
+        return it->second;
     }
     return f;
   }
@@ -7409,7 +7406,10 @@ bool GlobalScope::indexFunctions(const std::vector<FunctionDecl*>& added)
   }
   impl->sortAdded(names, attached); // in declaration order, as finishIndex leaves them
   impl->forgetMergedOverloads();
-  return whole;
+  // One that declares a C function again is C's (finishIndex), and the callers of the name in every namespace call it: a build
+  // from scratch. Until 2026-12-29 it was followed as another function, which only the calls in its own namespace reached, silently
+  // (spec kpp/server_c_function_defined_by_an_edit_is_every_namespace_s).
+  return !impl->redeclaredC() && whole;
 }
 
 void GlobalScope::indexGraftedBody(FunctionDecl* f)

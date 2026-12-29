@@ -1,0 +1,76 @@
+// spec: a function of C linkage is one function whatever namespaces declare it ([dcl.link] 6), its definition in one of them everyone's: an exception that leaves it runs the destructors of its callers in the others, a constant there may call it, and each namespace's default arguments are its own
+// factorio: none; until 2026-12-29 a call through another namespace's declaration was one into C code, which does not throw: the caller's destructors did not run, silently (found by Blender's debug build, whose Mantaflow declares and defines its functions so)
+class Noted
+{
+public:
+  Noted(const char* name) { this.name = name; }
+  ~Noted() { std::println("~", this.name); }
+  const char* name;
+};
+
+extern "C" void fails(i32 n);
+
+namespace one
+{
+  extern "C"
+  {
+    void fails(i32 n);
+    constexpr i32 twice(i32 n);
+    i32 sum(i32 a, i32 b = 10);
+  }
+  [[noinline]] void calls(i32 n)
+  {
+    Noted noted("one's");
+    fails(n);
+    std::println("after ", n);
+  }
+  static_assert(twice(4) == 8);
+  i32 total() { return sum(1); }
+}
+
+namespace two
+{
+  extern "C"
+  {
+    void fails(i32 n)
+    {
+      if (n > 1)
+        throw std::RuntimeError("it failed");
+    }
+    constexpr i32 twice(i32 n) { return n * 2; }
+    i32 sum(i32 a, i32 b = 20) { return a + b; }
+  }
+  i32 total() { return sum(1); }
+}
+
+[[noinline]] void calls(i32 n)
+{
+  Noted noted("the global scope's");
+  fails(n);
+  std::println("after ", n);
+}
+
+i32 main()
+{
+  for (i32 n = 1; n <= 2; ++n)
+  {
+    try
+    {
+      one::calls(n);
+    }
+    catch (const std::RuntimeError& e)
+    {
+      std::println("caught: ", e.what());
+    }
+    try
+    {
+      calls(n);
+    }
+    catch (const std::RuntimeError& e)
+    {
+      std::println("caught: ", e.what());
+    }
+  }
+  std::println(one::total(), " ", two::total(), " ", &one::fails == &two::fails && &one::fails == &fails);
+  return 0;
+}

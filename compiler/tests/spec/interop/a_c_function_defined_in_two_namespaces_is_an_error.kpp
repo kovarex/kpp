@@ -1,0 +1,14 @@
+// spec: a second definition of a C function is an error wherever it stands: two namespaces' functions of C linkage and one name are one function ([dcl.link] 6)
+// factorio: none; until 2026-12-29 the message was LLVM's, "invalid redefinition of function 'twice'", or the linker's
+// error: a_c_function_defined_in_two_namespaces_is_an_error.kpp:11: error: the C function twice is defined twice (first at line 6)
+namespace one
+{
+  extern "C" i32 twice(i32 n) { return n * 2; }
+}
+namespace two
+{
+  extern "C" i32 twice(i32 n);
+  i32 twice(i32 n) { return n + n; } // (C's, as the declaration before it says)
+}
+
+i32 main() { return one::twice(1) - two::twice(1); }

@@ -1,0 +1,62 @@
+// spec: a compile server's build whose edit defines a function beside its `extern "C"` declaration, without writing `extern "C"` again, makes it C's as a build from scratch does: the one that every namespace's declaration of the name calls; an overload of other parameters stays a function of its own
+// factorio: none; until 2026-12-29 the edit was followed as one that adds another function, which the calls in its own namespace reached and no other: "undefined symbol: number", or a C library's function of the name called there, silently
+//--- step: declared alone
+extern "C" i32 number(i32 n);
+namespace other
+{
+  extern "C" i32 number(i32 n);
+  i32 get(i32 n) { return n; }
+}
+i32 get(i32 n) { return n; }
+i32 main()
+{
+  std::println(get(1), " ", other::get(2));
+  return 0;
+}
+// expect: 1 2
+//--- step: defined beside the declaration
+extern "C" i32 number(i32 n);
+namespace other
+{
+  extern "C" i32 number(i32 n);
+  i32 get(i32 n) { return number(n); }
+}
+i32 number(i32 n) { return n * 10; }
+i32 get(i32 n) { return number(n); }
+i32 main()
+{
+  std::println(get(1), " ", other::get(2));
+  return 0;
+}
+// expect: 10 20
+//--- step: another body
+extern "C" i32 number(i32 n);
+namespace other
+{
+  extern "C" i32 number(i32 n);
+  i32 get(i32 n) { return number(n); }
+}
+i32 number(i32 n) { return n * 100; }
+i32 get(i32 n) { return number(n); }
+i32 main()
+{
+  std::println(get(1), " ", other::get(2));
+  return 0;
+}
+// expect: 100 200
+//--- step: and an overload
+extern "C" i32 number(i32 n);
+namespace other
+{
+  extern "C" i32 number(i32 n);
+  i32 get(i32 n) { return number(n); }
+}
+i32 number(i32 n) { return n * 100; }
+f64 number(f64 x) { return x + 0.5; }
+i32 get(i32 n) { return number(n); }
+i32 main()
+{
+  std::println(get(1), " ", other::get(2), " ", number(3.0));
+  return 0;
+}
+// expect: 100 200 3.5

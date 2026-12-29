@@ -81,6 +81,17 @@
   // clang refused a module that had both: a release build, whose modules define what they read (Blender's bpy.cc and
   // space_sequencer.cc). A second definition is an error.
   void linkCVariables();
+  // Whether the function e is the C function c, beside which it is declared without `extern "C"`: of its parameter types.
+  bool redeclaresC(FunctionDecl* c, FunctionDecl* e);
+  // The same for functions, once each one's type is known: a declaration that has no definition beside it is linked to the one
+  // that another namespace has (definitionOf). Until 2026-12-29 it had none, so a call through it was a call into C code, which
+  // does not throw: an exception left the calling function without running its destructors, silently. And whether the call's
+  // module declared the function by the call or by the definition was a matter of which thread came first (Blender's
+  // registration.kpp of Mantaflow, whose functions other files define in a namespace). A second definition is an error, said by
+  // LLVM until then ("invalid redefinition of function") or by the link.
+  void linkCFunctions();
+  // Whether the names that an edit just indexed declare a C function again so. (Empties externCRedeclarations.)
+  bool redeclaredC();
   // The same for what an edit's indexing added alone: the names it noted (NotedEntries), and the definitions outside their
   // classes that it attached. Every other name is as the last sort left it (an entry taken out leaves the others in order).
   void sortAdded(const std::vector<std::pair<Scope*, uint32_t>>& added, const std::vector<FunctionDecl*>& attached);

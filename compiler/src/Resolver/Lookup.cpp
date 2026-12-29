@@ -209,6 +209,58 @@ auto GlobalScope::Impl::linkCVariables() -> void
                                               placeFrom(v->file, first->file, first->token) + ")");
 }
 
+auto GlobalScope::Impl::redeclaresC(FunctionDecl* c, FunctionDecl* e) -> bool
+{
+  const Ty* ct = declaredTypeOf(c, nullptr, 0);
+  const Ty* et = declaredTypeOf(e, nullptr, 0);
+  if (!ct || !et || !ct->isKnown() || ct->kind != TyKind::Function || et->kind != TyKind::Function || ct->args.size() != et->args.size())
+    return false;
+  for (size_t i = 0; i < ct->args.size(); ++i)
+    if (types.unqualified(ct->args[i]) != types.unqualified(et->args[i]))
+      return false;
+  return true;
+}
+
+auto GlobalScope::Impl::redeclaredC() -> bool
+{
+  bool any = false;
+  for (auto& [c, e] : externCRedeclarations)
+    any = any || redeclaresC(c, e);
+  externCRedeclarations.clear();
+  return any;
+}
+
+auto GlobalScope::Impl::linkCFunctions() -> void
+{
+  // (with those that a declaration beside them gives C's linkage)
+  for (auto& [c, e] : externCRedeclarations)
+    if (auto it = cFunctions.find(functionSymbol(e->name)); it != cFunctions.end() && (e->flags & DF_ExternC))
+      it->second.push_back(e);
+  std::vector<std::pair<FunctionDecl*, FunctionDecl*>> twice; // a second definition and the first one
+  for (auto& [symbol, declarations] : cFunctions)
+  {
+    std::vector<FunctionDecl*> definitions;
+    for (FunctionDecl* f : declarations)
+      if (f->body && !(f->file && f->file->isImported)) // (a C header's inline function is each C file's own)
+        definitions.push_back(f);
+    if (definitions.empty())
+      continue;
+    std::sort(definitions.begin(), definitions.end(), declaredBefore);
+    FunctionDecl* first = definitions.front();
+    for (FunctionDecl* f : definitions)
+      if (homeScope(f) != homeScope(first) && !f->when && !first->when && !f->weak) // (in one scope: topLevelClashes')
+        twice.push_back({f, first});
+    for (FunctionDecl* f : declarations)
+      if (!f->body && outer->definitionOf(f) == f)
+        cDefinitions.emplace(f, first);
+  }
+  std::sort(twice.begin(), twice.end(), [](const auto& a, const auto& b) { return declaredBefore(a.first, b.first); });
+  twice.erase(std::unique(twice.begin(), twice.end()), twice.end());
+  for (auto& [f, first] : twice)
+    reportCheckerError(f->file, f->token, "the C function " + std::string(symbols.name(functionSymbol(f->name))) + " is defined twice (first at " +
+                                              placeFrom(f->file, first->file, first->token) + ")");
+}
+
 auto GlobalScope::Impl::sortRelations(Scope* scope) -> void
 {
   std::stable_sort(scope->usingDirectives.begin(), scope->usingDirectives.end(), declaredBefore);

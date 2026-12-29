@@ -215,6 +215,7 @@
   std::unordered_map<FunctionDecl*, std::vector<Scope*>> localTypesOfOutOfLine; // Scopes of classes and enums declared in their bodies.
   std::vector<Scope*> scopesWithUsingEnums; // `using enum E;` in them: resolved once by finishIndex, before parallel lookups
   std::unordered_map<Decl*, VariableDecl*> variableDefinitions;    // Static data member -> its `T C::x = ...;` definition.
+  std::unordered_map<const Decl*, FunctionDecl*> cDefinitions;     // A C function's declaration -> its definition in another namespace (linkCFunctions).
   // A class template's static data member -> its explicit specialisations for single instances
   // (`template<> const uint32_t ElectricNetworkStatistics::smoothingTicks = 0;`, variableDefinitionFor).
   std::unordered_map<Decl*, std::vector<VariableDecl*>> variableSpecializations;
