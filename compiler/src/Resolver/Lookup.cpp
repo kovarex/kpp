@@ -2815,18 +2815,18 @@ auto GlobalScope::Impl::keepArgumentDependent(Lookup& l, const std::vector<const
   return true;
 }
 
-auto GlobalScope::Impl::associatedTypes(const Ty* t, std::vector<const Ty*>& out, std::vector<const Ty*>* without) -> void
+auto GlobalScope::Impl::associatedTypes(const Ty* t, std::vector<const Ty*>& out, std::vector<const Ty*>* templates, std::vector<const Ty*>* without) -> void
 {
   std::vector<const Ty*> visited;
-  associatedTypes(t, out, visited, 0, without);
+  associatedTypes(t, out, templates, visited, 0, without);
 }
 
 // Until 2026-12-24 the class around brought all that is associated with it, the classes further out, their bases and arguments,
 // and so did a base: `found(Outer::Middle::Inner{}, 1)` called Outer's hidden friend, silently, where C++ calls the function that
 // it finds without. The arguments of an explicit specialization (`Pick<Key>` with `template<> struct Pick<Key>`), the packs of a
 // partial one and the namespace that a lambda is written in brought nothing.
-auto GlobalScope::Impl::associatedTypes(const Ty* t, std::vector<const Ty*>& out, std::vector<const Ty*>& visited, int depth,
-                                        std::vector<const Ty*>* without) -> void
+auto GlobalScope::Impl::associatedTypes(const Ty* t, std::vector<const Ty*>& out, std::vector<const Ty*>* templates,
+                                        std::vector<const Ty*>& visited, int depth, std::vector<const Ty*>* without) -> void
 {
   if (!t || depth > maxNestedLevels)
     return;
@@ -2839,8 +2839,8 @@ auto GlobalScope::Impl::associatedTypes(const Ty* t, std::vector<const Ty*>& out
   if (t && (t->kind == TyKind::Function || t->kind == TyKind::MemberPointer))
   {
     for (const Ty* p : t->args)
-      associatedTypes(p, out, visited, depth + 1, without);
-    associatedTypes(t->inner, out, visited, depth + 1, without);
+      associatedTypes(p, out, templates, visited, depth + 1, without);
+    associatedTypes(t->inner, out, templates, visited, depth + 1, without);
     return;
   }
   if (!t || !t->decl || (t->kind != TyKind::Class && t->kind != TyKind::Enum && t->kind != TyKind::Lambda))
@@ -2849,18 +2849,24 @@ auto GlobalScope::Impl::associatedTypes(const Ty* t, std::vector<const Ty*>& out
   if (std::find(visited.begin(), visited.end(), t) != visited.end())
     return;
   visited.push_back(t);
-  auto add = [&](const Ty* associated)
+  auto add = [](std::vector<const Ty*>& to, const Ty* associated)
   {
-    if (std::find(out.begin(), out.end(), associated) == out.end())
-      out.push_back(associated);
+    if (std::find(to.begin(), to.end(), associated) == to.end())
+      to.push_back(associated);
   };
-  add(t);
+  // (whose class around is one: an instance, or a class that is no template)
+  auto addAround = [&](const Ty* member)
+  {
+    if (member->decl->parent && member->decl->parent->kind == NodeKind::ClassDecl && !types.isDependent(member))
+      add(out, types.unqualified(enclosingInstance(member, depth + 1)));
+  };
+  add(out, t);
   const bool open = types.isDependent(t);
   // (Until 2026-12-22 the class around was made of the member's arguments as they stand: for `enum { Sizes = sizeof...(Is) };` in
   // `struct Layout<std::Tuple<Ts...>, std::IndexSequence<Is...>>` a Layout whose first pack held every argument, an instance
   // of nothing the program names, whose static assertions could not be evaluated: abseil's layout.h.)
-  if (t->kind != TyKind::Lambda && t->decl->parent && t->decl->parent->kind == NodeKind::ClassDecl && !open)
-    add(types.unqualified(enclosingInstance(t, depth + 1)));
+  if (t->kind != TyKind::Lambda)
+    addAround(t);
   if (t->kind != TyKind::Class)
     return;
   std::vector<const Ty*> derived{t}; // (and its bases, direct and indirect)
@@ -2876,18 +2882,33 @@ auto GlobalScope::Impl::associatedTypes(const Ty* t, std::vector<const Ty*>& out
         if (b = types.unqualified(b); std::find(derived.begin(), derived.end(), b) == derived.end())
         {
           derived.push_back(b);
-          add(b);
+          add(out, b);
         }
     }
-  for (const Ty* a : ownArguments(t, depth + 1))
-    associatedTypes(a, out, visited, depth + 1, without);
+  // (A template among the arguments, `Of<Row>`, names no instance of it, though the one of no arguments, `Row<>`, is the same type
+  // here: it has no bases and no friends, and none of its static assertions is asked.)
+  const Span<Decl*> params = primaryInstance(t, depth + 1)->decl->templateParams;
+  const std::vector<const Ty*> own = ownArguments(t, depth + 1);
+  for (size_t i = 0; i < own.size(); ++i)
+  {
+    const size_t k = paramOfWritten(params, i);
+    if (k == params.size() || params[k]->kind != NodeKind::TemplateParamDecl || static_cast<TemplateParamDecl*>(params[k])->innerParams.empty())
+      associatedTypes(own[i], out, templates, visited, depth + 1, without);
+    else if (own[i] && own[i]->decl && own[i]->kind == TyKind::Class)
+    {
+      if (templates)
+        add(*templates, own[i]);
+      addAround(own[i]);
+    }
+  }
 }
 
 auto GlobalScope::Impl::associatedNamespaces(const Ty* argument, std::vector<Scope*>& out, std::vector<const NamespaceDecl*>* unnamed,
                                              std::vector<const Ty*>* without) -> void
 {
-  std::vector<const Ty*> associated;
-  associatedTypes(argument, associated, without);
+  std::vector<const Ty*> associated, templates;
+  associatedTypes(argument, associated, &templates, without);
+  associated.insert(associated.end(), templates.begin(), templates.end());
   for (const Ty* t : associated)
     namespacesAround(t, out, unnamed);
 }
@@ -2968,7 +2989,7 @@ auto GlobalScope::Impl::hiddenFriendsOf(ClassDecl* def, uint32_t symbol) -> cons
 auto GlobalScope::Impl::hiddenFriends(const Ty* t, uint32_t symbol, std::vector<HiddenFriends>& out, std::vector<const Ty*>* without) -> void
 {
   std::vector<const Ty*> associated;
-  associatedTypes(t, associated, without);
+  associatedTypes(t, associated, nullptr, without);
   for (const Ty* cls : associated)
     if (ClassDecl* def = cls->kind == TyKind::Class && !types.isDependent(cls) ? classDefinition(cls) : nullptr)
       if (const std::vector<Entry>* entries = hiddenFriendsOf(def, symbol))

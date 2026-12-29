@@ -103,7 +103,7 @@ auto GlobalScope::Impl::enclosingInstance(const Ty* t, int depth) -> const Ty*
   Decl* around = t->decl->parent;
   if (t->args.empty())
     return types.classType(around, {});
-  const Subst arguments = substFor(t);
+  const Subst arguments = argumentsOf(t);
   return substitute(selfType(around), arguments, depth);
 }
 

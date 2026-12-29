@@ -80,7 +80,9 @@
   // static function and in a friend.
   const Ty* thisOf(const FunctionDecl* f, const Ty* object);
 
-  // Maps the template parameters of `cls` to the arguments of an instantiation type.
+  // Maps the template parameters of `cls` to the arguments of an instantiation type. The code that asks reads a declaration of
+  // the instance, so its declarations are checked from then on (TypeTable::lookInto); argumentsOf answers the same for code that
+  // reads only what the type itself is written with.
   Subst substFor(const Ty* classTy);
   Subst argumentsOf(const Ty* classTy); // the same, and classTy is not looked into
 
