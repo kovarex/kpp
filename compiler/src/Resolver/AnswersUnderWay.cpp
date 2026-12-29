@@ -24,7 +24,7 @@ GlobalScope::Impl::BegunUnderWay::BegunUnderWay() : why(constWhy()), unevaluated
 
 auto GlobalScope::Impl::BegunUnderWay::ends(AnswerUnderWay& into, const CachedEvaluation& level, const CollectUses& collected, bool known) const -> bool
 {
-  if (level.levels == 0 || level.levels > maxNestedLevels || level.tripped() || lookupCuts != this->lookups)
+  if (level.levels == 0 || level.levels > maxNestedLevels || level.tripped() || level.lookupCutFromOutside())
     return false;
   if (level.cutFromOutside())
   {

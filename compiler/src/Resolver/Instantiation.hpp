@@ -221,7 +221,7 @@
   // per (t, cls) as a cached answer is (CachedEvaluation: as if asked from the top, what it read replayed to each asker), for a
   // static_assert and for the code generator as for anybody else (OrdinaryLayout). What a base clause may ask about its own class:
   // BaseQuestion.
-  // Not kept: one that tripped or was cut from outside, as one of its lookups may be (lookupCutAt); and before the
+  // Not kept: one that tripped or was cut from outside, as one of its lookups may be (lookupCutFromOutside); and before the
   // index is complete, or in a function, that of a type which depends on a template's parameters or has a part that is not known. A
   // base that is not known is kept as such: in a chain of instances, each of which names two members of the one before in its base
   // clause, each would compute the one before twice as often (`struct Level : Mix<typename Level<N - 1>::First, typename Level<N -
@@ -882,7 +882,7 @@
   // for the types of the members it uses, every overload resolution for the candidates' signatures, and code generation
   // for each function it names, again and again: Unreal's BlankProgram asked for 25 M of them in its resolve, 785 k
   // different. Kept as the declaration's own type is: known, without auto or unknown parts, computed without a trip, a
-  // cycle cut from outside or a lookup's guard (lookupCuts). Not a declaration in a function (a local's type, a local
+  // cycle or a lookup cut from outside (cutFromOutside, lookupCutFromOutside). Not a declaration in a function (a local's type, a local
   // class's member), which its function's walk may still change. A static_assert's (exactLayoutOnly) are its own, none that
   // needed a class's layout among them, and none is kept or used with the code generator's hooks. Kept from the end of
   // finishIndex; forgotten with the scope chains' answers (forgetKeptAnswers) and where an edit forgets walks or declared

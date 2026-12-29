@@ -2417,11 +2417,10 @@ auto GlobalScope::Impl::keptChain(uint32_t symbol, Scope* context, const LocalSt
   CachedEvaluation evaluation;
   if (!evaluation.ok)
     return Lookup{};
-  uint64_t cuts = lookupCuts;
   const LocalStack ofFile(key.file);
   computingChain = true;
   Lookup found = lookupUnqualified(symbol, key.context, &ofFile, 0, qualifierOnly, namespaceOnly);
-  if (!evaluation.tripped() && !evaluation.cutFromOutside() && lookupCuts == cuts)
+  if (!evaluation.tripped() && !evaluation.cutFromOutside() && !evaluation.lookupCutFromOutside())
     shard.keep(std::make_unique<ChainAnswer>(ChainAnswer{key, hash, found, collected.uses, evaluation.needed()}), same);
   return found;
 }
@@ -3577,10 +3576,9 @@ auto GlobalScope::Impl::specializationPatterns(Decl* c, Decl* primary, std::vect
   CachedEvaluation level;
   if (!level.ok)
     return false;
-  const uint64_t cuts = lookupCuts;
   const uint64_t cycles = valueCycles;
   const bool formed = makePatterns(c, primary, out, 0, ofValues);
-  if (formed && !level.tripped() && !level.cutFromOutside() && lookupCuts == cuts && valueCycles == cycles && !(exact && layoutNeeded))
+  if (formed && !level.tripped() && !level.cutFromOutside() && !level.lookupCutFromOutside() && valueCycles == cycles && !(exact && layoutNeeded))
     shard.keep(std::make_unique<PatternsAnswer>(PatternsAnswer{c, primary, exact, hash, out, ofValues, collected.uses, level.needed()}), same);
   return told(formed);
 }

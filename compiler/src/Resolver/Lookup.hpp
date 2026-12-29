@@ -645,7 +645,7 @@
   // body, in each type code generation asks for (Unreal's BlankProgram: 161 M lookups past the locals, 80,216 of them
   // different). Computed as if asked from the top (depth 0, a CachedEvaluation) and its reads replayed to each asker
   // (CollectUses), as the evaluator's cached answers are; one that tripped, that a cycle cut through a computation
-  // around it (cutFromOutside) or that a lookup's guard cut short (lookupCuts) is not kept. Where the locals take part
+  // around it (cutFromOutside) or that a lookup's guard cut short so (lookupCutFromOutside) is not kept. Where the locals take part
   // (a member function of a local class past whose scope the search comes, a block's using-directive) the chain is
   // searched as before. Kept from the end of finishIndex; an index change forgets them all (forgetKeptAnswers).
   struct ChainKey

@@ -1212,10 +1212,8 @@ auto GlobalScope::Impl::writtenBases(const Ty* t, Scope* cls, int depth, const B
     // is met again while it is looked up, at each reading of a clause that goes through such a recursion. Not kept, the bases of 9,800
     // classes of a converted Unreal Engine program, every TTuple<K, V> among them, were read anew for each asker, and with them those of
     // the classes that their clauses ask for)
-    const int cutAround = std::exchange(lookupCutAt, INT_MAX);
     compute(1);
-    out.kept = !out.leftOut && !evaluation.tripped() && !evaluation.cutFromOutside() && lookupCutAt > evaluation.levels;
-    lookupCutAt = std::min(cutAround, lookupCutAt);
+    out.kept = !out.leftOut && !evaluation.tripped() && !evaluation.cutFromOutside() && !evaluation.lookupCutFromOutside();
     if (out.kept)
     {
       std::unique_lock lock(shard.mutex);
@@ -2643,14 +2641,15 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
   }
   // (Not kept: one that something unfinished or a count's bound cut short, and one that is not known for a reason, which constWhy has for
   // its asker.)
-  const int cut = std::exchange(cycleCutAt, INT_MAX);
+  const int cut = std::exchange(cycleCutAt, INT_MAX), lookupCut = std::exchange(lookupCutAt, INT_MAX);
   const bool needed = std::exchange(layoutNeeded, false);
-  const uint64_t trips = evaluationTrips, cuts = lookupCuts, cycles = valueCycles;
+  const uint64_t trips = evaluationTrips, cycles = valueCycles;
   const std::string why = constWhy();
   const ConstWhere unevaluated = constUnevaluated();
   entry.type = templateArgumentNow(arg, param, ctx, depth, earlier);
   entry.layout = layoutNeeded;
-  if (cycleCutAt == INT_MAX && evaluationTrips == trips && lookupCuts == cuts && valueCycles == cycles && entry.type)
+  // (what a computation inside it cut short is its own: CachedEvaluation::cutFromOutside)
+  if (cycleCutAt > cachedLevels && lookupCutAt > cachedLevels && evaluationTrips == trips && valueCycles == cycles && entry.type)
   {
     const bool known = !mentionsUnknown(entry.type);
     if (!known)
@@ -2667,6 +2666,7 @@ auto GlobalScope::Impl::templateArgument(Node* arg, Decl* param, const TypeConte
       told->keep(entry);
   }
   cycleCutAt = std::min(cut, cycleCutAt);
+  lookupCutAt = std::min(lookupCut, lookupCutAt);
   layoutNeeded = needed || layoutNeeded;
   return entry.type;
 }
@@ -5931,7 +5931,6 @@ auto GlobalScope::Impl::declaredTypeOf(Decl* d, const Subst* subst, int /*depth*
   std::optional<BegunUnderWay> begun;
   if (keep)
     begun.emplace();
-  uint64_t cuts = lookupCuts;
   const Ty* result = computeDeclaredType(d, subst, 0, ofPattern);
   // A cycle cut through an outer computation's declaration: this answer holds for the way in this
   // asker came, not for every asker (kept, it would answer by which came first).
@@ -5952,7 +5951,7 @@ auto GlobalScope::Impl::declaredTypeOf(Decl* d, const Subst* subst, int /*depth*
     substTypeMemo->types->emplace(std::move(memoKey), SubstTypeMemo::Entry{result, level.needed(), collected->uses, layoutNeeded});
   }
   const bool known = keep && result->isKnown() && !containsAuto(result) && !mentionsUnknown(result);
-  if (known && !level.tripped() && !cutFromOutside && lookupCuts == cuts && !(exact && layoutNeeded))
+  if (known && !level.tripped() && !cutFromOutside && !level.lookupCutFromOutside() && !(exact && layoutNeeded))
   {
     // (Another thread's where that one was first: the same type but for a closure in it, `using Rule = decltype([](T a) {...});`,
     // which each computation makes anew.)
@@ -6004,12 +6003,11 @@ auto GlobalScope::Impl::defaultArgument(TemplateParamDecl* p, const Decl* holder
   CachedEvaluation level;
   if (!level.ok)
     return types.unknown();
-  const uint64_t cuts = lookupCuts;
   typesInProgress.push_back({p, &subst, cachedLevels});
   const Ty* result = templateArgument(p->defaultArg, p, ctx, 0);
   typesInProgress.pop_back();
   if (result && result->isKnown() && !containsAuto(result) && !mentionsUnknown(result) && !level.tripped() && !level.cutFromOutside() &&
-      lookupCuts == cuts && !(exact && layoutNeeded))
+      !level.lookupCutFromOutside() && !(exact && layoutNeeded))
   {
     DeclaredAnswer answer{p, subst, exact, hash, result, collected.uses, level.needed()};
     result = shard.keep(std::make_unique<DeclaredAnswer>(std::move(answer)), same)->type; // (as declaredTypeOf)

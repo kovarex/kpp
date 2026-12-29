@@ -336,11 +336,11 @@ inline thread_local const Ty* checkedInstance = nullptr;
 inline thread_local const ElementClosure* elementClosures = nullptr;
 
 // How many times a lookup's guard cut it short without cycleCutAt (a declaration's target looked up while it is, a
-// scope's bases, using-directives or `using enum`s resolved while they are, a class's layout asked while it is made): an
-// answer computed across one is the way its asker came, and the scope chains' cache keeps none (Impl::keptChain).
+// scope's bases, using-directives or `using enum`s resolved while they are, a class's layout asked while it is made).
 inline thread_local uint64_t lookupCuts = 0;
 // The lowest level (Impl::cachedLevels) at which something that such a guard cut short had begun, 0 where that is not told: an answer
-// whose computation began before it is the same for every asker (Impl::cutLookup, Impl::writtenBases).
+// computed across one that began around its computation is the way its asker came, and is not kept (Impl::cutLookup,
+// CachedEvaluation::lookupCutFromOutside).
 inline thread_local int lookupCutAt = INT_MAX;
 // Set by Impl::keptChain for the lookup that computes a scope chain's answer, which takes it at once.
 inline thread_local bool computingChain = false;
