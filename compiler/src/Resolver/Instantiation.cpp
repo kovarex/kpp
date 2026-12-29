@@ -8749,6 +8749,9 @@ auto GlobalScope::Impl::fillDefaultTemplateArgs(FunctionDecl* f, Subst& s, Formi
       *note = why;
     return formed;
   };
+  const JudgeFunction judged(*this, Judging::Defaults, f, s);
+  if (judged.again)
+    return false;
   for (Decl* d : f->templateParams)
   {
     auto* p = static_cast<TemplateParamDecl*>(d);

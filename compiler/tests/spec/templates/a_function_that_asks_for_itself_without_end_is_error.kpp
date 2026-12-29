@@ -1,0 +1,19 @@
+// spec: a function whose own declaration asks for the function itself for other arguments each time, a constraint, a result type or a member's, is an error at the function, not a compile without an end: C++'s bound of nested instantiations, or its rule that a constraint does not depend on itself, refuses it too
+// error: a_function_that_asks_for_itself_without_end_is_error.kpp:8: error: the declaration of constrained asks for constrained itself, for other arguments each time, more than 12 deep
+// error: a_function_that_asks_for_itself_without_end_is_error.kpp:9: error: the declaration of twice asks for twice itself, for other arguments each time, more than 12 deep
+// error: a_function_that_asks_for_itself_without_end_is_error.kpp:10: error: the declaration of returned asks for returned itself, for other arguments each time, more than 12 deep
+// error: a_function_that_asks_for_itself_without_end_is_error.kpp:13: error: the declaration of member asks for member itself, for other arguments each time, more than 12 deep
+// found by small programs (2026-12-31): each took all the memory there was
+template<typename T> struct Box {};
+template<typename T> requires (constrained(Box<T>()) > 0) constexpr i32 constrained(T) { return 5; }
+template<typename T> requires (twice(Box<T>()) + twice(Box<Box<T>>()) > 0) constexpr i32 twice(T) { return 5; }
+template<typename T> constexpr auto returned(T) -> decltype(returned(Box<T>())) { return 5; }
+struct Own
+{
+  template<typename T> requires (Own::member(Box<T>()) > 0) static constexpr i32 member(T) { return 5; }
+};
+
+i32 main()
+{
+  return constrained(1) + twice(1) + returned(1) + Own::member(1);
+}

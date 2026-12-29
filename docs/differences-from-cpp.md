@@ -46,10 +46,13 @@ is in none, and CI fails on one).
 - **kpp:** the program is a set of files, and every top-level name is visible in every file, in any
   order. A forward declaration is allowed and never needed. A class declared and never defined is
   opaque: pointers to it work, an object of it is an error. An enumerator's value may name a later
-  enumerator of its enumeration (`enum class E { X = K, K = 3 };`).
+  enumerator of its enumeration (`enum class E { X = K, K = 3 };`). Only a function's own declaration does not find it
+  for the arguments that it is declared for there: `template<typename T> requires (rank(T()) > 2) i32 rank(T)` asks the
+  other functions named rank, also where C++'s argument-dependent lookup finds this one, which is ill-formed there. For
+  other arguments it is found where no other function of the name takes them, at most 12 deep.
 - **Why:** it is what lets one multithreaded compiler parse each file once.
 - **See:** [design 2][d2]; specs `classes/pointer_to_declared_only_class_is_opaque`,
-  `kpp/enumerator_names_a_later_enumerator`.
+  `kpp/enumerator_names_a_later_enumerator`, `templates/a_function_is_no_candidate_in_its_own_declaration`.
 
 ```cpp
 int main() { Late late; return later(late); }

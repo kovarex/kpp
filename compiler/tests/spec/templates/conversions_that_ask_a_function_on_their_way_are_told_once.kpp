@@ -1,0 +1,57 @@
+// spec: a conversion whose constraint asks, by way of a result type and a default template argument, for the conversions that the same overloads take is answered once for each type, however many ways round lead back to it: nlohmann's from_json for a type that a json value converts to
+// found by checking Blender (2026-12-31): each question was answered again on every way round, and the check of nlohmann's json.hpp had no end
+struct Value;
+
+template<typename T, typename = void>
+struct Readable : std::FalseType {};
+
+template<typename T>
+struct Readable<T, std::VoidT<decltype(read(std::declval<const Value&>(), std::declval<T&>()))>> : std::TrueType {};
+
+struct Value
+{
+  i32 number = 0;
+
+  template<typename T> requires (Readable<T>::value)
+  implicit operator T() const
+  {
+    T made;
+    read(this, made);
+    return made;
+  }
+
+  template<typename T, typename = std::EnableIf<Readable<T>::value>>
+  T get() const
+  {
+    T made;
+    read(this, made);
+    return made;
+  }
+};
+
+template<i32 N>
+struct Block
+{
+  using Item = Value;
+  i32 number = 0;
+};
+
+template<typename V> void read(const V& v, i32& to) { to = v.number; }
+template<typename V> void read(const V& v, Block<0>& to) { to.number = v.number; }
+template<typename V> void read(const V& v, Block<1>& to) { to.number = v.number + 1; }
+
+template<typename V, typename T>
+auto read(const V& v, T& to) -> decltype(v.get<T::Item>(), void())
+{
+  to.number = v.number + 100;
+}
+
+template<i32... N>
+i32 converted(std::IntegerSequence<i32, N...>) { return (0 + ... + i32(std::isConvertible<Value, Block<N + 10>>)); }
+
+i32 main()
+{
+  Value v{5};
+  std::println(v.get<i32>(), " ", converted(std::MakeIntegerSequence<i32, 200>()));
+  return 0;
+}

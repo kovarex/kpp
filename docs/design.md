@@ -124,6 +124,16 @@ Clang's model, one file at a time with every name declared before its use, canno
     and last the arguments' conversions that look into a class. `template<typename C> EnableIf<isText<C>, Value<C>>
     find(const Value<C>&, const typename Value<C>::Key&)` is out of `find<bool>(value, "name")` by its result, so
     nothing looks into Value<bool>, whose declarations may be wrong for a bool.
+  - A function is no candidate of a call that its own declaration makes for the arguments that it is declared for there,
+    as in C++, which has not declared it yet at that place: `template<typename T> requires (rank(T()) > 2) i32 rank(T)`
+    asks the other functions named rank. For other arguments it is one, as the order of declarations does not matter
+    (`-> decltype(x + sum(rest...))`). Nor is it one where its declaration asks through a class template, a variable or
+    another function. What a call of it evaluates does find it: its body, a parameter's default argument, a
+    constructor's initializers.
+    For other arguments the other functions of the name come first: it is one only where none of them takes the arguments,
+    where argument-dependent lookup finds it, or in a member function's noexcept condition. `template<typename T> requires
+    (rank((T*)nullptr) == 2) i32 rank(T)` beside `i32 rank(T*)` asks the latter alone. A declaration that asks for its own
+    function of other arguments more than 12 deep is an error.
   - A constructor template converts a value, or takes the elements of a list, only where its type forms for them. A
     deduction guide, and a constructor that deduces its class's arguments, takes a call's arguments only so too.
   - One that has a type, but that the compiler cannot evaluate, tells nothing. It is an error where the choice depends
