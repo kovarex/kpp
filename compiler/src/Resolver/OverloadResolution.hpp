@@ -1012,9 +1012,12 @@
   // requires Small<T>;` and `i32 pick() requires (!Small<T>);`, defined outside their class, both ran the first definition.
   bool definesDeclaration(FunctionDecl* def, FunctionDecl* declaration, Decl* cls);
   // What f writes where its type (type, of a member of class cls or a free function) does not say it: its own template
-  // parameters' constraints and types, its requires clause, and the result and parameters that depend on a constant kpp does
-  // not know. qualified: with the namespaces and classes its names are qualified by.
-  std::string writtenDifference(const FunctionDecl* f, Decl* cls, const Ty* type, bool qualified);
+  // parameters' constraints and types, its requires clause, and the result and parameters that an expression of the template's
+  // parameters is a part of, whatever its type is, or a constant that kpp does not know. Its names are given with the namespaces and
+  // classes that they are qualified by, by their last parts alone, or by what they name, where no parameter decides that (`usize` for
+  // an alias of it).
+  enum class Words : uint8_t { Qualified, LastParts, Meant };
+  std::string writtenDifference(FunctionDecl* f, Decl* cls, const Ty* type, Words words);
   // The constraint of a template's header alone: those of its parameters from first on (params has the ones around them before
   // them) and its requires clause.
   std::string writtenConstraint(Span<Decl*> params, size_t first, const Expr* clause, bool qualified);
