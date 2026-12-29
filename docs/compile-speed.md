@@ -67,10 +67,14 @@ the body the compile-time evaluator runs) checks it on the spot, at its own dept
 belongs to no thread until one takes it over, so one that another thread has taken is waited for, also by the walk
 that queued it; only a check that the asking thread itself is running is a recursion.
 
-Between the parse and that pool the index is put together, on every thread too: each file's declarations, those of the
-C headers that the program imports (one more file, often its largest) in pieces; then the names, each with its
-declarations in the program's order and what they are to one another. The threads take the scopes' names in pieces
-too, and what they find is joined in the order of the pieces, or sorted by declaration.
+Between the parse and that pool, two steps go over the whole program. The C headers that it imports become one more
+file: which they are is known once its own files are parsed, so a large program's (8 MB of sources) are imported
+beside the lexing and the parsing, on a thread of its own (EarlyImport, Driver/CImport.hpp). It reads the import that
+the program's last build took, which a note in the import cache names, and lexes and parses it, and the build takes
+that one if it is the one that it asks for. Then the index is put together, on every thread: each file's declarations,
+the C headers' in pieces; then the names, each with its declarations in the program's order and what they are to one
+another. The threads take the scopes' names in pieces too, and what they find is joined in the order of the pieces, or
+sorted by declaration.
 
 The output does not depend on the thread count or on timing: the report, the errors and the IR are the same,
 byte for byte, at 1, 8 and 32 threads, and under load (tests/determinism.ps1, tests/concurrency.ps1).
@@ -139,6 +143,7 @@ Where a global's startup function runs comes from the global alone. A helper the
 share (a class's destructor or copy helper) is claimed under the shared lock and written without it (a thread laying out a
 class writes it with its own copy of that layout, whichever thread publishes one first); a lambda's closure is laid out
 without it and published under it; and a module's vtables and descriptors are added under a lock of the module's.
+
 After the last level, the parts that prepare the modules' texts run side by side: the three shared texts are sorted at
 once, the scans of the shared declarations and of the constants homed in one module run on threads of their own beside
 the classes' debug definitions, and the debugger's names of the classes and the classes that have a `debugValue` are

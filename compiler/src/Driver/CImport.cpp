@@ -2206,15 +2206,111 @@ bool ImportToolchain::take()
   return asked;
 }
 
-void importCHeaders(std::vector<SourceFile>& files, std::vector<LexResult>& lexed, std::vector<std::unique_ptr<ParsedFile>>& parsed,
-                    SymbolTable& symbols, const Options& options, ImportToolchain* early)
+// Where the import cache keeps the imports, each in files named by its key.
+static std::filesystem::path importCache()
 {
+  std::error_code ec;
+  std::filesystem::path cache = std::filesystem::temp_directory_path(ec) / "kpp-imports";
+  std::filesystem::create_directories(cache, ec);
+  return cache;
+}
+
+// An import's text lexed and parsed in C mode, as the program's file number index.
+static std::unique_ptr<ParsedFile> parseImport(const SourceFile& source, LexResult& lexed, SymbolTable& symbols, size_t index, unsigned threads)
+{
+  lexed = lexInChunks(source.text, symbols, threads);
+  // A C name that is a C++ keyword (Xlib's `int class;` in Visual and XVisualInfo, its XColormapEvent's `int new;`,
+  // libdrm's drm_buf_map's `void *virtual;`) is the name with a `_` after it, as the conversion writes a C file's
+  // (`vinfo->class_`): the keyword ended the declaration, and the import could not read the struct (cImportKeywordsAsNames).
+  // A function or a variable of such a name would link by that name too: no import has one.
+  cImportKeywordsAsNames(lexed.tokens, source.text, symbols);
+  auto parsed = std::make_unique<ParsedFile>();
+  parsed->path = source.path.string();
+  parsed->index = uint32_t(index);
+  parsed->isImported = true;
+  parseFile(lexed.tokens, source.text, symbols, *parsed, Dialect::C, nullptr);
+  return parsed;
+}
+
+EarlyImport::EarlyImport(const std::vector<SourceFile>& files, const Options& options, SymbolTable& symbols)
+{
+  constexpr size_t LARGE = 8 << 20; // bytes of sources: a few dozen ms of lexing and parsing
+  size_t bytes = 0;
+  for (const SourceFile& file : files)
+    bytes += file.text.size();
+  if (bytes < LARGE || options.threads < 2)
+    return;
+  // The program, as its builds are told apart: what it is made from and where to.
+  std::error_code ec;
+  std::string program = "kpp program 1\n" + std::filesystem::absolute(options.exe, ec).lexically_normal().string();
+  for (const std::filesystem::path& root : options.roots)
+    program += "\n" + std::filesystem::absolute(root, ec).lexically_normal().string();
+  uint64_t hash = 1469598103934665603ull;
+  for (unsigned char c : program)
+    hash = (hash ^ c) * 1099511628211ull;
+  char name[32];
+  snprintf(name, sizeof name, "%016llx.last", (unsigned long long)hash);
+  notedIn = importCache() / name;
+  thread = std::thread([this, &symbols, index = files.size(), threads = std::min(options.threads, 4u)]
+  {
+    noted = readWholeFile(notedIn);
+    std::filesystem::path cached = importCache() / (noted + ".i");
+    std::error_code ec;
+    if (noted.empty() || !std::filesystem::exists(cached, ec) || !headersUnchanged(importCache() / (noted + ".deps")))
+      return;
+    source.path = "<imported C headers>";
+    source.text = readWholeFile(cached);
+    source.text.reserve(source.text.size() + 1);
+    parsed = parseImport(source, lexed, symbols, index, threads);
+  });
+}
+
+EarlyImport::~EarlyImport()
+{
+  if (thread.joinable())
+    thread.join();
+}
+
+bool EarlyImport::take(const std::string& key, size_t index)
+{
+  if (thread.joinable())
+    thread.join();
+  return parsed && noted == key && parsed->index == index;
+}
+
+void EarlyImport::note(const std::string& key) const
+{
+  if (notedIn.empty() || noted == key)
+    return;
+  // (written beside its place, then renamed: another build of the program may read it)
+  std::filesystem::path own = notedIn;
+  own += "." + std::to_string(host::processId());
+  if (FILE* out = fopen(own.string().c_str(), "wb"))
+  {
+    fwrite(key.data(), 1, key.size(), out);
+    fclose(out);
+    std::error_code ec;
+    std::filesystem::rename(own, notedIn, ec);
+    if (ec)
+      std::filesystem::remove(own, ec);
+  }
+}
+
+void importCHeaders(std::vector<SourceFile>& files, std::vector<LexResult>& lexed, std::vector<std::unique_ptr<ParsedFile>>& parsed,
+                    SymbolTable& symbols, const Options& options, ImportToolchain* early, EarlyImport* beside)
+{
+  // A place in the program's files, as a message names it.
+  auto placeOf = [&](size_t file, uint32_t offset)
+  {
+    const std::string& text = files[file].text;
+    return files[file].path.string() + ":" + std::to_string(1 + size_t(std::count(text.begin(), text.begin() + offset, '\n')));
+  };
   std::vector<std::string> headers;
-  std::vector<std::string> importedAt; // each header's first `extern "C" import`, `file:line`
+  std::vector<std::pair<size_t, uint32_t>> importedAt; // each header's first `extern "C" import`
   bool refused = false;                // a used library's import of a file outside the include directories
   std::map<std::string, std::pair<std::string, std::string>> defines; // `extern "C" define`: name -> (value, where first)
   for (size_t i = 0; i < parsed.size(); ++i)
-    for (Decl* d : parsed[i]->decls)
+    for (Decl* d : parsed[i]->asksForC ? parsed[i]->decls : Span<Decl*>{})
       if (d->kind == NodeKind::ImportDecl && static_cast<ImportDecl*>(d)->isDefine)
       {
         // `extern "C" define NAME = value;` (design.md 5): the whole program's, one value of a name wherever it is written
@@ -2229,8 +2325,7 @@ void importCHeaders(std::vector<SourceFile>& files, std::vector<LexResult>& lexe
           while (!value.empty() && isspace((unsigned char)value.back()))
             value.pop_back();
         }
-        size_t line = 1 + size_t(std::count(files[i].text.begin(), files[i].text.begin() + name.offset, '\n'));
-        std::string at = files[i].path.string() + ":" + std::to_string(line);
+        std::string at = placeOf(i, name.offset);
         auto [it, added] = defines.emplace(spelled, std::make_pair(value, at));
         if (!added && it->second.first != value)
         {
@@ -2248,20 +2343,18 @@ void importCHeaders(std::vector<SourceFile>& files, std::vector<LexResult>& lexe
         // directories have: a relative path without `..` or a drive, which clang finds only in the
         // target's system directories and the project's own --cinclude ones, never a file elsewhere
         // on the disk (kovarex, 2026-11-11; design.md 12, "What a library's build.kpp can do").
-        if (inUsedLibrary(files[i].path, options) && !isHeaderName(path))
+        if (!isHeaderName(path) && inUsedLibrary(files[i].path, options))
         {
-          size_t line = 1 + size_t(std::count(files[i].text.begin(), files[i].text.begin() + t.offset, '\n'));
-          fprintf(stderr, "%s:%zu: error: a library imports the C header \"%s\": a library's import names a header of the include "
+          fprintf(stderr, "%s: error: a library imports the C header \"%s\": a library's import names a header of the include "
                           "directories (a relative path without .. or a drive), never a file elsewhere on the disk\n",
-                  files[i].path.string().c_str(), line, path.c_str());
+                  placeOf(i, t.offset).c_str(), path.c_str());
           refused = true;
           continue;
         }
         if (std::find(headers.begin(), headers.end(), path) == headers.end())
         {
           headers.push_back(path);
-          size_t line = 1 + size_t(std::count(files[i].text.begin(), files[i].text.begin() + t.offset, '\n'));
-          importedAt.push_back(files[i].path.string() + ":" + std::to_string(line));
+          importedAt.push_back({i, t.offset});
         }
       }
   if (refused)
@@ -2399,8 +2492,7 @@ void importCHeaders(std::vector<SourceFile>& files, std::vector<LexResult>& lexe
   // reference; 31 for a static initializer of lists in braces, glibc's PTHREAD_MUTEX_INITIALIZER), then what it is made from
   for (unsigned char c : "kpp import 31\n" + wrapper + includeArgs + "\n" + toolchain)
     hash = (hash ^ c) * 1099511628211ull;
-  std::filesystem::path cacheDir = std::filesystem::temp_directory_path(ec) / "kpp-imports";
-  std::filesystem::create_directories(cacheDir, ec);
+  std::filesystem::path cacheDir = importCache();
   char hex[32];
   snprintf(hex, sizeof hex, "%016llx", (unsigned long long)hash);
   std::filesystem::path cached = cacheDir / (std::string(hex) + ".i");
@@ -2408,7 +2500,8 @@ void importCHeaders(std::vector<SourceFile>& files, std::vector<LexResult>& lexe
   std::string text;
   // A cached import is used only while every header clang read for it is as it was then (the
   // key names the headers imported, not what they hold: an edited kpp_directx.h is seen).
-  bool cacheHit = std::filesystem::exists(cached, ec) && headersUnchanged(dependencies);
+  const bool made = beside && beside->take(hex, files.size());
+  bool cacheHit = made || (std::filesystem::exists(cached, ec) && headersUnchanged(dependencies));
   lastImportStamps = dependencies.string();
   if (!cacheHit)
   {
@@ -2453,8 +2546,9 @@ void importCHeaders(std::vector<SourceFile>& files, std::vector<LexResult>& lexe
           {
             size_t i = size_t(strtoul(out.c_str() + at + 19, nullptr, 10));
             if (i < headers.size())
-              fprintf(stderr, "%s: error: the C header %s is not found for %s: %s has it\n", importedAt[i].c_str(), headers[i].c_str(),
-                      options.target.name.c_str(), options.target.windows() ? "no include directory" : "neither the sysroot nor an include directory");
+              fprintf(stderr, "%s: error: the C header %s is not found for %s: %s has it\n",
+                      placeOf(importedAt[i].first, importedAt[i].second).c_str(), headers[i].c_str(), options.target.name.c_str(),
+                      options.target.windows() ? "no include directory" : "neither the sysroot nor an include directory");
           }
         }
         std::filesystem::remove(probePath, ec);
@@ -2498,25 +2592,27 @@ void importCHeaders(std::vector<SourceFile>& files, std::vector<LexResult>& lexe
     for (const std::filesystem::path& p : {wrapperPath, preprocessed, defines, makeDeps, ownImport, ownStamps, cacheDir / (own + ".x.c"), cacheDir / (own + ".x.pp")})
       std::filesystem::remove(p, ec);
   }
-  else
+  else if (!made)
     text = readWholeFile(cached);
   // The imported declarations become one more file, parsed in C mode.
-  SourceFile source;
-  source.path = "<imported C headers>";
-  source.text = std::move(text);
-  source.text.reserve(source.text.size() + 1);
-  files.push_back(std::move(source));
-  lexed.push_back(lexInChunks(files.back().text, symbols, options.threads));
-  // A C name that is a C++ keyword (Xlib's `int class;` in Visual and XVisualInfo, its XColormapEvent's `int new;`,
-  // libdrm's drm_buf_map's `void *virtual;`) is the name with a `_` after it, as the conversion writes a C file's
-  // (`vinfo->class_`): the keyword ended the declaration, and the import could not read the struct (cImportKeywordsAsNames).
-  // A function or a variable of such a name would link by that name too: no import has one.
-  cImportKeywordsAsNames(lexed.back().tokens, files.back().text, symbols);
-  parsed.push_back(std::make_unique<ParsedFile>());
-  parsed.back()->path = files.back().path.string();
-  parsed.back()->index = uint32_t(parsed.size() - 1);
-  parsed.back()->isImported = true;
-  parseFile(lexed.back().tokens, files.back().text, symbols, *parsed.back(), Dialect::C, nullptr);
+  if (made)
+  {
+    files.push_back(std::move(beside->source));
+    lexed.push_back(std::move(beside->lexed));
+    parsed.push_back(std::move(beside->parsed));
+  }
+  else
+  {
+    SourceFile source;
+    source.path = "<imported C headers>";
+    source.text = std::move(text);
+    source.text.reserve(source.text.size() + 1);
+    files.push_back(std::move(source));
+    lexed.emplace_back();
+    parsed.push_back(parseImport(files.back(), lexed.back(), symbols, files.size() - 1, options.threads));
+  }
+  if (beside)
+    beside->note(hex);
   for (size_t i = 0; i < parsed.size(); ++i)
   {
     // The vectors may have grown: re-point the parsed files at their tokens and text.
@@ -2536,7 +2632,7 @@ void importCHeaders(std::vector<SourceFile>& files, std::vector<LexResult>& lexe
   char line[1024];
   snprintf(line, sizeof line, "imports: %zu header(s) -> %zu declarations, %zu parse errors (ignored)%s, %.3f s%s\n", headers.size(),
            size_t(parsed.back()->declCount), parsed.back()->diagnostics.size(), leftOutText.c_str(),
-           seconds(std::chrono::steady_clock::now() - importStart), cacheHit ? " (cached)" : "");
+           seconds(std::chrono::steady_clock::now() - importStart), made ? " (cached, parsed beside the program)" : cacheHit ? " (cached)" : "");
   lastImportsLine = line; // a compile server's incremental build prints it again (Build::importsLine)
   report("%s", line);
 }

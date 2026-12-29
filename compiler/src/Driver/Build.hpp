@@ -32,6 +32,7 @@
 
 
   struct ImportToolchain; // (CImport.hpp, after this)
+  struct EarlyImport;     // (likewise)
 
   // Everything one build made, from the files read to the resolved program. A compile server keeps
   // it for the next request: a request that changes only function bodies is built from it, the
@@ -45,6 +46,8 @@
     std::unique_ptr<ImportToolchain> importToolchain;
     std::vector<LexResult> lexed;
     std::unique_ptr<SymbolTable> symbols;
+    // the C import made beside them (after symbols: its thread interns names until it is taken or destroyed)
+    std::unique_ptr<EarlyImport> earlyImport;
     std::unique_ptr<SourceConfiguration> configuration;
     std::vector<std::unique_ptr<ParsedFile>> parsed;
     std::unique_ptr<GlobalScope> global;

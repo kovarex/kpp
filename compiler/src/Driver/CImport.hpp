@@ -130,6 +130,32 @@
   };
 
 
+  // A large program's C import, made beside the lexing and the parsing of its own files on a thread of its own: the one its last
+  // build took, which a note in the import cache names, read from the cache, lexed and parsed. importCHeaders works out which import
+  // this build's is, as ever, and takes this one if it is the same. Until 2026-12-29 all of it came after the parse, on one thread:
+  // 0.14 s of a program of 4,600 files whose headers declare 93,000 names.
+  struct EarlyImport
+  {
+    EarlyImport(const std::vector<SourceFile>& files, const Options& options, SymbolTable& symbols);
+    ~EarlyImport();
+    EarlyImport(const EarlyImport&) = delete;
+    EarlyImport& operator=(const EarlyImport&) = delete;
+    // Waits for the thread; whether it made the cache's import of this key, its headers unchanged, as the program's file number index.
+    bool take(const std::string& key, size_t index);
+    // The program's import is the key's: noted for its next build.
+    void note(const std::string& key) const;
+
+    SourceFile source;
+    LexResult lexed;
+    std::unique_ptr<ParsedFile> parsed; // null: the thread made none
+
+  private:
+    std::filesystem::path notedIn; // empty for a small program: its import is nothing to wait for, and its note one more file
+    std::string noted;             // the key that the note names
+    std::thread thread;
+  };
+
+
   // Whether two types are written alike: the same builtin type, the same name (no template
   // arguments), or const, volatile and pointers to such (sameWrittenType's whole rule: any other form
   // is another type here).
@@ -154,6 +180,6 @@
                                   std::vector<std::string>& names);
 
 
-  // (early: the toolchain asked for beside the lexing and the parsing, or null)
+  // (early: the toolchain asked for beside the lexing and the parsing, or null; beside: the import made there, or null)
   void importCHeaders(std::vector<SourceFile>& files, std::vector<LexResult>& lexed, std::vector<std::unique_ptr<ParsedFile>>& parsed,
-                      SymbolTable& symbols, const Options& options, ImportToolchain* early);
+                      SymbolTable& symbols, const Options& options, ImportToolchain* early, EarlyImport* beside);

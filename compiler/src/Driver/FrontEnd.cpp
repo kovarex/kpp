@@ -382,8 +382,9 @@ void runParse(Build& build)
       }
   }
   lastImportsLine.clear();
-  importCHeaders(files, lexed, parsed, symbols, options, build.importToolchain.get());
+  importCHeaders(files, lexed, parsed, symbols, options, build.importToolchain.get(), build.earlyImport.get());
   build.importToolchain.reset(); // (joined: it read the files)
+  build.earlyImport.reset();
   build.importsLine = lastImportsLine;
   reportParse(build, parseTime);
   build.parseErrors += checkConfigEnumerations(build);

@@ -93,6 +93,7 @@ Add 'windows-gnu' (PsCheck 'tests\windowsgnu.ps1') -seconds 46 -fullOnly $true
 # main's arguments as UTF-8 on Windows, a lone surrogate refused (tests\arguments.ps1).
 Add 'arguments' (PsCheck 'tests\arguments.ps1') -seconds 6
 Add 'import cache' (PsCheck 'tests\importcache.ps1') -seconds 4
+Add 'early import' @('python', '-I', 'tests\early_import.py', $kpp) -seconds 10
 Add 'servers' (PsCheck 'tests\servers.ps1') -seconds 40
 Add 'coverage' (PsCheck 'tests\coverage.ps1') -seconds 6 -note 'FAIL coverage: kpp --coverage-merge or --coverage-export (docs/design.md 28)'
 Add 'edit cost' (PsCheck 'tests\editcost.ps1') -seconds 12

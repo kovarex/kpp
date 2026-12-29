@@ -3937,6 +3937,7 @@ namespace
         {
           noteWord(pos);
           ImportDecl* imp = decl<ImportDecl>(start);
+          out.asksForC = true;
           advance();
           imp->pathToken = pos;
           noSplice();
@@ -3952,6 +3953,7 @@ namespace
         {
           noteWord(pos);
           ImportDecl* def = decl<ImportDecl>(start);
+          out.asksForC = true;
           def->isDefine = true;
           advance();
           def->pathToken = pos;

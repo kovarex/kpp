@@ -15,6 +15,7 @@ struct ParsedFile
   std::string_view text;
   std::string path; // Set by the driver, for diagnostics.
   bool isImported = false; // Preprocessed C declarations, not user code.
+  bool asksForC = false; // It has an `extern "C" import` or `extern "C" define` (a speculative parse may have read it): one of decls.
   // C the converter reads (--c-sources): parsed as C++ is, its macros as written, with C's rules where C++'s would read
   // the same tokens otherwise (`T (name)(...)` declares a function, parseDeclaratorParts).
   bool cSource = false;

@@ -1343,6 +1343,11 @@ jobs:
       - name: a debug build's link
         run: python3 compiler/tests/elf_link.py
 
+      # A large program's C headers, imported beside its own files (tests/early_import.py): the import that the program and its
+      # headers ask for now, whatever its last build took.
+      - name: a large program's C import
+        run: python3 compiler/tests/early_import.py
+
       # When a project's build links (tests/project_links.py): only where an object, a library or the link itself changed
       # since the program's last link, whichever build changed it.
       - name: a project's links

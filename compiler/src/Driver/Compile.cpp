@@ -1260,6 +1260,8 @@ int compile(int argc, char** argv)
   {
     build->symbols = std::make_unique<SymbolTable>();
     SymbolTable& symbols = *build->symbols;
+    if (options.parse && options.repeat == 1 && options.convertDir.empty() && !options.dumpTokens)
+      build->earlyImport = std::make_unique<EarlyImport>(files, options, symbols);
     std::vector<FileStats> stats(files.size());
     build->lexed.assign(files.size(), LexResult{});
     std::vector<LexResult>& results = build->lexed;
