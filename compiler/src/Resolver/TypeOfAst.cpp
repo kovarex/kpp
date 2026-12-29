@@ -6496,7 +6496,7 @@ auto GlobalScope::Impl::forgetUnitsOf(const Decl* d) -> void
 }
 
 auto GlobalScope::Impl::lambdaNames(Node* n, std::unordered_set<Decl*>& inner, std::vector<Decl*>& used, bool& usesThis, std::unordered_map<Decl*, const Ty*>* useTypes, int depth,
-                                     bool keptBranches, std::vector<GlobalScope::BindingUse>* bindingUses) -> void
+                                     bool keptBranches, std::vector<GlobalScope::BindingUse>* bindingUses, bool everyElement) -> void
 {
   if (!n || depth > 96)
     return;
@@ -6506,7 +6506,13 @@ auto GlobalScope::Impl::lambdaNames(Node* n, std::unordered_set<Decl*>& inner, s
     return d && (d->kind == NodeKind::ParamDecl ||
                  (d->kind == NodeKind::VariableDecl && !(d->flags & (DF_Static | DF_Typedef)) && d->parent && d->parent->kind == NodeKind::FunctionDecl));
   };
-  auto visit = [&](Node* c) { lambdaNames(c, inner, used, usesThis, useTypes, depth + 1, keptBranches, bindingUses); };
+  auto visit = [&](Node* c) { lambdaNames(c, inner, used, usesThis, useTypes, depth + 1, keptBranches, bindingUses, everyElement); };
+  // An expansion's pattern, a loop's body: code that is typed for one element after another, and names what any of them does.
+  auto visitForElements = [&](Node* c) { lambdaNames(c, inner, used, usesThis, useTypes, depth + 1, keptBranches, bindingUses, true); };
+  // Which of two an `if constexpr` or a `when` was decided to be, 1 true, 2 false, 3 one for an element and the other for another.
+  // (what was decided last is the last element's. Until 2026-12-29 `[&] { for constexpr (typename T : types<f64, i8>) { if constexpr
+  // (sizeof(T) > 2) use(a); } }` did not capture a, "used outside its function".)
+  auto taken = [&](int8_t known, uint8_t seen) { return everyElement && seen ? seen : uint8_t(known ? 1 : 2); };
   auto visitExprs = [&](Span<Expr*> es) { for (Expr* e : es) visit(e); };
   // One that the body names, by symbol, of type where it does.
   auto named = [&](Decl* d, uint32_t symbol, const Ty* type)
@@ -6555,7 +6561,7 @@ auto GlobalScope::Impl::lambdaNames(Node* n, std::unordered_set<Decl*>& inner, s
       break;
     case NodeKind::DeclStmt:
       for (Decl* d : static_cast<DeclStmt*>(n)->decls)
-        if (d->kind == NodeKind::VariableDecl && !(keptBranches && d->whenKnown == 0)) // (a `when` its instance decided false names nothing)
+        if (d->kind == NodeKind::VariableDecl && !(keptBranches && d->whenKnown >= 0 && taken(d->whenKnown, d->whenSeen) == 2)) // (a `when` its instance decided false names nothing)
         {
           declared(d);
           visit(static_cast<VariableDecl*>(d)->init);
@@ -6569,7 +6575,9 @@ auto GlobalScope::Impl::lambdaNames(Node* n, std::unordered_set<Decl*>& inner, s
     {
       // (`&Holder::count`, a pointer to the member, names no object)
       auto* u = static_cast<UnaryExpr*>(n);
-      if (!(!u->isKeyword && P(u->op) == P::Amp && u->operand && u->operand->kind == NodeKind::NameExpr && u->ty && types.stripRef(u->ty)->kind == TyKind::MemberPointer))
+      if (expansionPattern(u) != u)
+        visitForElements(u->operand);
+      else if (!(!u->isKeyword && P(u->op) == P::Amp && u->operand && u->operand->kind == NodeKind::NameExpr && u->ty && types.stripRef(u->ty)->kind == TyKind::MemberPointer))
         visit(u->operand);
       break;
     }
@@ -6588,12 +6596,19 @@ auto GlobalScope::Impl::lambdaNames(Node* n, std::unordered_set<Decl*>& inner, s
     case NodeKind::BraceInitExpr: visitExprs(static_cast<BraceInitExpr*>(n)->args); break;
     case NodeKind::ThrowExpr: visit(static_cast<ThrowExpr*>(n)->operand); break;
     case NodeKind::ParenExpr: visit(static_cast<ParenExpr*>(n)->inner); break;
-    case NodeKind::FoldExpr: visit(static_cast<FoldExpr*>(n)->lhs); visit(static_cast<FoldExpr*>(n)->rhs); break; // (`(show(ts), ...)`)
+    case NodeKind::FoldExpr: visitForElements(static_cast<FoldExpr*>(n)->lhs); visitForElements(static_cast<FoldExpr*>(n)->rhs); break; // (`(show(ts), ...)`)
     case NodeKind::NameofExpr: visit(static_cast<NameofExpr*>(n)->operand); break;
     case NodeKind::NoexceptExpr: break; // (its operand is not evaluated)
     case NodeKind::LambdaExpr:
     {
       auto* l = static_cast<LambdaExpr*>(n);
+      // (one of a pattern whose elements each have a copy of its code, takeElementCopy: its own is the last one's)
+      if (const LambdaExpr::ElementCopy* copy = everyElement && l->elementCopies ? l->elementCopies->next.load(std::memory_order_acquire) : nullptr)
+      {
+        for (; copy; copy = copy->next.load(std::memory_order_acquire))
+          visit(copy->lambda);
+        break;
+      }
       for (const LambdaCapture& c : l->captures)
       {
         visit(c.init);
@@ -6628,7 +6643,9 @@ auto GlobalScope::Impl::lambdaNames(Node* n, std::unordered_set<Decl*>& inner, s
         // An instance's `if constexpr`: only the branch it keeps, as C++ captures what the
         // instantiated body uses (FluidBox::findOtherUndergroundEnd<BlueprintSurface>'s lambda
         // names `surface` only in the branch it discards, where nothing types it).
-        visit(i->constexprKnown ? i->then : i->else_);
+        const uint8_t branches = taken(i->constexprKnown, i->constexprSeen);
+        visit(branches & 1 ? i->then : nullptr);
+        visit(branches & 2 ? i->else_ : nullptr);
         break;
       }
       visit(i->cond);
@@ -6648,7 +6665,12 @@ auto GlobalScope::Impl::lambdaNames(Node* n, std::unordered_set<Decl*>& inner, s
         declared(v);
       visit(static_cast<RangeForStmt*>(n)->body);
       break;
-    case NodeKind::ForConstexprStmt: visit(static_cast<ForConstexprStmt*>(n)->body); break;
+    case NodeKind::ForConstexprStmt:
+      for (Stmt* each : static_cast<ForConstexprStmt*>(n)->elementBodies)
+        visitForElements(each);
+      if (static_cast<ForConstexprStmt*>(n)->elementBodies.empty())
+        visitForElements(static_cast<ForConstexprStmt*>(n)->body);
+      break;
     case NodeKind::WhileStmt: visit(static_cast<WhileStmt*>(n)->cond); visit(static_cast<WhileStmt*>(n)->body); break;
     case NodeKind::DoStmt: visit(static_cast<DoStmt*>(n)->body); visit(static_cast<DoStmt*>(n)->cond); break;
     case NodeKind::SwitchStmt:
