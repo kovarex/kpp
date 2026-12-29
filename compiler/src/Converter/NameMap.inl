@@ -783,10 +783,17 @@
   // ScopeNames key, with the scope the class is declared in (where a base's name is looked up).
   struct ClassBases
   {
+    struct Base
+    {
+      std::string name;
+      bool dependent = false; // the arguments of a template around the class decide it (GlobalScope::dependentBase)
+      bool around = false;    // it is the template itself around the class
+    };
     std::string enclosing;
-    std::vector<std::string> bases;
+    std::vector<Base> bases;
+    std::map<std::string, bool> usings; // what its using-declarations name, true for one written as a type (`using typename Base<T>::Item;`)
   };
-  void collectClassBases(Span<Decl*> decls, const std::string& prefix, const SymbolTable& symbols, std::map<std::string, ClassBases>& out)
+  void collectClassBases(Span<Decl*> decls, const std::string& prefix, const SymbolTable& symbols, GlobalScope& global, std::map<std::string, ClassBases>& out)
   {
     for (Decl* d : decls)
     {
@@ -794,7 +801,7 @@
       {
         auto* n = static_cast<NamespaceDecl*>(d);
         std::string name = !n->nested.empty() ? nameText(n->nested, symbols) : n->name == UINT32_MAX ? std::string() : std::string(symbols.name(n->name));
-        collectClassBases(n->decls, namespaceKey(prefix, name), symbols, out);
+        collectClassBases(n->decls, namespaceKey(prefix, name), symbols, global, out);
       }
       else if (d->kind == NodeKind::ClassDecl)
       {
@@ -806,8 +813,19 @@
         entry.enclosing = prefix;
         for (const ClassDecl::Base& b : c->bases)
           if (b.type && b.type->kind == NodeKind::NamedType && !static_cast<NamedType*>(b.type)->name.empty())
-            entry.bases.push_back(nameText(static_cast<NamedType*>(b.type)->name, symbols));
-        collectClassBases(c->members, key, symbols, out);
+          {
+            const Ty* type = global.typeOfAst(b.type, c);
+            const bool dependent = type && global.dependentBase(c, b.type);
+            entry.bases.push_back({nameText(static_cast<NamedType*>(b.type)->name, symbols), dependent, type && !dependent && global.types().isDependent(type)});
+          }
+        for (Decl* m : c->members)
+          if (auto* u = static_cast<UsingNameDecl*>(m); m->kind == NodeKind::UsingNameDecl && !u->isEnum && !u->name.empty() && u->name.last().special == 0 &&
+                                                        u->name.last().symbol != UINT32_MAX && !inheritsConstructors(u, c))
+          {
+            const std::vector<Token>* tokens = u->file ? u->file->tokens : nullptr;
+            entry.usings[std::string(symbols.name(u->name.last().symbol))] |= tokens && u->token + 1 < tokens->size() && (*tokens)[u->token + 1].is(Kw::typename_);
+          }
+        collectClassBases(c->members, key, symbols, global, out);
       }
       else if (d->kind == NodeKind::UsingAliasDecl)
       {
@@ -819,15 +837,17 @@
         {
           ClassBases& entry = out[prefix + std::string(symbols.name(a->name)) + "::"];
           entry.enclosing = prefix;
-          entry.bases.push_back(nameText(static_cast<NamedType*>(a->type)->name, symbols));
+          entry.bases.push_back({nameText(static_cast<NamedType*>(a->type)->name, symbols)});
         }
       }
     }
   }
   // Adds to every class's names the names its bases declare (transitively), which an unqualified
   // name in the class finds before a global one: a class deriving from ControllerProperties sees
-  // its `TimePoint`. declaredToo: the ones that the class declares itself too, each behind the class's key.
-  void addInheritedNames(ScopeNames& names, const std::map<std::string, ClassBases>& bases, std::unordered_set<std::string>* declaredToo = nullptr)
+  // its `TimePoint`, a `struct Box : Base<T>` those of Base's that a using-declaration of its own brings, a
+  // `struct Row : Box<int>` all of both. types: names are those of types alone.
+  // declaredToo: the ones that the class declares itself too, each behind the class's key.
+  void addInheritedNames(ScopeNames& names, const std::map<std::string, ClassBases>& bases, bool types, std::unordered_set<std::string>* declaredToo = nullptr)
   {
     // The base's key: looked up from the class's enclosing scope outwards, as C++ finds it. (The one of the class or the
     // alias itself is none: `using Handle = Handle;`'s is the Handle further out.)
@@ -847,27 +867,39 @@
       }
     };
     std::map<std::string, std::set<std::string>> inherited;
-    std::set<std::string> visited;
-    std::function<void(const std::string&, std::set<std::string>&)> gather = [&](const std::string& key, std::set<std::string>& into)
+    // The names found so far, and the classes looked in for them: the instance of one (false), or the class itself and a template around it
+    // (true), whose dependent bases are not looked in.
+    struct Found
+    {
+      std::set<std::string> names;
+      std::set<std::pair<std::string, bool>> visited;
+    };
+    std::function<void(const std::string&, bool, Found&)> gather = [&](const std::string& key, bool own, Found& into)
     {
       auto it = bases.find(key);
-      if (it == bases.end() || !visited.insert(key).second)
+      if (it == bases.end() || !into.visited.insert({key, own}).second)
         return;
-      for (const std::string& base : it->second.bases)
+      Found ofDependent;
+      for (const ClassBases::Base& base : it->second.bases)
       {
-        std::string baseKey = keyOf(base, it->second.enclosing, key);
+        const std::string baseKey = keyOf(base.name, it->second.enclosing, key);
         if (baseKey.empty())
           continue;
-        auto own = names.find(baseKey);
-        if (own != names.end())
-          into.insert(own->second.begin(), own->second.end());
-        gather(baseKey, into);
+        Found& to = own && base.dependent ? ofDependent : into;
+        auto declared = names.find(baseKey);
+        if (declared != names.end())
+          to.names.insert(declared->second.begin(), declared->second.end());
+        gather(baseKey, own && base.around, to);
       }
+      for (const auto& [name, type] : it->second.usings)
+        if (!types || type || ofDependent.names.count(name))
+          into.names.insert(name);
     };
     for (const auto& [key, entry] : bases)
     {
-      visited.clear();
-      gather(key, inherited[key]);
+      Found found;
+      gather(key, true, found);
+      inherited[key] = std::move(found.names);
     }
     for (auto& [key, extra] : inherited)
     {
