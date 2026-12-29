@@ -1474,6 +1474,8 @@
     // elements' (0 outside a template's instance).
     const Subst* closureArguments(Subst& storage) const;
     int64_t closureMark(const LambdaExpr* l) const;
+    // Whether param is a parameter of a function's declaration, and arguments has the parameter of the definition in its place too.
+    bool boundForDefinition(const Decl* param, const Subst& arguments) const;
     // The mark of the innermost lambda being walked, 0 in none: one of the same mark in it is in no expansion's pattern of its own.
     int64_t elementMark = 0;
     // Walks the pattern of an expansion in a type (`Tuple<View<Ts>...>`), in an instance for each element of its packs.

@@ -21060,6 +21060,27 @@ auto GlobalScope::Impl::Walker::closureArguments(Subst& storage) const -> const 
   return expansionTrail.empty() ? activeSubst : Impl::withPacksWhole(ctx(), storage);
 }
 
+auto GlobalScope::Impl::Walker::boundForDefinition(const Decl* param, const Subst& arguments) const -> bool
+{
+  auto functionOf = [](const Decl* p)
+  {
+    const Decl* of = p && p->kind == NodeKind::TemplateParamDecl ? static_cast<const TemplateParamDecl*>(p)->of : nullptr;
+    return of && of->kind == NodeKind::FunctionDecl ? static_cast<const FunctionDecl*>(of) : nullptr;
+  };
+  const FunctionDecl* declaration = functionOf(param);
+  if (!declaration || declaration->body)
+    return false;
+  const Span<Decl*> own = declaration->templateParams;
+  const size_t place = std::find(own.begin(), own.end(), param) - own.begin();
+  return std::any_of(arguments.pairs.begin(), arguments.pairs.end(), [&](const Subst::Pair& p)
+  {
+    const FunctionDecl* f = functionOf(p.param);
+    // (a member's definition has its class's parameters before its own)
+    return f && f->body && f->templateParams.size() >= own.size() && f->templateParams[f->templateParams.size() - own.size() + place] == p.param &&
+           impl.functionSymbol(f->name) == impl.functionSymbol(declaration->name);
+  });
+}
+
 auto GlobalScope::Impl::Walker::closureMark(const LambdaExpr* l) const -> int64_t
 {
   // In a template, the lambda is a different type in each instantiation (its body differs).
@@ -21078,11 +21099,15 @@ auto GlobalScope::Impl::Walker::closureMark(const LambdaExpr* l) const -> int64_
   // around one again for an element (forEachConstexprElement): the lambda is the same for each. Until 2026-12-25 one in a pattern
   // that declares a class was copied for each such element, and the code emitted, the copy of the pattern's element, kept what
   // the last element's walk gave it (`object.[m]` was the class's last member for every m).
+  // Without the parameters of a function's declaration beside those of its definition: the check's walk of an instance has both
+  // (instantiateFunction), code generation the definition's alone (Emitter::definitionArguments). Until 2026-12-29 the two named the
+  // closures of an expansion's elements differently there, so that code generation laid the first ones out as the last element's
+  // (`([&sum, v = Ts(f)] { sum += v; }(), ...);` read the first v from the last one's place, silently).
   std::vector<Subst::Pair> instanceArgs;
   Subst storage;
   if (const Subst* arguments = closureArguments(storage))
     for (const Subst::Pair& p : arguments->pairs)
-      if (!l || !declaredIn(l, p.param))
+      if ((!l || !declaredIn(l, p.param)) && !boundForDefinition(p.param, *arguments))
         instanceArgs.push_back(p);
   if (instanceArgs.empty())
     return 0;
