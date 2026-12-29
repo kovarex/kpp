@@ -1,0 +1,13 @@
+namespace metric
+{
+struct Size { i32 amount; };
+namespace exact { struct Weight { i32 amount; }; }
+}
+namespace imperial
+{
+struct Size { f32 amount; };
+namespace exact { struct Weight { f32 amount; }; }
+}
+
+i32 metric::width() { return 9; }
+f32 imperial::width() { return 9.5f; }

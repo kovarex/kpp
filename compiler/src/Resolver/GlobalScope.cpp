@@ -878,6 +878,8 @@ void GlobalScope::finishIndex(unsigned threads)
   impl->splitDefaultFiles.clear();
   // The index is complete: the scope chains' answers and the declared types under a substitution are kept from here
   // (Lookup.hpp, keptChain; Instantiation.hpp, DeclaredAnswer).
+  if (impl->converting)
+    impl->joinOwnNames();
   impl->forgetKeptAnswers();
   impl->answersKept.store(true, std::memory_order_relaxed);
 }
@@ -3449,6 +3451,9 @@ std::string GlobalScope::draftName(const Decl* d)
 
 std::string GlobalScope::qualifiedName(Decl* d)
 {
+  // (a conversion's: the C++ name, by which it finds what other files have of it)
+  if (impl->converting)
+    return writtenName(d);
   // (a member defined out of line, `int Packer::add(int)`, is its class's: private when it is)
   return filePrivatePrefix(owningClass(d) ? owningClass(d) : d) + writtenName(d);
 }
