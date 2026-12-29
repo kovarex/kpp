@@ -1,0 +1,80 @@
+// spec: language/a_plain_function_and_a_template_of_its_type_have_a_definition_each -- a function and a function template with the same parameters, or two templates of one and of two parameters, are defined apart from their declarations each for itself
+// found 2026-12-29: a definition was taken for a declaration's whose type it had, whatever its template header, so that `Kind::make()` ran the body of `Kind::make<T>()` where that one was defined first, silently
+template <i32 N> struct Num { static constexpr i32 value = N; };
+i32 live = 0;
+class Kind
+{
+ public:
+  template <typename T> static constexpr i32 make();
+  static constexpr i32 make();
+  static constexpr i32 plainFirst();
+  template <typename T> static constexpr i32 plainFirst();
+  template <typename T, typename U> static constexpr i32 count();
+  template <typename T> static constexpr i32 count();
+  template <usize N> constexpr i32 number() const;
+  constexpr i32 number() const;
+  template <typename T> static i32 run();
+  static i32 run();
+  template <typename T> i32 given(i32 more = 5);
+  i32 given(i32 more = 7);
+  template <typename T> i32 onObject(); // (this one has an object, the plain one none)
+  static i32 onObject(i32 more = 1);
+  static i32 onObject();
+  i32 own = 3;
+};
+template <typename X> struct Of
+{
+  template <typename T> static constexpr i32 make();
+  static constexpr i32 make();
+  struct In
+  {
+    template <typename T> static i32 make();
+    static i32 make();
+  };
+};
+template <typename T> constexpr i32 lone();
+constexpr i32 lone();
+template <typename T> i32 last();
+i32 last();
+i32 early() { return lone() * 10 + last(); }
+
+template <typename T> constexpr i32 Kind::make() { return 1; }
+constexpr i32 Kind::make() { return 2; }
+template <typename T> constexpr i32 Kind::plainFirst() { return 1; }
+constexpr i32 Kind::plainFirst() { return 2; }
+template <typename T> constexpr i32 Kind::count() { return 1; }
+template <typename T, typename U> constexpr i32 Kind::count() { return 2; }
+template <usize N> constexpr i32 Kind::number() const { return i32(N); }
+constexpr i32 Kind::number() const { return 0; }
+template <typename T> i32 Kind::run() { return ++live; }
+i32 Kind::run() { return live + 100; }
+template <typename T> i32 Kind::given(i32 more) { return this.own + more; }
+i32 Kind::given(i32 more) { return this.own * more; }
+template <typename T> i32 Kind::onObject() { return this.own; }
+i32 Kind::onObject() { return 100; }
+i32 Kind::onObject(i32 more) { return 200 + more; }
+template <typename X> template <typename T> constexpr i32 Of<X>::make() { return 1; }
+template <typename X> constexpr i32 Of<X>::make() { return 2; }
+template <typename X> template <typename T> i32 Of<X>::In::make() { return 1; }
+template <typename X> i32 Of<X>::In::make() { return 2; }
+template <typename T> constexpr i32 lone() { return 1; }
+constexpr i32 lone() { return 2; }
+template <typename T> i32 last() { return 1; }
+i32 last() { return 2; }
+
+i32 main()
+{
+  std::println(Kind::make<i64>(), " ", Kind::make(), " ", Kind::plainFirst<i64>(), " ", Kind::plainFirst(), " ", Kind::count<i64>(), " ", Kind::count<i64, i64>(), " ", Kind().number<9>(), " ",
+               Kind().number());
+  std::println(Num<Kind::make<i64>()>::value, " ", Num<Kind::make()>::value, " ", Num<Kind::plainFirst<i64>()>::value, " ", Num<Kind::plainFirst()>::value, " ",
+               Num<Kind::count<i64>()>::value, " ", Num<Kind::count<i64, i64>()>::value, " ", Num<Kind().number<9>()>::value, " ", Num<Kind().number()>::value);
+  Kind kind;
+  const i32 first = Kind::run<i64>();
+  std::println(first, " ", Kind::run(), " ", kind.given<i64>(), " ", kind.given(), " ", kind.onObject<i64>(), " ", Kind::onObject(5));
+  std::println(Of<i8>::make<i64>(), " ", Of<i8>::make(), " ", Of<i8>::In::make<i64>(), " ", Of<i8>::In::make(), " ", Num<Of<i8>::make()>::value);
+  std::println(lone<i64>(), " ", lone(), " ", last<i64>(), " ", last(), " ", early(), " ", Num<lone()>::value);
+  i32 (*plain)() = &Kind::make;
+  i32 (*ofTemplate)() = &Kind::make<i64>;
+  std::println(plain(), " ", ofTemplate());
+  return 0;
+}
