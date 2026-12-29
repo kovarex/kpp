@@ -6520,48 +6520,83 @@ std::string GlobalScope::withAliasNames(const std::string& message)
     return message; // (no instance's name in it: the table is not made for it)
   std::lock_guard lock(impl->aliasNamesMutex);
   makeAliasNames();
-  if (!impl->messageAliasesMade)
-  {
-    // The names messages print (TypeTable::toString, the short form): an aliased instance's is replaced only when no other
-    // class instance, made so far, prints alike (two ID<ItemPrototype> of two namespaces' ItemPrototype stay as printed).
-    std::unordered_map<std::string, const Ty*> printed;
-    std::unordered_set<std::string> alike;
-    auto note = [&](const Ty* t)
-    {
-      std::string name = impl->types.toString(t, &impl->symbols);
-      auto [it, made] = printed.try_emplace(name, t);
-      if (!made && it->second != t)
-        alike.insert(name);
-    };
-    for (const Ty* t : impl->types.classInstances())
-      if (!t->isConst && !t->isVolatile)
-        note(t);
-    for (const auto& [t, alias] : impl->aliasNames)
-      note(t);
-    impl->messageAliases.clear();
-    for (const auto& [t, alias] : impl->aliasNames)
-      if (std::string name = impl->types.toString(t, &impl->symbols); !alias.empty() && !alike.count(name) && name != alias)
-        impl->messageAliases.emplace_back(std::move(name), alias);
-    // Longest first: an aliased instance whose arguments hold another is replaced whole (`Pair<ID<A>, B>`), and by name
-    // within a length, as the same at every thread count.
-    std::sort(impl->messageAliases.begin(), impl->messageAliases.end(),
-              [](const auto& a, const auto& b) { return a.first.size() != b.first.size() ? a.first.size() > b.first.size() : a.first < b.first; });
-    impl->messageAliasesMade = true;
-  }
+  impl->makeMessageAliases();
   std::string out = message;
-  for (const auto& [name, alias] : impl->messageAliases)
-    for (size_t at = out.find(name); at != std::string::npos; at = out.find(name, at))
+  for (Impl::MessageAlias& m : impl->messageAliases)
+  {
+    size_t at = out.find(m.name);
+    if (at == std::string::npos || impl->printsAlike(m))
+      continue;
+    for (; at != std::string::npos; at = out.find(m.name, at))
     {
       char before = at ? out[at - 1] : ' ';
       if (std::isalnum(uint8_t(before)) || before == '_' || before == ':')
       {
-        at += name.size(); // (part of a longer name: `Game::ID<A>`, `MyID<A>`)
+        at += m.name.size(); // (part of a longer name: `Game::ID<A>`, `MyID<A>`)
         continue;
       }
-      out.replace(at, name.size(), alias);
-      at += alias.size();
+      out.replace(at, m.name.size(), m.alias);
+      at += m.alias.size();
     }
+  }
   return out;
+}
+
+// Longest first: an aliased instance whose arguments hold another is replaced whole (`Pair<ID<A>, B>`), and by name within a length, as
+// the same at every thread count.
+static bool longerName(const std::string& a, const std::string& b) { return a.size() != b.size() ? a.size() > b.size() : a < b; }
+
+// The symbol of the name that t's class was given: what two types that print alike have the same.
+static uint32_t ownNameOf(const Ty* t)
+{
+  const QualifiedName* name = !t->decl                                  ? nullptr
+                              : t->decl->kind == NodeKind::ClassDecl ? &static_cast<const ClassDecl*>(t->decl)->name
+                              : t->decl->kind == NodeKind::EnumDecl  ? &static_cast<const EnumDecl*>(t->decl)->name
+                                                                     : nullptr;
+  return !name || name->empty() ? UINT32_MAX : name->last().symbol;
+}
+
+void GlobalScope::Impl::makeMessageAliases()
+{
+  if (messageAliasesMade)
+    return;
+  // The names messages print (TypeTable::toString, the short form).
+  messageAliases.clear();
+  for (const auto& [t, alias] : aliasNames)
+    messageAliases.push_back({types.toString(t, &symbols), alias, t});
+  std::sort(messageAliases.begin(), messageAliases.end(), [](const MessageAlias& a, const MessageAlias& b) { return longerName(a.name, b.name); });
+  for (size_t i = 0; i < messageAliases.size(); ++i)
+    messageAliases[i].alike = (i && messageAliases[i - 1].name == messageAliases[i].name) ||
+                              (i + 1 < messageAliases.size() && messageAliases[i + 1].name == messageAliases[i].name);
+  std::erase_if(messageAliases, [](const MessageAlias& m) { return m.alike || m.alias.empty() || m.name == m.alias; });
+  for (auto& [name, of] : instancesOfName)
+    of.compared = 0;
+  messageAliasesMade = true;
+}
+
+// Whether a class instance made so far, another than m's, prints as m's does (two ID<ItemPrototype> of two namespaces' ItemPrototype):
+// both stay as printed then. Only instances of classes of one name can, so only those are printed, for a name that a message holds. Until
+// 2026-12-29 the first message with a `<` in it had every class instance of the program printed: 1.9 s of a clean debug build of
+// Blender, on one thread, for its warnings; and a compile server never looked at those that a later edit made (spec
+// kpp/server_error_names_an_instance_by_its_alias_as_a_build_from_scratch_does).
+bool GlobalScope::Impl::printsAlike(MessageAlias& m)
+{
+  for (const Ty* t : types.classInstances(instancesTaken))
+  {
+    ++instancesTaken;
+    if (!t->isConst && !t->isVolatile)
+      instancesOfName[ownNameOf(t)].instances.push_back(t);
+  }
+  InstancesOfName& of = instancesOfName[ownNameOf(m.instance)];
+  for (; of.compared < of.instances.size(); ++of.compared)
+  {
+    const Ty* t = of.instances[of.compared];
+    const std::string name = types.toString(t, &symbols);
+    auto it = std::lower_bound(messageAliases.begin(), messageAliases.end(), name, [](const MessageAlias& a, const std::string& n) { return longerName(a.name, n); });
+    if (it != messageAliases.end() && it->name == name && it->instance != t)
+      it->alike = true;
+  }
+  return m.alike;
 }
 
 std::string GlobalScope::listedArguments(Span<Expr*> args, const std::vector<const Ty*>& argTypes)

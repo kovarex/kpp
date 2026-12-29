@@ -1,0 +1,130 @@
+// spec: an error names a class template's instance by its alias in a compile server's builds as in one from scratch: not once an edit makes another instance that prints alike (`ID<P>` of A's P and of B's), also where an earlier error had asked for the aliases before that instance was made (design.md 8.3)
+// factorio: none; until 2026-12-29 a server compared the aliased instances with those that the program had at the first error alone, so that it went on writing `A::PID` for a name that two of them have
+//--- step: no error yet
+template<typename T>
+struct ID
+{
+  i32 index = 0;
+};
+
+namespace A
+{
+  struct P {};
+  using PID = ID<P>;
+}
+
+namespace B
+{
+  struct P {};
+}
+
+i32 take(i32 x) { return x; }
+
+i32 use()
+{
+  return take(A::PID().index + 1);
+}
+
+i32 main()
+{
+  std::println("", use());
+  return 0;
+}
+// expect: 1
+//--- step: the one instance by its alias
+template<typename T>
+struct ID
+{
+  i32 index = 0;
+};
+
+namespace A
+{
+  struct P {};
+  using PID = ID<P>;
+}
+
+namespace B
+{
+  struct P {};
+}
+
+i32 take(i32 x) { return x; }
+
+i32 use()
+{
+  return take(A::PID());
+}
+
+i32 main()
+{
+  std::println("", use());
+  return 0;
+}
+// error: .kpp:22: error: a class (A::PID) does not convert to int32: it has no implicit conversion operator to a scalar
+//--- step: another that prints alike
+template<typename T>
+struct ID
+{
+  i32 index = 0;
+};
+
+namespace A
+{
+  struct P {};
+  using PID = ID<P>;
+}
+
+namespace B
+{
+  struct P {};
+}
+
+i32 take(i32 x) { return x; }
+
+i32 use()
+{
+  ID<B::P> other;
+  other.index = 1;
+  return take(A::PID());
+}
+
+i32 main()
+{
+  std::println("", use());
+  return 0;
+}
+// error: .kpp:24: error: a class (ID<P>) does not convert to int32: it has no implicit conversion operator to a scalar
+//--- step: and no error
+template<typename T>
+struct ID
+{
+  i32 index = 0;
+};
+
+namespace A
+{
+  struct P {};
+  using PID = ID<P>;
+}
+
+namespace B
+{
+  struct P {};
+}
+
+i32 take(i32 x) { return x; }
+
+i32 use()
+{
+  ID<B::P> other;
+  other.index = 1;
+  return take(A::PID().index + other.index);
+}
+
+i32 main()
+{
+  std::println("", use());
+  return 0;
+}
+// expect: 1

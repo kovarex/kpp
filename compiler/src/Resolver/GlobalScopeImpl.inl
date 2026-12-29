@@ -1830,9 +1830,27 @@
   std::atomic<uint64_t> aliasTypesForgotten{0};
   std::unordered_map<const Ty*, std::string> aliasNames;
   // GlobalScope::withAliasNames: each aliased instance's name as a message prints it (`ID<EntityPrototype>`) with its alias,
-  // longest first, for the aliasNames it was made from (made again with them); none where two types print alike.
+  // longest first, for the aliasNames it was made from (made again with them); none where two of them print alike.
+  struct MessageAlias
+  {
+    std::string name;
+    std::string alias;
+    const Ty* instance;
+    bool alike = false; // another class instance prints so too, of those that printsAlike has compared
+  };
   bool messageAliasesMade = false;
-  std::vector<std::pair<std::string, std::string>> messageAliases;
+  std::vector<MessageAlias> messageAliases;
+  // The class instances of TypeTable::classInstances, the first instancesTaken of them, by the names of their classes (the symbols), and
+  // how many of a name's were compared with messageAliases.
+  struct InstancesOfName
+  {
+    std::vector<const Ty*> instances;
+    size_t compared = 0;
+  };
+  std::unordered_map<uint32_t, InstancesOfName> instancesOfName;
+  size_t instancesTaken = 0;
+  void makeMessageAliases();
+  bool printsAlike(MessageAlias& m);
   // A declaration's declared type's: on the declaration, made once (asked for constantly).
   std::mutex typeDependenciesMutex;
   std::vector<std::unique_ptr<Dependencies>> typeDependencies;
