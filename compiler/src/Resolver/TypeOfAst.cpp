@@ -6654,6 +6654,34 @@ auto GlobalScope::Impl::forgetUnitsOf(const Decl* d) -> void
   }
 }
 
+auto GlobalScope::Impl::asksForCallsType(Node* condition, const std::unordered_set<Decl*>& inner, int depth) -> bool
+{
+  bool asks = false;
+  auto ask = [&](Node* n) { asks = asks || (n && depth < 16 && asksForCallsType(n, inner, depth + 1)); };
+  forEachNode(condition, [&](Node* n)
+  {
+    Decl* const d = n->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(n)->resolved : n->kind == NodeKind::NamedType ? static_cast<NamedType*>(n)->resolved : nullptr;
+    if (asks || !d)
+      return;
+    if (d->kind == NodeKind::UsingAliasDecl) // `using Z = decltype(z);`
+      ask(static_cast<UsingAliasDecl*>(d)->type);
+    else if (!inner.count(d))
+      return;
+    else if (d->kind == NodeKind::TemplateParamDecl)
+      asks = true;
+    else if (d->kind == NodeKind::ParamDecl)
+      ask(static_cast<ParamDecl*>(d)->type);
+    else if (d->kind == NodeKind::VariableDecl) // (a constant's value, and what an `auto` is deduced from)
+    {
+      auto* v = static_cast<VariableDecl*>(d);
+      ask(v->type);
+      if ((v->flags & DF_Constexpr) || (v->type && (v->type->kind == NodeKind::ConstType || astMentionsAuto(v->type))))
+        ask(v->init);
+    }
+  });
+  return asks;
+}
+
 auto GlobalScope::Impl::lambdaNames(Node* n, std::unordered_set<Decl*>& inner, std::vector<Decl*>& used, bool& usesThis, std::unordered_map<Decl*, const Ty*>* useTypes, int depth,
                                      bool keptBranches, std::vector<GlobalScope::BindingUse>* bindingUses, bool everyElement) -> void
 {
@@ -6774,6 +6802,7 @@ auto GlobalScope::Impl::lambdaNames(Node* n, std::unordered_set<Decl*>& inner, s
         if (c.decl)
           inner.insert(c.decl);
       }
+      inner.insert(l->templateParams.begin(), l->templateParams.end());
       for (Decl* p : l->params)
         inner.insert(p);
       visit(l->body);
@@ -6797,7 +6826,7 @@ auto GlobalScope::Impl::lambdaNames(Node* n, std::unordered_set<Decl*>& inner, s
         visit(i->ifConsteval == 1 ? i->else_ : i->then); // `if consteval`: the program's branch alone
         break;
       }
-      if (keptBranches && i->isConstexpr && i->constexprKnown >= 0)
+      if (keptBranches && i->isConstexpr && i->constexprKnown >= 0 && !asksForCallsType(i->cond, inner))
       {
         // An instance's `if constexpr`: only the branch it keeps, as C++ captures what the
         // instantiated body uses (FluidBox::findOtherUndergroundEnd<BlueprintSurface>'s lambda
@@ -6866,16 +6895,16 @@ auto GlobalScope::Impl::lambdaNames(Node* n, std::unordered_set<Decl*>& inner, s
   }
 }
 
-auto GlobalScope::Impl::namesOfLambda(LambdaExpr* l) -> GlobalScope::LambdaNames
+auto GlobalScope::Impl::namesOfLambda(LambdaExpr* l, bool everyBranch) -> GlobalScope::LambdaNames
 {
   GlobalScope::LambdaNames names;
-  std::unordered_set<Decl*> inner;
+  std::unordered_set<Decl*> inner(l->templateParams.begin(), l->templateParams.end());
   for (Decl* p : l->params)
     inner.insert(p);
   for (const LambdaCapture& cap : l->captures)
     if (cap.decl)
       inner.insert(cap.decl);
-  lambdaNames(l->body, inner, names.used, names.usesThis, &names.useTypes, 0, l->templateParams.empty(), &names.bindingUses);
+  lambdaNames(l->body, inner, names.used, names.usesThis, &names.useTypes, 0, !everyBranch, &names.bindingUses);
   return names;
 }
 
@@ -6993,6 +7022,8 @@ auto GlobalScope::Impl::capturedBindingType(const VariableDecl* object, uint32_t
   for (const Expr* b : object->structuredBindings)
     if (b && b->kind == NodeKind::NameExpr && !static_cast<const NameExpr*>(b)->name.empty() && static_cast<const NameExpr*>(b)->name.last().symbol == name)
       declared = plain(b->ty);
+  if (!use && !declared) // (named in a branch alone that the walk of this code left out: what the object's class says)
+    declared = plain(bindingType(object, name, object->cachedType.load(std::memory_order_acquire), nullptr));
   return declared && (!use || unqualifiedDeep(declared) == unqualifiedDeep(use)) ? declared : use;
 }
 

@@ -3093,6 +3093,11 @@
     // as a function that is no template does (design.md 7.4 and 19).
     bool configCondition(Node* n, int depth = 0);
 
+    // In a generic lambda, the variables around it that the branch of `if constexpr (condition)` names which this instance leaves out,
+    // given to the names there where the condition asks for what a call gives too (asksForCallsType): the closure holds them (lambdaNames),
+    // and no walk of this code resolves them. (The template's own may have, or not yet, which decided what the closure held.)
+    void nameVariablesLeftOut(Node* condition, Stmt* branch);
+
     // `when (condition)` on a local (design.md 19): decided as if constexpr's condition is, in an
     // instance and in a function that is no template; false, the variable does not exist: nothing of
     // it is checked or instantiated, as a discarded branch (walkLocalDecl declares it absent). A
