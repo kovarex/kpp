@@ -1374,6 +1374,10 @@ jobs:
       - name: a server that has ended
         run: python3 compiler/tests/server_ends.py
 
+      # The processor that --clang-flags name (tests/processor.py): the one that the code is for, also where the link generates it.
+      - name: a named processor
+        run: python3 compiler/tests/processor.py
+
       # Many C files compiled by copies of a clang loaded once (tests/loaded_clang.py): the objects of a clang started for each.
       - name: a loaded clang
         run: python3 compiler/tests/loaded_clang.py

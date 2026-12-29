@@ -70,21 +70,64 @@ std::string withoutComdats(const std::string& text)
 
 void withUnwindTables(std::string& text, std::string_view attributes);
 
+namespace objectcache
+{
+  std::string stamp(const std::filesystem::path& file);
+}
+
+// Whether --clang-flags hold a flag for the processor (`-march=x86-64-v3`, `-mavx2`, `-mtune=native`): any `-m` but clang's
+// `-mllvm OPTION`. (Not for --via-cpp: clang's own functions, compiled from C++ with these flags, say it.)
+static bool namesProcessor(const Options& options)
+{
+  if (options.viaCpp)
+    return false;
+  const std::vector<std::string> flags = splitFlags(options.clangFlags);
+  return std::any_of(flags.begin(), flags.end(), [](const std::string& flag) { return flag.starts_with("-m") && flag != "-mllvm"; });
+}
+
+// The attributes that clang gives a function under --clang-flags to say its processor, its instruction sets and its tuning:
+// asked of clang, once. An object is clang's compile of a module with these flags, but the link of an optimized build of
+// several modules (ThinLTO, --lto full) generates its code from what the functions say. Until 2026-12-29 kpp's said nothing, so
+// there the flags were dropped, silently.
+static const std::string& namedProcessor(const Options& options)
+{
+  static std::mutex mutex;
+  static std::map<std::string, std::string> answers; // (by the question: a compile server asks once)
+  const std::string question = "\"" + clangPath() + "\"" + targetFlags(options) + " " + options.clangFlags + " -O2 -S -emit-llvm -w -x c";
+  std::lock_guard lock(mutex);
+  auto [answer, asked] = answers.try_emplace(question);
+  if (!asked)
+    return answer->second;
+  // (clang's stamp in the text: another clang of the same path answers for itself)
+  const std::string source = "/* " + objectcache::stamp(clangPath()) + " */\nvoid kpp_processor(void) {}\n";
+  const std::string file = madeOnce("kpp_processor", ".ll", source, options, [&](const std::string& in, const std::string& out)
+  {
+    return question + " \"" + in + "\" -o \"" + out + "\"";
+  });
+  std::string text;
+  if (!file.empty())
+    text = readWholeFile(file);
+  for (const char* name : {"\"target-cpu\"=\"", "\"target-features\"=\"", "\"tune-cpu\"=\""})
+    if (size_t at = text.find(name); at != std::string::npos)
+      if (size_t end = text.find('"', at + strlen(name)); end != std::string::npos)
+        answer->second += " " + text.substr(at, end + 1 - at);
+  return answer->second;
+}
+
 // The processor that a function of an optimized build is compiled for, which the function says itself, as clang's own do: the
 // link generates its code (ThinLTO, --lto full), and clang's driver names no processor to lld-link, ld64.lld and Apple's
 // linker (to lld's ELF and MinGW drivers it does, -plugin-opt=mcpu=). LLVM tunes x86-64 code of no named processor for an
 // i586, and compiles arm64 code for the first ARMv8.0. Until 2026-12-28 a release build for Windows copied 64 bytes in eight
 // moves of 8, not four of 16, and one for Apple Silicon made an atomic addition a loop, not one instruction. The processors
 // are the oldest that these programs run on: any x86-64 one, tuned as clang tunes for it, and those of Apple's oldest
-// machines, clang's defaults. Nothing where --clang-flags name a processor or a tuning, which these would take the place of.
+// machines, clang's defaults. A processor that --clang-flags name takes their place (namedProcessor).
 static std::string processorAttributes(const Options& options)
 {
   const Target& target = options.target;
+  if (namesProcessor(options))
+    return namedProcessor(options);
   if (!options.optimize || !(target.msvc() || target.mac()))
     return "";
-  for (const std::string& flag : splitFlags(options.clangFlags))
-    if (flag.starts_with("-march=") || flag.starts_with("-mcpu=") || flag.starts_with("-mtune="))
-      return "";
   if (!target.arm64())
     return " \"target-cpu\"=\"x86-64\" \"tune-cpu\"=\"generic\"";
   return target.ios && !target.simulator ? " \"target-cpu\"=\"apple-a7\"" : " \"target-cpu\"=\"apple-m1\"";
@@ -130,13 +173,42 @@ static std::string sanitizeCallbackVariants(const std::string& text, const Optio
   return out;
 }
 
+// The functions that have instruction sets of their own (a "target-features" that code generation wrote) with those of the
+// processor that --clang-flags name before them. forTarget has just put the processor's attributes into every definition, and of
+// two "target-features" LLVM takes the last.
+static void joinFeatures(std::string& text, std::string_view attributes)
+{
+  constexpr std::string_view name = "\"target-features\"=\"";
+  size_t begin = attributes.find(name);
+  if (begin == std::string_view::npos)
+    return;
+  begin += name.size();
+  const std::string_view features = attributes.substr(begin, attributes.find('"', begin) - begin);
+  std::string out;
+  size_t from = 0;
+  for (size_t last = text.find(name), at; last != std::string::npos; last = at)
+  {
+    at = text.find(name, last + name.size());
+    if (at == std::string::npos || text.find('\n', last) < at)
+      continue; // (the definition has the processor's alone)
+    out.append(text, from, at + name.size() - from);
+    out.append(features).append(",");
+    from = at + name.size();
+  }
+  if (from != 0)
+    text = out.append(text, from);
+}
+
 void forTarget(std::string& text, const Options& options)
 {
   bool mac = options.target.mac();
   // (not --via-cpp's text: C++ has no weak definition that a C library's would replace, its `inline` one is a second)
   if (options.optimize && !options.sanitizeCallbacks.empty() && !options.viaCpp)
     text += sanitizeCallbackVariants(text, options);
-  withUnwindTables(text, targetAttributes(options));
+  const std::string attributes = targetAttributes(options);
+  withUnwindTables(text, attributes);
+  if (namesProcessor(options))
+    joinFeatures(text, attributes);
   if (mac)
     text = withoutComdats(text);
   if (options.sanitizeThread) // (the vtable pointer accesses' TBAA tag, codegen::vptrAccess)

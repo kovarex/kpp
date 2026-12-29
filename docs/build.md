@@ -40,7 +40,7 @@ steps and nothing like make: a build of kpp code is only the choice of kpp's arg
 | `--profile-use P` | an optimized build optimized for such counts: those in the directory P, or a profile merged from them |
 | `--lib F` | passed to the link: a `.lib`, `-lname`, `-Wl,/OPT`, a `.res` |
 | `--cinclude D` | a directory searched by the C headers the code imports |
-| `--clang-flags F` | more flags for clang's compile of the modules |
+| `--clang-flags F` | more flags for clang's compile of the modules; one that names a processor holds for the code that the link generates too ("Processors" below) |
 | `--via-cpp` | each module written as C++ (`EXE.k.cpp`) and compiled as that, for a platform whose own C++ compiler builds the program ([cpp-backend.md](cpp-backend.md)); needs a kpp with LLVM in it |
 | `--sanitize L` | sanitizers, `address`, `thread` (clang's), `undefined` and `overflow` (kpp's own) ("Sanitizers" below); `config::sanitizeAddress`, `config::sanitizeThread`, `config::sanitizeUndefined` and `config::sanitizeOverflow` say which |
 | `--sanitize-callbacks PREFIX` | with `--sanitize address`, a program that brings its own checker: every load and store calls the program's `PREFIXload4`, `PREFIXstore4`, ... in place of AddressSanitizer's checks ("Sanitizers" below) |
@@ -84,6 +84,11 @@ tests\lto.ps1 builds a program both ways for Windows and windows-gnu; tests\proj
 For Apple's arm64 it is for clang's default processor there and all later ones: the M1 on macOS, the A7 on iOS. Each
 function names its processor, as clang's own do, because lld-link, ld64.lld and Apple's linker, which generate the
 code, are told none. tests\lto.ps1 checks it for Windows, tests\macoscode.ps1 for macOS.
+
+`--clang-flags -march=x86-64-v3` names another processor, `-mavx2` an instruction set, `-mtune=znver4` a tuning: every
+flag that begins with `-m`, but clang's `-mllvm`. The functions then have the attributes that clang gives a C function under
+these flags, for every target, and one with GCC's `target` attribute has its own instruction sets beside them
+(tests/processor.py). Such a program stops with an illegal instruction on an older processor.
 
 **Profile guided optimization.** A program can be optimized for what it is seen to do: which functions run often, which
 way a branch mostly goes, how many times a loop runs. It takes two builds with a run of the first between them:
