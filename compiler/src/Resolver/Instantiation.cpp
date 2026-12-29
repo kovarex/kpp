@@ -4766,6 +4766,8 @@ auto GlobalScope::Impl::convertTypeNow(Type* t, const TypeContext& ctx, int dept
             return types.lref(array);
         if (walked && walked->kind == NodeKind::NameExpr && typed && isTemplateObject(static_cast<const NameExpr*>(walked)->resolved, typed))
           return types.unqualified(typed); // (`decltype(P)` of `template<Point P>`: the parameter's type, not the const object's)
+        if (!d->isAuto && typed && e && e->kind == NodeKind::NameofExpr && !static_cast<const NameofExpr*>(e)->operand)
+          return types.stripRef(typed); // (`decltype(__func__)`: the name of a variable, whose declared type is `const char[N]`)
         if (d->isAuto || !e || !typed || !typed->isKnown() || typed->kind == TyKind::Pack ||
             e->kind == NodeKind::NameExpr || e->kind == NodeKind::MemberExpr || typed->kind == TyKind::Void)
           return typed;

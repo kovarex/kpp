@@ -1,0 +1,4 @@
+int, Gear, const Gear *, Box<double>
+66 70899 384887 55496 2010867 667031 23 1032 123168 95199 13
+66 70899 384887 55496 2010867 667031 23 1032 123168 95199 13
+const char *whole() [T = Gear], const char *whole() [T = const Gear *], main, main

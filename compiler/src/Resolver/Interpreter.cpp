@@ -1358,12 +1358,17 @@ auto GlobalScope::Impl::constDescriptorName(MemberExpr* m, const TypeContext& ct
     name = symbols.name(static_cast<EnumeratorDecl*>(t->decl)->name);
   else
     return std::nullopt;
-  if (!constMayMake(name.size() + 1))
+  return constChars(name);
+}
+
+auto GlobalScope::Impl::constChars(std::string_view text) -> std::optional<ConstValue>
+{
+  if (!constMayMake(text.size() + 1))
     return std::nullopt;
   const Ty* ch = types.charType(8, false);
   std::vector<ConstValue> chars;
-  chars.reserve(name.size() + 1);
-  for (char c : name)
+  chars.reserve(text.size() + 1);
+  for (char c : text)
     chars.push_back(ConstValue::integer(int64_t(static_cast<signed char>(c)), ch));
   chars.push_back(ConstValue::integer(0, ch));
   const Ty* type = types.array(types.qualified(ch, true, false), uint32_t(chars.size())); // (the type first: constString)
@@ -1927,6 +1932,19 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
       return std::nullopt;
     case NodeKind::LambdaExpr:
       return constKeeping(keeps, [&] { return constClosure(static_cast<LambdaExpr*>(e), e->ty, ctx, depth); }); // `auto twice = [k](int v) { ... };`
+    case NodeKind::NameofExpr:
+    {
+      // An array of chars, as a string literal. A template's own nodes have no text for `__PRETTY_FUNCTION__`: a copy typed
+      // under the arguments at hand has. (Until 2026-12-29 none was a constant.)
+      uint32_t text = static_cast<NameofExpr*>(e)->text;
+      if (text == UINT32_MAX)
+      {
+        Expr* typed = nullptr;
+        typeOfSignatureExpression(e, ctx, &typed);
+        text = typed ? static_cast<NameofExpr*>(typed)->text : UINT32_MAX;
+      }
+      return text == UINT32_MAX ? std::nullopt : constChars(symbols.name(text));
+    }
     case NodeKind::NoexceptExpr:
     {
       // The walk's answer (canThrow); its operand is not evaluated. A template's own walk left it to the
@@ -7933,6 +7951,17 @@ auto GlobalScope::Impl::constOperandPlace(Expr* x, const Ty* type, const TypeCon
   return bound ? bound->place : std::nullopt;
 }
 
+auto GlobalScope::Impl::constIsText(const Expr* e) -> bool
+{
+  while (e && e->kind == NodeKind::ParenExpr)
+    e = static_cast<const ParenExpr*>(e)->inner;
+  if (!e || e->kind != NodeKind::ConditionalExpr)
+    return e && (e->kind == NodeKind::NameofExpr ||
+                 (e->kind == NodeKind::LiteralExpr && static_cast<const LiteralExpr*>(e)->literalKind == TokenKind::String));
+  auto* c = static_cast<const ConditionalExpr*>(e);
+  return constIsText(c->then) && constIsText(c->else_);
+}
+
 auto GlobalScope::Impl::constCategory(Expr* e, Expr*& source) -> uint8_t
 {
   while (e && e->kind == NodeKind::ParenExpr)
@@ -7940,14 +7969,8 @@ auto GlobalScope::Impl::constCategory(Expr* e, Expr*& source) -> uint8_t
   source = e;
   if (!e)
     return 0;
-  // A string literal is an array of static storage, an lvalue, as one of two is (`T&& text` of a Pair's constructor refers to it).
-  auto isText = [](const Expr* x) {
-    while (x && x->kind == NodeKind::ParenExpr)
-      x = static_cast<const ParenExpr*>(x)->inner;
-    return x && x->kind == NodeKind::LiteralExpr && static_cast<const LiteralExpr*>(x)->literalKind == TokenKind::String;
-  };
-  if (isText(e) || (e->kind == NodeKind::ConditionalExpr && isText(static_cast<ConditionalExpr*>(e)->then) && isText(static_cast<ConditionalExpr*>(e)->else_)))
-    return 1;
+  if (constIsText(e))
+    return 1; // (`T&& text` of a Pair's constructor refers to it)
   // `y = x`: the left object, an lvalue, as the built-in and the implicit operator= give it (the
   // walker types the implicit one as the class itself), never a temporary destroyed after the
   // statement; an operator function's own, what that function returns.
@@ -14521,7 +14544,7 @@ auto GlobalScope::Impl::constPure(Expr* e, int depth) -> bool
   };
   switch (e->kind)
   {
-    case NodeKind::NameExpr: case NodeKind::LiteralExpr: case NodeKind::ThisExpr: return true;
+    case NodeKind::NameExpr: case NodeKind::LiteralExpr: case NodeKind::NameofExpr: case NodeKind::ThisExpr: return true;
     case NodeKind::ParenExpr: return constPure(static_cast<ParenExpr*>(e)->inner, depth + 1);
     case NodeKind::MemberExpr:
     {
@@ -18716,6 +18739,15 @@ auto GlobalScope::Impl::constDeclare(VariableDecl* v, const TypeContext& ctx, st
       if (basePart)
         alias.aliasPath.append(basePart->begin(), basePart->end());
       env.push_back(std::move(alias));
+      return named(env.size() - 1);
+    }
+    if (type->inner && types.unqualified(type->inner)->kind == TyKind::Auto && constIsText(init))
+    {
+      // `auto& name = __func__;`, `auto& text = "abc";`: the array, of the type its value has (until 2026-12-29 no constant)
+      std::optional<ConstValue> text = constValue(init, ctx, depth + 1);
+      if (!text || !text->isObject() || !text->type || types.unqualified(text->type)->kind != TyKind::Array)
+        return ConstFlow::Failed;
+      env.push_back(constBinding(symbol, *text, types.lref(text->type)));
       return named(env.size() - 1);
     }
     if (!((type->inner && isConstObject(type->inner)) || type->kind == TyKind::RRef) || !init)

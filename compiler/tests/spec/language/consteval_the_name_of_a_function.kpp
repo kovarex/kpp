@@ -1,0 +1,59 @@
+// spec: a constant reads `__func__` and `__PRETTY_FUNCTION__` as it reads a constexpr array of characters: their size, one character, a pointer through them, a range-for, a reference that `auto&` makes to them and to a string literal, in a function template each instance's own text, also cut out of it at compile time as a type's name
+// found counting the errors of Lyra's conversion (2026-12-28): a function template that gives its type's name, cut out of `__PRETTY_FUNCTION__` by a constant, was "a constant the compiler could not evaluate" for each of 414 types
+template<usize N> struct Num { static constexpr usize value = N; };
+template<usize N> constexpr usize lengthOf(const char (&)[N]) { return N; }
+constexpr usize hash(const char* text) { usize out = 7; while (*text) out = (out * 31 + usize(*text++)) % 1000003; return out; }
+// The type's name in the text of an instance of this function, between what every instance has in front and behind.
+struct Part { usize first, count; };
+template<typename T> constexpr const char* whole() { return __PRETTY_FUNCTION__; }
+constexpr usize size(const char* text) { usize n = 0; while (text[n]) ++n; return n; }
+constexpr Part around()
+{
+  const char* text = whole<i32>();
+  usize first = 0;
+  while (!(text[first] == 'i' && text[first + 1] == 'n' && text[first + 2] == 't' && text[first + 3] == ']'))
+    ++first;
+  return {first, size(text) - 3};
+}
+template<typename T> struct NameOf
+{
+  static constexpr Part PART = around();
+  static constexpr usize COUNT = size(whole<T>()) - This::PART.count;
+  static constexpr auto cut()
+  {
+    std::Array<char, This::COUNT + 1> out{};
+    for (usize i = 0; i < This::COUNT; ++i)
+      out[i] = whole<T>()[This::PART.first + i];
+    return out;
+  }
+  static constexpr auto TEXT = This::cut();
+};
+struct Gear
+{
+  constexpr usize teeth() const { return sizeof(__func__) * 10 + lengthOf(__func__); }
+  template<typename T> static constexpr usize both() { return hash(__PRETTY_FUNCTION__) + sizeof(__PRETTY_FUNCTION__); }
+};
+template<typename T> struct Box
+{
+  static constexpr usize own() { return hash(__PRETTY_FUNCTION__); }
+  static constexpr usize outside();
+};
+template<typename T> constexpr usize Box<T>::outside() { return hash(__PRETTY_FUNCTION__) + lengthOf(__PRETTY_FUNCTION__); }
+template<typename... Ts> constexpr usize total() { return (Box<Ts>::own() + ... + hash(__PRETTY_FUNCTION__)); }
+template<typename T> constexpr usize inIf() { if constexpr (sizeof(__PRETTY_FUNCTION__) > 28) return 1000 + sizeof(__PRETTY_FUNCTION__); else return sizeof(__PRETTY_FUNCTION__); }
+constexpr usize walked() { usize out = 0; for (char c : __func__) out = 3 * out + usize(c); return out; }
+constexpr usize referred() { auto& name = __func__; auto& text = "abcd"; const char* end = name + 3; return sizeof(name) * 10000 + sizeof(text) * 1000 + usize(*end) + usize(text[1]); }
+constexpr usize inLambda() { auto f = [](usize n) { return lengthOf(__func__) + n; }; return f(2); }
+constexpr const char* const NAMES[] = {whole<Gear>(), whole<const Gear*>()};
+i32 main()
+{
+  constexpr const char* own = __func__;
+  constexpr auto& array = __func__;
+  static_assert(own[0] == 'm' && array[4] == 0 && sizeof(array) == 5 && sizeof(__func__) == 5);
+  std::println(&NameOf<i32>::TEXT[0], ", ", &NameOf<Gear>::TEXT[0], ", ", &NameOf<const Gear*>::TEXT[0], ", ", &NameOf<Box<f64>>::TEXT[0]);
+  std::println(Num<Gear().teeth()>::value, " ", Num<Gear::both<i8>()>::value, " ", Num<Box<Gear>::own()>::value, " ", Num<Box<i16>::outside()>::value, " ", Num<total<Gear, i32>()>::value, " ", Num<total<>()>::value, " ", Num<inIf<i32>()>::value, " ",
+               Num<inIf<const Gear*>()>::value, " ", Num<walked()>::value, " ", Num<referred()>::value, " ", Num<inLambda()>::value);
+  std::println(Gear().teeth(), " ", Gear::both<i8>(), " ", Box<Gear>::own(), " ", Box<i16>::outside(), " ", total<Gear, i32>(), " ", total<>(), " ", inIf<i32>(), " ", inIf<const Gear*>(), " ", walked(), " ", referred(), " ", inLambda());
+  std::println(NAMES[0], ", ", NAMES[1], ", ", own, ", ", array);
+  return 0;
+}
