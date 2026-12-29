@@ -3745,6 +3745,123 @@ Decl* GlobalScope::primaryTemplateOf(ClassDecl* spec)
   return Impl::primaryOf(*l.overloads);
 }
 
+bool GlobalScope::definedWithout(Decl* spec)
+{
+  Impl::TokenScope tokenScope(spec->file ? spec->file->tokens : nullptr, spec->file ? spec->file->text : std::string_view());
+  auto defined = [&](Decl* general)
+  {
+    if (!general || general == spec)
+      return false;
+    if (general->kind == NodeKind::ClassDecl)
+      return static_cast<ClassDecl*>(general)->isDefinition;
+    Decl* definition = definitionOf(general);
+    if (general->kind == NodeKind::FunctionDecl)
+      return definition && definition->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(definition)->body;
+    return definition && definition != spec && (definition != general || static_cast<VariableDecl*>(general)->init);
+  };
+  if (spec->kind == NodeKind::ClassDecl)
+  {
+    auto* c = static_cast<ClassDecl*>(spec);
+    Lookup l;
+    if (c->name.empty() || c->name.last().symbol == UINT32_MAX ||
+        !impl->lookupAtDeclaration(c, c->name.last().symbol, l, 0) || !l.overloads)
+      return false;
+    Decl* primary = Impl::primaryOf(*l.overloads);
+    if (!primary || defined(primary) || !c->templateParams.empty())
+      return defined(primary);
+    // (another specialization that takes the arguments, of a template that is only declared)
+    std::vector<Entry> others = *l.overloads;
+    std::erase_if(others, [&](const Entry& e) { return e.decl == spec; });
+    l.overloads = &others;
+    const std::vector<const Ty*> args = impl->specializedArguments(c, primary, 0);
+    if (const Ty* other = impl->matchSpecialization(l, args, 1))
+      return defined(other->decl);
+    // (or one that a trait of the C++ library decides, which a conversion does not know, `Name<T, typename
+    // std::enable_if<std::is_floating_point<T>::value>::type>`: taken where its other arguments fit)
+    return std::any_of(others.begin(), others.end(), [&](const Entry& e)
+    {
+      if (!e.decl || e.decl->kind != NodeKind::ClassDecl || !(e.decl->flags & DF_Specialization) ||
+          e.decl->templateParams.empty() || !defined(e.decl))
+        return false;
+      const Span<Node*> written = static_cast<ClassDecl*>(e.decl)->name.last().templateArgs;
+      std::vector<const Ty*> patterns;
+      std::vector<size_t> valueDependent;
+      if (!impl->specializationPatterns(e.decl, primary, patterns, 0, &valueDependent) || patterns.size() != args.size())
+        return false;
+      bool undecided = false;
+      for (size_t i = 0; i < args.size(); ++i)
+        if (std::find(valueDependent.begin(), valueDependent.end(), i) == valueDependent.end())
+        {
+          if (!args[i] || !impl->patternFits(patterns[i], args[i], true))
+            return false;
+        }
+        else if (i < written.size())
+          forEachNode(written[i], [&](Node* n)
+          {
+            const QualifiedName* named = n->kind == NodeKind::NamedType  ? &static_cast<NamedType*>(n)->name
+                                         : n->kind == NodeKind::NameExpr ? &static_cast<NameExpr*>(n)->name
+                                                                         : nullptr;
+            undecided = undecided || (named && named->parts.size() > 1 && named->parts[0].symbol == impl->symStd);
+          });
+      return undecided;
+    });
+  }
+  const QualifiedName* name = spec->kind == NodeKind::FunctionDecl   ? &static_cast<FunctionDecl*>(spec)->name
+                              : spec->kind == NodeKind::VariableDecl ? &static_cast<VariableDecl*>(spec)->name
+                                                                     : nullptr;
+  if (!name || name->empty())
+    return false;
+  Decl* cls = name->parts.size() > 1 && !name->last().hasTemplateArgs ? owningClass(spec) : nullptr;
+  if (spec->kind == NodeKind::VariableDecl && name->parts.size() > 1 && !name->last().hasTemplateArgs)
+  {
+    // (a static data member's definition outside its class, which owningClass() does not know)
+    QualifiedName qualifier = *name;
+    qualifier.parts.count -= 1;
+    LocalStack params(spec);
+    for (Decl* p : spec->templateParams)
+      params.push(static_cast<TemplateParamDecl*>(p)->name, p);
+    Scope* context = impl->lexicalScopeOf(spec);
+    Lookup l = impl->lookupQualified(qualifier, context, &params, 0);
+    Scope* special = impl->specializationScope(qualifier, l, context, &params, spec, spec->file, spec->token);
+    cls = special ? special->owner : l.scope && l.scope->kind == ScopeKind::Class ? l.scope->owner : nullptr;
+  }
+  if (cls && cls->kind == NodeKind::ClassDecl)
+  {
+    if (cls->flags & DF_Specialization)
+      return definedWithout(cls); // (its class's own member: it goes with its class)
+    if (!cls->ownScope || Impl::effectiveParams(cls).empty())
+      return false;
+    const Ty* written = impl->specializedClassOf(spec, *name);
+    const Subst of = written ? impl->substFor(written) : Subst{};
+    for (Decl* m : static_cast<ClassDecl*>(cls)->members)
+      if (m->kind != spec->kind)
+        continue;
+      else if (m->kind == NodeKind::VariableDecl)
+      {
+        const QualifiedName& member = static_cast<VariableDecl*>(m)->name;
+        if (!member.empty() && member.last().symbol == name->last().symbol)
+          return defined(m);
+      }
+      else if (auto *f = static_cast<FunctionDecl*>(m), *s = static_cast<FunctionDecl*>(spec);
+               written && f->templateParams.empty() && impl->functionSymbol(f->name) == impl->functionSymbol(s->name) &&
+               Impl::sameObjects(f, s) &&
+               impl->substitute(impl->declaredTypeOf(f, nullptr, 0), of) == impl->declaredTypeOf(s, &of, 0))
+        return defined(m);
+    return false;
+  }
+  if (spec->kind == NodeKind::VariableDecl)
+    return defined(specializedVariableTemplate(static_cast<VariableDecl*>(spec)));
+  Lookup l;
+  if (!impl->lookupAtDeclaration(spec, impl->functionSymbol(*name), l, 0, true))
+    return false;
+  for (FunctionDecl* f : impl->functionsNamed(l))
+    if (!f->templateParams.empty())
+      for (FunctionDecl* s : impl->functionSpecializationsOf(f))
+        if (s == spec)
+          return defined(f);
+  return false;
+}
+
 std::optional<bool> GlobalScope::typeTraitValue(NameExpr* e, Decl* context, const TemplateArgs& args)
 {
   Impl::DeclContext dc;

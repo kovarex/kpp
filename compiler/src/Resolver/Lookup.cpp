@@ -3823,20 +3823,26 @@ auto GlobalScope::Impl::undecidedClass(const Lookup& l, const NamePart& part, co
   return argsUndecided(args) ? types.classType(primary, Span<const Ty*>{args.data(), uint32_t(args.size())}) : nullptr;
 }
 
-auto GlobalScope::Impl::specializedFor(Decl* c, Decl* primary, const std::vector<const Ty*>& args, int depth) -> bool
+auto GlobalScope::Impl::specializedArguments(Decl* c, Decl* primary, int depth) -> std::vector<const Ty*>
 {
   const NamePart& part = specializedName(c);
   LocalStack own(c);
   TypeContext sctx = contextOf(c, own, nullptr);
   std::vector<const Ty*> full;
   EarlierArguments earlier; // (`template<> struct S<int, special>` of `template<class T, void (*F)(T)>`)
-  const uint32_t asked = ownSizeAsked.times;
   for (size_t i = 0; i < part.templateArgs.size(); ++i)
   {
     full.push_back(templateArgument(part.templateArgs[i], parameterFor(primary, i), sctx, depth, earlier.get()));
     earlier.add(parameterFor(primary, i), full.back());
   }
   appendDefaultPatterns(primary, full, depth);
+  return full;
+}
+
+auto GlobalScope::Impl::specializedFor(Decl* c, Decl* primary, const std::vector<const Ty*>& args, int depth) -> bool
+{
+  const uint32_t asked = ownSizeAsked.times;
+  const std::vector<const Ty*> full = specializedArguments(c, primary, depth);
   if (full.size() != args.size())
     return false;
   bool sizeLeft = false; // (matchPatterns')

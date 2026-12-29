@@ -1,0 +1,66 @@
+// cppinput: what a program writes for `long double` beside a template that is defined for `double` is left out, as kpp's
+// `long double` is its double: a specialization of a class, a variable or a function template or of a member of a class
+// template was the double's, silently, where C++ has the template's own (or another specialization's, one that a trait of
+// the C++ library decides too). One of a template that nothing else defines for a double stays.
+// found by Blender (Eigen's `template <> struct random_float_impl<long double> : random_longdouble_impl<> {};`, whose run
+// calls random_float_impl<double>::run: a random double of it called itself without an end)
+
+template <typename Scalar> struct random_float {
+  static Scalar run(i32 bits) { return Scalar(bits) / 2; }
+};
+struct random_long_double {
+  static long double run(i32 bits) { return static_cast<long double>(random_float<f64>::run(bits)); }
+};
+
+template <typename T, typename = void> struct Name;
+template <typename T> struct Name<T, std::EnableIf<std::isFloatingPoint<T>>> {
+  static const char *get() { return "floating"; }
+  static i32 length;
+};
+template <typename T> i32 Name<T, std::EnableIf<std::isFloatingPoint<T>>>::length = 8;
+
+template <typename T> constexpr i32 digits = i32(sizeof(T));
+
+template <typename T> i32 kind(const T &) { return 1; }
+
+template <typename T> struct Counter {
+  static i32 step;
+  static i32 next(T value) { return i32(value) + step; }
+  i32 size() const { return 3; }
+};
+template <typename T> i32 Counter<T>::step = 1;
+
+template <typename T, i32 N> struct Power {
+  static T of(T x) { return x * Power<T, N - 1>::of(x); }
+};
+template <typename T> struct Power<T, 0> {
+  static T of(T) { return 1; }
+};
+
+// (declared alone: what the program defines is these)
+template <typename T, typename = void> struct Only;
+template <> struct Only<f32> {
+  static i32 kind() { return 1; }
+};
+template <typename T> struct Only<T *, std::EnableIf<std::isFloatingPoint<T>>> {
+  static i32 kind() { return 5; }
+};
+template <> struct Only<long double> {
+  static i32 kind() { return 2; }
+};
+template <typename T> i32 only(T);
+template <> i32 only(long double) { return 3; }
+
+i32 main()
+{
+  if (random_float<f64>::run(5) != 2.5 || Name<f64>::get()[0] != 'f' || Name<f64>::length != 8)
+    return 1;
+  if (digits<f64> != 8 || kind(2.0) != 1)
+    return 2;
+  if (Counter<f64>::next(2.0) != 3 || Counter<f64>().size() != 3 || Power<f64, 2>::of(3.0) != 9)
+    return 3;
+  if (Only<f32>::kind() != 1 || Only<long double>::kind() != 2 || Only<f64 *>::kind() != 5 || only<long double>(1.0L) != 3)
+    return 4;
+  std::print(std::significant(random_float<f64>::run(5), 6), " ", Name<f64>::get(), "\n");
+  return 0;
+}

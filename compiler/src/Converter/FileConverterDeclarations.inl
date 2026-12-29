@@ -3419,7 +3419,10 @@
     // partial specialization, an overload, a conversion function, in its class or outside it (Eigen's `NumTraits<long double>` and
     // `long double mini(const long double&, const long double&)`, abseil's `uint128::operator long double() const`). The two
     // are one type in kpp, so that the second would declare the first again. Until 2026-12-22 both were written: kpp took one of
-    // two specializations without a word, or LLVM refused the functions ("invalid redefinition of function").
+    // two specializations without a word, or LLVM refused the functions ("invalid redefinition of function"). And whether d
+    // specializes for `long double` a template that is defined for `double` without it, whose place it would take: Eigen's
+    // `template <> struct random_float_impl<long double> : random_longdouble_impl<> {};`, whose run() calls
+    // random_float_impl<double>::run(), was until 2026-12-29 a function that calls itself without an end.
     bool repeatsDoubles(Decl* d, Span<Decl*> decls)
     {
       auto nameOf = [](const Decl* of) -> const QualifiedName*
@@ -3443,9 +3446,9 @@
       auto* f = d->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(d) : nullptr;
       bool longDouble = false;
       const std::string written = nameForOneDouble(d, *name, longDouble);
-      if (written.empty() || (f ? !f->templateParams.empty() || (!longDouble && !signatureWritesLongDouble(f)) : !longDouble))
+      if (written.empty() || (f ? !longDouble && !signatureWritesLongDouble(f) : !longDouble))
         return false;
-      for (Decl* other : decls)
+      for (Decl* other : f && !f->templateParams.empty() ? Span<Decl*>() : decls)
       {
         const uint32_t compared = DF_Const | DF_Volatile | DF_Specialization | DF_Constructor | DF_Destructor | DF_Conversion | DF_Typedef;
         if (other == d || other->kind != d->kind || (other->flags & compared) != (d->flags & compared) || other->templateParams.size() != d->templateParams.size())
@@ -3470,7 +3473,7 @@
         if (same)
           return true;
       }
-      return false;
+      return (longDouble || (d->flags & DF_Specialization)) && global.definedWithout(d);
     }
 
     void removeDecl(Decl* d)

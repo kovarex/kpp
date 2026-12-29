@@ -1359,6 +1359,10 @@ public:
   // The primary template of the class template whose partial or explicit specialization spec is (`template<> struct
   // Traits<Kind::A>`'s Traits), looked up where spec is declared, as the checker finds it; null when none is declared there.
   Decl* primaryTemplateOf(ClassDecl* spec);
+  // Whether the template that spec specializes, a class, a variable or a function by an explicit or partial specialization or
+  // a class's member by one or by its definition outside its specialized class, is defined for spec's arguments without spec.
+  // (The converter's question for a specialization that C++ has for `long double`, which is double in kpp.)
+  bool definedWithout(Decl* spec);
   // methods(T)'s descriptors of class cls, in declaration order (design.md 8.3); false when the compiler cannot list them.
   bool methodDescriptorsOf(const Ty* cls, std::vector<const Ty*>& out);
   // enumerators(E)'s descriptors of enumeration enumType, one per value (design.md 8.3); false when the compiler cannot list them.
