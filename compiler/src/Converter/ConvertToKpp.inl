@@ -4107,6 +4107,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
   std::set<const Decl*> ownFunctions =
     collectOwnFunctions(inputs, includedInputs, namespaceFunctionDecls, outOfTheirBlocks, namespaceNameFiles, globalFunctionFiles, scopeNames, symbols);
   collectHidingTypes(inputs, includedInputs, namespaceFiles, namespaceNameFiles, globalFunctionFiles, symbols, ownTypes);
+  const std::set<const Decl*> foundByArgument = collectFoundByArgument(inputs, includedInputs, namespaceFunctionDecls, ownTypes, symbols);
   const std::unordered_set<std::string> namesDeclaredAround = collectNamesDeclaredAround(namespaceNameFiles, globalFunctionFiles, usingDeclarationTargets);
   const PrivateNames privateNames = collectPrivateNames(inputs, namesDeclaredAround, ownTypes, ownConstants, symbols);
   DefinitionDefaults definitionDefaults;
@@ -5671,6 +5672,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     fc.ownTypes = &ownTypes;
     fc.ownConstants = &ownConstants;
     fc.ownFunctions = &ownFunctions;
+    fc.foundByArgument = &foundByArgument;
     fc.namesDeclaredAround = &namesDeclaredAround;
     fc.privateNames = &privateNames;
     if (auto shared = headerSharedNames.find(&in); shared != headerSharedNames.end())
