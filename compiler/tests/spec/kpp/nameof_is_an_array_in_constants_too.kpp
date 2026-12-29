@@ -1,0 +1,23 @@
+// spec: `nameof(x)` is the string literal of x's last name wherever one may be: sizeof gives its characters and the null, a constant reads it, a template deduces an array from it, a name in parentheses and an operator's or a destructor's have theirs, and `nameof(point.[m])` in a loop over a class's members is the name of the member that m is
+// found counting the errors of Lyra's conversion (2026-12-28), beside `__PRETTY_FUNCTION__`'s: `sizeof(nameof(x))` was 8, a pointer's size, silently, no constant could read a nameof, `nameof((x))` was `(`, silently, and `nameof(point.[m])` crashed the compiler
+enum class Direction : u8 { Up, Down };
+struct Point { i32 x; f64 depth; i32 layer; Point operator+(const Point& o) const { return {this.x + o.x, this.depth + o.depth, 0}; } };
+template<usize N> struct Num { static constexpr usize value = N; };
+template<usize N> constexpr usize lengthOf(const char (&)[N]) { return N; }
+constexpr usize sum(const char* text) { usize out = 0; for (; *text; ++text) out = out * 3 + usize(*text); return out; }
+constexpr usize names() { usize out = 0; for (char c : nameof(Direction::Down)) out += usize(c); auto& own = nameof(out); return out * 10 + sizeof(own) + lengthOf(nameof(Point)); }
+template<typename T> constexpr usize ofTemplate() { return lengthOf(nameof(T)) * 100 + sum(nameof(Point::depth)); }
+constexpr usize members() { usize out = 0; Point p{1, 2.5, 3}; for constexpr (auto m : members(Point)) out = out * 1000 + sum(nameof(p.[m])) + sizeof(nameof(p.[m])); return out; }
+constexpr const char* const TABLE[] = {nameof(Point), nameof(Direction::Up), nameof(Point::x)};
+constexpr char FIRST = nameof(Direction)[0];
+i32 main()
+{
+  Point point{1, 2.5, 3};
+  const Point* far = &point;
+  std::println(sizeof(nameof(point)), " ", sizeof nameof(point.depth), " ", lengthOf(nameof(far->x)), " ", nameof((point)), " ", nameof((far->depth)), " ", nameof(point.operator+), " ", nameof(Point::~Point), " ", nameof(std::println));
+  std::println(Num<sizeof(nameof(point))>::value, " ", Num<names()>::value, " ", names(), " ", Num<ofTemplate<Point>()>::value, " ", ofTemplate<Point>(), " ", Num<sum(TABLE[1])>::value, " ", TABLE[0], TABLE[1], TABLE[2], " ", FIRST);
+  for constexpr (auto m : members(Point))
+    std::print(nameof(point.[m]), " ", point.[m], " ", sizeof(nameof(point.[m])), " ", Num<sum(nameof(point.[m]))>::value, " ", nameof(m), "; ");
+  std::println(Num<members()>::value, " ", members());
+  return 0;
+}
