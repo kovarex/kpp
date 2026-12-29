@@ -3668,7 +3668,10 @@ auto GlobalScope::Impl::makePatterns(Decl* c, Decl* primary, std::vector<const T
     // the value inside an argument.
     // (So is one that holds the size of an enumeration whose own values ask for the specialization: only where all else matches does
     // that size decide, sizeNotKnownYet.)
-    if (a && (!known || mentionsUnknown(t)) && (ownSizeAsked.times != asked || mentionsBound(a, params)))
+    // (So is a function of several of its name, `template <typename U> struct Pick<U, &run>` of `template <typename U, void (*F)(T)>
+    // struct Pick` in Outer<T>, whose parameter's type says which: until 2026-12-29 nothing matched it, silently.)
+    if (a && (!known || mentionsUnknown(t)) &&
+        (ownSizeAsked.times != asked || mentionsBound(a, params) || ofOpenType(parameterFor(primary, i), earlier.get(), depth)))
       valueDependent.push_back(i);
     else if (!known)
       return false;
@@ -3682,6 +3685,13 @@ auto GlobalScope::Impl::makePatterns(Decl* c, Decl* primary, std::vector<const T
   // (a default that holds such a value, `typename U = Num<i32(sizeof(T))>`: made once the arguments before it are, by matchPatterns)
   out.resize(size_t(std::find_if(out.begin() + written, out.end(), [](const Ty* t) { return mentionsUnknown(t); }) - out.begin()));
   return true;
+}
+
+auto GlobalScope::Impl::ofOpenType(Decl* param, const Subst* earlier, int depth) -> bool
+{
+  auto* p = param && param->kind == NodeKind::TemplateParamDecl ? static_cast<TemplateParamDecl*>(param) : nullptr;
+  const Ty* of = p && !p->isType && p->innerParams.empty() && p->valueType ? constantParamType(p, earlier, nullptr, depth) : nullptr;
+  return of && types.isDependent(of);
 }
 
 auto GlobalScope::Impl::appendDefaultPatterns(Decl* primary, std::vector<const Ty*>& out, int depth, const Subst* enclosing,
@@ -3873,7 +3883,8 @@ auto GlobalScope::Impl::matchPatterns(Decl* c, Decl* primary, const std::vector<
     for (size_t i : deferred)
     {
       // (the earlier parameters' arguments the instance's, which the patterns before matched)
-      EarlierArguments earlier = EarlierArguments::of(primary ? primary->templateParams : Span<Decl*>{}, Span<const Ty* const>{args.data(), uint32_t(std::min(i, args.size()))});
+      EarlierArguments earlier = EarlierArguments::of(primary ? primary->templateParams : Span<Decl*>{},
+                                                      Span<const Ty* const>{args.data(), uint32_t(std::min(i, args.size()))}, enclosing);
       Node* a = part.templateArgs[i];
       const uint32_t asked = ownSizeAsked.times;
       const Ty* retyped = templateArgument(a, parameterFor(primary, i), sctx, depth + 1, earlier.get());
@@ -4100,7 +4111,9 @@ auto GlobalScope::Impl::specializedArguments(Decl* c, Decl* primary, int depth, 
   // leaves out a default which names T, were never taken, silently.)
   TypeContext sctx = contextOf(c, own, enclosing);
   std::vector<const Ty*> full;
-  EarlierArguments earlier; // (`template<> struct S<int, special>` of `template<class T, void (*F)(T)>`)
+  // (`template<> struct S<int, special>` of `template<class T, void (*F)(T)>`, `template<> struct Num<5>` of `template<T N> struct Num`
+  // in Outer<T>, which until 2026-12-29 was never taken, silently)
+  EarlierArguments earlier = EarlierArguments::of({}, {}, enclosing);
   for (size_t i = 0; i < part.templateArgs.size(); ++i)
   {
     full.push_back(templateArgument(part.templateArgs[i], parameterFor(primary, i), sctx, depth, earlier.get()));
@@ -4870,23 +4883,6 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
       std::vector<const Ty*> args;
       const TypeContext& actx = own;
       Decl* primary = step.overloads ? primaryOf(*step.overloads) : step.decl;
-      EarlierArguments earlier;
-      for (size_t i = 0; i < part.templateArgs.size(); ++i)
-      {
-        args.push_back(templateArgument(part.templateArgs[i], parameterFor(primary, i), actx, depth + 1, earlier.get())); // types, and constants for value parameters
-        earlier.add(parameterFor(primary, i), args.back());
-      }
-      // `typename Nest<I - 1, T*>::Type` in a member of Nest's primary: the injected class name,
-      // written with arguments, names the template, whose specialisations they may pick (in a file with private names,
-      // beyond them: lookupAt; until 2026-12-01 none there, and `Count<I - 1>` was the primary's instance for every I).
-      Lookup entries = step;
-      if (!entries.overloads && primary && (primary->attributes & ATTR_Specialized))
-        if (Lookup home; lookupAtDeclaration(primary, part.symbol, home, depth + 1, false) && home.overloads)
-        {
-          entries = home;
-          if (primary->kind == NodeKind::ClassDecl)
-            normalizeValueArgs(primary->templateParams, args, depth + 1);
-        }
       // A member template's enclosing instance (Wrapper<int>::Pick3<int>: T is int; a base's, for a member template of a base),
       // or in the enclosing template's own code the instance it is checked for: `Pick<f64, f64>::kind` in a member of Outer<R>,
       // with `template<typename T> struct Pick<T, R>` beside the primary, is the primary's for Outer<i32>. Until 2026-11-30 its
@@ -4906,6 +4902,25 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
           outer.pairs.push_back({params[i], a ? a : types.param(params[i])});
         }
       }
+      // (which the types of its constant parameters may name: until 2026-12-29 `Num<5>::V` of a `template <T N> struct Num` in
+      // Outer<T>, with `template <> struct Num<5>` beside it, was the primary's, silently)
+      EarlierArguments earlier = EarlierArguments::of({}, {}, &outer);
+      for (size_t i = 0; i < part.templateArgs.size(); ++i)
+      {
+        args.push_back(templateArgument(part.templateArgs[i], parameterFor(primary, i), actx, depth + 1, earlier.get())); // types, and constants for value parameters
+        earlier.add(parameterFor(primary, i), args.back());
+      }
+      // `typename Nest<I - 1, T*>::Type` in a member of Nest's primary: the injected class name,
+      // written with arguments, names the template, whose specialisations they may pick (in a file with private names,
+      // beyond them: lookupAt; until 2026-12-01 none there, and `Count<I - 1>` was the primary's instance for every I).
+      Lookup entries = step;
+      if (!entries.overloads && primary && (primary->attributes & ATTR_Specialized))
+        if (Lookup home; lookupAtDeclaration(primary, part.symbol, home, depth + 1, false) && home.overloads)
+        {
+          entries = home;
+          if (primary->kind == NodeKind::ClassDecl)
+            normalizeValueArgs(primary->templateParams, args, depth + 1);
+        }
       // Known arguments of a class template not nested in one: the class they name as typeOfTypeDecl picks it, which keeps
       // the answer (resolveSpecialization's). Until 2026-12-01 matched anew at each mention: `CommandTraits<Tcmd>::CbArgs`
       // compared the 146 explicit specializations' arguments in each of the 3,942 instances OpenTTD's network command

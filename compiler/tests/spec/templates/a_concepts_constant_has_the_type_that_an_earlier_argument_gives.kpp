@@ -1,0 +1,40 @@
+// spec: the type of a concept's constant parameter may name the parameters before it (`template <typename T, T V> concept Wide = sizeof(V) == 8;`): the argument has the type that the arguments before it give, wherever the concept is asked, in a condition, a constraint, a requirement and another concept ([temp.param] 4, [temp.concept])
+// found 2026-12-29: the constant kept its own type, so that `if constexpr (Wide<i64, 5>)` took the other branch and a constraint chose the other function, silently; with a function of a class an error, "the requires clause of commit cannot be evaluated"
+struct Vars { i32 count = 3; void commit(Vars&) {} void commit(i64&) {} static void make(Vars&) {} };
+
+template <typename T, T V> concept Wide = sizeof(V) == 8;
+template <typename T> concept WideFive = Wide<T, 5>;
+template <typename U, typename T, T U::*M> concept Member = M != nullptr;
+template <typename U, typename T, void (U::*F)(T&)> concept Commits = F != nullptr;
+template <typename T, void (*F)(T&)> concept Makes = F != nullptr;
+
+template <typename U, typename T> constexpr bool counts = requires { requires Member<U, T, &U::count>; };
+template <typename U, typename T> constexpr bool commits = requires { requires Commits<U, T, &U::commit>; };
+template <typename U, typename T> constexpr bool makes = requires { requires Makes<T, &U::make>; };
+
+template <typename T> i32 five(i32) requires Wide<T, 5> { return 1; }
+template <typename T> i32 five(i64) { return 2; }
+template <WideFive T> i32 named(T) { return 1; }
+i32 named(...) { return 2; }
+template <typename U, typename T> i32 commit(i32) requires Commits<U, T, &U::commit> { return 1; }
+template <typename U, typename T> i32 commit(i64) { return 2; }
+
+template <typename T> struct Outer
+{
+  template <T N> static constexpr bool WIDE = Wide<T, N>;
+  template <T N> static i32 pick(i32) requires Wide<T, N> { return 1; }
+  template <T N> static i32 pick(i64) { return 2; }
+};
+
+i32 main()
+{
+  if constexpr (Wide<i64, 5>)
+    std::println("wide");
+  else
+    std::println("narrow");
+  std::println(Wide<i64, 5>, " ", Wide<i8, 5>, " ", WideFive<i64>, " ", WideFive<i8>, " ", Outer<i64>::WIDE<5>, " ", Outer<i8>::WIDE<5>);
+  std::println(five<i64>(0), " ", five<i8>(0), " ", named(i64(3)), " ", named(i8(3)), " ", Outer<i64>::pick<5>(0), " ", Outer<i8>::pick<5>(0));
+  std::println(counts<Vars, i32>, " ", counts<Vars, i64>, " ", commits<Vars, Vars>, " ", commits<Vars, i64>, " ", commits<Vars, i8>, " ", makes<Vars, Vars>, " ", makes<Vars, i32>);
+  std::println(commit<Vars, Vars>(0), " ", commit<Vars, i64>(0), " ", commit<Vars, i8>(0));
+  return 0;
+}

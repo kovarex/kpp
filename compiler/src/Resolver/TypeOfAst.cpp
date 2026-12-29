@@ -1129,12 +1129,8 @@ auto GlobalScope::Impl::constantForms(Node* value, Decl* code, NamedType* of, si
     return Formed::Yes; // (given to a type's parameter: qualifiedNameForms tells)
   if (Expr* read = expressionReading(value, ctx)) // (`Num<TABLE[N]>`, `Num<twice(N || h.bad)>`)
     value = read;
-  EarlierArguments earlier;
-  NamedType outer{};
-  if (Type* q = part > 0 && primary && enclosingParamCount(primary) > 0 ? writtenQualifier(name, of->token, outer) : nullptr)
-    if (const Ty* t = convertType(q, ctx, depth); t && t->kind == TyKind::Class && !types.isDependent(t))
-      for (const Subst::Pair& p : substFor(t).pairs)
-        earlier.before.pairs.push_back(p);
+  const Subst around = primary ? classArgumentsNamed(name, l, primary, ctx, depth) : Subst{};
+  EarlierArguments earlier = EarlierArguments::of({}, {}, &around);
   const Span<Node*>& written = of->name.parts[part].templateArgs;
   for (size_t k = 0; k < index; ++k)
     earlier.add(parameterFor(primary, k), templateArgument(written[k], parameterFor(primary, k), ctx, depth, earlier.get()));
