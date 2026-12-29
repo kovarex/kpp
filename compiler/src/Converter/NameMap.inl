@@ -441,24 +441,6 @@
       }
   }
 
-  // The namespaces decls declare, by their ScopeNames keys (`namespace a::b {` declares "a::" and "a::b::"); none in an
-  // anonymous one, whose names are its file's.
-  void collectNamespacePaths(Span<Decl*> decls, const std::string& prefix, const SymbolTable& symbols, std::set<std::string>& out)
-  {
-    for (Decl* d : decls)
-      if (d->kind == NodeKind::NamespaceDecl)
-      {
-        auto* n = static_cast<NamespaceDecl*>(d);
-        std::string name = !n->nested.empty() ? nameText(n->nested, symbols) : n->name == UINT32_MAX ? std::string() : std::string(symbols.name(n->name));
-        if (name.empty() || name.compare(0, 2, "::") == 0)
-          continue;
-        for (size_t end = name.find("::"); end != std::string::npos; end = name.find("::", end + 2))
-          out.insert(prefix + name.substr(0, end) + "::");
-        out.insert(prefix + name + "::");
-        collectNamespacePaths(n->decls, prefix + name + "::", symbols, out);
-      }
-  }
-
   // The namespace around both of two ScopeNames keys ("a::b::" and "a::c::": "a::"), "" for the global one.
   std::string namespaceAroundBoth(const std::string& a, const std::string& b)
   {

@@ -3114,15 +3114,20 @@ by one, again at every upstream update.
   names after it stays.
 - A namespace's name that C++ looks up where it is written (the first name of a qualified name, a using-directive's or
   a namespace alias's namespace) is written as the translation unit finds it, the whole namespace from the global one
-  (`lib::anim::key`, `::lib::anim` where a namespace around the code declares `lib`), where a namespace around the code
-  declares a namespace of that name that neither the file nor a header it includes, directly or not, declares: kpp sees
-  every file's namespaces, and would find that one.
+  (`lib::anim::key`, `::lib::anim` where a namespace around the code declares `lib`), where kpp finds another namespace
+  of that name, or before `::` a type of it, that neither the file nor a header it includes, directly or not, declares,
+  before that one or beside it: kpp sees every file's namespaces. Such a one is in a namespace around the code, or a
+  using-directive finds it there, one of the function's block too: with `using namespace sound; using namespace front;`
+  a `variables::volume` is written `sound::variables::volume` where another file has a front::variables.
 - A bare call of a function that the translation unit declares (the file or a header it includes, directly or not) in a
   namespace around the code, or in the global one, that a using-declaration or a using-directive of it brings there, that
   an argument finds, or of a C library function, is written with that function's namespace (`lib::widthOf(3)`,
-  `::widthOf(3)`) where another file declares the name in a namespace nearer to the call, or brings one there with a
-  using-directive: C++ does not see that declaration, and kpp, which sees every file's, would find it before the
-  function that C++ calls, or beside it, an error or a call of the other function. Where the declaration of the call's one
+  `::widthOf(3)`) where another file declares the name in a namespace nearer to the call, or a using-directive brings one
+  there that only other files declare, a header's that the translation unit does not read or one that it has, whose
+  namespace those files add to: C++ does not see that declaration, and kpp, which sees every file's, would find it before
+  the function that C++ calls, or beside it, an error or a call of the other function. The functions of several
+  namespaces that C++ has there, one overload set, stay bare below using-declarations of each at the start of the
+  block. Where the declaration of the call's one
   argument says its class or enumeration and a function takes that as it is, C++ calls it before one that converts the
   argument: the call is written with that function's namespace, or stays bare where the argument finds the function and
   none of the other file's takes the argument as well. Where C++ may otherwise find another function by an argument, one
@@ -3131,8 +3136,13 @@ by one, again at every upstream update.
   (`using ::widthOf;`): that hides the other file's function, and an argument's is found beside it. Such a call outside a
   function's body (a constructor's initializer list, a default argument) is an error. A call beside another file's
   function templates that take an instance of a class template of their own file and namespace stays bare: an argument that
-  they take finds them in C++ too. One where the conversion does not know what C++ finds (two namespaces' functions, or
-  none that it sees) stays as it is written, and the report counts it.
+  they take finds them in C++ too. One where the conversion does not know what C++ finds (the library's functions beside
+  the program's, or none that it sees) stays as it is written, and the report counts it.
+- A name that is no call's, a variable's, a type's, an enumerator's or a function's whose address is taken, is written
+  the same way with the namespace that C++ finds it in (`sound::volume`, `using enum sound::Level;`) where kpp finds
+  what only other files declare of the name before that or beside it, in a namespace around the code or through a
+  using-directive. Where C++ finds it in several namespaces (a function's name), or the conversion does not know where,
+  it stays as it is written, and the report counts it.
 - A source file's using-directive at namespace scope goes, and the names it finds are written qualified by its
   namespace as the directive names it, `OIIO::ImageSpec` after `using namespace OIIO;`, an alias of the namespace (those
   of the namespace's inline namespaces too, those that its using-declarations bring there, `tasks::Priority` of `using
