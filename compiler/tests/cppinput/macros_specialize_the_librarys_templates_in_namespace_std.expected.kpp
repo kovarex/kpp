@@ -1,0 +1,32 @@
+// cppinput: the program's own namespace std whose specializations of the library's templates a macro declares, beside one
+// written out: each is a specialization of the library's template outside the block, its type named Type, as those written
+// out are. GMP's gmpxx.h, `__GMPXX_DECLARE_COMMON_TYPE(signed char);`, two specializations of std::CommonTypeOf: until
+// 2026-12-29 the block stayed, "'std' is the name of the library std, which qualifies its names".
+
+template <class T>
+struct Exact
+{
+	T value;
+};
+
+	template <class T, class U>
+	struct std::CommonTypeOf<Exact<T>, Exact<U>>
+	{
+		typedef Exact<T> Type;
+	};
+
+	template <class T> struct std::CommonTypeOf<Exact<T>, i8 > { typedef Exact<T> Type; }; template <class T> struct std::CommonTypeOf< i8 , Exact<T>> { typedef Exact<T> Type; };
+	template <class T> struct std::CommonTypeOf<Exact<T>, u32 > { typedef Exact<T> Type; }; template <class T> struct std::CommonTypeOf< u32 , Exact<T>> { typedef Exact<T> Type; };
+
+	template <> class std::Limits< Exact<i32> > { public: static const bool is_specialized = true; static const i32 digits = 31 ; };
+	template <> class std::Limits< Exact<i16> > { public: static const bool is_specialized = true; static const i32 digits = 15 ; };
+
+i32 main()
+{
+	std::CommonType<Exact<i32>, i8> first{-5};
+	std::CommonType<u32, Exact<i32>> second{7};
+	std::CommonType<Exact<i32>, Exact<i16>> third{9};
+	if (first.value != -5 || second.value != 7 || third.value != 9)
+		return 1;
+	return std::Limits<Exact<i32>>::digits + std::Limits<Exact<i16>>::digits - 46;
+}

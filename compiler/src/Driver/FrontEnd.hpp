@@ -34,7 +34,8 @@
 
 
   void runParse(Build& build);
-  // The offsets of the parse's errors in the text of a C++ file that a conversion reads, as runParse parses it.
+  // The offsets of the parse's errors in the text of a C++ file that a conversion reads, as runParse parses it, and of the
+  // macros' uses that the conversion needs written out as well: those among the declarations of its own namespace std.
   std::vector<uint32_t> cppParseErrors(size_t file, const std::string& text, SymbolTable& symbols, const Options& options);
 
 

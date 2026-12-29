@@ -303,6 +303,15 @@ std::vector<uint32_t> cppParseErrors(size_t file, const std::string& text, Symbo
   std::vector<uint32_t> errors;
   for (const Diagnostic& d : parsed.diagnostics)
     errors.push_back(lexed.tokens[std::min<size_t>(d.token, lexed.tokens.size() - 1)].offset);
+  // (and a macro's use in the program's own block of namespace std: the conversion writes the specializations of the
+  // library's templates that such a block holds each as the library's, those too that the macro declares. GMP's gmpxx.h,
+  // `__GMPXX_DECLARE_COMMON_TYPE(signed char);`)
+  for (const Decl* d : parsed.decls)
+    if (auto* n = static_cast<const NamespaceDecl*>(d);
+        d->kind == NodeKind::NamespaceDecl && n->nested.parts.size() <= 1 && n->name != UINT32_MAX && symbols.name(n->name) == "std")
+      for (const Decl* declared : n->decls)
+        if (declared->kind == NodeKind::MacroDecl)
+          errors.push_back(lexed.tokens[declared->token].offset);
   return errors;
 }
 
