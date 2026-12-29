@@ -192,14 +192,13 @@ auto codegen::Emitter::captureList(LambdaExpr* l, const GlobalScope::LambdaNames
 
 auto codegen::Emitter::capturesOfFields(LambdaExpr* l, const Ty* t, const ClosureInfo& info) -> std::vector<CaptureSlot>
 {
-  std::vector<CaptureSlot> named = captureList(l, global.namesOfLambda(l), t);
   // (a private copy of an instantiation has variables of its own, in the same places of the text)
+  auto same = [](const Decl* a, const Decl* b) { return a == b || (a && b && a->kind == b->kind && a->token == b->token && a->file == b->file); };
+  GlobalScope::LambdaNames names = global.namesOfLambda(l, true);
+  std::erase_if(names.used, [&](const Decl* d) { return std::none_of(info.captured.begin(), info.captured.end(), [&](const Decl* held) { return same(d, held); }); });
+  std::vector<CaptureSlot> named = captureList(l, names, t);
   auto isOf = [&](const CaptureSlot& s, size_t field)
-  {
-    const Decl* d = info.captured[field];
-    return s.byRef == info.byRef[field] && s.binding == info.bindings[field] &&
-           (s.decl == d || (s.decl && d && s.decl->kind == d->kind && s.decl->token == d->token && s.decl->file == d->file));
-  };
+  { return s.byRef == info.byRef[field] && s.binding == info.bindings[field] && same(s.decl, info.captured[field]); };
   std::vector<CaptureSlot> out;
   std::vector<bool> taken(named.size());
   for (size_t field = 0; field < info.captured.size(); ++field)
