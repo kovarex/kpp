@@ -2092,12 +2092,12 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
   }
 }
 
-auto GlobalScope::Impl::packNamedIn(Node* n, const Subst& s, int depth, const LocalStack* locals) -> Decl*
+auto GlobalScope::Impl::packNamedIn(Node* n, const Subst& s, int depth, const LocalStack* locals, Scope* scope) -> Decl*
 {
   if (!n || depth > maxNestedLevels)
     return nullptr;
-  // (each call below passes locals on)
-  auto packNamedIn = [&](Node* x, const Subst& s2, int d) { return this->packNamedIn(x, s2, d, locals); };
+  // (each call below passes locals and scope on)
+  auto packNamedIn = [&](Node* x, const Subst& s2, int d) { return this->packNamedIn(x, s2, d, locals, scope); };
   auto named = [&](const QualifiedName& name) -> Decl* {
     // (`decltype(args)::size...`: until 2026-12-23 no pack, so `i32 sizes[] = {decltype(args)::size...};` had no length)
     if (name.typeQualifier)
@@ -2105,10 +2105,14 @@ auto GlobalScope::Impl::packNamedIn(Node* n, const Subst& s, int depth, const Lo
         return d;
     // (`Ts` alone, or the qualifier of `Ts::value`: `(Ts::value && ...)`, which was no fold of the pack)
     if (!name.parts.empty() && !name.global && !name.typeQualifier)
+    {
+      const Decl* found = parameterCalled(name.parts[0].symbol, s, scope, locals, depth);
       for (const Subst::Pair& p : s.pairs)
-        if (p.param && p.param->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(p.param)->isPack && p.type &&
-            p.type->kind == TyKind::Pack && static_cast<TemplateParamDecl*>(p.param)->name == name.parts[0].symbol)
+        if (p.param && (!found || p.param == found) && p.param->kind == NodeKind::TemplateParamDecl &&
+            static_cast<TemplateParamDecl*>(p.param)->isPack && p.type && p.type->kind == TyKind::Pack &&
+            static_cast<TemplateParamDecl*>(p.param)->name == name.parts[0].symbol)
           return p.param;
+    }
     for (const NamePart& part : name.parts)
       for (Node* a : part.templateArgs)
         if (Decl* d = packNamedIn(a, s, depth + 1))
@@ -2231,7 +2235,7 @@ static std::optional<P> compoundAssignmentBase(P op)
 auto GlobalScope::Impl::constNamesPack(Expr* e, const TypeContext& ctx) -> bool
 {
   Subst whole; // (a fold in a pattern evaluated for one element of the pack: until 2026-12-22 no constant there)
-  if (const Subst* packs = withPacksWhole(ctx, whole); e && packs && packNamedIn(e, *packs))
+  if (const Subst* packs = withPacksWhole(ctx, whole); e && packs && packNamedIn(e, *packs, 0, ctx.locals, ctx.scope))
     return true;
   if (!e || !ctx.env)
     return false;
@@ -2801,7 +2805,7 @@ auto GlobalScope::Impl::constPacksIn(Expr* pattern, const TypeContext& ctx) -> s
     Subst probe = *withPacksWhole(ctx, whole);
     for (int guard = 0; guard < 8; ++guard)
     {
-      Decl* pack = packNamedIn(pattern, probe, 0, ctx.locals);
+      Decl* pack = packNamedIn(pattern, probe, 0, ctx.locals, ctx.scope);
       const Ty* bound = pack ? probe.find(pack) : nullptr;
       if (!bound || bound->kind != TyKind::Pack)
         break;
@@ -9140,7 +9144,8 @@ auto GlobalScope::Impl::valuesForElement(const Ty* et, const std::vector<Element
   return std::max<size_t>(1, next - start);
 }
 
-auto GlobalScope::Impl::elementsFromValues(const Ty* et, Span<Expr*> values, const std::function<const Ty*(Expr*)>& typeOf, const Subst* subst, const LocalStack* locals) -> size_t
+auto GlobalScope::Impl::elementsFromValues(const Ty* et, Span<Expr*> values, const std::function<const Ty*(Expr*)>& typeOf, const Subst* subst,
+                                           const LocalStack* locals, Scope* scope) -> size_t
 {
   const TyKind kind = types.unqualified(types.stripRef(et))->kind;
   const bool parts = kind == TyKind::Array || kind == TyKind::Class; // (an element of any other type takes one value)
@@ -9157,7 +9162,7 @@ auto GlobalScope::Impl::elementsFromValues(const Ty* et, Span<Expr*> values, con
       continue;
     }
     Expr* pattern = static_cast<UnaryExpr*>(value)->operand;
-    Decl* pack = subst ? packNamedIn(pattern, *subst, 0, locals) : nullptr;
+    Decl* pack = subst ? packNamedIn(pattern, *subst, 0, locals, scope) : nullptr;
     const Ty* bound = pack ? subst->find(pack) : nullptr;
     if (!countedPack(bound))
       return 0; // (the template's own walk: the bound is the instance's)
@@ -9190,10 +9195,10 @@ auto GlobalScope::Impl::arrayOfValues(const Ty* array, Span<Expr*> values, const
   };
   Subst storage; // (in a lambda in the pattern of another expansion: an expansion among the values has its packs whole)
   const Subst* whole = withPacksWhole(ctx, storage);
-  const size_t count = elementsFromValues(array->inner, values, typeOf, whole, ctx.locals);
+  const size_t count = elementsFromValues(array->inner, values, typeOf, whole, ctx.locals, ctx.scope);
   // (none known: every value an expansion of an empty pack, `T[0]`, as clang has it, whose size is 0)
   const bool none = count == 0 && !values.empty() && std::all_of(values.begin(), values.end(), [&](Expr* x) {
-    Decl* pack = constIsExpansion(x) && whole ? packNamedIn(static_cast<UnaryExpr*>(x)->operand, *whole, 0, ctx.locals) : nullptr;
+    Decl* pack = constIsExpansion(x) && whole ? packNamedIn(static_cast<UnaryExpr*>(x)->operand, *whole, 0, ctx.locals, ctx.scope) : nullptr;
     const Ty* bound = pack ? whole->find(pack) : nullptr;
     return bound && bound->kind == TyKind::Pack && bound->args.empty();
   });
