@@ -1032,6 +1032,8 @@
 
   // A string literal (adjacent ones joined) as an array of its chars and a terminating zero.
   std::optional<ConstValue> constString(LiteralExpr* l, const TypeContext& ctx);
+  // The text's array of chars with the null, as a string literal of it is one.
+  std::optional<ConstValue> constChars(std::string_view text);
 
   // An object of type t, initialized empty: value-initialization (zero: scalars zero, `T{}`, an
   // aggregate's missing elements) or default-initialization (a scalar unset, `T x;`), a class's
@@ -1160,6 +1162,8 @@
   // object itself), 1 an lvalue (copied), 2 an xvalue (moved). source: what `move(x)`, a
   // `forward<T>(x)` of an rvalue or `static_cast<T&&>(x)` names, else e itself.
   uint8_t constCategory(Expr* e, Expr*& source);
+  // A string literal, `__func__` (NameofExpr), or one of two: an array of static storage that no variable is, an lvalue.
+  static bool constIsText(const Expr* e);
   // The class of the conditional c where it is a value of its own (Walker::conditionalOfOneType), an object that the branch
   // taken initializes; null where it is one of its operands, and of any other type.
   const Ty* constConditionalValue(ConditionalExpr* c);

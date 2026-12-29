@@ -27667,6 +27667,8 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
     case NodeKind::NameofExpr:
     {
       auto* n = static_cast<NameofExpr*>(e);
+      const bool writes = !inGenericTemplate() && !probesSharedNodes();
+      uint32_t text = n->text;
       if (n->pretty && n->lambda && !n->lambda->templateParams.empty())
       {
         // A generic lambda's names the types of each call, which kpp does not write: an error at the lambda's own walk in a
@@ -27674,22 +27676,36 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         if (!activeSubst && !probing && !substituting && file && !file->isImported)
           impl.reportCheckerError(file, e->token, "`__PRETTY_FUNCTION__` here: kpp does not write clang's text for a generic lambda yet");
       }
-      else if (n->pretty && !inGenericTemplate() && !probesSharedNodes())
+      else if (n->pretty && !inGenericTemplate())
       {
         // `__PRETTY_FUNCTION__`: clang's text for this instance (a template's own walk has none to give, its instances do)
         std::string why;
-        std::string text = prettyFunctionText(n, why);
-        if (text.empty())
+        const std::string pretty = prettyFunctionText(n, why);
+        text = pretty.empty() ? UINT32_MAX : impl.symbols.intern(pretty);
+        if (pretty.empty())
           reportCheck(e->token, "`__PRETTY_FUNCTION__` here: kpp does not write clang's text for " + why + " yet");
-        else
-          n->text = impl.symbols.intern(text);
+        else if (writes)
+          n->text = text;
       }
       size_t uses = functionNameUses.size();
       Restore named(nameofOperand);
       nameofOperand = n->operand;
       walkExpr(n->operand);
       bindFunctionNameUsesFrom(uses); // (`nameof(f)` of several functions f: their name)
-      return record(e, types.pointer(types.qualified(types.charType(), true, false)));
+      const Expr* operand = unparenthesized(n->operand);
+      if (auto* m = operand && operand->kind == NodeKind::MemberExpr ? static_cast<const MemberExpr*>(operand) : nullptr; m && m->dynamicMember)
+      {
+        // `nameof(p.[m])`: the name of the member that this element's m is (until 2026-12-29 a crash)
+        const auto* member = m->resolved && m->resolved->kind == NodeKind::VariableDecl ? static_cast<const VariableDecl*>(m->resolved) : nullptr;
+        text = member && !member->name.empty() ? member->name.last().symbol : UINT32_MAX;
+        if (writes)
+          n->text = text;
+      }
+      // An array of static storage, the text and the null, as `__func__` is ([dcl.fct.def.general] 8) and a string literal: an
+      // lvalue. (Until 2026-12-29 `const char*`: `sizeof __func__` was 8, and a `const T&` parameter had a pointer, silently.)
+      if (text == UINT32_MAX)
+        return record(e, types.unknown());
+      return record(e, types.lref(types.array(types.qualified(types.charType(), true, false), uint32_t(symbols.name(text).size() + 1))));
     }
     case NodeKind::NoexceptExpr:
     {

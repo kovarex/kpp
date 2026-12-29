@@ -1,0 +1,92 @@
+// spec: a compile server's builds after a member renamed, a member added and a function renamed have the new names in `nameof(point.[m])` and `__func__`, their sizes and the constants made of them, as a build from scratch has
+// steps: any
+//--- step: the program
+template<usize N> struct Num { static constexpr usize value = N; };
+template<usize N> constexpr usize lengthOf(const char (&)[N]) { return N; }
+constexpr usize names() { usize out = 0; Point p{}; for constexpr (auto m : members(Point)) out = out * 100 + sizeof(nameof(p.[m])); return out; }
+template<typename T> constexpr usize pretty() { return sizeof(__PRETTY_FUNCTION__); }
+i32 main()
+{
+  Point p{};
+  for constexpr (auto m : members(Point))
+    std::print(nameof(p.[m]), " ", sizeof(nameof(p.[m])), " ", lengthOf(nameof(p.[m])), "; ");
+  std::println(names(), " ", Num<names()>::value, " ", work(), " ", Num<pretty<Point>()>::value, " ", pretty<Point>());
+  return 0;
+}
+// expect: x 2 2; depth 6 6; 206 206 5005 27 27
+//--- file: point.kpp
+struct Point { i32 x; i32 depth; };
+//--- file: work.kpp
+usize work() { return sizeof(__func__) * 1000 + lengthOf(__func__); }
+//--- step: a member renamed
+template<usize N> struct Num { static constexpr usize value = N; };
+template<usize N> constexpr usize lengthOf(const char (&)[N]) { return N; }
+constexpr usize names() { usize out = 0; Point p{}; for constexpr (auto m : members(Point)) out = out * 100 + sizeof(nameof(p.[m])); return out; }
+template<typename T> constexpr usize pretty() { return sizeof(__PRETTY_FUNCTION__); }
+i32 main()
+{
+  Point p{};
+  for constexpr (auto m : members(Point))
+    std::print(nameof(p.[m]), " ", sizeof(nameof(p.[m])), " ", lengthOf(nameof(p.[m])), "; ");
+  std::println(names(), " ", Num<names()>::value, " ", work(), " ", Num<pretty<Point>()>::value, " ", pretty<Point>());
+  return 0;
+}
+// expect: x 2 2; deep 5 5; 205 205 5005 27 27
+//--- file: point.kpp
+struct Point { i32 x; i32 deep; };
+//--- file: work.kpp
+usize work() { return sizeof(__func__) * 1000 + lengthOf(__func__); }
+//--- step: the function renamed
+template<usize N> struct Num { static constexpr usize value = N; };
+template<usize N> constexpr usize lengthOf(const char (&)[N]) { return N; }
+constexpr usize names() { usize out = 0; Point p{}; for constexpr (auto m : members(Point)) out = out * 100 + sizeof(nameof(p.[m])); return out; }
+template<typename T> constexpr usize pretty() { return sizeof(__PRETTY_FUNCTION__); }
+i32 main()
+{
+  Point p{};
+  for constexpr (auto m : members(Point))
+    std::print(nameof(p.[m]), " ", sizeof(nameof(p.[m])), " ", lengthOf(nameof(p.[m])), "; ");
+  std::println(names(), " ", Num<names()>::value, " ", worked(), " ", Num<pretty<Point>()>::value, " ", pretty<Point>());
+  return 0;
+}
+// expect: x 2 2; deep 5 5; 205 205 7007 27 27
+//--- file: point.kpp
+struct Point { i32 x; i32 deep; };
+//--- file: work.kpp
+usize worked() { return sizeof(__func__) * 1000 + lengthOf(__func__); }
+//--- step: a member added
+template<usize N> struct Num { static constexpr usize value = N; };
+template<usize N> constexpr usize lengthOf(const char (&)[N]) { return N; }
+constexpr usize names() { usize out = 0; Point p{}; for constexpr (auto m : members(Point)) out = out * 100 + sizeof(nameof(p.[m])); return out; }
+template<typename T> constexpr usize pretty() { return sizeof(__PRETTY_FUNCTION__); }
+i32 main()
+{
+  Point p{};
+  for constexpr (auto m : members(Point))
+    std::print(nameof(p.[m]), " ", sizeof(nameof(p.[m])), " ", lengthOf(nameof(p.[m])), "; ");
+  std::println(names(), " ", Num<names()>::value, " ", worked(), " ", Num<pretty<Point>()>::value, " ", pretty<Point>());
+  return 0;
+}
+// expect: x 2 2; deep 5 5; layer 6 6; 20506 20506 7007 27 27
+//--- file: point.kpp
+struct Point { i32 x; i32 deep; i32 layer; };
+//--- file: work.kpp
+usize worked() { return sizeof(__func__) * 1000 + lengthOf(__func__); }
+//--- step: back
+template<usize N> struct Num { static constexpr usize value = N; };
+template<usize N> constexpr usize lengthOf(const char (&)[N]) { return N; }
+constexpr usize names() { usize out = 0; Point p{}; for constexpr (auto m : members(Point)) out = out * 100 + sizeof(nameof(p.[m])); return out; }
+template<typename T> constexpr usize pretty() { return sizeof(__PRETTY_FUNCTION__); }
+i32 main()
+{
+  Point p{};
+  for constexpr (auto m : members(Point))
+    std::print(nameof(p.[m]), " ", sizeof(nameof(p.[m])), " ", lengthOf(nameof(p.[m])), "; ");
+  std::println(names(), " ", Num<names()>::value, " ", work(), " ", Num<pretty<Point>()>::value, " ", pretty<Point>());
+  return 0;
+}
+// expect: x 2 2; depth 6 6; 206 206 5005 27 27
+//--- file: point.kpp
+struct Point { i32 x; i32 depth; };
+//--- file: work.kpp
+usize work() { return sizeof(__func__) * 1000 + lengthOf(__func__); }

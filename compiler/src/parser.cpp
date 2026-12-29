@@ -707,9 +707,12 @@ namespace
     // and in an operator function, a destructor or a conversion function `__func__` was not declared.
     uint32_t functionNameText(const FunctionDecl* f)
     {
-      if (lambdaBodyOf == f)
-        return symbols.intern("operator()");
-      const NamePart& own = f->name.last();
+      return lambdaBodyOf == f ? symbols.intern("operator()") : namePartText(f->name.last());
+    }
+
+    // The text of one part of a name, as functionNameText writes a function's own.
+    uint32_t namePartText(const NamePart& own)
+    {
       if (own.special == 0)
         return own.symbol;
       if (own.special == 1)
@@ -752,6 +755,33 @@ namespace
       }
       return symbols.intern(name);
     }
+    // `__func__`, MSVC's `__FUNCTION__` and GCC's `__PRETTY_FUNCTION__` in a function's body, `ahead` tokens on.
+    bool atFunctionText(int ahead = 0) const
+    {
+      return atIdent(ahead) && currentParent && currentParent->kind == NodeKind::FunctionDecl &&
+             (spelling(tok(ahead)) == "__func__" || spelling(tok(ahead)) == "__FUNCTION__" || spelling(tok(ahead)) == "__PRETTY_FUNCTION__");
+    }
+
+    // The text of `nameof(e)`: the last name of `x`, `Direction::Up`, `this.sprite` or `this`, in parentheses or not. None
+    // (UINT32_MAX, an error) for what has no name, `f(x)`, `cells[1]`, `-x`, `5`: until 2026-12-29 a token of it, silently,
+    // `(`, `[`, `-` and `5`. None yet for `p.[m]`: its member's, which the walk of each element writes.
+    uint32_t nameofText(const Expr* e)
+    {
+      while (e && e->kind == NodeKind::ParenExpr)
+        e = static_cast<const ParenExpr*>(e)->inner;
+      const QualifiedName* name = !e                                ? nullptr
+                                  : e->kind == NodeKind::NameExpr   ? &static_cast<const NameExpr*>(e)->name
+                                  : e->kind == NodeKind::MemberExpr ? &static_cast<const MemberExpr*>(e)->member
+                                                                    : nullptr;
+      if (name && e->kind == NodeKind::MemberExpr && static_cast<const MemberExpr*>(e)->dynamicMember)
+        return UINT32_MAX;
+      const bool self = e && (e->kind == NodeKind::ThisExpr || (e->kind == NodeKind::UnaryExpr && static_cast<const UnaryExpr*>(e)->implicitThis));
+      const uint32_t text = self ? symbols.intern("this") : name && !name->empty() ? namePartText(name->last()) : UINT32_MAX;
+      if (text == UINT32_MAX && e)
+        errorAt(e->token, "nameof takes a name, `x`, `Direction::Up` or `this.sprite`: this expression has none");
+      return text;
+    }
+
     // In a function body: a function among the declarations around (a lambda's body and a local class's members are in one).
     bool insideFunction() const
     {
@@ -10869,7 +10899,7 @@ namespace
             advance();
             if (accept(P::Ellipsis))
               s->isPack = true;
-            if (at(P::LParen))
+            if (at(P::LParen) && !atFunctionText(1)) // (`sizeof(__func__)`: an array, no type; until 2026-12-29 "not declared")
             {
               uint32_t save = pos;
               size_t mark = scratch.size();
@@ -11506,6 +11536,7 @@ namespace
         advance();
         n->operand = parseExpression();
         expect(P::RParen, "expected ')' after nameof");
+        n->text = nameofText(n->operand);
         return n;
       }
       switch (tok().getKind())
