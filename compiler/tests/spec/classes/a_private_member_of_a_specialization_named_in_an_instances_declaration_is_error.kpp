@@ -1,0 +1,50 @@
+// spec: what a declaration of a class template's instance names through an alias of a class that the arguments decide, `i32 cells[Super::LIMIT];` with `using Super = Base<T>;`, is an error where that instance's class has it private, whatever the unspecialized class has
+// found 2026-12-29: only the types were refused; a private constant in an array's bound, a bit field's width, a static_assert, a template argument, an alias and an enumerator compiled
+// error: a_private_member_of_a_specialization_named_in_an_instances_declaration_is_error.kpp:27: error: Base::LIMIT is private, named in Row1::cells (in Row1<int16*>)
+// error: a_private_member_of_a_specialization_named_in_an_instances_declaration_is_error.kpp:28: error: Base::Any::LIMIT is private, named in Row2::cells (in Row2<int16*>)
+// error: a_private_member_of_a_specialization_named_in_an_instances_declaration_is_error.kpp:29: error: Base::LIMIT is private, named in Row3::cell (in Row3<int16*>)
+// error: a_private_member_of_a_specialization_named_in_an_instances_declaration_is_error.kpp:30: error: Base::Kept is private, named in Row4::cell (in Row4<int16*>)
+// error: a_private_member_of_a_specialization_named_in_an_instances_declaration_is_error.kpp:31: error: Base::Any::Kept is private, named in Row5::cell (in Row5<int16*>)
+// error: a_private_member_of_a_specialization_named_in_an_instances_declaration_is_error.kpp:32: error: Base::LIMIT is private, named in a static_assert (in Row6<int16*>)
+// error: a_private_member_of_a_specialization_named_in_an_instances_declaration_is_error.kpp:33: error: Base::LIMIT is private, named in Row7::cells (in Row7<int16*>)
+// error: a_private_member_of_a_specialization_named_in_an_instances_declaration_is_error.kpp:34: error: Base::Any::LIMIT is private, named in Row8::Cells (in Row8<int16*>)
+// error: a_private_member_of_a_specialization_named_in_an_instances_declaration_is_error.kpp:36: error: Base::LIMIT is private, named in Row10::(anonymous enum) (in Row10<int16*>)
+// error: a_private_member_of_a_specialization_named_in_an_instances_declaration_is_error.kpp:37: error: Base::LIMIT is private, named in Row11::sum (in Row11<int16*>)
+template <typename T> class Base
+{
+public:
+  static constexpr i32 LIMIT = 5;
+  using Kept = T;
+  class Any { public: static constexpr i32 LIMIT = 6; using Kept = T; };
+};
+template <typename T> class Base<T*>
+{
+  static constexpr i32 LIMIT = 9;
+  using Kept = T;
+public:
+  class Any { static constexpr i32 LIMIT = 10; using Kept = T; };
+};
+template <typename T> struct Row1 { using Super = Base<T>; i32 cells[Super::LIMIT] = {}; };
+template <typename T> struct Row2 { using Super = Base<T>; i32 cells[Super::Any::LIMIT] = {}; };
+template <typename T> struct Row3 { using Super = Base<T>; u32 cell : Super::LIMIT; };
+template <typename T> struct Row4 { using Super = Base<T>; typename Super::Kept cell[2] = {}; };
+template <typename T> struct Row5 { using Super = Base<T>; typename Super::Any::Kept cell[2] = {}; };
+template <typename T> struct Row6 { using Super = Base<T>; static_assert(Super::LIMIT > 0); };
+template <typename T> struct Row7 { using Super = Base<T>; std::Array<i32, Super::LIMIT> cells; };
+template <typename T> struct Row8 { using Super = Base<T>; using Cells = i32[Super::Any::LIMIT]; };
+template <typename T> struct alignas(Base<T>::LIMIT + 7) Row9 { using Super = Base<T>; i32 n = 0; };
+template <typename T> struct Row10 { using Super = Base<T>; enum { SIZE = Super::LIMIT }; };
+template <typename T> struct Row11 { using Super = Base<T>; i32 sum(i32 (&cells)[Super::LIMIT]) { return cells[0]; } };
+template <typename T> i32 all()
+{
+  Row1<T> a1; Row2<T> a2; Row3<T> a3 = {1}; Row4<T> a4; Row5<T> a5; Row6<T> a6; Row7<T> a7; Row11<T> a11;
+  (void)a3; (void)a4; (void)a5; (void)a6; (void)a11;
+  std::println(sizeof(a1), " ", sizeof(a2), " ", sizeof(a7), " ", sizeof(typename Row8<T>::Cells), " ", i32(Row10<T>::SIZE));
+  return 0;
+}
+i32 main()
+{
+  all<i16>();
+  all<i16*>();
+  return 0;
+}
