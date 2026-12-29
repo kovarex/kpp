@@ -2756,6 +2756,13 @@ auto GlobalScope::Impl::anonymousMember(Decl* m) -> ClassDecl*
   return c && c->name.empty() && c->isDefinition ? c : nullptr;
 }
 
+auto GlobalScope::Impl::namedClass(Decl* c) -> Decl*
+{
+  while (c && c->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(c)->name.empty() && c->parent && c->parent->kind == NodeKind::ClassDecl)
+    c = c->parent;
+  return c;
+}
+
 auto GlobalScope::Impl::subobjectTypes(const Ty* t, ClassDecl* def, std::vector<const Ty*>& out, size_t* bases) -> bool
 {
   std::vector<DataMember> members;
@@ -3509,9 +3516,7 @@ auto GlobalScope::Impl::referenceInUnion(const Decl* member, const Ty* t) -> std
 auto GlobalScope::Impl::checkInstanceUnion(const Ty* cls, ClassDecl* c) -> void
 {
   const Subst subst = substFor(cls);
-  Decl* named = c; // (the class that an anonymous union is in, whose arguments it has)
-  while (named->parent && named->parent->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(named)->name.empty())
-    named = named->parent;
+  Decl* const named = namedClass(c); // (the class that an anonymous union is in, whose arguments it has)
   for (Decl* m : membersRead(c))
     if (m->kind == NodeKind::VariableDecl && !absentMember(m, subst) && referenceInUnion(m, declaredTypeOf(m, nullptr, 0)).empty()) // (one of every instance: said once)
       if (const std::string wrong = referenceInUnion(m, declaredTypeOf(m, subst.empty() ? nullptr : &subst, 0)); !wrong.empty())
