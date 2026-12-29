@@ -2481,6 +2481,11 @@ format), each conversion its argument as the piece that writes it:
 - Left as C writes them, each counted in the conversion report: a write into a buffer (`snprintf`, `sprintf`), a
   conversion without a piece (the `'` flag, `#` of a floating conversion, `%E` `%G` `%a`, `%Lf`), and calls inside
   macros whose expansion the rewrite does not see.
+- An argument after a text in a call or a construction that stays one is what C++ passes, whatever the callee does with
+  it (it may be no printf, and go by its arguments' types). Where a 64-bit conversion of the text (`%zu`, `%lld`) reads
+  it, a container's size, an `int` in kpp's library and a size_t in C++, is `usize(x)`, an integer of fewer bits its
+  value in 64, `i64(x)` of a signed one, and a value whose type the declarations do not tell (a template parameter's)
+  one of the two by the conversion; an integer of 64 bits, a floating value and a pointer stay as they are.
 
 **{fmt} as pieces.** A `fmt::format` call with a literal format, `FMT_STRING(literal)`, `fmt::runtime(literal)` (whose
 fields the pieces check when compiling, where {fmt} checks them when it runs) or a macro that is its one argument

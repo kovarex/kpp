@@ -3397,21 +3397,13 @@
       }
       return out;
     }
-    // Writes the argument [first, end) as `type(argument)`. The argument's last token ends with the
-    // parenthesis in place of itself: an insert after it would fall where a macro's rewrite of its
-    // own closing parenthesis takes it (`LOG_AND_ABORT("%zu", directionCount)`); a one-token
-    // argument is replaced whole, as an insert at its start would be taken by the replacement. A
-    // second rewrite of that token would leave the parentheses unbalanced, which the build reports.
+    // Writes the argument [first, end) as `type(argument)`, whose tokens keep their own rewrites: a member's `this->`, a
+    // macro's text, `std::ptrdiff_t(a) - b`'s i64. (Until 2026-12-29 the first and the last token were written anew with the
+    // parentheses: a member alone was `size_t(limit)`, `f("%zd", std::ptrdiff_t(n))` got one `)` more than `(`.)
     void castArgument(uint32_t first, uint32_t end, const std::string& type)
     {
-      uint32_t last = end - 1;
-      if (last == first)
-        replace(toks[first].offset, toks[first].length, type + "(" + std::string(spelling(first)) + ")");
-      else
-      {
-        insert(toks[first].offset, type + "(");
-        replace(toks[last].offset, toks[last].length, std::string(spelling(last)) + ")");
-      }
+      insertBefore(toks[first].offset, type + "(");
+      insertClosing(endOffset(end - 1), ")");
     }
     // Whether the argument [first, end) is a literal, and no integer: texts, one floating number (after a sign or none) or
     // nullptr.
@@ -3428,14 +3420,147 @@
       bool hexadecimal = s.size() > 1 && (s[1] == 'x' || s[1] == 'X');
       return s.find_first_of(hexadecimal ? ".pP" : ".eE") != std::string_view::npos;
     }
+    // The arguments after each text that a call or a construction is given, by the text's token.
+    struct ArgumentsAfterText { Span<Expr*> args; size_t text; };
+    std::unordered_map<uint32_t, ArgumentsAfterText> argumentsAfterTexts;
+    void noteArgumentsAfterTexts(Span<Expr*> args)
+    {
+      for (size_t k = 0; k + 1 < args.size(); ++k)
+        if (args[k] && args[k]->kind == NodeKind::LiteralExpr && static_cast<LiteralExpr*>(args[k])->literalKind == TokenKind::String)
+          argumentsAfterTexts.emplace(args[k]->token, ArgumentsAfterText{args, k});
+    }
+    // What a value in kpp carries of the one that C++ has: Same, all of it (64 bits, or no integer); Signed and Unsigned, an integer of
+    // fewer bits in both; Size, a container's size or a value made of one, a size_t in C++ and an int in kpp's library; Unknown where the
+    // declarations do not tell.
+    enum class Carried : uint8_t { Unknown, Size, Signed, Unsigned, Same };
+    Carried carriedBy(Type* type, int depth = 0)
+    {
+      while (type && (type->kind == NodeKind::ConstType || type->kind == NodeKind::LRefType || type->kind == NodeKind::RRefType))
+        type = type->kind == NodeKind::ConstType ? static_cast<ConstType*>(type)->inner
+             : type->kind == NodeKind::LRefType  ? static_cast<LRefType*>(type)->referenced
+                                                 : static_cast<RRefType*>(type)->referenced;
+      if (!type || depth > 8)
+        return Carried::Unknown;
+      if (std::string exact = exactIntegerName(type); !exact.empty())
+        return exact == "size_t" || exact.find("64") != std::string::npos || exact.find("long") != std::string::npos ? Carried::Same
+               : exact[0] == 'u'                                                                                    ? Carried::Unsigned
+                                                                                                                    : Carried::Signed;
+      if (type->kind == NodeKind::PointerType)
+        return Carried::Same;
+      if (type->kind == NodeKind::BuiltinType)
+      {
+        auto* b = static_cast<BuiltinType*>(type);
+        return b->keyword == Kw::char_ ? (b->isUnsigned ? Carried::Unsigned : Carried::Signed)
+               : b->keyword == Kw::bool_ || b->keyword == Kw::float_ || b->keyword == Kw::double_ ? Carried::Same
+                                                                                                  : Carried::Unknown;
+      }
+      if (type->kind != NodeKind::NamedType)
+        return Carried::Unknown;
+      auto* named = static_cast<NamedType*>(type);
+      Decl* d = named->resolved;
+      if (d && d->kind == NodeKind::UsingAliasDecl)
+        return carriedBy(static_cast<UsingAliasDecl*>(d)->type, depth + 1);
+      if (d && d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))
+        return carriedBy(static_cast<VariableDecl*>(d)->type, depth + 1);
+      // (`std::vector<int>::size_type`, which the C++ parse does not resolve)
+      std::string_view last = named->name.parts.empty() || named->name.last().symbol == UINT32_MAX ? std::string_view() : symbols.name(named->name.last().symbol);
+      return !d && (last == "size_type" || last == "difference_type")            ? Carried::Size
+             : (d && d->kind == NodeKind::ClassDecl) || isWideIntegerType(type) ? Carried::Same
+                                                                                 : Carried::Unknown;
+    }
+    Carried carriedBy(Expr* e, int depth = 0)
+    {
+      while (e && e->kind == NodeKind::ParenExpr)
+        e = static_cast<ParenExpr*>(e)->inner;
+      if (!e || depth > 16)
+        return Carried::Unknown;
+      if (isStdSizeCall(e))
+        return Carried::Size;
+      auto together = [&](Expr* a, Expr* b)
+      {
+        const Carried of = carriedBy(a, depth + 1), other = carriedBy(b, depth + 1);
+        return of == Carried::Unknown || other == Carried::Unknown   ? Carried::Unknown
+               : of == Carried::Size || other == Carried::Size         ? Carried::Size
+               : of == Carried::Same || other == Carried::Same         ? Carried::Same
+               : of == Carried::Unsigned || other == Carried::Unsigned ? Carried::Unsigned
+                                                                       : Carried::Signed;
+      };
+      switch (e->kind)
+      {
+        case NodeKind::LiteralExpr:
+        {
+          if (static_cast<LiteralExpr*>(e)->literalKind != TokenKind::Number)
+            return Carried::Unknown;
+          std::string_view s = spelling(e->token);
+          return isWideInteger(e) ? Carried::Same : s.find_first_of("uU") != std::string_view::npos ? Carried::Unsigned : Carried::Signed;
+        }
+        case NodeKind::BinaryExpr:
+        {
+          auto* binary = static_cast<BinaryExpr*>(e);
+          if (binary->isKeyword)
+            return Carried::Unknown;
+          switch (P(binary->op))
+          {
+            case P::Plus: case P::Minus: case P::Star: case P::Slash: case P::Percent: case P::Amp: case P::Pipe: case P::Caret:
+              return together(binary->lhs, binary->rhs);
+            case P::Shl: case P::Shr: return carriedBy(binary->lhs, depth + 1);
+            default: return Carried::Unknown;
+          }
+        }
+        case NodeKind::UnaryExpr:
+        {
+          auto* unary = static_cast<UnaryExpr*>(e);
+          if (!unary->isKeyword && (P(unary->op) == P::Minus || P(unary->op) == P::Tilde || P(unary->op) == P::Plus || P(unary->op) == P::PlusPlus ||
+                                    P(unary->op) == P::MinusMinus))
+            return carriedBy(unary->operand, depth + 1);
+          break;
+        }
+        case NodeKind::ConditionalExpr:
+          if (auto* c = static_cast<ConditionalExpr*>(e); c->then)
+            return together(c->then, c->else_);
+          return Carried::Unknown;
+        case NodeKind::CallExpr:
+          // (`std::ptrdiff_t(n)`: a type that the C++ parse does not declare, read as a function)
+          if (auto* callee = static_cast<CallExpr*>(e)->callee; callee->kind == NodeKind::NameExpr && !static_cast<NameExpr*>(callee)->resolved)
+          {
+            NamedType written;
+            written.kind = NodeKind::NamedType;
+            written.token = callee->token;
+            written.name = static_cast<NameExpr*>(callee)->name;
+            return carriedBy(&written);
+          }
+          break;
+        case NodeKind::SizeofExpr: return Carried::Same;
+        default: break;
+      }
+      return carriedBy(plainTypeOf(e));
+    }
+    // The type that an argument is cast to where a 64-bit conversion of the text at token i reads it, the n-th of count; "" where it stays.
+    std::string wideCastOf(uint32_t i, size_t n, size_t count, uint32_t first, uint32_t end, char conversion)
+    {
+      if (literalOfNoInteger(first, end) || toks[first].is(P::Amp) || toks[first].is(P::LBracket) || (first + 1 == end && spelling(first) == "this"))
+        return {};
+      // (of a macro's text, or where a template argument list's comma parts the tokens, no expression is known)
+      auto known = argumentsAfterTexts.find(i);
+      Expr* e = known != argumentsAfterTexts.end() && known->second.args.size() - known->second.text - 1 == count ? known->second.args[known->second.text + 1 + n] : nullptr;
+      switch (carriedBy(e))
+      {
+        case Carried::Same: return {};
+        case Carried::Signed: return "int64_t";
+        case Carried::Unsigned: case Carried::Size: return "size_t";
+        default: return strchr("di", conversion) ? "int64_t" : "size_t";
+      }
+    }
     // A printf-style format at token i (a string literal, or adjacent ones, that is an argument and
-    // has a `%`): each argument a 64-bit conversion reads (%zu, %llu, %I64u and their d/x kin) is
-    // written size_t(...), the size_t C++ passes there, which a container size's int (kpp's
-    // library) is not: the vararg would carry 32 bits where printf reads 64. By the format, not by
-    // types, so that it holds where the converter has none (templates' instances, fixtures'
-    // members). A literal that is no integer stays what it is, no size of a container (until 2026-12-22 `size_t("hi")`,
-    // an integer, silently: a program may test that its check of a format's arguments refuses such a text). Returns the last
-    // token of the literal.
+    // has a `%`): an argument a 64-bit conversion reads (%zu, %llu, %I64u and their d/x kin) is
+    // written size_t(...) where it is a container's size, the size_t C++ passes there, which the
+    // size's int (kpp's library) is not: the vararg would carry 32 bits where printf reads 64. An
+    // integer of fewer bits is given 64, of its value (int64_t(...) of a signed one), and one of
+    // which the declarations do not tell (templates' instances, fixtures' members) by the
+    // conversion. All else keeps the type that C++ passes, since the function may be no printf and
+    // go by it: until 2026-12-29 each was size_t(...), so that a template printing its argument by
+    // its type wrote 18446744073709551611 for the -5 of its `%lld`, and `Record("%s:%d %lld", file,
+    // line, &dynamic)` was given a number for its pointer. Returns the last token of the literal.
     uint32_t widenFormatArguments(uint32_t i)
     {
       std::string format;
@@ -3448,10 +3573,10 @@
       {
         auto [at, end] = arguments[n];
         bool cast = toks[at].getKind() == TokenKind::Identifier && spelling(at) == "size_t" && toks[at + 1].is(P::LParen);
-        if (conversions[n].wide && !cast && !literalOfNoInteger(at, end))
+        if (std::string to = conversions[n].wide && !cast ? wideCastOf(i, n, arguments.size(), at, end, conversions[n].conversion) : std::string(); !to.empty())
         {
-          { size_t before = edits.size(); castArgument(at, end, "size_t"); for (size_t e = before; e < edits.size(); ++e) widenedFormats[i].push_back(e); }
-          counts.add("64-bit printf arguments written size_t");
+          { size_t before = edits.size(); castArgument(at, end, to); for (size_t e = before; e < edits.size(); ++e) widenedFormats[i].push_back(e); }
+          counts.add("64-bit printf arguments written size_t or int64_t");
         }
       }
       return last;
