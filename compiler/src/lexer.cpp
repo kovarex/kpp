@@ -208,6 +208,28 @@ namespace
       }
     }
 
+    // Where the raw string literal of a directive from start on whose `"` is at quote ends on its line, past its closing
+    // quote; null where that quote starts none.
+    static const char* directiveRawStringEnd(const char* start, const char* quote)
+    {
+      const char* prefix = quote;
+      while (prefix > start && isIdentChar(uint8_t(prefix[-1])))
+        --prefix;
+      std::string_view word(prefix, size_t(quote - prefix));
+      if (word != "R" && word != "u8R" && word != "uR" && word != "UR" && word != "LR")
+        return nullptr;
+      const char* open = quote + 1;
+      while (*open && *open != '(' && *open != '\n' && open - quote <= 16)
+        ++open;
+      if (*open != '(')
+        return nullptr;
+      const std::string closing = ")" + std::string(quote + 1, open) + "\"";
+      for (const char* at = open + 1; *at && *at != '\n'; ++at)
+        if (strncmp(at, closing.data(), closing.size()) == 0)
+          return at + closing.size();
+      return nullptr;
+    }
+
     void lexDirective(const char* start)
     {
       // Consume to end of line, honouring backslash continuations, comments and literals: a `//` in a string literal is
@@ -226,6 +248,12 @@ namespace
         const char* number = p;
         while (c == '\'' && number > start && (isIdentChar(uint8_t(number[-1])) || number[-1] == '\''))
           --number;
+        // (a raw string literal to its delimiter: in `#define FIRST R"("/*")"` no comment opens)
+        if (const char* raw = c == '"' ? directiveRawStringEnd(start, p) : nullptr)
+        {
+          p = raw;
+          continue;
+        }
         if (c == '"' || (c == '\'' && !(number < p && isDigit(uint8_t(*number)))))
         {
           // (to its closing quote, or to the end of the line: `#error don't` is no literal that goes on)

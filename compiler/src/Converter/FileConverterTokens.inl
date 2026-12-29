@@ -330,10 +330,9 @@
             a = end - 1; // (a comment: no names, no literals)
             continue;
           }
-          if (spelling[a] == '"' || (spelling[a] == '\'' && !isDigitSeparator(spelling, a)))
+          if (size_t literal = quotedEnd(spelling, a); literal != std::string::npos)
           {
-            for (char quote = spelling[a++]; a < spelling.size() && spelling[a] != quote; ++a)
-              a += spelling[a] == '\\';
+            a = literal - 1;
             continue;
           }
           if (!(isalpha((unsigned char)spelling[a]) || spelling[a] == '_') || (a > 0 && isIdentChar(spelling[a - 1])))
@@ -630,14 +629,10 @@
           i = end;
           continue;
         }
-        if (c == '"' || (c == '\'' && !isDigitSeparator(b, i)))
+        if (size_t literal = quotedEnd(b, i); literal != std::string::npos)
         {
-          size_t j = i + 1;
-          while (j < b.size() && b[j] != c)
-            j += b[j] == '\\' ? 2 : 1;
-          size_t end = std::min(j + 1, b.size());
-          out.append(b, i, end - i);
-          i = end;
+          out.append(b, i, literal - i);
+          i = literal;
           continue;
         }
         bool stringize = c == '#';
@@ -1837,14 +1832,10 @@
           i = end;
           continue;
         }
-        if (c == '"' || (c == '\'' && !isDigitSeparator(s, i)))
+        if (size_t literal = quotedEnd(s, i); literal != std::string::npos)
         {
-          size_t j = i + 1;
-          while (j < s.size() && s[j] != c)
-            j += s[j] == '\\' ? 2 : 1;
-          j = std::min(j + 1, s.size());
-          out.append(s, i, j - i);
-          i = j;
+          out.append(s, i, literal - i);
+          i = literal;
           continue;
         }
         if (!(isalpha((unsigned char)c) || c == '_') || (i > 0 && isIdentChar(s[i - 1])))
@@ -1881,18 +1872,14 @@
     {
       for (size_t i = 0; i < body.size();)
       {
-        char c = body[i];
         if (size_t end = commentEnd(body, i); end != std::string::npos)
         {
           i = end; // (a comment: no names, no literals)
           continue;
         }
-        if (c == '"' || (c == '\'' && !isDigitSeparator(body, i)))
+        if (size_t literal = quotedEnd(body, i); literal != std::string::npos)
         {
-          size_t e = i + 1;
-          while (e < body.size() && body[e] != c)
-            e += body[e] == '\\' ? 2 : 1;
-          i = std::min(e + 1, body.size());
+          i = literal;
           continue;
         }
         size_t e = i;
@@ -1935,14 +1922,10 @@
           i = end;
           continue;
         }
-        if (c == '"' || (c == '\'' && !isDigitSeparator(body, i)))
+        if (size_t literal = quotedEnd(body, i); literal != std::string::npos)
         {
-          size_t e = i + 1;
-          while (e < body.size() && body[e] != c)
-            e += body[e] == '\\' ? 2 : 1;
-          e = std::min(e + 1, body.size());
-          out.append(body, i, e - i);
-          i = e;
+          out.append(body, i, literal - i);
+          i = literal;
           continue;
         }
         if (!(isalpha((unsigned char)c) || c == '_'))
@@ -1996,14 +1979,10 @@
           i = end;
           continue;
         }
-        if (c == '"' || (c == '\'' && !isDigitSeparator(renamed, i)))
+        if (size_t literal = quotedEnd(renamed, i); literal != std::string::npos)
         {
-          size_t j = i + 1;
-          while (j < renamed.size() && renamed[j] != c)
-            j += renamed[j] == '\\' ? 2 : 1;
-          j = std::min(j + 1, renamed.size());
-          out.append(renamed, i, j - i);
-          i = j;
+          out.append(renamed, i, literal - i);
+          i = literal;
           continue;
         }
         if (!(isalpha((unsigned char)c) || c == '_'))

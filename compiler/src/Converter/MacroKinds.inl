@@ -1,7 +1,7 @@
 // MacroKinds.inl: what a macro is: a string, a name, spliced text.
 // Part of convert.cpp, included where it stood in its anonymous namespace (a file of its own since 2026-11-05, moved without a change).
 
-  // Whether text is one or more string literals and nothing else (`"a" "b"`, `u8"x"`).
+  // Whether text is one or more string literals and nothing else (`"a" "b"`, `u8"x"`, `R"(x)"`).
   bool isStringLiterals(const std::string& text)
   {
     size_t i = 0;
@@ -16,14 +16,13 @@
         i += 2;
       else if (text[i] == 'u' || text[i] == 'U' || text[i] == 'L')
         ++i;
+      i += text.compare(i, 2, "R\"") == 0;
       if (i == text.size() || text[i] != '"')
         return false;
-      for (++i; i < text.size() && text[i] != '"'; ++i)
-        if (text[i] == '\\')
-          ++i;
-      if (i >= text.size())
+      const size_t start = i;
+      i = quotedEnd(text, i);
+      if (i < start + 2 || text[i - 1] != '"')
         return false;
-      ++i;
       any = true;
     }
   }
@@ -211,9 +210,7 @@
           {
             if (body[k] == '"')
             {
-              for (++k; k < body.size() && body[k] != '"'; ++k)
-                if (body[k] == '\\')
-                  ++k;
+              k = quotedEnd(body, k) - 1;
               continue;
             }
             if (body[k] == '(')
@@ -266,11 +263,9 @@
               return "";
             else if (macroBody[q] == '"')
             {
-              size_t r = q + 1;
-              while (r < macroBody.size() && macroBody[r] != '"')
-                r += macroBody[r] == '\\' ? 2 : 1;
-              expanded += macroBody.substr(q, r + 1 - q);
-              q = r + 1;
+              size_t r = quotedEnd(macroBody, q);
+              expanded += macroBody.substr(q, r - q);
+              q = r;
             }
             else
               expanded += macroBody[q++];
@@ -328,10 +323,9 @@
     bool continues = false;
     int depth = 0, questions = 0;
     for (size_t i = 0; i < body.size(); ++i)
-      if (char c = body[i]; c == '"' || (c == '\'' && !isDigitSeparator(body, i)))
-        for (++i; i < body.size() && body[i] != c; ++i)
-          i += body[i] == '\\';
-      else if (c == '(' || c == '[' || c == '{')
+      if (size_t literal = quotedEnd(body, i); literal != std::string::npos)
+        i = literal - 1;
+      else if (char c = body[i]; c == '(' || c == '[' || c == '{')
         ++depth;
       else if (c == ')' || c == ']' || c == '}')
         --depth;
@@ -398,9 +392,8 @@
     // function-like FOREACH_OBJECT_BEGIN; until 2026-12-07 such a macro was left, its name standing in the code).
     int depth = 0;
     for (size_t i = 0; i < body.size(); ++i)
-      if (body[i] == '"' || (body[i] == '\'' && !isDigitSeparator(body, i)))
-        for (char quote = body[i++]; i < body.size() && body[i] != quote; ++i)
-          i += body[i] == '\\';
+      if (size_t literal = quotedEnd(body, i); literal != std::string::npos)
+        i = literal - 1;
       else if (body[i] == ';' || body[i] == '{' || body[i] == '}' || (body[i] == ',' && depth == 0))
         return true;
       else if (body[i] == '(')
@@ -518,17 +511,11 @@
   {
     static const std::set<std::string> notCalls = {"sizeof", "alignof", "decltype", "static_cast", "reinterpret_cast", "const_cast",
                                                    "dynamic_cast", "noexcept", "alignas", "__declspec", "__attribute__", "__pragma",
-                                                   "defined", "typeid", "L", "u8"};
+                                                   "defined", "typeid", "L", "u8", "R"};
     for (size_t i = 0; i < body.size();)
     {
-      if (body[i] == '"' || (body[i] == '\'' && !isDigitSeparator(body, i)))
-      {
-        char quote = body[i];
-        for (++i; i < body.size() && body[i] != quote; ++i)
-          if (body[i] == '\\')
-            ++i;
-        ++i;
-      }
+      if (size_t literal = quotedEnd(body, i); literal != std::string::npos)
+        i = literal;
       else if (body.compare(i, 2, "/*") == 0)
       {
         size_t e = body.find("*/", i + 2);
@@ -567,12 +554,9 @@
     for (size_t i = 0; i < body.size();)
     {
       char c = body[i];
-      if (c == '"' || (c == '\'' && !isDigitSeparator(body, i)))
+      if (size_t literal = quotedEnd(body, i); literal != std::string::npos)
       {
-        for (++i; i < body.size() && body[i] != c; ++i)
-          if (body[i] == '\\')
-            ++i;
-        ++i;
+        i = literal;
         previous = "\"";
       }
       else if (body.compare(i, 2, "/*") == 0)
@@ -646,15 +630,7 @@
   // (`std::numeric_limits<float>::max()`), a list (`2,1,0`) and an assignment are none.
   bool isOperationBody(const std::string& body)
   {
-    auto isLiteralStart = [&](size_t i) { return body[i] == '"' || (body[i] == '\'' && !isDigitSeparator(body, i)); };
-    auto literalEnd = [&](size_t i)
-    {
-      char quote = body[i];
-      for (++i; i < body.size() && body[i] != quote; ++i)
-        if (body[i] == '\\')
-          ++i;
-      return std::min(i + 1, body.size());
-    };
+    auto isLiteralStart = [&](size_t i) { return quotedEnd(body, i) != std::string::npos; };
     // (past spaces, comments and the backslashes that continue the #define's line)
     auto skipSpaces = [&](size_t i)
     {
@@ -706,7 +682,7 @@
       {
         if (isLiteralStart(i))
         {
-          i = literalEnd(i) - 1;
+          i = quotedEnd(body, i) - 1;
           continue;
         }
         char c = body[i];
@@ -744,7 +720,7 @@
       char c = body[i];
       if (isLiteralStart(i))
       {
-        i = literalEnd(i);
+        i = quotedEnd(body, i);
         operand = operand || depth == 0;
       }
       else if (size_t after = skipSpaces(i); after > i)
@@ -828,12 +804,9 @@
     for (size_t i = 0; i < body.size();)
     {
       char c = body[i];
-      if (c == '"' || (c == '\'' && !isDigitSeparator(body, i)))
+      if (size_t literal = quotedEnd(body, i); literal != std::string::npos)
       {
-        for (++i; i < body.size() && body[i] != c; ++i)
-          if (body[i] == '\\')
-            ++i;
-        ++i;
+        i = literal;
         previous = "\"";
       }
       else if (body.compare(i, 2, "/*") == 0)
@@ -894,12 +867,9 @@
     for (size_t i = 0; i < body.size();)
     {
       char c = body[i];
-      if (c == '"' || (c == '\'' && !isDigitSeparator(body, i)))
+      if (size_t literal = quotedEnd(body, i); literal != std::string::npos)
       {
-        for (++i; i < body.size() && body[i] != c; ++i)
-          if (body[i] == '\\')
-            ++i;
-        ++i;
+        i = literal;
         previous = "\"";
       }
       else if (body.compare(i, 2, "/*") == 0)
@@ -959,12 +929,9 @@
         k = end - 1; // (a comment: no commas, no literals)
         continue;
       }
-      if (k < text.size() && (text[k] == '"' || (text[k] == '\'' && !isDigitSeparator(text, k))))
+      if (size_t literal = quotedEnd(text, k); literal != std::string::npos)
       {
-        char quote = text[k];
-        for (++k; k < text.size() && text[k] != quote; ++k)
-          if (text[k] == '\\')
-            ++k;
+        k = literal - 1;
         continue;
       }
       if (k < text.size() && text[k] == '(')
@@ -1015,15 +982,10 @@
         out.append(body, i, end - i); // (a comment as written: no parameters, no literals)
         i = end;
       }
-      else if (c == '"' || (c == '\'' && !isDigitSeparator(body, i)))
+      else if (size_t literal = quotedEnd(body, i); literal != std::string::npos)
       {
-        size_t e = i + 1;
-        for (; e < body.size() && body[e] != c; ++e)
-          if (body[e] == '\\')
-            ++e;
-        e = std::min(e + 1, body.size());
-        out.append(body, i, e - i);
-        i = e;
+        out.append(body, i, literal - i);
+        i = literal;
       }
       else if (c == '#' && i + 1 < body.size() && body[i + 1] == '#')
       {
@@ -1176,12 +1138,9 @@
     for (size_t i = 0; i < body.size();)
     {
       char c = body[i];
-      if (c == '"' || (c == '\'' && !isDigitSeparator(body, i)))
+      if (size_t literal = quotedEnd(body, i); literal != std::string::npos)
       {
-        for (++i; i < body.size() && body[i] != c; ++i)
-          if (body[i] == '\\')
-            ++i;
-        ++i;
+        i = literal;
         previous = "\"";
       }
       else if (body.compare(i, 2, "/*") == 0)
@@ -1245,12 +1204,9 @@
     for (size_t i = 0; i < body.size();)
     {
       char c = body[i];
-      if (c == '"' || (c == '\'' && !isDigitSeparator(body, i)))
+      if (size_t literal = quotedEnd(body, i); literal != std::string::npos)
       {
-        for (++i; i < body.size() && body[i] != c; ++i)
-          if (body[i] == '\\')
-            ++i;
-        ++i;
+        i = literal;
         previous = "\"";
       }
       else if (body.compare(i, 2, "/*") == 0)

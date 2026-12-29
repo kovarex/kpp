@@ -214,13 +214,22 @@ std::string withLfLineEnds(const std::string& text)
   return out;
 }
 
-// Writes a converted file (withLfLineEnds); false when it cannot be opened.
+// A converted file's text without the marks in its raw string literals (rawStringMark).
+std::string withoutRawStringMarks(std::string text)
+{
+  for (size_t at = text.find(rawStringMark); at != std::string::npos; at = text.find(rawStringMark, at + 1))
+    if (at + 1 < text.size() && (text[at + 1] == '#' || text[at + 1] == '*' || text[at + 1] == ')'))
+      text.erase(at, 1);
+  return text;
+}
+
+// Writes a converted file (withLfLineEnds, withoutRawStringMarks); false when it cannot be opened.
 bool writeConvertedFile(const std::filesystem::path& path, const std::string& text, const char* mode = "wb")
 {
   FILE* f = fopen(path.string().c_str(), mode);
   if (!f)
     return false;
-  std::string lf = withLfLineEnds(text);
+  std::string lf = withoutRawStringMarks(withLfLineEnds(text));
   fwrite(lf.data(), 1, lf.size(), f);
   fclose(f);
   return true;

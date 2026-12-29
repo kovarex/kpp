@@ -224,6 +224,32 @@
     return end == std::string_view::npos ? std::string_view::npos : end + closing.size();
   }
 
+  // Where the string or character literal whose first quote is at i of a text of code ends, after its last quote: a raw
+  // string's by its delimiter, another's at the quote that no backslash escapes. One that its line does not close (an
+  // apostrophe in a line that is no code) ends with the line. npos where no literal starts at i.
+  size_t quotedEnd(std::string_view text, size_t i)
+  {
+    const char quote = i < text.size() ? text[i] : '\0';
+    if (quote != '"' && (quote != '\'' || isDigitSeparator(text, i)))
+      return std::string_view::npos;
+    if (size_t raw = rawStringEnd(text, i); raw != std::string_view::npos)
+      return raw;
+    for (size_t end = i + 1; end < text.size(); ++end)
+      if (text[end] == '\\')
+        end += text.compare(end + 1, 2, "\r\n") == 0 ? 2 : 1;
+      else if (text[end] == quote)
+        return end + 1;
+      else if (text[end] == '\n')
+        return end;
+    return text.size();
+  }
+
+  // In the texts that a conversion reads, this stands in a raw string literal's text before a `#` that starts a line and
+  // between the `/` and the `*` of a `/*`: no pass over a text's lines takes the one for a directive or the other for the
+  // start of a comment (markRawStrings). And before the `)` that closes one of several lines, whose last line starts as its
+  // text and goes on as code. The files are written without it (writeConvertedFile).
+  const char rawStringMark = '\x19';
+
   // Where the comment that starts at i of a text of code ends: past a block comment's `*/` (the text's end where none
   // closes it), at the line end a line comment runs to (the text's end where none does); npos where no comment starts
   // there. Every scan of code text that steps over string and character literals by their quotes steps over comments
@@ -430,7 +456,20 @@
   // without its `*/`, outside literals and line comments.
   bool blockCommentOpenAfter(std::string_view text, bool open)
   {
-    for (size_t i = 0; i < text.size(); ++i)
+    size_t from = 0;
+    // (a line that starts in a raw string literal and that the literal ends on: code is what follows the literal)
+    if (size_t end = text.find(rawStringMark); !open && end != std::string_view::npos)
+    {
+      while (end != std::string_view::npos && text.substr(end + 1, 1) != ")")
+        end = text.find(rawStringMark, end + 1);
+      bool startsHere = false;
+      for (size_t i = 0; end != std::string_view::npos && i < end && !startsHere; ++i)
+        if (size_t raw = rawStringEnd(text, i); raw != std::string_view::npos)
+          startsHere = raw > end;
+      if (end != std::string_view::npos && !startsHere)
+        from = std::min(text.find('"', end), text.size() - 1) + 1;
+    }
+    for (size_t i = from; i < text.size(); ++i)
     {
       if (open)
       {
@@ -440,6 +479,8 @@
         open = false;
         i = close + 1;
       }
+      else if (size_t raw = rawStringEnd(text, i); raw != std::string_view::npos)
+        i = raw - 1;
       else if (text[i] == '"' || (text[i] == '\'' && !isDigitSeparator(text, i)))
       {
         char quote = text[i];

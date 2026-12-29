@@ -2483,15 +2483,10 @@
       for (size_t i = 0; i < s.size();)
       {
         char c = s[i];
-        if (c == '"' || (c == '\'' && !isDigitSeparator(s, i)))
+        if (size_t literal = quotedEnd(s, i); literal != std::string::npos)
         {
-          size_t e = i + 1;
-          for (; e < s.size() && s[e] != c; ++e)
-            if (s[e] == '\\')
-              ++e;
-          e = std::min(e + 1, s.size());
-          out.append(s, i, e - i);
-          i = e;
+          out.append(s, i, literal - i);
+          i = literal;
           continue;
         }
         if (c == '/' && i + 1 < s.size() && (s[i + 1] == '*' || s[i + 1] == '/')) // (a comment, as it stands)
@@ -2889,11 +2884,8 @@
           size_t e = text.find("*/", i + 2);
           i = e == std::string_view::npos ? text.size() : e + 1;
         }
-        else if (c == '"' || c == '\'')
-        {
-          for (++i; i < text.size() && text[i] != c && text[i] != '\n'; ++i)
-            i += text[i] == '\\';
-        }
+        else if (size_t literal = quotedEnd(text, i); literal != std::string::npos)
+          i = literal - 1;
         else if (c == '{')
         {
           size_t k = i;
@@ -4162,7 +4154,11 @@
       if (in.c)
         cHoistNestedDefinitions(byOffset);
       std::string out = applyEdits(edits, 0, uint32_t(text.size()));
-      // At most two consecutive blank lines where includes and directives used to be.
+      // At most two consecutive blank lines where includes and directives used to be (a raw string literal's are its text).
+      std::vector<std::pair<size_t, size_t>> literals;
+      if (out.find("R\"") != std::string::npos)
+        literals = literalRanges(out);
+      size_t literal = 0; // the first of them that does not end before the line
       std::string squeezed;
       squeezed.reserve(out.size());
       int blank = 0;
@@ -4172,7 +4168,10 @@
         if (i == out.size() || out[i] == '\n')
         {
           std::string_view line(out.data() + lineStart, i - lineStart);
-          bool isBlank = line.find_first_not_of(" \t\r") == std::string_view::npos;
+          while (literal < literals.size() && literals[literal].second <= lineStart)
+            ++literal;
+          bool isText = literal < literals.size() && literals[literal].first < lineStart;
+          bool isBlank = !isText && line.find_first_not_of(" \t\r") == std::string_view::npos;
           blank = isBlank ? blank + 1 : 0;
           if (blank <= 2)
           {
@@ -4515,14 +4514,10 @@
           i = j;
           continue;
         }
-        if (c == '"' || (c == '\'' && !isDigitSeparator(text, i)))
+        if (size_t literal = quotedEnd(text, i); literal != std::string::npos)
         {
-          size_t j = i + 1;
-          while (j < text.size() && text[j] != c)
-            j += text[j] == '\\' ? 2 : 1;
-          j = std::min(j + 1, text.size());
-          out.append(text, i, j - i);
-          i = j;
+          out.append(text, i, literal - i);
+          i = literal;
           continue;
         }
         if (c == '/' && i + 1 < text.size() && (text[i + 1] == '/' || text[i + 1] == '*'))

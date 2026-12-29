@@ -464,13 +464,10 @@ namespace
           i += text[i] != '\\' ? 1 : text.compare(i + 1, 1, "\n") == 0 ? 2 : text.compare(i + 1, 2, "\r\n") == 0 ? 3 : 1;
         break;
       }
-      if (text[i] == '"' || text[i] == '\'')
+      if (size_t quoted = quotedEnd(text, i); quoted != std::string::npos)
       {
-        size_t j = i + 1;
-        while (j < text.size() && text[j] != text[i] && text[j] != '\n')
-          j += text[j] == '\\' ? 2 : 1;
-        out += text.substr(i, std::min(j + 1, text.size()) - i);
-        i = j + 1;
+        out += text.substr(i, quoted - i);
+        i = quoted;
         continue;
       }
       out += text[i] == '\r' || text[i] == '\t' ? ' ' : text[i];
@@ -483,13 +480,8 @@ namespace
   // The extent of the literal or block comment at offset i of s (its last character's offset), or i.
   size_t cMacroLiteralEnd(const std::string& s, size_t i)
   {
-    if (s[i] == '"' || s[i] == '\'')
-    {
-      size_t j = i + 1;
-      while (j < s.size() && s[j] != s[i])
-        j += s[j] == '\\' ? 2 : 1;
-      return std::min(j, s.size() - 1);
-    }
+    if (size_t quoted = quotedEnd(s, i); quoted != std::string::npos)
+      return quoted - 1;
     if (s.compare(i, 2, "/*") == 0)
     {
       size_t close = s.find("*/", i + 2);
@@ -605,12 +597,8 @@ namespace
       if (isIdentChar(b[i]))
         while (end < b.size() && isIdentChar(b[end]))
           ++end;
-      else if (b[i] == '"' || b[i] == '\'')
-      {
-        while (end < b.size() && b[end] != b[i])
-          end += b[end] == '\\' ? 2 : 1;
-        end = std::min(end + 1, b.size());
-      }
+      else if (size_t quoted = quotedEnd(b, i); quoted != std::string::npos)
+        end = quoted;
       else if (b[i] == '#' && i + 1 < b.size() && b[i + 1] == '#')
         end = i + 2;
       else if (b.compare(i, 2, "/*") == 0)
@@ -724,14 +712,11 @@ namespace
     for (; i < text.size(); ++i)
     {
       char c = text[i];
-      if (c == '"' || c == '\'')
+      if (size_t quoted = quotedEnd(text, i); quoted != std::string::npos)
       {
-        size_t j = i + 1;
-        while (j < text.size() && text[j] != c && text[j] != '\n')
-          j += text[j] == '\\' ? 2 : 1;
-        arg += text.substr(i, std::min(j + 1, text.size()) - i);
-        kept += text.substr(i, std::min(j + 1, text.size()) - i);
-        i = j;
+        arg += text.substr(i, quoted - i);
+        kept += text.substr(i, quoted - i);
+        i = quoted - 1;
         continue;
       }
       if (c == '/' && i + 1 < text.size() && (text[i + 1] == '*' || text[i + 1] == '/'))
@@ -879,12 +864,9 @@ namespace
         return true;
       }
       lineStart = false;
-      if (c == '"' || c == '\'')
+      if (size_t quoted = quotedEnd(s, i); quoted != std::string::npos)
       {
-        size_t j = i + 1;
-        while (j < s.size() && s[j] != c && s[j] != '\n')
-          j += s[j] == '\\' ? 2 : 1;
-        i = j < s.size() && s[j] == '\n' ? j : std::min(j + 1, s.size()); // (an unclosed one ends at its line's end)
+        i = quoted;
         t.kind = CToken::Kind::Literal;
       }
       else if (isdigit((unsigned char)c) || (c == '.' && i + 1 < s.size() && isdigit((unsigned char)s[i + 1])))
@@ -1398,12 +1380,9 @@ namespace
         i = end;
         continue;
       }
-      if (c == '"' || c == '\'')
+      if (size_t quoted = quotedEnd(text, i); quoted != std::string::npos)
       {
-        size_t j = i + 1;
-        while (j < text.size() && text[j] != c && text[j] != '\n')
-          j += text[j] == '\\' ? 2 : 1;
-        i = j < text.size() && text[j] == '\n' ? j : j + 1; // (an unclosed one ends at its line's end)
+        i = quoted;
         lineStart = false;
         continue;
       }
@@ -2287,12 +2266,9 @@ namespace
         i = t.end = j;
         return true;
       }
-      if (c == '"' || c == '\'')
+      if (size_t quoted = quotedEnd(s, i); quoted != std::string::npos)
       {
-        size_t j = i + 1;
-        while (j < s.size() && s[j] != c && s[j] != '\n')
-          j += s[j] == '\\' ? 2 : 1;
-        i = t.end = j < s.size() && s[j] == '\n' ? j : std::min(j + 1, s.size());
+        i = t.end = quoted;
         t.kind = CToken::Kind::Literal;
         return true;
       }
@@ -2366,6 +2342,35 @@ namespace
       return negated ? -1 : 1;
     return 0;
   }
+}
+
+// C++: the lines of raw string literals that start with a `#`, and a `/*` in them, are the literals' text, no directives
+// and no comment: a mark in each (rawStringMark) keeps every pass over a text's lines from taking it for one, one before the
+// end of a literal of several lines tells them where code goes on, and the files are written without them. A program that
+// compiles shaders or makes C++ has whole ones in its texts, Blender's shader tool's tests `R"(#define access_SRT_a() ...)"` over
+// many lines: until 2026-12-29 those lines, and the branches of their `#if`s that C++'s own macros do not take, were gone from
+// the converted literal without a word.
+void markRawStrings(std::string& text)
+{
+  std::vector<size_t> marks;
+  bool lineStart = true;
+  CToken t;
+  for (size_t i = text.find("R\"") == std::string::npos ? text.size() : 0; cppNextTextToken(text, i, lineStart, t);)
+    // (of the literals only a raw string's starts with a letter, its prefix)
+    if (t.kind == CToken::Kind::Literal && isalpha((unsigned char)text[t.begin]))
+    {
+      bool blanksOnly = false; // since the line's start
+      for (size_t k = t.begin; k < t.end; ++k)
+      {
+        if ((blanksOnly && text[k] == '#') || (text[k] == '*' && text[k - 1] == '/'))
+          marks.push_back(k);
+        blanksOnly = text[k] == '\n' || (blanksOnly && (text[k] == ' ' || text[k] == '\t'));
+      }
+      if (text.find('\n', t.begin) < t.end)
+        marks.push_back(text.rfind(')', t.end - 1));
+    }
+  for (size_t k = marks.size(); k-- > 0;)
+    text.insert(marks[k], 1, rawStringMark);
 }
 
 // C++: the declarations that the function-like macros a text #defines make where the text uses them at a namespace's

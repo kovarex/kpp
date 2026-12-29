@@ -361,10 +361,9 @@ static std::string expandSystemMacroCalls(const SystemMacros& macros, const std:
         k = end - 1; // (a comment: no commas, no literals)
         continue;
       }
-      if (c == '"' || c == '\'')
+      if (size_t literal = quotedEnd(text, k); literal != std::string::npos)
       {
-        for (++k; k < text.size() && text[k] != c; ++k)
-          k += text[k] == '\\';
+        k = literal - 1;
         continue;
       }
       if (c == '(' || c == '[' || c == '{')
@@ -519,10 +518,9 @@ static void blankForParse(Preprocessed& p, const CMacros* cMacros = nullptr, con
         k = end - 1; // (a comment: no commas, no literals)
         continue;
       }
-      if (ch == '"' || (ch == '\'' && !isDigitSeparator(t, k)))
+      if (size_t literal = quotedEnd(t, k); literal != std::string::npos)
       {
-        for (++k; k < close && t[k] != ch; ++k)
-          k += t[k] == '\\';
+        k = literal - 1;
         continue;
       }
       if (ch == '(')
@@ -707,11 +705,9 @@ static void blankForParse(Preprocessed& p, const CMacros* cMacros = nullptr, con
         continue;
       }
     }
-    if (c == '"' || (c == '\'' && !isDigitSeparator(t, i)))
+    if (size_t literal = quotedEnd(t, i); literal != std::string::npos)
     {
-      for (++i; i < t.size() && t[i] != c && t[i] != '\n'; ++i)
-        i += t[i] == '\\';
-      ++i;
+      i = literal;
       continue;
     }
     if (!(isalpha((unsigned char)c) || c == '_') || (i > 0 && isIdentChar(t[i - 1])))
@@ -850,10 +846,9 @@ static void blankForParse(Preprocessed& p, const CMacros* cMacros = nullptr, con
             k = end - 1; // (a comment: no commas, no literals)
             continue;
           }
-          if (ch == '"' || (ch == '\'' && !isDigitSeparator(t, k)))
+          if (size_t literal = quotedEnd(t, k); literal != std::string::npos)
           {
-            for (++k; k < close && t[k] != ch; ++k)
-              k += t[k] == '\\';
+            k = literal - 1;
             continue;
           }
           if (ch == '(')
@@ -900,10 +895,9 @@ static void blankForParse(Preprocessed& p, const CMacros* cMacros = nullptr, con
             k = end - 1; // (a comment: no commas, no literals)
             continue;
           }
-          if (ch == '"' || (ch == '\'' && !isDigitSeparator(t, k)))
+          if (size_t literal = quotedEnd(t, k); literal != std::string::npos)
           {
-            for (++k; k < close && t[k] != ch; ++k)
-              k += t[k] == '\\';
+            k = literal - 1;
             continue;
           }
           if (ch == '(')
@@ -1002,10 +996,9 @@ static void blankForParse(Preprocessed& p, const CMacros* cMacros = nullptr, con
             k = end - 1; // (a comment: no commas, no literals)
             continue;
           }
-          if (ch == '"' || (ch == '\'' && !isDigitSeparator(t, k)))
+          if (size_t literal = quotedEnd(t, k); literal != std::string::npos)
           {
-            for (++k; k < close && t[k] != ch; ++k)
-              k += t[k] == '\\';
+            k = literal - 1;
             continue;
           }
           if (ch == '(' || ch == '[' || ch == '{')

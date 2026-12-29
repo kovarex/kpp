@@ -94,6 +94,8 @@ inline std::vector<Edit> alignmentEdits(const std::string& text, const std::vect
   // The tokens of each line (their starts), and per line the innermost open group when the line starts.
   std::vector<std::vector<Token>> tokens(lineStarts.size());
   std::vector<int> groupAtStart(lineStarts.size(), -1);
+  // (the lines that start within a raw string literal: text, which no space may join)
+  std::vector<bool> startsInText(lineStarts.size(), false);
   std::vector<Group> groups;
   std::vector<int> stack;
   size_t line = 0;
@@ -148,6 +150,8 @@ inline std::vector<Edit> alignmentEdits(const std::string& text, const std::vect
     tokens[l].push_back({uint32_t(i), uint32_t(i - lineStarts[l])});
     if (size_t raw = rawStringEnd(text, i); raw != std::string_view::npos)
     {
+      for (size_t k = l + 1; k < lineStarts.size() && lineStarts[k] < raw; ++k)
+        startsInText[k] = true;
       i = raw;
       continue;
     }
@@ -232,7 +236,7 @@ inline std::vector<Edit> alignmentEdits(const std::string& text, const std::vect
   for (size_t j = 1; j < lineStarts.size(); ++j)
   {
     int g = groupAtStart[j];
-    if (g < 0 || groups[size_t(g)].block || tokens[j].empty())
+    if (g < 0 || groups[size_t(g)].block || tokens[j].empty() || startsInText[j])
       continue;
     uint32_t first = tokens[j].front().offset;
     uint32_t column = first - lineStarts[j];

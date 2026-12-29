@@ -1133,6 +1133,10 @@ int compile(int argc, char** argv)
         fprintf(stderr, "%s", errors.c_str());
         return 1;
       }
+      // (and the lines of raw string literals that start with a `#`, a shader's `#version`, which are no directives)
+      if (!options.cSources)
+        for (std::string* text : editTexts)
+          markRawStrings(*text);
       // (and the macros of the conversion's own headers that expand-macros.txt names written-out: Blender's fork's Python
       // macros, PyObject_HEAD in its structs, PyVarObject_HEAD_INIT in its static type objects)
       if (std::string errors = writeOutHeaderMacros(options.overridesDir, editPaths, editTexts); !errors.empty())
