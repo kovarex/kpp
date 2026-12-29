@@ -1,0 +1,192 @@
+// spec: a lambda with a capture-default around a `for constexpr` captures what the loop's body names for any of the elements, also what an `if constexpr` or a `when` leaves to the first ones alone (design.md 8.2, 23d)
+// found 2026-12-29: it was given what the last element's branches name alone: `plain(4)` was "a, a parameter of plain, is used outside its function"; and where the loop's body holds a lambda, what every branch names: `throughLambda(4, 6)` copied `unused` too, silently (466 for 465)
+template <i64 N> struct Num { static constexpr i64 value = N; };
+
+constexpr i64 plain(i64 a)
+{
+  return [&]()
+  {
+    i64 sum = 0;
+    for constexpr (typename T : types<f64, i8>)
+    {
+      if constexpr (sizeof(T) > 2)
+        sum = sum * 10 + a;
+    }
+    return sum;
+  }();
+}
+
+constexpr i64 values(i64 a, i64 b, i64 c)
+{
+  return [&]()
+  {
+    i64 sum = 0;
+    for constexpr (i32 k : {3, 1, 2, 5})
+    {
+      if constexpr (k == 1)
+        sum = sum * 10 + a;
+      else if constexpr (k == 2)
+        sum = sum * 10 + b;
+      else if constexpr (k == 3)
+        sum = sum * 10 + c;
+    }
+    return sum;
+  }();
+}
+
+i64 withLambda(i64 a, i64 b)
+{
+  return [=]()
+  {
+    i64 sum = 0;
+    for constexpr (typename T : types<f64, i8>)
+    {
+      auto add = [&](i64 more)
+      {
+        if constexpr (sizeof(T) > 2)
+          sum = sum * 10 + a + more;
+        else
+          sum = sum * 10 + b;
+      };
+      add(1);
+    }
+    return sum;
+  }();
+}
+
+i64 inLoops(i64 a, i64 b)
+{
+  return [=]()
+  {
+    i64 sum = 0;
+    for constexpr (typename Outer : types<i32, f64, i8>)
+    {
+      sum = sum * 1000 + [=]
+      {
+        i64 own = 0;
+        for constexpr (typename Inner : types<i64, i16>)
+        {
+          if constexpr (sizeof(Inner) > sizeof(Outer))
+            own = own * 10 + a;
+          else if constexpr (sizeof(Inner) < sizeof(Outer))
+            own = own * 10 + b;
+        }
+        return own;
+      }();
+    }
+    return sum;
+  }();
+}
+
+i64 withWhen(i64 a, i64 b)
+{
+  return [&]()
+  {
+    i64 sum = 0;
+    for constexpr (typename T : types<f64, i8>)
+    {
+      when (sizeof(T) > 2) const i64 wide = a;
+      when (sizeof(T) <= 2) const i64 wide = b;
+      sum = sum * 10 + wide;
+    }
+    return sum;
+  }();
+}
+
+struct Record
+{
+  i64 count = 8;
+  f64 weight = 2.5;
+  i8 small = 3;
+
+  i64 total(i64 factor) const
+  {
+    return [=, &this]()
+    {
+      i64 sum = 0;
+      for constexpr (auto m : members(Record))
+      {
+        if constexpr (std::isSame<m.type, i64>)
+          sum = sum * 100 + this.[m] * factor;
+        else if constexpr (std::isSame<m.type, f64>)
+          sum = sum * 100 + this.count;
+        else
+          sum = sum * 100 + 1;
+      }
+      return sum;
+    }();
+  }
+};
+
+// A copy that the closure holds is made, and destroyed with it; one that no element names is not.
+struct Counted
+{
+  i64 value;
+  static i32 live;
+  static i32 made;
+  Counted(i64 given) : value(given) { ++This::live; ++This::made; }
+  Counted(const Counted& other) : value(other.value) { ++This::live; ++This::made; }
+  ~Counted() { --This::live; }
+};
+i32 Counted::live = 0;
+i32 Counted::made = 0;
+
+i64 copied(i64 a, i64 b)
+{
+  Counted wide(a);
+  Counted narrow(b);
+  Counted unused(9);
+  auto run = [=]()
+  {
+    i64 sum = 0;
+    for constexpr (typename T : types<f64, i8>)
+    {
+      if constexpr (sizeof(T) > 2)
+        sum = sum * 10 + wide.value;
+      else if constexpr (sizeof(T) > 1)
+        sum = sum * 10 + unused.value;
+      else
+        sum = sum * 10 + narrow.value;
+    }
+    return sum;
+  };
+  return run() * 10 + Counted::live;
+}
+
+i64 throughLambda(i64 a, i64 b)
+{
+  Counted wide(a);
+  Counted narrow(b);
+  Counted unused(9);
+  auto run = [=]()
+  {
+    i64 sum = 0;
+    for constexpr (typename T : types<f64, i8>)
+    {
+      [&]
+      {
+        if constexpr (sizeof(T) > 2)
+          sum = sum * 10 + wide.value;
+        else if constexpr (sizeof(T) > 1)
+          sum = sum * 10 + unused.value;
+        else
+          sum = sum * 10 + narrow.value;
+      }();
+    }
+    return sum;
+  };
+  return run() * 10 + Counted::live;
+}
+
+i32 main()
+{
+  std::println("plain    ", plain(4), " ", Num<plain(4)>::value);
+  std::println("values   ", values(4, 5, 6), " ", Num<values(4, 5, 6)>::value);
+  std::println("lambda   ", withLambda(4, 6));
+  std::println("loops    ", inLoops(4, 6));
+  std::println("when     ", withWhen(4, 6));
+  std::println("member   ", Record().total(3));
+  std::println("copied   ", copied(4, 6), " live ", Counted::live, " made ", Counted::made);
+  std::println("through  ", throughLambda(4, 6), " live ", Counted::live, " made ", Counted::made);
+  return 0;
+}

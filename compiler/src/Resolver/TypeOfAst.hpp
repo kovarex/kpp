@@ -829,7 +829,7 @@
   // GlobalScope::lambdaNames.
   void lambdaNames(Node* n, std::unordered_set<Decl*>& inner, std::vector<Decl*>& used, bool& usesThis,
                    std::unordered_map<Decl*, const Ty*>* useTypes = nullptr, int depth = 0, bool keptBranches = false,
-                   std::vector<GlobalScope::BindingUse>* bindingUses = nullptr);
+                   std::vector<GlobalScope::BindingUse>* bindingUses = nullptr, bool everyElement = false);
   // GlobalScope::closureNames, GlobalScope::namesOfLambda.
   GlobalScope::LambdaNames closureNames(LambdaExpr* l, const Ty* closure);
   GlobalScope::LambdaNames namesOfLambda(LambdaExpr* l);
