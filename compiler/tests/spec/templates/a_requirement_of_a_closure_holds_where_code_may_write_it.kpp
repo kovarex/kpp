@@ -1,0 +1,73 @@
+// spec: a requirement that assigns or makes a closure holds where C++ forms the assignment or the closure: a lambda without a lambda-capture has a default constructor and an assignment, one with a lambda-capture (`[=]` that takes nothing included) neither, and no closure is made of or assigned another lambda's ([expr.prim.lambda.closure] 15). So for what holds or derives from one
+// factorio: none; until 2026-12-29 each of these requirements was met by every closure
+extern "C" i32 printf(const char* format, ...);
+
+template<typename F, typename G>
+constexpr bool takes = requires(F& f, G& g) { f = g; };
+template<typename F, typename G>
+constexpr bool takesConst = requires(F& f, const G& g) { f = g; };
+template<typename F, typename G>
+constexpr bool takesEnding = requires(F& f, G&& g) { f = static_cast<G&&>(g); };
+template<typename F>
+constexpr bool takesBraces = requires(F& f) { f = {}; };
+template<typename F>
+constexpr bool constTakes = requires(const F& f, const F& g) { f = g; };
+template<typename F>
+constexpr bool madeInBraces = requires { F{}; };
+template<typename F>
+constexpr bool made = requires { F(); };
+template<typename F, typename G>
+constexpr bool madeOf = requires(const G& g) { F(g); };
+template<typename F, typename G>
+constexpr bool madeInBracesOf = requires(const G& g) { F{g}; };
+
+template<typename F>
+struct Holder
+{
+  F held;
+  i32 count;
+};
+
+template<typename F>
+struct Heir : F
+{
+  i32 count;
+};
+
+template<typename F>
+struct Pair
+{
+  F both[2];
+};
+
+private template<typename F>
+void row(const char* name)
+{
+  printf("%s: %d%d%d%d%d %d%d %d%d %d%d%d %d%d%d%d\n", name, takes<F, F>, takesConst<F, F>, takesEnding<F, F>, takesBraces<F>, constTakes<F>,
+         madeInBraces<F>, made<F>, madeOf<F, F>, madeInBracesOf<F, F>, takes<Holder<F>, Holder<F>>, takes<Heir<F>, Heir<F>>, takes<Pair<F>, Pair<F>>,
+         std::isAssignable<F&, const F&>, std::isCopyAssignable<Holder<F>>, std::isCopyAssignable<Heir<F>>, std::isMoveAssignable<Pair<F>>);
+}
+
+i32 main()
+{
+  i32 number = 3;
+  auto none = [](i32 a) { return a; };
+  auto copies = [number](i32 a) { return a + number; };
+  auto refers = [&number](i32 a) { return a + number; };
+  auto takesNothing = [=](i32 a) { return a; };
+  auto takesNothingBy = [&](i32 a) { return a; };
+  auto inits = [m = number](i32 a) { return a + m; };
+  auto generic = [](auto a) { return a; };
+  row<decltype(none)>("none");
+  row<decltype(copies)>("copies");
+  row<decltype(refers)>("refers");
+  row<decltype(takesNothing)>("[=]");
+  row<decltype(takesNothingBy)>("[&]");
+  row<decltype(inits)>("inits");
+  row<decltype(generic)>("generic");
+  using N = decltype(none);
+  using C = decltype(copies);
+  using G = decltype(generic);
+  printf("another lambda's: %d%d%d%d %d%d\n", takes<N, C>, takes<N, G>, takes<C, N>, takesConst<N, G>, madeOf<N, G>, madeInBracesOf<N, G>);
+  return 0;
+}

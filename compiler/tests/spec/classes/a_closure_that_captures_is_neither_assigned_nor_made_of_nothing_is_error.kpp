@@ -1,0 +1,82 @@
+// spec: the closure of a lambda with a lambda-capture (`[=]` that takes nothing included) has a deleted copy assignment and no default constructor, so no object that holds or derives from one is assigned by its members or made without a value for it ([expr.prim.lambda.closure] 15). A closure of another lambda, and a value that converts to none, are assigned to no closure
+// factorio: none; until 2026-12-29 an object that holds such a closure was assigned by its bytes, without an error (a std::String that both captured was freed twice), and `Holder<F> h{}` made a closure whose captures are zero
+// error: a_closure_that_captures_is_neither_assigned_nor_made_of_nothing_is_error.kpp:52: error: the closure of a lambda that captures is assigned: its copy assignment is deleted ([expr.prim.lambda.closure] 15)
+// error: a_closure_that_captures_is_neither_assigned_nor_made_of_nothing_is_error.kpp:53: error: the closure of a lambda that captures is assigned: its copy assignment is deleted ([expr.prim.lambda.closure] 15)
+// error: a_closure_that_captures_is_neither_assigned_nor_made_of_nothing_is_error.kpp:54: error: the closure of a lambda that captures is assigned: its copy assignment is deleted ([expr.prim.lambda.closure] 15)
+// error: a_closure_that_captures_is_neither_assigned_nor_made_of_nothing_is_error.kpp:56: error: the closure of a lambda that captures is assigned: its copy assignment is deleted ([expr.prim.lambda.closure] 15)
+// error: a_closure_that_captures_is_neither_assigned_nor_made_of_nothing_is_error.kpp:58: error: the closure of a lambda that captures is assigned: its copy assignment is deleted ([expr.prim.lambda.closure] 15)
+// error: a_closure_that_captures_is_neither_assigned_nor_made_of_nothing_is_error.kpp:61: error: Holder<__lambda_
+// error: a_closure_that_captures_is_neither_assigned_nor_made_of_nothing_is_error.kpp:63: error: Heir<__lambda_
+// error: a_closure_that_captures_is_neither_assigned_nor_made_of_nothing_is_error.kpp:65: error: Pair<__lambda_
+// error: a_closure_that_captures_is_neither_assigned_nor_made_of_nothing_is_error.kpp:67: error: this lambda's closure has no default constructor: it has captures
+// error: a_closure_that_captures_is_neither_assigned_nor_made_of_nothing_is_error.kpp:68: error: this lambda's closure has no default constructor: it has captures
+// error: a_closure_that_captures_is_neither_assigned_nor_made_of_nothing_is_error.kpp:69: error: this lambda's closure has no default constructor: it has captures
+// error: a_closure_that_captures_is_neither_assigned_nor_made_of_nothing_is_error.kpp:70: error: this lambda's closure has no default constructor: it has captures
+// error: a_closure_that_captures_is_neither_assigned_nor_made_of_nothing_is_error.kpp:71: error: this lambda's closure has no default constructor: it has captures
+// error: a_closure_that_captures_is_neither_assigned_nor_made_of_nothing_is_error.kpp:73: error: a closure assigned another lambda's closure: each lambda's closure is a type of its own, with no conversion to another's ([expr.prim.lambda.closure] 1)
+// error: a_closure_that_captures_is_neither_assigned_nor_made_of_nothing_is_error.kpp:74: error: a closure assigned a value of type int32, which converts to no closure of its lambda
+// error: a_closure_that_captures_is_neither_assigned_nor_made_of_nothing_is_error.kpp:75: error: a closure assigned a value of type nullptr_t, which converts to no closure of its lambda
+// error: a_closure_that_captures_is_neither_assigned_nor_made_of_nothing_is_error.kpp:76: error: a closure assigned 2 values
+// error: a_closure_that_captures_is_neither_assigned_nor_made_of_nothing_is_error.kpp:78: error: assignment to a const value (const __lambda_
+extern "C" i32 printf(const char* format, ...);
+
+template<typename F>
+struct Holder
+{
+  F held;
+  i32 count;
+};
+
+template<typename F>
+struct Heir : F
+{
+  i32 count;
+};
+
+template<typename F>
+struct Pair
+{
+  F both[2];
+};
+
+i32 main()
+{
+  i32 number = 3;
+  auto adds = [number](i32 value) { return value + number; };
+  auto refers = [&number](i32 value) { return value + number; };
+  auto takesNothing = [=](i32 value) { return value + 1; };
+  auto plain = [](i32 value) { return value + 1; };
+  auto other = [](i32 value) { return value + 1; };
+
+  auto a = adds;
+  a = adds;
+  a = {adds};
+  a = {};
+  auto b = refers;
+  b = refers;
+  auto c = takesNothing;
+  c = takesNothing;
+
+  Holder<decltype(adds)> one{adds, 1}, two{adds, 2};
+  one = two;
+  Heir<decltype(adds)> heir{adds, 1}, next{adds, 2};
+  heir = next;
+  Pair<decltype(adds)> pair{{adds, adds}}, last{{adds, adds}};
+  pair = last;
+
+  Holder<decltype(adds)> none{};
+  Holder<decltype(adds)> alsoNone = {};
+  Heir<decltype(adds)> noBase{};
+  decltype(adds) list[2] = {adds};
+  Pair<decltype(adds)> half{{adds}};
+
+  plain = other;
+  plain = number;
+  plain = nullptr;
+  plain = {plain, plain};
+  const decltype(plain) constant{};
+  constant = plain;
+  printf("%d %d %d %d %d %d ", a(1), b(1), c(1), one.held(1), heir(1), pair.both[0](1));
+  printf("%d %d %d %d %d %d %d\n", none.held(1), alsoNone.held(1), noBase(1), list[1](1), half.both[1](1), plain(1), constant(1));
+  return 0;
+}

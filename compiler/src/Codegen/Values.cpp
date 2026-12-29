@@ -1813,7 +1813,7 @@ auto codegen::Emitter::lvalueOf(Expr* e) -> std::string
         Value v;
         if (std::optional<std::string> place = operatorPlace(e, v))
           return *place;
-        if (isClass(v.ty))
+        if (isAggregate(v.ty))
           return v.text;
         if (assignedAt == b)
           return assignedPlace; // (its left operand evaluated once)

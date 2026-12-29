@@ -1,0 +1,93 @@
+// spec: a typed union whose alternative is the closure of a lambda that captures is assigned: the closure held, whose copy assignment is deleted, is destroyed and another made in its place, in the union and on the heap (design.md 8.5, "Assignment"; [expr.prim.lambda.closure] 15)
+// factorio: none; until 2026-12-29 `u = f` and `u[Rule] = f` copied the closure's bytes over the one that the union held, without an error: what that had captured was not destroyed, and what the new one holds was destroyed twice
+extern "C" i32 printf(const char* format, ...);
+
+template<typename F>
+union enum Near
+{
+  { {Rule, F}, {Count, i32} }
+};
+
+template<typename F>
+union enum Far : u8 inline(8)
+{
+  { {Rule, F}, {Count, i32} }
+};
+
+private i32 copies = 0;
+private i32 gone = 0;
+private i32 broken = 0;
+
+// knows whether its bytes alone were copied: it holds its own address
+template<i32 Size>
+class Text
+{
+public:
+  Text(const char* text) : text(text), self(&this) {}
+  Text(const Text& other) : text(other.get()), self(&this) { ++copies; }
+  Text(Text&& other) : text(other.get()), self(&this) { other.text = nullptr; }
+  ~Text()
+  {
+    this.look();
+    if (this.text)
+      ++gone;
+    this.self = nullptr;
+  }
+  const char* get() const
+  {
+    this.look();
+    return this.text ? this.text : "moved";
+  }
+
+private:
+  void look() const
+  {
+    if (this.self != &this)
+      ++broken;
+  }
+
+  const char* text;
+  const Text* self;
+  [[maybe_unused]] i8 more[Size];
+};
+
+private template<template<typename> class Union, typename F>
+void row(const F& f, const F& g)
+{
+  copies = 0;
+  gone = 0;
+  {
+    Union<F> one = f;
+    Union<F> two = g;
+    Union<F> three = 7;
+    one = two;
+    three = one;
+    printf("%s %s", one[Union<F>::Rule](), three[Union<F>::Rule]());
+    one = f;
+    printf(" %s", one[Union<F>::Rule]());
+    one[Union<F>::Rule] = g;
+    printf(" %s", one[Union<F>::Rule]());
+    one = f;
+    one = std::move(two);
+    printf(" %s", one[Union<F>::Rule]());
+    one = 3;
+    printf(" %d", one[Union<F>::Count]);
+  }
+  printf(", %d copies, %d gone, %d broken\n", copies, gone, broken);
+}
+
+private template<i32 Size>
+auto make(const char* text)
+{
+  Text<Size> given(text);
+  return [given] { return given.get(); };
+}
+
+i32 main()
+{
+  row<Near>(make<4>("one"), make<4>("two"));
+  row<Near>(make<64>("one"), make<64>("two"));
+  row<Far>(make<4>("one"), make<4>("two"));
+  row<Far>(make<64>("one"), make<64>("two"));
+  return 0;
+}

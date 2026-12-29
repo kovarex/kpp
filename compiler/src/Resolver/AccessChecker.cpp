@@ -1407,6 +1407,8 @@ auto GlobalScope::Impl::closesPartsUncached(const Ty* t) -> bool
     while (p->kind == TyKind::Array && p->inner)
       p = p->inner;
     p = types.unqualified(p);
+    if (closureWithCaptures(p))
+      return true; // (it has no default constructor, [expr.prim.lambda.closure] 15)
     ClassDecl* own = p->kind == TyKind::Class ? classDefinition(p) : nullptr;
     return own && (closesConstruction(p, own) || closesEnd(p) || traitValue("isDefaultConstructible", {p}) == std::optional<bool>(false) ||
                    (aggregateClass(p) == std::optional<bool>(true) && closesParts(p)));

@@ -9,6 +9,9 @@ so does a view of a Span or a StringView, which view elements they do not own as
 `std::views::all` of a span is the span): a view of the Span a call returns (`orders() |
 transformView(f)`) can be kept and returned. A view of a temporary container is an error, as the view
 would refer to it after the statement (C++20 moves such a container into the view, an owning_view).
+A view is assigned like any object, also where its function is a lambda that captures, which has no
+assignment of its own: a copy of the other view's takes its place
+(library/a_view_is_assigned_whatever_its_function_holds).
 A view's iterators are of the category of the iterators it is made from (an iota view's are random
 access; a reverse view's bidirectional).
 

@@ -3168,6 +3168,16 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
   }
   const Ty* lt = types.stripRef(b->lhs->ty);
   const Ty* rt = b->rhs && b->rhs->ty ? types.stripRef(b->rhs->ty) : nullptr;
+  if (op == P::Assign && lt && isLambda(lt) && !alternativeNamed(b->lhs))
+  {
+    // `f = g`, `f = {}` of a closure whose lambda captures nothing (another's copy assignment is deleted): the value is made,
+    // before the left operand is evaluated ([expr.ass] 1), and there is nothing in it to copy.
+    const Ty* const closure = types.unqualified(withCurrentArgs(lt));
+    if (global.closureHasCaptures(closure))
+      fail(b, "the closure of a lambda that captures is assigned: its copy assignment is deleted");
+    initializeClosure(newObjectSlot(closure, b), closure, b->rhs, b);
+    return rvalue(b->lhs);
+  }
   // C++17 evaluates an assignment's right operand, simple or compound, built-in or a class's
   // operator, before its left ([expr.ass] 1, [over.match.oper] 2; design.md, "Evaluation
   // order"). The scalar assignment below does; a class's operator takes its operands as a call

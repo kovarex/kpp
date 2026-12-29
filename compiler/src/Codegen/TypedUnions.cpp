@@ -662,7 +662,7 @@ auto codegen::Emitter::setAlternative(ClassDecl* c, const Ty* t, const std::stri
     build();
     setTag(c, t, obj, index, at);
   };
-  if (!isClass(altTy) && altTy->kind != TyKind::Array)
+  if (!isAggregate(altTy) && altTy->kind != TyKind::Array)
   {
     std::string value = newObjectSlot(altTy, at);
     initializeFrom(value, altTy, rhs, at, context);
@@ -677,12 +677,18 @@ auto codegen::Emitter::setAlternative(ClassDecl* c, const Ty* t, const std::stri
     if (needsDestruction(altTy, at))
       statementTemps.push_back({value, altTy});
   };
-  if (altTy->kind == TyKind::Array) // (no operator= to call: the elements move to their place)
+  if (altTy->kind == TyKind::Array || isLambda(altTy)) // (no operator= to call: the elements, or a closure, move to their place)
   {
     std::string value = newObjectSlot(altTy, at);
     initializeFrom(value, altTy, rhs, at);
     temporary(value);
-    replaceBy([&] { transferArray(addr, value, altTy, at, Given::Ending, false); });
+    replaceBy([&]
+    {
+      if (isLambda(altTy))
+        transferPart(addr, value, altTy, at, Given::Ending);
+      else
+        transferArray(addr, value, altTy, at, Given::Ending, false);
+    });
     return load(addr, altTy, at);
   }
   bool list = !rhsTy || rhs->kind == NodeKind::BraceInitExpr; // (no value of its own: the class is built from it)
@@ -828,7 +834,7 @@ auto codegen::Emitter::setBoxedAlternative(ClassDecl* c, const Ty* t, const std:
   append(fn, "  br i1 ", both, ", label %", assignL, ", label %", otherL, "\n");
   blockTerminated = true;
   startBlock(assignL);
-  const bool replaced = isClass(altTy) && !global.alternativeAssigned(altTy, Given::Ending, t);
+  const bool replaced = isAggregate(altTy) && !global.alternativeAssigned(altTy, Given::Ending, t);
   if (replaced)
     destroy(p, altTy, at); // (no operator= to call: the value moves to its place)
   transferPart(p, value, altTy, at, Given::Ending, !replaced);

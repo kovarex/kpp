@@ -5176,9 +5176,11 @@ What the sections above leave as C++ has it, and the rules kpp adds there:
   subobject; two that take the arguments alike are an ambiguous call. A closure's traits and its destructor's
   exception specification come from what it holds by value as the code generator lays it out (the same capture
   analysis, which the layout checks against): with a lambda-capture (`[=]` taking nothing included) no default
-  constructor and a deleted copy assignment ([expr.prim.lambda.closure] 13), its copies, moves and destruction
+  constructor and a deleted copy assignment ([expr.prim.lambda.closure] 15), its copies, moves and destruction
   trivial, nothrow or potentially-throwing as its parts', and a class holding one by value overrides a noexcept
-  destructor by what it holds. A lambda written in a type,
+  destructor by what it holds. Code, a requirement and a constant go by the same: `f = g`, `F{}` and `Holder<F> h{};`,
+  a copy assigned to an object that holds one, are errors where the lambda captures and work where it does not; a
+  typed union that holds one ends it and builds the other in its place (8.5). A lambda written in a type,
   `std::UniquePtr<T, decltype([](T* p) { free(p); })> one(p);`, has one closure type in each instance of the template
   around it, which every use of `one`'s type there names.
 - **A closure converts to a pointer to function** only where its lambda has no lambda-capture (`[=]` taking nothing has

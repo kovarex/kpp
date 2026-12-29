@@ -2138,9 +2138,12 @@
     // goes on (a template's parameter, a local), the rule following it.
     void checkClosureTo(const Expr* value, const Ty* to, uint32_t token);
     // One lambda's closure given where another's is wanted (`decltype(l1) f = l2;`, `take(l2)` for take(decltype(l1)),
-    // a `const decltype(l1)&` bound to l2, `l1 = l2`; assigned for the last): no conversion, each lambda's closure being
-    // a type of its own ([expr.prim.lambda.closure] 1), an error. value may be a list of one (`decltype(l1) f{l2};`).
-    void checkClosureConversion(const Expr* value, const Ty* to, uint32_t token, bool assigned = false);
+    // a `const decltype(l1)&` bound to l2): no conversion, each lambda's closure being a type of its own
+    // ([expr.prim.lambda.closure] 1), an error. value may be a list of one (`decltype(l1) f{l2};`).
+    void checkClosureConversion(const Expr* value, const Ty* to, uint32_t token);
+    // The type of `f = value`, `f = {}`, with f a closure (its operand's type l): its copy assignment, which a lambda with a
+    // lambda-capture deletes ([expr.prim.lambda.closure] 15) and which takes what converts to a closure of the same lambda.
+    const Ty* closureAssigned(const BinaryExpr* b, const Ty* l);
     // An aggregate's list (`Holder h{l2};`): each element as its member's initialization (checkClosureConversion), for a
     // class of no base, no constructor and a list of no designator.
     void checkAggregateClosures(const BraceInitExpr* b, const Ty* to);

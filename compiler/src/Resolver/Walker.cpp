@@ -11867,9 +11867,10 @@ auto GlobalScope::Impl::Walker::checkEmptyList(const Ty* t, const Node* at, int 
 {
   while (t && t->kind == TyKind::Array && t->inner)
     t = t->inner;
-  if (!at || !t || t->kind != TyKind::Class || t->isBraceList() || !t->isKnown() || types.isDependent(t) || Impl::mentionsUnknown(t) || inGenericTemplate())
+  if (!at || !t || (t->kind != TyKind::Class && t->kind != TyKind::Lambda) || t->isBraceList() || !t->isKnown() ||
+      types.isDependent(t) || Impl::mentionsUnknown(t) || inGenericTemplate())
     return;
-  if (impl.aggregateClass(types.unqualified(t)) == std::optional<bool>(true))
+  if (t->kind == TyKind::Class && impl.aggregateClass(types.unqualified(t)) == std::optional<bool>(true))
     noteAggregate(at, t, 0, {}, depth);
   else
     checkDefaultConstructor(t, at);
@@ -14854,7 +14855,10 @@ auto GlobalScope::Impl::Walker::checkClosureTo(const Expr* value, const Ty* to, 
   reportTextError(token, "a lambda capturing a Text cannot be stored (design.md 14)");
 }
 
-auto GlobalScope::Impl::Walker::checkClosureConversion(const Expr* value, const Ty* to, uint32_t token, bool assigned) -> void
+static const char* const closuresApart =
+  ": each lambda's closure is a type of its own, with no conversion to another's ([expr.prim.lambda.closure] 1)";
+
+auto GlobalScope::Impl::Walker::checkClosureConversion(const Expr* value, const Ty* to, uint32_t token) -> void
 {
   // Codegen took l2's closure for l1's, a call running l1's body on l2's captures, until B's commits of 2026-11-08
   // refused it there (Emitter::requireSameClosure, which stays behind this: B's note for D).
@@ -14870,10 +14874,47 @@ auto GlobalScope::Impl::Walker::checkClosureConversion(const Expr* value, const 
   const Ty* target = types.unqualified(types.stripRef(to));
   if (from == target || !Impl::lambdaOf(from) || !Impl::lambdaOf(target))
     return;
-  const std::string why = ": each lambda's closure is a type of its own, with no conversion to another's ([expr.prim.lambda.closure] 1)";
-  reportCheck(token, assigned             ? "a closure assigned another lambda's closure" + why
-                     : to->isReference() ? "a reference to a closure bound to another lambda's closure" + why
-                                         : "a closure initialised from another lambda's closure" + why);
+  const std::string what = to->isReference() ? "a reference to a closure bound to" : "a closure initialised from";
+  reportCheck(token, what + " another lambda's closure" + closuresApart);
+}
+
+auto GlobalScope::Impl::Walker::closureAssigned(const BinaryExpr* b, const Ty* l) -> const Ty*
+{
+  const Ty* const object = types.stripRef(l);
+  const Ty* const closure = types.unqualified(object);
+  const auto refused = [&](const std::string& why) -> const Ty*
+  {
+    reportCheck(b->token, why);
+    return probing || substituting ? unknown(Why::Operator) : types.lref(object);
+  };
+  const bool captures = impl.closureWithCaptures(closure);
+  // (`u[Rule] = f` of a typed union destroys the one held and builds another, design.md 8.5)
+  if (captures && !setsAlternative(b->lhs))
+    return refused("the closure of a lambda that captures is assigned: its copy assignment is deleted "
+                   "([expr.prim.lambda.closure] 15)");
+  if (object->isConst || object->isVolatile)
+    return refused(std::string("assignment to a ") + (object->isConst ? "const" : "volatile") + " value (" +
+                   types.toString(object, &symbols) + ")");
+  const Expr* value = b->rhs;
+  if (value->kind == NodeKind::BraceInitExpr)
+  {
+    const Span<Expr*>& elements = static_cast<const BraceInitExpr*>(value)->args;
+    if (elements.empty() && captures)
+      return refused("this lambda's closure has no default constructor: it has captures");
+    if (elements.empty())
+      return types.lref(object); // `f = {};`
+    if (elements.size() > 1)
+      return refused("a closure assigned " + std::to_string(elements.size()) + " values");
+    value = elements[0];
+  }
+  const Ty* const given = value->ty && value->ty->isKnown() ? argumentType(value, value->ty, types) : nullptr;
+  if (!given || given->kind == TyKind::Pack || types.isDependent(given) || Impl::mentionsUnknown(given) ||
+      impl.conversionRank(given, types.lref(types.qualified(closure, true, false)), 0) < NotViable)
+    return types.lref(object);
+  if (Impl::lambdaOf(types.unqualified(types.stripRef(given))))
+    return refused("a closure assigned another lambda's closure" + std::string(closuresApart));
+  return refused("a closure assigned a value of type " + types.toString(types.stripRef(given), &symbols) +
+                 ", which converts to no closure of its lambda");
 }
 
 auto GlobalScope::Impl::Walker::checkAggregateClosures(const BraceInitExpr* b, const Ty* to) -> void
@@ -16213,6 +16254,19 @@ auto GlobalScope::Impl::Walker::typeOfCall(CallExpr* c) -> const Ty*
     }
     checkImmediate(f, c->token, [&] { return impl.constValue(c, ctx(), 0); });
     packText(c->args, f, c->token);
+  }
+  else if (d && t && types.unqualified(t)->kind == TyKind::Lambda && !types.isDependent(t) &&
+           (d->kind == NodeKind::UsingAliasDecl || (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef)) ||
+            (d->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(d)->isType)))
+  {
+    // `F()` of a closure's type: the default constructor makes it, which the closure of a lambda that captures does not have;
+    // `F(g)`: no other lambda's closure converts to it. (Until 2026-12-29 a requirement held for both.)
+    if ((probing || substituting) && constructionRefused(t, argTypesOf(c->args), c))
+      return unknown(Why::Overload);
+    if (c->args.empty())
+      checkDefaultConstruction(t, c);
+    else
+      checkConstruction(t, c->args, c);
   }
   else if (d && t && d->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(d)->isType &&
            types.unqualified(t)->kind == TyKind::Class && !types.isDependent(t))
@@ -18418,6 +18472,9 @@ auto GlobalScope::Impl::Walker::deletedAssignment(const Ty* cls, bool move, int 
                                                  bool isBase, std::string* unmade) -> std::string
 {
   cls = cls ? types.unqualified(types.stripRef(cls)) : nullptr;
+  // (until 2026-12-29 the bytes of what it had captured were assigned, silently: a String freed twice)
+  if (level > 0 && cls && cls->isKnown() && !types.isDependent(cls) && impl.closureWithCaptures(cls))
+    return "its " + prefix + " is the closure of a lambda that captures, which has a deleted copy assignment";
   ClassDecl* def = cls && cls->kind == TyKind::Class && cls->isKnown() && !types.isDependent(cls) && !Impl::mentionsUnknown(cls) && !Impl::lambdaOf(cls)
                      ? impl.classDefinition(cls)
                      : nullptr;
@@ -18530,7 +18587,7 @@ auto GlobalScope::Impl::Walker::deletedAssignment(const Ty* cls, bool move, int 
         return "its " + name + " is const";
       while (t->kind == TyKind::Array && t->inner)
         t = t->inner;
-      if (t->kind == TyKind::Class)
+      if (t->kind == TyKind::Class || t->kind == TyKind::Lambda)
         if (std::string why = deletedAssignment(t, move, level + 1, name, false, &whole, false, unmade); !why.empty())
           return why;
     }
@@ -19391,9 +19448,12 @@ auto GlobalScope::Impl::Walker::typeOfBinaryOperator(BinaryExpr* b, OperatorCall
   const Ty* rs = types.stripRef(r);
   if (!ls || !rs)
     return types.unknown();
-  // `l1 = l2` of two lambdas' closures (a closure is no class here, TyKind::Lambda).
-  if (op == P::Assign && ls->kind == TyKind::Lambda)
-    checkClosureConversion(b->rhs, l, b->token, true);
+  // `l1 = l2` of two closures (a closure is no class here, TyKind::Lambda).
+  if (op == P::Assign && ls->kind == TyKind::Lambda && ls->isKnown() && !types.isDependent(ls) && !Impl::mentionsUnknown(ls))
+  {
+    call = OperatorCall::Builtin;
+    return closureAssigned(b, l);
+  }
   // (`obj->*k` with obj of a class that overloads operator->*: its call, below)
   if ((op == P::DotStar || op == P::ArrowStar) && (rs->kind == TyKind::MemberPointer || ls->kind != TyKind::Class))
     return rs->kind == TyKind::MemberPointer ? memberPointerAccess(b, l, rs) : types.unknown();
@@ -27580,9 +27640,15 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         bool noArguments = c->args.empty() || (c->braced && c->args.size() == 1 && c->args[0] && c->args[0]->kind == NodeKind::BraceInitExpr &&
                                                static_cast<BraceInitExpr*>(c->args[0])->args.empty());
         const Ty* k = types.unqualified(types.stripRef(t));
-        if (noArguments && k->kind == TyKind::Class && !k->isBraceList() && !Impl::lambdaOf(k))
+        if (noArguments && !k->isBraceList() && (k->kind == TyKind::Class || k->kind == TyKind::Lambda))
           if (constructionRefused(t->isReference() ? k : t, {}, c)) // (`const Text&{}`: the temporary's)
             return record(e, unknown(Why::Overload));
+        if (!noArguments && k->kind == TyKind::Lambda && !t->isReference())
+        {
+          const bool braces = c->braced && c->args.size() == 1 && c->args[0]->kind == NodeKind::BraceInitExpr;
+          if (constructionRefused(t, argTypesOf(braces ? static_cast<BraceInitExpr*>(c->args[0])->args : c->args), c))
+            return record(e, unknown(Why::Overload));
+        }
         // `T{a, b, c}` that a function's body refuses (listInitializationRefused): `requires (A... a) { T{a...}; }` held for
         // every T and A until 2026-12-14, so counting an aggregate's members by the elements it takes never ended, and a
         // constructor that takes no such elements, an element narrowed or one too many were each a requirement met.

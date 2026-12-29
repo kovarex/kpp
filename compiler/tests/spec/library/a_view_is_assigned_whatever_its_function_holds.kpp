@@ -1,0 +1,90 @@
+// spec: a transformView and a filterView are assigned whatever their function is, as std's views are ([range.move.wrap]): one that has no assignment, a lambda that captures or an object with a const member, gives its place to a copy of the other's. So each is a viewable range
+// factorio: none; until 2026-12-29 the bytes of what the lambda had captured were assigned, without an error (a std::String was freed twice), ViewableRange was false of such a view, and one whose function has a const member was not assigned at all
+extern "C" i32 printf(const char* format, ...);
+
+struct Item
+{
+  i32 id;
+  i32 weight;
+};
+
+struct Adds
+{
+  i32 number;
+  i32 operator()(i32 x) const { return x + this.number; }
+};
+
+struct Times
+{
+  const i32 number;
+  i32 operator()(i32 x) const { return x * this.number; }
+};
+
+template<typename View>
+void show(const char* name, View view)
+{
+  printf("%s:", name);
+  for (auto x : view)
+    printf(" %d", i32(x));
+  printf("\n");
+}
+
+private auto longer(const std::Vector<i32>& from, std::String text)
+{
+  return from | std::transformView([text](i32 x) { return x + i32(text.size()); });
+}
+
+private auto divided(const std::Vector<i32>& from, std::String text)
+{
+  return from | std::filterView([text](i32 x) { return x % i32(text.size()) == 0; });
+}
+
+i32 main()
+{
+  const std::Vector<i32> numbers{1, 2, 3, 4, 5, 6};
+  const std::Vector<i32> others{10, 20, 30};
+
+  auto a = longer(numbers, std::String(40, 'a'));
+  auto b = longer(others, std::String(50, 'b'));
+  a = b;
+  show("copied", a);
+  const auto& same = a;
+  a = same;
+  show("assigned to itself", a);
+  b = longer(numbers, "xyz");
+  show("a new one", b);
+  show("the copy", a);
+  a = std::move(b);
+  show("moved", a);
+
+  auto c = divided(numbers, "ab");
+  auto d = divided(others, std::String(20, 'c'));
+  c = d;
+  d = divided(numbers, "abc");
+  show("filtered", c);
+  show("filtered", d);
+
+  const i32 number = i32(others.size());
+  const std::Vector<Item> items{{1, 5}, {2, 6}};
+  const std::Vector<Item> more{{3, 7}};
+  auto weights = std::transformView(items, &Item::weight);
+  weights = std::transformView(more, &Item::weight);
+  auto adds = std::transformView(numbers, Adds{number});
+  adds = std::transformView(others, Adds{number + 1});
+  auto times = std::transformView(numbers, Times{number});
+  times = std::transformView(others, Times{number + 1});
+  show("a member", weights);
+  show("adds", adds);
+  show("times", times);
+
+  // a view of a view, in a container that moves its elements up
+  auto nested = std::transformView(std::filterView(numbers, [number](i32 x) { return x != number; }), [number](i32 x) { return x * number; });
+  std::Vector<decltype(nested)> views;
+  for (i32 i = 0; i < 3; ++i)
+    views.push_back(nested);
+  views.erase(views.begin());
+  show("nested", views[1]);
+  printf("%d%d%d%d %d%d\n", std::ViewableRange<decltype(a)>, std::ViewableRange<decltype(c)>, std::ViewableRange<decltype(times)>, std::ViewableRange<decltype(nested)>,
+         std::isCopyAssignable<decltype(a)>, std::isMoveAssignable<decltype(nested)>);
+  return 0;
+}

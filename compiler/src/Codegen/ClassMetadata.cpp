@@ -3900,6 +3900,8 @@ auto codegen::Emitter::transferPart(const std::string& dst, const std::string& s
     callCopyOrMove(f, args, dst, src, t, at);
   else if (isClass(t) || (isLambda(t) && !assign))
     constructFrom(dst, src, t, given, at); // (a closure: FunctionImpl<F>'s `F f`)
+  else if (isLambda(t) && global.closureHasCaptures(withCurrentArgs(t)))
+    fail(at, "the closure of a lambda that captures is assigned: its copy assignment is deleted");
   else
     copyBytes(dst, src, t, at);
   destroyTempsFrom(temps);

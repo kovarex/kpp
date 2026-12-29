@@ -1,0 +1,95 @@
+// spec: the closure of a lambda without a lambda-capture is assigned: from another closure of its lambda, from an object of a class derived from it, and from braces, which make one. The assignment is the closure itself, an lvalue. So is an object that holds such closures, in a constant too ([expr.prim.lambda.closure] 15)
+// factorio: none; until 2026-12-29 each was an error of LLVM's, "defined with type 'ptr' but expected '%closure…'", or "an operator with a class on the right that no function defines"
+extern "C" i32 printf(const char* format, ...);
+
+private auto twice = [](i32 value) { return value * 2; };
+using Twice = decltype(twice);
+
+template<typename F>
+struct Holder
+{
+  F held;
+  i32 count;
+};
+
+template<typename F>
+struct Heir : F
+{
+  i32 count;
+};
+
+class Runs
+{
+public:
+  i32 set(const Twice& f)
+  {
+    this.f = f;
+    this.all[this.sets] = f;
+    return ++this.sets;
+  }
+  void clear() { this.f = {}; }
+  i32 run(i32 value) const { return this.f(value) + this.all[1](value); }
+
+private:
+  Twice f;
+  Twice all[2];
+  i32 sets = 0;
+};
+
+template<typename F>
+constexpr i32 assigned(F f, i32 value)
+{
+  F g;
+  g = f;
+  g = {};
+  g = F{};
+  Holder<F> one{f, value}, two{{}, 2};
+  two = one;
+  return g(value) * 100 + two.held(two.count);
+}
+
+static_assert(assigned([](i32 value) { return value + 1; }, 4) == 505);
+
+private i32 calls = 0;
+private Twice& next(Twice& f)
+{
+  ++calls;
+  return f;
+}
+
+i32 main()
+{
+  i32 value = 3;
+  Twice f;
+  Twice g;
+  f = twice;
+  f = {twice};
+  Twice& same = (g = f);
+  printf("%d %d %d\n", f(value), (g = f)(4), &same == &g);
+
+  const Twice constant{};
+  g = constant;
+  Heir<Twice> heir{{}, 7};
+  g = heir;
+  Heir<Twice> other{{}, 8};
+  heir = other;
+  printf("%d %d %d\n", g(5), heir(6), heir.count);
+
+  Runs runs;
+  runs.set(g);
+  printf("%d", runs.set(f));
+  runs.clear();
+  printf(" %d\n", runs.run(value));
+
+  // both sides are evaluated, once each
+  next(f) = next(g);
+  next(f) = {};
+  printf("%d\n", calls);
+
+  auto generic = [](auto value) { return value + 1; };
+  auto again = generic;
+  again = generic;
+  again = std::move(generic);
+  printf("%d %g %d\n", again(1), again(1.5), assigned(generic, value));
+  return 0;
+}

@@ -1,0 +1,46 @@
+// spec: a template's instance for a lambda with a lambda-capture neither assigns an object that holds its closure nor makes one without a value; the instance for a lambda without one does both ([expr.prim.lambda.closure] 15)
+// factorio: none; until 2026-12-29 the first instance compiled: `one = two` copied the bytes of what the lambda captured (a std::String was freed twice), and `Holder<F> none{}` held a closure whose captures are zero
+// error: an_instance_assigns_or_makes_of_nothing_a_closure_that_captures_is_error.kpp:19: error: Holder<__lambda_
+// error: an_instance_assigns_or_makes_of_nothing_a_closure_that_captures_is_error.kpp:26: error: this lambda's closure has no default constructor: it has captures (in F = __lambda_
+// error: an_instance_assigns_or_makes_of_nothing_a_closure_that_captures_is_error.kpp:34: error: the closure of a lambda that captures is assigned: its copy assignment is deleted ([expr.prim.lambda.closure] 15) (in F = __lambda_
+extern "C" i32 printf(const char* format, ...);
+
+template<typename F>
+struct Holder
+{
+  F held;
+  i32 count;
+};
+
+private template<typename F>
+i32 assigned(const F& f, i32 value)
+{
+  Holder<F> one{f, 1}, two{f, 2};
+  one = two;
+  return one.held(value) + one.count;
+}
+
+private template<typename F>
+i32 made(const F& f, i32 value)
+{
+  Holder<F> none{};
+  none.count = f(value);
+  return none.held(value) + none.count;
+}
+
+private template<typename F>
+i32 closureAssigned(F f, const F& given, i32 value)
+{
+  f = given;
+  return f(value);
+}
+
+i32 main()
+{
+  i32 number = 3;
+  auto adds = [number](i32 value) { return value + number; };
+  auto plain = [](i32 value) { return value + 1; };
+  printf("%d %d %d ", assigned(plain, 1), made(plain, 1), closureAssigned(plain, plain, 1));
+  printf("%d %d %d\n", assigned(adds, 1), made(adds, 1), closureAssigned(adds, adds, 1));
+  return 0;
+}

@@ -137,6 +137,31 @@ struct ViewedRange<Range, true>
   const Range& get() const { return this.range; }
 };
 
+// The function a view holds. One without an assignment, a lambda that captures, gives its place to a copy of the other's, so
+// that a view is assigned whatever it calls, as std's views are ([range.move.wrap]).
+template<typename F, bool isAssigned = isCopyAssignable<F>>
+struct ViewFunction
+{
+  F f;
+};
+
+template<typename F>
+struct ViewFunction<F, false>
+{
+  F f;
+
+  ViewFunction(const F& f) : f(f) {}
+  ViewFunction(const ViewFunction<F, false>& other) = default;
+  ViewFunction(ViewFunction<F, false>&& other) = default;
+
+  ViewFunction<F, false>& operator=(ViewFunction<F, false> other)
+  {
+    std::destroyAt(&this.f);
+    std::constructAt(&this.f, std::move(other.f));
+    return this;
+  }
+};
+
 // --- Subrange ---
 
 // [first, last) as a range (std::ranges::subrange).
@@ -332,13 +357,21 @@ template<typename Range, typename F>
 class TransformView : public ViewBase
 {
   ViewedRange<Range> base;
-  F f;
+  ViewFunction<F> function;
 
 public:
-  TransformView(const Range& range, F f) : base(range), f(f) {}
+  TransformView(const Range& range, F f) : base(range), function{f} {}
 
-  auto begin() const { return TransformIterator<decltype(this.base.get().begin()), F>(this.base.get().begin(), &this.f); }
-  auto end() const { return TransformIterator<decltype(this.base.get().begin()), F>(this.base.get().end(), &this.f); }
+  auto begin() const
+  {
+    return TransformIterator<decltype(this.base.get().begin()), F>(this.base.get().begin(), &this.function.f);
+  }
+
+  auto end() const
+  {
+    return TransformIterator<decltype(this.base.get().begin()), F>(this.base.get().end(), &this.function.f);
+  }
+
   bool empty() const { return this.base.get().begin() == this.base.get().end(); }
   i64 size() const { return std::distance(this.base.get().begin(), this.base.get().end()); }
   // The function of the first (last) element, with the reference it returns, as std's
@@ -670,19 +703,19 @@ template<typename Range, typename F>
 class FilterView : public ViewBase
 {
   ViewedRange<Range> base;
-  F f;
+  ViewFunction<F> function;
 
 public:
-  FilterView(const Range& range, F f) : base(range), f(f) {}
+  FilterView(const Range& range, F f) : base(range), function{f} {}
 
   auto begin() const
   {
-    return FilterIterator<decltype(this.base.get().begin()), F>(this.base.get().begin(), this.base.get().end(), &this.f);
+    return FilterIterator<decltype(this.base.get().begin()), F>(this.base.get().begin(), this.base.get().end(), &this.function.f);
   }
 
   auto end() const
   {
-    return FilterIterator<decltype(this.base.get().begin()), F>(this.base.get().end(), this.base.get().end(), &this.f);
+    return FilterIterator<decltype(this.base.get().begin()), F>(this.base.get().end(), this.base.get().end(), &this.function.f);
   }
 
   bool empty() const { return this.begin() == this.end(); }
