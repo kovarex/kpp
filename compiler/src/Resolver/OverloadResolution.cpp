@@ -2530,8 +2530,10 @@ auto GlobalScope::Impl::compareStandardConversions(const Ty* arg, const Ty* para
       (a->kind == TyKind::Bool) != (b->kind == TyKind::Bool))
     return a->kind == TyKind::Bool ? 1 : -1;
   // 4.2: an enumeration of a fixed underlying type to that type before the one it promotes to: take(uint8) over take(int32) given
-  // an `enum Small : uint8_t`.
-  if (const Ty* u = rank == 2 && from && from->kind == TyKind::Enum ? declaredUnderlying(from) : nullptr;
+  // an `enum Small : uint8_t`. (Asked where one of the two is a number's type alone: what a template's own enumeration holds is not
+  // known, and was looked for anew each time.)
+  auto number = [](const Ty* t) { return t->kind == TyKind::Int || t->kind == TyKind::Char || t->kind == TyKind::Bool; };
+  if (const Ty* u = rank == 2 && from && from->kind == TyKind::Enum && (number(a) || number(b)) ? declaredUnderlying(from) : nullptr;
       u && (a == u) != (b == u))
     return a == u ? -1 : 1;
   // 4.4, 4.5: the nearer base, of an object and of a pointer to one (whatever the qualifiers: `pick(const D&)` over `pick(B&)`

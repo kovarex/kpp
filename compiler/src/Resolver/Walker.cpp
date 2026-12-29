@@ -18200,6 +18200,24 @@ auto GlobalScope::Impl::Walker::operatorFunction(P op, const Ty* lhs, const Ty* 
     // (language/operator_from_every_associated_namespace).
     FreeCandidates found = impl.freeCandidates(symbol, argTypes, scope, &locals);
     std::vector<Entry>& all = found.all;
+    // An enumeration that the arguments of a template decide, `!Trait<U>::Value` in a template's own walk, is none that is declared
+    // outside of it: beside no operand of a class only an operator that names it itself takes it (enumOperatorCall). Until 2026-12-29
+    // each two of all the operators were compared, as the conversions of an operand not known rule none out: 690 of `operator!` in
+    // Unreal, 476,000 pairs, in every instance of a class that writes such an operand in a member template's declaration.
+    const auto operandOf = [&](TyKind kind, bool open)
+    {
+      return std::any_of(argTypes.begin(), argTypes.end(), [&](const Ty* t)
+      {
+        const Ty* o = t ? types.stripRef(t) : nullptr;
+        return o && o->kind == kind && (!open || types.isDependent(o));
+      });
+    };
+    if (operandOf(TyKind::Enum, true) && !operandOf(TyKind::Class, false))
+      std::erase_if(all, [&](const Entry& e)
+      {
+        auto* f = e.decl && e.decl->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(e.decl) : nullptr;
+        return f && !(f->flags & DF_Friend) && (!f->templateParams.empty() || impl.enumOperatorCall(f, op, argTypes) == EnumOperatorCall::NotCandidate);
+      });
     allInstances.entry.resize(all.size(), -1); // (none of them a friend)
     if (friends.decl && !friendInstances.empty())
     {
