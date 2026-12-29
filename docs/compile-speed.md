@@ -592,36 +592,39 @@ for each element) loops over a list the edit made longer or shorter. Another opt
 A compile server's builds record what each unit of the front end's work read. A unit is a walk (a function's body, a
 global's initializer), a declaration's declared type, an instance's check, a class instance's check or a scope's bases
 and usings. Each records the names it looked up, found or not (a lookup in a class's scope with its class, any other
-by its symbol alone), and the declarations, scopes and instances it used; a cached answer keeps the reads that made it
-and gives them to each later asker. An edit's changed names and declarations are followed through the record to the
-units that read them, which are walked or checked again (a file walked again decides anew what its last walk decided:
-a local's type that auto deduced, the branch each `if constexpr` takes), and to the cached answers that read them,
-which are dropped; an instance only codegen made is dropped and made anew, and one that the edit's code asks for too
-is taken over as codegen had it checked. What a constant's evaluation ran is noted by the instance, not by the copy of
-it that was checked then, so an error the check finds in the next copy is the constant's. The instances are checked
-again before the files are walked again, so that a walk that runs a function at compile time runs the copy of it that
-reads the program as it is now (the evaluator runs a plain function's copy too, which an instance's check typed). They
-are checked in any order: a check that needs what another one gives, the body of a function that it runs or the result
-of an `auto` one, has that one checked first. A declaration's declared type and the compile-time evaluator take what a
-walk found for a name (the function a call in an array bound calls, the one a body run at compile time calls) without
-a lookup of their own, so the record holds no name of theirs for it: the walks and checks done again are compared with
-what they found before. What one of them decides otherwise now is a change as an edit's own is: the type it gives a
-declaration (`auto`, `decltype`), the declaration it finds for a name where a declared type or the evaluator took the
-old answer, the value of an enumerator, the result type that an instance deduces, and what it tells of a lambda, which
-whoever asks records: the slots of its closure, which a template that is given it may measure, and the types of the
-locals that a generic one names, for which its call operator's instances are typed. Its readers are found through the
-record, and a further round walks and checks them again, until a round decides nothing anew: `auto second = first;`
-takes the round after that of `auto first = count();`. (The server's log names the reason of each; a build that needs
-more than sixteen rounds is one from scratch.) A class or an enumeration that a function's body declares stays the
-same declaration as the walk is done again: what the walk makes it of (its members' types, sizes and alignments, its
-enumerators' values) is compared, and another makes the build one from scratch. (An instance of a template, or of a
-generic lambda, has copies of its own of them, made anew with the instance.) The copy of a constant's initializer that
-the evaluator types for itself, and that of a generic lambda it runs, is a unit of its own, as an instance is: its
-walk records what it reads whatever evaluation asked for it. A walk also rewrites some of the nodes it types (it packs
-a Text's pieces into one argument, arranges a call's arguments by type for its defaults, makes a cast's or an
-Optional's value explicit): a unit's record keeps each field of a file's node it rewrote as it was written, and puts
-it back before the unit is walked or checked again, which so decides anew from the code as written. Only a server's
-builds record, so a build in its own process pays nothing for it.
+by its symbol alone), and the declarations, scopes and instances it used. What computing a cached answer read is kept
+once, with the answer, and whoever asks for the answer records its name (Resolver/AnswerReads.hpp), as an answer does
+that asked for others on the way. What an asker does something with at once, or is asked for as a unit, it records
+itself: the bodies that were run, the instances asked for, the errors; and all of it where that is a few reads. An
+edit's changed names and declarations are followed through the record to the units that read them, which are walked or
+checked again (a file walked again decides anew what its last walk decided: a local's type that auto deduced, the
+branch each `if constexpr` takes), and to the cached answers that read them, which are dropped; an instance only
+codegen made is dropped and made anew, and one that the edit's code asks for too is taken over as codegen had it
+checked. What a constant's evaluation ran is noted by the instance, not by the copy of it that was checked then, so an
+error the check finds in the next copy is the constant's. The instances are checked again before the files are walked
+again, so that a walk that runs a function at compile time runs the copy of it that reads the program as it is now
+(the evaluator runs a plain function's copy too, which an instance's check typed). They are checked in any order: a
+check that needs what another one gives, the body of a function that it runs or the result of an `auto` one, has that
+one checked first. A declaration's declared type and the compile-time evaluator take what a walk found for a name (the
+function a call in an array bound calls, the one a body run at compile time calls) without a lookup of their own, so
+the record holds no name of theirs for it: the walks and checks done again are compared with what they found before.
+What one of them decides otherwise now is a change as an edit's own is: the type it gives a declaration (`auto`,
+`decltype`), the declaration it finds for a name where a declared type or the evaluator took the old answer, the value
+of an enumerator, the result type that an instance deduces, and what it tells of a lambda, which whoever asks records:
+the slots of its closure, which a template that is given it may measure, and the types of the locals that a generic
+one names, for which its call operator's instances are typed. Its readers are found through the record, and a further
+round walks and checks them again, until a round decides nothing anew: `auto second = first;` takes the round after
+that of `auto first = count();`. (The server's log names the reason of each; a build that needs more than sixteen
+rounds is one from scratch.) A class or an enumeration that a function's body declares stays the same declaration as
+the walk is done again: what the walk makes it of (its members' types, sizes and alignments, its enumerators' values)
+is compared, and another makes the build one from scratch. (An instance of a template, or of a generic lambda, has
+copies of its own of them, made anew with the instance.) The copy of a constant's initializer that the evaluator types
+for itself, and that of a generic lambda it runs, is a unit of its own, as an instance is: its walk records what it
+reads whatever evaluation asked for it. A walk also rewrites some of the nodes it types (it packs a Text's pieces into
+one argument, arranges a call's arguments by type for its defaults, makes a cast's or an Optional's value explicit): a
+unit's record keeps each field of a file's node it rewrote as it was written, and puts it back before the unit is
+walked or checked again, which so decides anew from the code as written. Only a server's builds record, so a build in
+its own process pays nothing for it.
 
 An instance that a walk done again no longer asks for, with what it asked for, goes when nothing else asks for it: when no
 walk and no declared type asks for it, itself or through instances that ask for one another, as a build from scratch never
@@ -636,10 +639,12 @@ reads drops it, and codegen makes it anew.
 
 An edit of a few names does not open every unit's list, of which a large program has hundreds of thousands. Each list
 has 32 bits beside it, one for each name or declaration in it, hashed, and the search for the readers of a change
-opens only the lists whose bits meet the change's, on all of the server's threads. The instances are listed by the
-file that their bodies are copied from as well: which of them hold an edited body, take their tokens' new places or
-are checked again is asked of a changed file's alone. Most of these loops are shorter than the start of a thread, so a
-build after an edit keeps their threads from one loop to the next (LoopThreads, Parallel.hpp).
+opens only the lists whose bits meet the change's, on all of the server's threads. The reads of a cached answer are
+gone through once for each question, by the first list that names them, and are freed between two builds when no
+answer and no list names them any more. The instances are listed by the file that their bodies are copied from as
+well: which of them hold an edited body, take their tokens' new places or are checked again is asked of a changed
+file's alone. Most of these loops are shorter than the start of a thread, so a build after an edit keeps their threads
+from one loop to the next (LoopThreads, Parallel.hpp).
 
 ### Codegen's kept session
 

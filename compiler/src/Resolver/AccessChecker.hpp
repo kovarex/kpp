@@ -904,7 +904,7 @@
     {
       const Ty* type;
       Nesting needed;
-      std::vector<CollectedUse> uses;
+      const AnswerReads* reads;
       bool layout; // it needed a class's layout (layoutNeeded), as each asker it answers does
     };
     std::optional<std::map<std::vector<const void*>, Entry>> types; // made at the first entry (most computations keep none)
@@ -972,7 +972,7 @@
   struct MemberConstant
   {
     ConstValue value;
-    std::vector<CollectedUse> uses; // what computing it read: an asker it answers read it too
+    const AnswerReads* reads; // what computing it read: an asker it answers read it too
     Nesting needed;
   };
   // Such answers by their key (the declaration, then each parameter and its argument), in shards by the key's hash, each
@@ -1005,9 +1005,9 @@
       auto it = shard.answers.find(key);
       return it == shard.answers.end() ? nullptr : &it->second;
     }
-    void keep(std::vector<const void*> key, const ConstValue& value, const std::vector<CollectedUse>& uses, Nesting needed)
+    void keep(std::vector<const void*> key, const ConstValue& value, const AnswerReads* reads, Nesting needed)
     {
-      MemberConstant answer{value, uses, needed};
+      MemberConstant answer{value, reads, needed};
       Shard& shard = shardOf(key);
       std::unique_lock lock(shard.mutex);
       shard.answers.emplace(std::move(key), std::move(answer));
@@ -1030,6 +1030,7 @@
     }
   };
   ConstantCache memberConstants;
+  KeptReads keptReads; // what computing the cached answers read, these and the others'
   std::optional<ConstValue> memberConstant(Decl* d, const TypeContext& ctx, const Subst& classSubst);
   // The value of d, which ctx's code names alone: an enumerator or a static member of a class template under the class's
   // arguments that ctx binds, kept as one named through its class is (memberConstant); any other declaration's as
@@ -1062,7 +1063,7 @@
   struct KeptCall
   {
     ConstValue value;
-    std::vector<CollectedUse> uses;
+    const AnswerReads* reads = nullptr;
     Nesting needed;
     uint64_t steps = 0;
     uint64_t values = 0;

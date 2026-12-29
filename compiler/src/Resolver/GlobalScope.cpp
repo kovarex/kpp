@@ -3878,7 +3878,7 @@ std::optional<ConstValue> GlobalScope::variableTemplateValueFor(VariableDecl* so
 
 void GlobalScope::forgetMeasuredAnswers()
 {
-  impl->forgetCachedAnswers([](const CollectedUse& u) { return u.first == USE_MeasuredLayout; });
+  impl->forgetCachedAnswers([](const CollectedUse& u) { return u.first == USE_MeasuredLayout; }, 0);
 }
 
 std::optional<ConstValue> GlobalScope::keptVariableTemplateValue(VariableDecl* source, const std::vector<std::pair<Decl*, const Ty*>>& args)
@@ -5384,9 +5384,10 @@ void GlobalScope::beginRewalk(bool further)
   impl->forgetDeclaredAnswers(); // (what an edit's walks may change, computed before them)
 }
 
-void GlobalScope::releaseAnswers()
+void GlobalScope::releaseAnswers(bool verify)
 {
   impl->releaseKeptAnswers();
+  impl->releaseReads(verify);
   std::lock_guard lock(impl->recordsByFileMutex);
   impl->listRecords(); // (those that the build made, so that the next edit need not)
 }
@@ -5974,6 +5975,24 @@ namespace
     // unit's names (millions in the game) test first (kovarex, 2026-11-18: a language server's check read every walk's
     // names for an edited function's readers, 38 ms on 32 threads).
     uint64_t mask = ~uint64_t(0);
+  };
+
+  // What an edit asks of the cached answers that a unit's record names (AnswersAsked): the names, the declarations whose types are no more
+  // what was read and those whose member lists are not (null: none). The rest of what an answer read its askers have themselves.
+  struct ReadersAsked
+  {
+    bool names() const { return changed && changed->any(); }
+    bool name(RecordedName n) const { return (!membersAlone || isMemberName(n)) && changed->readsName(n); }
+    bool use(uint8_t kind, const void* what) const
+    {
+      const std::unordered_set<const void*>* of = kind == USE_DeclaredType ? types : kind == USE_ClassMembers ? lists : nullptr;
+      return of && of->count(what) != 0;
+    }
+
+    const NameReaders* changed = nullptr;
+    const std::unordered_set<const void*>* types = nullptr;
+    const std::unordered_set<const void*>* lists = nullptr;
+    bool membersAlone = false; // of the names those found in a class's scope alone (GlobalScope::EnumeratorReads)
   };
 
   // byClassOnly: a member's name is read only through its class or a class derived from it: a lookup
@@ -8135,6 +8154,18 @@ std::vector<const Decl*> GlobalScope::walksReading(const std::vector<ChangedName
   }
   NameReaders names = nameReaders(changed, relations, true);
   const uint32_t wanted = names.bits();
+  const ReadersAsked asked{&names};
+  AnswersAsked<ReadersAsked> inAnswer(asked);
+  inAnswer.ask(wanted);
+  auto reads = [&](const PackedReads& list)
+  {
+    if (names.reads(list))
+      return true;
+    for (auto [kind, what] : list.uses())
+      if (kind == USE_KeptAnswer && inAnswer(what))
+        return true;
+    return false;
+  };
   std::vector<std::vector<const Decl*>> found(std::size(impl->declDependencies));
   forEachParallel(std::size(impl->declDependencies), [&](size_t i)
   {
@@ -8145,7 +8176,7 @@ std::vector<const Decl*> GlobalScope::walksReading(const std::vector<ChangedName
       if (!deps->mayHold(wanted))
         continue;
       std::lock_guard l(deps->mutex);
-      if (names.reads(deps->list))
+      if (reads(deps->list))
         found[i].push_back(reinterpret_cast<const Decl*>(key & ~uintptr_t(7)));
     }
   });
@@ -8310,6 +8341,14 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
     return names.bits() | bitsOf(USE_RanBody, ran) | bitsOf(USE_RanBody, ranNow) | bitsOf(USE_ClassMembers, lists) | bitsOf(USE_DeclaredType, types);
   };
   uint32_t wanted = 0;
+  // Whether a cached answer that a unit asked read one of the names, the types or the lists, itself or in an answer that it asked.
+  const ReadersAsked asOf{&names, &types, &lists};
+  AnswersAsked<ReadersAsked> inAnswer(asOf);
+  auto askAnew = [&]
+  {
+    wanted = bitsWanted();
+    inAnswer.ask(wanted);
+  };
   // (a request for an instance has no bit: where instances are asked for, any list may hold one)
   auto mayRead = [&](const Dependencies& d) { return !deduced.empty() || d.mayHold(wanted); };
   auto reads = [&](Dependencies& d, bool ofUnit = false)
@@ -8322,7 +8361,7 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
       return true;
     for (auto [kind, what] : d.list.uses())
       if ((kind == USE_DeclaredType && types.count(what)) || (kind == USE_RanBody && (ran.count(what) || (ofUnit && ranNow.count(what)))) ||
-          (kind == USE_ClassMembers && lists.count(what)) || (kind == USE_Instance && deduced.count(what)))
+          (kind == USE_ClassMembers && lists.count(what)) || (kind == USE_Instance && deduced.count(what)) || (kind == USE_KeptAnswer && inAnswer(what)))
         return true;
     return false;
   };
@@ -8338,7 +8377,7 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
                                                 : "a changed class's member list was read outside any recorded unit");
   if (anew)
     lists.insert(anew->told.begin(), anew->told.end()); // (recorded as a member list read)
-  wanted = bitsWanted();
+  askAnew();
   // Whether a declared type that read a change is followed: typeChangeFollowed, or a variable's of which codegen makes anew what it
   // made. (Until 2026-12-30 a variable's was a build from scratch, 3.3 s on the game: of an enumeration given another underlying type,
   // `Mode mode;`, of an alias, of a constant that its array's bound named; spec
@@ -8354,13 +8393,20 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
   {
     again = false;
     std::lock_guard lock(impl->typeDependenciesMutex);
-    std::unordered_map<const void*, std::vector<std::pair<const Decl*, Dependencies*>>> readersOf; // declaration -> declared types that read its type
-    std::vector<std::pair<const Decl*, Dependencies*>> pending;
+    struct Reader
+    {
+      const Decl* owner = nullptr; // a declared type's declaration, else
+      Dependencies* deps = nullptr;
+      const AnswerReads* answer = nullptr; // a cached answer
+    };
+    std::unordered_map<const void*, std::vector<Reader>> readersOf; // a declaration -> what read its type; an answer -> what asked it
+    std::vector<Reader> pending;
     {
       // (in chunks on all threads, each its direct readers and its first reason to fail, joined in order)
       const auto& owners = impl->typeDependencyOwners;
       constexpr size_t chunks = 256;
-      std::vector<std::pair<const Decl*, Dependencies*>> direct[chunks];
+      std::vector<Reader> direct[chunks];
+      std::vector<const AnswerReads*> throughAnswers[chunks]; // (that a declared type which is not followed read a change through)
       const char* failed[chunks] = {};
       forEachParallel(chunks, [&](size_t c)
       {
@@ -8376,6 +8422,12 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
               reads = reads || types.count(what);
             else if (kind == USE_Instance)
               reads = reads || deduced.count(what);
+            else if (kind == USE_KeptAnswer && inAnswer(what))
+            {
+              reads = true;
+              if (!followed(owner))
+                throughAnswers[c].push_back(static_cast<const AnswerReads*>(what));
+            }
             else if (kind == USE_RanBody && ranNow.count(what))
               reads = reads || impl->declaredInFunction(owner); // (a local's, made again by its function's walk)
             else if (kind == USE_RanBody && ran.count(what))
@@ -8402,31 +8454,66 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
                               : "a declared type read a changed class's member list";
             }
           if (reads)
-            direct[c].push_back({owner, deps});
+            direct[c].push_back({owner, deps, nullptr});
         }
       });
+      // (a member list read through an answer, a class's: as one that the declared type read itself, above)
+      const ReadersAsked ofLists{nullptr, nullptr, &lists};
+      AnswersAsked<ReadersAsked> readsList(ofLists);
+      readsList.ask(bitsOf(USE_ClassMembers, lists));
       for (size_t c = 0; c < chunks; ++c)
       {
         if (failed[c])
           return fail(failed[c]);
+        for (const AnswerReads* answer : throughAnswers[c])
+          if (readsList(answer))
+            return fail("a declared type read a changed class's member list");
         pending.insert(pending.end(), direct[c].begin(), direct[c].end());
       }
     }
     if (first)
       for (const Decl* d : typedAgain)
-        pending.push_back({d, d->typeDependencies.load(std::memory_order_acquire)});
+        pending.push_back({d, d->typeDependencies.load(std::memory_order_acquire), nullptr});
     if (!pending.empty())
+    {
+      const uint64_t question = answerQuestions.fetch_add(1, std::memory_order_relaxed) + 1;
+      auto note = [&](const Reader& reader, const PackedReads& list)
+      {
+        for (auto [kind, what] : list.uses())
+          if (kind == USE_DeclaredType || kind == USE_KeptAnswer)
+          {
+            readersOf[what].push_back(reader);
+            if (kind == USE_KeptAnswer && !reader.answer)
+              eachAnswerOnce(static_cast<const AnswerReads*>(what), question, Dependencies::ofDeclaredTypes, [&](const AnswerReads* answer)
+              {
+                for (auto [kindIn, whatIn] : answer->own.uses())
+                  if (kindIn == USE_DeclaredType || kindIn == USE_KeptAnswer)
+                    readersOf[whatIn].push_back({nullptr, nullptr, answer});
+              });
+          }
+      };
       for (auto& [owner, deps] : impl->typeDependencyOwners)
       {
         std::lock_guard l(deps->mutex);
-        for (auto [kind, what] : deps->list.uses())
-          if (kind == USE_DeclaredType)
-            readersOf[what].push_back({owner, deps});
+        note({owner, deps, nullptr}, deps->list);
       }
+    }
+    auto follow = [&](const void* read)
+    {
+      if (auto it = readersOf.find(read); it != readersOf.end())
+        pending.insert(pending.end(), it->second.begin(), it->second.end());
+    };
+    std::unordered_set<const AnswerReads*> answersFollowed;
     while (!pending.empty())
     {
-      auto [owner, deps] = pending.back();
+      auto [owner, deps, answer] = pending.back();
       pending.pop_back();
+      if (answer)
+      {
+        if (answersFollowed.insert(answer).second)
+          follow(answer);
+        continue;
+      }
       if (!types.insert(owner).second && !valuesAnew.erase(owner))
         continue;
       if (!followed(owner))
@@ -8451,12 +8538,11 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
         }
         impl->forgetErrorsOf({deps});
       }
-      if (auto it = readersOf.find(owner); it != readersOf.end())
-        pending.insert(pending.end(), it->second.begin(), it->second.end());
+      follow(owner);
     }
     if (again)
       names = nameReaders(asked, relations, true);
-    wanted = bitsWanted();
+    askAnew();
   }
   // An enumeration's values and the type that holds them, kept as they were computed: those of one that the edit changes are
   // forgotten (forgetEnumerators), any other that read a change is walked again (valuesFollowed) or made from scratch.
@@ -8469,10 +8555,14 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
       kept.insert(kept.end(), shard.reads.begin(), shard.reads.end());
     }
     const Impl::ByteLayoutScope scope;
+    const ReadersAsked ofValues{&names, &types, &lists, true};
+    AnswersAsked<ReadersAsked> inValues(ofValues);
+    inValues.ask(wanted);
     for (const auto& [e, uses] : kept)
       if (!lists.count(e))
         for (const auto& [kind, what] : uses)
           if ((kind == USE_ClassMembers && what != e && lists.count(what)) || (kind == USE_DeclaredType && types.count(what)) ||
+              (kind == USE_KeptAnswer && inValues(what)) ||
               (kind == USE_MeasuredLayout && !lists.empty() && impl->layoutHoldsAny(static_cast<const Ty*>(what), lists, 0)) ||
               (kind == 0 && names.readsName(RecordedName(reinterpret_cast<uintptr_t>(what)))))
           {
@@ -8559,7 +8649,7 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
         bool reads = names.reads(deps->list);
         for (auto [kind, what] : deps->list.uses())
           reads = reads || (kind == USE_DeclaredType && types.count(what)) || (kind == USE_ClassMembers && lists.count(what)) ||
-                  (kind == USE_Instance && reading.count(what));
+                  (kind == USE_Instance && reading.count(what)) || (kind == USE_KeptAnswer && inAnswer(what));
         if (reads)
         {
           if (!layouts)
@@ -8582,9 +8672,12 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
     if (reads(by))
       return placedAnew(scope);
   // (one that this edit put in found the edit's names, but may have read the type that an alias of a changed one had until now)
+  const ReadersAsked ofTypes{nullptr, &types};
+  AnswersAsked<ReadersAsked> readsType(ofTypes);
+  readsType.ask(bitsOf(USE_DeclaredType, types));
   for (auto& [scope, by] : impl->recentPlaceReads)
     for (auto [kind, what] : by.list.uses())
-      if (kind == USE_DeclaredType && types.count(what))
+      if (kind == USE_KeptAnswer ? readsType(what) : kind == USE_DeclaredType && types.count(what))
         return placedAnew(scope);
   // Until 2026-12-29 a parameter told a type while nothing declared Mode, `template<Mode M> i32 count() { return i32(M); }`, stayed one
   // once `using Mode = Kind;` was put in, and `(N::Value) - 1` a subtraction once `namespace N = numbers;` named a namespace whose Value
@@ -8634,7 +8727,7 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
                                        (u.first == USE_DeclaredIn && (ran.count(u.second) || walkedAgain.count(u.second))) ||
                                        (u.first == USE_ClassMembers && lists.count(u.second)) ||
                                        (u.first == USE_DeclaredType && types.count(u.second)) || (u.first == USE_Instance && deduced.count(u.second)) ||
-                                       (u.first == USE_MeasuredLayout && !lists.empty()); });
+                                       (u.first == USE_MeasuredLayout && !lists.empty()); }, wanted);
   }
   for (const std::vector<const Decl*>& shardReading : reading)
     for (const Decl* d : shardReading)
@@ -9343,21 +9436,38 @@ void GlobalScope::Impl::toldStand(DecidedAnew& anew)
   // Who holds one: a unit that was not walked again, or was checked again before the walk that tells another.
   std::mutex foundMutex;
   const Decl* found = nullptr;
+  uint32_t wanted = 0;
+  for (const auto& [told, lambdaTy] : stale)
+    wanted |= Dependencies::bitOf(USE_ClassMembers, told);
+  const uint64_t question = answerQuestions.fetch_add(1, std::memory_order_relaxed) + 1;
+  auto look = [&](uint8_t kind, const void* what)
+  {
+    if (auto it = kind == USE_ClassMembers ? stale.find(what) : stale.end(); it != stale.end())
+    {
+      std::lock_guard l(foundMutex);
+      if (const Decl* closure = it->second->decl; !found || programOrder(closure) < programOrder(found))
+        found = closure;
+    }
+  };
   eachRecord([&](Dependencies& d)
   {
+    if (!d.mayHold(wanted))
+      return;
     std::lock_guard lock(d.mutex);
     for (auto [kind, what] : d.list.uses())
-      if (auto it = kind == USE_ClassMembers ? stale.find(what) : stale.end(); it != stale.end())
-      {
-        std::lock_guard l(foundMutex);
-        if (const Decl* closure = it->second->decl; !found || programOrder(closure) < programOrder(found))
-          found = closure;
-      }
+      if (kind == USE_KeptAnswer)
+        eachAnswerOnce(static_cast<const AnswerReads*>(what), question, wanted, [&](const AnswerReads* answer)
+        {
+          for (auto [kindIn, whatIn] : answer->own.uses())
+            look(kindIn, whatIn);
+        });
+      else
+        look(kind, what);
   });
   if (!found)
   {
     forgetCachedAnswers([&](const CollectedUse& u)
-                        { return (u.first == USE_ClassMembers && stale.count(u.second)) || (u.first == USE_MeasuredLayout && closuresChanged); });
+                        { return (u.first == USE_ClassMembers && stale.count(u.second)) || (u.first == USE_MeasuredLayout && closuresChanged); }, wanted);
     return;
   }
   for (const auto& [told, lambdaTy] : stale)
@@ -9550,12 +9660,12 @@ bool GlobalScope::decisionsStand(const Decisions& before, DecidedAnew& anew, std
     wanted |= Dependencies::bitOf(USE_RanBody, what) | Dependencies::bitOf(USE_DeclaredType, what);
   for (const auto& [what, walk] : ranNow)
     wanted |= Dependencies::bitOf(USE_RanBody, what);
+  const uint64_t question = answerQuestions.fetch_add(1, std::memory_order_relaxed) + 1;
   auto runs = [&](Dependencies& d)
   {
     if (!d.mayHold(wanted))
       return;
-    std::lock_guard lock(d.mutex);
-    for (auto [kind, what] : d.list.uses())
+    auto look = [&](uint8_t kind, const void* what)
     {
       auto it = kind == USE_RanBody || kind == USE_DeclaredType ? ran.find(what) : ran.end();
       const Decl* walk = nullptr;
@@ -9565,12 +9675,22 @@ bool GlobalScope::decisionsStand(const Decisions& before, DecidedAnew& anew, std
       else if (auto now = kind == USE_RanBody ? ranNow.find(what) : ranNow.end(); now != ranNow.end() && !followed.count(&d))
         walk = now->second;
       if (!walk)
-        continue;
+        return;
       std::lock_guard l(foundMutex);
       if (!found || programOrder(walk) < programOrder(found))
         found = walk;
       read = true;
-    }
+    };
+    std::lock_guard lock(d.mutex);
+    for (auto [kind, what] : d.list.uses())
+      if (kind == USE_KeptAnswer) // (the bodies that it ran are in the unit's own list)
+        eachAnswerOnce(static_cast<const AnswerReads*>(what), question, wanted, [&](const AnswerReads* answer)
+        {
+          for (auto [kindIn, whatIn] : answer->own.uses())
+            look(kindIn, whatIn);
+        });
+      else
+        look(kind, what);
   };
   impl->eachRecord(runs);
   {
@@ -9891,7 +10011,7 @@ void GlobalScope::Impl::takeOutLate(std::unordered_set<InstanceRecord*>& drop)
   // and checks it as it is now. Until 2026-12-22 a static_assert that an edit made fail in a function which only a static member's
   // constant runs was no error in the server's build; spec kpp/server_error_in_an_instance_that_only_a_constant_runs)
   forgetCachedAnswers([&](const CollectedUse& u)
-                      { return (u.first == USE_RanBody && bodies.count(u.second)) || (u.first == USE_Instance && records.count(u.second)); });
+                      { return (u.first == USE_RanBody && bodies.count(u.second)) || (u.first == USE_Instance && records.count(u.second)); }, 0);
   std::lock_guard lock(instanceStatsMutex);
   std::erase_if(instanceContributions, [&](const InstanceContribution& c) { return records.count(c.owner) != 0; });
 }
@@ -10449,6 +10569,7 @@ std::pair<size_t, size_t> GlobalScope::lastDrop() const { return {impl->instance
 GlobalScope::DependencyStats GlobalScope::dependencyStats()
 {
   DependencyStats out;
+  const uint64_t question = answerQuestions.fetch_add(1, std::memory_order_relaxed) + 1;
   auto count = [&](Dependencies& d, size_t& units)
   {
     std::lock_guard lock(d.mutex);
@@ -10457,6 +10578,14 @@ GlobalScope::DependencyStats GlobalScope::dependencyStats()
     ++units;
     out.names += d.list.names().size();
     out.uses += d.list.uses().size();
+    for (auto [kind, what] : d.list.uses())
+      if (kind == USE_KeptAnswer)
+        eachAnswerOnce(static_cast<const AnswerReads*>(what), question, ~uint32_t(0), [&](const AnswerReads* answer)
+        {
+          ++out.answers;
+          out.answersNames += answer->own.names().size();
+          out.answersUses += answer->own.uses().size() + answer->told().size();
+        });
   };
   for (Impl::DeclDependencyShard& shard : impl->declDependencies)
   {

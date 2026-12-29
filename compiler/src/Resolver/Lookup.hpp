@@ -672,7 +672,7 @@
     ChainKey key;
     size_t hash;
     Lookup found;
-    std::vector<CollectedUse> uses;
+    const AnswerReads* reads;
     Nesting needed;
   };
   // A shard of answers kept by their keys (keptChain's, the declared types under a substitution declaredTypeOf keeps), read
@@ -849,7 +849,7 @@
     size_t hash;
     std::vector<const Ty*> patterns;
     std::vector<size_t> valueDependent;
-    std::vector<CollectedUse> uses;
+    const AnswerReads* reads;
     Nesting needed;
   };
   KeptShard<PatternsAnswer> patternShards[16];

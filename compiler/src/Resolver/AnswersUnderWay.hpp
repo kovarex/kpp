@@ -17,8 +17,7 @@
     int level = 0;           // the innermost of the computations that cut it, by its level (CachedEvaluation),
     uint64_t evaluation = 0; // and its number (CutsAt)
     std::vector<int> cuts;   // the levels of all of them
-    uint64_t number = 0;     // of its reads (replayUses)
-    std::vector<CollectedUse> uses;
+    const AnswerReads* reads = nullptr;
     Nesting needed;
     bool known = false;
     bool layout = false; // it needed a class's layout (layoutNeeded)
@@ -56,7 +55,7 @@
   {
     BegunUnderWay();
     // Sets `into` to all but the question and the answer. False: it is none that may be kept so.
-    bool ends(AnswerUnderWay& into, const CachedEvaluation& level, const CollectUses& collected, bool known) const;
+    bool ends(AnswerUnderWay& into, KeptReads& kept, const CachedEvaluation& level, CollectUses& collected, bool known) const;
 
     uint64_t clock = cutClock;
     uint64_t cycles = valueCycles;

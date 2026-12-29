@@ -22,7 +22,7 @@ auto GlobalScope::Impl::AnswerUnderWay::tellsWhy() const -> bool
 
 GlobalScope::Impl::BegunUnderWay::BegunUnderWay() : why(constWhy()), unevaluated(constUnevaluated().file), token(constUnevaluated().token) {}
 
-auto GlobalScope::Impl::BegunUnderWay::ends(AnswerUnderWay& into, const CachedEvaluation& level, const CollectUses& collected, bool known) const -> bool
+auto GlobalScope::Impl::BegunUnderWay::ends(AnswerUnderWay& into, KeptReads& kept, const CachedEvaluation& level, CollectUses& collected, bool known) const -> bool
 {
   if (level.levels == 0 || level.levels > maxNestedLevels || level.tripped() || level.lookupCutFromOutside())
     return false;
@@ -44,11 +44,9 @@ auto GlobalScope::Impl::BegunUnderWay::ends(AnswerUnderWay& into, const CachedEv
   }
   else if (known)
     return false; // (a cache's, or none's for a reason of its own)
-  static thread_local uint64_t numbers = 0;
   into.level = into.cuts.empty() ? 1 : into.cuts.front();
   into.evaluation = cutsAt(into.level).evaluation;
-  into.number = ++numbers;
-  into.uses = collected.uses;
+  into.reads = collected.keep(kept);
   into.needed = level.needed();
   into.known = known;
   into.layout = layoutNeeded;
@@ -112,6 +110,6 @@ auto GlobalScope::Impl::replayUnderWay(const AnswerUnderWay& answer) -> bool
     constWhy() = answer.why;
     constUnevaluated() = ConstWhere{answer.unevaluated, answer.token};
   }
-  replayUses(answer.uses, reinterpret_cast<const void*>(uintptr_t(answer.number * 2 + 1)));
+  replayUses(answer.reads);
   return cachedNestingFits(answer.needed);
 }

@@ -98,7 +98,7 @@ auto GlobalScope::Impl::readUnder(const Decl* d, const Decl* ownFunction) -> voi
   for (const Decl* p = d->parent; p; p = p->parent)
     if (p->kind == NodeKind::FunctionDecl)
       around = p;
-  if (CollectedUse u{USE_DeclaredIn, around}; around && !collectedAlready(u))
+  if (CollectedUse u{USE_DeclaredIn, around}; around && !takenHere(u))
     collect(u);
 }
 
@@ -209,21 +209,18 @@ GlobalScope::EnumeratorReads::~EnumeratorReads()
   if (!noted)
     return;
   // (The names found in a class's scope alone: one found by its symbol is also every other enumeration's enumerator of that
-  // name, and who names an enumerator that an edit changes is found through its walk.)
-  auto read = [](const CollectedUse& u)
-  {
-    return u.first == USE_ClassMembers || u.first == USE_MeasuredLayout || u.first == USE_DeclaredType ||
-           (u.first == 0 && isMemberName(RecordedName(reinterpret_cast<uintptr_t>(u.second))));
-  };
-  const std::vector<CollectedUse>& uses = noted->reads.uses;
-  if (std::none_of(uses.begin(), uses.end(), read))
+  // name, and who names an enumerator that an edit changes is found through its walk. An edit asks the same of what the kept answers read
+  // that they asked: ReadersAsked::membersAlone.)
+  std::vector<CollectedUse> found;
+  for (const CollectedUse& u : noted->reads.collected())
+    if (u.first == USE_ClassMembers || u.first == USE_MeasuredLayout || u.first == USE_DeclaredType || u.first == USE_KeptAnswer ||
+        (u.first == 0 && isMemberName(RecordedName(reinterpret_cast<uintptr_t>(u.second)))))
+      found.push_back(u);
+  if (found.empty())
     return;
   Impl::EnumerationReadsShard& shard = noted->impl->enumerationReadsOf(noted->e);
   std::lock_guard lock(shard.mutex);
-  std::set<CollectedUse>& kept = shard.reads[noted->e];
-  for (const CollectedUse& u : uses)
-    if (read(u))
-      kept.insert(u);
+  shard.reads[noted->e].insert(found.begin(), found.end());
 }
 
 // (the measurements of the class codegen lays out on this thread, the innermost: GlobalScope::MeasuredLayouts)
@@ -260,7 +257,7 @@ auto GlobalScope::Impl::useCopy(const void* copy) -> void
     ranInChecker(copy);
   else if (h->used)
     h->used(copy);
-  if (usesCollector && !collectedAlready({USE_UsedCopy, copy}))
+  if (usesCollector && !takenHere({USE_UsedCopy, copy}))
     collect({USE_UsedCopy, copy});
 }
 
@@ -365,68 +362,49 @@ auto GlobalScope::Impl::ranInChecker(const void* copy) -> void
   slot = {copy, byWhich, number};
 }
 
-auto GlobalScope::Impl::forgetCachedAnswers(const std::function<bool(const CollectedUse&)>& changed) -> void
+auto GlobalScope::Impl::forgetCachedAnswers(const std::function<bool(const CollectedUse&)>& changed, uint32_t wanted) -> void
 {
   forgetKeptAnswers(); // (all of them: what they read is names, scopes and declarations, which an edit changes)
-  forgetComputedAnswers(changed);
+  forgetComputedAnswers(changed, wanted);
 }
 
 auto GlobalScope::Impl::forgetAnswersOf(const std::unordered_set<const void*>& instances) -> void
 {
-  forgetComputedAnswers([&](const CollectedUse& u) { return (u.first == USE_Instance || u.first == USE_ClassInstance) && instances.count(u.second); });
+  forgetComputedAnswers([&](const CollectedUse& u) { return (u.first == USE_Instance || u.first == USE_ClassInstance) && instances.count(u.second); }, 0);
 }
 
-auto GlobalScope::Impl::forgetComputedAnswers(const std::function<bool(const CollectedUse&)>& changed) -> void
+auto GlobalScope::Impl::forgetComputedAnswers(const std::function<bool(const CollectedUse&)>& changed, uint32_t wanted) -> void
 {
-  auto meets = [&](const std::vector<CollectedUse>& uses)
+  struct Changed
   {
-    for (const CollectedUse& u : uses)
-      if (changed(u))
+    bool names() const { return true; }
+    bool name(RecordedName n) const { return of({0, reinterpret_cast<const void*>(uintptr_t(n))}); }
+    bool use(uint8_t kind, const void* what) const { return of({kind, what}); }
+
+    const std::function<bool(const CollectedUse&)>& of;
+  } const asked{changed};
+  AnswersAsked<Changed> read(asked);
+  read.ask(wanted);
+  auto meets = [&](const AnswerReads* reads)
+  {
+    if (!reads)
+      return false;
+    for (uint64_t u : reads->told())
+      if (changed(unpackedUse(u)))
         return true;
-    return false;
+    return read(reads);
   };
-  // Every cache's shards, on the machine's threads: the game's answers read so much that asking about each of their uses took
-  // 0.03 s of an edit that added a function, on one.
-  std::vector<std::function<void()>> parts;
-  auto forgetIn = [&](auto& shards, auto forget)
+  eachAnswerShard([&](auto& answers, auto readsOf)
   {
-    for (auto& shard : shards)
-      parts.push_back([&shard, forget]
-      {
-        std::unique_lock lock(shard.mutex);
-        forget(shard);
-      });
-  };
-  auto answers = [&](auto& shard) { std::erase_if(shard.answers, [&](const auto& e) { return meets(e.second.uses); }); };
-  for (ConstantCache* cache : {&memberConstants, &variableTemplateValues})
-    forgetIn(cache->shards, answers);
-  forgetIn(keptCalls.shards, answers);
-  forgetIn(specializationShards, answers);
-  forgetIn(constLayouts, [&](ConstLayoutShard& shard) { std::erase_if(shard.layouts, [&](const auto& e) { return meets(e.second->uses); }); });
-  for (ConstAnswers* kept : {&copyRunsCode, &hasConstructorTemplate, &assignRunsCode, &declaresOtherAssignment, &holdsMutable})
-    forgetIn(kept->shards, answers);
-  forgetIn(directBasesShards, [&](DirectBasesShard& shard)
-  {
-    std::erase_if(shard.answers, [&](const auto& e)
+    std::erase_if(answers, [&](const auto& e)
     {
-      const bool forgotten = meets(e.second.uses);
-      if (forgotten)
-        std::atomic_ref<const void*>(e.first.first->derived.bases).store(nullptr, std::memory_order_relaxed);
+      const bool forgotten = meets(readsOf(e));
+      if constexpr (std::is_same_v<std::decay_t<decltype(e.second)>, DirectBases>)
+        if (forgotten)
+          std::atomic_ref<const void*>(e.first.first->derived.bases).store(nullptr, std::memory_order_relaxed);
       return forgotten;
     });
   });
-  forgetIn(traitShards, [&](TraitShard& shard)
-  {
-    for (auto it = shard.uses.begin(); it != shard.uses.end();)
-      if (meets(it->second))
-      {
-        shard.answers.erase(it->first);
-        it = shard.uses.erase(it);
-      }
-      else
-        ++it;
-  });
-  parallelFor(parts.size(), std::max(1u, std::thread::hardware_concurrency()), [&](size_t i) { parts[i](); });
   for (const Ty* t : std::exchange(basesEndKept, {}))
     std::atomic_ref<uint8_t>(t->basesEnd).store(0, std::memory_order_relaxed);
   constLayoutsNumber = ++constLayoutNumbers; // (no thread's constLayoutOf or constAnswer answers with one now)
@@ -434,8 +412,166 @@ auto GlobalScope::Impl::forgetComputedAnswers(const std::function<bool(const Col
   uncachedConstLayouts.clear(); // (no asker finds one again)
 }
 
-auto GlobalScope::Impl::replayUses(const std::vector<CollectedUse>& uses, const void* of) -> void
+// (on every thread: the game's answers read so much that asking about each of their uses took 0.03 s of an edit that added a function, on one)
+template<typename F>
+auto GlobalScope::Impl::eachAnswerShard(const F& each) -> void
 {
+  std::vector<std::function<void()>> parts;
+  auto with = [&](auto& shards)
+  {
+    for (auto& shard : shards)
+      parts.push_back([&shard, &each]
+      {
+        std::unique_lock lock(shard.mutex);
+        if constexpr (requires { shard.layouts; })
+          each(shard.layouts, [](const auto& e) { return e.second->reads; });
+        else
+          each(shard.answers, [](const auto& e) { return e.second.reads; });
+      });
+  };
+  for (ConstantCache* cache : {&memberConstants, &variableTemplateValues})
+    with(cache->shards);
+  with(keptCalls.shards);
+  with(specializationShards);
+  with(constLayouts);
+  for (ConstAnswers* kept : {&copyRunsCode, &hasConstructorTemplate, &assignRunsCode, &declaresOtherAssignment, &holdsMutable})
+    with(kept->shards);
+  with(directBasesShards);
+  with(traitShards);
+  parallelFor(parts.size(), std::max(1u, std::thread::hardware_concurrency()), [&](size_t i) { parts[i](); });
+}
+
+auto GlobalScope::Impl::releaseReads(bool always) -> void
+{
+  if (!always && keptReads.count() < keptReads.left + keptReads.left / 2 + 65536)
+    return;
+  const uint64_t question = answerQuestions.fetch_add(1, std::memory_order_relaxed) + 1;
+  auto named = [&](const AnswerReads* reads)
+  {
+    if (reads)
+      eachAnswerOnce(reads, question, ~uint32_t(0), [](const AnswerReads*) {});
+  };
+  auto ofUnit = [&](Dependencies& unit)
+  {
+    std::lock_guard lock(unit.mutex);
+    for (auto [kind, what] : unit.list.uses())
+      if (kind == USE_KeptAnswer)
+        named(static_cast<const AnswerReads*>(what));
+  };
+  // (Not the units that edits took out, which are kept for their addresses alone: forgottenUnits, droppedInstances, droppedClasses.)
+  eachRecord(ofUnit);
+  for (Dependencies* unit : {&underlyingReads, &fieldCheckUnit, &conditionUnit})
+    ofUnit(*unit);
+  for (auto* places : {&placeReads, &recentPlaceReads})
+    for (auto& [scope, unit] : *places)
+      ofUnit(unit);
+  {
+    std::lock_guard lock(layoutRecordsMutex);
+    for (auto& [type, unit] : layoutRecords)
+      ofUnit(*unit);
+  }
+  eachAnswerShard([&](auto& answers, auto readsOf)
+  {
+    for (const auto& e : answers)
+      named(readsOf(e));
+  });
+  {
+    std::lock_guard lock(constLayoutsMutex);
+    for (const std::shared_ptr<ConstClassLayout>& layout : uncachedConstLayouts)
+      named(layout->reads);
+  }
+  for (EnumerationReadsShard& shard : enumerationReads)
+  {
+    std::lock_guard lock(shard.mutex);
+    for (const auto& [e, uses] : shard.reads)
+      for (const auto& [kind, what] : uses)
+        if (kind == USE_KeptAnswer)
+          named(static_cast<const AnswerReads*>(what));
+  }
+  // (what releaseKeptAnswers left)
+  auto kept = [&](auto& shards)
+  {
+    for (auto& shard : shards)
+    {
+      std::lock_guard lock(shard.mutex);
+      for (const auto& answer : shard.answers)
+        named(answer->reads);
+    }
+  };
+  kept(chainShards);
+  kept(declaredShards);
+  kept(specialShards);
+  kept(useShards);
+  kept(askedShards);
+  kept(patternShards);
+  keptReads.freeUnmet(question);
+}
+
+// (own: a name for each time that one was met, of which most are the last ones again, and uses likewise)
+const AnswerReads* CollectUses::keep(KeptReads& kept)
+{
+  if (uses.empty() || (made && uses.size() == madeSize))
+    return uses.empty() ? nullptr : made;
+  static thread_local DependencyList own;
+  static thread_local std::vector<uint64_t> told;
+  own.names.clear();
+  own.uses.clear();
+  told.clear();
+  for (const auto& [kind, what] : uses)
+    if (kind == 0)
+      own.names.push_back(RecordedName(reinterpret_cast<uintptr_t>(what)));
+    else
+      (toldToEach(kind, what) ? told : own.uses).push_back(packedUse(kind, what));
+  own.tidy();
+  // (each once, where it was met first)
+  if (told.size() > 1)
+  {
+    static thread_local std::vector<std::pair<uint64_t, size_t>> places;
+    places.clear();
+    for (size_t i = 0; i < told.size(); ++i)
+      places.push_back({told[i], i});
+    std::sort(places.begin(), places.end());
+    const auto again = std::unique(places.begin(), places.end(), [](const auto& a, const auto& b) { return a.first == b.first; });
+    if (again != places.end())
+    {
+      places.erase(again, places.end());
+      std::sort(places.begin(), places.end(), [](const auto& a, const auto& b) { return a.second < b.second; });
+      told.clear();
+      for (const auto& [use, place] : places)
+        told.push_back(use);
+    }
+  }
+  uint32_t bits = 0;
+  for (RecordedName n : own.names)
+    bits |= Dependencies::bitOf(n);
+  for (uint64_t u : own.uses)
+  {
+    const auto [kind, what] = unpackedUse(u);
+    bits |= Dependencies::bitOf(kind, what);
+  }
+  const bool few = own.names.size() + own.uses.size() <= 8;
+  made = kept.keep(AnswerReads::make(PackedReads(own.names, own.uses), bits, few, told));
+  // (each once here too, so that the list has another length with whatever is read from now on)
+  uses.clear();
+  for (uint64_t u : told)
+    uses.push_back(unpackedUse(u));
+  if (!few)
+    uses.push_back({USE_KeptAnswer, made});
+  else
+  {
+    for (RecordedName n : own.names)
+      uses.push_back({0, reinterpret_cast<const void*>(uintptr_t(n))});
+    for (uint64_t u : own.uses)
+      uses.push_back(unpackedUse(u));
+  }
+  madeSize = uses.size();
+  return made;
+}
+
+auto GlobalScope::Impl::replayUses(const AnswerReads* reads) -> void
+{
+  if (!reads)
+    return;
   // (a run's use is a function's body, a constant's initializer or an enumerator's written value, by its declaration)
   auto ran = [&](const void* what)
   {
@@ -451,8 +587,8 @@ auto GlobalScope::Impl::replayUses(const std::vector<CollectedUse>& uses, const 
   };
   if (!recordingDependencies)
   {
-    for (const auto& [kind, what] : uses)
-      if (kind == USE_RanBody)
+    for (uint64_t u : reads->told())
+      if (const auto [kind, what] = unpackedUse(u); kind == USE_RanBody)
         ran(what); // (the bodies alone: recordUse)
       else if (kind == USE_MeasuredLayout)
         measuredLayout(static_cast<const Ty*>(what)); // (and the layouts: collectMeasured)
@@ -463,16 +599,16 @@ auto GlobalScope::Impl::replayUses(const std::vector<CollectedUse>& uses, const 
     return;
   }
   // (names and uses that this unit and collection took from it already: nothing is new, and no one else is told of them)
-  if (!constHooks() && !layoutsUnderWay && !measuredInto && replayedWhole(uses, of))
+  if (!constHooks() && !layoutsUnderWay && !measuredInto && replayedWhole(reads))
     return;
   bool told = false;
-  for (const auto& [kind, what] : uses)
-    if (kind == USE_RanBody)
+  for (uint64_t u : reads->told())
+    if (const auto [kind, what] = unpackedUse(u); kind == USE_RanBody)
     {
       ran(what);
       told = true;
     }
-    else if (kind == USE_ClassMembers && layoutsUnderWay && static_cast<const Decl*>(what)->kind == NodeKind::EnumDecl)
+    else if (kind == USE_ClassMembers && layoutsUnderWay) // (of an enumeration: toldToEach)
     {
       // (a cached declared type that read an enumeration's enumerators, asked by a layout: enumeratorsRead's note)
       std::lock_guard lock(membersOutsideMutex);
@@ -495,7 +631,7 @@ auto GlobalScope::Impl::replayUses(const std::vector<CollectedUse>& uses, const 
       lookInto(static_cast<const Ty*>(what));
       told = told || !TypeTable::isLookedInto(static_cast<const Ty*>(what)); // (left again: the unit's next asker may be another)
     }
-  replayCollected(uses, told, of);
+  replayCollected(reads, told);
 }
 
 auto GlobalScope::Impl::tookValue(const TakenValue& taken) -> void
@@ -531,7 +667,7 @@ auto GlobalScope::Impl::measuredLayout(const Ty* t) -> void
 
 auto GlobalScope::Impl::collectMeasured(const Ty* t) -> void
 {
-  if (usesCollector && !collectedAlready({USE_MeasuredLayout, t}))
+  if (usesCollector && !takenHere({USE_MeasuredLayout, t}))
     collect({USE_MeasuredLayout, t});
   if (measuredInto && std::find(measuredInto->begin(), measuredInto->end(), t) == measuredInto->end())
     measuredInto->push_back(t);
@@ -6557,7 +6693,7 @@ auto GlobalScope::Impl::constLayoutOf(const Ty* t, int /*depth*/) -> const Const
   }
   if (kept)
   {
-    replayUses(kept->uses);
+    replayUses(kept->reads);
     return kept->ok && cachedNestingFits(kept->needed) ? kept : nullptr;
   }
   auto layout = std::make_shared<ConstClassLayout>();
@@ -6629,10 +6765,10 @@ auto GlobalScope::Impl::constLayoutOf(const Ty* t, int /*depth*/) -> const Const
       layout->fieldBits.push_back(bits);
     }
   }
-  layout->uses = collected.uses;
   layout->needed = evaluation.needed();
   if (evaluation.tripped())
     return nullptr;
+  layout->reads = collected.keep(keptReads);
   if (evaluation.cutFromOutside())
   {
     std::lock_guard lock(constLayoutsMutex);
@@ -7178,7 +7314,7 @@ auto GlobalScope::Impl::constAnswer(ConstAnswers& of, const Ty* t, const std::fu
   if (answer)
   {
     last = {constLayoutsNumber, &of, t, answer};
-    replayUses(answer->uses);
+    replayUses(answer->reads);
     return !cachedNestingFits(answer->needed) || answer->value;
   }
   CollectUses collected;
@@ -7188,8 +7324,9 @@ auto GlobalScope::Impl::constAnswer(ConstAnswers& of, const Ty* t, const std::fu
     return true;
   if (!evaluation.cutFromOutside())
   {
+    const AnswerReads* reads = collected.keep(keptReads);
     std::unique_lock lock(shard.mutex);
-    shard.answers.try_emplace(t, ConstAnswer{*value, evaluation.needed(), collected.uses});
+    shard.answers.try_emplace(t, ConstAnswer{*value, evaluation.needed(), reads});
   }
   return *value;
 }
@@ -15928,7 +16065,7 @@ auto GlobalScope::Impl::constRun(FunctionDecl* f, const std::vector<ConstValue>&
     return constRunCall(f, args, fctx, self, places, categories, selfPlace, returnPlace);
   if (const KeptCall* kept = keptCalls.find(key); kept && keptCallFits(*kept))
   {
-    replayUses(kept->uses);
+    replayUses(kept->reads);
     if (kept->placeRan >= 0)
       setCallPlaceRan(kept->placeRan != 0);
     return kept->value;
@@ -16038,7 +16175,7 @@ auto GlobalScope::Impl::constRun(FunctionDecl* f, const std::vector<ConstValue>&
     if (!plain)
       return r;
   }
-  KeptCall kept{*r, collected.uses, {deepestNames - run.names, deepestCalls - run.calls, deepestLevels - run.levels}, constSteps() - run.steps,
+  KeptCall kept{*r, collected.keep(keptReads), {deepestNames - run.names, deepestCalls - run.calls, deepestLevels - run.levels}, constSteps() - run.steps,
                 constValuesMade() - run.made, int8_t(placeRanWrites != run.writes ? constCallPlaceRan : -1)};
   keptCalls.keep(std::move(key), std::move(kept));
   return r;

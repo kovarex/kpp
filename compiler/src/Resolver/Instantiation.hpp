@@ -323,7 +323,7 @@
   struct DirectBases
   {
     std::vector<ClassBase> bases;
-    std::vector<CollectedUse> uses;
+    const AnswerReads* reads;
     Nesting needed;
     const Scope* cls;
   };
@@ -899,7 +899,7 @@
     bool exact; // a static_assert's (exactLayoutOnly)
     size_t hash;
     const Ty* type;
-    std::vector<CollectedUse> uses;
+    const AnswerReads* reads;
     Nesting needed;
   };
   static size_t declaredHash(const Decl* d, const Subst& s, bool exact);
@@ -1494,8 +1494,8 @@
   struct Specialization
   {
     const Ty* type;
-    std::vector<CollectedUse> uses; // what matching it read (a constant argument's bodies run, ...)
-    Nesting needed;                 // how much deeper matching it nested (CachedEvaluation)
+    const AnswerReads* reads; // what matching it read (a constant argument's bodies run, ...)
+    Nesting needed;           // how much deeper matching it nested (CachedEvaluation)
   };
   struct SpecializationShard
   {
@@ -1509,7 +1509,7 @@
   }
   // The answer cached for t (none: not cached), and one kept.
   const Specialization* cachedSpecialization(const Ty* t);
-  void cacheSpecialization(const Ty* t, const Ty* type, const std::vector<CollectedUse>& uses, Nesting needed);
+  void cacheSpecialization(const Ty* t, const Ty* type, const AnswerReads* reads, Nesting needed);
 
   // instance: a classTy without arguments is the template's instance for none, `Tup<Ts...>` with Ts empty, for which
   // `template<> struct Tup<>` is; else it is the template itself, as a template template argument is one. (Until

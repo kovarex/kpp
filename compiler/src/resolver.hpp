@@ -701,11 +701,12 @@ public:
   // another instance's, a probe's) asked for it first: added to the files' to make the totals.
   ResolveStats instanceStats();
   // What the units of the front end's work recorded they read (docs/compile-speed.md, "The dependency
-  // record"): how many units of each kind, and their names and uses in all.
+  // record"): how many units of each kind, and their names and uses in all; and how many cached answers they name, with theirs.
   struct DependencyStats
   {
     size_t walks = 0, declaredTypes = 0, instances = 0, classInstances = 0, scopes = 0;
     size_t names = 0, uses = 0;
+    size_t answers = 0, answersNames = 0, answersUses = 0;
   };
   DependencyStats dependencyStats();
   // Whether the resolve records them (before resolveAll; a compile server's builds do).
@@ -752,8 +753,9 @@ public:
   // Checks the conditions that the parser decided by their text (ParsedFile::declarationConditions): each build's, again after an
   // edit that changed a declaration.
   void checkDeclarationConditions(const std::vector<std::unique_ptr<ParsedFile>>& files);
-  // A compile server's build has answered its client: what it leaves of the answers kept while it ran goes (Impl::releaseKeptAnswers).
-  void releaseAnswers();
+  // A compile server's build has answered its client: what it leaves of the answers kept while it ran goes (Impl::releaseKeptAnswers), and
+  // what computing answers read that nothing names any more (Impl::releaseReads; verify: --verify-incremental's, however little that is).
+  void releaseAnswers(bool verify);
   void beginRewalk(bool further = false); // (further: a further round of the same edit's)
   bool endRewalk(std::string& why, std::vector<const Decl*>& instancesOf, std::vector<const Ty*>& droppedClasses, DecidedAnew& anew);
   void forgetWalks(const ParsedFile& file);

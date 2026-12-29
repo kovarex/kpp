@@ -660,7 +660,7 @@ auto GlobalScope::Impl::toldOfUse(const TemplateUse& use, UseAsked asked, const 
   const bool keep = !(exact && constHooks()) && answersKept.load(std::memory_order_relaxed) && !declaredInFunction(use.of);
   if (const UseAnswer* hit = keep ? shard.find(hash, same) : nullptr)
   {
-    replayUses(hit->uses);
+    replayUses(hit->reads);
     return cachedNestingFits(hit->needed) ? hit->told : cut;
   }
   for (const UseInProgress& u : usesInProgress)
@@ -680,7 +680,7 @@ auto GlobalScope::Impl::toldOfUse(const TemplateUse& use, UseAsked asked, const 
   compute(told);
   usesInProgress.pop_back();
   if (keep && !level.tripped() && !level.cutFromOutside() && !level.lookupCutFromOutside() && valueCycles == cycles && !(exact && layoutNeeded))
-    shard.keep(std::make_unique<UseAnswer>(UseAnswer{use.of, use.subst, use.written, asked, exact, hash, told, collected.uses, level.needed()}), same);
+    shard.keep(std::make_unique<UseAnswer>(UseAnswer{use.of, use.subst, use.written, asked, exact, hash, told, collected.keep(keptReads), level.needed()}), same);
   return told;
 }
 
@@ -1878,20 +1878,19 @@ auto GlobalScope::Impl::traitValue(std::string_view name, const std::vector<cons
       h->trait(name, a, *answer);
     return answer;
   };
-  std::optional<bool> kept;
+  const TraitShard::Answer* kept = nullptr;
   {
     std::shared_lock lock(shard.mutex);
     if (auto it = shard.answers.find(key.text); it != shard.answers.end())
-    {
-      if (auto u = shard.uses.find(key.text); u != shard.uses.end())
-        replayUses(u->second);
-      if (!cachedNestingFits(it->second.needed))
-        return std::nullopt;
-      kept = it->second.value;
-    }
+      kept = &it->second; // (its reads replayed after the lock is let go, as memberConstants' are)
   }
   if (kept)
-    return told(kept, true);
+  {
+    replayUses(kept->reads);
+    if (!cachedNestingFits(kept->needed))
+      return std::nullopt;
+    return told(kept->value, true);
+  }
   CollectUses collected;
   CachedEvaluation evaluation;
   if (!evaluation.ok)
@@ -1902,11 +1901,10 @@ auto GlobalScope::Impl::traitValue(std::string_view name, const std::vector<cons
   const bool keeps = answer && !evaluation.cutFromOutside();
   if (keeps)
   {
-    std::erase_if(collected.uses, [](const CollectedUse& u) { return u.first == USE_TakenValue; }); // (its own stands for those it took)
+    collected.forget(USE_TakenValue); // (its own stands for those it took)
+    const TraitShard::Answer found{*answer, evaluation.needed(), collected.keep(keptReads)};
     std::unique_lock lock(shard.mutex);
-    if (!collected.uses.empty())
-      shard.uses.emplace(std::string(key.text), collected.uses);
-    shard.answers.emplace(std::string(key.text), TraitShard::Answer{*answer, evaluation.needed()});
+    shard.answers.emplace(std::string(key.text), found);
   }
   return told(answer, keeps);
 }
@@ -2801,7 +2799,7 @@ auto GlobalScope::Impl::specialMembersOf(ClassDecl* def, const Ty* of) -> Specia
   const auto same = [&](const SpecialAnswer& a) { return a.of == cls && a.def == def && a.exact == exact; };
   if (const SpecialAnswer* hit = shard.find(hash, same))
   {
-    replayUses(hit->uses);
+    replayUses(hit->reads);
     return cachedNestingFits(hit->needed) ? hit->members : computeSpecialMembers(def, of, undecided);
   }
   LayoutOfItsOwn layout;
@@ -2811,7 +2809,7 @@ auto GlobalScope::Impl::specialMembersOf(ClassDecl* def, const Ty* of) -> Specia
   const SpecialMembers members = computeSpecialMembers(def, of, undecided);
   if (level.ok && !undecided && !level.tripped() && !level.cutFromOutside() && !level.lookupCutFromOutside() && valueCycles == cycles &&
       !(exact && layoutNeeded))
-    shard.keep(std::make_unique<SpecialAnswer>(SpecialAnswer{def, cls, exact, hash, members, collected.uses, level.needed()}), same);
+    shard.keep(std::make_unique<SpecialAnswer>(SpecialAnswer{def, cls, exact, hash, members, collected.keep(keptReads), level.needed()}), same);
   return members;
 }
 

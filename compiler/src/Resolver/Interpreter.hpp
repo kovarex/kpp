@@ -86,22 +86,30 @@
   // The cached answers whose collected reads meet a change (the evaluator's, the trait answers,
   // the specialisation cache): forgotten, computed again by whoever asks next (every unit that read
   // one had them replayed, and is found by its own record).
-  void forgetCachedAnswers(const std::function<bool(const CollectedUse&)>& changed);
+  // (wanted: the bits, Dependencies::bitOf, of the names, declared types and member lists that it is true for; 0: none of those is asked for)
+  void forgetCachedAnswers(const std::function<bool(const CollectedUse&)>& changed, uint32_t wanted);
   // Those whose computation ran or read one of these instances (their records), which are taken out or copied anew: another
   // asker is not to be told of the old copy, by which nothing wrong counts any more.
   void forgetAnswersOf(const std::unordered_set<const void*>& instances);
-  void forgetComputedAnswers(const std::function<bool(const CollectedUse&)>& changed); // (both)
+  void forgetComputedAnswers(const std::function<bool(const CollectedUse&)>& changed, uint32_t wanted); // (both)
+  // each(answers, readsOf) for every shard of these answers, under its lock, on the machine's threads.
+  template<typename F>
+  void eachAnswerShard(const F& each);
+  // Frees the reads that no kept answer and no unit's record names any more (KeptReads), once those made since the last time are half as
+  // many as it left: a build from scratch leaves the ones of the answers that go with it (releaseKeptAnswers), an edit the ones of what it
+  // walked again. always: every time, as --verify-incremental has it.
+  void releaseReads(bool always);
 
   // A cached answer's collected reads replayed (replayCollected), its body runs through ranBody, its constants' initializers
   // read through readInitializer, the values it took through tookValue, the instances it left through lookInto.
-  void replayUses(const std::vector<CollectedUse>& uses, const void* of = nullptr); // (of: replayCollected's)
+  void replayUses(const AnswerReads* reads);
   // The instance t is looked into for whoever asks (TypeTable::lookInto). Where that leaves it, a cached answer that is being computed
   // tells its later askers. Until 2026-12-28 it did not: a static_assert that fails, in a class that a requires clause looks into, was
   // not reported for the call that asks the clause where an expansion's pattern without elements had asked it first, SILENT (spec
   // templates/a_class_that_a_check_leaves_is_looked_into_for_the_next_that_asks_is_error).
   void lookInto(const Ty* t)
   {
-    if (types.lookInto(t) && usesCollector && !collectedAlready({USE_LeftInstance, t}))
+    if (types.lookInto(t) && usesCollector && !takenHere({USE_LeftInstance, t}))
       collect({USE_LeftInstance, t});
   }
   // A value that a cached answer's computation took (USE_TakenValue), for an asker it answers: into a collection around it, and told to
@@ -886,8 +894,8 @@
     // A member is an anonymous struct or union: its field is null, its type that class's, its
     // members reached through it (constFieldPath). No aggregate initialization goes through one.
     bool anonymous = false;
-    std::vector<CollectedUse> uses; // what computing it read (a recording build's): replayed to each asker
-    Nesting needed;                 // how much deeper computing it nested (CachedEvaluation)
+    const AnswerReads* reads = nullptr; // what computing it read (null: nothing), replayed to each asker (replayUses)
+    Nesting needed;                     // how much deeper computing it nested (CachedEvaluation)
   };
 
   // A field no initializer of an aggregate names: an unnamed bit field (`int : 0;`), padding.
@@ -937,7 +945,7 @@
   {
     bool value;
     Nesting needed; // how much deeper computing it nested (CachedEvaluation)
-    std::vector<CollectedUse> uses;
+    const AnswerReads* reads;
   };
   struct ConstAnswerShard
   {

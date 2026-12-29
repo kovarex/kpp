@@ -680,6 +680,7 @@ void reportResolve(Build& build)
     GlobalScope::DependencyStats deps = global.dependencyStats();
     report("dependencies: %zu walks, %zu declared types, %zu instances, %zu class instances, %zu scopes' relations; %zu names and %zu uses recorded\n",
            deps.walks, deps.declaredTypes, deps.instances, deps.classInstances, deps.scopes, deps.names, deps.uses);
+    report("  and what they read through %zu cached answers: %zu names and %zu uses\n", deps.answers, deps.answersNames, deps.answersUses);
   }
   auto placeOf = [&](const ResolveStats::Where& w) -> std::string
   {

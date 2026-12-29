@@ -760,7 +760,7 @@
     int number;
     size_t hash;
     bool holds;
-    std::vector<CollectedUse> uses;
+    const AnswerReads* reads;
     Nesting needed;
   };
   KeptShard<AskedAnswer> askedShards[64];
@@ -783,7 +783,7 @@
     const auto same = [&](const AskedAnswer& a) { return a.same(asked); };
     if (const AskedAnswer* hit = shard.find(hash, same); hit && cachedNestingFits(hit->needed))
     {
-      replayUses(hit->uses);
+      replayUses(hit->reads);
       return hit->holds;
     }
     if (!usesCollector && initializerChecked())
@@ -803,7 +803,7 @@
     const std::optional<bool> holds = answer;
     if (holds && level.ok && !level.tripped() && !level.cutFromOutside() && !level.lookupCutFromOutside() && valueCycles == cycles)
       shard.keep(std::make_unique<AskedAnswer>(AskedAnswer{asked.question, asked.of, asked.subst ? *asked.subst : Subst{}, asked.to,
-                                                           asked.number, hash, *holds, collected.uses, level.needed()}), same);
+                                                           asked.number, hash, *holds, collected.keep(keptReads), level.needed()}), same);
     return answer;
   }
   // The call operator of a closure type whose lambda has constraints (`[](Small auto x)`, a requires clause) or is a template whose

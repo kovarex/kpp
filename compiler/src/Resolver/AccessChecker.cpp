@@ -3481,7 +3481,7 @@ auto GlobalScope::Impl::constantNamedAlone(Decl* d, const TypeContext& ctx, int 
   struct Answer
   {
     std::optional<ConstValue> value;
-    std::vector<CollectedUse> uses;
+    const AnswerReads* reads;
     Nesting needed;
   };
   using Answers = std::map<std::vector<const void*>, Answer>;
@@ -3492,7 +3492,7 @@ auto GlobalScope::Impl::constantNamedAlone(Decl* d, const TypeContext& ctx, int 
     kept = &mine;
   if (auto it = kept->find(key); it != kept->end())
   {
-    replayUses(it->second.uses);
+    replayUses(it->second.reads);
     return cachedNestingFits(it->second.needed) ? it->second.value : std::nullopt;
   }
   CollectUses collected;
@@ -3502,7 +3502,7 @@ auto GlobalScope::Impl::constantNamedAlone(Decl* d, const TypeContext& ctx, int 
     return std::nullopt;
   std::optional<ConstValue> v = constValueOfDecl(d, ctx, depth);
   if (!evaluation.tripped() && !evaluation.cutFromOutside() && !(exactLayoutOnly && layoutNeeded))
-    kept->emplace(std::move(key), Answer{v, collected.uses, evaluation.needed()});
+    kept->emplace(std::move(key), Answer{v, collected.keep(keptReads), evaluation.needed()});
   return v;
 }
 
@@ -3532,7 +3532,7 @@ auto GlobalScope::Impl::memberConstant(Decl* d, const TypeContext& ctx, const Su
     key.push_back(&inStaticAssert);
   if (const MemberConstant* hit = memberConstants.find(key))
   {
-    replayUses(hit->uses);
+    replayUses(hit->reads);
     if (!cachedNestingFits(hit->needed))
       return std::nullopt;
     return hit->value;
@@ -3546,6 +3546,6 @@ auto GlobalScope::Impl::memberConstant(Decl* d, const TypeContext& ctx, const Su
   if (evaluation.tripped())
     return std::nullopt;
   if (v && !evaluation.cutFromOutside() && !(exact && layoutNeeded))
-    memberConstants.keep(std::move(key), *v, collected.uses, evaluation.needed());
+    memberConstants.keep(std::move(key), *v, collected.keep(keptReads), evaluation.needed());
   return v;
 }

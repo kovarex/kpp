@@ -1189,14 +1189,14 @@ auto GlobalScope::Impl::writtenBases(const Ty* t, Scope* cls, int depth, const B
   }
   if (kept)
   {
-    replayUses(kept->uses);
+    replayUses(kept->reads);
     if (cachedNestingFits(kept->needed))
       out.list = kept->bases;
     else
       out.known = out.kept = false;
     return out;
   }
-  std::vector<CollectedUse> read;
+  const AnswerReads* read = nullptr;
   {
     CollectUses collected;
     // (the same whoever asks: the code generator's hooks tell the size of a class that it is laying out by the members it has so far, and
@@ -1216,13 +1216,14 @@ auto GlobalScope::Impl::writtenBases(const Ty* t, Scope* cls, int depth, const B
     out.kept = !out.leftOut && !evaluation.tripped() && !evaluation.cutFromOutside() && !evaluation.lookupCutFromOutside();
     if (out.kept)
     {
+      const AnswerReads* reads = collected.keep(keptReads);
       std::unique_lock lock(shard.mutex);
-      const auto at = shard.answers.emplace(key, DirectBases{out.list, collected.uses, evaluation.needed(), cls}).first;
+      const auto at = shard.answers.emplace(key, DirectBases{out.list, reads, evaluation.needed(), cls}).first;
       if (std::atomic_ref<const void*> first(t->derived.bases); !first.load(std::memory_order_relaxed))
         first.store(&at->second, std::memory_order_release);
     }
     if (ordinary.hooks)
-      read = collected.uses;
+      read = collected.keep(keptReads);
   }
   replayUses(read); // (which its hooks were not told)
   return out;
@@ -4401,7 +4402,7 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
       if (cacheable)
         if (const Specialization* hit = cachedSpecialization(whole); hit && cachedNestingFits(hit->needed))
         {
-          replayUses(hit->uses);
+          replayUses(hit->reads);
           cached = hit->type;
         }
       if (cached && cached != whole)
@@ -4432,7 +4433,7 @@ auto GlobalScope::Impl::typeOfTypeDecl(Decl* d, const Lookup& l, const NamePart&
         // 2026-11-30 the primary, silently: Unreal's TCallTraits passed a TUniquePtr by value, TAndValue's primary being true).
         const Ty* result = spec ? spec : (def->attributes & ATTR_Specialized) && argsUndecided(args) ? types.unknown() : whole;
         if (cacheable && !level.tripped() && !level.cutFromOutside())
-          cacheSpecialization(whole, result, collected.uses, level.needed());
+          cacheSpecialization(whole, result, collected.keep(keptReads), level.needed());
         if (result != whole && result)
           return result; // a full specialisation is its own class; a partial one keeps its own parameters' arguments
       }
@@ -5830,7 +5831,7 @@ auto GlobalScope::Impl::declaredTypeOf(Decl* d, const Subst* subst, int /*depth*
   if (keep)
     if (const DeclaredAnswer* hit = keptShard.find(keptHash, same))
     {
-      replayUses(hit->uses);
+      replayUses(hit->reads);
       return cachedNestingFits(hit->needed) ? hit->type : types.unknown();
     }
   // What computing it reads belongs to the declaration's type, which any later asker shares;
@@ -5886,7 +5887,7 @@ auto GlobalScope::Impl::declaredTypeOf(Decl* d, const Subst* subst, int /*depth*
     if (substTypeMemo->types)
       if (auto it = substTypeMemo->types->find(memoKey); it != substTypeMemo->types->end())
       {
-        replayUses(it->second.uses);
+        replayUses(it->second.reads);
         layoutNeeded = layoutNeeded || it->second.layout;
         return cachedNestingFits(it->second.needed) ? it->second.type : types.unknown();
       }
@@ -5948,18 +5949,18 @@ auto GlobalScope::Impl::declaredTypeOf(Decl* d, const Subst* subst, int /*depth*
   {
     if (!substTypeMemo->types)
       substTypeMemo->types.emplace();
-    substTypeMemo->types->emplace(std::move(memoKey), SubstTypeMemo::Entry{result, level.needed(), collected->uses, layoutNeeded});
+    substTypeMemo->types->emplace(std::move(memoKey), SubstTypeMemo::Entry{result, level.needed(), collected->keep(keptReads), layoutNeeded});
   }
   const bool known = keep && result->isKnown() && !containsAuto(result) && !mentionsUnknown(result);
   if (known && !level.tripped() && !cutFromOutside && !level.lookupCutFromOutside() && !(exact && layoutNeeded))
   {
     // (Another thread's where that one was first: the same type but for a closure in it, `using Rule = decltype([](T a) {...});`,
     // which each computation makes anew.)
-    DeclaredAnswer answer{d, *subst, exact, keptHash, result, collected->uses, level.needed()};
+    DeclaredAnswer answer{d, *subst, exact, keptHash, result, collected->keep(keptReads), level.needed()};
     result = keptShard.keep(std::make_unique<DeclaredAnswer>(std::move(answer)), same)->type;
   }
   // (a result that is deduced yet is told once it is)
-  else if (TypeUnderWay underWay; keep && !containsAuto(result) && !(exact && layoutNeeded) && begun->ends(underWay, level, *collected, known))
+  else if (TypeUnderWay underWay; keep && !containsAuto(result) && !(exact && layoutNeeded) && begun->ends(underWay, keptReads, level, *collected, known))
   {
     underWay.decl = d;
     underWay.subst = *subst;
@@ -5988,7 +5989,7 @@ auto GlobalScope::Impl::defaultArgument(TemplateParamDecl* p, const Decl* holder
   auto same = [&](const DeclaredAnswer& a) { return a.same(p, subst, exact); };
   if (const DeclaredAnswer* hit = shard.find(hash, same))
   {
-    replayUses(hit->uses);
+    replayUses(hit->reads);
     return cachedNestingFits(hit->needed) ? hit->type : types.unknown();
   }
   // (a default that names its own template with too few arguments again: cut at once, as declaredTypeOf's cycles)
@@ -6009,7 +6010,7 @@ auto GlobalScope::Impl::defaultArgument(TemplateParamDecl* p, const Decl* holder
   if (result && result->isKnown() && !containsAuto(result) && !mentionsUnknown(result) && !level.tripped() && !level.cutFromOutside() &&
       !level.lookupCutFromOutside() && !(exact && layoutNeeded))
   {
-    DeclaredAnswer answer{p, subst, exact, hash, result, collected.uses, level.needed()};
+    DeclaredAnswer answer{p, subst, exact, hash, result, collected.keep(keptReads), level.needed()};
     result = shard.keep(std::make_unique<DeclaredAnswer>(std::move(answer)), same)->type; // (as declaredTypeOf)
   }
   return result;
@@ -10041,7 +10042,7 @@ auto GlobalScope::Impl::resolveSpecialization(const Ty* classTy, int /*depth*/, 
   if (known)
     if (const Specialization* hit = cachedSpecialization(classTy))
     {
-      replayUses(hit->uses);
+      replayUses(hit->reads);
       // (past a bound, no specialization was matched: as computing it here would have tripped)
       return cachedNestingFits(hit->needed) ? hit->type : classTy;
     }
@@ -10073,7 +10074,7 @@ auto GlobalScope::Impl::resolveSpecialization(const Ty* classTy, int /*depth*/, 
     return types.unknown(); // (an argument the checker could not work out: no class, never the primary's, as typeOfTypeDecl)
   const Ty* result = spec ? spec : classTy;
   if (known && !evaluation.tripped() && !evaluation.cutFromOutside())
-    cacheSpecialization(classTy, result, collected.uses, evaluation.needed());
+    cacheSpecialization(classTy, result, collected.keep(keptReads), evaluation.needed());
   return result;
 }
 
@@ -10085,12 +10086,12 @@ auto GlobalScope::Impl::cachedSpecialization(const Ty* t) -> const Specializatio
   return it == shard.answers.end() ? nullptr : &it->second;
 }
 
-auto GlobalScope::Impl::cacheSpecialization(const Ty* t, const Ty* type, const std::vector<CollectedUse>& uses, Nesting needed) -> void
+auto GlobalScope::Impl::cacheSpecialization(const Ty* t, const Ty* type, const AnswerReads* reads, Nesting needed) -> void
 {
-  Specialization answer{type, uses, needed};
+  const Specialization answer{type, reads, needed};
   SpecializationShard& shard = specializationShardOf(t);
   std::unique_lock lock(shard.mutex);
-  shard.answers.emplace(t, std::move(answer));
+  shard.answers.emplace(t, answer);
 }
 
 auto GlobalScope::Impl::primaryArgumentsOf(const Ty* t, Decl* primary, int depth) -> std::optional<std::vector<const Ty*>>

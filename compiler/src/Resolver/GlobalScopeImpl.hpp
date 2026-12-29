@@ -125,7 +125,7 @@ enum : uint8_t { USE_DeclaredType = 1, USE_ScopeRelations, USE_ClassInstance, US
 enum : uint8_t { USE_ReportedError = 64 };
 // Not a use either, and never in a unit's record: a type whose layout a cached answer's computation took (its size, its
 // alignment, a member's offset: Impl::measuredLayout), collected so that the code generator lays it out for each later
-// asker it lends its layouts (Impl::replayUses), as for the asker that computed the answer. 7: collectedAlready keys it by
+// asker it lends its layouts (Impl::replayUses), as for the asker that computed the answer. 7: takenHere keys it by
 // the type's address plus 7, which no use's address plus its kind is (each is aligned to 8, the kinds below 7).
 enum : uint8_t { USE_MeasuredLayout = 7 };
 // Nor this: a copy of a template instance's code, no function's, that a cached answer's computation used (Impl::useCopy), collected
@@ -143,6 +143,9 @@ enum : uint8_t { USE_DeclaredIn = 10 };
 // compiler's own or for an expansion's pattern with its packs whole (TypeTable::lookInto): a later asker that is neither looks into it
 // (Impl::replayUses). 11: a type's address plus 11 lies in it.
 enum : uint8_t { USE_LeftInstance = 11 };
+// A cached answer that was asked, by what computing it read (AnswerReads), in a unit's record as in another answer's: what stands there is
+// read by whoever asked. 12: its address plus 12 lies in it.
+enum : uint8_t { USE_KeptAnswer = 12 };
 
 // A recorded name: a symbol looked up in a namespace's or an enumeration's scope (or coarsely, by
 // the symbol alone), or a symbol looked up in a class's scope with that scope (memberName): an edit
@@ -155,6 +158,7 @@ inline uint32_t recordedSymbol(RecordedName n) { return uint32_t(n); }
 inline bool isMemberName(RecordedName n) { return (n >> 32) != 0; }
 
 #include "PackedReads.hpp"
+#include "AnswerReads.hpp"
 
 // A field of a parsed file's node as it was before a walk rewrote it (Walker::noteRewrite): its address and its bytes.
 struct Rewrite
@@ -194,8 +198,10 @@ struct Dependencies
     return kind == USE_DeclaredType    ? uint32_t(1) << (16 + (hash >> 29))
            : kind == USE_RanBody       ? uint32_t(1) << (24 + (hash >> 30))
            : kind == USE_ClassMembers  ? uint32_t(1) << (28 + (hash >> 30))
+           : kind == USE_KeptAnswer    ? static_cast<const AnswerReads*>(what)->bits // (all that is read through it)
                                        : 0;
   }
+  static constexpr uint32_t ofDeclaredTypes = 0x00FF0000; // (every bit that a declared type may have)
   bool mayHold(uint32_t any) const { return (bits.load(std::memory_order_relaxed) & any) != 0; }
   void add(DependencyList& part)
   {
@@ -310,6 +316,14 @@ struct InstanceAskers
 // Each program's index, by its number (Dependencies::program; GlobalScope gives each a number of its own, 1 to 255 in turn).
 inline std::atomic<InstanceAskers*> instanceAskers[256];
 
+// Whether an answer's askers are each told of a use that computing the answer met (AnswerReads::told), not by the answer's name alone: what
+// they do something with (Impl::replayUses), and what the instances' reach is asked of units for (GlobalScope::dropUnusedInstances).
+inline bool toldToEach(uint8_t kind, const void* what)
+{
+  return kind == USE_ClassMembers ? static_cast<const Node*>(what)->kind == NodeKind::EnumDecl
+                                  : kind != 0 && kind != USE_DeclaredType && kind != USE_ScopeRelations && kind != USE_KeptAnswer;
+}
+
 // Whether this build records dependencies: a compile server's builds do (the incremental builds
 // after them use them), a build in its own process does not (it would only pay for them: 10 to 17%
 // of a single thread's resolve).
@@ -373,51 +387,52 @@ inline thread_local std::vector<CollectedUse>* usesCollector = nullptr;
 // on the stack, where a later unit's or collection's may be. A unit's or a collection's list only grows while it is
 // recorded into, and one inside it ends leaving it as it was: the outer's number comes back when the inner ends, and
 // what was taken under it is still in its list. (64 bits: no number comes back in a compile server's life.)
-inline thread_local uint64_t unitNumber = 0, unitNumbers = 0, collectionNumber = 0, collectionNumbers = 0;
+inline thread_local uint64_t unitNumber = 0, collectionNumber = 0;
+// Where a read goes, into the unit, the collection or both, by the number of the one of them that was begun last (CollectNothing has one of
+// its own; 0: nowhere).
+inline thread_local uint64_t readsPlace = 0, readsPlaces = 0;
 
-// What the current unit and collection took already, the last of 4096 in each slot: a name (a lookup's, a replayed
-// one's), or a cached answer's collected list whole (replayCollected: by its storage, which no two cached answers share,
-// an answer being forgotten only between builds, GlobalScope::invalidateReaders). Until 2026-12-06 a unit took each
-// lookup's name but the one before it, and each cached answer's whole list at each ask: OpenTTD's network command
-// dispatch table (a walk and 1,600 instances converting written names that name specializations, which the
-// specialization cache answers, 6 M times) recorded 977 M names, 2.6 M of them different within their units: the resolve
-// 19.4 s instead of 10.2, a compile server of 10.5 GB instead of 2.4.
-template<typename Key>
-struct Recent
+// Whether the unit was begun inside the collection (true without one): what is read goes into both. If not, it goes into the collection,
+// which gives the unit what it holds as it ends (CollectUses): the name of the answer that was kept with it, where one was.
+inline thread_local bool unitInside = true;
+// The unit that takes what is read here at once (null: none).
+inline DependencyList* recordingAtOnce() { return unitInside ? recordingInto : nullptr; }
+
+// What was taken already where it goes (readsPlace), the last of 4096 in each slot: a name (a lookup's, a replayed one's), a use, or a
+// cached answer's reads whole (replayCollected). A lookup visits a chain of scopes with one symbol, a walk asks for one declaration's type
+// many times, a cached answer replays what it read, and what an inner collection gathered goes to the outer one, which may have most of it
+// already. Until 2026-12-06 a unit took each lookup's name but the one before it, and each cached answer's whole list at each ask:
+// OpenTTD's network command dispatch table (a walk and 1,600 instances converting written names that name specializations, which the
+// specialization cache answers, 6 M times) recorded 977 M names, 2.6 M of them different within their units: the resolve 19.4 s instead of
+// 10.2, a compile server of 10.5 GB instead of 2.4. (Until 2026-12-29 names, uses, answers and collections each had a table, and most reads
+// were looked up in two.)
+struct RecentReads
 {
-  // Which of the current unit and collection have key already; it is taken as both's. (Where there is none now, either answer may come.)
-  struct Had
+  // Whether read (a name's or a use's key) was taken here; if not, it is now.
+  bool taken(uint64_t read)
   {
-    bool unit, collection;
-  };
-  Had take(Key key, size_t hash)
-  {
-    const uint64_t unit = recordingInto ? unitNumber : 0, collection = usesCollector ? collectionNumber : 0;
-    Slot& s = slots[hash % std::size(slots)];
-    const bool same = s.key == key;
-    const Had had{same && s.unit == unit, same && s.collection == collection};
-    s = {key, unit, collection};
-    return had;
-  }
-  // Whether key is the current unit's and collection's already; if not, it is taken as theirs.
-  bool taken(Key key, size_t hash)
-  {
-    const Had had = take(key, hash);
-    return had.unit && had.collection;
+    Slot& s = slotOf(read);
+    if (s.read == read && s.place == readsPlace)
+      return true;
+    s = {read, readsPlace};
+    return false;
   }
   // The same without taking it.
-  bool has(Key key, size_t hash) const
+  bool has(uint64_t read)
   {
-    const Slot& s = slots[hash % std::size(slots)];
-    return s.key == key && s.unit == (recordingInto ? unitNumber : 0) && s.collection == (usesCollector ? collectionNumber : 0);
+    const Slot& s = slotOf(read);
+    return s.read == read && s.place == readsPlace;
   }
+  // (a name odd, a use's address and kind even)
+  static uint64_t keyOf(RecordedName n) { return uint64_t(n) << 1 | 1; }
+  static uint64_t keyOf(uint8_t kind, const void* what) { return uint64_t(reinterpret_cast<uintptr_t>(what) + kind) << 1; }
 
   struct Slot
   {
-    Key key{};
-    uint64_t unit = 0;
-    uint64_t collection = 0;
+    uint64_t read = 0;
+    uint64_t place = 0;
   } slots[4096];
+  Slot& slotOf(uint64_t read) { return slots[(read * 0x9E3779B97F4A7C15ull) >> 52]; }
 };
 // (Each is made by its thread's first use and freed as the thread ends: OF_THREAD's owner. What is read at every lookup is the plain
 // pointer: a thread_local variable with a destructor asks at every use whether the thread's variables are made.)
@@ -428,29 +443,20 @@ T* madeOfThread()
   owner = std::make_unique<T>();
   return owner.get();
 }
-constinit inline thread_local Recent<RecordedName>* recentNames = nullptr;
-constinit inline thread_local Recent<const void*>* recentLists = nullptr;
-inline thread_local const void* lastUse = nullptr;
-
-// What the current collection took already, the last of 4096 in each slot: a name or a use (a reported error is taken each
-// time), which it does not take again. A computation asks for one declaration's type many times, and a cached answer
-// replays what it read; and what an inner collection gathered goes to the outer one, which may have most of it already.
-// Until 2026-12-08 each was taken every time: the declared types BlankProgram's compile server keeps under a substitution
-// collected 206 M reads, 14 M of them different within their answers (4.7 GB).
-constinit inline thread_local Recent<uint64_t>* recentCollected = nullptr;
-inline bool collectedAlready(const CollectedUse& u)
+constinit inline thread_local RecentReads* recentReads = nullptr;
+inline bool takenHere(uint64_t read)
 {
-  if (u.first >= USE_ReportedError)
-    return false;
-  // (a name odd, a use's address and kind even)
-  uint64_t key = u.first == 0 ? uint64_t(reinterpret_cast<uintptr_t>(u.second)) << 1 | 1
-                              : uint64_t(reinterpret_cast<uintptr_t>(u.second) + u.first) << 1;
-  if (!recentCollected)
-    recentCollected = madeOfThread<Recent<uint64_t>, 1>();
-  return recentCollected->take(key, size_t((key * 0x9E3779B97F4A7C15ull) >> 52)).collection; // (whichever unit is recorded into)
+  if (!recentReads)
+    recentReads = madeOfThread<RecentReads, 1>();
+  return recentReads->taken(read);
+}
+// (a reported error is taken each time)
+inline bool takenHere(const CollectedUse& u)
+{
+  return u.first < USE_ReportedError && takenHere(u.first == 0 ? RecentReads::keyOf(RecordedName(reinterpret_cast<uintptr_t>(u.second))) : RecentReads::keyOf(u.first, u.second));
 }
 
-// Takes u into the current collection. recentCollected forgets: two reads of one slot, each putting the other out, were
+// Takes u into the current collection. recentReads forgets: two reads of one slot, each putting the other out, were
 // taken at every ask, so a constant that asks the one before it twice, that one the one before it, and so on, had such
 // reads twice as many times at each step (8 GB for a chain of 20; which reads share a slot is their addresses', another in
 // each run: until 2026-12-20 a check of Blender with ceres filled 120 GB, one run in five). So a list that has doubled
@@ -477,33 +483,19 @@ inline void collect(const CollectedUse& u)
 // A value taken, into the current collection.
 inline void collectTaken(const TakenValue* taken)
 {
-  if (CollectedUse u{USE_TakenValue, taken}; usesCollector && !collectedAlready(u))
+  if (CollectedUse u{USE_TakenValue, taken}; usesCollector && !takenHere(u))
     collect(u);
 }
 
-inline void collectName(RecordedName n)
-{
-  CollectedUse u{0, reinterpret_cast<const void*>(uintptr_t(n))};
-  if (usesCollector && !collectedAlready(u))
-    collect(u);
-}
-
-// A name into the current unit and collection, unless they took it already (a lookup visits a chain of scopes with one
-// symbol, a walk asks for one declaration's type many times in a row). Each of the two is asked for itself: until 2026-12-30 a unit
-// took a name again for every cached answer whose computation asked for it too, and every use again after each unit inside it had
-// ended (~RecordInto): in a file with Eigen a unit's list held what it read 3.5 times, a class instance's check's 12 times, and all of
-// it was sorted to keep one of each.
+// A name into the current unit and collection, unless they took it already.
 inline void takeName(RecordedName n)
 {
-  if (!recordingInto && !usesCollector)
+  if (!readsPlace || takenHere(RecentReads::keyOf(n)))
     return;
-  if (!recentNames)
-    recentNames = madeOfThread<Recent<RecordedName>, 2>();
-  const Recent<RecordedName>::Had had = recentNames->take(n, size_t((n * 0x9E3779B97F4A7C15ull) >> 52));
-  if (!had.collection)
-    collectName(n);
-  if (recordingInto && !had.unit)
-    recordingInto->names.push_back(n);
+  if (usesCollector)
+    collect({0, reinterpret_cast<const void*>(uintptr_t(n))});
+  if (DependencyList* unit = recordingAtOnce())
+    unit->names.push_back(n);
 }
 
 inline void recordName(uint32_t symbol)
@@ -526,17 +518,6 @@ inline void recordMember(uint32_t scopeId, uint32_t symbol)
 // (GlobalScope::changedMethodsOf).
 constexpr uint32_t METHOD_LIST_SYMBOL = UINT32_MAX - 1;
 
-// Uses repeat less in a row than names (a walk asks for the types of the declarations it meets in
-// turn): the last 4096 the current unit recorded are remembered, by address and kind (a function's
-// declared type and its body run are two uses of one address).
-struct RecentUses
-{
-  const void* what[4096] = {};
-  uint32_t unit[4096] = {};
-};
-constinit inline thread_local RecentUses* recentUses = nullptr;
-inline thread_local uint32_t recordingUnit = 0, unitCounter = 0;
-
 inline void recordUse(uint8_t kind, const void* what)
 {
   if (!recordingDependencies)
@@ -546,57 +527,98 @@ inline void recordUse(uint8_t kind, const void* what)
     // of an answer is then a compile server's, whichever asker computed it first (until 2026-11-10 a static constant's debug
     // value, which a function run leaves out, was in a build in its own process and not in a server's: FixedPointCyclicProgress's
     // ValuesPerOne, whose MaxValue an earlier asker had computed by running std::Limits<u16>::max()).
-    if (kind == USE_RanBody && usesCollector && !collectedAlready({kind, what}))
+    if (kind == USE_RanBody && usesCollector && !takenHere({kind, what}))
       collect({kind, what});
     return;
   }
-  if (usesCollector && !collectedAlready({kind, what}))
-    collect({kind, what});
-  DependencyList* r = recordingInto;
   // (what is a declaration, a scope or a record: aligned, so the kind fits in its low bits)
-  const void* key = reinterpret_cast<const char*>(what) + kind;
-  if (!r || key == lastUse)
+  if (!readsPlace || takenHere(RecentReads::keyOf(kind, what)))
     return;
-  lastUse = key;
-  size_t slot = (reinterpret_cast<uintptr_t>(key) >> 4) % 4096;
-  if (recentUses->what[slot] == key && recentUses->unit[slot] == recordingUnit)
-    return;
-  recentUses->what[slot] = key;
-  recentUses->unit[slot] = recordingUnit;
-  r->uses.push_back(packedUse(kind, what));
+  if (usesCollector)
+    collect({kind, what});
+  if (DependencyList* unit = recordingAtOnce())
+    unit->uses.push_back(packedUse(kind, what));
 }
 
 #include "RecordInto.hpp"
+
+// The lists of this thread's collections, one in another, each kept for the next one at its depth.
+struct CollectedLists
+{
+  std::vector<std::unique_ptr<std::vector<CollectedUse>>> lists;
+  size_t depth = 0;
+};
+constinit inline thread_local CollectedLists* collectedLists = nullptr;
 
 // What a cached answer's computation recorded (the evaluator's caches, the trait answers, the
 // specialisation cache): a later asker the cache answers read it too, so it is replayed into the
 // asker's unit (replayUses). Nested: what an inner collection gathers belongs to the outer one as
 // well. In a build that records nothing, the bodies it ran alone (recordUse).
+// The unit around it has what it gathered once it ends, as a later asker has it. (Until 2026-12-29 the unit took what was read at once: the
+// whole of it, where a later asker takes the answer's name, and without what a unit begun inside read, which a later asker takes.)
 struct CollectUses
 {
-  CollectUses()
+  CollectUses() : uses(ofItsDepth())
   {
     usesCollector = &uses;
     collectedLimit = 256;
-    collectionNumber = ++collectionNumbers;
+    collectionNumber = readsPlace = ++readsPlaces;
+    unitInside = false;
   }
   ~CollectUses()
   {
     usesCollector = saved;
     collectedLimit = savedLimit;
     collectionNumber = savedNumber;
-    if (saved)
+    readsPlace = savedPlace;
+    unitInside = savedInside;
+    if (saved || recordingInto)
       for (const CollectedUse& u : uses)
-        if (!collectedAlready(u))
-          collect(u);
+        give(u);
+    uses.clear();
+    if (const size_t depth = --collectedLists->depth; uses.capacity() > (depth < 16 ? 8192 : depth < 256 ? 256 : 32))
+      std::vector<CollectedUse>().swap(uses);
   }
   CollectUses(const CollectUses&) = delete;
+  CollectUses& operator=(const CollectUses&) = delete;
 
-  std::vector<CollectedUse> uses;
+  // What was read so far, for the answer that is kept (null: nothing). The unit and the collection around this one are given the name of
+  // that, and what is collected from now on beside it.
+  const AnswerReads* keep(KeptReads& kept);
+  void forget(uint8_t kind)
+  {
+    std::erase_if(uses, [&](const CollectedUse& u) { return u.first == kind; });
+  }
+  const std::vector<CollectedUse>& collected() const { return uses; }
+
+private:
+  static std::vector<CollectedUse>& ofItsDepth()
+  {
+    if (!collectedLists)
+      collectedLists = madeOfThread<CollectedLists, 2>();
+    if (collectedLists->depth == collectedLists->lists.size())
+      collectedLists->lists.push_back(std::make_unique<std::vector<CollectedUse>>());
+    return *collectedLists->lists[collectedLists->depth++];
+  }
+  static void give(const CollectedUse& u)
+  {
+    const auto [kind, what] = u;
+    if (kind == 0)
+      takeName(RecordedName(reinterpret_cast<uintptr_t>(what)));
+    else if (kind <= USE_ClassMembers || kind == USE_KeptAnswer)
+      recordUse(kind, what);
+    else if (usesCollector && !takenHere(u)) // (what no unit's record holds)
+      collect(u);
+  }
+
+  std::vector<CollectedUse>& uses;
   std::vector<CollectedUse>* saved = usesCollector;
   uint64_t savedNumber = collectionNumber;
+  uint64_t savedPlace = readsPlace;
   size_t savedLimit = collectedLimit;
-  CollectUses& operator=(const CollectUses&) = delete;
+  bool savedInside = unitInside;
+  const AnswerReads* made = nullptr; // what keep gave last, and how many uses were collected then
+  size_t madeSize = 0;
 };
 
 // A computation whose reads are kept with its own result, which every asker shares (a declaration's type: declaredTypeOf):
@@ -604,47 +626,53 @@ struct CollectUses
 // kept has, so an answer's reads are the same whoever computed the result first.
 struct CollectNothing
 {
-  CollectNothing() { usesCollector = nullptr; }
-  ~CollectNothing() { usesCollector = saved; }
+  CollectNothing()
+  {
+    usesCollector = nullptr;
+    unitInside = true;
+    readsPlace = recordingInto ? ++readsPlaces : 0;
+  }
+  ~CollectNothing()
+  {
+    usesCollector = saved;
+    unitInside = savedInside;
+    readsPlace = savedPlace;
+  }
   CollectNothing(const CollectNothing&) = delete;
 
   std::vector<CollectedUse>* saved = usesCollector;
+  bool savedInside = unitInside;
+  uint64_t savedPlace = readsPlace;
   CollectNothing& operator=(const CollectNothing&) = delete;
 };
 
 // A cached answer's collected reads, replayed into the asker's unit (and an outer collection).
 // (Impl::replayUses: a body run tells the code generator's hooks too.)
-// (Once into a unit and a collection: an answer asked again replays nothing new, recentLists. told: it holds what each asker is told
-// though its unit took it, a body run or an error; such a list is under another key, so that replayedWhole does not find it. of: what
-// tells the list from every other where its storage does not, which another may have after it within one build: AnswerUnderWay.)
-inline const void* listKey(const std::vector<CollectedUse>& uses, const void* of) { return of ? of : uses.data(); }
-inline size_t listHash(const std::vector<CollectedUse>& uses, const void* of)
+// (Once into a unit and a collection: an answer asked again replays nothing new, recentReads. told: they hold what each asker is told
+// though its unit took it, a body run or an error; such a list is under another key, so that replayedWhole does not find it. No use's key
+// is one of these: 0 is no kind, and at an answer's reads is no declaration, whose type 1 would be.)
+inline bool replayedWhole(const AnswerReads* reads) { return readsPlace && recentReads && recentReads->has(RecentReads::keyOf(0, reads)); }
+inline void replayCollected(const AnswerReads* reads, bool told)
 {
-  return size_t(of ? reinterpret_cast<uintptr_t>(of) >> 1 : reinterpret_cast<uintptr_t>(uses.data()) >> 4);
-}
-inline bool replayedWhole(const std::vector<CollectedUse>& uses, const void* of)
-{
-  return recentLists && (recordingInto || usesCollector) && !uses.empty() && recentLists->has(listKey(uses, of), listHash(uses, of));
-}
-inline void replayCollected(const std::vector<CollectedUse>& uses, bool told, const void* of = nullptr)
-{
-  if ((!recordingInto && !usesCollector) || uses.empty())
+  if (!readsPlace || takenHere(RecentReads::keyOf(uint8_t(told), reads)))
     return;
-  if (!recentLists)
-    recentLists = madeOfThread<Recent<const void*>, 3>();
-  if (recentLists->taken(static_cast<const char*>(listKey(uses, of)) + told, listHash(uses, of)))
-    return;
-  for (const auto& [kind, what] : uses)
-    if (kind == 0)
-      takeName(RecordedName(reinterpret_cast<uintptr_t>(what)));
-    else if (kind == USE_DeclaredIn)
+  for (uint64_t u : reads->told())
+    if (const auto [kind, what] = unpackedUse(u); kind == USE_DeclaredIn)
     {
-      if (CollectedUse u{kind, what}; usesCollector && !collectedAlready(u))
-        collect(u);
+      if (usesCollector && !takenHere({kind, what}))
+        collect({kind, what});
     }
-    else if (kind != USE_ReportedError && kind != USE_MeasuredLayout && kind != USE_UsedCopy && kind != USE_TakenValue &&
-             kind != USE_LeftInstance) // (Impl::replayUses replays those, which collects them again)
+    else if (kind <= USE_ClassMembers) // (Impl::replayUses replays the others, which collects them again)
       recordUse(kind, what);
+  if (reads->few)
+  {
+    for (RecordedName n : reads->own.names())
+      takeName(n);
+    for (auto [kind, what] : reads->own.uses())
+      recordUse(kind, what);
+  }
+  else if (!reads->own.empty())
+    recordUse(USE_KeptAnswer, reads);
 }
 
 // A class's member list read by position (aggregate initialisation, traits, layouts, reflection,

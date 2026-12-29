@@ -4578,7 +4578,7 @@ auto GlobalScope::Impl::variableInstanceValue(VariableDecl* source, Subst source
   if (keep)
     if (const MemberConstant* hit = variableTemplateValues.find(key))
     {
-      replayUses(hit->uses);
+      replayUses(hit->reads);
       if (!cachedNestingFits(hit->needed))
         return std::nullopt;
       told(hit->value, true);
@@ -4671,10 +4671,10 @@ auto GlobalScope::Impl::variableInstanceValue(VariableDecl* source, Subst source
   const bool keeps = value && keep && !evaluation.tripped() && !evaluation.cutFromOutside() && !(exact && layoutNeeded);
   if (keeps)
   {
-    std::erase_if(collected.uses, [](const CollectedUse& u) { return u.first == USE_TakenValue; }); // (its own stands for those it took)
-    variableTemplateValues.keep(key, *value, collected.uses, evaluation.needed());
+    collected.forget(USE_TakenValue); // (its own stands for those it took)
+    variableTemplateValues.keep(key, *value, collected.keep(keptReads), evaluation.needed());
   }
-  else if (ValueUnderWay underWay; keep && !(exact && layoutNeeded) && begun.ends(underWay, evaluation, collected, value.has_value()))
+  else if (ValueUnderWay underWay; keep && !(exact && layoutNeeded) && begun.ends(underWay, keptReads, evaluation, collected, value.has_value()))
   {
     underWay.key = key;
     underWay.value = value;

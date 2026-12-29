@@ -14,13 +14,12 @@ struct RecordInto
       return;
     }
     recordingInto = into ? &part : nullptr;
+    savedInside = unitInside;
+    unitInside = true;
     savedNumber = unitNumber;
-    unitNumber = into ? ++unitNumbers : 0;
-    lastUse = nullptr;
-    if (into && !recentUses)
-      recentUses = madeOfThread<RecentUses, 4>();
-    savedUnit = recordingUnit;
-    recordingUnit = ++unitCounter;
+    savedPlace = readsPlace;
+    unitNumber = into ? ++readsPlaces : 0;
+    readsPlace = into ? unitNumber : usesCollector ? collectionNumber : 0; // (none: what the collection around it takes alone)
     savedReporting = reportingUnit;
     reportingUnit = into;
   }
@@ -30,10 +29,10 @@ struct RecordInto
     if (!recordingDependencies)
       return;
     recordingInto = saved;
+    unitInside = savedInside;
     unitNumber = savedNumber;
+    readsPlace = savedPlace;
     reportingUnit = savedReporting;
-    lastUse = nullptr;
-    recordingUnit = savedUnit; // (as unitNumber: what recentUses still has under it is in the outer unit's list)
     if (target)
       target->add(part);
   }
@@ -43,8 +42,9 @@ struct RecordInto
   Dependencies* target;
   DependencyList* saved;
   DependencyList part;
-  uint32_t savedUnit = 0;
   uint64_t savedNumber = 0;
+  uint64_t savedPlace = 0;
+  bool savedInside = true;
   const void* savedReporting = nullptr;
   RecordInto& operator=(const RecordInto&) = delete;
 };

@@ -2408,7 +2408,7 @@ auto GlobalScope::Impl::keptChain(uint32_t symbol, Scope* context, const LocalSt
   auto same = [&key](const ChainAnswer& a) { return a.key == key; };
   if (const ChainAnswer* hit = shard.find(hash, same))
   {
-    replayUses(hit->uses);
+    replayUses(hit->reads);
     if (!cachedNestingFits(hit->needed))
       return Lookup{};
     return hit->found;
@@ -2421,7 +2421,7 @@ auto GlobalScope::Impl::keptChain(uint32_t symbol, Scope* context, const LocalSt
   computingChain = true;
   Lookup found = lookupUnqualified(symbol, key.context, &ofFile, 0, qualifierOnly, namespaceOnly);
   if (!evaluation.tripped() && !evaluation.cutFromOutside() && !evaluation.lookupCutFromOutside())
-    shard.keep(std::make_unique<ChainAnswer>(ChainAnswer{key, hash, found, collected.uses, evaluation.needed()}), same);
+    shard.keep(std::make_unique<ChainAnswer>(ChainAnswer{key, hash, found, collected.keep(keptReads), evaluation.needed()}), same);
   return found;
 }
 
@@ -3563,7 +3563,7 @@ auto GlobalScope::Impl::specializationPatterns(Decl* c, Decl* primary, std::vect
   const auto same = [&](const PatternsAnswer& a) { return a.c == c && a.primary == primary && a.exact == exact; };
   if (const PatternsAnswer* hit = shard.find(hash, same); hit && cachedNestingFits(hit->needed))
   {
-    replayUses(hit->uses);
+    replayUses(hit->reads);
     out = hit->patterns;
     ofValues = hit->valueDependent;
     return told(true);
@@ -3579,7 +3579,7 @@ auto GlobalScope::Impl::specializationPatterns(Decl* c, Decl* primary, std::vect
   const uint64_t cycles = valueCycles;
   const bool formed = makePatterns(c, primary, out, 0, ofValues);
   if (formed && !level.tripped() && !level.cutFromOutside() && !level.lookupCutFromOutside() && valueCycles == cycles && !(exact && layoutNeeded))
-    shard.keep(std::make_unique<PatternsAnswer>(PatternsAnswer{c, primary, exact, hash, out, ofValues, collected.uses, level.needed()}), same);
+    shard.keep(std::make_unique<PatternsAnswer>(PatternsAnswer{c, primary, exact, hash, out, ofValues, collected.keep(keptReads), level.needed()}), same);
   return told(formed);
 }
 

@@ -272,7 +272,7 @@
     bool exact; // a static_assert's (exactLayoutOnly)
     size_t hash;
     UseTold told;
-    std::vector<CollectedUse> uses;
+    const AnswerReads* reads;
     Nesting needed;
   };
   KeptShard<UseAnswer> useShards[16];
@@ -446,11 +446,9 @@
     {
       bool value;
       Nesting needed; // how much deeper computing it nested (CachedEvaluation)
+      const AnswerReads* reads; // what computing it read, replayed to each asker (replayUses)
     };
     std::unordered_map<std::string, Answer, PointerKeyHash, std::equal_to<>> answers; // (looked up by a TraitKey's text)
-    // What computing an answer read (a recording build's, when it read anything): replayed to each
-    // asker it answers.
-    std::unordered_map<std::string, std::vector<CollectedUse>, PointerKeyHash, std::equal_to<>> uses;
     std::unordered_map<std::string, TakenValue, PointerKeyHash, std::equal_to<>> taken; // (an answer as other answers' collections have it; never erased)
   };
   TraitShard traitShards[64];
@@ -625,7 +623,7 @@
     bool exact; // a static_assert's (exactLayoutOnly)
     size_t hash;
     SpecialMembers members;
-    std::vector<CollectedUse> uses;
+    const AnswerReads* reads;
     Nesting needed;
   };
   KeptShard<SpecialAnswer> specialShards[64];

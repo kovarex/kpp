@@ -1388,7 +1388,7 @@ int compile(int argc, char** argv)
     else if (build->keepable && build->global && !replayDisabled())
     {
       keptBuild = std::move(build);
-      keptBuild->global->releaseAnswers();
+      keptBuild->global->releaseAnswers(keptBuild->options.verifyIncremental);
     }
     keptLock.unlock();
   }
