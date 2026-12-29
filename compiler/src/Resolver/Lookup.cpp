@@ -2223,6 +2223,8 @@ auto GlobalScope::Impl::forgetDeclaredAnswers() -> void
   // 0.05 s of the edit in a program of 4,600 files.
   for (KeptShard<UseAnswer>& shard : useShards)
     shard.forget();
+  for (KeptShard<AskedAnswer>& shard : askedShards)
+    shard.forget();
   std::vector<KeptShard<DeclaredAnswer>::Held> held;
   std::vector<KeptShard<SpecialAnswer>::Held> special;
   size_t count = 0;

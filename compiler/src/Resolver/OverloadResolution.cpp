@@ -1546,11 +1546,16 @@ auto GlobalScope::Impl::ambiguousCopy(const Ty* from, const Ty* to, const std::v
         ++converting;
   std::vector<const Ty*> inherited;
   inheritedConstructorSources(def, t, inherited, 0);
-  if ((converting < 2 && inherited.empty()) || conversionRank(from, t, 0) >= NotViable)
+  if (converting < 2 && inherited.empty())
     return false;
-  bool ambiguous = false;
-  chooseConstructor(t, {from}, nullConstants, nullptr, true, &ambiguous);
-  return ambiguous;
+  return askedOnce({Question::AmbiguousCopy, from, nullptr, t, nullConstants && !nullConstants->empty() && nullConstants->front()}, [&]
+  {
+    if (conversionRank(from, t, 0) >= NotViable)
+      return false;
+    bool ambiguous = false;
+    chooseConstructor(t, {from}, nullConstants, nullptr, true, &ambiguous);
+    return ambiguous;
+  });
 }
 
 template<typename Candidate>
@@ -2577,6 +2582,14 @@ auto GlobalScope::Impl::compareStandardConversions(const Ty* arg, const Ty* para
 }
 
 auto GlobalScope::Impl::convertsByConstructor(const Ty* arg, const Ty* p, int depth) -> bool
+{
+  // (a name of several functions, alone or in a list, is one call's: functionSets)
+  if (mentionsUnknown(arg) || types.stripRef(arg)->isBraceList())
+    return convertsByConstructorNow(arg, p, depth);
+  return askedOnce({Question::ConvertsByConstructor, arg, nullptr, p, depth}, [&] { return convertsByConstructorNow(arg, p, depth); });
+}
+
+auto GlobalScope::Impl::convertsByConstructorNow(const Ty* arg, const Ty* p, int depth) -> bool
 {
   const Ty* a = types.stripRef(arg);
   Decl* def = p->decl && p->decl->ownScope ? p->decl : (classScopeOf(p) ? classScopeOf(p)->owner : nullptr);
@@ -5462,15 +5475,39 @@ auto GlobalScope::Impl::constraintsHold(FunctionDecl* f, const Subst& deduced) -
   return constraintsHoldFor(f, deduced);
 }
 
+auto GlobalScope::Impl::askedNesting() -> int&
+{
+  static thread_local int nesting = 0;
+  return nesting;
+}
+
+auto GlobalScope::Impl::askedHash(const Asked& asked) -> size_t
+{
+  uint64_t h = declaredHash(static_cast<const Decl*>(asked.of), asked.subst ? *asked.subst : Subst{}, false);
+  h = (h ^ reinterpret_cast<uintptr_t>(asked.to)) * 0x9E3779B97F4A7C15ull;
+  h = (h ^ (uint64_t(asked.number) * 4 + uint64_t(asked.question))) * 0xFF51AFD7ED558CCDull;
+  return size_t(h ^ (h >> 29));
+}
+
 auto GlobalScope::Impl::constraintsHoldFor(FunctionDecl* f, const Subst& deduced) -> bool
 {
-  // The template parameters' type-constraints first, then the requires clause, as C++ conjoins
-  // them ([temp.constr.decl] 3). One that cannot be told while an argument is not known holds for
-  // now; for known arguments it is an error, as an unevaluable requires clause is.
+  if (!f->requiresClause && std::none_of(f->templateParams.begin(), f->templateParams.end(),
+                                         [](Decl* p) { return constraintWritten(static_cast<TemplateParamDecl*>(p)) != nullptr; }))
+    return true;
   // The candidate is chosen here: a class's size that they ask (`sizeof(T) == 0` of Unreal's CContiguousRange) is not left
   // to the code generator, as a static assertion's own is. Until 2026-12-22 it was one's that asks for the overload in a
   // trait (`static_assert(!std::isConvertible<Buffer&, View>)`): "the constraint on R of View cannot be evaluated".
   OrdinaryLayout ordinary;
+  if (maybeClosureCall(f) || declaredInFunction(f))
+    return constraintsHoldNow(f, deduced);
+  return askedOnce({Question::ConstraintsHold, f, &deduced}, [&] { return constraintsHoldNow(f, deduced); });
+}
+
+auto GlobalScope::Impl::constraintsHoldNow(FunctionDecl* f, const Subst& deduced) -> bool
+{
+  // The template parameters' type-constraints first, then the requires clause, as C++ conjoins
+  // them ([temp.constr.decl] 3). One that cannot be told while an argument is not known holds for
+  // now; for known arguments it is an error, as an unevaluable requires clause is.
   for (Decl* tp : f->templateParams)
   {
     auto* p = static_cast<TemplateParamDecl*>(tp);
@@ -7110,13 +7147,22 @@ auto GlobalScope::Impl::signatureForms(FunctionDecl* f, const Subst& s, FormingN
 {
   if (!mayNotForm(writes(f), &s))
     return Formed::Yes;
-  Subst own;
   for (Decl* p : f->templateParams)
-  {
     if (const Ty* t = s.find(p); t && (types.isDependent(t) || mentionsUnknown(t)))
       return Formed::Yes; // (a call in a template, given its parameter: nothing tells yet)
+  // (Kept where it forms, as every call of the function with these arguments asks; where it does not, note says why.)
+  if (!maybeClosureCall(f) && !declaredInFunction(f) &&
+      askedOnce({Question::SignatureForms, f, &s, nullptr, resultAlone},
+                [&] { FormingNote unread; return signatureFormsNow(f, s, &unread, resultAlone) == Formed::Yes; }))
+    return Formed::Yes;
+  return signatureFormsNow(f, s, note, resultAlone);
+}
+
+auto GlobalScope::Impl::signatureFormsNow(FunctionDecl* f, const Subst& s, FormingNote* note, bool resultAlone) -> Formed
+{
+  Subst own;
+  for (Decl* p : f->templateParams)
     own.pairs.push_back({p, nullptr});
-  }
   DeclContext dc;
   declContextFor(f, dc);
   TypeContext ctx{dc.scope, &dc.params, &s, f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view()};

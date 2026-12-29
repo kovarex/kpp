@@ -1,0 +1,243 @@
+// spec: what every call asks of its arguments, which the compiler answers once for all calls that ask the same (whether a function's constraints hold for them, whether what its signature writes forms, whether a constructor is implicit for them or converts one, which of a template's specializations takes them), has its new answer in all of the program after an edit, in the code that asked first and in the code that was given the kept answer
+// factorio: none; a guard: master, which asks anew for each call, passes this too
+// steps: incremental
+//--- step: the program
+struct Item
+{
+  i32 value = 3;
+};
+template<typename T>
+concept Hides = requires (const T& t) { t.hidden(); };
+template<typename T> requires Hides<T>
+i32 constrained(const T&, i32) { return 8; }
+template<typename T>
+i32 constrained(const T&, i64) { return 4; }
+template<typename T>
+auto formed(const T& t, i32) -> decltype(t.hidden(), i32(1)) { return 8; }
+template<typename T>
+i32 formed(const T&, i64) { return 4; }
+struct Taken
+{
+  template<typename T>
+  implicit(Hides<T>) Taken(const T&) {}
+};
+i32 converted(const Taken&) { return 8; }
+template<typename T>
+i32 converted(const T&, i32 = 0) requires (!std::isConvertible<T, Taken>) { return 4; }
+struct Made
+{
+  template<typename T>
+  implicit Made(const T&) requires Hides<T> {}
+};
+i32 made(Made) { return 8; }
+template<typename T>
+i32 made(const T&, i32 = 0) requires (!std::isConvertible<T, Made>) { return 4; }
+template<typename T, typename U = void>
+struct Kind { static constexpr i32 VALUE = 4; };
+template<typename T>
+struct Kind<T, decltype(T().hidden())> { static constexpr i32 VALUE = 8; };
+i32 main()
+{
+  std::println("", all1(), " ", all2(), " ", all3());
+  return 0;
+}
+// expect: 44444 44444 44444
+//--- file: taker1.kpp
+i32 all1()
+{
+  Item item;
+  return (((constrained(item, 1) * 10 + formed(item, 1)) * 10 + converted(item)) * 10 + made(item)) * 10 + Kind<Item>::VALUE;
+}
+//--- file: taker2.kpp
+i32 all2()
+{
+  Item item;
+  return (((constrained(item, 1) * 10 + formed(item, 1)) * 10 + converted(item)) * 10 + made(item)) * 10 + Kind<Item>::VALUE;
+}
+//--- file: taker3.kpp
+i32 all3()
+{
+  Item item;
+  return (((constrained(item, 1) * 10 + formed(item, 1)) * 10 + converted(item)) * 10 + made(item)) * 10 + Kind<Item>::VALUE;
+}
+//--- step: the function put in
+struct Item
+{
+  i32 value = 3;
+
+  void hidden() const {}
+};
+template<typename T>
+concept Hides = requires (const T& t) { t.hidden(); };
+template<typename T> requires Hides<T>
+i32 constrained(const T&, i32) { return 8; }
+template<typename T>
+i32 constrained(const T&, i64) { return 4; }
+template<typename T>
+auto formed(const T& t, i32) -> decltype(t.hidden(), i32(1)) { return 8; }
+template<typename T>
+i32 formed(const T&, i64) { return 4; }
+struct Taken
+{
+  template<typename T>
+  implicit(Hides<T>) Taken(const T&) {}
+};
+i32 converted(const Taken&) { return 8; }
+template<typename T>
+i32 converted(const T&, i32 = 0) requires (!std::isConvertible<T, Taken>) { return 4; }
+struct Made
+{
+  template<typename T>
+  implicit Made(const T&) requires Hides<T> {}
+};
+i32 made(Made) { return 8; }
+template<typename T>
+i32 made(const T&, i32 = 0) requires (!std::isConvertible<T, Made>) { return 4; }
+template<typename T, typename U = void>
+struct Kind { static constexpr i32 VALUE = 4; };
+template<typename T>
+struct Kind<T, decltype(T().hidden())> { static constexpr i32 VALUE = 8; };
+i32 main()
+{
+  std::println("", all1(), " ", all2(), " ", all3());
+  return 0;
+}
+// expect: 88888 88888 88888
+//--- file: taker1.kpp
+i32 all1()
+{
+  Item item;
+  return (((constrained(item, 1) * 10 + formed(item, 1)) * 10 + converted(item)) * 10 + made(item)) * 10 + Kind<Item>::VALUE;
+}
+//--- file: taker2.kpp
+i32 all2()
+{
+  Item item;
+  return (((constrained(item, 1) * 10 + formed(item, 1)) * 10 + converted(item)) * 10 + made(item)) * 10 + Kind<Item>::VALUE;
+}
+//--- file: taker3.kpp
+i32 all3()
+{
+  Item item;
+  return (((constrained(item, 1) * 10 + formed(item, 1)) * 10 + converted(item)) * 10 + made(item)) * 10 + Kind<Item>::VALUE;
+}
+//--- step: the function taken out
+struct Item
+{
+  i32 value = 3;
+};
+template<typename T>
+concept Hides = requires (const T& t) { t.hidden(); };
+template<typename T> requires Hides<T>
+i32 constrained(const T&, i32) { return 8; }
+template<typename T>
+i32 constrained(const T&, i64) { return 4; }
+template<typename T>
+auto formed(const T& t, i32) -> decltype(t.hidden(), i32(1)) { return 8; }
+template<typename T>
+i32 formed(const T&, i64) { return 4; }
+struct Taken
+{
+  template<typename T>
+  implicit(Hides<T>) Taken(const T&) {}
+};
+i32 converted(const Taken&) { return 8; }
+template<typename T>
+i32 converted(const T&, i32 = 0) requires (!std::isConvertible<T, Taken>) { return 4; }
+struct Made
+{
+  template<typename T>
+  implicit Made(const T&) requires Hides<T> {}
+};
+i32 made(Made) { return 8; }
+template<typename T>
+i32 made(const T&, i32 = 0) requires (!std::isConvertible<T, Made>) { return 4; }
+template<typename T, typename U = void>
+struct Kind { static constexpr i32 VALUE = 4; };
+template<typename T>
+struct Kind<T, decltype(T().hidden())> { static constexpr i32 VALUE = 8; };
+i32 main()
+{
+  std::println("", all1(), " ", all2(), " ", all3());
+  return 0;
+}
+// expect: 44444 44444 44444
+//--- file: taker1.kpp
+i32 all1()
+{
+  Item item;
+  return (((constrained(item, 1) * 10 + formed(item, 1)) * 10 + converted(item)) * 10 + made(item)) * 10 + Kind<Item>::VALUE;
+}
+//--- file: taker2.kpp
+i32 all2()
+{
+  Item item;
+  return (((constrained(item, 1) * 10 + formed(item, 1)) * 10 + converted(item)) * 10 + made(item)) * 10 + Kind<Item>::VALUE;
+}
+//--- file: taker3.kpp
+i32 all3()
+{
+  Item item;
+  return (((constrained(item, 1) * 10 + formed(item, 1)) * 10 + converted(item)) * 10 + made(item)) * 10 + Kind<Item>::VALUE;
+}
+//--- step: the function put in again
+struct Item
+{
+  i32 value = 3;
+
+  void hidden() const {}
+};
+template<typename T>
+concept Hides = requires (const T& t) { t.hidden(); };
+template<typename T> requires Hides<T>
+i32 constrained(const T&, i32) { return 8; }
+template<typename T>
+i32 constrained(const T&, i64) { return 4; }
+template<typename T>
+auto formed(const T& t, i32) -> decltype(t.hidden(), i32(1)) { return 8; }
+template<typename T>
+i32 formed(const T&, i64) { return 4; }
+struct Taken
+{
+  template<typename T>
+  implicit(Hides<T>) Taken(const T&) {}
+};
+i32 converted(const Taken&) { return 8; }
+template<typename T>
+i32 converted(const T&, i32 = 0) requires (!std::isConvertible<T, Taken>) { return 4; }
+struct Made
+{
+  template<typename T>
+  implicit Made(const T&) requires Hides<T> {}
+};
+i32 made(Made) { return 8; }
+template<typename T>
+i32 made(const T&, i32 = 0) requires (!std::isConvertible<T, Made>) { return 4; }
+template<typename T, typename U = void>
+struct Kind { static constexpr i32 VALUE = 4; };
+template<typename T>
+struct Kind<T, decltype(T().hidden())> { static constexpr i32 VALUE = 8; };
+i32 main()
+{
+  std::println("", all1(), " ", all2(), " ", all3());
+  return 0;
+}
+// expect: 88888 88888 88888
+//--- file: taker1.kpp
+i32 all1()
+{
+  Item item;
+  return (((constrained(item, 1) * 10 + formed(item, 1)) * 10 + converted(item)) * 10 + made(item)) * 10 + Kind<Item>::VALUE;
+}
+//--- file: taker2.kpp
+i32 all2()
+{
+  Item item;
+  return (((constrained(item, 1) * 10 + formed(item, 1)) * 10 + converted(item)) * 10 + made(item)) * 10 + Kind<Item>::VALUE;
+}
+//--- file: taker3.kpp
+i32 all3()
+{
+  Item item;
+  return (((constrained(item, 1) * 10 + formed(item, 1)) * 10 + converted(item)) * 10 + made(item)) * 10 + Kind<Item>::VALUE;
+}

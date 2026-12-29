@@ -1730,12 +1730,16 @@ auto GlobalScope::Impl::isExplicit(FunctionDecl* f, const Subst* subst) -> bool
     return false;
   if (!f->explicitCondition)
     return true;
-  DeclContext dc;
-  declContextFor(f, dc);
-  ParsedFile* file = f->file;
-  TypeContext ctx{dc.scope, &dc.params, subst, file ? file->tokens : nullptr, file ? file->text : std::string_view()};
-  std::optional<int64_t> v = constEval(f->explicitCondition, ctx, 0);
-  return !v || *v != 0; // unknown: explicit, the safe side
+  const auto compute = [&]
+  {
+    DeclContext dc;
+    declContextFor(f, dc);
+    ParsedFile* file = f->file;
+    TypeContext ctx{dc.scope, &dc.params, subst, file ? file->tokens : nullptr, file ? file->text : std::string_view()};
+    std::optional<int64_t> v = constEval(f->explicitCondition, ctx, 0);
+    return !v || *v != 0; // unknown: explicit, the safe side
+  };
+  return declaredInFunction(f) ? compute() : askedOnce({Question::Explicit, f, subst}, compute);
 }
 
 auto GlobalScope::Impl::isNoexcept(FunctionDecl* f, const Subst* subst) -> std::optional<bool>

@@ -394,6 +394,7 @@
   // (writtenForms) under the deduced arguments s: where it does not, f is no candidate. resultAlone: of its result alone, unless
   // that is a trailing one.
   Formed signatureForms(FunctionDecl* f, const Subst& s, FormingNote* note = nullptr, bool resultAlone = false);
+  Formed signatureFormsNow(FunctionDecl* f, const Subst& s, FormingNote* note, bool resultAlone);
   // Whether f, a function template declared as declared, stands under the deduced arguments s by what comes before the types of
   // its parameters: its constraints, then its result ([temp.deduct] 5, 7: a type is formed in the order it is written, up to what
   // does not form). Asked before a parameter whose type is a class's member, `const typename Value<C>::Key&`, for which that
@@ -413,6 +414,7 @@
   // Whether a non-explicit constructor of class p that one argument is enough for takes arg by a standard conversion, its own
   // or one a `using Base::Base;` inherits (not the base's copy or move constructor): a user-defined conversion.
   bool convertsByConstructor(const Ty* arg, const Ty* p, int depth);
+  bool convertsByConstructorNow(const Ty* arg, const Ty* p, int depth);
 
 
   // Whether data member m of a class template, a `when` member on its parameters (design.md 19), exists in the
@@ -709,6 +711,83 @@
   // took g(2.5).
   bool constraintsHold(FunctionDecl* f, const Subst& deduced);
   bool constraintsHoldFor(FunctionDecl* f, const Subst& deduced); // (deduced with the arguments around a lambda, constraintsHold)
+  bool constraintsHoldNow(FunctionDecl* f, const Subst& deduced);
+
+  // What every call and every copy asks anew of the same function, class and types, each a yes or a no: whether a function's
+  // constraints hold for its arguments (constraintsHoldFor), whether its `implicit(condition)` leaves it explicit under them
+  // (isExplicit), whether a constructor of a class converts a type (convertsByConstructor), and whether two of them do alike
+  // (ambiguousCopy); whether what a function's signature writes forms for them (signatureForms); and of a name with a specialized
+  // template's arguments, whether one specialization at most takes them (Walker::checkSpecializationTie). The answer is the same
+  // wherever it is asked ([temp.constr.atomic] 3: a program in which a constraint holds at one place and not at another is
+  // ill-formed), so it is kept as a declared type is (DeclaredAnswer), by the question and what it is asked of: the calls of
+  // std::Function's constructors alone asked for each of its requirements several times a call.
+  enum class Question : uint8_t { ConstraintsHold, Explicit, ConvertsByConstructor, AmbiguousCopy, SignatureForms, OneSpecialization };
+  struct Asked
+  {
+    Question question;
+    const void* of;              // the function, the type converted, or the template
+    const Subst* subst;          // its arguments; null: none
+    const Ty* to = nullptr;      // the class that it is converted to, or the template's instance
+    int number = 0;              // how deep the conversion is asked, or whether a null pointer constant is copied
+  };
+  struct AskedAnswer
+  {
+    bool same(const Asked& a) const
+    {
+      return of == a.of && question == a.question && to == a.to && number == a.number && sameArguments(&subst, a.subst);
+    }
+
+    Question question;
+    const void* of;
+    Subst subst;
+    const Ty* to;
+    int number;
+    size_t hash;
+    bool holds;
+    std::vector<CollectedUse> uses;
+    Nesting needed;
+  };
+  KeptShard<AskedAnswer> askedShards[64];
+  static size_t askedHash(const Asked& asked);
+  // Computations of such answers that this thread is inside of: past maxAsked the bound of signature nesting (signatureNesting) ends a
+  // recursion that asks each time for the next instance (`requires (sizeof(next(&t)) > 0)`), and none of what it cut is kept.
+  static int& askedNesting();
+  static constexpr int maxAsked = 16;
+  // compute's answer, or the one kept. (Not kept: with the code generator's hooks or in a static assertion, which measure a class
+  // otherwise; while an enumeration's values are computed, whose range is not known yet; before the declarations are collected; in the
+  // walk of an instance's initializer, whose errors are its own, initializerChecked; and what was cut short.)
+  template<typename Compute>
+  bool askedOnce(const Asked& asked, const Compute& compute)
+  {
+    if (exactLayoutOnly || constHooks() || enumeratorValues || !answersKept.load(std::memory_order_relaxed))
+      return compute();
+    const size_t hash = askedHash(asked);
+    KeptShard<AskedAnswer>& shard = askedShards[(hash >> 52) % std::size(askedShards)];
+    const auto same = [&](const AskedAnswer& a) { return a.same(asked); };
+    if (const AskedAnswer* hit = shard.find(hash, same); hit && cachedNestingFits(hit->needed))
+    {
+      replayUses(hit->uses);
+      return hit->holds;
+    }
+    if (!usesCollector && initializerChecked())
+      return compute();
+    if (askedNesting() >= maxAsked)
+    {
+      cycleCutAt = std::min(cycleCutAt, 0);
+      return compute();
+    }
+    const Restore nesting(askedNesting(), askedNesting()++);
+    SignaturesOfItsOwn signatures;
+    CollectUses collected;
+    CachedEvaluation level;
+    const uint64_t cuts = lookupCuts;
+    const uint64_t cycles = valueCycles;
+    const bool holds = compute();
+    if (level.ok && !level.tripped() && !level.cutFromOutside() && lookupCuts == cuts && valueCycles == cycles)
+      shard.keep(std::make_unique<AskedAnswer>(AskedAnswer{asked.question, asked.of, asked.subst ? *asked.subst : Subst{}, asked.to,
+                                                           asked.number, hash, holds, collected.uses, level.needed()}), same);
+    return holds;
+  }
   // The call operator of a closure type whose lambda has constraints (`[](Small auto x)`, a requires clause) or is a template whose
   // signature writes a template's arguments (`[]<i32 N>(Row<N>) -> Small<N> {...}`), which may not form; null for any other.
   ClosureCall* constrainedClosure(const Ty* closure);

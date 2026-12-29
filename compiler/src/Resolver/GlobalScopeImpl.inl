@@ -1694,7 +1694,10 @@
   {
     if (r->again)
       checkAgain(r);
-    return waitBuilt(r->state, r->owner);
+    const bool built = waitBuilt(r->state, r->owner);
+    if (!built)
+      cycleCutAt = std::min(cycleCutAt, 0); // (what this thread computes on the way in rests on what is not there yet: no answer to keep)
+    return built;
   }
   void forgetReportsOf(const std::vector<const InstanceRecord*>& records);
   std::vector<InstanceRecord*> keptForCodegen(const std::unordered_set<const void*>& unused, const std::unordered_set<const void*>& ofRemoved,

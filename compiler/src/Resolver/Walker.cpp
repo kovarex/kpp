@@ -4291,6 +4291,21 @@ auto GlobalScope::Impl::Walker::checkSpecializationTie(NamedType* t, const Looku
   for (const Ty* a : args)
     if (!a->isKnown() || types.isDependent(a) || Impl::mentionsUnknown(a))
       return false;
+  // (Most names have none of the two errors below: that is told once for all names of the arguments, where the specializations are those
+  // that the template has where it is declared, as every such name's are.)
+  if (Lookup home; Impl::enclosingParamCount(primary) == 0 && !impl.declaredInFunction(primary) &&
+                   impl.lookupAtDeclaration(primary, last.symbol, home, 1) && home.overloads == l.overloads)
+    if (impl.askedOnce({Question::OneSpecialization, primary, nullptr, types.classType(primary, Span<const Ty*>{args.data(), uint32_t(args.size())})}, [&]
+        {
+          std::vector<const Ty*> full = args;
+          TemplateParamDecl* failed = nullptr;
+          impl.appendDefaultPatterns(primary, full, 0, nullptr, &failed);
+          std::vector<Decl*> tied;
+          if (!failed)
+            impl.matchSpecialization(l, args, 0, &tied);
+          return !failed && tied.size() < 2;
+        }))
+      return false;
   // The parameters not written take their defaults, which pick among the specializations as written arguments do: a default
   // that gives no constant the compiler could evaluate, or no type it could resolve, names none of the classes either. Until
   // 2026-12-14 the lookup's appendDefaultPatterns stopped at it and the name was the primary's, silently: Blender's Eigen,
