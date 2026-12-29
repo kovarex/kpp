@@ -974,19 +974,11 @@ auto codegen::Emitter::rvalueOf(Expr* e) -> Value
     }
     case NodeKind::NameofExpr:
     {
-      Expr* o = static_cast<NameofExpr*>(e)->operand;
-      std::string text;
-      if (!o && static_cast<NameofExpr*>(e)->text == UINT32_MAX)
-        unsupported(e, "`__PRETTY_FUNCTION__` whose text the walk did not write", !holdsCheckerError(e)); // (the walk said why)
-      if (!o)
-        text = sym(static_cast<NameofExpr*>(e)->text);
-      else if (o->kind == NodeKind::NameExpr)
-        text = sym(static_cast<NameExpr*>(o)->name.last().symbol);
-      else if (o->kind == NodeKind::MemberExpr)
-        text = sym(static_cast<MemberExpr*>(o)->member.last().symbol);
-      else
-        text = std::string(spelling(o->token));
-      return {cStringConstant(text), e->ty};
+      const uint32_t text = static_cast<NameofExpr*>(e)->text;
+      if (text == UINT32_MAX)
+        unsupported(e, "`" + std::string(static_cast<NameofExpr*>(e)->pretty ? "__PRETTY_FUNCTION__" : "nameof") + "` whose text the walk did not write",
+                    !holdsCheckerError(e)); // (the walk said why)
+      return {cStringConstant(sym(text)), types.pointer(types.qualified(types.charType(), true, false))}; // (an array: its first element's address)
     }
     case NodeKind::CastExpr:
       if (e->ty && types.unqualified(e->ty)->kind == TyKind::Void)

@@ -1163,7 +1163,9 @@ template<typename T> void addValues(const T& object, Values& result)
   LuaBinder<T>::registerByName<f.pointer>(f.name, f.isNoDiscard);` registers a class's accessors.
 - **`alternatives(U)`:** a typed union's alternatives (8.5).
 - **`nameof(x)`** is the last name of x as a string literal (`nameof(this.sprite)` is `"sprite"`, `nameof(Direction)`
-  is `"Direction"`, `"T"` in a template). **`qualifiednameof(T)`** is T as kpp source names it from anywhere, to paste
+  is `"Direction"`, `"T"` in a template, `nameof(object.[m])` the name of the member that m is), an array of characters
+  as one is, in constants too. An expression that has no name (`cells[1]`, `f(x)`, `-x`, `5`) is an error.
+- **`qualifiednameof(T)`** is T as kpp source names it from anywhere, to paste
   back into code: its namespaces and enclosing classes (`RidingState::Direction`), kpp's names of the built-in types
   (`i32`, `u8`, `f32`, `f64`, `bool`, `char`), a template's arguments (`std::Vector<ActionData::Kind>`, `Box<i64,
   3>`), `const` and `*` as written. Its operand is read as typeid's: a type or an expression, not evaluated, whose

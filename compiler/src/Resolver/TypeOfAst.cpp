@@ -6271,6 +6271,8 @@ auto GlobalScope::Impl::decltypeOfExpression(const Expr* e, const Ty* t, TypeTab
 {
   if (namesTupleBinding(e) && t)
     return types.stripRef(t); // `decltype(auto) x = a;` of a tuple-like binding a: what get gives, no reference
+  if (e && e->kind == NodeKind::NameofExpr && !static_cast<const NameofExpr*>(e)->operand && t)
+    return types.stripRef(t); // `decltype(__func__)`: a variable's name, its declared type `const char[N]`
   if (e && t && e->kind == NodeKind::MemberExpr)
     return declaredMemberType(static_cast<const MemberExpr*>(e), t, types); // `decltype(auto) r = c.key;` of a const c: the member's type
   if (t && t->kind == TyKind::Pointer)
