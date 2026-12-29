@@ -1226,7 +1226,7 @@
     {
       constexpr std::pair<uint32_t, uint32_t> none = {UINT32_MAX, UINT32_MAX};
       for (const Decl* inner : n->decls)
-        if ((inner->kind == NodeKind::UsingDirectiveDecl && !directiveGoes(inner)) ||
+        if ((inner->kind == NodeKind::UsingDirectiveDecl && !directiveGoes(inner) && !libraryDirectives.count(inner->token)) ||
             (inner->kind == NodeKind::NamespaceDecl && !namedNamespacesOnly(static_cast<const NamespaceDecl*>(inner))))
           return none;
       uint32_t open = n->token;
@@ -1266,7 +1266,7 @@
     // C++: an anonymous namespace at a source file's global scope (Atlas.cpp's helpers, AppManager.cpp's
     // ConfirmationBoxConnectToServer) or a named namespace's: its braces go and its declarations are the file's private
     // ones (design.md 15), those of the named namespaces in it too, when it holds no unnamed or inline namespace and no
-    // using-directive that stays (private is for a file's top level and its named namespaces' blocks). Until 2026-12-22
+    // using-directive that stays, unless it is private (which is for a file's top level and its named namespaces' blocks). Until 2026-12-22
     // one with a using-directive that went kept its braces, its names the program's (keyframes_general.cc's `namespace {
     // using namespace blender::animrig; ...`), and at the file's top level its declarations had `private`, a parse error.
     bool cUnwrapAnonymousNamespace(NamespaceDecl* n)
