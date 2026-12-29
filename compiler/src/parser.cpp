@@ -1484,6 +1484,7 @@ namespace
             out.constantComparisons.push_back(uint32_t(pos));
         }
         parts.push_back(part);
+        parts.back().qualifies = at(P::ColonColon);
         if (at(P::ColonColon) && !at(P::Star, 1) && (atIdent(1) || at(P::Tilde, 1) || at(Kw::operator_, 1) || at(Kw::template_, 1)))
         {
           advance();

@@ -1,0 +1,45 @@
+// spec: a class, an enumeration or an alias that two bases of a class have under one name is ambiguous before a `::` too ([class.member.lookup] 6): `Both::Inner::DEEP`, `Both::Inner::deep()`, `Both::Inner::Deep value`, `Both::Kind::First`, `Both::Name::DEEP`, and bare `Inner::DEEP` in the class's own code; until then the first base's was taken
+// factorio: none; until 2026-12-29 the first base's was taken, silently: this program compiled, and returned 18
+// error: a_class_of_two_bases_before_a_double_colon_is_error.kpp:28: error: the member Inner is ambiguous: both bases A and B have one
+// error: a_class_of_two_bases_before_a_double_colon_is_error.kpp:29: error: the member Inner is ambiguous: both bases A and B have one
+// error: a_class_of_two_bases_before_a_double_colon_is_error.kpp:33: error: the member Inner is ambiguous: both bases A and B have one
+// error: a_class_of_two_bases_before_a_double_colon_is_error.kpp:34: error: the member Inner is ambiguous: both bases A and B have one
+// error: a_class_of_two_bases_before_a_double_colon_is_error.kpp:35: error: the member Inner is ambiguous: both bases A and B have one
+// error: a_class_of_two_bases_before_a_double_colon_is_error.kpp:36: error: the member Kind is ambiguous: both bases A and B have one
+// error: a_class_of_two_bases_before_a_double_colon_is_error.kpp:37: error: the member Name is ambiguous: both bases A and B have one
+// error: a_class_of_two_bases_before_a_double_colon_is_error.kpp:38: error: the member Inner is ambiguous: both bases A and B have one
+// error: a_class_of_two_bases_before_a_double_colon_is_error.kpp:39: error: the member Inner is ambiguous: both bases A and B have one
+struct A
+{
+  struct Inner { static constexpr i32 DEEP = 1; static i32 deep() { return 1; } using Deep = i32; };
+  enum class Kind : u8 { First, Second };
+  using Name = Inner;
+};
+
+struct B
+{
+  struct Inner { static constexpr i32 DEEP = 2; static i32 deep() { return 2; } using Deep = i64; };
+  enum class Kind : u8 { Second, First };
+  using Name = Inner;
+};
+
+struct Both : A, B
+{
+  static i32 bare() { return Inner::DEEP; }
+  static i32 called() { return Inner::deep(); }
+};
+struct Below : Both {};
+
+i32 constant() { return Both::Inner::DEEP; }
+i32 call() { return Both::Inner::deep(); }
+i32 type() { Both::Inner::Deep value = 5; return i32(value); }
+i32 enumerator() { return i32(Both::Kind::First); }
+i32 alias() { return Both::Name::DEEP; }
+i32 ofBase() { return Below::Inner::DEEP; }
+i32 size() { return i32(sizeof(Both::Inner::Deep)); }
+i32 right() { return Both::A::Inner::DEEP + Both::B::Inner::deep() + i32(Both::A::Kind::First); }
+
+i32 main()
+{
+  return Both::bare() + Both::called() + constant() + call() + type() + enumerator() + alias() + ofBase() + size() + right();
+}

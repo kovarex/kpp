@@ -1,0 +1,84 @@
+// spec: the bases of an instance are what its arguments give, an explicit specialization among them, and a member that one base alone has is that base's: beside a base whose specialization lacks the name that the general template declares (`Has<i8>`), it is the other base's, which was refused as ambiguous, and a name that the specialization alone has (`Lacks<i8>`) is ambiguous with the other base's ([class.member.lookup]), in a requirement not met; through an object, by the class's name, as a type, a constant and a class before a `::`, for a class template's instance and a plain class
+// factorio: none; until 2026-12-29 the general template's names counted for its specializations: `t.n` of WithHas<i8> was an error ("the member n is ambiguous: both bases A and Has have one")
+struct A
+{
+  i32 get() const { return 1; }
+  static i32 made() { return 2; }
+
+  static constexpr i32 LIMIT = 3;
+  using Own = i32;
+  struct Inner { static constexpr i32 DEEP = 4; };
+  i32 n = 5;
+};
+
+template<typename X> struct Has
+{
+  i32 get() const { return 100; }
+  static i32 made() { return 100; }
+
+  static constexpr i32 LIMIT = 100;
+  using Own = X;
+  struct Inner { static constexpr i32 DEEP = 100; };
+  i32 n = 100;
+};
+template<> struct Has<i8> { i32 other = 6; };
+
+template<typename X> struct Lacks { i32 other = 7; };
+template<> struct Lacks<i8>
+{
+  i32 get() const { return 200; }
+  static i32 made() { return 200; }
+
+  static constexpr i32 LIMIT = 200;
+  using Own = i64;
+  struct Inner { static constexpr i32 DEEP = 200; };
+  i32 n = 200;
+};
+
+template<typename X> struct WithHas : A, Has<X> {};
+template<typename X> struct WithHasFirst : Has<X>, A {};
+template<typename X> struct WithLacks : A, Lacks<X> {};
+template<typename X> struct Inside : A, Has<X>
+{
+  i32 all() const { return this.n * 1000 + this.get() * 100 + This::made() * 10 + This::LIMIT; }
+};
+struct PlainHas : A, Has<i8> {};
+struct PlainLacks : A, Lacks<i8> {};
+struct Below : WithHas<i8> {};
+
+template<typename T> void ask(const char* name, T t)
+{
+  typename T::Own own = 8;
+  std::println(name, ": ", t.n, t.get(), t.made(), t.LIMIT, T::made(), T::LIMIT, own, sizeof(own), T::Inner::DEEP, " ", t.other);
+}
+
+template<typename T> concept Field = requires (T t) { t.n; };
+template<typename T> concept Called = requires (T t) { t.get(); };
+template<typename T> concept Made = requires { T::made(); };
+template<typename T> concept Constant = requires { T::LIMIT; };
+template<typename T> concept Typed = requires { typename T::Own; };
+template<typename T> concept Deep = requires { T::Inner::DEEP; };
+
+template<typename T> void require(const char* name)
+{
+  std::println(name, ": ", Field<T> ? 1 : 0, Called<T> ? 1 : 0, Made<T> ? 1 : 0, Constant<T> ? 1 : 0, Typed<T> ? 1 : 0, Deep<T> ? 1 : 0);
+}
+
+i32 main()
+{
+  ask("the specialization lacks them", WithHas<i8>());
+  ask("before the other base", WithHasFirst<i8>());
+  ask("a plain class", PlainHas());
+  ask("a class below", Below());
+  ask("the general template lacks them", WithLacks<i32>());
+  std::println("inside: ", Inside<i8>().all());
+  require<WithHas<i8>>("the specialization lacks them");
+  require<WithHasFirst<i8>>("before the other base");
+  require<PlainHas>("a plain class");
+  require<Below>("a class below");
+  require<WithLacks<i32>>("the general template lacks them");
+  require<WithHas<i32>>("the general template has them");
+  require<WithLacks<i8>>("the specialization has them");
+  require<PlainLacks>("a plain class");
+  return 0;
+}

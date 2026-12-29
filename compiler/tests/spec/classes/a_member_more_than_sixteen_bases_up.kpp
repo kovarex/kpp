@@ -1,0 +1,47 @@
+// spec: a member is found however many instances of class templates lie between the class and the base that has it: 17, 20 and 40 bases up, by an object, in a requirement, in a detection, and beside another base; two bases that have it so far up are ambiguous, and no requirement holds
+// factorio: none; until 2026-12-29 no member was found more than some sixteen instances up: `forty.n` was an error ("Chain<40> has no member 'n'"), and a requirement about it did not hold, silently
+struct Root
+{
+  i32 get() const { return 2; }
+  i32 operator+(i32 more) const { return this.n + more; }
+
+  i32 n = 1;
+};
+template<i32 N> struct Chain : Chain<N - 1> {};
+template<> struct Chain<0> : Root {};
+template<i32 N> struct Other : Other<N - 1> {};
+template<> struct Other<0> { i32 get() const { return 3; } i32 n = 4; };
+
+struct Beside { i32 more = 5; };
+struct Two : Chain<30>, Beside {};
+struct Both : Chain<20>, Other<20> {};
+
+template<typename T> concept HasField = requires (T t) { t.n; };
+template<typename T> concept HasCall = requires (T t) { t.get(); };
+template<typename T> concept HasPlus = requires (T t) { t + 1; };
+
+template<typename T, typename = void> struct Has { static constexpr i32 VALUE = 0; };
+template<typename T> struct Has<T, std::VoidT<decltype(T().n)>> { static constexpr i32 VALUE = 1; };
+
+template<typename T> auto field(T t, i32) -> decltype(t.n) { return t.n; }
+template<typename T> i32 field(T, i64) { return 0; }
+
+template<typename T> void ask(const char* name)
+{
+  std::println(name, ": ", HasField<T> ? 1 : 0, HasCall<T> ? 1 : 0, HasPlus<T> ? 1 : 0, Has<T>::VALUE, field(T(), 1));
+}
+
+i32 main()
+{
+  Chain<16> sixteen;
+  Chain<17> seventeen;
+  Chain<40> forty;
+  Two two;
+  std::println("objects: ", sixteen.n, sixteen.get(), seventeen.n, seventeen.get(), forty.n, forty.get(), two.n, two.get(), two.more, forty + 1);
+  ask<Chain<16>>("16 up");
+  ask<Chain<17>>("17 up");
+  ask<Chain<40>>("40 up");
+  ask<Two>("beside another base");
+  ask<Both>("two bases");
+  return 0;
+}

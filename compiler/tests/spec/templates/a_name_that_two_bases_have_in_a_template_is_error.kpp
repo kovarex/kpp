@@ -1,0 +1,59 @@
+// spec: a name that two bases of a class have, where no parameter of the template decides the class, is an error where the template writes it, one that nothing instantiates too, as in C++: in a function, a concept, a signature, a default argument, a base, a lambda. Where a parameter decides the class it is the instance's
+// factorio: none; until 2026-12-29 the first base's was taken, silently: this program compiled, and returned 4
+// error: a_name_that_two_bases_have_in_a_template_is_error.kpp:36: error: the member made is ambiguous: both bases A and B have one
+// error: a_name_that_two_bases_have_in_a_template_is_error.kpp:37: error: the member LIMIT is ambiguous: both bases A and B have one
+// error: a_name_that_two_bases_have_in_a_template_is_error.kpp:38: error: the member n is ambiguous: both bases A and B have one
+// error: a_name_that_two_bases_have_in_a_template_is_error.kpp:39: error: the member made is ambiguous: both bases Some<i8> and Some<i16> have one
+// error: a_name_that_two_bases_have_in_a_template_is_error.kpp:40: error: the member n is ambiguous: both bases Some<i8> and Some<i16> have one
+// error: a_name_that_two_bases_have_in_a_template_is_error.kpp:41: error: the member Own is ambiguous: both bases A and B have one
+// error: a_name_that_two_bases_have_in_a_template_is_error.kpp:42: error: the member Own is ambiguous: both bases A and B have one
+// error: a_name_that_two_bases_have_in_a_template_is_error.kpp:43: error: the member Own is ambiguous: both bases A and B have one
+// error: a_name_that_two_bases_have_in_a_template_is_error.kpp:44: error: the member Own is ambiguous: both bases A and B have one
+// error: a_name_that_two_bases_have_in_a_template_is_error.kpp:45: error: the member Own is ambiguous: both bases A and B have one
+// error: a_name_that_two_bases_have_in_a_template_is_error.kpp:48: error: the member made is ambiguous: both bases A and B have one
+// error: a_name_that_two_bases_have_in_a_template_is_error.kpp:56: error: the member made is ambiguous: both bases A and B have one
+struct A
+{
+  static i32 made() { return 1; }
+
+  static constexpr i32 LIMIT = 1;
+  using Own = i32;
+  i32 n = 1;
+};
+struct B
+{
+  static i32 made() { return 2; }
+
+  static constexpr i32 LIMIT = 2;
+  using Own = i64;
+  i32 n = 2;
+};
+struct Both : A, B {};
+template<typename X> struct Some { static i32 made() { return 3; } using Own = X; i32 n = 3; };
+struct Instances : Some<i8>, Some<i16> {};
+template<typename X> struct Pair : A, X {};
+
+template<typename T> i32 called(T more) { return Both::made() + i32(more); }
+template<typename T> i32 constant(T more) { return Both::LIMIT + i32(more); }
+template<typename T> i32 field(Both& both, T more) { return both.n + i32(more); }
+template<typename T> i32 instances(T more) { return Instances::made() + i32(more); }
+template<typename T> i32 ofObject(Instances& two, T more) { return two.n + i32(more); }
+template<typename T> i32 type(T more) { Both::Own own = 1; return i32(own) + i32(more); }
+template<typename T> i32 signature(T, Both::Own own) { return i32(own); }
+template<typename T, typename U = Both::Own> i32 byDefault(T more) { return i32(more); }
+template<typename T> concept Same = std::isSame<T, Both::Own>;
+template<typename T> struct Derived : T { Both::Own own = 1; };
+template<typename T> i32 inLambda(T more)
+{
+  auto f = [](auto value) { return Both::made() + i32(value); };
+  return f(more);
+}
+template<typename T> i32 undecided(Pair<T>& pair) { return pair.n; }
+template<typename T> i32 right(T more) { return Both::A::made() + i32(more); }
+
+i32 main()
+{
+  auto f = [](auto value) { return Both::made() + i32(value); };
+  (void)f;
+  return called(1) + right(1);
+}

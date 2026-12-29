@@ -1,0 +1,73 @@
+// spec: using-declarations in two bases that name one static member, one constant or one type are one name in the class that derives from both ([class.member.lookup] 3: a using-declaration stands for what it names), and so are a base's using-declaration and the member that another base has by inheritance: `Both::made()`, `both.made()`, `Both::LIMIT`, `Both::Own`, `Both::Inner::DEEP`, bare in the class's code too; and two bases' names of one type are that type, whatever each is called through
+// factorio: none; until 2026-12-29 each of them was an error ("the member LIMIT is ambiguous: both bases Left and Right have one")
+struct Root
+{
+  static i32 made() { return 1; }
+  static i32 over(i8) { return 2; }
+  static i32 over(i64) { return 3; }
+  static constexpr i32 LIMIT = 4;
+  using Own = i16;
+  struct Inner { static constexpr i32 DEEP = 5; using Deep = i8; };
+  enum Kind : i32 { First = 6 };
+};
+
+struct Left : Root
+{
+  using Root::made;
+  using Root::over;
+  using Root::LIMIT;
+  using Root::Own;
+  using Root::Inner;
+  using Root::First;
+};
+
+struct Right : Root
+{
+  using Root::made;
+  using Root::over;
+  using Root::LIMIT;
+  using Root::Own;
+  using Root::Inner;
+  using Root::First;
+};
+
+struct Plain : Root {};
+
+struct Both : Left, Right
+{
+  static i32 bare()
+  {
+    Own own = 7;
+    return This::made() * 1000000 + This::over(i8(1)) * 100000 + This::over(i64(1)) * 10000 + This::LIMIT * 1000 + Inner::DEEP * 100 + i32(First) * 10 + own;
+  }
+};
+
+struct Mixed : Left, Plain {};
+
+struct Named { using Length = i32; using Same = i32; };
+struct NamedToo { using Length = Named::Same; using Same = Length; };
+struct Lengths : Named, NamedToo { static Length bare(Length length) { return length + 1; } };
+
+template<typename T> i32 inTemplate(T& t)
+{
+  typename T::Own own = 8;
+  return T::made() * 10000 + t.made() * 1000 + T::LIMIT * 100 + T::Inner::DEEP * 10 + own;
+}
+
+template<typename T> concept Has = requires (T t) { T::made(); t.over(i8(1)); T::LIMIT; T::First; typename T::Own; typename T::Inner; typename T::Inner::Deep; };
+
+i32 main()
+{
+  Both both;
+  Mixed mixed;
+  std::println("by the class: ", Both::made(), Both::over(i8(1)), Both::over(i64(1)), Both::LIMIT, Both::Inner::DEEP, i32(Both::First), sizeof(Both::Own),
+               sizeof(Both::Inner::Deep));
+  std::println("through an object: ", both.made(), both.over(i8(1)), both.over(i64(1)), both.LIMIT, i32(both.First));
+  std::println("bare: ", Both::bare());
+  std::println("beside an inherited one: ", Mixed::made(), mixed.made(), Mixed::LIMIT, Mixed::Inner::DEEP, sizeof(Mixed::Own));
+  std::println("in a template: ", inTemplate(both), " ", inTemplate(mixed));
+  std::println("a requirement: ", Has<Both>, " ", Has<Mixed>);
+  Lengths::Length length = Lengths::bare(8);
+  std::println("one type: ", length, " ", sizeof(Lengths::Same));
+  return 0;
+}

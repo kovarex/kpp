@@ -1,0 +1,14 @@
+the specialization lacks them: 512323844 6
+before the other base: 512323844 6
+a plain class: 512323844 6
+a class below: 512323844 6
+the general template lacks them: 512323844 7
+inside: 5123
+the specialization lacks them: 111111
+before the other base: 111111
+a plain class: 111111
+a class below: 111111
+the general template lacks them: 111111
+the general template has them: 000010
+the specialization has them: 000000
+a plain class: 000000

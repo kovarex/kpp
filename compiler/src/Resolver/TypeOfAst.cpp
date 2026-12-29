@@ -6222,6 +6222,7 @@ bool CheckerError::missesName() const
                             holds("' names no class, enumeration or namespace") || holds("' does not exist ") || holds(", not a type") ||
                             holds(", not a value") || holds("([temp.arg.type] 1)") || holds(", a constant parameter, is ") ||
                             holds(" names no function: ") || holds(", and nothing here gives the type that chooses ") ||
+                            holds(" is ambiguous: both bases ") || holds(" is ambiguous: two bases ") || holds("' is ambiguous: the one declared at ") ||
                             said.starts_with("`this` in ") || holds(", and this call gives it none") || said.starts_with("there is no ") ||
                             said.starts_with("a function cannot return ") || said.starts_with("new makes no object of "));
 }

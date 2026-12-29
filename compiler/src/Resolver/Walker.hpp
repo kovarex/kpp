@@ -41,7 +41,13 @@
     uint32_t rootToken = UINT32_MAX;
     FunctionDecl* bodyOf = nullptr;   // The function whose body is being walked.
     FunctionDecl* probedBody = nullptr; // A requirement's probe's: the function its requires-expression is in, for access
-    int instantiatedBaseDepth = 0;    // memberOfInstantiatedBases nesting
+    // The classes whose bases memberOfInstantiatedBases is looking through, the innermost first.
+    struct SearchedClass
+    {
+      const Ty* type;
+      const SearchedClass* outer;
+    };
+    const SearchedClass* searchedClasses = nullptr;
     Expr* const* walkedArgs = nullptr; // see WalkedArgs
     std::vector<const Ty*> walkedArgTypes;
     const Ty* deducedLocal = nullptr;  // the type that walkDecl just deduced for a variable, an `auto` one's, for walkLocalDecl
@@ -480,6 +486,9 @@
     // A checker error at token: in a template's instance once its function is emitted, never in the
     // template's own walk (its instances say), nowhere while probing or in imported C. because, codegenSays, alone: CheckerError's.
     void reportCheck(uint32_t token, const std::string& message, Node* because = nullptr, bool codegenSays = false, bool alone = false);
+    // Such an error where this walk asks whether an expression is valid, a probe's or a substitution's: the answer, counted in
+    // probeErrors, its text kept for who asked for one (usedError). Nothing in a template's own walk, whose arguments decide.
+    void countRefusal(const std::string& message);
     // A reference of type declared bound to an object that it does not bind (GlobalScope::bindingFault): an error naming what is
     // bound (what: `r`, `the result of get`). given: the initializer as an argument presents it (argumentType), an lvalue's a T&,
     // a brace list's own type; direct: of `T& r(x)`, `T& r{x}`, a constructor's initializer. (An object whose class converts it by
@@ -787,13 +796,29 @@
     // as in C++, where the first was taken silently.
     void reportAmbiguity(const Lookup& l, const QualifiedName& name, uint32_t token);
 
-    // A member two bases of a class have ([class.member.lookup] 6): an error where it is used.
-    void reportBaseAmbiguity(const Lookup& l, uint32_t symbol, uint32_t token);
+    // So, or a part of the name before the last one that two entities answer (Lookup::twoAt).
+    void reportAmbiguousName(const Lookup& l, const QualifiedName& name, uint32_t token);
+
+    // A member two bases of a class have ([class.member.lookup] 6): an error where it is used, and no valid expression or type
+    // in a requirement or a substitution (countRefusal). of: the class, whose name is an error in a template's own walk too; null
+    // where a template's parameters decide it, which each instance says.
+    void reportBaseAmbiguity(const Lookup& l, uint32_t symbol, uint32_t token, const Ty* of);
+    // So, of the bases named one and other.
+    void reportTwoBases(uint32_t symbol, uint32_t token, const std::string& one, const std::string& other, const Ty* of);
+    // So, where the lookup of name found the members of two bases, but for names of one type ([class.member.lookup] 3,
+    // Impl::ofTwoBases).
+    void reportOfTwoBases(const Lookup& l, const QualifiedName& name, uint32_t token);
+    std::string baseText(const Ty* base); // a base in such a message, as code writes it
     void reportInjectedAmbiguity(const Lookup& l, uint32_t symbol, uint32_t token);
     // A member of a class template's scope that two bases reach as two of its instances (Lookup::twiceIn): an error.
     bool reportTwoInstances(const Lookup& l, const QualifiedName* name, uint32_t symbol, uint32_t token, const Ty* self);
     bool reportTwiceReached(const Lookup& l, const QualifiedName& name, uint32_t token);
     const Ty* twiceInType(const Lookup& l, const QualifiedName* name, uint32_t token);
+    // The class that name's qualifier names here: null for one that is no class, or that is not known.
+    const Ty* qualifierClass(const QualifiedName& name, uint32_t token);
+    // The class that name, which two of its bases have (Lookup::ambiguousIn), was looked up in: its qualifier's, or the one around
+    // the code. Null where a template's parameters decide it.
+    const Ty* classOfTwoBases(const Lookup& l, const QualifiedName& name, uint32_t token);
     const Ty* classAroundCode();
     const Ty* ofThisInstance(const Ty* self);
 
@@ -1240,6 +1265,9 @@
     MemberResult memberOf(const Ty* objectTy, uint32_t symbol, const QualifiedName* name, uint32_t token, bool countMissing = true);
     // memberOf in class t for no code that names the member, which says what is wrong with the lookup: nothing for no known class.
     static MemberResult memberNamed(Impl& impl, const Ty* t, uint32_t symbol, bool* ambiguous = nullptr);
+    // Whether a and b, the members of one name that memberOf found in the classes aClass and bClass, are one: one static member, constant or
+    // type, or one set of static functions, which a class that has both for bases has once ([class.member.lookup] 3 and 9).
+    static bool oneMember(Impl& impl, const MemberResult& a, const Ty* aClass, const MemberResult& b, const Ty* bClass);
     // The class whose member m names in an object of class object: its qualifier's (`p->Base::size()`), else object.
     const Ty* namedClass(MemberExpr* m, const Ty* object);
 

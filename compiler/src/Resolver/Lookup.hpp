@@ -292,7 +292,8 @@
   const std::vector<Scope*>& nominatedBy(Scope* s, int depth);
   // The namespace that a using-directive's name names from context ([basic.lookup.udir] 1: only namespaces are considered, so
   // that a data member of the class around, a function or a variable of the name hides none), an alias's too: null, none.
-  Scope* namespaceNamed(const QualifiedName& name, Scope* context, const LocalStack* locals, int depth);
+  // two: what the first of its parts found that two namespaces have, twoAt being the part's index.
+  Scope* namespaceNamed(const QualifiedName& name, Scope* context, const LocalStack* locals, int depth, Lookup* two = nullptr);
 
   void ensureUsingEnums(Scope* cls, int depth);
 
@@ -303,14 +304,23 @@
   static bool sharedByInstances(const Scope* s);
 
   // Looks a symbol up in one scope: its own entries (but for pastOwn), using-enums, bases, then (withTemplateParams) a class
-  // template's parameters, which a member of a base hides ([temp.local] 9).
+  // template's parameters, which a member of a base hides ([temp.local] 9). scopesOnly: a name before a `::`, for which only what may
+  // name a scope counts (mayNameScope), in the scope as in its bases and in the namespaces that it sees.
   bool lookupInScope(Scope* s, uint32_t symbol, Lookup& out, int depth, bool withUsing = true, bool skipDependentBases = false,
-                     bool withTemplateParams = true, bool pastOwn = false);
+                     bool withTemplateParams = true, bool pastOwn = false, bool scopesOnly = false);
+  // r, what a further base of class scope cls has of the name symbol, beside out, what those before it have ([class.member.lookup]):
+  // one member reached through two bases is one for a static member, a type or an enumerator (twiceIn where the instances of a class
+  // template share it), as one that two using-declarations name (membersNamed) is; anything else two bases have is ambiguous.
+  void withNextBase(Lookup& out, const Lookup& r, uint32_t symbol, Scope* cls, int depth);
+  // l, or where it found one using-declaration of a class, the member that this names ([class.member.lookup] 3), unless what a
+  // template's parameter names.
+  Lookup membersNamed(const Lookup& l, int depth);
   // An unqualified name in the class scope s around it: s's own and its bases' that do not depend on its parameters
   // ([temp.dep] 3), each base's as that instance has it (basesVaryByInstance), before any scope around s.
   // instance: the one whose member's explicit specialization the name is in (instanceOfMemberSpecialization), whose bases are
   // all known, as those of the classes around it are.
-  bool lookupInClassAround(Scope* s, uint32_t symbol, Lookup& out, int depth, bool withTemplateParams = true, const Ty* instance = nullptr);
+  bool lookupInClassAround(Scope* s, uint32_t symbol, Lookup& out, int depth, bool withTemplateParams = true, const Ty* instance = nullptr,
+                           bool scopesOnly = false);
   // The parameter that symbol names in the member class cls by its definition's header (Scope::headerParams): one of the class
   // template whose scope is `of`, or of any around cls (nullptr). nullptr: none.
   static Decl* parameterByHeader(const Scope* cls, uint32_t symbol, const Scope* of);
@@ -323,26 +333,31 @@
   bool basesVaryByInstance(Scope* s, int depth);
   // A member of class s, its bases' too: never the class template's parameters, which are no members (a qualified name,
   // `Wrapper<i8>::Value`, a member access, a derived class's lookup; [temp.local] 7, [class.member.lookup] 1).
-  bool lookupMember(Scope* s, uint32_t symbol, Lookup& out, int depth)
+  bool lookupMember(Scope* s, uint32_t symbol, Lookup& out, int depth, bool scopesOnly = false)
   {
-    return lookupInScope(s, symbol, out, depth, true, false, false);
+    return lookupInScope(s, symbol, out, depth, true, false, false, false, scopesOnly);
   }
 
   // The name in namespace s's inline namespaces (Scope::inlineScopes, and theirs), added to out: what
   // out found (found) and they find are one lookup, the functions of the name one overload set
   // ([namespace.qual] 2). Whether anything was found.
-  bool withInlineNamespaces(Scope* s, uint32_t symbol, Lookup& out, bool found, int depth);
+  bool withInlineNamespaces(Scope* s, uint32_t symbol, Lookup& out, bool found, int depth, bool scopesOnly = false);
   // The name in the namespaces namespace s's using-directives nominate, for a namespace that declares none of it
   // ([namespace.qual] 2): each one's own, or where it has none, the namespaces its directives nominate, transitively,
   // all in one lookup (functions of the name one overload set, other names ambiguous). seen: the namespaces looked in,
   // each once. Whether anything was found.
-  bool lookupThroughUsings(Scope* s, uint32_t symbol, Lookup& out, int depth, std::vector<Scope*>& seen);
+  bool lookupThroughUsings(Scope* s, uint32_t symbol, Lookup& out, int depth, std::vector<Scope*>& seen, bool scopesOnly = false);
   // A name `using enum E;` brings into a class or namespace: one of E's enumerators, never another member of E.
   bool usingEnumFinds(Scope* e, uint32_t symbol, Lookup& out, int depth);
 
   // Whether a declaration can name a scope, as the part before `::` must: a namespace, a class,
   // an enumeration, an alias, a template parameter (C++ looks only at those there).
   static bool namesScope(const Decl* d);
+  // So, or a using-declaration of such a one, or of what a template's parameter decides.
+  bool mayNameScope(Decl* d);
+  // Whether l, the lookup of a name before a `::`, found what names no scope, a variable, a function or an enumerator, alone or beside
+  // what another base or namespace has: it hides nothing there, so the name is looked up again for scopes only.
+  bool foundNoScope(const Lookup& l);
 
   // qualifierOnly: the name is followed by `::` (`thisThread::get_id()` with a local variable
   // thisThread in scope): variables and functions of the name are passed over.
@@ -382,7 +397,7 @@
 
   // One name found twice at one level (a namespace's own declaration and a using-directive's, or
   // two directives'): the same entity (also when one of them is a using-declaration of it, `using
-  // Colors::Red;` beside `using namespace Colors;`), or functions (one overload set), or ambiguous.
+  // Colors::Red;` beside `using namespace Colors;`, or both are names of one type), or functions (one overload set), or ambiguous.
   Lookup sameNameTogether(const Lookup& a0, const Lookup& b0, int depth);
 
   // A name in an alias's own definition, `using Option = Option<DataType>;` in a class deriving the
@@ -498,6 +513,8 @@
     }
   };
   MemberFunctions memberFunctions(const Ty* t, uint32_t symbol);
+  // Whether the member of the name that each of the classes has, but for those that have none, is one (Walker::oneMember).
+  bool nameOneMember(const std::vector<const Ty*>& classes, uint32_t symbol);
   // The one of them that a call with arguments of these types on the object (null: none, or not known) runs, chooseAmong's, each
   // a candidate under its own class arguments: set.shared is then the chosen one's, and in (where given) the class that a
   // using-declaration names it in, null for one that the lookup finds without.
@@ -508,6 +525,8 @@
   std::vector<const Ty*> declaringClasses(const Ty* t, const Decl* member);
   // The one of them that f, found through a using-declaration naming class in (null: found without one), is declared by.
   const Ty* declaringClass(const Ty* t, const FunctionDecl* f, const Ty* in);
+  // Each function of the set that the member lookup in t found, with the class that declares it; none twice.
+  std::vector<std::pair<const FunctionDecl*, const Ty*>> functionsWithClasses(const MemberFunctions& set, const Ty* t);
   // The one of them whose f an operator of an object of class t runs, f chosen for it already (GlobalScope::memberInstance).
   const Ty* memberInstance(const Ty* t, FunctionDecl* f, const std::vector<const Ty*>& argTypes, const Ty* object);
   // The one of them whose member its name in t is: the one that a using-declaration names (`using Base<i64>::value;`), else the
@@ -875,7 +894,8 @@
 
   // A lookup in s, and in the global scope (`::helper`) or a namespace (`N::helper`) first in the private names the file
   // the lookup from context is made for declares there (design.md 15), which hide the others there.
-  bool lookupInScopeOrPrivate(Scope* s, Scope* context, uint32_t symbol, Lookup& out, int depth, const LocalStack* locals = nullptr);
+  bool lookupInScopeOrPrivate(Scope* s, Scope* context, uint32_t symbol, Lookup& out, int depth, const LocalStack* locals = nullptr,
+                              bool scopesOnly = false);
 
   // A class specialization whose template nothing in its namespace declares: an error (one in std is std::X). names: those that only
   // specializations have, with their scopes.

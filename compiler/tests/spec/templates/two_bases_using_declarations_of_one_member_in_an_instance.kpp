@@ -1,0 +1,89 @@
+// spec: the using-declarations of two bases that name one static member, one constant or the same static functions are one name of a class template's instance too ([class.member.lookup] 3): where a parameter or a pack gives the bases, where a base inherits the member, where the using-declaration's own qualifier is a parameter, where both name one instance of a class template; through an object, by the class's name, by its address, in the class's own code, a constant and a requirement. Two instances' members, sets of functions that differ and functions that are not static are two, and a requirement about them is not met
+// factorio: none; until 2026-12-29 the constants were errors ("the member LIMIT is ambiguous: both bases Left and Right have one"), and a requirement about the static functions of two instances was met
+struct Root
+{
+  static constexpr i32 made() { return 1; }
+  template<typename X> static constexpr i32 size() { return i32(sizeof(X)); }
+  i32 value() const { return 3; }
+
+  static constexpr i32 LIMIT = 2;
+};
+
+struct Left : Root { using Root::made; using Root::LIMIT; using Root::size; using Root::value; };
+struct Right : Root { using Root::made; using Root::LIMIT; using Root::size; using Root::value; };
+struct Below : Right {};
+struct Heir : Root {};
+template<typename X> struct Through : X { using X::made; using X::LIMIT; using X::size; };
+
+struct Narrow { static i32 pick(i8) { return 4; } };
+struct Wide { static i32 pick(i64) { return 5; } };
+struct NarrowFirst : Narrow, Wide { using Narrow::pick; using Wide::pick; };
+struct WideFirst : Narrow, Wide { using Wide::pick; using Narrow::pick; };
+struct WideAlone : Wide { using Wide::pick; };
+
+template<typename X> struct Box
+{
+  static constexpr i32 made() { return i32(sizeof(X)); }
+  template<typename Y> static constexpr i32 size() { return i32(sizeof(X) * 10 + sizeof(Y)); }
+
+  static constexpr i32 LIMIT = 10 * i32(sizeof(X));
+};
+template<typename X> struct Boxed : Box<X> { using Box<X>::made; using Box<X>::LIMIT; using Box<X>::size; };
+struct Shorts : Box<i16> { using Box<i16>::made; using Box<i16>::LIMIT; using Box<i16>::size; };
+
+template<typename X> struct With : Left, X
+{
+  static i32 all() { return With::made() * 10 + With::LIMIT; }
+};
+template<typename X, typename Y> struct Two : X, Y {};
+template<typename... Xs> struct Row : Xs... {};
+struct Plain : NarrowFirst, WideFirst {};
+
+template<typename T> void ask(const char* name, T t)
+{
+  constexpr i32 constant = T::made() * 100 + T::LIMIT;
+  i32 (*address)() = &T::made;
+  std::println(name, ": ", t.made(), " ", t.LIMIT, " ", t.template size<i64>(), " ", T::made(), " ", T::LIMIT, " ",
+               T::template size<i64>(), " ", constant, " ", address());
+}
+
+template<typename T> void pick(const char* name, T t)
+{
+  std::println(name, ": ", t.pick(i8(1)), " ", t.pick(i64(1)), " ", T::pick(i8(1)), " ", T::pick(i64(1)));
+}
+
+template<typename T> concept Called = requires (T t) { t.made(); };
+template<typename T> concept Named = requires { T::made(); };
+template<typename T> concept Constant = requires (T t) { t.LIMIT; T::LIMIT; };
+template<typename T> concept Picked = requires (T t) { t.pick(i8(1)); };
+template<typename T> concept PickedByName = requires { T::pick(i8(1)); };
+template<typename T> concept Valued = requires (T t) { t.value(); };
+
+template<typename T> void require(const char* name)
+{
+  std::println(name, ": ", Called<T> ? 1 : 0, Named<T> ? 1 : 0, Constant<T> ? 1 : 0, Picked<T> ? 1 : 0, PickedByName<T> ? 1 : 0,
+               Valued<T> ? 1 : 0);
+}
+
+i32 main()
+{
+  ask("a parameter's base", With<Right>());
+  ask("one below it", With<Below>());
+  ask("one that inherits the member", With<Heir>());
+  ask("two parameters", Two<Left, Right>());
+  ask("a pack", Row<Left, Heir, Right>());
+  ask("a parameter names the member", Two<Through<Root>, Right>());
+  ask("two that a parameter names", Two<Through<Left>, Through<Right>>());
+  ask("one instance", Two<Boxed<i16>, Shorts>());
+  pick("a set", Two<NarrowFirst, WideFirst>());
+  pick("a set in a plain class", Plain());
+  std::println("in the class: ", With<Right>::all());
+  require<With<Right>>("one member");
+  require<Two<Through<Root>, Right>>("one that a parameter names");
+  require<Two<Boxed<i16>, Shorts>>("one instance");
+  require<Two<Boxed<i8>, Shorts>>("two instances");
+  require<Two<Through<Box<i8>>, Right>>("two classes");
+  require<Two<NarrowFirst, WideFirst>>("one set");
+  require<Two<NarrowFirst, WideAlone>>("two sets");
+  return 0;
+}

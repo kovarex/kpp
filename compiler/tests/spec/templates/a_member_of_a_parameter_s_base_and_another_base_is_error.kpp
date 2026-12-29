@@ -1,0 +1,78 @@
+// spec: a member that a base which a template's parameter names and another base both have is ambiguous ([class.member.lookup] 6) as any two bases' is: in `template<typename X> struct Pair : A, X {}`, of Pair<B>, a field, a function called or its address, a static function, an operator, a constant, a type and a class before a `::`, through an object and by the class's name; also where a specialization gives the base, and of a pack's bases
+// factorio: none; until 2026-12-29 the written base's was taken, silently, in fourteen of these fifteen uses (`p.n` of Pack<A, B> was an error)
+// error: a_member_of_a_parameter_s_base_and_another_base_is_error.kpp:51: error: the member n is ambiguous: both bases A and B have one
+// error: a_member_of_a_parameter_s_base_and_another_base_is_error.kpp:52: error: the member get is ambiguous: both bases A and B have one
+// error: a_member_of_a_parameter_s_base_and_another_base_is_error.kpp:53: error: the member made is ambiguous: both bases A and B have one
+// error: a_member_of_a_parameter_s_base_and_another_base_is_error.kpp:54: error: the member made is ambiguous: both bases A and B have one
+// error: a_member_of_a_parameter_s_base_and_another_base_is_error.kpp:55: error: the member operator+ is ambiguous: both bases A and B have one
+// error: a_member_of_a_parameter_s_base_and_another_base_is_error.kpp:56: error: the member operator[] is ambiguous: both bases A and B have one
+// error: a_member_of_a_parameter_s_base_and_another_base_is_error.kpp:57: error: the member LIMIT is ambiguous: both bases A and B have one
+// error: a_member_of_a_parameter_s_base_and_another_base_is_error.kpp:58: error: the member Own is ambiguous: both bases A and B have one
+// error: a_member_of_a_parameter_s_base_and_another_base_is_error.kpp:59: error: the member Inner is ambiguous: both bases A and B have one
+// error: a_member_of_a_parameter_s_base_and_another_base_is_error.kpp:60: error: the member n is ambiguous: both bases A and B have one
+// error: a_member_of_a_parameter_s_base_and_another_base_is_error.kpp:61: error: the member made is ambiguous: both bases A and B have one
+// error: a_member_of_a_parameter_s_base_and_another_base_is_error.kpp:62: error: the member n is ambiguous: both bases A and B have one
+// error: a_member_of_a_parameter_s_base_and_another_base_is_error.kpp:63: error: the member made is ambiguous: both bases A and B have one
+// error: a_member_of_a_parameter_s_base_and_another_base_is_error.kpp:64: error: the member n is ambiguous: both bases A and Chosen<i8> have one
+// error: a_member_of_a_parameter_s_base_and_another_base_is_error.kpp:65: error: the member made is ambiguous: both bases A and Chosen<i8> have one
+struct A
+{
+  i32 get() const { return 1; }
+  static i32 made() { return 1; }
+  i32 operator+(i32 v) const { return v + 1; }
+  i32 operator[](i32 v) const { return v + 1; }
+
+  static constexpr i32 LIMIT = 1;
+  using Own = i32;
+  struct Inner { static constexpr i32 DEEP = 1; };
+  i32 n = 1;
+};
+
+struct B
+{
+  i32 get() const { return 2; }
+  static i32 made() { return 2; }
+  i32 operator+(i32 v) const { return v + 2; }
+  i32 operator[](i32 v) const { return v + 2; }
+
+  static constexpr i32 LIMIT = 2;
+  using Own = i64;
+  struct Inner { static constexpr i32 DEEP = 2; };
+  i32 n = 2;
+};
+
+template<typename X> struct Pair : A, X {};
+template<typename... Xs> struct Pack : Xs... {};
+template<typename X> struct Chosen {};
+template<> struct Chosen<i8> { i32 n = 3; static i32 made() { return 3; } };
+template<typename X> struct OfChosen : A, Chosen<X> {};
+struct Below : Pair<B> {};
+
+i32 field(Pair<B>& p) { return p.n; }
+i32 call(Pair<B>& p) { return p.get(); }
+i32 made() { return Pair<B>::made(); }
+i32 madeThrough(Pair<B>& p) { return p.made(); }
+i32 plus(Pair<B>& p) { return p + 1; }
+i32 subscript(Pair<B>& p) { return p[1]; }
+i32 constant() { return Pair<B>::LIMIT; }
+i32 type() { return i32(sizeof(Pair<B>::Own)); }
+i32 deep() { return Pair<B>::Inner::DEEP; }
+i32 below(Below& p) { return p.n; }
+i32 belowMade() { return Below::made(); }
+i32 pack(Pack<A, B>& p) { return p.n; }
+i32 packMade() { return Pack<A, B>::made(); }
+i32 chosen(OfChosen<i8>& p) { return p.n; }
+i32 chosenMade() { return OfChosen<i8>::made(); }
+i32 right(Pair<Chosen<i32>>& p, Pack<B>& one) { return p.n + Pair<Chosen<i32>>::made() + one.n + OfChosen<i32>::made() + OfChosen<i32>().n; }
+
+i32 main()
+{
+  Pair<B> p;
+  Below b;
+  Pack<A, B> all;
+  OfChosen<i8> c;
+  Pair<Chosen<i32>> single;
+  Pack<B> one;
+  return field(p) + call(p) + made() + madeThrough(p) + plus(p) + subscript(p) + constant() + type() + deep() + below(b) + belowMade() + pack(all) +
+         packMade() + chosen(c) + chosenMade() + right(single, one);
+}

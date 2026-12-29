@@ -104,6 +104,8 @@
   }
 
   std::string namePartText(const NamePart& p) const;
+  // A member's name as code writes it, by its symbol (an operator's is its token's).
+  std::string memberText(uint32_t symbol) const;
 
   // A declaration's name for an access warning, with the classes around it (`Surface::Chunk::tiles`).
   std::string accessName(Decl* d);

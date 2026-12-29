@@ -1,0 +1,60 @@
+// spec: a friend class, `using enum`, a using-directive's namespace and a constructor's initializer are named as any other name is: by one that two bases of the class have ([class.member.lookup] 6) each is an error, in a template that nothing instantiates too
+// factorio: none; until 2026-12-29 the first base's was taken, silently: this program compiled, and returned 12
+// error: a_friend_or_an_initializer_by_a_name_that_two_bases_have_is_error.kpp:27: error: the member Inner is ambiguous: both bases A and B have one
+// error: a_friend_or_an_initializer_by_a_name_that_two_bases_have_is_error.kpp:28: error: the member Box is ambiguous: both bases A and B have one
+// error: a_friend_or_an_initializer_by_a_name_that_two_bases_have_is_error.kpp:40: error: the member Inner is ambiguous: both bases A and B have one
+// error: a_friend_or_an_initializer_by_a_name_that_two_bases_have_is_error.kpp:49: error: the member Inner is ambiguous: both bases A and B have one
+// error: a_friend_or_an_initializer_by_a_name_that_two_bases_have_is_error.kpp:52: error: the member Mode is ambiguous: both bases A and B have one
+// error: a_friend_or_an_initializer_by_a_name_that_two_bases_have_is_error.kpp:53: error: the member Mode is ambiguous: both bases A and B have one
+// error: a_friend_or_an_initializer_by_a_name_that_two_bases_have_is_error.kpp:54: error: the member Mode is ambiguous: both bases A and B have one
+// error: a_friend_or_an_initializer_by_a_name_that_two_bases_have_is_error.kpp:55: error: the member Mode is ambiguous: both bases A and B have one
+struct A
+{
+  struct Inner { i32 n = 0; Inner() = default; Inner(i32 v) : n(v) {} };
+  enum class Mode : u8 { Off, On };
+  template<typename X> struct Box {};
+};
+struct B
+{
+  struct Inner { i32 n = 0; Inner() = default; Inner(i32 v) : n(v) {} };
+  enum class Mode : u8 { On, Off };
+  template<typename X> struct Box {};
+};
+struct Both : A, B {};
+
+class ByName
+{
+  friend Both::Inner;
+  friend struct Both::Box<i8>;
+  friend A::Inner;
+
+public:
+  i32 get() const { return this.n; }
+
+private:
+  i32 n = 1;
+};
+
+class ByBases : public A, public B
+{
+  friend Inner;
+
+public:
+  i32 get() const { return this.n; }
+
+private:
+  i32 n = 2;
+};
+
+struct Initialized : A, B, A::Inner { Initialized() : Inner(3) {} };
+struct Right : A, B, A::Inner { Right() : A::Inner(4) {} };
+
+struct Enumerators { using enum Both::Mode; };
+i32 local() { using enum Both::Mode; return 1; }
+template<typename T> i32 inTemplate(T more) { using enum Both::Mode; return i32(more); }
+template<typename T> struct NeverMade { using enum Both::Mode; };
+
+i32 main()
+{
+  return ByName().get() + ByBases().get() + Initialized().n + Right().n + local() + inTemplate(1);
+}

@@ -1,0 +1,9 @@
+one base: requirements 111111111 11111, signatures 11111111, specializations 11
+its own: requirements 111111111 11111, signatures 11111111, specializations 11
+using-declarations: requirements 111111111 11111, signatures 11111111, specializations 11
+two bases: requirements 000000000 0, signatures 00000000, specializations 00
+a base with two: requirements 000000000 0, signatures 00000000, specializations 00
+two instances: requirements 000000000 0, signatures 00000000, specializations 00
+a pack of one base: requirements 111111111 11111, signatures 11111111, specializations 11
+a pack of two: requirements 000000000 0, signatures 00000000, specializations 00
+one type: 11111

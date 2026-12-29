@@ -76,6 +76,7 @@ struct NamePart
   uint32_t symbol = UINT32_MAX; // UINT32_MAX for the leading `::` component or destructor/operator parts.
   Span<Node*> templateArgs;     // Type* or Expr*.
   bool hasTemplateArgs = false;
+  bool qualifies = false; // A `::` follows it, also where the name was cut there: only what has a scope counts ([basic.lookup.qual] 1).
   // Special names:
   uint8_t special = 0; // 0 none, 1 destructor (~symbol), 2 operator (opToken = punctuator/keyword id), 3 conversion operator (convType);
                        // a destructor named `~decltype(x)` has convType and no symbol
