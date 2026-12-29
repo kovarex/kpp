@@ -1,0 +1,38 @@
+// spec: a pointer to member whose class is named by a parameter or an alias of a const or volatile class, `i32 C::*` with C = const Item, is the pointer to a member of the class: one type with `i32 Item::*`, for isSame, a specialization, an overload and a deduced argument
+// found 2026-12-29: it was another type, so that `Kind<i32 C::*>` was the unspecialized Kind, silently (`0 0` for `1 1`)
+struct Item
+{
+  i32 n = 1;
+  void add(i32 k) { this.n += k; }
+  i32 times(i32 k) const { return this.n * k; }
+};
+struct Other { i32 n = 2; };
+using Fixed = const Item;
+template <typename C> using Member = i32 C::*;
+template <typename C> using Method = void (C::*)(i32);
+template <typename C, typename T> struct Of { using Type = T C::*; T C::* at; };
+template <typename T> struct Kind { static constexpr i32 value = 0; };
+template <> struct Kind<i32 Item::*> { static constexpr i32 value = 1; };
+template <typename T, typename C> struct Kind<T* C::*> { static constexpr i32 value = 2; };
+i32 which(i32 Item::*) { return 1; }
+i32 which(i32 Other::*) { return 2; }
+template <typename C> i32 same(C*, i32 C::*) { return 1; }
+template <typename C> i32 same(const C*, i32 C::*) { return 2; }
+template <typename C> i32 read(C& c) { i32 C::* m = &Item::n; return c.*m * 10 + which(m); }
+template <typename C, typename... Ts> constexpr i32 kinds = (Kind<Ts C::*>::value * ... * 10);
+
+i32 main()
+{
+  std::println(std::isSame<Member<const Item>, Member<Item>>, " ", std::isSame<Method<const volatile Item>, Method<Item>>, " ", std::isSame<i32 Fixed::*, i32 Item::*>, " ",
+               std::isSame<Of<const Item, i32>::Type, i32 Item::*>, " ", std::isSame<Member<const Item>, Member<Other>>);
+  std::println(Kind<Member<const Item>>::value, " ", Kind<Of<const Item, i32>::Type>::value, " ", kinds<const Item, i32, i32*>);
+  Item item;
+  const Item fixed;
+  std::println(same(&item, &Item::n), " ", same(&fixed, &Item::n), " ", read(item), " ", read(fixed));
+  Method<const Item> add = &Item::add;
+  (item.*add)(4);
+  Of<const Item, i32> of{&Item::n};
+  constexpr Member<const Item> at = &Item::n;
+  std::println(item.*of.at, " ", fixed.*at, " ", at == of.at);
+  return 0;
+}
