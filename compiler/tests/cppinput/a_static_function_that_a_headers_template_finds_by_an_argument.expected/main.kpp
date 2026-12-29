@@ -1,0 +1,40 @@
+// A template of a header finds a source file's `static` function by an argument of a class that the function takes, where the
+// file has it instantiated ([basic.lookup.argdep], [temp.dep.candidate]). kpp's instance is the program's, which sees no file's
+// private names: with the function written private the call was an error, or took the header's function for a number by a
+// conversion, silently. It is written global, its `static` gone, where nothing else of the program is like it.
+// What the headers' templates call.
+u32 typeHash(const Shared& s) { return u32(s.id) * 10; }
+u32 typeHash(Kind k) { return u32(k) * 100; }
+u32 typeHash(const Box<Shared>& b) { return u32(b.held.id) * 11; }
+
+  // Of a class of the file's own, whose instances see the file's names.
+  private struct Own { i32 id; implicit operator u64() const { return 3; } };
+  private u32 typeHash(const Own& o) { return u32(o.id) * 12; }
+u32 typeHash(const Alias* const& p, i32 more = 1) { return u32(p->id) * 13 + more; }
+namespace lib
+{
+  u32 rate(const Item& i) { return u32(i.id) * 14; }
+  u32 rate(const Item::Part& p) { return u32(p.n) * 15; }
+  // (an unnamed namespace's is found by an argument of its own classes alone: the header's template calls the one for a number)
+
+    private u32 rate(const deep::Far& f) { return u32(f.id) * 16; }
+    private u32 rate(const Item* p) { return u32(p->id) * 17; }
+  u32 near() { return rate(deep::Far{1}); }
+}
+// Not one that the header's templates call: the file's own.
+private u32 other(const Shared& s) { return u32(s.id) + 1; }
+// Two files have one of these parameters: each its own.
+private u32 weigh(const Shared& s) { return u32(s.id) + 2; }
+i32 main()
+{
+  Shared shared{3};
+  u32 a = Keys<Shared>{shared}.hash(), b = Keys<Kind>{Kind::Large}.hash(), c = Keys<Box<Shared>>{{shared}}.hash(), d = Keys<Own>{{4}}.hash();
+  u32 e = Keys<const Alias*>{&shared}.hash(), f = Keys<i32>::both(&shared, 6);
+  u32 g = lib::rated(lib::Item{2}), h = lib::rated(lib::Item::Part{3});
+  u32 i = lib::rated(lib::deep::Far{1}), j = lib::near();
+  ::printf("%u %u %u %u %u %u %u %u %u %u %u %u %d\n", a, b, c, d, e, f, g, h, i, j, other(shared), weigh(shared), second());
+  return a == 30 && b == 500 && c == 33 && d == 48 && e == 40 && f == 45 && g == 28 && h == 45 && i == 3005 && j == 16 && other(shared) == 4 && weigh(shared) == 5 &&
+             second() == 9
+           ? 0
+           : 1;
+}

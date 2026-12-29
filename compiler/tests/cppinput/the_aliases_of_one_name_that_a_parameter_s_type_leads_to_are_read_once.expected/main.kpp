@@ -1,0 +1,14 @@
+// cppinput: a parameter whose type is an alias of a name that many classes have an alias of, each of the next one's: whether an argument finds the function is asked once for each alias, not for each path through them, which does not end
+
+struct Box
+{
+    i32 v;
+};
+
+i32 weigh(const Box& b, Step3<Step4<End>>::Type by) { return b.v + by; }
+
+i32 main()
+{
+    Box b{4};
+    return run(b) == 5 ? 0 : 1;
+}
