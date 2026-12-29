@@ -1196,14 +1196,18 @@ auto GlobalScope::Impl::noteRelations(Scope* s) -> void
   relationScopes.push_back(s);
 }
 
-auto GlobalScope::Impl::isDependentBase(const Ty* base) -> bool
+auto GlobalScope::Impl::isDependentBase(const Ty* base, Type* written, Scope* scope, const LocalStack& clause) -> bool
 {
   if (!base || types.isDependent(base))
     return base != nullptr;
   // (`struct Own : Base` in a function template that declares Base: until 2026-12-28 Base's enumerators and types hid the
   // function's own and the program's of the same names in Own's code, silently)
   Decl* d = types.unqualified(base)->decl;
-  return d && d->kind == NodeKind::ClassDecl && declaredInFunction(d) && holdsTemplateParams(namesAround(d));
+  if (d && d->kind == NodeKind::ClassDecl && declaredInFunction(d) && holdsTemplateParams(namesAround(d)))
+    return true;
+  // (What the parameters compute, `N + 1`, `sizeof(T)`, is an unknown part of the type: until 2026-12-30 such a base was no dependent one,
+  // and its types and enumerators hid the program's of the same names, silently. An alias that drops its argument leaves none.)
+  return mentionsUnknown(base, false) && decidedByArguments(written, scope, &clause);
 }
 
 auto GlobalScope::Impl::ensureBases(Scope* cls, int depth) -> void
@@ -1242,7 +1246,7 @@ auto GlobalScope::Impl::ensureBases(Scope* cls, int depth) -> void
           if (const Ty* u = bt ? types.unqualified(bt) : nullptr; u && u->kind == TyKind::DependentMember && !u->isDependentTrait())
             continue;
           bases.push_back(s);
-          dependent.push_back(isDependentBase(bt));
+          dependent.push_back(isDependentBase(bt, t, cls->parent, params));
         }
     cls->baseScopes = std::move(bases);
     cls->baseScopeDependent = std::move(dependent);

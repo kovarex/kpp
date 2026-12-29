@@ -305,9 +305,10 @@
   void noteRelations(Scope* s);
 
   void ensureBases(Scope* cls, int depth);
-  // Whether a base of the type `base`, as its class writes it without an instance's arguments, depends on the parameters of a template
-  // around the class: it names one, or it is a class that the code of a template declares, another class in each instance.
-  bool isDependentBase(const Ty* base);
+  // Whether a base of the type `base`, as its class writes it (written, in the names of its base clause, baseClauseLocals) without an
+  // instance's arguments, depends on the parameters of a template around the class: it names one, or has an argument that is computed of
+  // one (`Num<N + 1>`), or it is a class that the code of a template declares, another class in each instance.
+  bool isDependentBase(const Ty* base, Type* written, Scope* scope, const LocalStack& clause);
   // A class that is its own base (`struct A : B {}; struct B : A {};`, C++'s incomplete base) is an error at the class, and
   // that base goes, so that what follows bases reaches an end; of the classes the index reached, single-threaded, at
   // the index's end. A cycle through a plain class only: of templates alone, the instances made say so (directBases' limit).

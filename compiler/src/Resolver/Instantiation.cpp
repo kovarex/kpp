@@ -830,7 +830,7 @@ auto GlobalScope::Impl::basesOfBareNames(const Ty* t, Scope* cls, int depth, con
   // no end)
   std::vector<uint8_t> searched(cls->baseTypes.size());
   for (const ClassBase& b : writtenBases(selfType(cls->owner), cls, depth, question).list)
-    searched[b.written] = !isDependentBase(b.type);
+    searched[b.written] = !isDependentBase(b.type, cls->baseTypes[b.written], cls->parent, params);
   std::vector<const Ty*> bases;
   for (const ClassBase& b : classBases(t, cls, depth, question).list)
     if (searched[b.written])

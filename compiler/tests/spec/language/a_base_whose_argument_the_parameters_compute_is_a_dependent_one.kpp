@@ -1,0 +1,61 @@
+// spec: a base whose template argument is computed from the parameters of the template around the class, `Num<N + 1>`, `Num<sizeof(T)>`, `Has<i32[N + 1]>`, depends on them as `Num<N>` does: C++ looks a name written alone up in no such base ([temp.dep] 4), a type's, an enumerator's or a template's either, and it is what the scopes around the class have; `typename Super::Item` is the base's, and a base that the parameters do not decide is looked in, an alias's that drops its argument too
+// found 2026-12-30: with a computed argument the base's Item, Kind, Deep and Cell hid the program's, silently, in each of these forms
+struct Item { i32 v = 1; };
+using Kind = i8;
+enum { Deep = 1 };
+template <typename T> struct Cell { static constexpr i32 value = 1; };
+
+template <typename T> struct Has
+{
+  struct Item { i32 v = 400; };
+  using Kind = i32;
+  enum { Deep = 400 };
+  template <typename U> struct Cell { static constexpr i32 value = 400; };
+};
+template <i32 N> struct Num : Has<i64> {};
+template <usize N> struct Unsigned : Has<i64> {};
+template <bool B> struct Flag : Has<i64> {};
+template <auto V> struct Any : Has<i64> {};
+
+template <typename T> struct Size { static constexpr i32 value = i32(sizeof(T)); };
+template <typename T> constexpr i32 sizeOf = i32(sizeof(T));
+template <typename T> concept Small = sizeof(T) < 8;
+constexpr i32 twice(i32 n) { return n * 2; }
+template <typename T> T same(T t) { return t; }
+template <typename T> using Always = i32;
+
+template <i32 N> struct Plus : Num<N + 1> { i32 get() const { Item item; return item.v; } };
+template <typename T> struct Sized : Unsigned<sizeof(T)> { Item item; };
+template <i32 N> struct Compared : Flag<(N > 1)> { i32 get() const { return i32(sizeof(Kind)); } };
+template <typename T> struct OfTrait : Num<Size<T>::value> { i32 get() const { return Deep; } };
+template <typename T> struct OfVariable : Num<sizeOf<T>> { i32 get() const; };
+template <typename T> i32 OfVariable<T>::get() const { return Cell<T>::value; }
+template <i32 N> struct Called : Num<twice(N)> { i32 get(Item item = Item()) const { return item.v; } };
+template <typename T> struct OfConcept : Flag<Small<T>> { static constexpr i32 value = Cell<T>::value; };
+template <typename T> struct Asked : Flag<requires(T t) { t.v; }> { i32 get() const { return []{ return Item().v; }(); } };
+template <i32 N> struct Chosen : Num<(N > 1 ? 4 : 5)> { struct Inner { Item item; }; };
+template <i32 N> struct Array : Has<i32[N + 1]> { i32 get() const { return Deep; } };
+template <typename T> struct Conditional : Has<std::Conditional<(sizeof(T) > 1), i32, i8>> { i32 get() const { Item item; return item.v; } };
+template <typename T> struct OfExpression : Has<decltype(same(T()))> { i32 get() const { Item item; return item.v; } };
+template <auto V> struct More : Any<V + 1> { i32 get() const { return Cell<i32>::value; } };
+template <typename... Ts> struct Counted : Unsigned<sizeof...(Ts)> { i32 get() const { Item item; return item.v; } };
+template <i32... Ns> struct Summed : Num<(Ns + ... + 0)> { i32 get() const { return Deep; } };
+template <i32 N> struct Nested : Has<Num<N + 1>> { i32 get() const { Item item; return item.v; } };
+
+template <i32 N> struct Qualified : Num<N + 1>
+{
+  using Super = Num<N + 1>;
+  using Super::Deep;
+  i32 get() const { typename Super::Item item; return item.v + Deep; }
+};
+template <i32 N> struct Fixed : Num<3> { i32 get() const { Item item; return item.v; } };
+template <typename T> struct Dropped : Has<Always<T>> { i32 get() const { return Deep; } };
+
+i32 main()
+{
+  std::println(Plus<3>().get(), " ", Sized<i32>().item.v, " ", Compared<3>().get(), " ", OfTrait<i32>().get(), " ", OfVariable<i32>().get(), " ", Called<3>().get());
+  std::println(OfConcept<i32>::value, " ", Asked<i32>().get(), " ", Chosen<3>::Inner().item.v, " ", Array<3>().get(), " ", Conditional<i32>().get(), " ", OfExpression<i32>().get());
+  std::println(More<3>().get(), " ", Counted<i32, i8>().get(), " ", Summed<1, 2>().get(), " ", Nested<3>().get());
+  std::println(Qualified<3>().get(), " ", Fixed<3>().get(), " ", Dropped<i8>().get());
+  return 0;
+}
