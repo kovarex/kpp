@@ -1,0 +1,18 @@
+namespace lib
+{
+struct Vec
+{
+  f64 x;
+};
+inline i32 max(i32 a, i32 b) { return (a > b ? a : b) + 100; }
+inline Vec max(Vec a, Vec b) { return a.x > b.x ? a : b; }
+inline Vec abs(Vec v) { return Vec{std::abs(v.x) + 10}; }
+inline i32 lower_bound(i32 v) { return v + 7; }
+struct Box
+{
+  Vec v;
+  f64 reach() const { return abs(this->v).x + std::abs(-2.5) + std::max(1.5, 4.0) + max(this->v, Vec{3}).x; }
+};
+namespace in { using lib::max; }
+}
+namespace short_name = lib;

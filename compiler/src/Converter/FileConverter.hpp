@@ -3585,6 +3585,7 @@
 #include "FileConverterPreprocessorLines.inl"
 #include "FileConverterTokens.inl"
 #include "FileConverterFmt.inl"
+#include "FileConverterLibraryNames.inl"
 #include "FileConverterDeclarations.inl"
 #include "FileConverterBodies.inl"
 #include "FileConverterC.inl"
@@ -3775,6 +3776,8 @@
                  call->callee->kind == NodeKind::NameExpr && static_cast<const NameExpr*>(call->callee)->name.parts.size() == 1 &&
                  !static_cast<const NameExpr*>(call->callee)->name.global)
           bareCallAt.emplace(call->callee->token, call);
+        else if (n->kind == NodeKind::CallExpr && call->callee && call->callee->kind == NodeKind::NameExpr)
+          qualifiedCallAt.emplace(call->callee->token, call);
         else if (auto* b = static_cast<BinaryExpr*>(n); n->kind == NodeKind::BinaryExpr && !in.c && !b->isKeyword &&
                  P(b->op) == P::Pipe && b->lhs && b->rhs && b->rhs->kind == NodeKind::NameExpr)
         {
@@ -5093,6 +5096,7 @@
     // The bare calls (`f(x)`, the callee a name of one part) by their callee's token, for the program's functions C++
     // finds by their arguments (argumentFoundFunction).
     std::unordered_map<uint32_t, const CallExpr*> bareCallAt;
+    std::unordered_map<uint32_t, const CallExpr*> qualifiedCallAt; // (a qualified name's, by its first token)
     // The operators written in the file's expressions, each with where (operatorsOfDirective).
     std::unordered_map<uint32_t, std::vector<uint32_t>> operatorsUsed;
     // C++'s `range | std::views::reverse` by the `std` token of its std::views::reverse (reverseAdaptorAt): the range's
@@ -6354,6 +6358,34 @@
       return another || std::any_of(leakedRanges.begin(), leakedRanges.end(), [&](const LeakedRange& r)
                                     { return r.begin <= offset && offset < r.end && namespaceFinds(r.key, name); });
     }
+    // Whether something closer than every namespace declares the name for a use at offset: a function's own declaration or, with usings, its
+    // using-declaration, or a class around it. typeAlone: for a use before `::` or after a class-key.
+    bool declaredCloserThanNamespaces(const std::string& name, uint32_t offset, bool usings, bool typeAlone = false) const
+    {
+      for (const auto* locals : {&localNames, &localTypeNames, &closerEnumerators, &localClassMembers, &blockUsingDeclaredNames})
+        if (auto l = locals->find(name); l != locals->end() && !(typeAlone && (locals == &localNames || locals == &closerEnumerators)) &&
+                                         (usings || locals != &blockUsingDeclaredNames))
+          for (auto [declared, end] : l->second)
+            if (declared <= offset && offset < end)
+              return true;
+      // (a member of a class around it, and in a class's body outside its functions a friend's name too)
+      if (classMemberNamedAt(name, offset))
+        return true;
+      // (a member of a class around that one, or of the class whose member's definition holds it outside its body, `Shape::Shape() : kind(0) {}`)
+      for (const ScopeRange& r : scopeRanges)
+        if (!r.namespaceBlock && (r.classBody ? r.body : r.begin) <= offset && offset < r.end && !(namespaceFiles && namespaceFiles->count(r.key)) &&
+            scopeNamed(r.key, name))
+          return true;
+      if (std::any_of(memberBodies.begin(), memberBodies.end(), [&](const MemberBody& b) { return b.begin <= offset && offset < b.end; }))
+        return false;
+      return std::any_of(scopeRanges.begin(), scopeRanges.end(), [&](const ScopeRange& r)
+      {
+        if (!r.classBody || offset < r.body || offset >= r.end || namespaceNameFiles->count(r.key + name))
+          return false;
+        auto it = scopeNames->find(r.key);
+        return it != scopeNames->end() && it->second.count(name) != 0;
+      });
+    }
     // What C++ finds of an unqualified name written at offset, where kpp, which sees the whole program, finds before it a
     // declaration of the name in a namespace nearer to it that no file of this one's translation unit has (unitDeclares),
     // or that this file has only further down (declaredLaterHere): that one hides C++'s. Or finds one beside it through a
@@ -6449,25 +6481,8 @@
       before.insert(beside.begin(), beside.end());
       if (before.empty())
         return std::nullopt;
-      for (const auto* locals : {&localNames, &localTypeNames, &closerEnumerators, &localClassMembers, &blockUsingDeclaredNames})
-        if (auto l = locals->find(name); l != locals->end() && !(typeAlone && (locals == &localNames || locals == &closerEnumerators)))
-          for (auto [declared, end] : l->second)
-            if (declared <= offset && offset < end)
-              return std::nullopt;
-      // (a member of a class around it, and in a class's body outside its functions a friend's name too)
-      if (classMemberNamedAt(name, offset))
+      if (declaredCloserThanNamespaces(name, offset, true, typeAlone))
         return std::nullopt;
-      // (a member of a class around that one, or of the class whose member's definition holds it outside its body, `Shape::Shape() : kind(0) {}`)
-      for (const ScopeRange& r : scopeRanges)
-        if (!r.namespaceBlock && (r.classBody ? r.body : r.begin) <= offset && offset < r.end && !(namespaceFiles && namespaceFiles->count(r.key)) &&
-            scopeNamed(r.key, name))
-          return std::nullopt;
-      bool inBody = std::any_of(memberBodies.begin(), memberBodies.end(), [&](const MemberBody& b) { return b.begin <= offset && offset < b.end; });
-      if (!inBody)
-        for (const ScopeRange& r : scopeRanges)
-          if (r.classBody && r.body <= offset && offset < r.end && !namespaceNameFiles->count(r.key + name))
-            if (auto it = scopeNames->find(r.key); it != scopeNames->end() && it->second.count(name))
-              return std::nullopt;
       out.hiding = std::move(before);
       const bool program = (globalFunctionFiles && globalFunctionFiles->count(name)) || globalNamed(name);
       // (C's, but for a name that the token pass writes as the library's, `sqrt(x)`, and <math.h>'s macros, which are functions
@@ -7122,6 +7137,24 @@
       const std::vector<std::string> within = inlineNamespacesOf(space);
       return has(space) || std::any_of(within.begin(), within.end(), has);
     }
+    // The functions of the name that this file's translation unit declares before offset in a namespace, as it is written before a name, or in
+    // one of its inline ones.
+    std::vector<const FunctionDecl*> functionsFoundIn(const std::string& written, const std::string& name, uint32_t offset) const
+    {
+      std::vector<const FunctionDecl*> out;
+      auto add = [&](const std::string& space)
+      {
+        if (auto functions = namespaceFunctionDecls->find(space + name); functions != namespaceFunctionDecls->end())
+          for (const FunctionDecl* f : functions->second)
+            if (unitHas(f) && (f->file != in.parsed || f->token >= toks.size() || toks[f->token].offset < offset))
+              out.push_back(f);
+      };
+      const std::string space = written == "::" ? std::string() : written;
+      add(space);
+      for (const std::string& within : inlineNamespacesOf(space))
+        add(within);
+      return out;
+    }
     // Whether one of the namespaces, each as it is written before a name (`::`, `lib::`), finds the names of space too: it, or one
     // that space is an inline namespace of.
     bool foundInOneOf(const std::set<std::string>& namespaces, const std::string& space) const
@@ -7185,8 +7218,8 @@
     // Whether an argument of a call of name, a bare one's whose callee is token i or one in a macro's text (UINT32_MAX), may bring a
     // function of the name ([basic.lookup.argdep]) that none of the namespaces found has: one that takes it, where the conversion
     // knows its type (argumentFoundFunction), else any that this file's translation unit declares for a class or an
-    // enumeration, or the library does.
-    bool anotherByArgument(const std::string& name, uint32_t i, const std::set<std::string>& found)
+    // enumeration, or with library the library does.
+    bool anotherByArgument(const std::string& name, uint32_t i, const std::set<std::string>& found, bool library = true)
     {
       auto call = bareCallAt.find(i);
       bool known = call != bareCallAt.end();
@@ -7202,7 +7235,7 @@
       if (known || !argumentFunctionNames)
         return false;
       auto spaces = argumentFunctionNames->find(name);
-      return stdNames.count(name) || (spaces != argumentFunctionNames->end() && std::any_of(spaces->second.begin(), spaces->second.end(), [&](const std::string& space)
+      return (library && stdNames.count(name)) || (spaces != argumentFunctionNames->end() && std::any_of(spaces->second.begin(), spaces->second.end(), [&](const std::string& space)
              { return space.empty() || (!foundInOneOf(found, space) && (space == "::" ? unitDeclaresGlobalFunction(name) : unitDeclares(space, name))); }));
     }
     // Notes the names of functions that stay as they are written in the texts of the macros used with arguments, which stand in the file
@@ -7274,10 +7307,8 @@
             const std::optional<std::string> before = namespaceWrittenBefore(i - 1);
             if (!before)
               return false;
-            auto library = stdNames.find(name);
-            const bool global = cRemoveAt(i) || library == stdNames.end() || library->second.compare(0, 2, "::") == 0; // (the library's in kpp)
             if (*before == "std" || *before == "::std")
-              return place.empty() && global;
+              return place.empty() && librarysNameOf(name, cRemoveAt(i)).compare(0, 2, "::") == 0;
             return (before->empty() ? place.empty() : !place.empty() && namespaceNamedAt(*before, offset) == place) &&
                    (hasFunctionsIn(place.empty() ? "::" : place, name) || (place.empty() && cStandardLibraryName(name)));
           }
