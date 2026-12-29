@@ -324,8 +324,9 @@ auto codegen::Emitter::constObject(Expr* e, int depth) -> bool
   // A reference member names the object it refers to, const only as that object's type is (the
   // checker's type, above): MapGenerator's `this->surface.hiddenTiles[position] = tile` in a
   // const member function, with `Surface& surface`, called the const operator[] and assigned
-  // to its copy.
-  if (const Ty* ft = declType(m->resolved); ft && ft->isReference())
+  // to its copy. (A `T value` of a Box<Grid&> is one too, which its declaration alone doesn't say: until 2026-12-29
+  // `box.value[0] = 9` of a const box did the same.)
+  if (const Ty* ft = m->ty && m->ty->isReference() ? m->ty : declType(m->resolved); ft && ft->isReference())
     return false;
   if (m->op != P::Arrow)
     return constObject(m->base, depth + 1);
