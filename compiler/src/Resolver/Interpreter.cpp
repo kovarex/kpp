@@ -10497,7 +10497,7 @@ auto GlobalScope::Impl::constAutomaticNamed() -> bool&
 
 auto GlobalScope::Impl::constInstanceOf(Decl* d, const QualifiedName& name, const TypeContext& ctx, int depth) -> const Ty*
 {
-  Decl* cls = d && d->parent && d->parent->kind == NodeKind::ClassDecl ? d->parent : nullptr;
+  Decl* cls = d && d->parent && d->parent->kind == NodeKind::ClassDecl ? namedClass(d->parent) : nullptr;
   Span<Decl*> params = cls ? effectiveParams(cls) : Span<Decl*>{};
   if (params.empty())
     return nullptr;
@@ -11155,7 +11155,7 @@ auto GlobalScope::Impl::constAddressOf(Expr* operand, const TypeContext& ctx, in
       target.decl = d;
       target.owner = constInstanceOf(d, n->name, ctx, depth);
       if (!target.owner && effectiveParams(d->parent).empty())
-        target.owner = selfType(d->parent);
+        target.owner = selfType(namedClass(d->parent));
       Subst s = target.owner ? substFor(target.owner) : Subst{};
       const Ty* member = !target.owner                             ? nullptr
                          : d->kind == NodeKind::FunctionDecl ? settledFunctionType(static_cast<FunctionDecl*>(d), s.empty() ? nullptr : &s, depth + 1)

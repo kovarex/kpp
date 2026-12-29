@@ -2413,7 +2413,7 @@ auto GlobalScope::Impl::templateArgumentNow(Node* arg, Decl* param, const TypeCo
       const Ty* u = of ? types.unqualified(types.stripRef(of)) : nullptr;
       Subst fieldOf = instance ? substFor(instance) : Subst{};
       const Ty* member = declaredTypeOf(l.decl, fieldOf.pairs.empty() ? nullptr : &fieldOf, depth + 1);
-      const Ty* own = member && member->isKnown() ? types.memberPointer(member, instance ? instance : selfType(l.decl->parent)) : nullptr;
+      const Ty* own = member && member->isKnown() ? types.memberPointer(member, instance ? instance : selfType(namedClass(l.decl->parent))) : nullptr;
       if (!u || u->kind != TyKind::MemberPointer || types.isDependent(u) || mentionsUnknown(u)) // (`int C::*F` beside `class C`: the field's own)
         u = own;
       else if (own && !types.isDependent(own) && !mentionsUnknown(own) && !pointerArgumentFits(own, u))

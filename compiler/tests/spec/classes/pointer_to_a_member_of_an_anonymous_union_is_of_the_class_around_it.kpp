@@ -1,0 +1,89 @@
+// spec: a pointer to a member of an anonymous struct or union is one to a member of the class around it, `&Order::c` a `u32 Order::*` ([expr.unary.op] 3, [class.union.anon] 1): in what decltype, a deduced `M C::*` and an overload see, as a template argument, in a constant, of a class template's instance and of a base
+// found 2026-12-29: its class was the anonymous union: `kind(&Order::c)` was 4 for 104, `isSame<decltype(&Order::c), u32 Order::*>` false and `takes(&Order::c)` 1 for 2, silently; `u32 Order::* p = &Order::c;`, `read<&Order::c>` and a template that asks isBaseOf<C, A> of the `M C::*` it is given were errors
+template <i64 N> struct Num { static constexpr i64 value = N; };
+
+struct Order
+{
+  i32 index = 0;
+  union
+  {
+    f32 z;
+    u32 c;
+    struct { i8 low; i8 high; };
+  };
+  i64 last = 0;
+};
+
+template <typename T>
+struct Cell
+{
+  i64 before = 0;
+  union
+  {
+    T whole;
+    u8 bytes[sizeof(T)];
+  };
+  struct { T left; T right; };
+};
+
+struct Derived : Cell<i32>
+{
+  i32 own = 0;
+};
+
+struct Two
+{
+  i16 first = 0;
+};
+
+struct Multi : Two, Order
+{
+};
+
+template <typename C, typename M>
+constexpr i32 kind(M C::*)
+{
+  return (std::isSame<C, Order> ? 100 : std::isSame<C, Cell<i32>> ? 200 : std::isSame<C, Cell<i64>> ? 300 : 0) + i32(sizeof(M));
+}
+
+template <u32 Order::* M> u32 read(const Order& o) { return o.*M; }
+template <typename T, T Cell<T>::* M> T readCell(const Cell<T>& c) { return c.*M; }
+
+constexpr u32 Order::* TO_C = &Order::c;
+constexpr i8 Order::* TO_HIGH = &Order::high;
+
+constexpr Order made() { Order o; o.c = 7; o.last = 5; return o; }
+constexpr u32 through() { Order o = made(); u32 Order::* p = &Order::c; o.*p = 41; return o.*p + 1; }
+constexpr i32 cells() { Cell<i32> c; c.left = 3; c.right = 4; i32 Cell<i32>::* p = &Cell<i32>::right; i32 Cell<i32>::* q = &Cell<i32>::left; return c.*p * 10 + c.*q; }
+
+template <typename T> i32 takes(T) { return 1; }
+template <typename T> i32 takes(T Order::*) { return 2; }
+
+i32 main()
+{
+  Order o;
+  o.c = 0x0201;
+  Cell<i32> c;
+  c.whole = 11;
+  c.left = 12;
+  c.right = 13;
+  Cell<i64> d;
+  d.right = 14;
+  std::println("kind ", kind(&Order::index), " ", kind(&Order::c), " ", kind(&Order::high), " ", kind(&Cell<i32>::whole), " ", kind(&Cell<i64>::right), " ", kind(&Derived::left), " ", kind(&Multi::z));
+  std::println("same ", std::isSame<decltype(&Order::c), u32 Order::*>, " ", std::isSame<decltype(&Order::high), i8 Order::*>, " ", std::isSame<decltype(&Cell<i32>::right), i32 Cell<i32>::*>,
+               " ", std::isSame<decltype(&Derived::right), i32 Cell<i32>::*>, " ", std::isSame<decltype(&Order::c), decltype(&Order::index)>);
+  std::println("takes ", takes(&Order::index), " ", takes(&Order::c), " ", takes(&Order::low));
+  std::println("read ", o.*TO_C, " ", i32(o.*TO_HIGH), " ", read<&Order::c>(o), " ", readCell<i32, &Cell<i32>::right>(c), " ", readCell<i64, &Cell<i64>::right>(d));
+  Derived e;
+  e.right = 21;
+  i32 Derived::* down = &Cell<i32>::right;
+  i32 Derived::* same = &Derived::right;
+  Multi m;
+  m.c = 31;
+  u32 Multi::* moved = &Order::c;
+  Multi* pm = &m;
+  std::println("derived ", e.*down, " ", e.*same, " ", down == same, " ", m.*moved, " ", pm->*moved, " ", pm->*TO_C);
+  std::println("constant ", Num<through()>::value, " ", Num<cells()>::value, " ", through(), " ", cells());
+  std::println("bytes ", i32((c.*&Cell<i32>::bytes)[0]));
+  return 0;
+}
