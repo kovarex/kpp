@@ -316,6 +316,10 @@
   // it may name (`template<typename R, R (Obj::*m)()>` given `<double, &Obj::weight>`), as C++ substitutes them into it;
   // names: those parameters by name, when not earlier's own. Null for a parameter that is no constant's.
   const Ty* constantParamType(Decl* param, const Subst* earlier, const LocalStack* names, int depth);
+  // The same as its template writes it, whose own parameters stand for themselves (the `T` of `template<typename T, T I>`), those of
+  // the templates around it for what out has for them; without const, a pack's the type of one element (a Pack where a pack around
+  // gives each element its own). Null for what is no constant's parameter.
+  const Ty* ownConstantType(Decl* param, const Subst& out, int depth);
 
   // Whether a pointer or member pointer constant of type from is an argument for a parameter of type to: of that type, or by
   // a qualification conversion or the loss of noexcept, the only conversions a converted constant expression has between
@@ -1042,8 +1046,31 @@
   // one by one, a pack at the end taking the rest as a pack (`TList<Ts...>` given TList<int, float>: Ts = int, float), another
   // expansion there an element from each argument left (`TList<Ts&...>` given TList<int&, float&>: the same; deduceExpansion).
   // One before the last argument leaves the whole list undeduced ([temp.deduct.type] 9), but for a list that holds an argument for
-  // each parameter of of, the class or enumeration whose arguments they are (argumentPerParameter).
-  void deduceClassArgs(Decl* of, Span<const Ty*> patterns, Span<const Ty*> args, Subst& out, int depth);
+  // each parameter of of, the class or enumeration whose arguments they are (argumentPerParameter). cls: the template that they are
+  // the arguments of, also where the pattern is a template template parameter's.
+  void deduceClassArgs(Decl* of, Span<const Ty*> patterns, Span<const Ty*> args, Subst& out, int depth, Decl* cls = nullptr);
+  // The type of a constant: a value's, or the one of another template's constant parameter, as partial ordering has them, where a
+  // placeholder is a type of its own ([temp.func.order] 3). Null where none is told.
+  const Ty* typeOfConstant(const Ty* t, int depth);
+  const Ty* withoutPlaceholder(const Ty* t);
+  // Whether the constant parameter p, whose type is of (ownConstantType), takes a constant of type given: one of its very type
+  // ([temp.deduct.type] 20: `template<i32 I> f(One<I>)` takes no One<'a'> of a `template<auto V> struct One`). The parameters of p's
+  // template that of names are deduced from given (13), into out: T of `template<typename T, T I> f(One<I>)`.
+  bool deducesConstant(Decl* p, const Ty* of, const Ty* given, Subst& out, int depth);
+  // The same of all that the pack p takes: `Ts... Is` deduces an element of Ts from each.
+  bool deducesConstants(Decl* p, const Ty* of, Span<const Ty*> constants, Subst& out, int depth);
+  // The pack p at the end of a list deduced as rest, all that is left of it, else out.failed. cls: the template whose arguments they
+  // are, from the one at first on.
+  void deduceRest(Decl* p, Span<const Ty*> rest, Subst& out, int depth, Decl* cls = nullptr, size_t first = 0);
+  // The constant parameter param deduced as an array's bound: a constant of param's type, which is to be an integer type that holds
+  // it. One that names other parameters, `T N`, or a placeholder is the type that another place gives, else usize (14).
+  void deduceBound(Decl* param, int64_t count, Subst& out, int depth);
+  // The library's indices, i32 constants where C++'s are of size_t (std::IndexSequence, std::InPlaceIndex, docs/stdlib/tuple.md):
+  // argument t at index of class template cls as a constant of the integer type of the constant parameter p, `usize... I` as C++
+  // writes it; t itself where it is no index, or none that this type holds.
+  const Ty* libraryIndexAs(Decl* p, Decl* cls, size_t index, const Ty* t, const Subst& out, int depth);
+  // The packs that a pack expansion's pattern names, and those that the types of its constants name.
+  std::vector<Decl*> packsDeducedIn(const Ty* pattern, const Subst& out, int depth);
   // The arguments of class type t as an instance of the template that pattern names, a class template (`Opt<T>`) or a template
   // template parameter (`TT<T>`: the arguments of t's own template, where the parameter takes that one); none where it is none.
   std::optional<std::vector<const Ty*>> argumentsFor(const Ty* pattern, const Ty* t, int depth);
@@ -1076,6 +1103,9 @@
 
   // out.failed where no deduction makes arg of pattern.
   void deduce(const Ty* pattern, const Ty* arg, Subst& out, int depth = 0);
+  // The one of the two where pattern stands alone, a conversion function's type or a function's: what a constant's type is left to
+  // is the pattern itself, and beside.
+  void deduceAlone(const Ty* pattern, const Ty* arg, Subst& out, int depth, bool argument = false, const Subst* beside = nullptr);
   // The two of a part of a pattern, whose parameters another part of it may have deduced.
   void deducePart(const Ty* pattern, const Ty* arg, Subst& out, int depth);
   void deduceArgumentPart(const Ty* pattern, const Ty* arg, Subst& out, int depth);

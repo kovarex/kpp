@@ -863,6 +863,10 @@ namespace resolver_detail
     bool ofSpecialization = false;
     // Deducing the pattern of a pack expansion from one argument: the packs of which this binds an element, none of them whole.
     const std::vector<Decl*>* elementPacks = nullptr;
+    // Deducing: a constant's type is what other arguments give, `i32 f(i32 (&)[N], T)` of a `template<typename T, T N>`, so that this
+    // one is deduced again once they are; and then, in that last round, what all of them gave.
+    bool open = false;
+    const Subst* others = nullptr;
     // Making a pattern (Impl::asPattern): `typename Same<X>::Type` stays the member of a class that is named, which deduces nothing
     // ([temp.deduct.type] 5.1). It is not looked up in Same, where every `Same<X>` says what it is.
     bool keepsMembers = false;

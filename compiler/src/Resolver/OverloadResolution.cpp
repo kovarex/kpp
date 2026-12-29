@@ -1680,9 +1680,9 @@ auto GlobalScope::Impl::conversionFunctions(const Ty* from, const Ty* to, Conver
     // the type converted to, the operator a candidate only when its constraints hold for it. One named by its type from that
     // type as it is written ([temp.mem] 6): `object.operator const i32&()` is `operator T&()` with T const i32.
     if (named)
-      deduceArgument(c.result, to, c.args, 1);
+      deduceAlone(c.result, to, c.args, 1, true);
     else
-      deduce(types.unqualified(types.stripRef(c.result)), target, c.args);
+      deduceAlone(types.unqualified(types.stripRef(c.result)), target, c.args, 0);
     if (c.args.failed)
       return false;
     // The parameters deduction leaves unbound take their defaults, and one naming no type for this target makes the
@@ -6079,15 +6079,13 @@ auto GlobalScope::Impl::orderingDeduces(const Ty* p, bool pFromPack, const Ty* a
   const Ty* at = types.unqualified(types.stripRef(a));
   if (expansionForOne(pt, at))
     return false;
-  std::vector<Decl*> packs;
-  if (pFromPack)
-    packParamsIn(pt, packs);
+  const std::vector<Decl*> packs = pFromPack ? packsDeducedIn(pt, Subst{}, 0) : std::vector<Decl*>{};
   auto isPack = [&](Decl* d) { return std::find(packs.begin(), packs.end(), d) != packs.end(); };
   // Each parameter by itself, and what it deduces as the ones before it did ([temp.deduct.type] 2): the other template's types as
   // they are written, whose `typename Id<T>::Type` is no T.
   Subst trial;
   trial.elementPacks = pFromPack ? &packs : nullptr;
-  deduce(pt, at, trial, 1);
+  deduceAlone(pt, at, trial, 1, false, &s);
   if (trial.failed)
     return false;
   for (const Subst::Pair& q : s.pairs)

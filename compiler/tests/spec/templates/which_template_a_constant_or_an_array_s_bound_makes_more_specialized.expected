@@ -1,0 +1,16 @@
+own type or any 1
+the element's type or usize 1
+numbers or elements 1
+any or five 2
+an array or anything 1
+an int or a pointer 1 2 2 2
+an int or a const pointer 1 0 2 0
+an int or a function 1 0 0 2
+any or a pointer 1 2 2 2
+any or a const pointer 1 1 2 1
+any or auto* 1 2 2 2
+any or a function 1 1 1 2
+a const pointer or auto* 0 2 1 2
+auto* or a function 0 1 1 2
+a constant or anything 1 1 1 1
+a pointer or anything 2 1 1 1

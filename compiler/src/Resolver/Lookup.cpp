@@ -3633,6 +3633,36 @@ auto GlobalScope::Impl::matchPatterns(Decl* c, Decl* primary, const std::vector<
   // enclosing instance's arguments, as if deduced already, so that Outer<i32>::Pick<f64, f64> is no Pick<T, R>.)
   Subst s = enclosing ? *enclosing : Subst{};
   std::vector<size_t> deferred; // (patterns compared once every parameter is deduced)
+  // What the pattern at i deduces by itself from its argument, the last one of an expansion from all that are left. One that leaves
+  // a constant's type to the others (Subst::open: `K<i32[N], T>` of `template<typename T, T N>`) is deduced again with what they give.
+  const auto deducedFrom = [&](size_t i, const Subst* others)
+  {
+    Subst one;
+    one.ofSpecialization = true;
+    one.others = others;
+    const Span<const Ty*> rest{const_cast<const Ty**>(args.data()) + i, uint32_t(args.size() - i)};
+    if (!expansion || i + 1 != n)
+      deduceArgument(patterns[i], args[i], one, 1);
+    else if (isPackParam(patterns[i]))
+      deduceRest(patterns[i]->decl, rest, one, 1);
+    else
+      deduceExpansion(patterns[i], rest, one, 1);
+    one.others = nullptr;
+    return one;
+  };
+  const auto deduceFrom = [&](size_t i)
+  {
+    Subst one = deducedFrom(i, nullptr);
+    if (!one.open || one.failed)
+      return one;
+    Subst known = s;
+    for (size_t k = 0; k < n; ++k)
+      if (types.isDependent(patterns[k]))
+        for (const Subst::Pair& q : deducedFrom(k, nullptr).pairs)
+          if (!known.find(q.param))
+            known.pairs.push_back(q);
+    return deducedFrom(i, &known);
+  };
   for (size_t i = 0; i < n; ++i)
   {
     const Ty* pattern = patterns[i];
@@ -3642,45 +3672,31 @@ auto GlobalScope::Impl::matchPatterns(Decl* c, Decl* primary, const std::vector<
       deferred.push_back(i);
     if (expansion && i == n - 1)
     {
-      if (!isPackParam(pattern))
-      {
-        // `V<Box<Ts>...>`, `V<Ts*...>`: each remaining argument matches the pattern, deducing one
-        // element of each pack the pattern names ([temp.deduct.type] 9), as a call's `const
-        // Vector<Args>&...` does (deduceParams). Until 2026-11-07 such a specialization matched
-        // nothing: V<Box<int>, Box<char>> took the primary.
-        const Span<const Ty*> rest{const_cast<const Ty**>(args.data()) + i, uint32_t(args.size() - i)};
-        for (const Ty* arg : rest)
-          if (!patternFits(types.patternOf(pattern), types.patternOf(arg), true))
-            return false;
-        Subst each;
-        each.ofSpecialization = true;
-        deduceExpansion(pattern, rest, each, 1);
-        if (each.failed)
+      // `V<Box<Ts>...>`, `V<Ts*...>`: each remaining argument matches the pattern, deducing one
+      // element of each pack the pattern names ([temp.deduct.type] 9), as a call's `const
+      // Vector<Args>&...` does (deduceParams). Until 2026-11-07 such a specialization matched
+      // nothing: V<Box<int>, Box<char>> took the primary.
+      const bool whole = isPackParam(pattern); // `V<T, Ts...>`
+      const Span<const Ty*> rest{const_cast<const Ty**>(args.data()) + i, uint32_t(args.size() - i)};
+      for (const Ty* arg : rest)
+        if (!whole && !patternFits(types.patternOf(pattern), types.patternOf(arg), true))
           return false;
-        for (const Subst::Pair& q : each.pairs)
-          if (const Ty* had = s.find(q.param); !had)
-            s.pairs.push_back(q);
-          else if (!sameArgumentFor(q.param, had, q.type)) // (`V<K, Two<K, Ts>...>`: K the same in every element)
-            return false;
-        if (byValue)
-          break;
-        const Ty* made = substitute(pattern, s);
-        if (!made || made->kind != TyKind::Pack || made->args.size() != rest.size())
+      const Subst each = deduceFrom(i);
+      if (each.failed)
+        return false;
+      for (const Subst::Pair& q : each.pairs)
+        if (const Ty* had = s.find(q.param); !had)
+          s.pairs.push_back(q);
+        else if (!sameArgumentFor(q.param, had, q.type)) // (`V<K, Two<K, Ts>...>`: K the same in every element)
           return false;
-        for (size_t j = 0; j < rest.size(); ++j)
-          if (!sameArgumentFor(parameterFor(primary, i + j), made->args[j], rest[j]))
-            return false;
+      if (byValue || whole)
         break;
-      }
-      std::vector<const Ty*> rest(args.begin() + i, args.end());
-      const Ty* pack = types.pack(Span<const Ty*>{rest.data(), uint32_t(rest.size())});
-      if (const Ty* bound = s.find(pattern->decl))
-      {
-        if (bound != pack)
+      const Ty* made = substitute(pattern, s);
+      if (!made || made->kind != TyKind::Pack || made->args.size() != rest.size())
+        return false;
+      for (size_t j = 0; j < rest.size(); ++j)
+        if (!sameArgumentFor(parameterFor(primary, i + j), made->args[j], rest[j]))
           return false;
-      }
-      else
-        s.pairs.push_back({pattern->decl, pack});
       break;
     }
     if (standsForAny(args[i]))
@@ -3693,9 +3709,7 @@ auto GlobalScope::Impl::matchPatterns(Decl* c, Decl* primary, const std::vector<
       // from both ([temp.deduct.type] 2): `S<T, const T>` does not match S<const int, const int>
       // (T const int, then int). Until 2026-11-07 the first deduction stood and only the
       // substitution was compared, which a const already there absorbed.
-      Subst one;
-      one.ofSpecialization = true;
-      deduceArgument(pattern, args[i], one, 1);
+      const Subst one = deduceFrom(i);
       // `S<T, const T>` given S<int(char), int(char)>: deducing `const T` from the function fails,
       // though T from the first argument substitutes back to it (const on a function is dropped).
       if (one.failed)

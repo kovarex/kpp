@@ -3626,9 +3626,22 @@ auto GlobalScope::Impl::constBindTemplate(FunctionDecl* f, const std::vector<con
         deduceParams(f->templateParams, f->params, patterns, argTypes, fromArgs);
     }
     else
-      for (size_t i = 0; i < argTypes.size() && i < patterns.size(); ++i)
-        if (argTypes[i] && patterns[i] && patterns[i]->isKnown())
-          deduce(patterns[i], argTypes[i], fromArgs);
+    {
+      const auto deduceEach = [&]
+      {
+        for (size_t i = 0; i < argTypes.size() && i < patterns.size(); ++i)
+          if (argTypes[i] && patterns[i] && patterns[i]->isKnown())
+            deduce(patterns[i], argTypes[i], fromArgs);
+      };
+      deduceEach();
+      if (fromArgs.open) // (a constant's type is what another argument gives)
+      {
+        const Subst known = std::exchange(fromArgs, Subst{});
+        fromArgs.others = &known;
+        deduceEach();
+        fromArgs.others = nullptr;
+      }
+    }
   }
   for (size_t i = 0; i < f->templateParams.size(); ++i)
   {

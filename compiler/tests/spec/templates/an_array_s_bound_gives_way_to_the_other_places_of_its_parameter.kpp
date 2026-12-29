@@ -1,0 +1,71 @@
+// spec: a constant parameter that an array's bound alone gives is of its own written type, and where a template parameter names that type every other place decides it, the bound's usize only where there is none ([temp.deduct.type] 17): `template<typename T, T N> f(T (&)[N])` given an i32[5] has an i32 5 for N; a bound that the type cannot hold, or that another place contradicts, is no deduction
+// factorio: none; until 2026-12-30 N stayed the bound's usize, and T with it where it came first: 22 of these 27 values were others, silently, and `alone(five)` was an error
+
+// What a template deduced: 10 * sizeof(T), one more where T is signed, for the type and for the constant's own.
+template<typename T> constexpr i32 kind() { return i32(sizeof(T)) * 10 + (T(-1) < T(0) ? 1 : 0); }
+template<typename T, auto N> constexpr i32 both() { return kind<T>() * 100 + kind<decltype(N)>(); }
+
+template<auto V> struct One {};
+
+template<typename T, T N> i32 elements(T (&)[N]) { return both<T, N>(); }
+i32 elements(...) { return -1; }
+
+template<typename T, T N> i32 before(T, i32 (&)[N]) { return both<T, N>(); }
+i32 before(...) { return -1; }
+
+template<typename T, T N> i32 after(i32 (&)[N], T) { return both<T, N>(); }
+i32 after(...) { return -1; }
+
+template<typename T, T N> i32 constant(One<N>, i32 (&)[N]) { return both<T, N>(); }
+i32 constant(...) { return -1; }
+
+template<typename T, T N> i32 constantAfter(i32 (&)[N], One<N>) { return both<T, N>(); }
+i32 constantAfter(...) { return -1; }
+
+template<typename T, T N, T M> i32 other(i32 (&)[N], One<M>) { return both<T, N>(); }
+i32 other(...) { return -1; }
+
+template<typename T, T N> i32 alone(i32 (&)[N]) { return both<T, N>(); }
+
+template<typename T, T N> i32 temporary(T (&&)[N]) { return both<T, N>(); }
+
+template<typename T, T N> i32 pointed(T, i32 (*)[N]) { return both<T, N>(); }
+i32 pointed(...) { return -1; }
+
+template<typename T, T N, T M> i32 rows(T (&)[N][M]) { return both<T, N>() * 10 + i32(N) + i32(M); }
+i32 rows(...) { return -1; }
+
+template<u8 N> i32 byte(i32 (&)[N]) { return N; }
+i32 byte(...) { return -1; }
+
+template<bool N> i32 truth(i32 (&)[N]) { return N ? 1 : 0; }
+i32 truth(...) { return -1; }
+
+template<typename T> struct Sized { static constexpr i32 value = 0; };
+template<typename T, T N> struct Sized<T[N]> { static constexpr i32 value = both<T, N>(); };
+
+i32 main()
+{
+  i32 five[5] = {};
+  i8 three[3] = {};
+  i64 two[2] = {};
+  f32 reals[2] = {};
+  i32 big[300] = {};
+  i32 one[1] = {};
+  i16 table[2][3] = {};
+  std::println("elements ", elements(five), " ", elements(three), " ", elements(two), " ", elements(reals));
+  std::println("before ", before(i8(1), five), " ", before(u16(1), five), " ", before(1.5f, five));
+  std::println("after ", after(five, i8(1)), " ", after(five, 1.5f));
+  std::println("constant ", constant(One<5>(), five), " ", constant(One<i8(5)>(), five), " ", constant(One<4>(), five));
+  std::println("constant after ", constantAfter(five, One<5>()), " ", constantAfter(five, One<i8(5)>()), " ",
+               constantAfter(five, One<4>()));
+  std::println("another constant ", other(five, One<i16(3)>()));
+  std::println("alone ", alone(five));
+  std::println("temporary ", temporary({1, 2}));
+  std::println("pointed ", pointed(i8(1), &five));
+  std::println("rows ", rows(table));
+  std::println("byte ", byte(five), " ", byte(big));
+  std::println("truth ", truth(one), " ", truth(five));
+  std::println("a specialization ", Sized<i32[5]>::value, " ", Sized<i8[3]>::value, " ", Sized<f32[2]>::value);
+  return 0;
+}

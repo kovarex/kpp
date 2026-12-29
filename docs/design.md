@@ -330,6 +330,20 @@ Clang's model, one file at a time with every name declared before its use, canno
   none: `f(Ts... ts, i32 last)` takes `f(1)` and `f<i8>(1, 2)`. The packs of the class around the function are the
   elements of the class's instance there, so in a class of an empty pack Us the Ts of `f(Ts... ts, Us... us)` stands at
   the end and is deduced.
+- **What a constant deduces.** A constant is an argument for a constant parameter of its very type alone
+  ([temp.deduct.type] 20), each one of a pack too: `template<i32... Is> i32 f(Row<Is...>)` takes no `Row<1, usize(2)>`.
+  What the parameter's type names is deduced from the constant's type: T of `template<typename T, T I> i32 f(One<I>)`,
+  of `T* P` and `T C::*M`, R and As of `R (*F)(As...)`, each of Ts in `Ts... Is`. Another place that deduces the same
+  parameter must agree, as any two. It is so for calls and for partial specializations.
+  - An array's bound says a number and leaves the type to the other places: `template<typename T, T N> i32 f(T (&)[N])`
+    has N of the element's type and takes no array of f32, and `f(T, i32 (&)[N])` has N of the first argument's type.
+    Where nothing else gives the type it is usize ([temp.deduct.type] 18). A number that the type does not hold is no
+    argument: `template<u8 N> i32 f(i32 (&)[N])` takes no array of 300 elements.
+  - Of two templates the one whose parameter's type says more is the more specialized: `i32 I` beside `T I`, `T* I`
+    beside `auto I`, `const T* I` and `R (*F)(As...)` beside `T* I`, an array with `T N` of its element's type T beside
+    one with `usize N`.
+  - The constants of the library's IndexSequence and InPlaceIndex are of i32 and deduce a parameter of any integer type,
+    as C++'s of size_t are written, which is then a constant of that type (stdlib/tuple.md).
 - **The name of a function template, or of several functions, given to a call** (`given(only, i64(1))`, `&only` alike)
   has no type by itself: the parameter that takes it chooses the function ([over.over]), and the function called is
   chosen with it. A candidate takes the name where its parameter is a pointer or a reference to a function, or a pointer

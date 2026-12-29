@@ -1,0 +1,13 @@
+elements 4141 1111 8181 -1
+before 1111 2020 -1
+after 1111 -1
+constant 4141 1111 -1
+constant after 4141 1111 -1
+another constant 2121
+alone 8080
+temporary 4141
+pointed 1111
+rows 21215
+byte 5 -1
+truth 1 -1
+a specialization 4141 1111 0

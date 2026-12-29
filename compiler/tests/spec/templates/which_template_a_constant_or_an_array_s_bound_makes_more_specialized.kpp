@@ -1,0 +1,103 @@
+// spec: which of two function templates that name a constant or an array's bound is the more specialized is told as for any other parameter, by deducing each one's from the other's, the type of a constant parameter among them ([temp.deduct.partial] 10, [temp.deduct.type] 17 to 20): an i32 constant, a pointer's or a pointer to function's goes before one of any type, and each of them before a plain T
+// factorio: none; until 2026-12-30 23 of these 49 calls went to the other function, silently, and 5 were ambiguous
+
+template<auto V> struct One {};
+
+i32 numbers[5];
+i32 number = 0;
+const i32 FIXED = 0;
+i32 twice(i32 n) { return n * 2; }
+
+// Of two templates that take the array, the first is the more specialized one but where it says 2.
+template<typename T, T N> i32 ownTypeOrAny(i32 (&)[N]) { return 1; }
+template<typename T, usize N> i32 ownTypeOrAny(T (&)[N]) { return 2; }
+
+template<typename T, T N> i32 elementsTypeOrSize(T (&)[N]) { return 1; }
+template<typename T, usize N> i32 elementsTypeOrSize(T (&)[N]) { return 2; }
+
+template<i32 N> i32 numbersOrElements(i32 (&)[N]) { return 1; }
+template<typename T, T N> i32 numbersOrElements(T (&)[N]) { return 2; }
+
+template<typename T, usize N> i32 anyOrFive(T (&)[N]) { return 1; }
+template<typename T> i32 anyOrFive(T (&)[5]) { return 2; }
+
+template<typename T, T N> i32 arrayOrAnything(i32 (&)[N]) { return 1; }
+template<typename T> i32 arrayOrAnything(T&) { return 2; }
+
+// Of a constant: 0 where neither takes it.
+template<i32 I> i32 intOrPointer(One<I>) { return 1; }
+template<typename T, T* I> i32 intOrPointer(One<I>) { return 2; }
+i32 intOrPointer(...) { return 0; }
+
+template<i32 I> i32 intOrConst(One<I>) { return 1; }
+template<typename T, const T* I> i32 intOrConst(One<I>) { return 2; }
+i32 intOrConst(...) { return 0; }
+
+template<i32 I> i32 intOrFunction(One<I>) { return 1; }
+template<typename R, typename... As, R (*I)(As...)> i32 intOrFunction(One<I>) { return 2; }
+i32 intOrFunction(...) { return 0; }
+
+template<auto I> i32 anyOrPointer(One<I>) { return 1; }
+template<typename T, T* I> i32 anyOrPointer(One<I>) { return 2; }
+
+template<auto I> i32 anyOrConst(One<I>) { return 1; }
+template<typename T, const T* I> i32 anyOrConst(One<I>) { return 2; }
+
+template<auto I> i32 anyOrAutoPointer(One<I>) { return 1; }
+template<auto* I> i32 anyOrAutoPointer(One<I>) { return 2; }
+
+template<auto I> i32 anyOrFunction(One<I>) { return 1; }
+template<typename R, typename... As, R (*I)(As...)> i32 anyOrFunction(One<I>) { return 2; }
+
+template<typename T, const T* I> i32 constOrPointer(One<I>) { return 1; }
+template<auto* I> i32 constOrPointer(One<I>) { return 2; }
+i32 constOrPointer(...) { return 0; }
+
+template<auto* I> i32 pointerOrFunction(One<I>) { return 1; }
+template<typename R, typename... As, R (*I)(As...)> i32 pointerOrFunction(One<I>) { return 2; }
+i32 pointerOrFunction(...) { return 0; }
+
+template<typename T, T I> i32 constantOrAnything(One<I>) { return 1; }
+template<typename T> i32 constantOrAnything(T) { return 2; }
+
+template<typename T, T* I> i32 pointerOrAnything(One<I>) { return 1; }
+template<typename T> i32 pointerOrAnything(T) { return 2; }
+
+i32 main()
+{
+  std::println("own type or any ", ownTypeOrAny(numbers));
+  std::println("the element's type or usize ", elementsTypeOrSize(numbers));
+  std::println("numbers or elements ", numbersOrElements(numbers));
+  std::println("any or five ", anyOrFive(numbers));
+  std::println("an array or anything ", arrayOrAnything(numbers));
+  std::println("an int or a pointer ", intOrPointer(One<5>()), " ", intOrPointer(One<&number>()), " ",
+               intOrPointer(One<&FIXED>()), " ",
+               intOrPointer(One<&twice>()));
+  std::println("an int or a const pointer ", intOrConst(One<5>()), " ", intOrConst(One<&number>()), " ",
+               intOrConst(One<&FIXED>()), " ",
+               intOrConst(One<&twice>()));
+  std::println("an int or a function ", intOrFunction(One<5>()), " ", intOrFunction(One<&number>()), " ",
+               intOrFunction(One<&FIXED>()),
+               " ", intOrFunction(One<&twice>()));
+  std::println("any or a pointer ", anyOrPointer(One<5>()), " ", anyOrPointer(One<&number>()), " ", anyOrPointer(One<&FIXED>()),
+               " ",
+               anyOrPointer(One<&twice>()));
+  std::println("any or a const pointer ", anyOrConst(One<5>()), " ", anyOrConst(One<&number>()), " ", anyOrConst(One<&FIXED>()),
+               " ",
+               anyOrConst(One<&twice>()));
+  std::println("any or auto* ", anyOrAutoPointer(One<5>()), " ", anyOrAutoPointer(One<&number>()), " ",
+               anyOrAutoPointer(One<&FIXED>()),
+               " ", anyOrAutoPointer(One<&twice>()));
+  std::println("any or a function ", anyOrFunction(One<5>()), " ", anyOrFunction(One<&number>()), " ",
+               anyOrFunction(One<&FIXED>()), " ",
+               anyOrFunction(One<&twice>()));
+  std::println("a const pointer or auto* ", constOrPointer(One<5>()), " ", constOrPointer(One<&number>()), " ",
+               constOrPointer(One<&FIXED>()), " ", constOrPointer(One<&twice>()));
+  std::println("auto* or a function ", pointerOrFunction(One<5>()), " ", pointerOrFunction(One<&number>()), " ",
+               pointerOrFunction(One<&FIXED>()), " ", pointerOrFunction(One<&twice>()));
+  std::println("a constant or anything ", constantOrAnything(One<5>()), " ", constantOrAnything(One<&number>()), " ",
+               constantOrAnything(One<&FIXED>()), " ", constantOrAnything(One<&twice>()));
+  std::println("a pointer or anything ", pointerOrAnything(One<5>()), " ", pointerOrAnything(One<&number>()), " ",
+               pointerOrAnything(One<&FIXED>()), " ", pointerOrAnything(One<&twice>()));
+  return 0;
+}
