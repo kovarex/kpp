@@ -1,0 +1,102 @@
+// spec: in a function template that is declared first and defined later, or a member template defined outside its class, a lambda in an expansion's pattern is a closure of its own for each element, with that element's captures (design.md 23d)
+// found 2026-12-29: code generation named such a closure by the arguments of the definition's parameters alone, the check by those of the declaration's too, so it did not find what the check had noted of each element and laid every closure out as the last element's: `declared<i8, f64>(3)` gave 1038, silently, for 31038; where an `if constexpr` in the lambda let the elements capture different variables, "a lambda whose captures differ from its closure's" was reported
+template <typename... Ts> i64 declared(i32 from);
+template <typename... Ts> i64 renamed(i32 from);
+
+template <typename... Ts> i64 declared(i32 from)
+{
+  i64 sum = 0;
+  ([&sum, v = Ts(from)] { sum = sum * 1000 + i64(v) * 10 + i64(sizeof(v)); }(), ...);
+  return sum;
+}
+
+template <typename... Us> i64 renamed(i32 from)
+{
+  i64 sum = 0;
+  ([&sum, v = Us(from)] { sum = sum * 1000 + i64(v) * 10 + i64(sizeof(v)); }(), ...);
+  return sum;
+}
+
+template <typename... Parts> struct Record
+{
+  i64 sum = 0;
+  template <typename U> Record(U from);
+  template <typename U> i64 method(U from);
+  template <typename... Us> i64 pairs(Us... values);
+  template <i32 LIMIT> static i64 wider(i64 a, i64 b);
+  template <typename U> static i64 kept(U start, Parts... parts);
+
+  template <typename U> struct Inner
+  {
+    template <typename W> i64 deeper(U from, W start);
+  };
+};
+
+template <typename... Parts> template <typename U> Record<Parts...>::Record(U from)
+{
+  ([&, v = Parts(from)] { this.sum = this.sum * 1000 + i64(v) * 10 + i64(sizeof(v)); }(), ...);
+}
+
+template <typename... Parts> template <typename U> i64 Record<Parts...>::method(U from)
+{
+  i64 sum = 0;
+  ([&sum, v = Parts(from)] { sum = sum * 1000 + i64(v) * 10 + i64(sizeof(v)); }(), ...);
+  return sum;
+}
+
+template <typename... Parts> template <typename... Us> i64 Record<Parts...>::pairs(Us... values)
+{
+  i64 sum = 0;
+  ([&sum, v = Parts(values)] { sum = sum * 1000 + i64(v) * 10 + i64(sizeof(v)); }(), ...);
+  return sum;
+}
+
+// Each element's lambda captures what its own branch names.
+template <typename... Parts> template <i32 LIMIT> i64 Record<Parts...>::wider(i64 a, i64 b)
+{
+  i64 sum = 0;
+  ([&]
+   {
+     if constexpr (sizeof(Parts) > LIMIT)
+       sum = sum * 10 + a;
+     else
+       sum = sum * 100 + b * 10 + i64(sizeof(Parts));
+   }(),
+   ...);
+  return sum;
+}
+
+template <typename... Fs> i64 results(Fs&... fs)
+{
+  i64 sum = 0;
+  ((sum = sum * 1000 + i64(fs()) * 10 + i64(sizeof(fs()))), ...);
+  return sum;
+}
+
+// The closures are kept in an object, which is laid out from their types alone.
+template <typename... Parts> template <typename U> i64 Record<Parts...>::kept(U start, Parts... parts)
+{
+  static auto held = std::makeTuple([v = parts] { return v; }...);
+  return i64(start) + std::apply([](auto&... fs) { return results(fs...); }, held);
+}
+
+template <typename... Parts> template <typename U> template <typename W> i64 Record<Parts...>::Inner<U>::deeper(U from, W start)
+{
+  i64 sum = i64(start);
+  ([&sum, v = Parts(from)] { sum = sum * 1000 + i64(v) * 10 + i64(sizeof(v)); }(), ...);
+  return sum;
+}
+
+i32 main()
+{
+  std::println("declared ", declared<i8, f64>(3), " ", declared<f32, i8, i32>(3));
+  std::println("renamed  ", renamed<i8, f64>(3), " ", renamed<f32, i8, i32>(3));
+  Record<f32, i8, i32> record(3);
+  std::println("record   ", record.sum, " ", Record<i8, f64>(i16(4)).sum);
+  std::println("method   ", record.method(3), " ", record.method(i8(5)));
+  std::println("pairs    ", record.pairs(3, 4.0, i8(5)));
+  std::println("wider    ", Record<i32, i8, i64>::wider<2>(3, 7), " ", Record<i8, i32>::wider<2>(3, 7), " ", Record<i32, i8>::wider<2>(3, 7));
+  std::println("kept     ", Record<i8, f64, i32>::kept(7, i8(1), 2.0, i32(3)), " ", Record<f64, i8>::kept(8, 2.5, i8(3)));
+  std::println("deeper   ", Record<f32, i8, i32>::Inner<i32>().deeper(3, 7.0));
+  return 0;
+}
