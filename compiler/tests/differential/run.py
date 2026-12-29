@@ -17,6 +17,16 @@ ROOT = os.path.normpath(os.path.join(HERE, '..', '..', '..'))
 KPP = os.environ.get('KPP') or os.path.join(ROOT, 'compiler', 'build', 'kpp.exe')
 TIMEOUT = 120
 
+def withoutCore():
+    """How a program that may end by std::terminate is started: on Linux it leaves no core dump, which a desktop may show as a
+    crash (with a limit of one byte the kernel gives it to no handler either; a limit of none cannot be raised)."""
+    if sys.platform != 'linux' or not shutil.which('prlimit'):
+        return []
+    import resource
+    return ['prlimit', '--core=1:1'] if resource.getrlimit(resource.RLIMIT_CORE)[1] != 0 else []
+
+WITHOUT_CORE = withoutCore()
+
 # Each generator: its script, the kind of program it writes, its arguments after the seed and the seeds
 # run by default. 'same': one source for both, the C++ side after generators/cxx-head.h; 'conv': marks
 # that become C++'s or kpp's keywords; 'abi': a C file and a kpp file linked together, self-checking
@@ -167,7 +177,7 @@ class Runner:
                         + [cpp, '-o', exe], work)
         if code != 0:
             return None, 'C++ build failed: ' + log.strip()[:600]
-        code, out = run([exe], work, stdoutOnly=True)  # a terminate's message is kpp's own, on stderr
+        code, out = run(WITHOUT_CORE + [exe], work, stdoutOnly=True)  # a terminate's message is kpp's own, on stderr
         out = out + 'exit %s\n' % code
         if not extraObjs:
             open(cached, 'w', encoding='utf-8', newline='\n').write(out)
@@ -189,7 +199,7 @@ class Runner:
             tidy(work, name)
             errors = [l for l in log.split('\n') if 'error' in l.lower() and not l.startswith('errors:')]
             return None, 'kpp build failed (%s): %s' % (code, '\n  '.join(errors[:int(os.environ.get('KPP_DIFF_ERRORS', '6'))] or log.strip().split('\n')[-6:]))
-        code, out = run([exe], work, stdoutOnly=True)  # a terminate's message is kpp's own, on stderr
+        code, out = run(WITHOUT_CORE + [exe], work, stdoutOnly=True)  # a terminate's message is kpp's own, on stderr
         tidy(work, name)
         if not self.args.keep:
             for f in (src, exe):
