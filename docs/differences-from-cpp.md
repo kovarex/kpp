@@ -71,10 +71,13 @@ struct Late { int x = 0; };
 ### One global scope: a name clash is an error (built)
 
 - **C++:** two files can each define a `const` or `static` of one name, which have internal linkage;
-  two definitions with external linkage are an ODR violation, often undiagnosed.
+  two definitions with external linkage are an ODR violation, often undiagnosed, and so is a
+  namespace in one file beside a class of its name in another.
 - **kpp:** all top-level names of the program, the standard library and C imports share one scope.
   Two declarations of one name in different files are a compile error, `const` and `static` ones
-  too (a constant written alike in two files is one constant). Overloads are no clash.
+  too (a constant written alike in two files is one constant), and a namespace and a class.
+  Overloads are no clash, nor is a namespace of a C function's name (`namespace time`), which C++
+  refuses where the file includes `time.h`.
 - **Why:** a name means one thing in every file, and a clash is found at build time.
 - **See:** [One global scope][dglobal]; spec `language/function_defined_twice_is_error`.
 

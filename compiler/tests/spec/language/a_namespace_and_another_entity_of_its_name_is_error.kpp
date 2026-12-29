@@ -1,0 +1,62 @@
+// spec: a namespace and a class, an enumeration, an alias, a variable, a function or a concept of its name in the same scope are two declarations of one name, an error at the later one, in the global namespace and in another, whichever comes first; a type of the C library too
+// found 2026-12-29: Lyra's SingleLayerWaterRendering has an enum class of the name of a namespace in Engine's RendererSettings, which no C++ file reads together: `Mode::EARLY` was that of whichever stood in the first file, without a word, and a use as a type an error of code generation, "a conversion to an unknown type"
+// error: a_namespace_and_another_entity_of_its_name_is_error.kpp:25: error: 'Settings' is declared here and at
+// error: a_namespace_and_another_entity_of_its_name_is_error.kpp:28: error: 'Alias' is declared here and at
+// error: a_namespace_and_another_entity_of_its_name_is_error.kpp:32: error: 'Template' is declared here and at
+// error: a_namespace_and_another_entity_of_its_name_is_error.kpp:36: error: 'Small' is declared here and at
+// error: a_namespace_and_another_entity_of_its_name_is_error.kpp:39: error: 'variable' is declared here and at
+// error: a_namespace_and_another_entity_of_its_name_is_error.kpp:42: error: 'function' is declared here and at
+// error: a_namespace_and_another_entity_of_its_name_is_error.kpp:43: error: 'function' is declared here and at
+// error: a_namespace_and_another_entity_of_its_name_is_error.kpp:46: error: 'Third' is declared here and at
+// error: a_namespace_and_another_entity_of_its_name_is_error.kpp:49: error: 'version' is declared here and at
+// error: a_namespace_and_another_entity_of_its_name_is_error.kpp:52: error: 'Mode' is declared here and at
+// error: a_namespace_and_another_entity_of_its_name_is_error.kpp:53: error: 'around' is declared here and at
+// error: a_namespace_and_another_entity_of_its_name_is_error.kpp:60: error: 'tm' is declared here and in the standard library
+// error: a_namespace_and_another_entity_of_its_name_is_error.kpp:19: error: 'Class' is declared here and at
+// error: a_namespace_and_another_entity_of_its_name_is_error.kpp:22: error: 'Before' is declared here and at
+// error: a_namespace_and_another_entity_of_its_name_is_error.kpp:57: error: 'count' is a namespace, not a value
+namespace Class { constexpr i32 EARLY = 1; }
+struct Class { static constexpr i32 EARLY = 2; };
+
+struct Before { static constexpr i32 EARLY = 1; };
+namespace Before { constexpr i32 EARLY = 2; }
+
+namespace Settings { enum Type : i32 { None, Early }; }
+enum class Settings : u8 { None, Early };
+
+namespace Alias { constexpr i32 EARLY = 1; }
+using Alias = i32;
+
+namespace Template { constexpr i32 EARLY = 1; }
+template <typename T>
+struct Template { static constexpr i32 EARLY = 2; };
+
+namespace Small { constexpr i32 EARLY = 1; }
+template <typename T>
+concept Small = sizeof(T) < 4;
+
+namespace variable { constexpr i32 EARLY = 1; }
+constexpr i32 variable = 3;
+
+namespace function { constexpr i32 EARLY = 1; }
+i32 function() { return 4; }
+i32 function(i32 n) { return n; }
+
+namespace Third { constexpr i32 EARLY = 1; }
+enum Place { First, Second, Third };
+
+inline namespace version { constexpr i32 NEWEST = 1; }
+struct version { };
+
+namespace around::Mode { constexpr i32 EARLY = 1; }
+namespace around { struct Mode { static constexpr i32 EARLY = 2; }; }
+struct around { };
+
+// (a call of a name that is a namespace alone)
+namespace count { constexpr i32 MOST = 5; }
+i32 most() { return count(3); }
+
+// (the C library's struct tm)
+namespace tm { constexpr i32 HOUR = 5; }
+
+i32 main() { return 0; }

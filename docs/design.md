@@ -4538,6 +4538,10 @@ everywhere, which is section 2's "every project symbol is visible everywhere". A
   not a clash (they are one name, as in C++), and neither are two files' `private` names (section 15), which are
   local to their file; a program's function with the parameters of one of the standard library's is that function
   defined twice, an error.
+- A namespace is such a declaration too: beside a class, an enumeration, an alias, a variable, a function or a concept
+  of its name in its scope it is the same error, as in C++, since `Mode::EARLY` could be either's. It may have the name
+  of a function or a variable of the C library's or an imported C header's, which every file of the program sees,
+  whether it asks for them or not: `time::now()` is the namespace's, `time(nullptr)` calls the function.
 - Two files declaring one name, or a variable and a function of one name, are the same error, at the later file; two
   of the standard library's own files too (`... is declared here and at ..., both in the standard library`). Two
   declarations that are one entity are no clash: one type named twice (`typedef struct Cell {...} Cell;`, an alias

@@ -3385,14 +3385,16 @@ auto GlobalScope::Impl::mergeOverloads(const Lookup& a, const Lookup& b) -> Look
 
 auto GlobalScope::Impl::preferValue(Lookup& l) -> void
 {
-  if (!l.decl || !l.overloads || (l.decl->kind != NodeKind::ClassDecl && l.decl->kind != NodeKind::EnumDecl))
+  // (a C function beside a namespace of the program, topLevelClashes: `time(nullptr)` beside `time::now()`)
+  const bool space = l.decl && l.decl->kind == NodeKind::NamespaceDecl;
+  if (!l.decl || !l.overloads || (!space && l.decl->kind != NodeKind::ClassDecl && l.decl->kind != NodeKind::EnumDecl))
     return;
   bool imported = l.decl->file && l.decl->file->isImported;
   const Decl* owner = l.decl->parent && l.decl->parent->kind == NodeKind::ClassDecl ? l.decl->parent : nullptr;
-  if (!imported && !owner)
+  if (!imported && !owner && !space)
     return;
   for (const Entry& e : *l.overloads)
-    if ((owner ? e.decl->parent == owner : e.decl->file && e.decl->file->isImported) &&
+    if ((space || (owner ? e.decl->parent == owner : e.decl->file && e.decl->file->isImported)) &&
         (e.decl->kind == NodeKind::FunctionDecl || e.decl->kind == NodeKind::EnumeratorDecl ||
          (e.decl->kind == NodeKind::VariableDecl && !(e.decl->flags & DF_Typedef))))
     {
