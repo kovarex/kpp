@@ -190,6 +190,31 @@ auto codegen::Emitter::captureList(LambdaExpr* l, const GlobalScope::LambdaNames
   return expanded;
 }
 
+auto codegen::Emitter::capturesOfFields(LambdaExpr* l, const Ty* t, const ClosureInfo& info) -> std::vector<CaptureSlot>
+{
+  std::vector<CaptureSlot> named = captureList(l, global.namesOfLambda(l), t);
+  // (a private copy of an instantiation has variables of its own, in the same places of the text)
+  auto isOf = [&](const CaptureSlot& s, size_t field)
+  {
+    const Decl* d = info.captured[field];
+    return s.byRef == info.byRef[field] && s.binding == info.bindings[field] &&
+           (s.decl == d || (s.decl && d && s.decl->kind == d->kind && s.decl->token == d->token && s.decl->file == d->file));
+  };
+  std::vector<CaptureSlot> out;
+  std::vector<bool> taken(named.size());
+  for (size_t field = 0; field < info.captured.size(); ++field)
+  {
+    size_t i = 0;
+    while (i < named.size() && (taken[i] || !isOf(named[i], field)))
+      ++i;
+    if (i == named.size())
+      unsupported(l, "a lambda whose captures differ from its closure's");
+    taken[i] = true;
+    out.push_back(named[i]);
+  }
+  return out;
+}
+
 auto codegen::Emitter::capturedElementPack(LambdaExpr* l, const LambdaCapture& cap) -> Decl*
 {
   if (cap.init || cap.isThis || cap.expandsPack || cap.symbol == UINT32_MAX)
@@ -721,9 +746,7 @@ auto codegen::Emitter::makeClosure(LambdaExpr* l, const std::string& into) -> Va
   noteClosureWriter(t);
   // This lambda's own captures, field by field (in a private copy of an instantiation they name
   // the copy's locals; the layout was read from the instantiation's).
-  std::vector<CaptureSlot> slots = captureList(l, global.namesOfLambda(l), t);
-  if (slots.size() != info.captured.size())
-    unsupported(l, "a lambda whose captures differ from its closure's");
+  const std::vector<CaptureSlot> slots = capturesOfFields(l, t, info);
   std::string slot = into.empty() ? newObjectSlot(t, l) : into;
   InlineParts parts(*this, l); // (each capture made is destroyed if a later one's copy throws)
   for (size_t i = 0; i < info.captured.size(); ++i)
@@ -843,7 +866,7 @@ auto codegen::Emitter::makeClosure(LambdaExpr* l, const std::string& into) -> Va
                               : d->kind == NodeKind::VariableDecl && !static_cast<VariableDecl*>(d)->name.empty() ? static_cast<VariableDecl*>(d)->name.last().symbol
                                                                                                                   : UINT32_MAX;
         own = std::find_if(locals.begin(), locals.end(), [&](const auto& local)
-          { return local.first->token == d->token && local.first->file == d->file && name != UINT32_MAX && localNamed(local.first, name); });
+          { return local.first && local.first->token == d->token && local.first->file == d->file && name != UINT32_MAX && localNamed(local.first, name); }); // (none: `this`)
       }
       if (own == locals.end())
         unsupported(l, "a capture of a variable the function being emitted does not have");
@@ -1169,9 +1192,7 @@ auto codegen::Emitter::emitLambda(LambdaExpr* l, const Ty* t, const Ty* callTy, 
     pushScope();
     // Captures become locals: by-value captures live in the closure, references point out.
     // The body's own names for them, field by field (captureList of the lambda emitted).
-    std::vector<CaptureSlot> slots = captureList(l, global.namesOfLambda(l), t);
-    if (slots.size() != info.captured.size())
-      unsupported(l, "a lambda whose captures differ from its closure's");
+    const std::vector<CaptureSlot> slots = capturesOfFields(l, t, info);
     for (const LambdaCapture& cap : l->captures)
       if (cap.isPack && cap.decl)
         packLocals[cap.decl] = {}; // (an init-capture pack of no elements is a pack too)
