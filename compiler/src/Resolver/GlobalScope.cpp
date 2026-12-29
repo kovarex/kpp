@@ -2765,6 +2765,26 @@ std::vector<std::string> GlobalScope::topLevelClashes(unsigned threads)
       text += "; top-level names are global, rename one of them";
     out.push_back(text);
   };
+  // The first block, by path and place, that opens the namespace whose scope is space (its entry has whichever a thread
+  // came to first).
+  auto firstBlock = [&](const Scope* space) -> const Decl*
+  {
+    const Decl* first = nullptr;
+    auto look = [&](auto&& self, const NamespaceDecl* ns) -> void
+    {
+      const Scope* s = ns->ownScope;
+      for (size_t part = 0; s && part < ns->nested.parts.size(); ++part, s = s->parent)
+        if (s == space && (!first || std::make_tuple(std::string_view(ns->file->path), ns->token) <
+                                       std::make_tuple(std::string_view(first->file->path), first->token)))
+          first = ns;
+      for (const Decl* d : ns->decls)
+        if (d->kind == NodeKind::NamespaceDecl)
+          self(self, static_cast<const NamespaceDecl*>(d));
+    };
+    for (const NamespaceDecl* ns : impl->programNamespaces)
+      look(look, ns);
+    return first ? first : space->owner;
+  };
   // A scoped library's name is what its names are qualified with (design.md 16): no other
   // declaration has it at the top level, and no namespace of the program opens it (its names would
   // join the library's).
@@ -2824,6 +2844,15 @@ std::vector<std::string> GlobalScope::topLevelClashes(unsigned threads)
       for (const Entry& e : entries)
         if (e.decl->file && !e.decl->file->isLibrary && !e.decl->file->isImported && claimsTopLevelName(e.decl) && !again(e.decl))
           program.push_back(e.decl);
+      // A namespace of the name is another entity of the scope, as in C++. Until 2026-12-29 it was none here, and
+      // `Mode::EARLY` beside `namespace Mode {...}` and `struct Mode {...}` was that of whichever stood in the first file.
+      const Scope* space = nullptr;
+      for (const Entry& e : entries)
+        if (e.decl->kind == NodeKind::NamespaceDecl && e.scope && !e.scope->library) // (a library's: libraryNameTaken)
+          space = e.scope;
+      const Decl* const block = space ? firstBlock(space) : nullptr;
+      if (block && !block->file->isLibrary)
+        program.push_back(block);
       // (an unscoped library's first: the program's is the one in the error, design.md 16)
       std::sort(program.begin(), program.end(), [](const Decl* a, const Decl* b)
                 { return std::make_tuple(a->file->library.empty(), std::string_view(a->file->path), a->token) <
@@ -2835,6 +2864,8 @@ std::vector<std::string> GlobalScope::topLevelClashes(unsigned threads)
       for (const Entry& e : entries)
         if (e.decl->file && e.decl->file->isLibrary && claimsTopLevelName(e.decl) && !again(e.decl))
           ofLibrary.push_back(e.decl);
+      if (block && block->file->isLibrary)
+        ofLibrary.push_back(block);
       std::sort(ofLibrary.begin(), ofLibrary.end(), [](const Decl* a, const Decl* b)
                 { return std::make_tuple(std::string_view(a->file->path), a->token) < std::make_tuple(std::string_view(b->file->path), b->token); });
       for (size_t k = 1; k < ofLibrary.size(); ++k)
@@ -2855,6 +2886,23 @@ std::vector<std::string> GlobalScope::topLevelClashes(unsigned threads)
       for (size_t k = 0; k < program.size(); ++k)
       {
         const Decl* d = program[k];
+        // The program's namespace beside the C library's or an imported C header's names, which every file sees whether it
+        // asked for them or not: a type is the error, a function or a variable none, as no use can mean either
+        // (`time::now()`, `time(nullptr)`: preferValue).
+        if (d == block)
+        {
+          auto cType = [&](const Entry& e)
+          {
+            return e.decl->file && (e.decl->file->isLibrary || e.decl->file->isImported) && claimsTopLevelName(e.decl) &&
+                   (e.decl->kind == NodeKind::ClassDecl || e.decl->kind == NodeKind::EnumDecl || e.decl->kind == NodeKind::UsingAliasDecl ||
+                    (e.decl->kind == NodeKind::VariableDecl && (e.decl->flags & DF_Typedef)));
+          };
+          if (auto type = std::find_if(entries.begin(), entries.end(), cType); type != entries.end())
+            clash(d, symbol, type->decl);
+          else if (k > 0)
+            clash(d, symbol, program[0]);
+          continue;
+        }
         if (library)
         {
           if (library->kind == NodeKind::FunctionDecl && d->kind == NodeKind::FunctionDecl)
