@@ -209,11 +209,13 @@ auto codegen::Emitter::holdsDataMemberPointer(const Ty* t, Node* at) -> bool
 
 auto codegen::Emitter::zeroedParts(const Ty* t, Node* at) -> std::vector<const Ty*>
 {
-  // A union's first member is the one its zero-initialization makes ([dcl.init] 6.4), at its start.
+  // A union's first member is the one its zero-initialization makes ([dcl.init] 6.4), at its start. (Its type is the one of t's layout.
+  // Until 2026-12-29 the code being emitted gave the declaration its type: `Slot<i32 Item::*> slot{};` of a `template <typename T>
+  // union Slot { T value; i64 other; }` held a pointer to Item's first member for a null one, silently.)
   StructInfo& info = structFor(t, at);
   if (info.isUnion)
   {
-    const Ty* first = info.fieldDecls.empty() ? nullptr : declType(info.fieldDecls[0]);
+    const Ty* first = info.memberTypes.empty() ? nullptr : info.memberTypes[0];
     return first && first->isKnown() && !types.isDependent(first) ? std::vector<const Ty*>{first} : std::vector<const Ty*>{};
   }
   std::vector<const Ty*> parts(info.fieldTypes.size(), nullptr);
