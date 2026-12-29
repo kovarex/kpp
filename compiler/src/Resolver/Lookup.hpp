@@ -833,6 +833,8 @@
   // They are the same whatever is matched with them: made once (makePatterns) and kept, as a declared type is (DeclaredAnswer).
   bool specializationPatterns(Decl* c, Decl* primary, std::vector<const Ty*>& out, int depth, std::vector<size_t>* valueDependent = nullptr);
   bool makePatterns(Decl* c, Decl* primary, std::vector<const Ty*>& out, int depth, std::vector<size_t>& valueDependent);
+  // Whether the type of a template's constant parameter names a parameter that earlier gives no argument for.
+  bool ofOpenType(Decl* param, const Subst* earlier, int depth);
   struct PatternsAnswer
   {
     const Decl* c;

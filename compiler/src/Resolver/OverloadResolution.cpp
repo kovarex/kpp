@@ -4717,7 +4717,8 @@ auto GlobalScope::Impl::conceptGiven(VariableDecl* concept_, const QualifiedName
     const bool refused = known && (forms == Formed::No || namesRefused(written[i], *ctx.subst) || refusedUnder(written[i], ctx));
     const bool expansion = written[i] && written[i]->kind == NodeKind::PackType;
     Decl* const asked = concept_->templateParams[std::min(given.size(), n - 1)];
-    const Ty* a = refused && !expansion ? types.refused() : templateArgument(written[i], asked, ctx, depth);
+    const EarlierArguments earlier = EarlierArguments::of(concept_->templateParams, Span<const Ty* const>{given.data(), uint32_t(given.size())});
+    const Ty* a = refused && !expansion ? types.refused() : templateArgument(written[i], asked, ctx, depth, earlier.get());
     if (!expansion)
     {
       if (known && !argumentKindFits(a, static_cast<TemplateParamDecl*>(asked)))
@@ -5744,7 +5745,8 @@ auto GlobalScope::Impl::normalizeConstraint(NormalConstraint& n, const Node* e, 
       size_t count = concept_->templateParams.size();
       for (Node* written : name->name.last().templateArgs)
       {
-        const Ty* a = templateArgument(written, concept_->templateParams[std::min(args.size(), count - 1)], ctx, depth + 1);
+        const EarlierArguments earlier = EarlierArguments::of(concept_->templateParams, Span<const Ty* const>{args.data(), uint32_t(args.size())});
+        const Ty* a = templateArgument(written, concept_->templateParams[std::min(args.size(), count - 1)], ctx, depth + 1, earlier.get());
         if (!a || !a->isKnown())
           return -1;
         // `IsInt<decltype(x)>` of `f(auto x)`: x's type, the function's own invented parameter, taken as s takes it (the
@@ -5822,7 +5824,8 @@ auto GlobalScope::Impl::associatedConstraints(NormalConstraint& n, Decl* f, cons
     bool formed = true;
     for (Node* written : static_cast<NamedType*>(p->valueType)->name.last().templateArgs)
     {
-      const Ty* a = templateArgument(written, concept_->templateParams[std::min(args.size(), count - 1)], ctx, 1);
+      const EarlierArguments earlier = EarlierArguments::of(concept_->templateParams, Span<const Ty* const>{args.data(), uint32_t(args.size())});
+      const Ty* a = templateArgument(written, concept_->templateParams[std::min(args.size(), count - 1)], ctx, 1, earlier.get());
       formed = formed && a && a->isKnown();
       if (formed)
         args.push_back(a);

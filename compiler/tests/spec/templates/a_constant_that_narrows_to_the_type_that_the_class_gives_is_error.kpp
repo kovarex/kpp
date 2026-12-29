@@ -1,0 +1,47 @@
+// spec: a constant that the type of its parameter cannot hold is an error where the class around the template gives that type (`Outer<u8>::In<300>` of `template <T N> using In = Held<N>;` in Outer<T>), for an alias template and a variable template as for a class template and a function template, outside the class, in an instance's own code and in a class that derives from it ([temp.arg.nontype] 2, [dcl.init.list] 7)
+// found 2026-12-29: an alias template's and a variable template's was taken, silently, and a class template's too in a class that derives from the instance
+// error: a_constant_that_narrows_to_the_type_that_the_class_gives_is_error.kpp:23: error: a template argument narrows 300 to uint8, In's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in T = uint8)
+// error: a_constant_that_narrows_to_the_type_that_the_class_gives_is_error.kpp:24: error: a template argument narrows 300 to uint8, Class's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in T = uint8)
+// error: a_constant_that_narrows_to_the_type_that_the_class_gives_is_error.kpp:25: error: a template argument narrows 300 to uint8, WIDTH's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in T = uint8)
+// error: a_constant_that_narrows_to_the_type_that_the_class_gives_is_error.kpp:26: error: a template argument narrows 300 to uint8, size's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in T = uint8)
+// error: a_constant_that_narrows_to_the_type_that_the_class_gives_is_error.kpp:31: error: a template argument narrows 301 to uint8, In's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+// error: a_constant_that_narrows_to_the_type_that_the_class_gives_is_error.kpp:32: error: a template argument narrows 301 to uint8, Class's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+// error: a_constant_that_narrows_to_the_type_that_the_class_gives_is_error.kpp:33: error: a template argument narrows 301 to uint8, WIDTH's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+// error: a_constant_that_narrows_to_the_type_that_the_class_gives_is_error.kpp:34: error: a template argument narrows 301 to uint8, size's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+// error: a_constant_that_narrows_to_the_type_that_the_class_gives_is_error.kpp:41: error: a template argument narrows 302 to uint8, In's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+// error: a_constant_that_narrows_to_the_type_that_the_class_gives_is_error.kpp:42: error: a template argument narrows 302 to uint8, Class's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+// error: a_constant_that_narrows_to_the_type_that_the_class_gives_is_error.kpp:43: error: a template argument narrows 302 to uint8, WIDTH's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+// error: a_constant_that_narrows_to_the_type_that_the_class_gives_is_error.kpp:44: error: a template argument narrows 302 to uint8, size's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+template <auto V> struct Held { static constexpr i64 VALUE = i64(V); };
+
+template <typename T> struct Outer
+{
+  template <T N> using In = Held<N>;
+  template <T N> struct Class { static constexpr i64 VALUE = i64(N); };
+  template <T N> static constexpr i64 WIDTH = i64(N);
+  template <T N> static i64 size() { return i64(N); }
+  static i64 alias() { return In<300>::VALUE; }
+  static i64 member() { return Class<300>::VALUE; }
+  static i64 variable() { return This::WIDTH<300>; }
+  static i64 function() { return This::size<300>(); }
+};
+
+struct Derived : public Outer<u8>
+{
+  static i64 ofBase() { return In<301>::VALUE; }
+  static i64 classOfBase() { return Class<301>::VALUE; }
+  static i64 variableOfBase() { return This::WIDTH<301>; }
+  static i64 functionOfBase() { return This::size<301>(); }
+};
+
+i32 main()
+{
+  std::println(Outer<i32>::alias(), " ", Outer<i32>::member(), " ", Outer<i32>::variable(), " ", Outer<i32>::function());
+  std::println(Outer<u8>::alias(), " ", Outer<u8>::member(), " ", Outer<u8>::variable(), " ", Outer<u8>::function());
+  std::println(Outer<u8>::In<302>::VALUE);
+  std::println(Outer<u8>::Class<302>::VALUE);
+  std::println(Outer<u8>::WIDTH<302>);
+  std::println(Outer<u8>::size<302>());
+  std::println(Derived::ofBase(), " ", Derived::classOfBase(), " ", Derived::variableOfBase(), " ", Derived::functionOfBase());
+  return 0;
+}
