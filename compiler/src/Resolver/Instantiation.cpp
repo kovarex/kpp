@@ -5328,6 +5328,8 @@ auto GlobalScope::Impl::declContextFor(Decl* d, DeclContext& out, uint32_t at) -
   {
     for (Decl* tp : chain[i]->templateParams)
       out.params.push(static_cast<TemplateParamDecl*>(tp)->name, tp);
+    if (i == 0 && d->ownScope) // (a class's bases and its alignment, which are looked up from around it: baseClauseLocals)
+      pushHeaderNames(d->ownScope, out.params);
     if (chain[i]->kind != NodeKind::FunctionDecl)
     {
       if (inBody)
