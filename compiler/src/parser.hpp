@@ -32,3 +32,12 @@ inline Dialect dialectOfPath(std::string_view path) { return path.ends_with(".kp
 
 void parseFile(std::vector<Token>& tokens, std::string_view text, SymbolTable& symbols, ParsedFile& out, Dialect dialect,
                const ConfigValues* config = nullptr);
+
+// A specialization and a deduction guide declare no name: they are their template's, seen where it is (design.md 15),
+// so those of a template the file declares private (at its top level, or in a block of the same named namespace) are
+// private as their template is, unmarked: `private template <typename T> struct Traits;` and `template <> struct
+// Traits<f64> { ... }`. Until 2026-12-20 each was written private itself, and one left unmarked was the program's,
+// where its template was not found ("'Traits' is not declared (a specialization names its template)"). An explicit
+// instantiation of a class (`template struct Traits<i32>;`) is its template's too, also one written in a namespace around
+// the template's (`template struct geometry::Traits<i32>;`).
+void privateTemplatesOwnTheirSpecializations(ParsedFile& out);

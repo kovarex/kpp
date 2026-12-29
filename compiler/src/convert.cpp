@@ -19,6 +19,7 @@
 #include <sstream>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 // The member functions whose bodies go inside their classes: collectInlineBodies.
 struct InlineBodies
@@ -444,6 +445,7 @@ void cStatementMacroEnds(std::vector<Token>& tokens, std::string_view text, cons
 #include "Converter/HeaderMacros.inl"
 #include "Converter/MacroArguments.inl"
 #include "Converter/ProgramPasses.inl"
+#include "Converter/TranslationUnitNames.inl"
 #include "Converter/StyleEmptyLines.inl"
 #include "Converter/MacroExpansion.inl"
 #include "Converter/InterfaceMacros.inl"

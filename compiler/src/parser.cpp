@@ -180,119 +180,11 @@ namespace
             if (n.name.parts.size() == 1 && n.name.parts[0].symbol == kwMain)
               n.name.parts[0].symbol = symbols.intern("__kpp_program_main");
       out.decls = makeSpan<Decl*>(mark);
-      privateTemplatesOwnTheirSpecializations();
+      privateTemplatesOwnTheirSpecializations(out);
     }
   private:
     enum class Scope { Namespace, Class, Enum, Local };
 
-    // A specialization and a deduction guide declare no name: they are their template's, seen where it is (design.md 15),
-    // so those of a template the file declares private (at its top level, or in a block of the same named namespace) are
-    // private as their template is, unmarked: `private template <typename T> struct Traits;` and `template <> struct
-    // Traits<f64> { ... }`. Until 2026-12-20 each was written private itself, and one left unmarked was the program's,
-    // where its template was not found ("'Traits' is not declared (a specialization names its template)"). An explicit
-    // instantiation of a class (`template struct Traits<i32>;`) is its template's too, also one written in a namespace around
-    // the template's (`template struct geometry::Traits<i32>;`).
-    void privateTemplatesOwnTheirSpecializations()
-    {
-      auto templateName = [](const Decl* d) -> uint32_t
-      {
-        if (d->kind == NodeKind::ExplicitInstantiationDecl)
-          return instantiatedName(static_cast<const ExplicitInstantiationDecl*>(d))->last().symbol;
-        const QualifiedName* name = d->kind == NodeKind::ClassDecl          ? &static_cast<const ClassDecl*>(d)->name
-                                    : d->kind == NodeKind::FunctionDecl       ? &static_cast<const FunctionDecl*>(d)->name
-                                    : d->kind == NodeKind::VariableDecl       ? &static_cast<const VariableDecl*>(d)->name
-                                    : d->kind == NodeKind::DeductionGuideDecl ? &static_cast<const DeductionGuideDecl*>(d)->name
-                                                                              : nullptr;
-        return name && name->parts.size() == 1 && !name->last().special ? name->last().symbol : UINT32_MAX;
-      };
-      auto belongs = [](const Decl* d)
-      {
-        if (d->kind == NodeKind::DeductionGuideDecl)
-          return true;
-        if (d->kind == NodeKind::ExplicitInstantiationDecl)
-          return static_cast<const ExplicitInstantiationDecl*>(d)->type && !static_cast<const ExplicitInstantiationDecl*>(d)->variable;
-        if (d->flags & DF_Specialization)
-          return true;
-        return (d->kind == NodeKind::FunctionDecl && !static_cast<const FunctionDecl*>(d)->name.empty() &&
-                static_cast<const FunctionDecl*>(d)->name.last().hasTemplateArgs) ||
-               (d->kind == NodeKind::VariableDecl && !static_cast<const VariableDecl*>(d)->name.empty() &&
-                static_cast<const VariableDecl*>(d)->name.last().hasTemplateArgs);
-      };
-      // (each declaration with the namespace it is in, by the names of its blocks from the top level)
-      std::vector<std::pair<std::vector<uint32_t>, Decl*>> all;
-      std::vector<uint32_t> path;
-      auto walk = [&](auto& self, Span<Decl*> decls) -> void
-      {
-        for (Decl* d : decls)
-          if (d->kind == NodeKind::NamespaceDecl && static_cast<NamespaceDecl*>(d)->name != UINT32_MAX)
-          {
-            auto* ns = static_cast<NamespaceDecl*>(d);
-            size_t depth = path.size();
-            if (ns->nested.parts.empty())
-              path.push_back(ns->name);
-            for (const NamePart& part : ns->nested.parts)
-              path.push_back(part.symbol);
-            self(self, ns->decls);
-            path.resize(depth);
-          }
-          else
-            all.push_back({path, d});
-      };
-      walk(walk, out.decls);
-      // (a package's, a library's or a list's template too, design.md 15: its specializations in its file have its audience;
-      // those of a package's or a library's in another file the resolver's index moves to it, specializationsToTheirAudience)
-      struct TemplateAudience
-      {
-        bool filePrivate;
-        uint8_t audience;
-        uint16_t list;
-      };
-      auto same = [&](const TemplateAudience& a, const TemplateAudience& b)
-      {
-        return a.filePrivate == b.filePrivate && a.audience == b.audience &&
-               (!a.list || out.audienceLists[a.list - 1].key == out.audienceLists[b.list - 1].key);
-      };
-      std::map<std::pair<std::vector<uint32_t>, uint32_t>, std::vector<TemplateAudience>> privateTemplates;
-      for (const auto& [where, d] : all)
-        if ((d->filePrivate || d->audience) && !d->templateParams.empty() && !belongs(d))
-          if (uint32_t name = templateName(d); name != UINT32_MAX)
-          {
-            std::vector<TemplateAudience>& theirs = privateTemplates[{where, name}];
-            TemplateAudience own{d->filePrivate, d->audience, d->audienceList};
-            if (std::none_of(theirs.begin(), theirs.end(), [&](const TemplateAudience& t) { return same(t, own); }))
-              theirs.push_back(own);
-          }
-      if (privateTemplates.empty())
-        return;
-      auto declaredIn = [&](const std::vector<uint32_t>& where, const Decl* d)
-      {
-        std::vector<uint32_t> in = where;
-        if (d->kind == NodeKind::ExplicitInstantiationDecl)
-        {
-          const QualifiedName* name = instantiatedName(static_cast<const ExplicitInstantiationDecl*>(d));
-          if (name->global)
-            in.clear();
-          for (size_t i = 0; i + 1 < name->parts.size(); ++i)
-            in.push_back(name->parts[i].symbol);
-        }
-        return in;
-      };
-      for (const auto& [where, d] : all)
-        if (!d->filePrivate && !d->audience && belongs(d))
-          if (uint32_t name = templateName(d); name != UINT32_MAX)
-            if (auto it = privateTemplates.find({declaredIn(where, d), name}); it != privateTemplates.end())
-            {
-              // (two of the name that see nothing of each other, `private(Belt) template <typename T> struct Traits` beside
-              // `private(Crane) ...`: nothing here says whose it is)
-              if (it->second.size() > 1)
-                out.diagnostics.push_back({d->token, "a specialization, a deduction guide or an explicit instantiation of a template that this file "
-                                                     "declares private to several audiences, which it could be of: rename one of the templates "
-                                                     "(design.md 15)"});
-              d->filePrivate = it->second[0].filePrivate;
-              d->audience = it->second[0].audience;
-              d->audienceList = it->second[0].list;
-            }
-    }
   public:
     bool isC() const { return dialect == Dialect::C; }
     bool isKpp() const { return dialect == Dialect::KppSource; }
@@ -12761,6 +12653,117 @@ namespace
     }
     tokens.swap(result);
   }
+}
+
+void privateTemplatesOwnTheirSpecializations(ParsedFile& out)
+{
+  auto templateName = [](const Decl* d) -> uint32_t
+  {
+    if (d->kind == NodeKind::ExplicitInstantiationDecl)
+      return instantiatedName(static_cast<const ExplicitInstantiationDecl*>(d))->last().symbol;
+    const QualifiedName* name = d->kind == NodeKind::ClassDecl          ? &static_cast<const ClassDecl*>(d)->name
+                                : d->kind == NodeKind::FunctionDecl       ? &static_cast<const FunctionDecl*>(d)->name
+                                : d->kind == NodeKind::VariableDecl       ? &static_cast<const VariableDecl*>(d)->name
+                                : d->kind == NodeKind::DeductionGuideDecl ? &static_cast<const DeductionGuideDecl*>(d)->name
+                                                                          : nullptr;
+    return name && name->parts.size() == 1 && !name->last().special ? name->last().symbol : UINT32_MAX;
+  };
+  auto belongs = [](const Decl* d)
+  {
+    if (d->kind == NodeKind::DeductionGuideDecl)
+      return true;
+    if (d->kind == NodeKind::ExplicitInstantiationDecl)
+      return static_cast<const ExplicitInstantiationDecl*>(d)->type && !static_cast<const ExplicitInstantiationDecl*>(d)->variable;
+    if (d->flags & DF_Specialization)
+      return true;
+    return (d->kind == NodeKind::FunctionDecl && !static_cast<const FunctionDecl*>(d)->name.empty() &&
+            static_cast<const FunctionDecl*>(d)->name.last().hasTemplateArgs) ||
+           (d->kind == NodeKind::VariableDecl && !static_cast<const VariableDecl*>(d)->name.empty() &&
+            static_cast<const VariableDecl*>(d)->name.last().hasTemplateArgs);
+  };
+  // (each declaration with the namespace it is in, by the names of its blocks from the top level; those of an unnamed
+  // namespace that is its file's own, the converter's markOwnNames, with it)
+  struct Placed
+  {
+    std::vector<uint32_t> where;
+    Decl* decl;
+    bool inPrivate;
+  };
+  std::vector<Placed> all;
+  std::vector<uint32_t> path;
+  auto walk = [&](auto& self, Span<Decl*> decls, bool inPrivate) -> void
+  {
+    for (Decl* d : decls)
+      if (d->kind == NodeKind::NamespaceDecl && static_cast<NamespaceDecl*>(d)->name != UINT32_MAX)
+      {
+        auto* ns = static_cast<NamespaceDecl*>(d);
+        size_t depth = path.size();
+        if (ns->nested.parts.empty())
+          path.push_back(ns->name);
+        for (const NamePart& part : ns->nested.parts)
+          path.push_back(part.symbol);
+        self(self, ns->decls, false);
+        path.resize(depth);
+      }
+      else if (d->kind == NodeKind::NamespaceDecl && d->filePrivate)
+        self(self, static_cast<NamespaceDecl*>(d)->decls, true);
+      else
+        all.push_back({path, d, inPrivate});
+  };
+  walk(walk, out.decls, false);
+  // (a package's, a library's or a list's template too, design.md 15: its specializations in its file have its audience;
+  // those of a package's or a library's in another file the resolver's index moves to it, specializationsToTheirAudience)
+  struct TemplateAudience
+  {
+    bool filePrivate;
+    uint8_t audience;
+    uint16_t list;
+  };
+  auto same = [&](const TemplateAudience& a, const TemplateAudience& b)
+  {
+    return a.filePrivate == b.filePrivate && a.audience == b.audience &&
+           (!a.list || out.audienceLists[a.list - 1].key == out.audienceLists[b.list - 1].key);
+  };
+  std::map<std::pair<std::vector<uint32_t>, uint32_t>, std::vector<TemplateAudience>> privateTemplates;
+  for (const auto& [where, d, inPrivate] : all)
+    if ((d->filePrivate || d->audience || inPrivate) && !d->templateParams.empty() && !belongs(d))
+      if (uint32_t name = templateName(d); name != UINT32_MAX)
+      {
+        std::vector<TemplateAudience>& theirs = privateTemplates[{where, name}];
+        TemplateAudience own{d->filePrivate || inPrivate, d->audience, d->audienceList};
+        if (std::none_of(theirs.begin(), theirs.end(), [&](const TemplateAudience& t) { return same(t, own); }))
+          theirs.push_back(own);
+      }
+  if (privateTemplates.empty())
+    return;
+  auto declaredIn = [&](const std::vector<uint32_t>& where, const Decl* d)
+  {
+    std::vector<uint32_t> in = where;
+    if (d->kind == NodeKind::ExplicitInstantiationDecl)
+    {
+      const QualifiedName* name = instantiatedName(static_cast<const ExplicitInstantiationDecl*>(d));
+      if (name->global)
+        in.clear();
+      for (size_t i = 0; i + 1 < name->parts.size(); ++i)
+        in.push_back(name->parts[i].symbol);
+    }
+    return in;
+  };
+  for (const auto& [where, d, inPrivate] : all)
+    if (!d->filePrivate && !d->audience && !inPrivate && belongs(d))
+      if (uint32_t name = templateName(d); name != UINT32_MAX)
+        if (auto it = privateTemplates.find({declaredIn(where, d), name}); it != privateTemplates.end())
+        {
+          // (two of the name that see nothing of each other, `private(Belt) template <typename T> struct Traits` beside
+          // `private(Crane) ...`: nothing here says whose it is)
+          if (it->second.size() > 1)
+            out.diagnostics.push_back({d->token, "a specialization, a deduction guide or an explicit instantiation of a template that this file "
+                                                 "declares private to several audiences, which it could be of: rename one of the templates "
+                                                 "(design.md 15)"});
+          d->filePrivate = it->second[0].filePrivate;
+          d->audience = it->second[0].audience;
+          d->audienceList = it->second[0].list;
+        }
 }
 
 void parseFile(std::vector<Token>& tokens, std::string_view text, SymbolTable& symbols, ParsedFile& out, Dialect dialect,

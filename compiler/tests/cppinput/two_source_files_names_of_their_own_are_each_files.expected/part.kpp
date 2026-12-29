@@ -1,0 +1,32 @@
+private using imperial::width;
+namespace unitsOfpart = imperial::exact;
+
+private struct Item
+{
+  f32 amount;
+  f32 member() const { return this->amount + 11; }
+};
+private f32 kind() { return 2.5f; }
+private template<typename T> struct Held { f32 amount; };
+template<> struct Held<char> { f32 amount; };
+
+private struct Unit { f32 amount; };
+using AmountOfpart = f32;
+private f32 own(char value) { return value == 'a' ? 5.5f : 0; }
+private const f32 LIMIT = 6.5f;
+private f32 state = 7.5f;
+std::String part()
+{
+  Item item{1.5f};
+  Unit unit{3.5f};
+  AmountOfpart alias = 4.5f;
+  imperial::Size size{8.5f};
+  Held<i32> held{10.5f};
+  Held<char> special{11.5f};
+  unitsOfpart::Weight weight{13.5f};
+  std::String text = "item " + std::toString(std::fixed(item.amount, 6)) + " kind " + std::toString(std::fixed(kind(), 6)) + " unit " + std::toString(std::fixed(unit.amount, 6));
+  text << " alias " + std::toString(std::fixed(alias, 6)) + " own " + std::toString(std::fixed(own('a'), 6)) + " constant " + std::toString(std::fixed(LIMIT, 6));
+  text << " state " + std::toString(std::fixed(state, 6)) + " directive " + std::toString(std::fixed(size.amount, 6)) + " declaration " + std::toString(std::fixed(imperial::width(), 6));
+  text << " template " + std::toString(std::fixed(held.amount, 6)) + " special " + std::toString(std::fixed(special.amount, 6)) + " member " + std::toString(std::fixed(item.member(), 6));
+  return text + " weight " + std::toString(std::fixed(weight.amount, 6));
+}

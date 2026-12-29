@@ -1,0 +1,11 @@
+namespace unit
+{
+class Reporter
+{
+public:
+  virtual ~Reporter() = default;
+  virtual i32 start(i32 n) = 0;
+};
+}
+
+i32 unit::runAll(Reporter& r) { return r.start(2); }

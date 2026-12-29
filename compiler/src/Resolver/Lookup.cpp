@@ -406,6 +406,39 @@ auto GlobalScope::Impl::namespacePrivateScopeMade(ParsedFile& file, Scope* s) ->
   return own;
 }
 
+auto GlobalScope::Impl::joinOwnNames() -> void
+{
+  auto isTag = [](const Entry& e) { return e.decl && (e.decl->kind == NodeKind::ClassDecl || e.decl->kind == NodeKind::EnumDecl); };
+  // (what a tag is beside: a function, a variable or an enumerator, or a using-declaration of one)
+  auto isOther = [](const Entry& e)
+  {
+    return e.decl && (e.decl->kind == NodeKind::FunctionDecl || e.decl->kind == NodeKind::UsingNameDecl || e.decl->kind == NodeKind::EnumeratorDecl ||
+                      (e.decl->kind == NodeKind::VariableDecl && !(e.decl->flags & DF_Typedef)));
+  };
+  auto isFunction = [](const Entry& e) { return e.decl && (e.decl->kind == NodeKind::FunctionDecl || e.decl->kind == NodeKind::UsingNameDecl); };
+  for (const auto* scopes : {&privateScopes, &namespacePrivateScopes})
+    for (const auto& [file, own] : *scopes)
+      for (uint32_t i = 0; i < own->shardCount; ++i)
+        for (auto& [symbol, entries] : own->shards[i].map)
+        {
+          const std::vector<Entry>* around = own->parent->find(symbol);
+          if (std::any_of(entries.begin(), entries.end(), isFunction))
+          {
+            std::vector<Entry>& all = ownFunctions[{own->parent, symbol}];
+            if (all.empty() && around)
+              std::copy_if(around->begin(), around->end(), std::back_inserter(all), isFunction);
+            std::copy_if(entries.begin(), entries.end(), std::back_inserter(all), isFunction);
+          }
+          if (!around)
+            continue;
+          const bool tag = std::any_of(entries.begin(), entries.end(), isTag), other = std::any_of(entries.begin(), entries.end(), isOther);
+          if (tag != other)
+            for (const Entry& e : *around)
+              if (tag ? isOther(e) : isTag(e))
+                addEntry(entries, e);
+        }
+}
+
 auto GlobalScope::Impl::linkInlinePrivate(ParsedFile& file, Scope* own) -> void
 {
   // A named inline namespace's names are the enclosing namespace's too (Scope::inlineScopes), and so are a file's private
@@ -522,6 +555,8 @@ auto GlobalScope::Impl::audienceHiding(uint32_t symbol, const ParsedFile* from, 
 
 auto GlobalScope::Impl::hiddenBy(uint32_t symbol, const ParsedFile* file, Scope* scope, Scope* in, const EntriesTest& only) -> std::string
 {
+  if (converting)
+    return {}; // (a conversion shows no error, and nearly every source file has private names: markOwnNames)
   std::vector<Scope*> namespaces;
   if (in)
     namespaces.push_back(in);
@@ -3087,7 +3122,19 @@ auto GlobalScope::Impl::associatedFunctions(uint32_t symbol, Scope* ns, const Pa
   if (in == ns)
     eachAudienceScopeIn(file, ns, [&](Scope* theirs) { return theirs->find(symbol) && (in = theirs); });
   Lookup found;
-  if (!lookupInScope(in, symbol, found, 0, false))
+  // (a conversion: a header's template finds what a source file has for itself where that file's arguments make its instance,
+  // whichever file it is; a source file's code its own alone)
+  auto every = converting && in == ns ? ownFunctions.find({ns, symbol}) : ownFunctions.end();
+  if (Scope* own = every != ownFunctions.end() ? filePrivateScopeIn(file, ns) : nullptr; own && (!own->shards[0].map.empty() || !own->usingDirectives.empty()))
+    every = ownFunctions.end();
+  if (every != ownFunctions.end())
+  {
+    found.found = Found::Global;
+    found.decl = every->second.front().decl;
+    found.overloads = &every->second;
+    found.foundIn = ns;
+  }
+  else if (!lookupInScope(in, symbol, found, 0, false))
     return Lookup{};
   // (the namespace's `using ::count;`: the functions it names. Until 2026-12-22 they were no candidates, so that another
   // namespace's function was called, silently: language/call_finds_functions_of_an_associated_namespaces_using_declaration)
