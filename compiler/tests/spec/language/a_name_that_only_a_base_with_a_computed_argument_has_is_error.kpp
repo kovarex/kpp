@@ -1,0 +1,30 @@
+// spec: a name written alone that only a base with an argument computed from the template's parameters has, `Num<N + 1>`, is not declared, as with `Num<N>` ([temp.dep] 4)
+// found 2026-12-30: it was the member of the base's template
+// error: a_name_that_only_a_base_with_a_computed_argument_has_is_error.kpp:17: error: 'Item' is not declared
+// error: a_name_that_only_a_base_with_a_computed_argument_has_is_error.kpp:20: error: 'Deep' is not declared
+// error: a_name_that_only_a_base_with_a_computed_argument_has_is_error.kpp:21: error: 'Kind' is not declared
+// error: a_name_that_only_a_base_with_a_computed_argument_has_is_error.kpp:25: error: 'Item' is not declared
+template <i32 N> struct Num
+{
+  struct Item { i32 v = 400; };
+  using Kind = i32;
+  enum { Deep = 7 };
+};
+template <i32 N> struct Row : Num<N + 1>
+{
+  i32 get() const
+  {
+    Item item;
+    return item.v;
+  }
+  i32 deep() const { return Deep; }
+  static Kind made() { return 1; }
+};
+template <typename T> struct Sized : Num<i32(sizeof(T))>
+{
+  Item item;
+};
+i32 main()
+{
+  return Row<3>().get() + Row<3>().deep() + Row<3>::made() + Sized<i32>().item.v;
+}
