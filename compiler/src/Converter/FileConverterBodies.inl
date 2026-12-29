@@ -2705,7 +2705,8 @@
     // text[begin, end) with the edits inside it applied; edits must be sorted as run() sorts them.
     // An insertion at end belongs to what follows, unless end is the end of the file.
     // The text [begin, end) with the edits inside it; an insertion at end goes with the next text,
-    // or with this one when it is a macro's argument (keepEnd: what is inserted after its last token).
+    // or with this one when it is a macro's argument (keepEnd: what is inserted after its last token). What ends the text
+    // before it (insertClosing) always goes with that.
     std::string applyEdits(const std::vector<Edit>& sorted, uint32_t begin, uint32_t end, bool keepEnd = false) const
     {
       std::string out;
@@ -2713,8 +2714,8 @@
       for (size_t i = 0; i < sorted.size(); ++i)
       {
         const Edit& e = sorted[i];
-        if (e.offset < begin || e.offset + e.length > end || (!keepEnd && e.length == 0 && e.offset == end && end < text.size()) ||
-            firstDropped(sorted, i))
+        if (e.offset < begin || (e.closes && e.offset == begin) || e.offset + e.length > end ||
+            (!keepEnd && !e.closes && e.length == 0 && e.offset == end && end < text.size()) || firstDropped(sorted, i))
           continue;
         if (e.offset < pos)
         {

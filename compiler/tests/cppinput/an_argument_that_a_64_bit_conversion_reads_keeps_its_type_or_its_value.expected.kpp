@@ -1,0 +1,96 @@
+// cppinput: an argument that a 64-bit conversion (%zu, %lld) of a text before it reads, in a call or a construction that need be no printf, keeps the type that C++ passes where the declarations tell it (64 bits, no integer, a pointer); a container's size is size_t(...), a narrower integer has its value in 64 bits, int64_t(...) of a signed one, and one of a type that is not known goes by the conversion. Each was size_t(...) until 2026-12-29, so that a log that goes by its arguments' types wrote 18446744073709551611 for -5, and a construction was given a number for a pointer
+
+extern "C" int snprintf(char* buffer, size_t size, const char* format, ...);
+
+i32 limit = 77;
+
+template<typename T>
+void digits(std::String& out, T value)
+{
+  if (value < 0)
+  {
+    out << "-";
+    value = T(-value);
+  }
+  if (value >= 10)
+    digits(out, T(value / 10));
+  out << char('0' + i32(value % 10));
+}
+void digits(std::String& out, f32 value) { out << std::StringView(value == 2.5f ? "two and a half" : "another"); }
+
+void put(std::String& out, const char* rest) { out << std::StringView(rest); }
+template<typename T, typename... Ts>
+void put(std::String& out, const char* rest, const T& value, const Ts&... values)
+{
+  while (*rest != '%')
+    out << *rest++;
+  while (*rest != 'd' && *rest != 'u')
+    ++rest;
+  digits(out, value);
+  put(out, rest + 1, values...);
+}
+// (by the arguments' types, whatever length the conversions have)
+template<typename... Ts>
+std::String logged(const char* format, const Ts&... values)
+{
+  std::String out;
+  put(out, format, values...);
+  return out;
+}
+// (as printf reads them)
+template<typename... Ts>
+std::String printed(const char* format, Ts... values)
+{
+  char text[200];
+  snprintf(text, sizeof(text), format, values...);
+  return text;
+}
+
+struct Uses { i32 count = 7; };
+struct Record
+{
+  const char* text;
+  i32 line;
+  Uses* uses;
+  Record() = delete;
+  constexpr Record(const char* t, const char*, i32 l, Uses* u) : text(t), line(l), uses(u) {}
+};
+long read(const char*, long* value) { return *value = 12; }
+f64 half(const char*, f64 value) { return value / 2; }
+
+struct Totals
+{
+  i64 bytes = -70;
+  i32 calls = -3;
+  u16 parts = 9;
+  f32 share = 2.5f;
+  std::Vector<i32> cells = {1, 2, 3};
+  std::Vector<i32>::size_type limit = 5;
+  usize count() const { return this->cells.size(); }
+  std::String byType() const { return logged("%lld %lld %llu %lld %zu %zu %zu %lld", this->bytes, i64(this->calls), usize(this->parts), this->share, usize(this->cells.size()), usize(this->limit), this->count(), this->bytes - 1); }
+  std::String byFormat() const { return printed("%lld %zu %zu %zu %zu %llu", (i64)this->bytes, usize(this->cells.size()), usize(this->limit), this->count(), usize(this->cells.size() + this->limit * 2), (u64)this->parts); }
+};
+template<typename T>
+std::String ofAny(const T& value, const std::Vector<T>& values)
+{
+  return logged("%lld %zu %lld", i64(value), usize(values.size()), i64(values[0] - value));
+}
+
+i32 main()
+{
+  static Uses uses;
+  static constexpr Record record("[%s:%d] of %lld", "main.cpp", 40, &uses);
+  Totals totals;
+  std::Map<i32, i32> sizes = {{1, -6}, {2, 8}};
+  i32 less = -8;
+  u32 more = 4000000000u;
+  auto rows = sizes.size();
+  long value = 0;
+  i32 failures = record.uses->count != 7 || record.line != 40 || read("%lld", &value) != 12 || value != 12 || half("%lld", i64(-3)) != -1.5 || half("%zd", i64(less)) != -4;
+  failures += totals.byType() != "-70 -3 9 two and a half 3 5 3 -71";
+  failures += totals.byFormat() != "-70 3 5 3 13 9";
+  failures += ofAny<i16>(3, {-4, 2}) != "3 2 -7";
+  failures += logged("%lld %zd %lld %zu %td", i64(sizes[1]), i64(less) - 1, i64(sizes.begin()->second), usize(rows), i64(less)) != "-6 -9 -6 2 -8";
+  failures += logged("%llu %lld %lld %zu", usize(more), i64(less > 0 ? less : -less * 2), i64(-5), sizeof(record.line)) != "4000000000 16 -5 4";
+  return failures;
+}
