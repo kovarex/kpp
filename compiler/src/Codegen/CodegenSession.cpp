@@ -6499,7 +6499,12 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // (the exception runtime is written once, after a build from scratch emitted every function
   // (finishExceptionRuntime): a first throw, or on Windows a first noexcept function whose catchpad
   // names kpp.eh.filter.noexcept, needs it written again, which a rebuild does not do)
+  // (So are the functions that a failed assert calls and those that register the destructor of a static object or a thread_local:
+  // finishAssertRuntime, finishProgramExitRuntime, finishThreadExitRuntime. Until 2026-12-29 a program without the standard library, which
+  // has a use of each, did not link after its first one, "undefined symbol: kpp_assert_failed": spec
+  // kpp/server_first_assert_and_first_static_object_with_a_destructor_have_their_runtime.)
   bool exceptionsBefore = sh.usesExceptions, noexceptFilterBefore = sh.usesNoexceptFilter;
+  const bool assertBefore = sh.usesAssert, programExitBefore = sh.usesProgramExit, threadExitBefore = sh.usesThreadExit;
   for (auto& em : emitters)
   {
     em->errors.clear();
@@ -8361,10 +8366,15 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       return out;
     }
   std::erase_if(unusedNow, [&](const Ty* t) { return !sh.structs.count(t); });
-  if ((!exceptionsBefore && sh.usesExceptions) || (!noexceptFilterBefore && sh.usesNoexceptFilter))
+  if (const char* first = !exceptionsBefore && sh.usesExceptions ? "a first throw: the exception runtime is written again"
+                          : !noexceptFilterBefore && sh.usesNoexceptFilter
+                            ? "a first noexcept function's filter (kpp.eh.filter.noexcept): the exception runtime is written again"
+                          : !assertBefore && sh.usesAssert           ? "a first assert: the function that a failed one calls is written"
+                          : !programExitBefore && sh.usesProgramExit ? "a first static object with a destructor: the function that registers it is written"
+                          : !threadExitBefore && sh.usesThreadExit   ? "a first thread_local with a destructor: the function that registers it is written"
+                                                                     : nullptr)
   {
-    out.declined = !exceptionsBefore && sh.usesExceptions ? "a first throw: the exception runtime is written again"
-                                                         : "a first noexcept function's filter (kpp.eh.filter.noexcept): the exception runtime is written again";
+    out.declined = first;
     return out;
   }
   // A shared function this build wrote first that a build from scratch homes in one module (above: a destructor helper,

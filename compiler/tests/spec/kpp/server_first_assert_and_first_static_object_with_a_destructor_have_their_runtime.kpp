@@ -1,0 +1,120 @@
+// spec: a program without the standard library links after an edit that brings its first assert, and after the edits that give the class of a static object and that of a thread_local their destructors: the functions these call are written then ([assertions], [basic.start.term])
+// factorio: none; until 2026-12-29 the program did not link after any of the three, "undefined symbol: kpp_assert_failed" (kpp_atexit, kpp_thread_atexit); the library uses all of them, so only a program without it was without them
+// kpp: --no-std
+//--- step: none of them
+extern "C" i32 puts(const char* text);
+struct Held
+{
+  i32 count;
+};
+struct Own
+{
+  i32 count;
+};
+i32 next(i32 by)
+{
+  static Held held{by};
+  static thread_local Own own{by};
+  for (i32 i = 0; i < by; ++i)
+  {
+    held.count += i * by;
+    own.count += i * by;
+  }
+  return held.count + own.count;
+}
+i32 main()
+{
+  puts(next(3) == 24 ? "both twelve" : "wrong");
+  return 0;
+}
+// expect: both twelve
+//--- step: an assert
+extern "C" i32 puts(const char* text);
+struct Held
+{
+  i32 count;
+};
+struct Own
+{
+  i32 count;
+};
+i32 next(i32 by)
+{
+  static Held held{by};
+  static thread_local Own own{by};
+  assert(by > 0);
+  for (i32 i = 0; i < by; ++i)
+  {
+    held.count += i * by;
+    own.count += i * by;
+  }
+  return held.count + own.count;
+}
+i32 main()
+{
+  puts(next(3) == 24 ? "both twelve" : "wrong");
+  return 0;
+}
+// expect: both twelve
+//--- step: the class of a static object gets a destructor
+extern "C" i32 puts(const char* text);
+struct Held
+{
+  i32 count;
+  ~Held() { puts(this.count == 12 ? "gone with twelve" : "gone with another"); }
+};
+struct Own
+{
+  i32 count;
+};
+i32 next(i32 by)
+{
+  static Held held{by};
+  static thread_local Own own{by};
+  assert(by > 0);
+  for (i32 i = 0; i < by; ++i)
+  {
+    held.count += i * by;
+    own.count += i * by;
+  }
+  return held.count + own.count;
+}
+i32 main()
+{
+  puts(next(3) == 24 ? "both twelve" : "wrong");
+  return 0;
+}
+// expect: both twelve
+// expect: gone with twelve
+//--- step: the class of a thread's object gets one
+extern "C" i32 puts(const char* text);
+struct Held
+{
+  i32 count;
+  ~Held() { puts(this.count == 12 ? "gone with twelve" : "gone with another"); }
+};
+struct Own
+{
+  i32 count;
+  ~Own() { puts(this.count == 12 ? "the thread is gone with twelve" : "the thread is gone with another"); }
+};
+i32 next(i32 by)
+{
+  static Held held{by};
+  static thread_local Own own{by};
+  assert(by > 0);
+  for (i32 i = 0; i < by; ++i)
+  {
+    held.count += i * by;
+    own.count += i * by;
+  }
+  return held.count + own.count;
+}
+i32 main()
+{
+  puts(next(3) == 24 ? "both twelve" : "wrong");
+  return 0;
+}
+// expect: both twelve
+// expect: the thread is gone with twelve
+// expect: gone with twelve
