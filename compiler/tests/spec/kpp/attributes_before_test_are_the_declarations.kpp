@@ -1,0 +1,37 @@
+// spec: an attribute written before `test` belongs to the function or class that the word marks, as after it: a startup function runs before the tests, one that never returns ends its caller, an alignment and a target are the declaration's; until 2026-12-29 it was dropped, silently
+// factorio: none; found by GoogleTest's parameterized tests, whose registration was to run at startup
+// test:
+// exit: 0
+private i32 prepared = 0;
+
+[[gnu::constructor]] test void prepare() { prepared = 7; }
+[[gnu::constructor]] private test void prepareHere() { prepared += 10; }
+
+[[noreturn]] test void stop(const char* why) { fail(why); throw 1; }
+
+test i32 positive(i32 value)
+{
+  if (value > 0)
+    return value;
+  stop("no positive number");
+}
+
+alignas(64) test struct Wide
+{
+  i32 value = 1;
+};
+
+test startup
+{
+  check(prepared == 17);
+}
+
+test neverReturns
+{
+  check(positive(4) == 4);
+}
+
+test aligned
+{
+  check(alignof(Wide) == 64);
+}

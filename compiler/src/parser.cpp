@@ -3474,17 +3474,20 @@ namespace
         numberedLocals = 0; // (each function at file or class level numbers its own)
         numberedNames.clear();
       }
-      pendingAlignment = nullptr; // an alignas belongs to the declaration it is written in, never the next one
       if (pendingPackAt != UINT32_MAX)
         errorAt(std::exchange(pendingPackAt, UINT32_MAX), "[[packed(N)]] lays out a class: write it after `struct`, `class` or `union`");
-      pendingPack = 0;
-      pendingGnuPacked = false;
-      pendingGnuAlignment = nullptr;
-      pendingGnuMode = false;
-      pendingGnuTarget = UINT32_MAX;
-      pendingGnuReturnsTwice = false;
-      pendingGnuConstructor = false;
-      pendingGnuWeak = false;
+      if (!std::exchange(attributesBeforeTest, false))
+      {
+        pendingAlignment = nullptr; // an alignas belongs to the declaration it is written in, never the next one
+        pendingPack = 0;
+        pendingGnuPacked = false;
+        pendingGnuAlignment = nullptr;
+        pendingGnuMode = false;
+        pendingGnuTarget = UINT32_MAX;
+        pendingGnuReturnsTwice = false;
+        pendingGnuConstructor = false;
+        pendingGnuWeak = false;
+      }
       // `private int helper();` at file scope: the declaration's names are its file's own (design.md 15).
       bool filePrivate = false;
       // `private(package) i32 helper();`, `private(library) ...`, `private(Inserter::update, Belt) ...`: its package's, its
@@ -7832,6 +7835,9 @@ namespace
       }
       bool savedInTest = inTest;
       inTest = true;
+      // (`[[gnu::constructor]] test void prepare()`: until 2026-12-29 the attributes before the word were dropped, silently)
+      attributesBeforeTest = true;
+      carriedAttributes |= pendingAttributes;
       parseDeclaration(scope);
       inTest = savedInTest;
     }
@@ -12285,6 +12291,7 @@ namespace
     uint32_t unitAutoBase = 0, unitAutos = 0;
     uint16_t pendingAttributes = 0;  // [[noinline]] and friends seen before the current declaration.
     uint16_t carriedAttributes = 0;  // a template's, read after its header, for the declaration that follows it
+    bool attributesBeforeTest = false; // `test` stands before the declaration read next: the attributes read are its own
     uint32_t carriedFlags = 0;       // the specifiers after a template's header (parseTemplate), for that declaration's checks
     uint8_t pendingPack = 0;         // __kpp_pack(n) after `struct` (C), [[packed(N)]] (kpp): the next class's ClassDecl::pack.
     uint32_t pendingPackAt = UINT32_MAX; // where a [[packed(N)]] not yet given to its class is
