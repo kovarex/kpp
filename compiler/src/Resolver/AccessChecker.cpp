@@ -739,6 +739,11 @@ auto GlobalScope::Impl::accessOf(Decl* used, FunctionDecl* fn, const std::vector
   const bool closed = naming && closesMembers(naming); // (a base or a using-declaration between them that is not public)
   if ((isPublic && !closed) || ownNameIn(used, naming))
     return open;
+  // Named through a member of a class that a template's arguments decide, `using Super::Any::Data;` with `using Super = Base<T>;`: each
+  // instance's own walk checks the one that it names. Until 2026-12-29 the primary's protected Data was an error in a class deriving
+  // from `Super::Any` where Base had a partial specialization, since the template's own walk knows no such base.
+  if (namingType && namingType->kind == TyKind::DependentMember)
+    return open;
   // A class's debugValue, the debugger's expression (design.md 26), names any member, its bases' private ones
   // too: the debugger sees them all, and a view reads them without the functions that guard them (kovarex,
   // 2026-11-13: Targeter's view reads its base's target, not get() with its assert).
