@@ -1035,18 +1035,21 @@ auto GlobalScope::Impl::scopeOfEntry(const Entry& e, int depth) -> Scope*
   // (while its target is looked up, an alias or a using-declaration names no scope: `using BaseType::TFutureBase;` in a
   // class whose `using BaseType = TFutureBase<ResultType>;`, Unreal's Future.h, inheriting the base's constructors, found
   // itself through BaseType's TFutureBase, whose name the using-declaration declares in the class, down to a stack overflow)
-  static thread_local std::vector<const Decl*> targetsLookedUp;
+  using LookedUp = std::vector<std::pair<const Decl*, int>>; // (each with its level, cachedLevels)
+  static thread_local LookedUp targetsLookedUp;
   bool alias = d->kind == NodeKind::UsingAliasDecl || (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef));
-  if ((alias || d->kind == NodeKind::UsingNameDecl) && std::find(targetsLookedUp.begin(), targetsLookedUp.end(), d) != targetsLookedUp.end())
-    return ++lookupCuts, nullptr;
+  if (alias || d->kind == NodeKind::UsingNameDecl)
+    for (const auto& [target, level] : targetsLookedUp)
+      if (target == d)
+        return cutLookup(level), nullptr;
   struct LookingUp
   {
-    std::vector<const Decl*>* list;
+    LookedUp* list;
     ~LookingUp() { if (list) list->pop_back(); }
   } lookingUp{nullptr};
   if (alias || d->kind == NodeKind::UsingNameDecl)
   {
-    targetsLookedUp.push_back(d);
+    targetsLookedUp.push_back({d, cachedLevels});
     lookingUp.list = &targetsLookedUp;
   }
   if (alias)
@@ -1103,6 +1106,7 @@ auto GlobalScope::Impl::ensureBases(Scope* cls, int depth) -> void
     return;
   if (state == 0 && cls->baseState.compare_exchange_strong(state, 1))
   {
+    cls->baseLevel = cachedLevels;
     RecordInto into(&cls->relationDeps);
     noteRelations(cls);
     cls->baseResolver = std::this_thread::get_id();
@@ -1132,7 +1136,7 @@ auto GlobalScope::Impl::ensureBases(Scope* cls, int depth) -> void
   }
   // Another thread is resolving; if it is us (a cycle through aliases), or it waits for us, give up on bases.
   if (!waitBuilt(cls->baseState, cls->baseResolver))
-    ++lookupCuts;
+    cutLookup(cls->baseResolver.load() == std::this_thread::get_id() ? cls->baseLevel : 0);
 }
 
 auto GlobalScope::Impl::breakBaseCycles(std::vector<Scope*> classes) -> void
@@ -1273,7 +1277,7 @@ auto GlobalScope::Impl::ensureUsing(Scope* ns, int depth) -> void
     return;
   }
   // Being resolved elsewhere: proceed without using-directives rather than risk a deadlock.
-  ++lookupCuts;
+  cutLookup(0);
 }
 
 auto GlobalScope::Impl::resolveUsingDirectives(const std::vector<Scope*>& scopes) -> void
@@ -1324,7 +1328,7 @@ auto GlobalScope::Impl::nominatedBy(Scope* s, int depth) -> const std::vector<Sc
   if (s->usingDirectives.empty())
     return none;
   if (s->usingState.load(std::memory_order_acquire) == 3) // (resolveUsingDirectives, on this thread alone)
-    return ++lookupCuts, s->usingScopes;
+    return cutLookup(0), s->usingScopes;
   ensureUsing(s, depth);
   return s->usingState.load(std::memory_order_acquire) == 2 ? s->usingScopes : none;
 }
@@ -1378,7 +1382,7 @@ auto GlobalScope::Impl::ensureUsingEnums(Scope* cls, int depth) -> void
   // Otherwise being resolved: finishIndex resolves them all before any lookup that runs in
   // parallel, so only a lookup made while resolving them (the enum's name, in this scope) gets
   // here, and goes on without them.
-  ++lookupCuts;
+  cutLookup(0);
 }
 
 auto GlobalScope::Impl::sharedByInstances(const Scope* s) -> bool
@@ -2469,10 +2473,11 @@ auto GlobalScope::Impl::enclosingBoth(Scope* a, Scope* b) -> Scope*
 
 auto GlobalScope::Impl::usingTarget(const UsingNameDecl* u, int depth) -> Lookup
 {
-  static thread_local std::vector<const UsingNameDecl*> underWay;
-  if (std::find(underWay.begin(), underWay.end(), u) != underWay.end())
-    return ++lookupCuts, Lookup{};
-  underWay.push_back(u);
+  static thread_local std::vector<std::pair<const UsingNameDecl*, int>> underWay; // (each with its level, cachedLevels)
+  for (const auto& [target, level] : underWay)
+    if (target == u)
+      return cutLookup(level), Lookup{};
+  underWay.push_back({u, cachedLevels});
   Lookup target = namedByUsing(u, depth);
   if (target.found == Found::Global)
     target = withNamespaceUsings(target, depth + 1);

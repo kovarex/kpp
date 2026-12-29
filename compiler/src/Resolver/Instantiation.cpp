@@ -1105,7 +1105,8 @@ auto GlobalScope::Impl::directBaseInstances(const Ty* t, Scope* cls, int depth) 
   };
   // (a static_assert's: its own, as memberConstant's)
   const bool exact = exactLayoutOnly;
-  if ((exact && constHooks()) || !t || !t->isKnown() || types.isDependent(t) || mentionsUnknown(t))
+  const bool anyType = answersKept.load(std::memory_order_relaxed) && !declaredInFunction(cls->owner);
+  if ((exact && constHooks()) || !t || !t->isKnown() || (!anyType && (types.isDependent(t) || mentionsUnknown(t))))
     return compute(depth + 1);
   std::tuple<const Ty*, const Scope*, bool> key{t, cls, exact};
   DirectBasesShard& shard = directBasesShards[(std::hash<const void*>()(t) >> 4) % std::size(directBasesShards)];
@@ -1124,8 +1125,14 @@ auto GlobalScope::Impl::directBaseInstances(const Ty* t, Scope* cls, int depth) 
   CachedEvaluation evaluation;
   if (!evaluation.ok)
     return {};
+  // (cut by what began inside it, the clause gives every asker the same, as at each reading of one that goes through a recursion,
+  // `using Type = typename Count<N - 1>::Type;`: that Type is looked up while it is. Were it not kept, each class whose clause asks
+  // for this one would read it anew for each of its own askers: 9,800 classes of a converted Unreal Engine program, each TTuple<K, V>)
+  const int cutAround = std::exchange(lookupCutAt, INT_MAX);
   std::vector<const Ty*> bases = compute(1);
-  if (!evaluation.tripped() && !evaluation.cutFromOutside() && !(exact && layoutNeeded))
+  const bool cutFromOutside = evaluation.cutFromOutside() || lookupCutAt <= evaluation.levels;
+  lookupCutAt = std::min(cutAround, lookupCutAt);
+  if (!evaluation.tripped() && !cutFromOutside && !(exact && layoutNeeded))
   {
     std::unique_lock lock(shard.mutex);
     shard.answers.emplace(key, DirectBases{bases, collected.uses, evaluation.needed()});

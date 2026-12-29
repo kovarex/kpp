@@ -822,10 +822,11 @@ auto GlobalScope::Impl::usingEnumerator(Decl* d, int depth) -> Decl*
   // BaseType the lookup reads, and each round looked the target up anew down to the depth limit, about
   // 20 rounds a lookup and 437 million in all, 92% of the resolve converting Core (43 s). Its target being
   // looked up, it names no enumerator to the lookups within that one.
-  static thread_local std::vector<const UsingNameDecl*> targetsLookedUp;
-  if (std::find(targetsLookedUp.begin(), targetsLookedUp.end(), u) != targetsLookedUp.end())
-    return ++lookupCuts, nullptr;
-  targetsLookedUp.push_back(u);
+  static thread_local std::vector<std::pair<const UsingNameDecl*, int>> targetsLookedUp; // (each with its level, cachedLevels)
+  for (const auto& [target, level] : targetsLookedUp)
+    if (target == u)
+      return cutLookup(level), nullptr;
+  targetsLookedUp.push_back({u, cachedLevels});
   Lookup l = namedByUsing(u, depth + 1);
   targetsLookedUp.pop_back();
   return l.decl && l.decl->kind == NodeKind::EnumeratorDecl ? l.decl : nullptr;

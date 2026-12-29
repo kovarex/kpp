@@ -96,10 +96,11 @@ auto GlobalScope::Impl::byteLayoutOf(const Ty* t, int depth) -> std::shared_ptr<
       return known->second.layout;
   }
   // A class that holds itself, through a member or a base (codegen's "which contains itself"), has no layout.
-  static thread_local std::vector<const Ty*> underWay;
-  if (std::find(underWay.begin(), underWay.end(), t) != underWay.end())
-    return ++lookupCuts, nullptr;
-  underWay.push_back(t);
+  static thread_local std::vector<std::pair<const Ty*, int>> underWay; // (each with its level, cachedLevels)
+  for (const auto& [measured, level] : underWay)
+    if (measured == t)
+      return cutLookup(level), nullptr;
+  underWay.push_back({t, cachedLevels});
   std::optional<ByteLayout> l = t->kind == TyKind::Lambda ? closureByteLayout(t, depth) : classByteLayout(t, depth);
   underWay.pop_back();
   if (!l)
