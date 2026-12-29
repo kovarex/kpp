@@ -1,0 +1,44 @@
+// spec: a generic lambda in a function template captures nothing that only the initializer of a `when` names which the template's arguments leave out (design.md 19, 23d)
+// found 2026-12-29: such a `when` was the error "a when condition is a constant expression, as if constexpr's (design.md 19)"
+struct Pair { i64 x; i64 y; };
+struct Counted
+{
+  i64 value;
+  static i32 live;
+  static i32 made;
+  Counted(i64 given) : value(given)
+  {
+    ++This::live;
+    ++This::made;
+  }
+  Counted(const Counted& other) : value(other.value)
+  {
+    ++This::live;
+    ++This::made;
+  }
+  ~Counted() { --This::live; }
+};
+i32 Counted::live = 0;
+i32 Counted::made = 0;
+template <typename T> i64 use()
+{
+  Counted a(4);
+  Pair p{6, 9};
+  auto [first, second] = p;
+  auto run = [=](auto z)
+  {
+    when (sizeof(T) > 2) const i64 more = a.value + first;
+    when (sizeof(T) <= 2) const i64 more = second;
+    return i64(z) * 100 + more;
+  };
+  return run(1) * 100 + Counted::live * 10 + i64(sizeof(run)) / 8;
+}
+i32 main()
+{
+  i64 value = use<i32>();
+  i32 made = Counted::made;
+  std::println(value, " made ", made);
+  value = use<i8>();
+  std::println(value, " made ", Counted::made - made, " live ", Counted::live);
+  return 0;
+}

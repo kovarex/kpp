@@ -26625,6 +26625,55 @@ auto GlobalScope::Impl::Walker::reportWhenMember(uint32_t symbol, uint32_t token
     impl.reportCheckerError(file, token, message);
 }
 
+auto GlobalScope::Impl::Walker::nameVariablesLeftOut(Node* condition, Stmt* branch) -> void
+{
+  // (what is declared from the first lambda's parameter on that this instance does not bind is the lambda's own: inGenericTemplate)
+  std::unordered_set<Decl*> ofLambda;
+  for (const LocalStack::Item& item : locals.items)
+    if (item.decl && (!ofLambda.empty() || (item.decl->kind == NodeKind::TemplateParamDecl && !(activeSubst && activeSubst->find(item.decl)))))
+      ofLambda.insert(item.decl);
+  if (!branch || ofLambda.empty() || !Impl::asksForCallsType(condition, ofLambda))
+    return;
+  auto variable = [&](uint32_t symbol) -> Decl*
+  {
+    Decl* const d = symbol != UINT32_MAX ? locals.find(symbol) : nullptr;
+    return d && (d->kind == NodeKind::ParamDecl || d->kind == NodeKind::VariableDecl) ? d : nullptr;
+  };
+  std::unordered_set<uint32_t> declared; // (in the branch itself: its own)
+  forEachNode(branch, [&](Node* n)
+  {
+    if (n->kind == NodeKind::ParamDecl)
+      declared.insert(static_cast<ParamDecl*>(n)->name);
+    else if (auto* v = static_cast<VariableDecl*>(n); n->kind == NodeKind::VariableDecl)
+    {
+      if (!v->name.empty())
+        declared.insert(v->name.last().symbol);
+      for (const Expr* b : v->structuredBindings)
+        if (b && b->kind == NodeKind::NameExpr && !static_cast<const NameExpr*>(b)->name.empty())
+          declared.insert(static_cast<const NameExpr*>(b)->name.last().symbol);
+    }
+    else if (n->kind == NodeKind::LambdaExpr)
+      for (const LambdaCapture& c : static_cast<LambdaExpr*>(n)->captures)
+        if (c.init || c.decl)
+          declared.insert(c.symbol);
+  });
+  forEachNode(branch, [&](Node* n)
+  {
+    if (auto* e = static_cast<NameExpr*>(n); n->kind == NodeKind::NameExpr && e->name.parts.size() == 1 && !e->name.global && !e->name.typeQualifier)
+    {
+      const uint32_t symbol = e->name.last().symbol;
+      if (declared.count(symbol))
+        e->resolved = nullptr;
+      else if (Decl* d = variable(symbol))
+        e->resolved = d;
+    }
+    else if (n->kind == NodeKind::LambdaExpr)
+      for (LambdaCapture& c : static_cast<LambdaExpr*>(n)->captures)
+        if (!c.init && !c.decl && !c.isThis)
+          c.variable = declared.count(c.symbol) ? nullptr : variable(c.symbol);
+  });
+}
+
 auto GlobalScope::Impl::Walker::configCondition(Node* n, int depth) -> bool
 {
   if (!n || depth > 32)
@@ -26964,7 +27013,10 @@ auto GlobalScope::Impl::Walker::walkStmtUnchecked(Stmt* s) -> void
           // without re-evaluating (codegen's TypeContext lacks function-body locals).
           i->constexprKnown = int8_t(*known ? 1 : 0);
           if (!retypingElements && !probing)
+          {
             i->constexprSeen = uint8_t((elementWalks ? i->constexprSeen : 0) | (*known ? 1 : 2));
+            nameVariablesLeftOut(i->cond, *known ? i->else_ : i->then);
+          }
           names.body(*known ? i->then : i->else_);
           locals.pop(mark);
           break;
