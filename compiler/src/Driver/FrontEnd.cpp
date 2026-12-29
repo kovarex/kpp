@@ -8,54 +8,72 @@
 
 namespace driver
 {
+// The classes and the enumerations' definitions among decls, and in the classes and namespaces among them, whose own name is one
+// of asked: each with its qualified name, which begins with scope.
+static void findTypesNamed(const std::unordered_set<uint32_t>& asked, const SymbolTable& symbols, Span<Decl*> decls, const std::string& scope,
+                           std::vector<std::pair<const Decl*, std::string>>& found)
+{
+  auto spelled = [&](uint32_t symbol) { return symbol == UINT32_MAX ? std::string() : std::string(symbols.name(symbol)); };
+  for (const Decl* d : decls)
+    if (!d)
+      continue;
+    else if (d->kind == NodeKind::NamespaceDecl)
+    {
+      auto* n = static_cast<const NamespaceDecl*>(d);
+      std::string inner = scope;
+      if (!n->nested.empty())
+        for (const NamePart& p : n->nested.parts)
+          inner += spelled(p.symbol) + "::";
+      else if (n->name != UINT32_MAX)
+        inner += spelled(n->name) + "::";
+      findTypesNamed(asked, symbols, n->decls, inner, found);
+    }
+    else if (d->kind == NodeKind::ClassDecl || (d->kind == NodeKind::EnumDecl && static_cast<const EnumDecl*>(d)->isDefinition))
+    {
+      auto* c = d->kind == NodeKind::ClassDecl ? static_cast<const ClassDecl*>(d) : nullptr;
+      const QualifiedName& name = c ? c->name : static_cast<const EnumDecl*>(d)->name;
+      const uint32_t symbol = name.empty() ? UINT32_MAX : name.last().symbol;
+      if (symbol == UINT32_MAX)
+        continue;
+      if (asked.count(symbol))
+        found.push_back({d, scope + spelled(symbol)});
+      // (most classes hold no type: no name is made for them)
+      auto isType = [](const Decl* m) { return m && (m->kind == NodeKind::ClassDecl || m->kind == NodeKind::EnumDecl); };
+      if (c && std::any_of(c->members.begin(), c->members.end(), isType))
+        findTypesNamed(asked, symbols, c->members, scope + spelled(symbol) + "::", found);
+    }
+}
+
 size_t checkConfigEnumerations(Build& build)
 {
   if (build.configDeclared.empty())
     return 0;
   SymbolTable& symbols = *build.symbols;
+  // The constants' types by their own names. Of a program of 4,600 files, the qualified name of every class and enumeration was
+  // made until 2026-12-29, on one thread.
+  std::unordered_set<uint32_t> asked;
+  for (const auto& [name, source] : build.configDeclared)
+    if (const std::string& type = source.declaration.type; source.declaration.kind == "enum" && build.options.configValues.count(name))
+      asked.insert(symbols.intern(type.substr(type.rfind(':') + 1)));
+  if (asked.empty())
+    return 0;
   std::map<std::string, std::vector<std::string>> enumerations; // qualified name: its enumerators
   std::set<std::string> classes;
-  std::function<void(Span<Decl*>, const std::string&)> walk = [&](Span<Decl*> decls, const std::string& scope)
+  // Each file's, then all in the files' order.
+  std::vector<std::vector<std::pair<const Decl*, std::string>>> found(build.parsed.size());
+  parallelFor(build.parsed.size(), build.options.threads, [&](size_t i)
   {
-    for (Decl* d : decls)
-    {
-      if (!d)
-        continue;
-      if (d->kind == NodeKind::NamespaceDecl)
-      {
-        auto* n = static_cast<NamespaceDecl*>(d);
-        std::string inner = scope;
-        if (!n->nested.empty())
-          for (const NamePart& p : n->nested.parts)
-            inner += (p.symbol == UINT32_MAX ? "" : std::string(symbols.name(p.symbol))) + "::";
-        else if (n->name != UINT32_MAX)
-          inner += std::string(symbols.name(n->name)) + "::";
-        walk(n->decls, inner);
-      }
-      else if (d->kind == NodeKind::ClassDecl)
-      {
-        auto* c = static_cast<ClassDecl*>(d);
-        if (c->name.empty() || c->name.last().symbol == UINT32_MAX)
-          continue;
-        std::string name = scope + std::string(symbols.name(c->name.last().symbol));
+    if (const ParsedFile* p = build.parsed[i].get(); p && !p->isImported)
+      findTypesNamed(asked, symbols, p->decls, p->libraryScope == UINT32_MAX ? "" : std::string(symbols.name(p->libraryScope)) + "::", found[i]);
+  });
+  for (const auto& inFile : found)
+    for (const auto& [d, name] : inFile)
+      if (d->kind == NodeKind::ClassDecl)
         classes.insert(name);
-        walk(c->members, name + "::");
-      }
-      else if (d->kind == NodeKind::EnumDecl)
-      {
-        auto* e = static_cast<EnumDecl*>(d);
-        if (e->name.empty() || e->name.last().symbol == UINT32_MAX || !e->isDefinition)
-          continue;
-        std::vector<std::string>& names = enumerations[scope + std::string(symbols.name(e->name.last().symbol))];
-        for (Decl* x : e->enumerators)
+      else
+        for (std::vector<std::string>& names = enumerations[name]; const Decl* x : static_cast<const EnumDecl*>(d)->enumerators)
           if (x && x->kind == NodeKind::EnumeratorDecl)
-            names.push_back(std::string(symbols.name(static_cast<EnumeratorDecl*>(x)->name)));
-      }
-    }
-  };
-  for (const std::unique_ptr<ParsedFile>& p : build.parsed)
-    if (p && !p->isImported)
-      walk(p->decls, p->libraryScope == UINT32_MAX ? "" : std::string(symbols.name(p->libraryScope)) + "::");
+            names.push_back(std::string(symbols.name(static_cast<const EnumeratorDecl*>(x)->name)));
   size_t errors = 0;
   for (const auto& [name, source] : build.configDeclared)
   {
