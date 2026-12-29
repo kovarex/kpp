@@ -6795,6 +6795,22 @@ auto GlobalScope::Impl::packsOfParameter(Decl* parameter, const Subst& s, std::v
     packsNamedIn(static_cast<ParamDecl*>(parameter)->type, s, out, depth + 1, locals, scope);
 }
 
+// (Until 2026-12-02 each pack of the name was expanded, so `template<typename... Ts> using Wrapped = Tuple<Wrap<Ts>...>;` named as
+// Wrapped<i8, i16> in a template whose own Ts are three expanded packs of two lengths, no type: a tuple of one element, silently
+// (spec templates/expansion_beside_a_pack_of_the_same_name). Until 2026-12-29 the one that s has where the name's own had no
+// arguments yet, and in a constant the first one of the name: `i32 each(FnOf<Ts>... fs)` called in a `run(Ts... ts)` had as many
+// parameters as run has elements, so in run<>() nothing was deduced, and a result `i32 (*)(Row<Id<Ts>...>)` was another type, silently
+// (spec templates/a_pack_of_the_callers_packs_name_is_the_callees_own).)
+auto GlobalScope::Impl::parameterCalled(uint32_t symbol, const Subst& s, Scope* scope, const LocalStack* locals, int depth) -> const Decl*
+{
+  const auto ofName = [&](const Subst::Pair& p)
+  { return p.param && p.param->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(p.param)->name == symbol; };
+  if (!scope || symbol == UINT32_MAX || std::none_of(s.pairs.begin(), s.pairs.end(), ofName))
+    return nullptr;
+  const Lookup l = lookupUnqualified(symbol, scope, locals, depth + 1);
+  return l.decl && l.decl->kind == NodeKind::TemplateParamDecl ? l.decl : nullptr;
+}
+
 auto GlobalScope::Impl::packsNamedIn(Node* n, const Subst& s, std::vector<Decl*>& out, int depth, const LocalStack* locals, Scope* scope) -> void
 {
   if (!n || depth > 32)
@@ -6803,27 +6819,7 @@ auto GlobalScope::Impl::packsNamedIn(Node* n, const Subst& s, std::vector<Decl*>
   auto packsNamedIn = [&](Node* x, const Subst& s2, std::vector<Decl*>& o, int d) { this->packsNamedIn(x, s2, o, d, locals, scope); };
   auto named = [&](uint32_t symbol)
   {
-    // Of parameters of the name from two templates, the one the name finds where n is written: s also holds the arguments
-    // of the code that names an alias or a class's member (an alias template's, qualifierSubst's, a base's), whose
-    // parameters a pattern in the alias's or the member's type cannot name, nor a pattern written there the class's. Until
-    // 2026-12-02 each pack of the name was expanded, so `template<typename... Ts> using Wrapped = Tuple<Wrap<Ts>...>;`
-    // named as Wrapped<i8, i16> in a template whose own Ts are three expanded packs of two lengths, no type: a tuple of
-    // one element, silently (spec templates/expansion_beside_a_pack_of_the_same_name).
-    Decl* found = nullptr;
-    if (scope)
-    {
-      Decl* first = nullptr;
-      bool two = false;
-      for (const Subst::Pair& p : s.pairs)
-        if (p.param && p.param->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(p.param)->name == symbol)
-        {
-          two = two || (first && p.param != first);
-          first = first ? first : p.param;
-        }
-      if (two)
-        if (Lookup l = lookupUnqualified(symbol, scope, locals, depth + 1); l.decl && s.find(l.decl))
-          found = l.decl;
-    }
+    const Decl* found = parameterCalled(symbol, s, scope, locals, depth);
     for (const Subst::Pair& p : s.pairs)
       if (p.param && (!found || p.param == found) && p.param->kind == NodeKind::TemplateParamDecl &&
           static_cast<TemplateParamDecl*>(p.param)->isPack && static_cast<TemplateParamDecl*>(p.param)->name == symbol && p.type &&
