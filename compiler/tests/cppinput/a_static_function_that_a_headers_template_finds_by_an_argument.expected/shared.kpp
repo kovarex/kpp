@@ -1,0 +1,13 @@
+struct Shared
+{
+  i32 id;
+  implicit operator u64() const { return 7; }
+};
+enum class Kind : u32 { Small = 4, Large = 5 };
+template <typename T> struct Box { T held; implicit operator u64() const { return 8; } };
+using Alias = Shared;
+namespace lib
+{
+  struct Item { i32 id; struct Part { i32 n; implicit operator u64() const { return 9; } }; implicit operator u64() const { return 6; } };
+  namespace deep { struct Far { i32 id; implicit operator u64() const { return 5; } }; }
+}

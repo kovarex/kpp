@@ -2596,6 +2596,21 @@ static std::string writtenType(const Type* t, const SymbolTable& symbols)
   }
 }
 
+// The parameters of a function as written, what tells it from its overloads: a parameter's own const and an array's bound do not
+// ([dcl.fct] 5).
+static std::string writtenParameters(const FunctionDecl* f, const SymbolTable& symbols)
+{
+  std::string out = std::to_string(f->templateParams.size()) + ":";
+  for (const Decl* p : f->params)
+  {
+    const Type* t = static_cast<const ParamDecl*>(p)->type;
+    while (t && t->kind == NodeKind::ConstType)
+      t = static_cast<const ConstType*>(t)->inner;
+    out += (t && t->kind == NodeKind::ArrayType ? writtenType(static_cast<const ArrayType*>(t)->element, symbols) + "*" : writtenType(t, symbols)) + ",";
+  }
+  return out + (f->flags & DF_Variadic ? "..." : "");
+}
+
 // C++: a constant a source file declares at a namespace's scope with no `static` and no `extern`, `const int DECIMALS
 // = 7;`, has internal linkage ([basic.link] 3): another file's of the name in that namespace is another one, and a
 // third file's use of the name never finds it. In kpp it would be the program's, two of them one name declared twice, and one
@@ -2770,19 +2785,7 @@ static std::set<const Decl*> collectOwnFunctions(const std::vector<ConvertInput>
       own = p->kind == NodeKind::NamespaceDecl && nameOf(static_cast<const NamespaceDecl*>(p)).empty();
     return own;
   };
-  // (what tells a function from its overloads: a parameter's own const and an array's bound do not, [dcl.fct] 5)
-  auto parametersOf = [&](const FunctionDecl* f)
-  {
-    std::string out = std::to_string(f->templateParams.size()) + ":";
-    for (const Decl* p : f->params)
-    {
-      const Type* t = static_cast<const ParamDecl*>(p)->type;
-      while (t && t->kind == NodeKind::ConstType)
-        t = static_cast<const ConstType*>(t)->inner;
-      out += (t && t->kind == NodeKind::ArrayType ? writtenType(static_cast<const ArrayType*>(t)->element, symbols) + "*" : writtenType(t, symbols)) + ",";
-    }
-    return out + (f->flags & DF_Variadic ? "..." : "");
-  };
+  auto parametersOf = [&](const FunctionDecl* f) { return writtenParameters(f, symbols); };
   struct Candidate
   {
     const std::string* qualified = nullptr;
@@ -3074,6 +3077,185 @@ static std::set<const Decl*> collectOwnFunctions(const std::vector<ConvertInput>
                  { return isIt(use.second) && std::binary_search(candidate->spelledInHeaders.begin(), candidate->spelledInHeaders.end(), use.first); });
     if (own)
       out.insert(candidate->definitions.begin(), candidate->definitions.end());
+  }
+  return out;
+}
+
+// The `static` functions of a C++ source file that a template of a header which it includes finds by an argument
+// ([basic.lookup.argdep], [temp.dep.candidate]): `Keys<Shared>`, whose hash() calls `typeHash(key)`, takes the `static unsigned
+// typeHash(const Shared&)` of the file that has it instantiated. In kpp the instance is the program's, made from the header's file,
+// from which another file's private names are hidden (design.md 15): the call was an error, or took a function of the name that the
+// header sees by a conversion, silently, until 2026-12-29. So such a function is the program's, its `static` gone
+// (FileConverter::foundByArgument):
+// - where a template of a file that its own includes, directly or not (but its own header, one file with it in kpp), calls the name
+//   bare with as many arguments as it takes,
+// - where one of its parameters' types names a class or an enumeration that is a member of the function's namespace, or of a class
+//   there, a template's argument too (`Box<Shared>`): what an argument finds it by. Not a type that is the file's own as well: an
+//   instance for it is the file's, and sees its private names;
+// - and not where another file declares a function of the name there with the same parameters, or a type of the name, nor for a name
+//   of the C library's, whose function the program's own would hide.
+// (A function of an unnamed namespace is found by an argument of a class of that namespace alone, [basic.lookup.argdep] 4: private.)
+static std::set<const Decl*> collectFoundByArgument(const std::vector<ConvertInput>& inputs, const std::vector<std::vector<size_t>>& includedInputs,
+                                                    const std::map<std::string, std::vector<const FunctionDecl*>>& namespaceFunctionDecls,
+                                                    const std::set<const Decl*>& ownTypes, const SymbolTable& symbols)
+{
+  auto unnamed = [](const Decl* d)
+  { return d->kind == NodeKind::NamespaceDecl && static_cast<const NamespaceDecl*>(d)->name == UINT32_MAX && static_cast<const NamespaceDecl*>(d)->nested.empty(); };
+  auto inUnnamed = [&](const Decl* d)
+  {
+    while (d && !unnamed(d))
+      d = d->parent;
+    return d != nullptr;
+  };
+  // (the named namespaces around d, "lib::", an unnamed one's members being its namespace's)
+  auto spaceOf = [&](const Decl* d)
+  {
+    std::string out;
+    for (d = d->parent; d; d = d->parent)
+      if (auto* n = static_cast<const NamespaceDecl*>(d); d->kind == NodeKind::NamespaceDecl && !unnamed(d))
+        out = (n->nested.empty() ? std::string(symbols.name(n->name)) : nameText(n->nested, symbols)) + "::" + out;
+    return out;
+  };
+  auto isCpp = [&](size_t k) { return !inputs[k].c && inputs[k].parsed && !inputs[k].parsed->isImported && inputs[k].tokens; };
+  std::unordered_map<const ParsedFile*, size_t> sources;
+  for (size_t k = 0; k < inputs.size(); ++k)
+    if (std::string ext = inputs[k].path.extension().string(); isCpp(k) && (ext == ".cpp" || ext == ".cc" || ext == ".cxx"))
+      sources[inputs[k].parsed] = k;
+  struct Candidate
+  {
+    const FunctionDecl* function;
+    std::string space;
+  };
+  std::map<size_t, std::vector<Candidate>> candidates; // (by their source files)
+  std::vector<char> wanted(symbols.size());
+  for (const auto& [qualified, declarations] : namespaceFunctionDecls)
+    if (qualified.find("::") != std::string::npos || !cStandardLibraryName(qualified))
+      for (const FunctionDecl* f : declarations)
+      {
+        auto in = sources.find(f->file);
+        if (in == sources.end() || !f->body || f->params.empty() || f->name.parts.size() != 1 || f->name.last().hasTemplateArgs ||
+            (f->flags & (DF_Specialization | DF_ExternC)) || !(f->flags & DF_Static) || inUnnamed(f))
+          continue;
+        const std::string parameters = writtenParameters(f, symbols);
+        if (std::any_of(declarations.begin(), declarations.end(), [&](const FunctionDecl* g) { return g->file != f->file && writtenParameters(g, symbols) == parameters; }))
+          continue;
+        candidates[in->second].push_back({f, qualified.substr(0, qualified.size() - symbols.name(f->name.last().symbol).size())});
+        wanted[f->name.last().symbol] = 1;
+      }
+  std::set<const Decl*> out;
+  if (candidates.empty())
+    return out;
+  // The calls of these names in the templates of each file, with the number of their arguments (SIZE_MAX: not known, an expansion's).
+  std::vector<std::vector<std::pair<uint32_t, size_t>>> called(inputs.size());
+  std::unordered_map<uint32_t, std::vector<const Decl*>> types; // (the classes, enumerations and aliases of the program, by name)
+  for (size_t k = 0; k < inputs.size(); ++k)
+  {
+    if (!isCpp(k))
+      continue;
+    auto addTypes = [&](auto& self, Span<Decl*> decls) -> void
+    {
+      for (const Decl* d : decls)
+        if (d->kind == NodeKind::NamespaceDecl)
+          self(self, static_cast<const NamespaceDecl*>(d)->decls);
+        else if (auto* c = static_cast<const ClassDecl*>(d); d->kind == NodeKind::ClassDecl)
+        {
+          if (!c->name.empty())
+            types[c->name.last().symbol].push_back(c);
+          self(self, c->members);
+        }
+        else if (auto* e = static_cast<const EnumDecl*>(d); d->kind == NodeKind::EnumDecl && !e->name.empty())
+          types[e->name.last().symbol].push_back(e);
+        else if (d->kind == NodeKind::UsingAliasDecl)
+          types[static_cast<const UsingAliasDecl*>(d)->name].push_back(d);
+        else if (auto* v = static_cast<const VariableDecl*>(d); d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef) && !v->name.empty())
+          types[v->name.last().symbol].push_back(v);
+    };
+    addTypes(addTypes, inputs[k].parsed->decls);
+    if (std::none_of(inputs[k].tokens->begin(), inputs[k].tokens->end(), [&](const Token& t) { return t.getKind() == TokenKind::Identifier && t.id < wanted.size() && wanted[t.id]; }))
+      continue;
+    auto addCalls = [&](auto& self, Span<Decl*> decls, bool inTemplate) -> void
+    {
+      for (Decl* d : decls)
+        if (d->kind == NodeKind::NamespaceDecl)
+          self(self, static_cast<NamespaceDecl*>(d)->decls, false);
+        else if (inTemplate || !d->templateParams.empty())
+          forEachNode(d, [&](Node* n)
+          {
+            auto* call = static_cast<CallExpr*>(n);
+            if (n->kind != NodeKind::CallExpr || call->args.empty() || !call->callee || call->callee->kind != NodeKind::NameExpr)
+              return;
+            const QualifiedName& name = static_cast<NameExpr*>(call->callee)->name;
+            if (name.alone() && name.last().special == 0 && name.last().symbol < wanted.size() && wanted[name.last().symbol])
+              called[k].push_back({name.last().symbol, std::any_of(call->args.begin(), call->args.end(), [](Expr* a) { return expansionPattern(a) != a; }) ? SIZE_MAX : call->args.size()});
+          });
+        else if (d->kind == NodeKind::ClassDecl)
+          self(self, static_cast<ClassDecl*>(d)->members, false);
+    };
+    addCalls(addCalls, inputs[k].parsed->decls, false);
+  }
+  // Whether the types of f's parameters, as its file writes them, name a type that is a member of space or of a class there, and none that is
+  // the file's own. Each alias is read once: the paths through them do not end in a program with hundreds of aliases of one name, each of another
+  // one's (`using Type = typename Next::Type;`).
+  auto foundByParameters = [&](const FunctionDecl* f, const std::string& space)
+  {
+    std::vector<Node*> toRead;
+    for (const Decl* p : f->params)
+      toRead.push_back(static_cast<const ParamDecl*>(p)->type);
+    std::unordered_set<const Decl*> aliases;
+    bool found = false, own = false;
+    while (!toRead.empty() && !own)
+    {
+      Node* type = toRead.back();
+      toRead.pop_back();
+      forEachNode(type, [&](Node* n)
+      {
+        auto named = n->kind == NodeKind::NamedType && !static_cast<NamedType*>(n)->name.empty() ? types.find(static_cast<NamedType*>(n)->name.last().symbol) : types.end();
+        if (named == types.end())
+          return;
+        for (const Decl* d : named->second)
+          if (d->kind == NodeKind::UsingAliasDecl || d->kind == NodeKind::VariableDecl)
+          {
+            if (aliases.insert(d).second)
+              toRead.push_back(d->kind == NodeKind::UsingAliasDecl ? static_cast<const UsingAliasDecl*>(d)->type : static_cast<const VariableDecl*>(d)->type);
+          }
+          else if (inUnnamed(d) || ownTypes.count(d))
+            own = own || d->file == f->file;
+          else
+            found = found || spaceOf(d) == space;
+      });
+    }
+    return found && !own;
+  };
+  auto withoutExtension = [&](size_t k) { return std::filesystem::path(inputs[k].path).replace_extension().generic_string(); };
+  std::vector<size_t> readFrom(inputs.size(), SIZE_MAX); // (the source file whose includes reached it last)
+  for (const auto& [file, functions] : candidates)
+  {
+    std::vector<size_t> reached{file};
+    readFrom[file] = file;
+    std::vector<std::pair<uint32_t, size_t>> calls;
+    for (size_t at = 0; at < reached.size(); ++at)
+    {
+      if (reached[at] != file && !called[reached[at]].empty() && withoutExtension(reached[at]) != withoutExtension(file))
+        calls.insert(calls.end(), called[reached[at]].begin(), called[reached[at]].end());
+      for (size_t next : includedInputs[reached[at]])
+        if (readFrom[next] != file)
+        {
+          readFrom[next] = file;
+          reached.push_back(next);
+        }
+    }
+    for (const auto& [f, space] : functions)
+    {
+      const uint32_t symbol = f->name.last().symbol;
+      const size_t least = size_t(std::count_if(f->params.begin(), f->params.end(), [](const Decl* p) { return !static_cast<const ParamDecl*>(p)->defaultValue && !static_cast<const ParamDecl*>(p)->isPack; }));
+      const bool open = (f->flags & DF_Variadic) || std::any_of(f->params.begin(), f->params.end(), [](const Decl* p) { return static_cast<const ParamDecl*>(p)->isPack; });
+      if (std::none_of(calls.begin(), calls.end(), [&](const auto& c) { return c.first == symbol && (c.second == SIZE_MAX || (c.second >= least && (open || c.second <= f->params.size()))); }))
+        continue;
+      if (auto named = types.find(symbol); named != types.end() && std::any_of(named->second.begin(), named->second.end(), [&](const Decl* d) { return d->file != f->file && spaceOf(d) == space; }))
+        continue;
+      if (foundByParameters(f, space))
+        out.insert(f);
+    }
   }
   return out;
 }
