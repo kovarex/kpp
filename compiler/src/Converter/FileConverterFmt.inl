@@ -1658,17 +1658,10 @@
       }
       else if (piece != "\x01")
       {
-        // (as castArgument writes its cast: the argument's last token ends with the piece's closing, a one-token
-        // argument replaced whole)
+        // (as castArgument writes its cast)
         size_t mark = piece.find('\x01');
-        uint32_t first = ranges[0].first, last = ranges[0].second - 1;
-        if (last == first)
-          replace(toks[first].offset, toks[first].length, piece.substr(0, mark) + std::string(spelling(first)) + piece.substr(mark + 1));
-        else
-        {
-          insert(toks[first].offset, piece.substr(0, mark));
-          replace(toks[last].offset, toks[last].length, std::string(spelling(last)) + piece.substr(mark + 1));
-        }
+        insertBefore(toks[ranges[0].first].offset, piece.substr(0, mark));
+        insertClosing(endOffset(ranges[0].second - 1), piece.substr(mark + 1));
       }
       fields.note(field, kind, std::string());
       counts.add("fmt::to_string calls written toString(x)");
