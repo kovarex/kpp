@@ -1,0 +1,48 @@
+// spec: a name in front of `::` is a use of the alias, class or enumeration that a `when` declares, and an enumerator is one of its enumeration: an error where it does not exist (design.md 19)
+// found 2026-12-29: they had the value and the type of the declaration that is not there, silently: `alias<i8>()` was 3
+// error: a_part_of_a_when_type_that_does_not_exist_is_error.kpp:12: error: 'More' exists only when sizeof(T) > 2 holds: use it inside `if constexpr (sizeof(T) > 2)` or a `when` on it (in T = int8)
+// error: a_part_of_a_when_type_that_does_not_exist_is_error.kpp:17: error: 'More' exists only when sizeof(T) > 2 holds: use it inside `if constexpr (sizeof(T) > 2)` or a `when` on it (in T = int8)
+// error: a_part_of_a_when_type_that_does_not_exist_is_error.kpp:23: error: 'More' exists only when sizeof(T) > 2 holds: use it inside `if constexpr (sizeof(T) > 2)` or a `when` on it (in T = int8)
+// error: a_part_of_a_when_type_that_does_not_exist_is_error.kpp:28: error: 'MOST' exists only when sizeof(T) > 2 holds: use it inside `if constexpr (sizeof(T) > 2)` or a `when` on it (in T = int8)
+// error: a_part_of_a_when_type_that_does_not_exist_is_error.kpp:33: error: 'Kind' exists only when sizeof(T) > 2 holds: use it inside `if constexpr (sizeof(T) > 2)` or a `when` on it (in T = int8)
+template <i64 N> struct Tag { static constexpr i64 VALUE = N; using Type = i64; };
+template <typename T> i64 alias()
+{
+  when (sizeof(T) > 2) using More = Tag<3>;
+  return More::VALUE;
+}
+template <typename T> i64 type()
+{
+  when (sizeof(T) > 2) using More = Tag<3>;
+  More::Type held = 4;
+  return held;
+}
+template <typename T> i64 localClass()
+{
+  when (sizeof(T) > 2) struct More { static constexpr i64 VALUE = 5; };
+  return More::VALUE;
+}
+template <typename T> i64 enumerator()
+{
+  when (sizeof(T) > 2) enum Kind { MOST = 6 };
+  return i64(MOST);
+}
+template <typename T> i64 enumeration()
+{
+  when (sizeof(T) > 2) enum Kind { MOST = 7 };
+  return i64(Kind::MOST);
+}
+// (not in what is left out with it)
+template <typename T> i64 leftOut()
+{
+  when (sizeof(T) > 2) using More = Tag<8>;
+  if constexpr (sizeof(T) > 2)
+    return More::VALUE;
+  return 0;
+}
+i32 main()
+{
+  std::println(alias<i32>(), type<i32>(), localClass<i32>(), enumerator<i32>(), enumeration<i32>(), leftOut<i32>(), leftOut<i8>());
+  std::println(alias<i8>(), type<i8>(), localClass<i8>(), enumerator<i8>(), enumeration<i8>());
+  return 0;
+}
