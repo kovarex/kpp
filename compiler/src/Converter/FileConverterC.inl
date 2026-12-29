@@ -1400,10 +1400,11 @@
           return true;
       return false;
     }
-    void writePrivate(Decl* d, const Span<Decl*>* scope = nullptr, size_t index = 0)
+    // (prototype: d is a function's declaration without a body that the conversion keeps)
+    void writePrivate(Decl* d, const Span<Decl*>* scope = nullptr, size_t index = 0, bool prototype = false)
     {
       uint32_t start = 0;
-      if (!privateOrSharedStart(d, start))
+      if (!privateOrSharedStart(d, start, prototype))
         return;
       // A specialization and a definition out of its class's block declare no name of their file (design.md 15): the
       // first is its template's, private where its template is, the second what its declaration in the class says
@@ -1508,11 +1509,11 @@
       dropStatic(d, start);
       counts.add("C++ names of a source file that a header only it includes names kept global");
     }
-    // Where writePrivate or writeShared writes d (start: its first character), once; not a function's prototype or a
-    // type's forward declaration, which the conversion removes.
-    bool privateOrSharedStart(Decl* d, uint32_t& start)
+    // Where writePrivate or writeShared writes d (start: its first character), once; not a function's prototype (but one it
+    // keeps, prototype) or a type's forward declaration, which the conversion removes.
+    bool privateOrSharedStart(Decl* d, uint32_t& start, bool prototype = false)
     {
-      if ((d->kind == NodeKind::FunctionDecl && !static_cast<FunctionDecl*>(d)->body) ||
+      if ((d->kind == NodeKind::FunctionDecl && !static_cast<FunctionDecl*>(d)->body && !prototype) ||
           (d->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(d)->isDefinition) ||
           (d->kind == NodeKind::EnumDecl && !static_cast<EnumDecl*>(d)->isDefinition))
         return false;

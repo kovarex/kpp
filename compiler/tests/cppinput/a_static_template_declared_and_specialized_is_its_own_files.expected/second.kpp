@@ -1,3 +1,13 @@
 private template <typename T>
 f64 to_double(const T v) { return f64(v) * 100; }
-f64 second(f64 v) { return to_double(v) + to_double(1.0f); }
+template <typename T> T magnitude(const T v) { return v; }
+template <> f64 magnitude<f64>(const f64 v) { return v * 1000; }
+private template <typename T> T halved(const T v) { return v; }
+template <> f64 halved<f64>(const f64 v) { return v * 10000; }
+namespace inner
+{
+private template <typename T> T thirds(const T v) { return v; }
+template <> f64 thirds<f64>(const f64 v) { return v * 100000; }
+f64 other(f64 v) { return thirds(v); }
+}
+f64 second(f64 v) { return to_double(v) + to_double(1.0f) + magnitude(v) + halved(v) + inner::other(v); }
