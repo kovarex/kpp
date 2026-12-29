@@ -1272,6 +1272,9 @@
       const QualifiedName& name = static_cast<NameExpr*>(named)->name;
       if (name.parts.size() != 1 || name.global || name.parts[0].hasTemplateArgs || name.parts[0].special != 0 || name.parts[0].symbol == UINT32_MAX)
         return;
+      // (`AngleCartesian(M_PI_2);`, Blender's test of its rotations: a number there, once C++ has replaced the macro)
+      if (macrosValueAt(named))
+        return;
       std::string declared(symbols.name(name.parts[0].symbol));
       error(toks[s->token].offset, "C++ declares a variable " + declared + " here: a statement that can be a declaration is one. kpp would make an object of " +
                                    declared + " and drop it: write the C++ as `T " + declared + ";` where the variable is meant, or `(void)T(" + declared +
@@ -1300,18 +1303,27 @@
     // it into an object, and so is it written.
     bool objectOfMacroArguments(FunctionDecl* f)
     {
-      // (and the C library's value macros, which kpp's library declares as constants, clib/CLimits.kpp and CMath.kpp:
+      if (in.c || f->objectArgs.empty() || f->body || !f->returnType || f->name.empty())
+        return false;
+      // (one value is enough: a literal is no parameter's type; the other names, BUILD_VERSION, are then values too)
+      if (std::none_of(f->objectArgs.begin(), f->objectArgs.end(), [&](Expr* a) { return macrosValueAt(a); }))
+        return false;
+      directInitialization(f, f->returnType, f->name, f->token, f->endToken, f->token, f->objectArgs);
+      return true;
+    }
+
+    // Whether an expression is a macro's name alone whose text is a value: no parameter's type and no variable's name.
+    bool macrosValueAt(Expr* e) const
+    {
+      if (!e || e->kind != NodeKind::NameExpr || e->token >= toks.size())
+        return false;
+      // (the C library's value macros too, which kpp's library declares as constants, clib/CLimits.kpp and CMath.kpp:
       // OpenTTD's `static const OverflowSafeInt64 INVALID_DATAPOINT(INT64_MAX);`, until 2026-12-02 "'INT64_MAX' is a
-      // variable, not a type")
+      // variable, not a type"; and <math.h>'s constants)
       static const std::set<std::string> libraryValueMacros = {
         "INT8_MIN",  "INT8_MAX",  "UINT8_MAX", "INT16_MIN", "INT16_MAX", "UINT16_MAX", "INT32_MIN", "INT32_MAX", "UINT32_MAX",
         "INT64_MIN", "INT64_MAX", "UINT64_MAX", "SIZE_MAX", "INT_MIN",   "INT_MAX",    "UINT_MAX",  "LLONG_MIN", "LLONG_MAX",
         "ULLONG_MAX", "CHAR_BIT", "INFINITY",  "HUGE_VAL",  "NAN"};
-      if (in.c || f->objectArgs.empty() || f->body || !f->returnType || f->name.empty())
-        return false;
-      // (one value is enough: a literal is no parameter's type; the other names, BUILD_VERSION, are
-      // then values too. A macro whose body is a value, which the conversion makes a constant, as well:
-      // Unreal's `const FVector2f FVector2f::Unit45Deg(UE_INV_SQRT_2, UE_INV_SQRT_2);`)
       // (a macro that names a type is a parameter's type: `#define NUMBER int`, `int twice(NUMBER);`, which was
       // written `i32 twice = i32;` until 2026-11-29)
       auto namesType = [&](const std::string& body)
@@ -1323,24 +1335,17 @@
         size_t end = body.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_");
         return typeWords.count(body.substr(0, end)) || isTypeName(body);
       };
-      bool value = false;
-      for (Expr* a : f->objectArgs)
-        if (a->kind == NodeKind::NameExpr && a->token < toks.size())
-        {
-          std::string name(spelling(a->token));
-          if (auto macro = objectMacros.find(name);
-              macro != objectMacros.end() && macroHoldsAt(macro->first, toks[a->token].offset) && !isQualifiedName(macro->second) &&
-              !isAliasMacro(macro->first, macro->second) && !namesType(macro->second))
-            value = true;
-          if (valueMacros.count(name) && macroHoldsAt(name, toks[a->token].offset))
-            value = true;
-          if (libraryValueMacros.count(name) && objectMacros.find(name) == objectMacros.end() && !isTypeName(name))
-            value = true;
-        }
-      if (!value)
-        return false;
-      directInitialization(f, f->returnType, f->name, f->token, f->endToken, f->token, f->objectArgs);
-      return true;
+      const std::string name(spelling(e->token));
+      const auto macro = objectMacros.find(name);
+      if (macro != objectMacros.end() && macroHoldsAt(name, toks[e->token].offset) && !isQualifiedName(macro->second) &&
+          !isAliasMacro(name, macro->second) && !namesType(macro->second))
+        return true;
+      // (a macro whose body is a value, which the conversion makes a constant: Unreal's `const FVector2f
+      // FVector2f::Unit45Deg(UE_INV_SQRT_2, UE_INV_SQRT_2);`)
+      if (valueMacros.count(name) && macroHoldsAt(name, toks[e->token].offset))
+        return true;
+      return macro == objectMacros.end() && !isTypeName(name) &&
+             (libraryValueMacros.count(name) || (mathHeaderConstants.count(name) && !ownMacro(name)));
     }
 
     // Whether the arguments of an object's parentheses hold a floating number for which a constructor that takes them has an

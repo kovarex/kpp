@@ -1,0 +1,30 @@
+// cppinput: a macro's name in the parentheses of a statement `T(LIMIT);`, whose text is a value, is no variable that C++ declares there: an object made and dropped, as `T(5);` is; and in those of `const T name(M_PI_2);` it is no parameter's type (Blender's test of its rotations, `AngleCartesian(M_PI_2);`: "C++ declares a variable M_PI_2 here")
+private const auto LIMIT = 5;
+private const auto TITLE = "eleven";
+i32 made = 0;
+struct Angle
+{
+  f64 value;
+  Angle() = delete;
+  Angle(f64 v) : value(v) { ++made; }
+  Angle(const char *text) : value(text[0]) { made += 10; }
+};
+const Angle QUARTER{1.57079632679489661923};
+const Angle MOST{LIMIT};
+
+i32 count()
+{
+  Angle(LIMIT);
+  Angle(1.57079632679489661923);
+  Angle(M_SQRT1_2);
+  Angle(INT_MAX);
+  Angle("eleven");
+  return made;
+}
+
+i32 main()
+{
+  const i32 before = made, after = count();
+  std::print(before, " ", after, " ", std::fixed(QUARTER.value, 4), " ", std::significant(MOST.value, 6), "\n");
+  return 0;
+}
