@@ -1,0 +1,9 @@
+// (its includer defines BASE)
+const auto LABEL = "base " "7";
+const auto SUFFIX = ".kpp";
+const auto ENDING = ".kpp";
+const auto BOTH = "base " ".kpp";
+inline i32 labelSize() { return i32(sizeof("base " "7")); }
+inline i32 suffixSize() { return i32(sizeof(".kpp")); }
+inline i32 endingSize() { return i32(sizeof(".kpp")); }
+inline i32 bothSize() { return i32(sizeof("base " ".kpp")); }

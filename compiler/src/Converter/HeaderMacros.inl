@@ -46,7 +46,7 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
   std::set<std::string>* definedValues = nullptr, const std::filesystem::path* stopAtInclude = nullptr,
   const std::set<std::string>* varyingNames = nullptr, std::vector<MacroDirective>* directives = nullptr,
   std::map<std::string, std::string>* names = nullptr, std::map<std::string, std::string>* definedNames = nullptr,
-  std::set<std::string>* severalTextsOut = nullptr, std::map<std::string, std::string>* objectTexts = nullptr)
+  std::set<std::string>* severalTextsOut = nullptr, std::map<std::string, std::string>* objectTexts = nullptr, bool cpp = false)
 {
   std::map<std::string, std::pair<std::vector<std::string>, std::string>> macros;
   // (a C library's system headers' string macros, which its own may name: SDL_stdinc.h's `#define SDL_PRIu32 PRIu32`;
@@ -499,7 +499,10 @@ std::map<std::string, std::pair<std::vector<std::string>, std::string>> readHead
               (varying && !isStringLiterals(body) && namesVaryingValue(body, *varying)) ||
               // (and one whose text names the macro itself, which C does not replace there: Blender's `#define BM_FACE
               // ((eBMOpSlotSubType_Elem)BM_FACE)`, written out at its uses, where its BM_FACE is the enumerator)
-              (!isStringLiterals(body) && namesVaryingValue(body, std::set<std::string>{line.substr(p, nameEnd - p)})))
+              (!isStringLiterals(body) && namesVaryingValue(body, std::set<std::string>{line.substr(p, nameEnd - p)})) ||
+              // (and in C++ one of which the conversion makes no constant: `#define IS_THIRD (LEVEL == 3)`, constantText; but
+              // for one that the macros of other headers may make string literals, which visibleObjectMacros tells)
+              (cpp && !constantText(body, false).isValue() && !mayBeStringLiterals(body)))
           {
             if (objects)
               (*objects)[line.substr(p, nameEnd - p)] = body;

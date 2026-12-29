@@ -2290,14 +2290,14 @@
           return true;
         // (macros.h's `#define OPENSSL_FILE __FILE__`: the file's name, as the conversion writes it)
         std::optional<std::string> text = cMacroTextAt(written, toks[e->token].offset);
-        return text && isStringLiterals(cWithoutOuterParentheses(withFileAndLine(*text, toks[e->token].offset)));
+        return text && isStringLiterals(withoutOuterParentheses(withFileAndLine(*text, toks[e->token].offset)));
       }
       if (e->kind == NodeKind::CallExpr)
       {
         // (a function-like macro's use, which the conversion writes as its expansion: macros.h's `#define
         // OPENSSL_MSTR(x) OPENSSL_MSTR_HELPER(x)`, `#x`, rand_lib.c's `OPENSSL_MSTR(OPENSSL_DEFAULT_SEED_SRC)`)
         std::optional<std::string> text = cMacroUseText(e);
-        return text && isStringLiterals(cWithoutOuterParentheses(*text));
+        return text && isStringLiterals(withoutOuterParentheses(*text));
       }
       return e->kind == NodeKind::LiteralExpr && static_cast<LiteralExpr*>(e)->literalKind == TokenKind::String;
     }
@@ -2356,7 +2356,7 @@
     {
       for (;;)
       {
-        text = cWithoutOuterParentheses(std::move(text));
+        text = withoutOuterParentheses(std::move(text));
         size_t comma = std::string::npos;
         for (size_t k = 0, nesting = 0; k < text.size(); ++k)
         {
@@ -2426,7 +2426,7 @@
         return SIZE_MAX;
       };
       // (the parameter an argument is, without the white space and the parentheses around it)
-      auto whole = [&](std::string text) { return parameter(cWithoutOuterParentheses(std::move(text))); };
+      auto whole = [&](std::string text) { return parameter(withoutOuterParentheses(std::move(text))); };
       std::set<size_t> refused;
       std::map<size_t, int> occurrences, typed; // (each parameter's uses in the body, and those given a type)
       auto give = [&](size_t p, Type* type)
@@ -2617,9 +2617,9 @@
     // Whether a macro's text is an integer literal, signed or in parentheses or not (`2`, `(-1)`, `0x10UL`).
     static bool cIntegerText(const std::string& text)
     {
-      std::string t = cWithoutOuterParentheses(text);
+      std::string t = withoutOuterParentheses(text);
       if (!t.empty() && (t[0] == '-' || t[0] == '+'))
-        t = cWithoutOuterParentheses(t.substr(1));
+        t = withoutOuterParentheses(t.substr(1));
       bool hex = t.size() > 2 && t[0] == '0' && (t[1] == 'x' || t[1] == 'X');
       size_t k = hex ? 2 : 0, digits = k;
       while (k < t.size() && (hex ? isxdigit((unsigned char)t[k]) : isdigit((unsigned char)t[k])))
@@ -2629,38 +2629,6 @@
       while (k < t.size() && (t[k] == 'u' || t[k] == 'U' || t[k] == 'l' || t[k] == 'L'))
         ++k;
       return k == t.size();
-    }
-    // A macro's text without the white space around it and the parentheses around all of it (`("paren")`: "paren").
-    static std::string cWithoutOuterParentheses(std::string text)
-    {
-      for (;;)
-      {
-        size_t a = text.find_first_not_of(" \t\r\n"), b = text.find_last_not_of(" \t\r\n");
-        text = a == std::string::npos ? std::string() : text.substr(a, b - a + 1);
-        if (text.size() < 2 || text.front() != '(' || text.back() != ')')
-          return text;
-        int depth = 0;
-        size_t close = std::string::npos;
-        for (size_t k = 0; k < text.size() && close == std::string::npos; ++k)
-        {
-          char c = text[k];
-          if (size_t end = commentEnd(text, k); end != std::string::npos)
-            k = end - 1; // (a comment: no parentheses, no literals)
-          else if (c == '"' || c == '\'')
-          {
-            for (++k; k < text.size() && text[k] != c; ++k)
-              if (text[k] == '\\')
-                ++k;
-          }
-          else if (c == '(')
-            ++depth;
-          else if (c == ')' && --depth == 0)
-            close = k;
-        }
-        if (close != text.size() - 1)
-          return text;
-        text = text.substr(1, text.size() - 2);
-      }
     }
     // A pointer value converted to the pointer type target as C converts it on assignment, where kpp asks for the cast:
     // a void* to an object pointer (to a type a macro spells too, curl's `#define curl_thread_t pthread_t *`), and a

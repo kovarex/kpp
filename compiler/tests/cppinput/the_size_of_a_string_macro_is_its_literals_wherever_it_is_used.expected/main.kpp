@@ -1,0 +1,22 @@
+// cppinput: a string macro in parentheses, or one whose text names a macro that another file defines, is an array of
+// its characters for a sizeof and a template, as its literal is (until 2026-12-29 a pointer to them, whose size is 8,
+// without a word)
+private const auto BASE = "base ";
+private const auto OWN = "own";
+
+private template <i32 Size>
+i32 length(const char (&)[Size]) { return Size; }
+
+i32 main()
+{
+  if (labelSize() != 7 || suffixSize() != 5 || endingSize() != 5 || bothSize() != 10)
+    return 1;
+  if (sizeof("base " "7") != 7 || sizeof(".kpp") != 5 || sizeof(".kpp") != 5 || sizeof("base " ".kpp") != 10 || sizeof("own") != 4)
+    return 2;
+  if (length("base " "7") != 7 || length(".kpp") != 5 || length(".kpp") != 5 || length("base " ".kpp") != 10 || length("own") != 4)
+    return 3;
+  i32 sum = 0;
+  for (char c : "own")
+    sum += c;
+  return sum == 'o' + 'w' + 'n' && ".kpp"[1] == 'k' ? 0 : 4;
+}

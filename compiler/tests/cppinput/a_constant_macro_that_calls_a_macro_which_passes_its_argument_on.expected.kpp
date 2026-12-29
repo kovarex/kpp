@@ -1,0 +1,9 @@
+// cppinput: a macro whose text calls a function-like macro that passes its argument on to another one is a constant of
+// what the three write (until 2026-12-29 with the conversion's own marks around the argument in it, which kpp does not
+// read)
+private const auto MAJOR = 3;
+private const auto VERSION = ((MAJOR) * 100 + (2));
+private const auto NEWER_THAN_MAJOR = (VERSION > ((MAJOR) * 100 + (0)));
+private const auto NEWER_THAN_NEXT = (VERSION > ((MAJOR + 1) * 100 + (0)));
+
+i32 main() { return VERSION == 302 && NEWER_THAN_MAJOR && !NEWER_THAN_NEXT ? 0 : 1; }

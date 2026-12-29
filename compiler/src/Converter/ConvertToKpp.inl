@@ -1134,9 +1134,17 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
           }
         });
   }
-  // C++: by input, the object-like macros whose text names what only the code that uses them sees: written out there.
-  const std::vector<std::set<std::string>> namesOfOtherPlaces =
+  // C++: by input, the object-like macros whose text names what only the code that uses them sees: written out there. And
+  // those of the #if lines that name what no code has.
+  std::vector<std::set<std::string>> namesOfOtherPlaces =
     macrosOfOtherPlaces(inputs, symbols, includedInputs, objectMacroLines, objectMacroTexts, macroNamesOfSeveralTexts, functionMacroNames, varyingNames);
+  addMacrosOfConditions(inputs, symbols, objectMacroLines, functionMacroNames,
+                        [&](size_t k, uint32_t at)
+                        {
+                          const Preprocessed* p = configuration ? configuration->impl->find(inputs[k].path) : nullptr;
+                          return !p || p->configured.compare(at, 6, "define") == 0;
+                        },
+                        namesOfOtherPlaces);
   // The inputs another input includes (FileConverter::includedElsewhere).
   std::vector<bool> includedElsewhere(inputs.size(), false);
   for (const std::vector<size_t>& included : includedInputs)
@@ -2492,7 +2500,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
                                                  cWrittenOutMacros.empty() ? &namesOfOtherPlaces[k] : &cWrittenOutMacros, &ownValues[k], &definedValues[k], nullptr,
                                                  &varyingNames, &macroDirectives[k], inputs[k].c ? nullptr : &nameMacros[k],
                                                  inputs[k].c ? nullptr : &definedNames[k], inputs[k].c ? nullptr : &severalTextsOf[k],
-                                                 inputs[k].c ? nullptr : &objectTextsOf[k]))
+                                                 inputs[k].c ? nullptr : &objectTextsOf[k], !inputs[k].c))
              .first;
       if (inputs[k].c)
         eraseMacrosOfNothing(it->second);
@@ -2666,6 +2674,14 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
             more = true;
           }
         }
+      // (and at last one of strings with names beside them that no macro makes literals: no constant either, its text as it
+      // stands, constantText)
+      if (!more)
+        for (size_t h : seen)
+          if (!inputs[h].c)
+            for (const auto& [name, target] : h == k ? definedNames[h] : nameMacros[h])
+              if (mayBeStringLiterals(target) && !constantText(target, false).isValue())
+                more = out.emplace(name, target).second || more;
     }
     if (functionMacros)
       *functionMacros = std::move(functions);
@@ -3407,7 +3423,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       return context->second;
     size_t includer = includersOf[h][0];
     readHeaderMacros({inputs[includer].path}, configuration, nullptr, &context->second, nullptr, &functionMacroNames, nullptr, nullptr, nullptr,
-                     &inputs[h].path);
+                     &inputs[h].path, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, true);
     std::set<size_t> seen = {includer, h};
     std::function<void(size_t)> visit = [&](size_t k)
     {

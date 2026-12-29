@@ -4201,6 +4201,24 @@ struct ObjectMacroLine
   std::string name, text;
 };
 
+// The names that the code of a macro's text names unqualified, and no member's.
+static std::vector<std::string> unqualifiedNamesOf(const std::string& text)
+{
+  std::vector<std::string> names;
+  if (!isStringLiterals(text))
+    identifiersIn(text, 0, text.size(), false,
+                  [&](std::string name, size_t at)
+                  {
+                    size_t before = at == 0 ? std::string::npos : text.find_last_not_of(" \t", at - 1);
+                    if (before != std::string::npos &&
+                        (text[before] == '.' || (before > 0 && (text.compare(before - 1, 2, "->") == 0 ||
+                                                                text.compare(before - 1, 2, "::") == 0))))
+                      return;
+                    names.push_back(std::move(name));
+                  });
+  return names;
+}
+
 // C++: by input, the object-like macros whose text names what the place of their #define line does not see, and the code
 // that uses them does: written out at their uses (readHeaderMacros, macroToKppText), as the preprocessor rescans them there.
 // Such a name is
@@ -4223,22 +4241,6 @@ static std::vector<std::set<std::string>> macrosOfOtherPlaces(const std::vector<
                                                               const std::set<std::string>& functionMacroNames, const std::set<std::string>& varyingNames)
 {
   std::vector<std::set<std::string>> out(inputs.size());
-  // The names a text's code names unqualified, and no member's.
-  auto namesOf = [](const std::string& text)
-  {
-    std::vector<std::string> names;
-    if (!isStringLiterals(text))
-      identifiersIn(text, 0, text.size(), false,
-                    [&](std::string name, size_t at)
-                    {
-                      size_t before = at == 0 ? std::string::npos : text.find_last_not_of(" \t", at - 1);
-                      if (before != std::string::npos &&
-                          (text[before] == '.' || (before > 0 && (text.compare(before - 1, 2, "->") == 0 || text.compare(before - 1, 2, "::") == 0))))
-                        return;
-                      names.push_back(std::move(name));
-                    });
-    return names;
-  };
   std::map<std::string, std::string> oneText; // (the macros with one text)
   for (const auto& [name, text] : texts)
     if (!severalTexts.count(name))
@@ -4326,7 +4328,7 @@ static std::vector<std::set<std::string>> macrosOfOtherPlaces(const std::vector<
       std::set<std::string> namesRead = {macro.name};
       std::function<bool(const std::string&)> namesOther = [&](const std::string& text)
       {
-        for (const std::string& name : namesOf(text))
+        for (const std::string& name : unqualifiedNamesOf(text))
         {
           if (!namesRead.insert(name).second)
             continue;
@@ -4345,6 +4347,109 @@ static std::vector<std::set<std::string>> macrosOfOtherPlaces(const std::vector<
     }
   }
   return out;
+}
+
+// Whether a macro's text compares or joins by && || !, as the condition of an #if line does.
+static bool isConditionText(const std::string& text)
+{
+  for (size_t i = 0; i < text.size();)
+    if (size_t literal = quotedEnd(text, i); literal != std::string::npos)
+      i = literal;
+    else if (text.compare(i, 2, "<<") == 0 || text.compare(i, 2, ">>") == 0 || text.compare(i, 2, "->") == 0)
+      i += 2;
+    else if (text[i] == '<' || text[i] == '>' || text[i] == '!' || text.compare(i, 2, "==") == 0 ||
+             text.compare(i, 2, "&&") == 0 || text.compare(i, 2, "||") == 0)
+      return true;
+    else
+      ++i;
+  return false;
+}
+
+// C++: adds to `out`, by input, the object-like macros for #if lines alone whose text names, by other macros' texts too,
+// what no code of the program has: `#define HAS_MSVC (_MSC_VER > 1900)`, `(defined(HAS_THREADS) && THREADS)`, a
+// compiler's macro in most. Until 2026-12-29 the constant made of one was the error "'_MSC_VER' is not declared". One
+// that code names stays a constant, `#define LOCK_INITIALIZER PTHREAD_MUTEX_INITIALIZER`, and so does a value that no #if
+// line asks for: the name may be a C header's, and the constant one for a library's users.
+// (lines: each input's object-like macros; isRead(k, at): whether C++ reads the #define line of input k whose `define` is
+// at `at`)
+static void addMacrosOfConditions(const std::vector<ConvertInput>& inputs, const SymbolTable& symbols,
+                                  const std::map<size_t, std::vector<ObjectMacroLine>>& lines,
+                                  const std::set<std::string>& functionMacroNames,
+                                  const std::function<bool(size_t, uint32_t)>& isRead, std::vector<std::set<std::string>>& out)
+{
+  std::unordered_set<std::string_view> inCode; // (every file's names)
+  for (uint32_t id = 0; id < symbols.size(); ++id)
+    inCode.insert(symbols.name(id));
+  // The macros whose lines C++ reads, each with the names of its texts. (A text that is a build's define alone, `__cplusplus`,
+  // is written as its value.)
+  std::map<std::string, std::vector<std::string>> read;
+  for (const auto& [k, macros] : lines)
+    for (const ObjectMacroLine& macro : macros)
+      if (isRead(k, macro.at))
+        if (std::vector<std::string>& names = read[macro.name]; !buildDefines().count(macro.text))
+          for (std::string& name : unqualifiedNamesOf(macro.text))
+            names.push_back(std::move(name));
+  std::map<std::string, bool> unknown;
+  std::function<bool(const std::string&)> namesUnknown = [&](const std::string& macro)
+  {
+    if (auto [it, added] = unknown.emplace(macro, false); !added) // (false while its own text is read)
+      return it->second;
+    bool names = false;
+    for (const std::string& name : read.at(macro))
+      names = names || name == "defined" ||
+              (read.count(name) ? namesUnknown(name)
+                                : name != "std" && !inCode.count(name) && !functionMacroNames.count(name) &&
+                                    lookupKeyword(name) == UINT32_MAX && !knownMacros.count(name) && !kppNumberName(name));
+    unknown[macro] = names;
+    return names;
+  };
+  // Whether an #if line's value reads the macro, by the texts of others too: read for the first one that asks.
+  std::set<std::string> asked;
+  bool askedRead = false;
+  auto isAsked = [&](const std::string& macro)
+  {
+    std::vector<std::string> next;
+    auto add = [&](const std::string& name)
+    {
+      if (read.count(name) && asked.insert(name).second)
+        next.push_back(name);
+    };
+    if (!askedRead)
+      for (const ConvertInput& in : inputs)
+      {
+        const std::string_view t = in.text;
+        for (size_t at = t.find('#'); at != std::string_view::npos; at = t.find('#', at + 1))
+        {
+          size_t word = t.find_first_not_of(" \t", at + 1), end = word;
+          while (end < t.size() && isIdentChar(t[end]))
+            ++end;
+          if (word == std::string_view::npos || (t.substr(word, end - word) != "if" && t.substr(word, end - word) != "elif"))
+            continue;
+          bool defined = false; // (`defined(NAME)` does not read its value)
+          identifiersIn(t, end, logicalLineEnd(t, at, false), false, [&](const std::string& name, size_t)
+          {
+            if (!defined)
+              add(name);
+            defined = name == "defined";
+          });
+        }
+      }
+    askedRead = true;
+    while (!next.empty())
+    {
+      const std::string name = next.back();
+      next.pop_back();
+      for (const std::string& inner : read.at(name))
+        add(inner);
+    }
+    return asked.count(macro) != 0;
+  };
+  for (const auto& [k, macros] : lines)
+    if (!inputs[k].c && inputs[k].parsed && !inputs[k].parsed->isImported)
+      for (const ObjectMacroLine& macro : macros)
+        if (isRead(k, macro.at) && !inCode.count(macro.name) && namesUnknown(macro.name) &&
+            (isConditionText(macro.text) || isAsked(macro.name)))
+          out[k].insert(macro.name);
 }
 
 static int convertErrors = 0;

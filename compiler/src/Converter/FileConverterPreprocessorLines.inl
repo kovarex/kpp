@@ -393,6 +393,19 @@
           (isStringLiterals(objectMacros.at(name)) || isSplicedMacroBody(objectMacros.at(name)) ||
            isStreamInsertionBody(objectMacros.at(name)) || (functionMacroNames && callsFunction(objectMacros.at(name), *functionMacroNames))))
         body = objectMacros.at(name);
+      // (a header's, whose text names a string macro of the files that include it, `#define LABEL BASE "7"`: until
+      // 2026-12-29 that text, a name beside a literal, which kpp does not read)
+      else if (!in.c && !functionLike && body.find('"') != std::string::npos && !isStringLiterals(body) &&
+               !objectMacros.count(name))
+      {
+        const FunctionMacroLookup none = [](const std::string&) { return FunctionMacroText{}; };
+        if (std::string text = stringMacroText(body, objectMacros, functionMacrosSeen ? functionMacrosSeen : none); !text.empty())
+        {
+          objectMacros.emplace(name, text);
+          body = std::move(text);
+        }
+      }
+      const bool knownString = isStringLiterals(body); // (each use of it is its literals)
       const std::string code = withoutComments(body);
       const FunctionMacroLookup* functions = functionMacrosSeen ? &functionMacrosSeen : nullptr;
       // (in C++ one whose text names the place of its use, its own words or a macro's that it names or calls, which the
@@ -410,6 +423,19 @@
                                  auto o = objectMacros.find(macro);
                                  return o == objectMacros.end() || macro == name ? nullptr : &o->second;
                                });
+      };
+      auto writtenOutAtItsUses = [&]()
+      {
+        counts.add("spliced macros");
+        definitionWrittenOut = true;
+        // (its name alone: the text, the body, may be another on another platform, FileOperations'
+        // `#define ftello64 _ftelli64` or `ftello`, where the converted files are to be the same;
+        // the lines a continued definition took stay, blank)
+        std::string commented = "// macro written out at its uses: " + name;
+        for (char c : line)
+          if (c == '\n')
+            commented += '\n';
+        return commented;
       };
       if (!functionLike && (isSplicedMacroBody(code) || isStreamInsertionBody(code) || isFallthroughAttribute(code) ||
                             (!in.c && functions && splicedCallText(code, *functions)) ||
@@ -453,16 +479,7 @@
         // 2026-12-14 each was `const auto BVH_FUNCTION_NAME = bvh_intersect;`, another declaration of the name, and every
         // such function was named BVH_FUNCTION_NAME), one that a source file declares something by (declaringMacros), and one
         // whose text is a value of type void (isVoidValue).
-        counts.add("spliced macros");
-        definitionWrittenOut = true;
-        // (its name alone: the text, the body, may be another on another platform, FileOperations'
-        // `#define ftello64 _ftelli64` or `ftello`, where the converted files are to be the same;
-        // the lines a continued definition took stay, blank)
-        std::string commented = "// macro written out at its uses: " + name;
-        for (char c : line)
-          if (c == '\n')
-            commented += '\n';
-        return commented;
+        return writtenOutAtItsUses();
       }
       if (!functionLike && !body.empty())
       {
@@ -478,96 +495,10 @@
           else
             k += 2; // an escape in a literal (`'\\'`)
         }
-        bool constant = true;
-        int quotes = 0, depth = 0;
-        // Checked without its comments, with tabs and line ends as spaces (lstate.h's `#define
-        // CIST_LUA\t(1<<0)\t/* ... */`) and with what a character literal holds as `x`
-        // (lstrlib.c's `#define L_ESC '%'`).
-        std::string checked = directiveWithoutComments(body);
-        for (char& c : checked)
-          if (c == '\t' || c == '\r' || c == '\n')
-            c = ' ';
-        for (size_t c = 0; c < checked.size(); ++c)
-          if (checked[c] == '"')
-          {
-            for (++c; c < checked.size() && checked[c] != '"'; ++c)
-              if (checked[c] == '\\')
-                ++c;
-          }
-          else if (checked[c] == '\'' && !(c > 0 && isalnum((unsigned char)checked[c - 1]))) // not a digit separator
-          {
-            for (++c; c < checked.size() && checked[c] != '\''; ++c)
-            {
-              if (checked[c] == '\\' && c + 1 < checked.size())
-                checked[c++] = 'x';
-              checked[c] = 'x';
-            }
-          }
-        // A qualified name in a value (re2's dfa.cc: `#define DeadState reinterpret_cast<DFA::State*>(1)`), but not as the
-        // whole body, which is written out at its uses, each definition's where a file defines the name more than once
-        // (objectMacroAt; OpenTTD's engines.h, `#define S LandscapeType::Tropic` and later `#define S EngineClass::Steam`,
-        // whose constants were two of one name), nor in a string, whose `:` makes no constant as before.
-        size_t bodyStart = checked.find_first_not_of(' '), bodyEnd = checked.find_last_not_of(' ');
-        bool qualifiedName = bodyStart != std::string::npos && isQualifiedName(checked.substr(bodyStart, bodyEnd + 1 - bodyStart));
-        // In C++ a choice in parentheses too (Blender's MEM_guardedalloc.h: MEM_MIN_CPP_ALIGNMENT,
-        // `(__STDCPP_DEFAULT_NEW_ALIGNMENT__ < alignof(void *) ? __STDCPP_DEFAULT_NEW_ALIGNMENT__ : alignof(void *))`, which
-        // its allocators' static_asserts name; until 2026-12-14 a TODO line, and each use "not declared"): a `:` that
-        // closes a `?` of its parentheses, not a label's or an access specifier's (`public:`). One outside parentheses is
-        // written out at its uses (isOperationBody); C's macros are all written out.
-        std::vector<int> choices; // the parentheses' depth at each `?` whose `:` is to come
-        for (size_t k = 0; k < checked.size(); ++k)
-        {
-          char c = checked[k];
-          if (c == '"')
-            ++quotes;
-          else if (c == ':' && k + 1 < checked.size() && checked[k + 1] == ':' && !qualifiedName && quotes % 2 == 0)
-            ++k;
-          else if (c == '?' && !in.c && quotes % 2 == 0)
-            choices.push_back(depth);
-          else if (c == ':' && !in.c && quotes % 2 == 0 && !choices.empty() && choices.back() == depth)
-            choices.pop_back();
-          else if (!(isIdentChar(c) || strchr(" .+-*/()<>|&~!^,'\\xX", c)))
-            constant = false;
-          else if (quotes % 2 == 0)
-          {
-            depth += c == '(' ? 1 : c == ')' ? -1 : 0;
-            if (c == ',' && depth == 0)
-              constant = false; // a list (`2,1,0` for a resource script), not a value
-          }
-        }
-        if (!choices.empty())
-          constant = false; // (a `?` without its `:`)
-        // A body of declaration words (`#define STBDDEF static`) is no value either; its comments' words are none
-        // (lz4hc.h's `#define LZ4_STREAMHC_MINSIZE  262200  /* static size, for inter-version compatibility */`,
-        // until 2026-11-22 a TODO, "'LZ4_STREAMHC_MINSIZE' is not declared" in Unreal's copy of LZ4).
-        static const std::set<std::string> declarationWords = {"static", "inline", "extern", "const", "volatile", "register", "thread_local",
-                                                              "constexpr", "virtual", "explicit", "friend", "typedef", "struct", "class",
-                                                              "union", "enum", "template", "typename", "using", "namespace", "__forceinline",
-                                                              "__inline", "__declspec", "__cdecl", "__stdcall", "__fastcall"};
-        for (size_t k = 0; k < checked.size() && constant;)
-        {
-          if (checked[k] == '"')
-          {
-            size_t e = checked.find('"', k + 1);
-            k = e == std::string::npos ? checked.size() : e + 1;
-          }
-          else if (isalpha((unsigned char)checked[k]) || checked[k] == '_')
-          {
-            size_t e = k;
-            while (e < checked.size() && isIdentChar(checked[e]))
-              ++e;
-            if (declarationWords.count(checked.substr(k, e - k)))
-              constant = false;
-            k = e;
-          }
-          else if (isdigit((unsigned char)checked[k]))
-          {
-            while (k < checked.size() && isIdentChar(checked[k]))
-              ++k;
-          }
-          else
-            ++k;
-        }
+        const ConstantText value = constantText(body, in.c);
+        const std::string& checked = value.checked;
+        const bool constant = value.constant;
+        const int quotes = value.quotes;
         // (a string of several literals too, written out as its literals: glibc's PRIu64 is `"l" "u"`, so SDL_stdinc.h's
         // `#define SDL_PRIu64 PRIu64` is; until 2026-11-30 a TODO line, which Windows' conversion, of `"llu"`, has not)
         if (constant && (quotes == 0 || quotes == 2 || isStringLiterals(body)) && cWrittenOutMacros &&
@@ -589,7 +520,7 @@
           // until 2026-12-20 its constant kept those, `const auto JSON_HEDLEY_NULL = _Pragma(...) ... nullptr;`, which kpp
           // does not parse ("expected ';' after declaration (at '_Pragma')" in Blender's conversion).
           if (!localMacros.empty())
-            body = withoutDiagnosticPragmas(rescanMacros(body, offset, name));
+            body = withoutDiagnosticPragmas(withoutProtection(rescanMacros(body, offset, name)));
           // A type's other name (Squirrel's `#define CHAINABLE_OBJ SQCollectable`, the base of its collectable
           // objects): an alias, where a constant named a variable as a class's base (until 2026-11-29, `const auto
           // CHAINABLE_OBJ = SQCollectable;`). A name the program declares or names as a type and never as a value.
@@ -631,6 +562,13 @@
                 ++k;
             }
           std::string declared = (alias ? "using " : "const auto ") + name + " = " + body + ";";
+          // (a string that a use may not know as one, since its text names another file's macros or stands in parentheses,
+          // is an array as the literal is, for a sizeof; until 2026-12-29 a pointer, `sizeof(LABEL)` 8)
+          std::string characters;
+          if (!in.c && !alias && !knownString)
+            characters = withoutOuterParentheses(withoutComments(body));
+          if (characters.starts_with("\"") && isStringLiterals(characters))
+            declared = "const char " + name + "[] = " + characters + ";";
           counts.add(alias ? "macro naming a type to alias" : "macro to constant");
           std::string indent = line.substr(0, line.find('#'));
           // In a class's definition (StackWalker's `#define MAX_MODULE_NAME32 255` among its
@@ -815,7 +753,10 @@
               return std::string();
             }
           }
-          std::string written = innermost && innermost->classBody && !alias ? "static constexpr auto " + name + " = " + body + ";" : declared;
+          std::string written = declared;
+          if (innermost && innermost->classBody && !alias)
+            written = declared.starts_with("const char ") ? "static constexpr " + declared
+                                                          : "static constexpr auto " + name + " = " + body + ";";
           // A source file's directly in a namespace's block, which that namespace's code alone names: private there, the file's
           // own as one at its top level is (Blender's bmesh operators, each with an EDGE_MARK of its own in namespace
           // blender: `#define EDGE_MARK 4`, `#define EDGE_MARK 1`), where another file's of its name does not clash with it.
@@ -905,6 +846,11 @@
           return indent + privately(offset) + trailing;
         }
       }
+      // In C++ any other text too, of which the conversion makes no constant (constantText: `#define IS_THIRD (LEVEL == 3)`,
+      // `(COUNT % 5)`, `(LEVEL & 1 ? "odd" : "even")`, `((const char*)"abc")`): until 2026-12-29 a TODO line, and each use "not
+      // declared".
+      if (!in.c && !functionLike && !body.empty() && objectMacros.count(name))
+        return writtenOutAtItsUses();
       todo(offset, "macro " + name + (functionLike ? "(...)" : "") + " kept as a comment");
       counts.add("macro todo");
       std::string commented = "// TODO(kpp) macro: ";

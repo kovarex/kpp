@@ -2913,7 +2913,13 @@ by one, again at every upstream update.
   such a macro, with that macro's text in it. A sign or another prefix operator before an operand (`-1`, `~0u`), a
   type's `*` or `&` (`Node *`), a template's angle brackets (`Limits<int>::value`) and a parenthesized operation are no
   operation: such a macro is a constant as any other, also one whose parentheses hold a choice (`(a < b ? a : b)`). One
-  whose text is a value of type void (`((void)0)`, `static_cast<void>(0)`), which no constant holds, is written out too.
+  whose text is a value of type void (`((void)0)`, `static_cast<void>(0)`), which no constant holds, is written out too,
+  and so is one that the conversion makes no constant of: a comparison (`(LEVEL == 3)`), a remainder (`(17 % 5)`), a
+  choice between strings, an element or a cast of a literal (`("abc"[1])`, `((const char*)"abc")`).
+- C++: an object-like macro that #if lines alone name, a condition by its look (`#define HAS_MSVC (_MSC_VER > 1900)`,
+  `(defined(X) && X)`) or a value that an #if line asks for, whose text names `defined` or what no code of the program
+  has (`__GNUC__`), in its own words or another macro's, is no constant, which would name what nothing declares: the
+  conversion has read the #if lines.
 - An object-like macro whose text is case labels (`#define ANY_STRUCT_CASE case CURVE: case BAND: case PROFILE`, used as
   `ANY_STRUCT_CASE: {` among a switch's labels) is written out at its uses, in C++ and in C: where a use is a label, its
   labels side by side are one label listing their values (`case CURVE, BAND, PROFILE:`), as a switch's own are, and a
@@ -2971,9 +2977,11 @@ by one, again at every upstream update.
 - C++: an object-like macro that stands for string literals, through other macros' texts too (`#define INTRO "Tool "
   VERSION_STRING`, whose VERSION_STRING a function-like macro makes of numbers by `#a "." #b`, macros of nothing among
   them), its file's and those of the headers it reaches (Blender's `#define UI_MENU_ARROW_SEP
-  BLI_STR_UTF8_BLACK_RIGHT_POINTING_SMALL_TRIANGLE`), is those literals, as the preprocessor writes them: the value of
-  its constant, and at its uses, where it may stand beside another literal. One that makes a string (`#a`) of a name that
-  no converted file defines as a macro, which may be a system header's, is left with a TODO.
+  BLI_STR_UTF8_BLACK_RIGHT_POINTING_SMALL_TRIANGLE`), in parentheses too (`#define SUFFIX (".kpp")`), is those literals,
+  as the preprocessor writes them: the value of its constant, and at its uses, where it may stand beside another
+  literal. The constant is an array as the literal is (`const char SUFFIX[] = ".kpp";`) where a use may not be known as
+  a literal, so that a `sizeof` or a template that takes the array has its size. One that makes a string (`#a`) of a
+  name that no converted file defines as a macro, which may be a system header's, is left with a TODO.
 - C++: an object-like macro whose text is a name and that a file names after `namespace` (gflags'
   `#define GFLAGS_NAMESPACE google`; glog's and gflags' MUTEX_NAMESPACE, each its own library's namespace) or after `::`
   (Blender's `#define RAYTRACE_RADIANCE_FORMAT UFLOAT_11_11_10`, named `gpu::TextureFormat::RAYTRACE_RADIANCE_FORMAT`)

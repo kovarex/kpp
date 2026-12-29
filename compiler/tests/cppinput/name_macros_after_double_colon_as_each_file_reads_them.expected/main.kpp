@@ -8,7 +8,7 @@
 
 const i32 SFLOAT_16 = 16;
 
-// TODO(kpp) macro: #define DEFAULT_FORMAT gpu::TextureFormat::SFLOAT_16
+// macro written out at its uses: DEFAULT_FORMAT
 
 i32 radiance_before() { return i32(::gpu::TextureFormat::UFLOAT_11_11_10); }
 

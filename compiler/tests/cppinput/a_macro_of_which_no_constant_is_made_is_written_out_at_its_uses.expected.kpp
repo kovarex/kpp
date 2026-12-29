@@ -1,0 +1,52 @@
+// cppinput: an object-like macro whose text the converter makes no constant of, a comparison, a `%`, a choice of
+// strings, an element of a string, is written out at its uses (until 2026-12-29 a TODO line, each use "not declared").
+// So is one for #if lines alone whose text names what no code of the program has, a compiler's macro in most: its
+// constant was the error "'__SUNPRO_CC' is not declared". A value of the program's own stays a constant, also where no
+// code uses it.
+private const auto LEVEL = 3;
+// macro written out at its uses: IS_THREE
+// macro written out at its uses: REST
+// macro written out at its uses: NOT_THREE
+// macro written out at its uses: SMALL
+// macro written out at its uses: BOTH
+// macro written out at its uses: DOUBLED
+// macro written out at its uses: PARITY
+// macro written out at its uses: LETTER
+// macro written out at its uses: TEXT_POINTER
+// macro written out at its uses: BARE
+private const auto UNUSED_VALUE = (LEVEL + 4);
+// macro written out at its uses: HAS_SUNPRO
+// macro written out at its uses: HAS_THREADS
+// macro written out at its uses: HAS_EITHER
+// macro written out at its uses: LIBRARYS_VERSION
+
+private i32 compiler() { return 3; }
+private i32 library() { return 2; }
+
+template <i32 Count>
+struct Counted
+{
+  static constexpr i32 value = Count;
+};
+enum Kind { First = (17 % 5), Second = ((17 % 5) * 2) + 1 };
+static_assert((LEVEL == 3) && !(LEVEL != 3), "three");
+private i32 withDefault(i32 value = (17 % 5)) { return value; }
+private i32 picked(i32 value)
+{
+  switch (value)
+  {
+    case (17 % 5): return 10;
+    case ((17 % 5) * 2): return 20;
+    default: return 30;
+  }
+}
+
+i32 main()
+{
+  i32 list[(17 % 5)] = {1, 2};
+  bool right = (LEVEL == 3) && !(LEVEL != 3) && (LEVEL <= 4) && ((LEVEL == 3) && (17 % 5) == 2) && (17 % 5) == 2 && ((17 % 5) * 2) == 4;
+  right = right && std::String((LEVEL & 1 ? "odd" : "even")) == "odd" && ("abc"[1]) == 'b' && std::String(((const char*)"abc")) == "abc" && (LEVEL == 3);
+  right = right && Counted<(17 % 5)>::value == 2 && Counted<(((17 % 5) * 2))>::value == 4 && First == 2 && Second == 5;
+  right = right && withDefault() == 2 && picked(2) == 10 && picked(4) == 20 && picked(5) == 30 && list[(17 % 5) - 1] == 2;
+  return right && compiler() == 3 && library() == 2 ? 0 : 1;
+}

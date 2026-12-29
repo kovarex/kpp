@@ -123,21 +123,36 @@
   // And an object-like macro's text by its name (null where it finds none).
   using ObjectMacroLookup = std::function<const std::string*(const std::string&)>;
 
+  // A macro's text without the white space around it and the parentheses around all of it (`("paren")`: "paren").
+  std::string withoutOuterParentheses(std::string text)
+  {
+    for (;;)
+    {
+      const size_t a = text.find_first_not_of(" \t\r\n"), b = text.find_last_not_of(" \t\r\n");
+      text = a == std::string::npos ? std::string() : text.substr(a, b - a + 1);
+      if (text.size() < 2 || text.front() != '(' || closingParenthesis(text, 0) != text.size() - 1)
+        return text;
+      text = text.substr(1, text.size() - 2);
+    }
+  }
+
   // The text of a macro body made of string literals, string macros (in objects, or the library's system
   // headers' in system) and calls of function-like macros (in macros) that give string literals, expanded:
   // luaconf.h's `LUA_QL("%s")` with `#define LUA_QL(x) "'" x "'"` is `"'" "%s" "'"`, SDL_stdinc.h's
-  // `#define SDL_PRIu32 PRIu32` inttypes.h's `"u"`. Empty when the body is anything else.
+  // `#define SDL_PRIu32 PRIu32` inttypes.h's `"u"`. In parentheses too, `#define SUFFIX (".kpp")` (until 2026-12-29 a
+  // constant, a pointer to the characters: `sizeof(SUFFIX)` was 8). Empty when the body is anything else.
   // With defined, the texts of all the object-like macros of the file so far, also one that names a macro that is nothing
   // (oneTBB's `"libirml" DEBUG_SUFFIX ".so.1"`), and one whose function-like macros write an argument as a string
   // (OpenImageIO's `OIIO_MAKE_VERSION_STRING(OIIO_VERSION_MAJOR, ...)`, `#a "." #b` in the macro it calls): an argument
   // is expanded before it goes in, as the preprocessor does it, but for one after `#`. Where one after `#` came from
   // another macro's parameter and still has a name in it, which may be a macro of another file's: empty.
-  std::string stringMacroText(const std::string& body, const std::map<std::string, std::string>& objects,
+  std::string stringMacroText(const std::string& written, const std::map<std::string, std::string>& objects,
                               const FunctionMacroLookup& macros, const std::map<std::string, std::string>* system = nullptr,
                               int depth = 0, const ObjectMacroLookup* defined = nullptr)
   {
     if (depth > 8)
       return "";
+    const std::string body = withoutOuterParentheses(written);
     // (an argument with the file's object-like macros replaced in it, through one another)
     std::function<std::string(const std::string&, int)> expandedArgument = [&](const std::string& argument, int level)
     {
@@ -1096,10 +1111,154 @@
     return true;
   }
 
+  // An object-like macro's text looked at as the value of a constant, `const auto NAME = TEXT;`: without its comments, how
+  // many quotes it has, and whether it may be one: names, numbers, characters and the operators of a value, and no word of a
+  // declaration. (Not a comparison, `(LEVEL == 3)`, nor a `%`: most are for #if lines alone, oneTBB's `#define
+  // __TBB_CPP17_PRESENT (__TBB_LANG >= 201703L)`, whose names the program does not declare.)
+  struct ConstantText
+  {
+    std::string checked;
+    int quotes = 0;
+    bool constant = true;
+    // (a text of one literal, or of none)
+    bool isValue() const { return constant && (quotes == 0 || quotes == 2); }
+  };
+  ConstantText constantText(const std::string& body, bool ofC)
+  {
+    ConstantText text;
+    std::string& checked = text.checked;
+    int& quotes = text.quotes;
+    bool& constant = text.constant;
+    int depth = 0;
+    // Checked without its comments, with tabs and line ends as spaces (lstate.h's `#define
+    // CIST_LUA\t(1<<0)\t/* ... */`) and with what a character literal holds as `x`
+    // (lstrlib.c's `#define L_ESC '%'`).
+    checked = directiveWithoutComments(body);
+    for (char& c : checked)
+      if (c == '\t' || c == '\r' || c == '\n')
+        c = ' ';
+    for (size_t c = 0; c < checked.size(); ++c)
+      if (checked[c] == '"')
+      {
+        for (++c; c < checked.size() && checked[c] != '"'; ++c)
+          if (checked[c] == '\\')
+            ++c;
+      }
+      else if (checked[c] == '\'' && !(c > 0 && isalnum((unsigned char)checked[c - 1]))) // not a digit separator
+      {
+        for (++c; c < checked.size() && checked[c] != '\''; ++c)
+        {
+          if (checked[c] == '\\' && c + 1 < checked.size())
+            checked[c++] = 'x';
+          checked[c] = 'x';
+        }
+      }
+    // A qualified name in a value (re2's dfa.cc: `#define DeadState reinterpret_cast<DFA::State*>(1)`), but not as the
+    // whole body, which is written out at its uses, each definition's where a file defines the name more than once
+    // (objectMacroAt; OpenTTD's engines.h, `#define S LandscapeType::Tropic` and later `#define S EngineClass::Steam`,
+    // whose constants were two of one name), nor in a string, whose `:` makes no constant as before.
+    size_t bodyStart = checked.find_first_not_of(' '), bodyEnd = checked.find_last_not_of(' ');
+    bool qualifiedName = bodyStart != std::string::npos && isQualifiedName(checked.substr(bodyStart, bodyEnd + 1 - bodyStart));
+    // In C++ a choice in parentheses too (Blender's MEM_guardedalloc.h: MEM_MIN_CPP_ALIGNMENT,
+    // `(__STDCPP_DEFAULT_NEW_ALIGNMENT__ < alignof(void *) ? __STDCPP_DEFAULT_NEW_ALIGNMENT__ : alignof(void *))`, which
+    // its allocators' static_asserts name; until 2026-12-14 a TODO line, and each use "not declared"): a `:` that
+    // closes a `?` of its parentheses, not a label's or an access specifier's (`public:`). One outside parentheses is
+    // written out at its uses (isOperationBody); C's macros are all written out.
+    std::vector<int> choices; // the parentheses' depth at each `?` whose `:` is to come
+    for (size_t k = 0; k < checked.size(); ++k)
+    {
+      char c = checked[k];
+      if (c == '"')
+        ++quotes;
+      else if (c == ':' && k + 1 < checked.size() && checked[k + 1] == ':' && !qualifiedName && quotes % 2 == 0)
+        ++k;
+      else if (c == '?' && !ofC && quotes % 2 == 0)
+        choices.push_back(depth);
+      else if (c == ':' && !ofC && quotes % 2 == 0 && !choices.empty() && choices.back() == depth)
+        choices.pop_back();
+      else if (!(isIdentChar(c) || strchr(" .+-*/()<>|&~!^,'\\xX", c)))
+        constant = false;
+      else if (quotes % 2 == 0)
+      {
+        depth += c == '(' ? 1 : c == ')' ? -1 : 0;
+        if (c == ',' && depth == 0)
+          constant = false; // a list (`2,1,0` for a resource script), not a value
+      }
+    }
+    if (!choices.empty())
+      constant = false; // (a `?` without its `:`)
+    // A body of declaration words (`#define STBDDEF static`) is no value either; its comments' words are none
+    // (lz4hc.h's `#define LZ4_STREAMHC_MINSIZE  262200  /* static size, for inter-version compatibility */`,
+    // until 2026-11-22 a TODO, "'LZ4_STREAMHC_MINSIZE' is not declared" in Unreal's copy of LZ4).
+    static const std::set<std::string> declarationWords = {
+      "static",  "inline", "extern", "const", "volatile", "register", "thread_local", "constexpr",     "virtual",  "explicit",
+      "friend",  "typedef", "struct", "class", "union",   "enum",     "template",     "typename",      "using",    "namespace",
+      "__forceinline", "__inline", "__declspec", "__cdecl", "__stdcall", "__fastcall"};
+    for (size_t k = 0; k < checked.size() && constant;)
+    {
+      if (checked[k] == '"')
+      {
+        size_t e = checked.find('"', k + 1);
+        k = e == std::string::npos ? checked.size() : e + 1;
+      }
+      else if (isalpha((unsigned char)checked[k]) || checked[k] == '_')
+      {
+        size_t e = k;
+        while (e < checked.size() && isIdentChar(checked[e]))
+          ++e;
+        if (declarationWords.count(checked.substr(k, e - k)))
+          constant = false;
+        k = e;
+      }
+      else if (isdigit((unsigned char)checked[k]))
+      {
+        while (k < checked.size() && isIdentChar(checked[k]))
+          ++k;
+      }
+      else
+        ++k;
+    }
+    return text;
+  }
+
+  // Whether a macro's text is string literals with names or calls beside them, which other macros may make literals
+  // (stringMacroText): Blender's `#define BKE_TEMPLATE_EXPRESSION_ABBREVIATION "{" BLI_STR_UTF8_HORIZONTAL_ELLIPSIS "}"`.
+  bool mayBeStringLiterals(const std::string& written)
+  {
+    if (written.find('"') == std::string::npos)
+      return false;
+    const std::string text = withoutOuterParentheses(directiveWithoutComments(written));
+    for (size_t k = 0; k < text.size();)
+      if (size_t literal = quotedEnd(text, k); literal != std::string::npos)
+      {
+        if (text[k] != '"')
+          return false; // (a character)
+        k = literal;
+      }
+      else if (isalpha((unsigned char)text[k]) || text[k] == '_')
+      {
+        while (k < text.size() && isIdentChar(text[k]))
+          ++k;
+        if (size_t open = text.find_first_not_of(" \t\r\n", k); open != std::string::npos && text[open] == '(')
+        {
+          const size_t close = closingParenthesis(text, open);
+          if (close >= text.size())
+            return false;
+          k = close + 1;
+        }
+      }
+      else if (isspace((unsigned char)text[k]))
+        ++k;
+      else
+        return false;
+    return true;
+  }
+
   // Whether the text of an object-like macro that the conversion writes out at its uses (objects: those macros' texts,
   // by name) is a value that can be no constant: it reads a member or an element, calls a function, names a value that
   // may vary or the place of its use (namesPlaceOfUse) or starts an insertion into a stream, is an operation whose
-  // operands the operators around each use take apart (isOperationBody), or names another of objects whose text is such
+  // operands the operators around each use take apart (isOperationBody) or a value that the conversion makes no constant of
+  // (constantText, but for one that other macros may make string literals), or names another of objects whose text is such
   // a value, or calls a function-like macro (functions, where given) whose text is, in turn.
   // A string's text, a qualified name and spliced text (a type, storage words: SIMD_T in Bullet's `#define SIMD_T_SIZE
   // sizeof(SIMD_T)`, a constant) are none.
@@ -1109,8 +1268,10 @@
   {
     if (isStringLiterals(text) || isQualifiedName(text))
       return false;
-    if (readsMemberOrElement(text) || isStreamInsertionBody(text) || namesPlaceOfUse(text) || isOperationBody(text) || isVoidValue(text) ||
-        (functionMacroNames && callsFunction(text, *functionMacroNames)) || (varyingNames && namesVaryingValue(text, *varyingNames)))
+    if (readsMemberOrElement(text) || isStreamInsertionBody(text) || namesPlaceOfUse(text) || isOperationBody(text) ||
+        isVoidValue(text) || (functionMacroNames && callsFunction(text, *functionMacroNames)) ||
+        (varyingNames && namesVaryingValue(text, *varyingNames)) ||
+        (!isSplicedMacroBody(text) && !constantText(text, false).isValue() && !mayBeStringLiterals(text)))
       return true;
     return depth < 8 && (namesMacroOfNoConstant(text, std::string(), objects, functionMacroNames, varyingNames, depth + 1, functions) ||
                          (functions && callsMacroOfNoConstant(text, *functions, objects, functionMacroNames, varyingNames, depth + 1)));

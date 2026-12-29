@@ -7,7 +7,7 @@
 
 private const auto COUNT = 3;
 // macro written out at its uses: NOT_A_MACRO
-// TODO(kpp) macro: #define KIND_REPR : unsigned char
+// macro written out at its uses: KIND_REPR
 // macro written out at its uses: END_ENTRY
 // macro written out at its uses: LOOP_PAIRS_END
 
