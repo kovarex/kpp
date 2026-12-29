@@ -1,0 +1,134 @@
+// spec: a base clause may ask of its own class what does not depend on its bases: what the class itself declares, as the order of declarations does not matter (C++: not before the class is complete), its pointers and references, its name, given on to a base (CRTP) that asks about it in its functions alone, and whether it is a class or the same as another one; an explicit specialization for it is taken without asking what a partial one requires of it; a question about a class that only names it is one about that other class; an enumerator is asked for alone, not with those beside it, which may need the complete class; the class's own code may name there the class or the class template that is its base, which is the same around it, and ask which function takes a pointer to its class, where that is no other one with its bases; a function template takes a reference to the class
+template<i32 N> struct Num
+{
+  static constexpr i32 value = N;
+  i8 field[N];
+};
+template<typename D> struct Counted
+{
+  i32 size() const { return i32(sizeof(D)); }
+  i32 count() const { return static_cast<const D&>(this).own + D::value; }
+};
+template<typename X, typename Y> constexpr bool same = false;
+template<typename X> constexpr bool same<X, X> = true;
+template<typename X> concept HasOwn = requires { X::OWN; };
+template<typename X> concept HasStep = requires (X& x) { x.step(); };
+template<typename... Ts> struct Pack
+{
+  static constexpr i32 count = i32(sizeof...(Ts));
+};
+
+struct Constant : Num<Constant::OWN>
+{
+  static constexpr i32 OWN = 3;
+};
+struct Asked : Num<(HasOwn<Asked> ? 4 : 1) + (HasStep<Asked> ? 1 : 0)>
+{
+  static constexpr i32 OWN = 3;
+  i32 step() const { return 1; }
+};
+struct Enumerated : Num<i32(Enumerated::Kind::Last)>
+{
+  enum class Kind : u8 { First, Last, Size = u8(sizeof(Enumerated)) + 4 };
+};
+enum class Width { NARROW = 2, WIDE = i32(sizeof(Narrow)) + 7 };
+struct Narrow : Num<i32(Width::NARROW)> {};
+struct Pointed : Num<i32(sizeof(Pointed*)) / i32(sizeof(void*)) + (same<Pointed*, Pointed*> ? 1 : 0)> {};
+struct Listed : Num<Pack<Listed, Listed&, const Listed*>::count> {};
+struct Both : Counted<Both>, Num<(same<Both, Listed> ? 1 : 2)>
+{
+  i32 own = 5;
+};
+
+template<typename T> struct Row : Counted<Row<T>>, Num<Row<T>::WIDTH>
+{
+  static constexpr i32 WIDTH = i32(sizeof(T));
+  i32 own = 7;
+};
+
+struct Unit
+{
+  i16 x = 0;
+  i16 y = 0;
+};
+struct Computed : Num<Computed::compute()>
+{
+  using Row = Unit;
+  static constexpr i32 compute()
+  {
+    Row row;
+    return i32(sizeof(row)) + i32(sizeof(Unit)) + row.x;
+  }
+};
+template<typename X> concept HasTag = requires { typename X::Tag; };
+template<typename X> struct Traits { static constexpr i32 count = 1; };
+template<typename X> requires HasTag<X> struct Traits<X> { static constexpr i32 count = 2; };
+template<typename X> constexpr i32 rank = 1;
+template<typename X> requires HasTag<X> constexpr i32 rank<X> = 2;
+struct Special;
+template<> struct Traits<Special> { static constexpr i32 count = 5; };
+template<> constexpr i32 rank<Special> = 4;
+struct Special : Num<Traits<Special>::count + rank<Special>> {};
+
+struct Aliased : Aliased::Base
+{
+  using Base = Num<3>;
+};
+struct Naming : Num<Naming::count()>, Unit
+{
+  static constexpr i32 count()
+  {
+    Num<3> num;
+    Unit unit;
+    return i32(sizeof(num)) + i32(sizeof(Unit)) + Num<2>::value + unit.y;
+  }
+};
+constexpr i32 taking(const Num<7>*) { return 2; }
+constexpr i32 taking(const void*) { return 3; }
+struct Taken : Num<Taken::count()>
+{
+  static constexpr i32 count() { return taking((Taken*)nullptr); }
+};
+template<typename U> void look(const U&);
+template<typename U> void pass(U&&);
+template<typename X> concept Seen = requires (X& x) { look(x); pass(x); };
+struct Shown : Num<(Seen<Shown> ? 4 : 1)>, Unit {};
+template<typename T> struct Around
+{
+  template<i32 N> struct Part
+  {
+    T field[N];
+  };
+  struct Own : Part<Own::count()>
+  {
+    static constexpr i32 count() { return i32(sizeof(Part<2>)) + 1; }
+  };
+};
+
+struct Next : Num<Holder::value + 1> {};
+struct Holder : Num<6>
+{
+  Next* next = nullptr;
+  Next* step(Next& n) { return &n; }
+};
+
+i32 main()
+{
+  std::println(Constant::value, " ", Asked::value, " ", Enumerated::value, " ", Pointed::value, " ", Listed::value);
+  std::println(i32(Enumerated::Kind::Size), " ", Narrow::value, " ", i32(Width::WIDE));
+  Both both;
+  Row<i16> row;
+  std::println(both.size(), " ", both.count(), " ", row.size(), " ", row.count(), " ", sizeof(Constant), " ", sizeof(Asked));
+  Next next;
+  Holder holder;
+  std::println(Next::value, " ", sizeof(Next), " ", holder.step(next) == &next, " ", Computed::value, " ", Special::value);
+  std::println(Aliased::value, " ", Naming::value, " ", sizeof(Around<i16>::Own), " ", Taken::value, " ", Shown::value);
+  struct Local : Counted<Local>, Num<Local::WIDTH + (same<Local, Special> ? 1 : 2)>
+  {
+    static constexpr i32 WIDTH = 4;
+    i32 own = 1;
+  };
+  Local local;
+  std::println(Local::value, " ", local.size(), " ", local.count());
+  return 0;
+}

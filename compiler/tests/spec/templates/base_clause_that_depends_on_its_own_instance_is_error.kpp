@@ -1,0 +1,95 @@
+// spec: an instance of a class template is not complete in its own base clause either: one that depends on what the instance inherits or on its size is an error at the template, which names the instance, whoever asks for it first: the instance by its name or as This, a class that derives from it (CRTP), an instance of the class whose clause it is, or a class that a template's function declares. One that nothing looks into is not checked
+// found by generated programs (2026-12-28): kpp read the clause within the clause without an end, or gave the instance the base that the answer one level deeper gave, silently
+// error: base_clause_that_depends_on_its_own_instance_is_error.kpp:24: error: the base clause of NamedOf<int8> depends on NamedOf<int8> itself: a class is not complete in its own base clause
+// error: base_clause_that_depends_on_its_own_instance_is_error.kpp:25: error: the base clause of NumberOf<int8> depends on NumberOf<int8> itself: a class is not complete in its own base clause
+// error: base_clause_that_depends_on_its_own_instance_is_error.kpp:26: error: the base clause of ByThisOf<int8> depends on ByThisOf<int8> itself: a class is not complete in its own base clause
+// error: base_clause_that_depends_on_its_own_instance_is_error.kpp:27: error: the base clause of TypedOf<int8> depends on TypedOf<int8> itself: a class is not complete in its own base clause
+// error: base_clause_that_depends_on_its_own_instance_is_error.kpp:28: error: the base clause of DataOf<int8> depends on DataOf<int8> itself: a class is not complete in its own base clause
+// error: base_clause_that_depends_on_its_own_instance_is_error.kpp:29: error: the base clause of TwiceOf<int8> depends on TwiceOf<int8> itself: a class is not complete in its own base clause
+// error: base_clause_that_depends_on_its_own_instance_is_error.kpp:30: error: the base clause of AskedOf<int8> depends on AskedOf<int8> itself: a class is not complete in its own base clause
+// error: base_clause_that_depends_on_its_own_instance_is_error.kpp:33: error: the base clause of Sized<Derived> depends on Sized<Derived> itself: a class is not complete in its own base clause
+// error: base_clause_that_depends_on_its_own_instance_is_error.kpp:38: error: the base clause of Printed<Nameless> depends on Printed<Nameless> itself: a class is not complete in its own base clause
+// error: base_clause_that_depends_on_its_own_instance_is_error.kpp:47: error: the base clause of Inner<int8> depends on Inner<int8> itself: a class is not complete in its own base clause
+// error: base_clause_that_depends_on_its_own_instance_is_error.kpp:52: error: the base clause of Local depends on Local itself: a class is not complete in its own base clause
+// error: base_clause_that_depends_on_its_own_instance_is_error.kpp:68: error: the base clause of Drawn depends on Drawn itself: a class is not complete in its own base clause
+template<i32 N> struct Num
+{
+  static constexpr i32 value = N;
+  enum { number = N };
+  using Type = i8;
+  i8 data;
+};
+template<typename X> concept HasValue = requires { X::value; };
+
+template<typename T> struct NamedOf : Num<NamedOf<T>::value + 1> {};
+template<typename T> struct NumberOf : Num<i32(NumberOf<T>::number) + 1> {};
+template<typename T> struct ByThisOf : Num<This::value + 1> {};
+template<typename T> struct TypedOf : Num<i32(sizeof(typename TypedOf<T>::Type))> {};
+template<typename T> struct DataOf : Num<i32(sizeof(DataOf<T>::data))> {};
+template<typename T> struct TwiceOf : Num<TwiceOf<T>::value + i32(sizeof(typename TwiceOf<T>::Type))> {};
+template<typename T> struct AskedOf : Num<(HasValue<AskedOf<T>> ? 2 : 1)> {};
+template<typename T> struct NoneLooksInto : Num<NoneLooksInto<T>::value + 1> {};
+
+template<typename D> struct Sized : Num<i32(sizeof(D))> {};
+struct Derived : Sized<Derived>
+{
+  i32 count = 1;
+};
+template<typename D> struct Printed : Num<(HasValue<D> ? 2 : 1)> {};
+struct Named : Printed<Named> // (what it declares itself is found)
+{
+  static constexpr i32 value = 1;
+};
+struct Nameless : Printed<Nameless> {};
+
+template<typename T> struct Around
+{
+  struct Inner : Num<(HasValue<Inner> ? 2 : 1)> {};
+};
+
+template<typename T> i32 function()
+{
+  struct Local : Num<(HasValue<Local> ? 2 : 1)> {};
+  Local local;
+  return i32(sizeof(local));
+}
+
+namespace shapes
+{
+struct Shape { static constexpr i32 SIDES = 4; };
+struct Plain { static constexpr i32 SIDES = 0; };
+constexpr bool isShape(const Shape*) { return true; }
+}
+constexpr bool isShape(const void*) { return false; }
+template<bool, typename X, typename> struct Pick { using Type = X; };
+template<typename X, typename Y> struct Pick<false, X, Y> { using Type = Y; };
+template<typename T> i32 drawn()
+{
+  struct Drawn : Pick<isShape((Drawn*)nullptr), shapes::Plain, shapes::Shape>::Type {};
+  return Drawn::SIDES;
+}
+
+i32 main()
+{
+  NamedOf<i8> named;
+  NumberOf<i8> number;
+  ByThisOf<i8> byThis;
+  TypedOf<i8> typed;
+  DataOf<i8> data;
+  TwiceOf<i8> twice;
+  (void)named;
+  (void)number;
+  (void)byThis;
+  (void)typed;
+  (void)data;
+  (void)twice;
+  Num<(HasValue<AskedOf<i8>> ? 2 : 1)> asked;
+  Derived derived;
+  Named named2;
+  Nameless nameless;
+  (void)nameless;
+  Around<i8>::Inner inner;
+  (void)inner;
+  NoneLooksInto<i8>* none = nullptr;
+  return asked.value + derived.count + named2.value + function<i8>() + drawn<i8>() + i32(none == nullptr);
+}

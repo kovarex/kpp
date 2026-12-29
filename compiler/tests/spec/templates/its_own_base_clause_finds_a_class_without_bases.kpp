@@ -1,0 +1,126 @@
+// spec: in its own base clause a class has no bases yet, as in C++: it has no member that it does not declare itself, it converts to no base, and argument-dependent lookup finds nothing through one; the class gets the bases that these answers pick wherever they do not change them, whoever asks first, so a mixin may pick by what its class declares
+// found by generated programs (2026-12-28): the compile of a class whose base an overload for pointers to that base picks, Square here, had no end
+template<bool C, typename X, typename Y> struct Pick { using Type = X; };
+template<typename X, typename Y> struct Pick<false, X, Y> { using Type = Y; };
+template<bool C, typename X, typename Y> using If = typename Pick<C, X, Y>::Type;
+template<i32 N> struct Num
+{
+  static constexpr i32 value = N;
+  i8 field[N];
+};
+struct Plain { static constexpr i32 IS = 1; };
+
+template<typename T> concept HasName = requires { T::NAME; };
+template<typename T> concept HasStep = requires (T& t) { t.step(); };
+template<typename T> concept Named = HasName<T> || HasStep<T>;
+template<typename D> struct WithName
+{
+  static constexpr i32 IS = 2;
+  i32 twice() const { return D::NAME * 2; }
+};
+template<typename D> struct WithStep
+{
+  static constexpr i32 IS = 3;
+  i32 step(i32 n) const { return n + 1; }
+};
+template<typename D> struct Printable : Pick<HasName<D>, WithName<D>, Plain>::Type {};
+template<typename D> struct Movable : Pick<HasStep<D>, WithStep<D>, Pick<Named<D>, Plain, Num<4>>::Type>::Type {};
+
+i32 asked() { return i32(HasName<Item>) + i32(HasStep<Item>) * 10; }
+struct Item : Printable<Item>
+{
+  static constexpr i32 NAME = 5;
+};
+struct Other : Printable<Other> {};
+struct Both : Printable<Both>, Movable<Both>
+{
+  static constexpr i32 NAME = 7;
+};
+struct Neither : Movable<Neither> {};
+
+namespace shapes
+{
+  struct Shape { static constexpr i32 IS = 6; };
+  constexpr i32 drawn(const Shape*) { return 2; }
+  struct Mark {};
+  constexpr i32 marked(Mark, const void*) { return 5; }
+  constexpr bool isShape(const Shape*) { return true; }
+  constexpr bool isShape(const void*) { return false; }
+}
+struct Kind
+{
+  constexpr bool isShape(const shapes::Shape*) const { return true; }
+  constexpr bool isShape(const void*) const { return false; }
+};
+struct Dot : Pick<shapes::isShape((Dot*)nullptr), shapes::Shape, Num<2>>::Type {};
+struct Line : Pick<Kind{}.isShape((Line*)nullptr), shapes::Shape, Num<3>>::Type {};
+constexpr i32 drawn(const void*) { return 1; }
+constexpr i32 kind(const shapes::Shape*) { return 2; }
+constexpr i32 kind(const void*) { return 1; }
+struct Round : Num<drawn((Round*)nullptr)> {};
+struct Square : Pick<(kind((Square*)nullptr) == 2), shapes::Shape, Num<kind((Square*)nullptr) + 2>>::Type {};
+struct Circle : shapes::Shape, Num<4> {};
+struct Outline { implicit Outline(const shapes::Shape&) {} };
+constexpr void takes(const shapes::Shape&) {}
+constexpr void takesCopy(shapes::Shape) {}
+constexpr void takesOutline(Outline) {}
+template<typename T> concept Passed = requires (T& t) { takes(t); } || requires (T& t) { takesCopy(t); } || requires (T& t) { takesOutline(t); };
+struct Dash : Num<(Passed<Dash> ? 2 : 3)> {};
+struct Marked : Num<marked(shapes::Mark{}, (Marked*)nullptr)> {};
+constexpr bool isShape(const shapes::Shape*) { return true; }
+constexpr bool isShape(const void*) { return false; }
+
+template<typename T> constexpr auto count()
+{
+  if constexpr (HasStep<T>)
+    return i64(2);
+  else
+    return i8(1);
+}
+struct Counted : Num<i32(sizeof(count<Counted>()))> {};
+template<typename T> struct Row : Num<(HasStep<Row<T>> ? 5 : 6)> {};
+
+constexpr bool FIRST = HasStep<Early<i8>>;
+template<bool C> struct Direct : Num<7> { void step() {} };
+template<> struct Direct<false> : Num<8> {};
+template<typename T> struct Early : Direct<HasStep<Early<T>>> {};
+struct Yes { static constexpr bool IS = true; };
+struct No { static constexpr bool IS = false; };
+Yes marks(shapes::Mark);
+No marks(...);
+struct WithMark
+{
+  static constexpr i32 value = 10;
+  implicit operator shapes::Mark() const { return {}; }
+};
+template<typename D> auto baseOf() -> Pick<decltype(marks(std::declval<D&>()))::IS, WithMark, Num<6>>::Type*;
+template<typename T> struct Target;
+template<typename T> struct Target<T*> { using Type = T; };
+struct Comma : Target<decltype(baseOf<Comma>())>::Type {};
+
+template<typename T> void print()
+{
+  struct Drawn : If<isShape((Drawn*)nullptr), shapes::Shape, Num<5>> {};
+  std::println(Drawn::value, " ", sizeof(Drawn), " ", isShape((Drawn*)nullptr));
+}
+
+i32 main()
+{
+  Item item;
+  std::println(Item::IS, " ", item.twice(), " ", Other::IS, " ", asked());
+  Both both;
+  Movable<Both>& movable = both;
+  std::println(both.twice(), " ", movable.IS, " ", Neither::value, " ", sizeof(Neither));
+  std::println(Round::value, " ", drawn((Round*)nullptr), " ", Square::value, " ", drawn((Circle*)nullptr), " ", kind((Circle*)nullptr));
+  std::println(Counted::value, " ", i32(count<Counted>()), " ", Row<i8>::value, " ", HasStep<Row<i8>>);
+  struct Local : Num<(HasStep<Local> ? 2 : 3)> {};
+  std::println(Local::value, " ", sizeof(Local), " ", HasStep<Local>);
+  struct Drawn : If<isShape((Drawn*)nullptr), shapes::Shape, Num<4>> {};
+  std::println(Drawn::value, " ", sizeof(Drawn), " ", isShape((Drawn*)nullptr));
+  print<i8>();
+  std::println(Marked::value, " ", FIRST, " ", Early<i8>::value, " ", sizeof(Early<i8>));
+  std::println(Dot::value, " ", shapes::isShape((Dot*)nullptr), " ", Line::value, " ", Kind{}.isShape((Line*)nullptr));
+  std::println(Dash::value, " ", Passed<Dash>, " ", Passed<Circle>);
+  std::println(Comma::value, " ", decltype(marks(std::declval<Comma&>()))::IS);
+  return 0;
+}

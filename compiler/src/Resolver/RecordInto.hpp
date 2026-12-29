@@ -7,6 +7,7 @@ struct RecordInto
 {
   explicit RecordInto(Dependencies* into) : target(into), saved(recordingInto)
   {
+    ++depth;
     if (!recordingDependencies)
     {
       target = nullptr; // nothing is recorded, and recordingInto stays null
@@ -25,6 +26,7 @@ struct RecordInto
   }
   ~RecordInto()
   {
+    --depth;
     if (!recordingDependencies)
       return;
     recordingInto = saved;
@@ -37,6 +39,7 @@ struct RecordInto
   }
   RecordInto(const RecordInto&) = delete;
 
+  static inline thread_local uint32_t depth = 0; // how many of them this thread is in, recording or not: whether two reads belong to one result
   Dependencies* target;
   DependencyList* saved;
   DependencyList part;

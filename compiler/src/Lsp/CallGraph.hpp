@@ -686,20 +686,26 @@ struct CallGraph
 
   // The function that a virtual call of f runs on an object whose class is c: the one c declares, else the nearest base's
   // that overrides it; null when c has none.
-  Decl* finalOverrider(ClassDecl* c, FunctionDecl* f, int depth = 0)
+  Decl* finalOverrider(ClassDecl* c, FunctionDecl* f)
   {
-    if (!c || depth > 32)
-      return nullptr;
-    for (Decl* m : c->members)
-      if (m->kind == NodeKind::FunctionDecl && !(m->flags & DF_Static) &&
-          (this->canonical(m) == f || this->server.sameVirtualFunction(this->global, f, static_cast<FunctionDecl*>(m))))
-        return this->canonical(m);
     ClassDecl* owner = this->ownerOf(f);
-    for (const ClassDecl::Base& b : c->bases)
-      if (ClassDecl* base = b.type && b.type->kind == NodeKind::NamedType ? this->definedClass(static_cast<NamedType*>(b.type)->resolved) : nullptr;
-          base && this->isOrDerives(base, owner))
-        if (Decl* found = this->finalOverrider(base, f, depth + 1))
-          return found;
+    std::vector<ClassDecl*> pending{c}; // (the next one last)
+    std::unordered_set<ClassDecl*> seen; // (each once: class templates may derive from one another)
+    while (!pending.empty())
+    {
+      c = pending.back();
+      pending.pop_back();
+      if (!c || !seen.insert(c).second)
+        continue;
+      for (Decl* m : c->members)
+        if (m->kind == NodeKind::FunctionDecl && !(m->flags & DF_Static) &&
+            (this->canonical(m) == f || this->server.sameVirtualFunction(this->global, f, static_cast<FunctionDecl*>(m))))
+          return this->canonical(m);
+      for (size_t i = c->bases.size(); i-- > 0;)
+        if (Type* b = c->bases[i].type; b && b->kind == NodeKind::NamedType)
+          if (ClassDecl* base = this->definedClass(static_cast<NamedType*>(b)->resolved); base && this->isOrDerives(base, owner))
+            pending.push_back(base);
+    }
     return nullptr;
   }
 
@@ -2902,20 +2908,26 @@ struct CallGraph
 
     // Whether a class instance has another instance among its bases: a template that derives from an instance of itself
     // (`Tuple<H, T...> : Tuple<T...>`).
-    bool hasBase(ClassDecl* c, const Ty* t, const Ty* base, int depth = 0)
+    bool hasBase(ClassDecl* c, const Ty* t, const Ty* base)
     {
-      TemplateArgs own = this->argumentsOf(t, c);
-      if (depth > 32 || (own.empty() && !instanceParamsOf(c).empty()))
-        return false;
-      for (const ClassDecl::Base& b : c->bases)
-        if (const Ty* type = !b.type ? nullptr : own.empty() ? this->g.global.typeOfAst(b.type, c) : this->g.global.typeOfAstIn(b.type, c, own))
-        {
-          type = this->bare(type);
-          if (type == base)
-            return true;
-          if (ClassDecl* x = this->g.classOf(type); x && this->hasBase(x, type, base, depth + 1))
-            return true;
-        }
+      std::vector<std::pair<ClassDecl*, const Ty*>> pending{{c, t}}; // (each once: a program with an error may have a class that is its own base)
+      std::unordered_set<const Ty*> met{t};
+      for (size_t i = 0; i < pending.size() && pending.size() < 1024; ++i)
+      {
+        std::tie(c, t) = pending[i];
+        const TemplateArgs arguments = this->argumentsOf(t, c);
+        if (arguments.empty() && !instanceParamsOf(c).empty())
+          continue;
+        for (const ClassDecl::Base& b : c->bases)
+          if (const Ty* type = this->baseType(b, c, arguments))
+          {
+            type = this->bare(type);
+            if (type == base)
+              return true;
+            if (ClassDecl* x = this->g.classOf(type); x && met.insert(type).second)
+              pending.push_back({x, type});
+          }
+      }
       return false;
     }
 

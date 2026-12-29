@@ -895,17 +895,17 @@ auto GlobalScope::Impl::mayUse(const NamingClasses::Unnamed& u, FunctionDecl* fn
 
 auto GlobalScope::Impl::usesEnumeration(Scope* cls, const Scope* enumeration, int depth) -> bool
 {
-  if (!cls || cls->kind != ScopeKind::Class || depth > maxNestedLevels)
+  if (!cls || cls->kind != ScopeKind::Class)
     return false;
-  if (!cls->usingEnums.empty())
+  auto uses = [&](Scope* s)
   {
-    ensureUsingEnums(cls, depth);
-    if (cls->usingEnumState.load(std::memory_order_acquire) == 2 &&
-        std::find(cls->usingEnumScopes.begin(), cls->usingEnumScopes.end(), enumeration) != cls->usingEnumScopes.end())
-      return true;
-  }
-  ensureBases(cls, depth);
-  return std::any_of(cls->baseScopes.begin(), cls->baseScopes.end(), [&](Scope* b) { return usesEnumeration(b, enumeration, depth + 1); });
+    if (s->usingEnums.empty())
+      return false;
+    ensureUsingEnums(s, depth);
+    return s->usingEnumState.load(std::memory_order_acquire) == 2 &&
+           std::find(s->usingEnumScopes.begin(), s->usingEnumScopes.end(), enumeration) != s->usingEnumScopes.end();
+  };
+  return uses(cls) || anyBaseScope(cls, depth, uses);
 }
 
 auto GlobalScope::Impl::usingsOnPath(Scope* naming, Scope* owner, uint32_t symbol, std::vector<std::pair<UsingNameDecl*, Scope*>>& out,
@@ -1326,7 +1326,7 @@ auto GlobalScope::Impl::baseAccessibleAt(const Ty* derived, const Ty* base, Func
     ClassDecl* def = c->kind == TyKind::Class && !types.isDependent(c) ? classDefinition(c) : nullptr;
     std::vector<const Ty*> bases;
     std::vector<Access> accesses;
-    if (!def || !def->ownScope || way.size() > 64 || !directBases(c, def, bases, &accesses))
+    if (!def || !def->ownScope || way.size() > 64 || !directBases(c, def, bases, &accesses, {BaseQuestion::Of::Class, 0, base}))
       return true;
     way.push_back({c, def});
     bool found = false;
@@ -1429,7 +1429,7 @@ auto GlobalScope::Impl::closesConversion(const Ty* t, int depth) -> bool
     if (m && m->kind == NodeKind::FunctionDecl && (m->flags & DF_Conversion) && (m->access == Access::Private || m->access == Access::Protected))
       return true;
   std::vector<const Ty*> bases;
-  directBases(t, def, bases);
+  directBases(t, def, bases, nullptr, conversionsOfBases);
   return std::any_of(bases.begin(), bases.end(), [&](const Ty* b) { return closesConversion(types.unqualified(types.stripRef(b)), depth + 1); });
 }
 
@@ -1451,7 +1451,7 @@ auto GlobalScope::Impl::closesConvertedUncached(const Ty* t, int depth) -> bool
       return true;
   }
   std::vector<const Ty*> bases;
-  directBases(t, def, bases);
+  directBases(t, def, bases, nullptr, conversionsOfBases);
   return std::any_of(bases.begin(), bases.end(), [&](const Ty* b) { return closesConvertedUncached(types.unqualified(types.stripRef(b)), depth + 1); });
 }
 
@@ -1471,10 +1471,28 @@ auto GlobalScope::Impl::closesUses(const Ty* t) -> bool
   return closesMembers(classScopeOf(t)) || (!pointer && closesObject(t));
 }
 
-auto GlobalScope::Impl::closesArguments(Span<const Ty*> parameters, const std::vector<const Ty*>& given) -> bool
+auto GlobalScope::Impl::closesArguments(Span<const Ty*> parameters, const std::vector<const Ty*>& given, bool unevaluated) -> bool
 {
-  auto closes = [&](const Ty* t) { return closesUses(t); };
-  return std::any_of(given.begin(), given.end(), closes) || std::any_of(parameters.begin(), parameters.end(), closes);
+  std::vector<const Ty*> to; // (each element of a pack)
+  for (const Ty* p : parameters)
+    if (p && p->kind == TyKind::Pack)
+      to.insert(to.end(), p->args.begin(), p->args.end());
+    else
+      to.push_back(p);
+  for (size_t i = 0; i < (unevaluated ? to.size() : std::max(to.size(), given.size())); ++i)
+  {
+    const Ty* const parameter = i < to.size() ? to[i] : nullptr;
+    const Ty* const argument = i < given.size() ? given[i] : nullptr;
+    // (a base clause may ask for `take(own)` with a `take(const U&)`, which needs nothing of Own)
+    if (!takenAsItIs(argument, parameter) && (closesUses(argument) || closesUses(parameter)))
+      return true;
+  }
+  return false;
+}
+
+auto GlobalScope::Impl::takenAsItIs(const Ty* given, const Ty* to) -> bool
+{
+  return given && to && types.unqualified(types.stripRef(given)) == types.unqualified(types.stripRef(to)) && (to->isReference() || !given->isReference());
 }
 
 auto GlobalScope::Impl::usedUnnamed(const Ty* given, const Ty* to, bool direct, std::vector<NamingClasses::Unnamed>& out, int depth) -> void
@@ -1487,8 +1505,8 @@ auto GlobalScope::Impl::usedUnnamed(const Ty* given, const Ty* to, bool direct, 
     return; // (numbers and enumerations alone)
   if (mentionsUnknown(given) || mentionsUnknown(to))
     return;
-  if (from == target && (to->isReference() || !given->isReference()))
-    return; // (bound to the object, or the object itself, [dcl.init] 17.6.1: its class is not looked into)
+  if (takenAsItIs(given, to))
+    return; // (its class is not looked into)
   const Ty* pointer = types.decay(from); // (an array: the pointer to its first element)
   if (pointer->kind == TyKind::Pointer && target->kind == TyKind::Pointer && pointer->inner && target->inner)
   {
@@ -1576,7 +1594,7 @@ auto GlobalScope::Impl::basesOfClass(const Ty* t, const Decl* cls) -> std::vecto
     }
     ClassDecl* def = types.isDependent(c) ? nullptr : classDefinition(c);
     std::vector<const Ty*> bases;
-    if (def && directBases(c, def, bases))
+    if (def && directBases(c, def, bases, nullptr, {BaseQuestion::Of::Scoped, 0, cls->ownScope}))
       for (const Ty* b : bases)
         self(self, b, depth + 1);
   };
@@ -1782,22 +1800,21 @@ auto GlobalScope::Impl::declaresVirtual(ClassDecl* c, bool record) -> bool
   return false;
 }
 
-auto GlobalScope::Impl::polymorphicBaseOf(ClassDecl* c, int depth, bool record) -> ClassDecl*
+auto GlobalScope::Impl::polymorphicBaseOf(ClassDecl* c, bool record) -> ClassDecl*
 {
-  if (depth > maxNestedLevels || !c->ownScope)
+  if (!c->ownScope)
     return nullptr;
+  auto polymorphic = [&](Scope* s)
+  {
+    return s->owner && s->owner->kind == NodeKind::ClassDecl && declaresVirtual(static_cast<ClassDecl*>(s->owner), record);
+  };
   // The bases as lookups link them (`Leaf<A>...`: Leaf), never what the walk of a base's own class wrote on its names
   // (`resolved`), which runs before or after this question on another thread: a struct deriving from a polymorphic class
   // through a class defined further on was an error or none by the walks' order (until 2026-11-29).
   ensureBases(c->ownScope, 0);
   for (Scope* s : c->ownScope->baseScopes)
-  {
-    if (!s->owner || s->owner->kind != NodeKind::ClassDecl)
-      continue;
-    auto* d = static_cast<ClassDecl*>(s->owner);
-    if (declaresVirtual(d, record) || polymorphicBaseOf(d, depth + 1, record))
-      return d;
-  }
+    if (s->owner && s->owner->kind == NodeKind::ClassDecl && (polymorphic(s) || anyBaseScope(s, 1, polymorphic)))
+      return static_cast<ClassDecl*>(s->owner);
   return nullptr;
 }
 
@@ -1846,7 +1863,7 @@ auto GlobalScope::Impl::structRule(Span<Decl*> decls, std::vector<std::string>& 
       for (const ClassDecl::Base& b : c->bases)
         privateBase = privateBase || b.access == Access::Private || b.access == Access::Protected;
       bool isVirtual = declaresVirtual(c);
-      bool byBase = !isVirtual && polymorphicBase(c, 0);
+      bool byBase = !isVirtual && polymorphicBaseOf(c);
       n[2] += privateMember;
       n[3] += privateBase;
       n[4] += isVirtual;
@@ -2063,6 +2080,7 @@ auto GlobalScope::Impl::noteOwnSizeAsked(const Ty* t, bool underlying) -> bool
   for (const EnumeratorValues* f = enumeratorValues; f; f = f->outer)
     if (f->type == t && f->at && !f->e->underlying && !f->e->isClass)
     {
+      goRound(f->level);
       noteOwnSize(f->at, t, underlying, f->level);
       return true;
     }
@@ -2679,6 +2697,8 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
     // `enum Kind { LIMIT = 8, B = Pick<Row<i32, 8>>::VALUE };` for `struct Pick<Row<T, LIMIT>>`. Until 2026-12-29 B was found with
     // it, by the primary template, and kept so for every template argument and array bound, while the code generator had the
     // specialization's value, silently (spec templates/enumerator_that_asks_for_the_match_that_asks_for_its_enumeration).
+    // So is one that a base clause asks for: another one may need the class, `enum class Kind { ONE = 1, SIZE = sizeof(Own) };` for
+    // `struct Own : Num<i32(Kind::ONE)>`.
     struct Alone
     {
       explicit Alone(EnumeratorValues of) : values(std::move(of)) { enumeratorValues = &values; }
@@ -2689,7 +2709,7 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
       EnumeratorValues values;
     };
     std::optional<Alone> alone;
-    if (!beingFound && plain && matchesUnderWay && lastThatReachesOut(e))
+    if (!beingFound && plain && (matchesUnderWay || !basesInProgress.empty()) && lastThatReachesOut(e))
       beingFound = &alone.emplace(EnumeratorValues{e, enumType, {}, enumeratorValues, cachedLevels}).values;
     if (beingFound)
     {
@@ -2922,21 +2942,7 @@ auto GlobalScope::Impl::classBasesOf(const Ty* cls, ClassDecl*& def, int depth) 
   if (!d || d->kind != NodeKind::ClassDecl || !static_cast<ClassDecl*>(d)->isDefinition)
     return out;
   def = static_cast<ClassDecl*>(d);
-  Subst subst = substFor(cls);
-  const Subst* sp = subst.empty() ? nullptr : &subst;
-  for (const ClassDecl::Base& b : def->bases)
-  {
-    DeclContext dc;
-    declContextFor(def, dc);
-    TypeContext ctx2{dc.scope, &dc.params, sp, def->file ? def->file->tokens : nullptr, def->file ? def->file->text : std::string_view()};
-    const Ty* bt = convertType(b.type, ctx2, depth + 1);
-    if (bt && bt->kind == TyKind::Pack)
-      for (const Ty* element : bt->args)
-        out.push_back(element);
-    else
-      out.push_back(bt);
-  }
-  return out;
+  return directBaseInstances(cls, def->ownScope, depth + 1);
 }
 
 auto GlobalScope::Impl::classDeclaredPolymorphic(const Ty* cls, int depth) -> bool

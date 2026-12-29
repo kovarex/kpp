@@ -622,7 +622,7 @@ auto codegen::Emitter::debugMethodText(const Ty* cls, ClassDecl* c, FunctionDecl
       ClassDecl* tc = t->decl ? classDef(t->decl, nullptr) : nullptr;
       if (!tc)
         return nullptr;
-      for (const Ty* b : basesOf(tc, global.classArgsOf(canonicalClass(t, nullptr)), nullptr))
+      for (const Ty* b : basesOf(canonicalClass(t, nullptr), nullptr))
         if (int inBase = b && isClass(b) && structFor(b, nullptr).polymorphic ? slotKeyed(structFor(b, nullptr), key) : -1;
             inBase >= 0 && structFor(b, nullptr).vtables[0].slots[inBase].result == result)
         {

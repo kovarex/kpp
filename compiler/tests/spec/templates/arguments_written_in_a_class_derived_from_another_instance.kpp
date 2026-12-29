@@ -1,0 +1,61 @@
+// spec: the arguments written after a name that a base has are those of the code that writes them, whatever the base's own are: `Num<N>` in `struct Inner : Num<7>` of `template<i32 N> struct Num` is Num<3> in Num<3>::Inner, and a member template of the base, `Of<N>`, is Num<7>::Of<3>; in a type and in an expression, an alias template's, a pack's, a function's; clang and g++ print the same
+// found by a look at each place that asks for a base's arguments (until 2026-12-29 N was the base's there: Num<7> and Num<7>::Of<7>, silently)
+template<i32 N> struct Num
+{
+  static constexpr i32 value = N;
+  template<i32 M> struct Of
+  {
+    static constexpr i32 value = N * 10 + M;
+    i32 get() const { return N * 10 + M; }
+  };
+  template<i32 M> using To = Num<M>;
+  template<i32 M> static i32 both() { return N * 10 + M; }
+  i32 get() const { return N; }
+
+  struct Inner : Num<7>
+  {
+    using Same = Num<N>;
+    using Part = Of<N>;
+    using Via = To<N>;
+    Num<N> num;
+    Of<N> of;
+
+    static void print()
+    {
+      const Num<N> local;
+      const Of<N> part;
+      std::println(Same::value, " ", Part::value, " ", Via::value, " ", local.get(), " ", part.get());
+      std::println(Num<N>::value, " ", Of<N>::value, " ", To<N>::value, " ", Num<N>().get(), " ", Of<N>().get(), " ", To<N>().get());
+      std::println(Num<N>{}.get(), " ", Of<N>{}.get(), " ", This::both<N>(), " ", sizeof(Pair<N>), " ", Num::value);
+    }
+  };
+  template<i32 M> struct Pair
+  {
+    i8 field[N * 10 + M];
+  };
+};
+
+template<typename... Ts> struct List
+{
+  static constexpr i32 count = i32(sizeof...(Ts));
+  template<typename... Us> struct With
+  {
+    static constexpr i32 count = i32(sizeof...(Ts)) * 10 + i32(sizeof...(Us));
+  };
+  struct Inner : List<i8>
+  {
+    using Same = List<Ts...>;
+    using All = With<Ts...>;
+    static constexpr i32 one = List<Ts..., Ts...>::count;
+  };
+};
+
+i32 main()
+{
+  Num<3>::Inner::print();
+  Num<3>::Inner inner;
+  std::println(inner.num.get(), " ", inner.of.get(), " ", inner.get());
+  using Inner = List<i8, i16, i32>::Inner;
+  std::println(Inner::Same::count, " ", Inner::All::count, " ", Inner::one, " ", Inner::count);
+  return 0;
+}

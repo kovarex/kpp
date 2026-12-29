@@ -1,0 +1,41 @@
+// spec: what C's `...` takes is copied only where the call is evaluated: in `sizeof`, `decltype`, `noexcept` and a requirement it takes an object whose class has a private or deleted copy constructor or a private destructor too, in a template as well ([conv.lval] 2)
+// found by generated programs (2026-12-29): "Shut::Shut is private, named in the function main", and a requirement that holds in C++ did not
+class Shut
+{
+public:
+  Shut() {}
+
+private:
+  Shut(const Shut&) {}
+};
+class Kept
+{
+public:
+  Kept() {}
+
+private:
+  ~Kept() {}
+};
+struct Single
+{
+  Single() = default;
+  Single(const Single&) = delete;
+};
+struct Open {};
+i8 take(...);
+i32 take(Open);
+template<typename T> constexpr i32 size = i32(sizeof(take(std::declval<T&>())));
+template<typename T> auto taken(T& value) -> decltype(take(value));
+template<typename T> concept Taken = requires (T& value) { take(value); };
+template<typename T> i32 both(T& value) { return i32(sizeof(take(value))) + i32(sizeof(taken(value))) + (Taken<T> ? 10 : 0) + (noexcept(take(value)) ? 100 : 0); }
+
+i32 main()
+{
+  Shut shut;
+  Single single;
+  Open open;
+  std::println(sizeof(take(shut)), " ", sizeof(take(std::declval<Kept&>())), " ", sizeof(take(single)), " ", sizeof(take(open)));
+  std::println(size<Shut>, " ", size<Kept>, " ", size<Single>, " ", size<Open>);
+  std::println(both(shut), " ", both(single), " ", both(open), " ", Taken<Kept>);
+  return 0;
+}

@@ -283,9 +283,14 @@ auto GlobalScope::Impl::thisOf(const FunctionDecl* f, const Ty* object) -> const
 
 auto GlobalScope::Impl::substFor(const Ty* classTy) -> Subst
 {
-  Subst s;
   if (classTy)
     lookInto(classTy); // (a declaration in it is read with them)
+  return argumentsOf(classTy);
+}
+
+auto GlobalScope::Impl::argumentsOf(const Ty* classTy) -> Subst
+{
+  Subst s;
   // (An enum of a class template's instance has the instance's arguments: `Flag<A>::Enum::True`.)
   if (!classTy || !classTy->decl || (classTy->kind != TyKind::Class && classTy->kind != TyKind::Enum))
     return s;
@@ -393,7 +398,8 @@ auto GlobalScope::Impl::ofTwoBases(const Ty* t, const NamePart& part, const Look
     if (instances.size() == 1)
       return false;
   }
-  const std::vector<const Ty*> bases = bare ? basesOfBareNames(t, cls, depth + 1) : directBaseInstances(t, cls, depth + 1);
+  const BaseQuestion question = memberOfBases(part.symbol);
+  const std::vector<const Ty*> bases = bare ? basesOfBareNames(t, cls, depth + 1, question) : directBaseInstances(t, cls, depth + 1, question);
   const auto isUsing = [](const Decl* d) { return d && d->kind == NodeKind::UsingNameDecl; };
   const auto mayBeType = [&](const Decl* d) { return isUsing(d) || (d && namesScope(d) && d->templateParams.empty()); };
   const auto oneType = [&]
@@ -455,8 +461,10 @@ auto GlobalScope::Impl::memberTypeOf(const Ty* t, uint32_t symbol, int depth, bo
   LocalStack params = baseClauseLocals(inside);
   ParsedFile* file = inside->owner->file;
   TypeContext ctx{inside->parent, &params, own.pairs.empty() ? nullptr : &own, file ? file->tokens : nullptr, file ? file->text : std::string_view()};
-  for (Type* b : inside->baseTypes)
+  std::optional<ClassBases> bases;
+  for (uint32_t i = 0; i < inside->baseTypes.size(); ++i)
   {
+    Type* b = inside->baseTypes[i];
     Type* named = b->kind == NodeKind::PackType ? static_cast<PackType*>(b)->pattern : b; // (a pack of bases: its pattern, `Ts` of `Ts...`)
     bool parameter = named->kind == NodeKind::NamedType && static_cast<NamedType*>(named)->name.parts.size() == 1 &&
                      !static_cast<NamedType*>(named)->name.parts[0].hasTemplateArgs;
@@ -465,9 +473,11 @@ auto GlobalScope::Impl::memberTypeOf(const Ty* t, uint32_t symbol, int depth, bo
     bool trait = named->kind == NodeKind::NamedType && typeTraitPart(static_cast<NamedType*>(named)->name, ctx.scope, ctx.locals, depth + 1);
     if (!parameter && !trait)
       continue; // a written class's members were found by the lookup above
-    for (const Ty* bt : baseInstances(b, ctx, depth + 1))
-      if (bt && bt->kind == TyKind::Class && bt != t)
-        if (const Ty* r = memberTypeOf(bt, symbol, depth + 1, orTemplate))
+    if (!bases)
+      bases = classBases(t, inside, depth + 1, memberOfBases(symbol));
+    for (const ClassBase& base : bases->list)
+      if (base.written == i && base.type && base.type->kind == TyKind::Class)
+        if (const Ty* r = memberTypeOf(base.type, symbol, depth + 1, orTemplate))
           return r;
   }
   return nullptr;
@@ -799,25 +809,24 @@ auto GlobalScope::Impl::instantiationOfBase(const Ty* t, Scope* cls, Scope* in, 
   };
   // (the kept bases: converted at each lookup, `Level<N> : Mix<typename Level<N - 1>::First, typename Level<N - 1>::Second>`
   // took twice as long for each N)
-  return within(unqualified ? basesOfBareNames(t, cls, depth + 1) : directBaseInstances(t, cls, depth + 1));
+  const BaseQuestion question{BaseQuestion::Of::Scoped, 0, in};
+  return within(unqualified ? basesOfBareNames(t, cls, depth + 1, question) : directBaseInstances(t, cls, depth + 1, question));
 }
 
-auto GlobalScope::Impl::basesOfBareNames(const Ty* t, Scope* cls, int depth) -> std::vector<const Ty*>
+auto GlobalScope::Impl::basesOfBareNames(const Ty* t, Scope* cls, int depth, const BaseQuestion& question) -> std::vector<const Ty*>
 {
-  LocalStack params = baseClauseLocals(cls);
+  const LocalStack params = baseClauseLocals(cls);
   if (!holdsTemplateParams(params))
-    return directBaseInstances(t, cls, depth);
-  Subst own = substFor(t);
-  ParsedFile* file = cls->owner->file;
-  TypeContext ctx{cls->parent, &params, own.pairs.empty() ? nullptr : &own, file ? file->tokens : nullptr, file ? file->text : std::string_view()};
+    return directBaseInstances(t, cls, depth, question);
+  // (The clause in the template's own terms, read as any: `struct Own : Num<Own::f()>` in a class template, whose f names Num, had
+  // no end)
+  std::vector<uint8_t> searched(cls->baseTypes.size());
+  for (const ClassBase& b : writtenBases(selfType(cls->owner), cls, depth, question).list)
+    searched[b.written] = !b.type || !types.isDependent(b.type);
   std::vector<const Ty*> bases;
-  for (Type* b : cls->baseTypes)
-  {
-    if (const Ty* written = convertType(b, TypeContext{cls->parent, &params, nullptr}, depth); written && types.isDependent(written))
-      continue;
-    const std::vector<const Ty*> made = baseInstances(b, ctx, depth);
-    bases.insert(bases.end(), made.begin(), made.end());
-  }
+  for (const ClassBase& b : classBases(t, cls, depth, question).list)
+    if (searched[b.written])
+      bases.push_back(b.type);
   return bases;
 }
 
@@ -831,13 +840,9 @@ auto GlobalScope::Impl::replaceableBySpecialisation(const Decl* d) -> bool
 
 auto GlobalScope::Impl::replaceableBefore(Scope* cls, Scope* in, int depth) -> bool
 {
-  if (!cls || cls == in || depth > maxNestedLevels || cls->baseTypes.empty())
+  if (!cls || cls == in)
     return false;
-  ensureBases(cls, depth);
-  for (Scope* b : cls->baseScopes)
-    if (b && b != cls && b != in && (replaceableBySpecialisation(b->owner) ? isBaseScope(in, b) : replaceableBefore(b, in, depth + 1)))
-      return true;
-  return false;
+  return anyBaseScope(cls, depth, [&](Scope* b) { return replaceableBySpecialisation(b->owner) && isBaseScope(in, b); }, true, {in});
 }
 
 auto GlobalScope::Impl::reachedAsFound(const Ty* t, Scope* cls, Scope* in, int depth) -> bool
@@ -847,7 +852,7 @@ auto GlobalScope::Impl::reachedAsFound(const Ty* t, Scope* cls, Scope* in, int d
   if (!cls || depth > maxNestedLevels || cls->baseTypes.empty() || !cls->owner)
     return false;
   ensureBases(cls, depth);
-  for (const Ty* bt : directBaseInstances(t, cls, depth + 1))
+  for (const Ty* bt : directBaseInstances(t, cls, depth + 1, {BaseQuestion::Of::Scoped, 0, in}))
   {
     Scope* bs = bt && bt->kind == TyKind::Class && bt->decl ? classScopeOf(bt) : nullptr;
     if (bs && std::find(cls->baseScopes.begin(), cls->baseScopes.end(), bs) != cls->baseScopes.end() && reachedAsFound(bt, bs, in, depth + 1))
@@ -863,6 +868,8 @@ auto GlobalScope::Impl::lookupThroughBaseInstances(const Ty* t, uint32_t symbol,
   Scope* cls = classScopeOf(t);
   if (!cls || cls->baseTypes.empty() || !cls->owner || l.found == Found::Dependent || l.absent)
     return; // (a false `when`'s name is no base's)
+  if (l.found != Found::No && l.foundIn != cls && linkedInClause(types.unqualified(t), cls, l.foundIn))
+    l = {};
   if (l.found != Found::No)
   {
     // Found in the class itself, in a base no specialisation can replace, or in the base t
@@ -900,7 +907,7 @@ auto GlobalScope::Impl::lookupThroughBaseInstances(const Ty* t, uint32_t symbol,
   // silently, where C++ calls another overload.
   if (l.found == Found::No)
     return;
-  for (const Ty* bt : directBaseInstances(t, cls, depth + 1))
+  for (const Ty* bt : directBaseInstances(t, cls, depth + 1, whetherBasesEnd))
     if (!bt || !bt->isKnown() || types.isDependent(bt) || mentionsUnknown(bt))
       return; // (a base not known yet may have it)
   l = Lookup{};
@@ -935,7 +942,7 @@ auto GlobalScope::Impl::lookupInBaseInstances(const Ty* t, Scope* cls, uint32_t 
   if (!cls || depth > maxNestedLevels || cls->baseTypes.empty() || !cls->owner)
     return false;
   bool any = false;
-  for (const Ty* bt : directBaseInstances(t, cls, depth + 1))
+  for (const Ty* bt : directBaseInstances(t, cls, depth + 1, memberOfBases(symbol)))
   {
     if (!bt || bt->kind != TyKind::Class || !bt->decl || bt == t || types.isDependent(bt))
       continue;
@@ -968,7 +975,7 @@ auto GlobalScope::Impl::instantiationsOfBase(const Ty* t, Scope* cls, Decl* prim
   }
   if (!cls || depth > maxNestedLevels || cls->baseTypes.empty() || !cls->owner)
     return;
-  for (const Ty* bt : directBaseInstances(t, cls, depth))
+  for (const Ty* bt : directBaseInstances(t, cls, depth, {BaseQuestion::Of::Instance, 0, primary}))
   {
     if (!bt || bt->kind != TyKind::Class || !bt->decl)
       continue;
@@ -992,18 +999,14 @@ auto GlobalScope::Impl::bindingMembersClass(const Ty* t, int depth) -> const Ty*
   for (Decl* m : membersRead(static_cast<ClassDecl*>(cs->owner)))
     if (m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef)) && !absentMember(m, own))
       return t;
-  LocalStack params = baseClauseLocals(cs);
-  ParsedFile* file = cs->owner->file;
-  TypeContext ctx{cs->parent, &params, own.pairs.empty() ? nullptr : &own, file ? file->tokens : nullptr, file ? file->text : std::string_view()};
   const Ty* found = nullptr;
-  for (Type* b : cs->baseTypes)
-    for (const Ty* bt : baseInstances(b, ctx, depth + 1))
-      if (const Ty* holder = bt && bt->kind == TyKind::Class ? bindingMembersClass(bt, depth + 1) : nullptr)
-      {
-        if (found)
-          return nullptr; // members in two bases: no binding
-        found = holder;
-      }
+  for (const Ty* bt : directBaseInstances(t, cs, depth + 1))
+    if (const Ty* holder = bt && bt->kind == TyKind::Class ? bindingMembersClass(bt, depth + 1) : nullptr)
+    {
+      if (found)
+        return nullptr; // members in two bases: no binding
+      found = holder;
+    }
   return found;
 }
 
@@ -1087,57 +1090,611 @@ auto GlobalScope::Impl::baseInstances(Type* b, const TypeContext& ctx, int depth
   return {bt};
 }
 
-auto GlobalScope::Impl::directBaseInstances(const Ty* t, Scope* cls, int depth) -> std::vector<const Ty*>
+auto GlobalScope::Impl::classBases(const Ty* t, Scope* cls, int depth, const BaseQuestion& question) -> ClassBases
 {
+  ClassBases bases = writtenBases(t, cls, depth, question);
+  if (t && cls && bases.known && !cls->baseTypes.empty())
+    lookInto(t);
+  if (asksItselfInClause(t))
+  {
+    // (one that is not known, for whoever asks: those that the clause gives would be told by who asked first)
+    bases.list.assign(1, {types.unknown(), 0});
+    bases.known = false;
+    return bases;
+  }
+  if (!t || bases.list.empty() || cls->basesLinked)
+    return bases;
+  const BasesEnd end = basesEnd(t);
+  if (end == BASES_NotKnown || end == BASES_Cycle)
+    std::erase_if(bases.list, [&](const ClassBase& b) { return closesBaseCycle(t, b.type); });
+  else if (end == BASES_Endless)
+  {
+    // (the way that basesEnd went: with two such bases each, there were 2^1024 ways. The last class on it has none: directBases has
+    // said its error before)
+    size_t next = 0;
+    while (next < bases.list.size() && !(classOfBase(bases.list[next]) && basesEndKnown(classOfBase(bases.list[next])) == BASES_Endless))
+      ++next;
+    bases.list.resize(next < bases.list.size() ? next + 1 : 0);
+  }
+  else if (end == BASES_Many)
+    bases.list.clear();
+  return bases;
+}
+
+auto GlobalScope::Impl::classOfBase(const ClassBase& b) -> const Ty*
+{
+  const Ty* base = b.type ? types.unqualified(b.type) : nullptr;
+  return base && base->kind == TyKind::Class && base->decl ? base : nullptr;
+}
+
+auto GlobalScope::Impl::directBaseInstances(const Ty* t, Scope* cls, int depth, const BaseQuestion& question) -> std::vector<const Ty*>
+{
+  std::vector<const Ty*> bases;
+  for (const ClassBase& b : classBases(t, cls, depth, question).list)
+    bases.push_back(b.type);
+  return bases;
+}
+
+auto GlobalScope::Impl::writtenBases(const Ty* t, Scope* cls, int depth, const BaseQuestion& question) -> ClassBases
+{
+  ClassBases out;
   if (!cls || cls->baseTypes.empty() || !cls->owner)
-    return {};
+    return out;
+  t = t ? types.unqualified(t) : nullptr;
   auto compute = [&](int at)
   {
-    Subst own = substFor(t);
+    for (size_t i = 0; i < basesInProgress.size(); ++i)
+      if (basesInProgress[i].type == t && basesInProgress[i].cls == cls)
+        return askedInItself(i, question, out);
+    const size_t reading = basesInProgress.size();
+    basesInProgress.push_back({t, cls, cachedLevels, question.of, RecordInto::depth});
+    Subst own = argumentsOf(t); // (its askers look into t: classBases, basesEnd)
     LocalStack params = baseClauseLocals(cls);
     ParsedFile* file = cls->owner->file;
     TypeContext ctx{cls->parent, &params, own.pairs.empty() ? nullptr : &own, file ? file->tokens : nullptr, file ? file->text : std::string_view()};
-    std::vector<const Ty*> bases;
-    for (Type* b : cls->baseTypes)
-      for (const Ty* bt : baseInstances(b, ctx, at))
-        bases.push_back(bt);
-    return bases;
+    for (uint32_t i = 0; i < cls->baseTypes.size(); ++i)
+      for (const Ty* bt : baseInstances(cls->baseTypes[i], ctx, at))
+        out.list.push_back({bt, i});
+    if (basesInProgress[reading].leftOut)
+    {
+      out.list.clear(); // (they rest on what is not there yet)
+      out.leftOut = true;
+    }
+    else if (!answersHold(out.list) || ((instanceSubstOf(cls->owner) || !holdsTemplateParams(params)) && linkedToOthers(cls, out.list)))
+      clauseAsksItself(t, cls); // (linkedToOthers last: to ask the questions again may link a class inside a function)
+    basesInProgress.pop_back();
+    if (out.leftOut)
+      noteQuestion(t, question);
   };
-  // (a static_assert's: its own, as memberConstant's)
-  const bool exact = exactLayoutOnly;
   const bool anyType = answersKept.load(std::memory_order_relaxed) && !declaredInFunction(cls->owner);
-  if ((exact && constHooks()) || !t || !t->isKnown() || (!anyType && (types.isDependent(t) || mentionsUnknown(t))))
-    return compute(depth + 1);
-  std::tuple<const Ty*, const Scope*, bool> key{t, cls, exact};
-  DirectBasesShard& shard = directBasesShards[(std::hash<const void*>()(t) >> 4) % std::size(directBasesShards)];
+  if (!t || !t->isKnown() || (!anyType && (types.isDependent(t) || mentionsUnknown(t))))
   {
+    const OrdinaryLayout ordinary;
+    const Restore level(cachedLevels);
+    ++cachedLevels; // (deeper than whoever asks: begunSince)
+    compute(depth + 1);
+    out.kept = false;
+    return out;
+  }
+  const std::pair<const Ty*, const Scope*> key{t, cls};
+  DirectBasesShard& shard = directBasesShards[(std::hash<const void*>()(t) >> 4) % std::size(directBasesShards)];
+  auto* kept = static_cast<const DirectBases*>(std::atomic_ref<const void*>(t->derived.bases).load(std::memory_order_acquire));
+  if (!kept || kept->cls != cls)
+  {
+    kept = nullptr;
+    // (its reads replayed after the lock is let go, as memberConstants' are)
     std::shared_lock lock(shard.mutex);
     if (auto it = shard.answers.find(key); it != shard.answers.end())
+      kept = &it->second;
+  }
+  if (kept)
+  {
+    replayUses(kept->uses);
+    if (cachedNestingFits(kept->needed))
+      out.list = kept->bases;
+    else
+      out.known = out.kept = false;
+    return out;
+  }
+  std::vector<CollectedUse> read;
+  {
+    CollectUses collected;
+    // (the same whoever asks: the code generator's hooks tell the size of a class that it is laying out by the members it has so far, and
+    // it asks for the bases first. A `struct Own : Num<Own::f()>` whose f needs the size of Own had one, silently)
+    const OrdinaryLayout ordinary;
+    CachedEvaluation evaluation;
+    if (!evaluation.ok)
     {
-      replayUses(it->second.uses);
-      if (!cachedNestingFits(it->second.needed))
-        return {};
-      return it->second.bases;
+      out.known = out.kept = false;
+      return out;
+    }
+    // (where what began inside it cut a lookup short, the clause gives every asker the same: `using Type = typename Count<N - 1>::Type;`
+    // is met again while it is looked up, at each reading of a clause that goes through such a recursion. Not kept, the bases of 9,800
+    // classes of a converted Unreal Engine program, every TTuple<K, V> among them, were read anew for each asker, and with them those of
+    // the classes that their clauses ask for)
+    const int cutAround = std::exchange(lookupCutAt, INT_MAX);
+    compute(1);
+    out.kept = !out.leftOut && !evaluation.tripped() && !evaluation.cutFromOutside() && lookupCutAt > evaluation.levels;
+    lookupCutAt = std::min(cutAround, lookupCutAt);
+    if (out.kept)
+    {
+      std::unique_lock lock(shard.mutex);
+      const auto at = shard.answers.emplace(key, DirectBases{out.list, collected.uses, evaluation.needed(), cls}).first;
+      if (std::atomic_ref<const void*> first(t->derived.bases); !first.load(std::memory_order_relaxed))
+        first.store(&at->second, std::memory_order_release);
+    }
+    if (ordinary.hooks)
+      read = collected.uses;
+  }
+  replayUses(read); // (which its hooks were not told)
+  return out;
+}
+
+auto GlobalScope::Impl::linkedToOthers(const Scope* cls, const std::vector<ClassBase>& bases) -> bool
+{
+  if (cls->baseState.load(std::memory_order_acquire) != 2 || !cls->linkedWhileAsked || bases.empty())
+    return false; // (state: they are being linked)
+  auto nameOf = [](const Scope* s)
+  {
+    const ClassDecl* c = s->owner && s->owner->kind == NodeKind::ClassDecl ? static_cast<const ClassDecl*>(s->owner) : nullptr;
+    return c && !c->name.empty() ? c->name.last().symbol : UINT32_MAX;
+  };
+  auto linkedAs = [&](const Scope* linked, const ClassBase& b)
+  {
+    // (a template's specializations have a scope each, and the scopes link to the primary template's where a function's value picks one;
+    // and nothing is said by a base that is not known)
+    const Ty* base = classOfBase(b);
+    const Scope* s = base ? classScopeOf(base) : nullptr;
+    return !s || s == linked || (s->parent == linked->parent && nameOf(s) == nameOf(linked) && !(linked->owner->flags & DF_Specialization));
+  };
+  return std::any_of(cls->baseScopes.begin(), cls->baseScopes.end(), [&](const Scope* linked)
+                     { return std::none_of(bases.begin(), bases.end(), [&](const ClassBase& b) { return linkedAs(linked, b); }); });
+}
+
+auto GlobalScope::Impl::clauseAsksItself(const Ty* t, const Scope* cls) -> void
+{
+  if (!t || !t->isKnown() || types.isDependent(t) || mentionsUnknown(t) || !cls->owner || cls->baseTypes.empty())
+    return;
+  if (std::atomic_ref<uint8_t>(types.unqualified(t)->asksItself).exchange(1, std::memory_order_acq_rel))
+    return;
+  anyAsksItself.store(true, std::memory_order_release);
+  std::string name = types.toString(t, &symbols);
+  if (name.size() > 200)
+    name = name.substr(0, 200) + "...";
+  // (reported by no unit, whoever asks: a walk that only tries, or an instance that nothing uses, would leave it out, and nobody is told
+  // the class's bases from now on. No edit has to take it back: anyClassAsksItself. At the first base, so that an error which only
+  // follows from it is told by the clause's text: errorOn)
+  const CheckerError error{cls->owner->file, cls->baseTypes[0]->token,
+                           "the base clause of " + name + " depends on " + name + " itself: a class is not complete in its own base clause"};
+  std::lock_guard lock(checkerErrorsMutex);
+  if (std::vector<const void*>& units = checkerErrorSet[error]; units.empty())
+    units.push_back(nullptr);
+}
+
+auto GlobalScope::Impl::decidesBases(const Ty* t) -> bool
+{
+  return t && t->isKnown() && !types.isDependent(t) && !mentionsUnknown(t);
+}
+
+auto GlobalScope::Impl::readingBasesOf(const Ty* t) -> bool
+{
+  return std::any_of(basesInProgress.begin(), basesInProgress.end(), [&](const BasesInProgress& b) { return b.type == t && !b.given && decidesBases(t); });
+}
+
+auto GlobalScope::Impl::linkedInClause(const Ty* t, Scope* cls, Scope* in) -> bool
+{
+  return in && in->kind == ScopeKind::Class && std::any_of(basesInProgress.begin(), basesInProgress.end(), [&](const BasesInProgress& b)
+  {
+    return !b.given && b.cls != in && decidesBases(b.type) && (b.cls == cls ? b.type == t : isBaseScope(b.cls, cls) && isBaseScope(in, b.cls));
+  });
+}
+
+auto GlobalScope::Impl::begunSince(const std::vector<BasesInProgress>& reading, int level) -> size_t
+{
+  size_t first = reading.size();
+  while (first > 0 && reading[first - 1].level > level)
+    --first;
+  return first;
+}
+
+auto GlobalScope::Impl::canGoWithout(const BasesInProgress& b, bool inItself) -> bool
+{
+  using Of = BaseQuestion::Of;
+  return b.given || b.asked == Of::Nothing || b.asked == Of::Associated || (inItself && b.asked != Of::All);
+}
+
+auto GlobalScope::Impl::goOnWithout(size_t first, bool alone) -> bool
+{
+  for (size_t i = basesInProgress.size(); i > first; --i)
+    if (BasesInProgress& b = basesInProgress[i - 1]; decidesBases(b.type) && canGoWithout(b, alone))
+      return b.leftOut = true;
+  return false;
+}
+
+auto GlobalScope::Impl::goRound(int level) -> void
+{
+  const size_t first = begunSince(basesInProgress, level);
+  const auto clauses = std::count_if(basesInProgress.begin() + first, basesInProgress.end(), [&](const BasesInProgress& b) { return decidesBases(b.type); });
+  if (clauses == 0 || goOnWithout(first, clauses == 1))
+    return;
+  for (size_t i = first; i < basesInProgress.size(); ++i)
+    clauseAsksItself(basesInProgress[i].type, basesInProgress[i].cls);
+}
+
+auto GlobalScope::Impl::answersInClause(size_t i) -> bool
+{
+  return basesInProgress[i].unit == RecordInto::depth &&
+         std::none_of(basesInProgress.begin() + i + 1, basesInProgress.end(), [&](const BasesInProgress& b) { return decidesBases(b.type); });
+}
+
+auto GlobalScope::Impl::askedInItself(size_t i, const BaseQuestion& question, ClassBases& out) -> void
+{
+  using Of = BaseQuestion::Of;
+  const Ty* const t = basesInProgress[i].type;
+  const int level = basesInProgress[i].level;
+  if (basesInProgress[i].given)
+  {
+    cycleCutAt = std::min(cycleCutAt, level);
+    out.list = *basesInProgress[i].given;
+    return;
+  }
+  if (!decidesBases(t))
+    return cutCycle(level);
+  const auto later = basesInProgress.begin() + i + 1;
+  const bool further = std::any_of(later, basesInProgress.end(), [&](const BasesInProgress& b) { return decidesBases(b.type); });
+  const bool again = std::any_of(later, basesInProgress.end(), [](const BasesInProgress& b) { return b.given != nullptr; }); // (answersHold)
+  if (!again && (question.of == Of::Nothing || question.of == Of::Associated || (question.of != Of::All && !further)))
+  {
+    // (an answer that is noted for the end is one for every asker)
+    if (question.of == Of::Nothing || answersInClause(i))
+      cycleCutAt = std::min(cycleCutAt, level);
+    out.leftOut = true;
+    return noteQuestion(t, question);
+  }
+  cycleCutAt = std::min(cycleCutAt, level);
+  if (goOnWithout(i + 1, false))
+  {
+    out.list.assign(1, {types.unknown(), 0}); // (for a clause that is left out)
+    out.known = false;
+    return;
+  }
+  for (size_t k = i; k < basesInProgress.size(); ++k)
+    clauseAsksItself(basesInProgress[k].type, basesInProgress[k].cls);
+}
+
+auto GlobalScope::Impl::noteQuestion(const Ty* t, const BaseQuestion& question, std::vector<const void*> found, std::vector<const Ty*> argTypes) -> void
+{
+  t = types.unqualified(t);
+  if (question.of < BaseQuestion::Of::Friend || !decidesBases(t))
+    return;
+  const NotedQuestion noted{question, std::move(found), std::move(argTypes)};
+  for (size_t i = 0; i < basesInProgress.size(); ++i)
+    if (BasesInProgress& b = basesInProgress[i]; b.type == t && !b.given && answersInClause(i))
+    {
+      if (std::find(b.questions.begin(), b.questions.end(), noted) == b.questions.end())
+        b.questions.push_back(noted);
+      return;
+    }
+  leaveQuestion(t, noted);
+}
+
+auto GlobalScope::Impl::leaveQuestion(const Ty* t, const NotedQuestion& noted) -> void
+{
+  std::lock_guard lock(questionsLeftMutex);
+  std::vector<NotedQuestion>& left = questionsLeft[t];
+  if (std::find(left.begin(), left.end(), noted) == left.end())
+    left.push_back(noted);
+  anyQuestionLeft.store(true, std::memory_order_release);
+}
+
+auto GlobalScope::Impl::allDecided(const std::vector<ClassBase>& bases) -> bool
+{
+  return std::all_of(bases.begin(), bases.end(), [&](const ClassBase& b) { return decidesBases(b.type); });
+}
+
+auto GlobalScope::Impl::answersHold(const std::vector<ClassBase>& bases) -> bool
+{
+  const size_t reading = basesInProgress.size() - 1;
+  const std::vector<NotedQuestion> questions = std::exchange(basesInProgress[reading].questions, {});
+  if (questions.empty())
+    return true;
+  if (!allDecided(bases))
+    return false;
+  basesInProgress[reading].given = &bases;
+  const bool hold = std::none_of(questions.begin(), questions.end(), [&](const NotedQuestion& q) { return basesHave(bases, q); });
+  if (!basesInProgress[reading].leftOut)
+    return hold;
+  // (to ask them takes what is not there yet: the bases are what the clause gives, whoever asked for them)
+  for (const NotedQuestion& q : questions)
+    leaveQuestion(basesInProgress[reading].type, q);
+  return true;
+}
+
+auto GlobalScope::Impl::askQuestionsLeft() -> void
+{
+  std::unordered_map<const Ty*, size_t> asked;
+  std::vector<const Ty*> depend; // (said once all are asked: no answer rests on another class's error)
+  for (bool more = anyQuestionLeft.load(std::memory_order_acquire); more;)
+  {
+    std::vector<std::pair<const Ty*, NotedQuestion>> left; // (to ask one may leave another)
+    {
+      std::lock_guard lock(questionsLeftMutex);
+      for (const auto& [t, questions] : questionsLeft)
+        for (size_t& next = asked[t]; next < questions.size(); ++next)
+          left.push_back({t, questions[next]});
+    }
+    more = !left.empty();
+    for (const auto& [t, noted] : left)
+      if (const ClassBases bases = classBases(t, classScopeOf(t), 0, whetherBasesEnd); !asksItselfInClause(t) && (!allDecided(bases.list) || basesHave(bases.list, noted)))
+        depend.push_back(t);
+  }
+  for (const Ty* t : depend)
+    clauseAsksItself(t, classScopeOf(t));
+}
+
+auto GlobalScope::Impl::basesHave(const std::vector<ClassBase>& bases, const NotedQuestion& noted) -> bool
+{
+  using Of = BaseQuestion::Of;
+  const BaseQuestion& q = noted.question;
+  if (q.of == Of::Class)
+    return std::any_of(bases.begin(), bases.end(), [&](const ClassBase& b) { return derivesFrom(b.type, static_cast<const Ty*>(q.what)); });
+  auto takesCall = [&](const std::vector<Entry>& entries, const Subst* classArgs)
+  {
+    std::vector<FunctionDecl*> functions;
+    for (const Entry& e : entries)
+      if (e.decl && e.decl->kind == NodeKind::FunctionDecl && std::find(noted.found.begin(), noted.found.end(), e.decl) == noted.found.end())
+        functions.push_back(static_cast<FunctionDecl*>(e.decl));
+    bool ambiguous = false;
+    if (functions.empty() || (!chooseAmong(functions, noted.argTypes, classArgs, nullptr, ambiguous) && !ambiguous))
+      return false;
+    if (q.of == Of::Friend)
+      return true;
+    // (beside those that it finds without them, one of which may take it better)
+    for (const void* f : noted.found)
+      if (f && static_cast<const Decl*>(f)->kind == NodeKind::FunctionDecl)
+        functions.push_back(static_cast<FunctionDecl*>(const_cast<void*>(f)));
+    ambiguous = false;
+    const FunctionDecl* taken = chooseAmong(functions, noted.argTypes, classArgs, nullptr, ambiguous);
+    return !taken || std::find(noted.found.begin(), noted.found.end(), taken) == noted.found.end();
+  };
+  std::vector<const Ty*> classes; // (each once, their bases after them)
+  auto reach = [&](const Ty* t)
+  {
+    t = t ? types.unqualified(t) : nullptr;
+    if (t && t->kind == TyKind::Class && t->decl && std::find(classes.begin(), classes.end(), t) == classes.end())
+      classes.push_back(t);
+  };
+  for (const ClassBase& b : bases)
+    if (b.type && b.type->kind == TyKind::Lambda && q.of == Of::Member && q.symbol == opSymbols[size_t(P::LParen)])
+      return true;
+    else
+      reach(b.type);
+  const size_t direct = classes.size();
+  for (size_t i = 0; i < classes.size(); ++i)
+  {
+    const Ty* const t = classes[i];
+    ClassDecl* const def = classDefinition(t);
+    if (q.of == Of::Member || q.of == Of::Conversion)
+    {
+      if (i < direct && (q.of == Of::Member ? instanceMember(t, q.symbol, 0).found != Found::No : hasConversionOperator(t)))
+        return true;
+      continue; // (theirs too)
+    }
+    if (q.of == Of::Scoped && classScopeOf(t) == q.what)
+      return true;
+    if (q.of == Of::Instance)
+    {
+      std::vector<const Ty*> instances;
+      instantiationsOfBase(t, classScopeOf(t), static_cast<Decl*>(const_cast<void*>(q.what)), 0, instances);
+      if (!instances.empty())
+        return true;
+      continue; // (theirs too)
+    }
+    if (const Ty* pattern = q.of == Of::Fitting ? static_cast<const Ty*>(q.what) : nullptr;
+        pattern && argumentsFor(pattern, t, 0) && (pattern->kind != TyKind::Class || patternFits(pattern, t, true, 0)))
+      return true;
+    if (q.of == Of::Friend && def && std::find(noted.found.begin(), noted.found.end(), t) == noted.found.end())
+      if (const std::vector<Entry>* friends = hiddenFriendsOf(def, q.symbol))
+        if (const Subst own = substFor(t); takesCall(*friends, own.empty() ? nullptr : &own))
+          return true;
+    if (q.of == Of::Function)
+    {
+      std::vector<Scope*> namespaces;
+      std::vector<const NamespaceDecl*> unnamed;
+      namespacesAround(t, namespaces, &unnamed);
+      FreeCandidates found;
+      for (Scope* in : namespaces)
+        found.add(associatedFunctions(q.symbol, in, static_cast<const ParsedFile*>(q.what), unnamed));
+      if (takesCall(found.all, nullptr))
+        return true;
+    }
+    if (Scope* scope = def ? def->ownScope : nullptr)
+    {
+      const ClassBases further = classBases(t, scope, 0, associatedBases);
+      for (const ClassBase& b : further.list)
+        reach(b.type);
+      if (further.leftOut && !basesInProgress.empty())
+        basesInProgress.back().leftOut = true; // (answersHold: not all are there yet)
     }
   }
-  LayoutOfItsOwn layout;
-  CollectUses collected;
-  CachedEvaluation evaluation;
-  if (!evaluation.ok)
-    return {};
-  // (cut by what began inside it, the clause gives every asker the same, as at each reading of one that goes through a recursion,
-  // `using Type = typename Count<N - 1>::Type;`: that Type is looked up while it is. Were it not kept, each class whose clause asks
-  // for this one would read it anew for each of its own askers: 9,800 classes of a converted Unreal Engine program, each TTuple<K, V>)
-  const int cutAround = std::exchange(lookupCutAt, INT_MAX);
-  std::vector<const Ty*> bases = compute(1);
-  const bool cutFromOutside = evaluation.cutFromOutside() || lookupCutAt <= evaluation.levels;
-  lookupCutAt = std::min(cutAround, lookupCutAt);
-  if (!evaluation.tripped() && !cutFromOutside && !(exact && layoutNeeded))
+  return false;
+}
+
+auto GlobalScope::Impl::asksItselfInClause(const Ty* t) -> bool
+{
+  return t && anyAsksItself.load(std::memory_order_acquire) && std::atomic_ref<uint8_t>(types.unqualified(t)->asksItself).load(std::memory_order_acquire);
+}
+
+auto GlobalScope::Impl::cycleStartsBefore(const Ty* a, const Ty* b) -> bool
+{
+  if (a == b)
+    return false;
+  if (const bool made = madeWithArguments(a); made != madeWithArguments(b))
+    return !made;
+  if (declaredBefore(a->decl, b->decl) || declaredBefore(b->decl, a->decl))
+    return declaredBefore(a->decl, b->decl);
+  const std::string nameA = types.toString(a, &symbols), nameB = types.toString(b, &symbols);
+  return std::make_pair(nameA.size(), std::cref(nameA)) < std::make_pair(nameB.size(), std::cref(nameB));
+}
+
+auto GlobalScope::Impl::wayThroughBases(const Ty* from, const Ty* to, bool whole) -> std::vector<const Ty*>
+{
+  struct Step
   {
-    std::unique_lock lock(shard.mutex);
-    shard.answers.emplace(key, DirectBases{bases, collected.uses, evaluation.needed()});
+    const Ty* cls;
+    size_t before; // the step whose base it is
+  };
+  const OrdinaryLayout ordinary;
+  std::vector<Step> steps{{from, 0}};
+  std::unordered_set<const Ty*> met{from};
+  for (size_t at = 0; at < steps.size() && at < size_t(maxNestedLevels); ++at)
+    for (const ClassBase& b : writtenBases(steps[at].cls, classScopeOf(steps[at].cls), 0, whetherBasesEnd).list)
+    {
+      const Ty* base = classOfBase(b);
+      if (!base)
+        continue;
+      if (base == to)
+      {
+        std::vector<const Ty*> way{steps[at].cls};
+        for (size_t i = at; i > 0; i = steps[i].before)
+          way.push_back(steps[steps[i].before].cls);
+        std::reverse(way.begin(), way.end());
+        return way;
+      }
+      Scope* cls = classScopeOf(base);
+      const BasesEnd end = basesEndKnown(base);
+      if (cls && !cls->baseTypes.empty() && !cls->basesLinked && end < BASES_Endless && (whole || end != BASES_End) && !met.count(base) &&
+          !cycleStartsBefore(base, from))
+      {
+        met.insert(base);
+        steps.push_back({base, at});
+      }
+    }
+  return {};
+}
+
+auto GlobalScope::Impl::closesBaseCycle(const Ty* t, const Ty* base) -> bool
+{
+  t = types.unqualified(t);
+  base = base ? types.unqualified(base) : nullptr;
+  if (!base || base->kind != TyKind::Class || !base->decl || cycleStartsBefore(t, base) || (base != t && wayThroughBases(base, t, false).empty()))
+    return false;
+  lookInto(base); // (an instance that nothing else looks into: its check says so)
+  return true;
+}
+
+auto GlobalScope::Impl::basesEndKnown(const Ty* t) -> BasesEnd
+{
+  return BasesEnd(std::atomic_ref<uint8_t>(t->basesEnd).load(std::memory_order_acquire));
+}
+
+auto GlobalScope::Impl::basesEnd(const Ty* t) -> BasesEnd
+{
+  t = types.unqualified(t);
+  if (const BasesEnd end = basesEndKnown(t))
+    return end;
+  if (!answersKept.load(std::memory_order_relaxed))
+    return BASES_NotKnown; // (a class asked now may be asked too early)
+  // (no read of an asker's: that bases end is asked so that a cycle is found, which the class's own check says, reading them all)
+  const CollectNothing apart;
+  const OrdinaryLayout ordinary;
+  auto keep = [&](const Ty* cls, BasesEnd end)
+  {
+    std::atomic_ref<uint8_t>(cls->basesEnd).store(end, std::memory_order_release);
+    if (!recordingDependencies)
+      return;
+    std::lock_guard lock(basesEndMutex);
+    basesEndKept.push_back(cls);
+  };
+  struct Reached
+  {
+    const Ty* cls;
+    ClassBases bases;
+    size_t from;      // the one that it is a base of
+    int instances;    // of templates, on the way to it and itself
+    bool met = false; // on the second way down
+  };
+  std::vector<Reached> reached;
+  std::unordered_map<const Ty*, size_t> where; // in reached
+  auto reach = [&](const Ty* cls, size_t from, int instances)
+  {
+    where.emplace(cls, reached.size());
+    reached.push_back({cls, writtenBases(cls, classScopeOf(cls), 0, whetherBasesEnd), from, instances + !cls->args.empty()});
+  };
+  // The classes down the bases, each once and the nearest ones first: where each instance has two more for its bases (`struct Gen :
+  // Gen<2 * N>, Gen<2 * N + 1>`) there are too many before one is so far down that its arguments cannot be computed.
+  reach(t, 0, 0);
+  for (size_t i = 0; i < reached.size(); ++i)
+    for (size_t k = 0; k < reached[i].bases.list.size(); ++k)
+    {
+      const Ty* base = classOfBase(reached[i].bases.list[k]);
+      if (!base || where.count(base))
+        continue;
+      const BasesEnd end = basesEndKnown(base);
+      if (end == BASES_Many || (!end && reached.size() > maxBasesOfOne))
+      {
+        lookInto(t); // (an instance that nothing else looks into: its check says so)
+        keep(t, BASES_Many);
+        return BASES_Many;
+      }
+      if (end == BASES_Endless || (!end && reached[i].instances > maxInstanceBases + 1 && !base->args.empty()))
+      {
+        // (the last one first: whoever sees that a class's bases have no end finds the base that has none, classBases)
+        for (size_t at = i;; at = reached[at].from)
+        {
+          if (reached[at].bases.kept)
+            keep(reached[at].cls, BASES_Endless);
+          if (at == 0)
+            return BASES_Endless;
+        }
+      }
+      if (Scope* cls = end ? nullptr : classScopeOf(base); cls && !cls->baseTypes.empty() && !cls->basesLinked)
+        reach(base, i, reached[i].instances);
+    }
+  // (A class is complete with its bases; not one of too many, each of whose checks would reach as many more. An asker that looks into
+  // none, TypeTable::lookInto, leaves the answer to the next.)
+  bool left = false;
+  for (const Reached& r : reached)
+    left = types.lookInto(r.cls) || left;
+  // Down the bases once more: a class that is met again on the way there is its own base.
+  struct Step
+  {
+    size_t at; // in reached
+    size_t next = 0;
+    BasesEnd end = BASES_End;
+  };
+  std::vector<Step> path{{0}};
+  reached[0].met = true;
+  for (;;)
+  {
+    Step& step = path.back();
+    Reached& r = reached[step.at];
+    if (step.next < r.bases.list.size())
+    {
+      const Ty* base = classOfBase(r.bases.list[step.next++]);
+      const auto found = where.find(base);
+      if (const BasesEnd end = base ? basesEndKnown(base) : BASES_NotKnown)
+        step.end = std::max(step.end, end);
+      else if (found != where.end() && reached[found->second].met)
+        step.end = std::max(step.end, BASES_Cycle); // (on the way here, or one whose bases another asker may be given others of)
+      else if (found != where.end())
+      {
+        reached[found->second].met = true;
+        path.push_back({found->second});
+      }
+      continue;
+    }
+    const BasesEnd end = step.end;
+    const bool kept = r.bases.kept;
+    if (kept && !left)
+      keep(r.cls, end);
+    path.pop_back();
+    if (path.empty())
+      return end;
+    path.back().end = std::max(path.back().end, end);
+    ClassBases& below = reached[path.back().at].bases;
+    below.kept = below.kept && kept;
   }
-  return bases;
 }
 
 auto GlobalScope::Impl::normalizeValueArgs(Span<Decl*> params, std::vector<const Ty*>& args, int depth) -> void
@@ -1296,7 +1853,7 @@ auto GlobalScope::Impl::valueArgumentAs(const Ty* a, const Ty* of) -> const Ty*
   return types.valueType(of, of->kind == TyKind::Bool ? int64_t(a->value != 0) : a->value);
 }
 
-auto GlobalScope::Impl::derivesFromInstance(const Ty* t, Scope* cls, const Ty* base, int depth) -> bool
+auto GlobalScope::Impl::derivesFromInstance(const Ty* t, Scope* cls, const Ty* base, int depth, bool* leftOut) -> bool
 {
   if (!t || !cls || depth > maxNestedLevels)
     return false;
@@ -1304,24 +1861,23 @@ auto GlobalScope::Impl::derivesFromInstance(const Ty* t, Scope* cls, const Ty* b
     return true;
   if (cls->baseTypes.empty() || !cls->owner)
     return false;
-  Subst own = substFor(t);
-  LocalStack params = baseClauseLocals(cls);
-  ParsedFile* file = cls->owner->file;
-  TypeContext ctx{cls->parent, &params, own.pairs.empty() ? nullptr : &own, file ? file->tokens : nullptr, file ? file->text : std::string_view()};
-  for (Type* b : cls->baseTypes)
-    for (const Ty* bt : baseInstances(b, ctx, depth + 1))
+  const ClassBases bases = classBases(t, cls, depth + 1, {BaseQuestion::Of::Class, 0, base});
+  if (leftOut && bases.leftOut)
+    *leftOut = true;
+  for (const ClassBase& b : bases.list)
+  {
+    const Ty* bt = b.type;
+    if (!bt || bt->kind != TyKind::Class || !bt->decl)
+      continue;
+    Scope* bs = bt->decl->ownScope;
+    if (!bs)
     {
-      if (!bt || bt->kind != TyKind::Class || !bt->decl)
-        continue;
-      Scope* bs = bt->decl->ownScope;
-      if (!bs)
-      {
-        Entry e{bt->decl, nullptr};
-        bs = scopeOfEntry(e, 0);
-      }
-      if (derivesFromInstance(bt, bs, base, depth + 1))
-        return true;
+      Entry e{bt->decl, nullptr};
+      bs = scopeOfEntry(e, 0);
     }
+    if (derivesFromInstance(bt, bs, base, depth + 1, leftOut))
+      return true;
+  }
   return false;
 }
 
@@ -1567,15 +2123,36 @@ auto GlobalScope::Impl::baseInstanceAround(Scope* in, const TypeContext& ctx, co
       const Ty* base = namedScope ? instantiationOfBase(named, namedScope, in, depth + 1) : nullptr;
       return base != self ? base : nullptr;
     }
-    if (const Ty* base = instantiationOfBase(self, cls, in, depth + 1, !specialized))
-      return base != self ? base : nullptr;
+    // (Not asked for the bases where the scopes tell that the lookup found the name further out, lookupInClassAround: they may name it,
+    // `struct Own : Part<Own::count()>` in a class template with a member template Part)
+    if (specialized || isBaseScope(in, cls) || basesVaryByInstance(cls, depth + 1))
+      if (const Ty* base = instantiationOfBase(self, cls, in, depth + 1, !specialized))
+        return base != self ? base : nullptr;
   }
   return nullptr;
 }
 
-auto GlobalScope::Impl::baseSubstForUnqualified(const Lookup& l, const TypeContext& ctx, int depth) -> Subst
+auto GlobalScope::Impl::sameWithoutBase(const Lookup& l, const NamePart& part, const TypeContext& ctx, int depth) -> bool
 {
-  if (l.found != Found::Member || !l.foundIn || l.foundIn->kind != ScopeKind::Class || !l.decl || depth > maxNestedLevels)
+  if (l.decl->kind != NodeKind::ClassDecl || l.foundIn->owner != l.decl || enclosingParamCount(l.decl) != 0 ||
+      !(part.hasTemplateArgs || l.decl->templateParams.empty()))
+    return false;
+  if (basesInProgress.empty())
+    return true;
+  Scope* cls = ctx.scope;
+  while (cls && !(cls->kind == ScopeKind::Class && cls != l.foundIn && isBaseScope(l.foundIn, cls)))
+    cls = cls->parent;
+  // (found in a base of a class around that one, whose clause is being read as well: it has none there)
+  if (!cls || std::any_of(basesInProgress.begin(), basesInProgress.end(), [&](const BasesInProgress& b) { return inCodeOf(cls->parent, b.cls); }))
+    return false;
+  const LocalStack around = namesAround(cls->owner);
+  return lookupUnqualified(part.symbol, cls->parent, &around, depth + 1).scope == l.foundIn;
+}
+
+auto GlobalScope::Impl::baseSubstForUnqualified(const Lookup& l, const TypeContext& ctx, int depth, const NamePart* named) -> Subst
+{
+  if (l.found != Found::Member || !l.foundIn || l.foundIn->kind != ScopeKind::Class || !l.decl || depth > maxNestedLevels ||
+      (named && sameWithoutBase(l, *named, ctx, depth)))
     return {};
   uint32_t symbol = l.decl->kind == NodeKind::EnumeratorDecl ? static_cast<EnumeratorDecl*>(l.decl)->name : absentName(l.decl);
   Subst whole;
@@ -4355,7 +4932,7 @@ auto GlobalScope::Impl::convertTypeNow(Type* t, const TypeContext& ctx, int dept
       // member of ParticleSurface : InfiniteRectangle<ParticleChunk*>.
       auto typeOfUnqualified = [&](const Lookup& found, const NamePart& part)
       {
-        Subst bs = baseSubstForUnqualified(found, ctx, depth);
+        Subst bs = baseSubstForUnqualified(found, ctx, depth, &part);
         if (bs.empty())
           return typeOfTypeDecl(found.decl, found, part, ctx, depth);
         bs.addAround(ctx.subst);
@@ -4365,7 +4942,8 @@ auto GlobalScope::Impl::convertTypeNow(Type* t, const TypeContext& ctx, int dept
         c2.elementPacks = ctx.elementPacks;
         c2.elementIndex = ctx.elementIndex;
         c2.templateUse = ctx.templateUse;
-        return typeOfTypeDecl(found.decl, found, part, c2, depth);
+        // (the arguments written are ctx's: `Of<N>` in `template<i32 N> struct Num<N>::Inner : Num<7>` is Num<7>::Of<3> of Num<3>)
+        return typeOfTypeDecl(found.decl, found, part, c2, depth, &ctx);
       };
       if (n->name.parts.size() >= 2 && n->name.parts[n->name.parts.size() - 2].hasTemplateArgs)
       {
@@ -5279,7 +5857,7 @@ auto GlobalScope::Impl::declaredTypeOf(Decl* d, const Subst* subst, int /*depth*
   for (const TypeInProgress& p : typesInProgress)
     if (p.decl == d && sameArguments(p.subst, subst))
     {
-      cycleCutAt = std::min(cycleCutAt, p.level);
+      cutCycle(p.level);
       return types.unknown();
     }
   // Under a substitution, one computed earlier in the outermost such computation (SubstTypeMemo).
@@ -5399,7 +5977,7 @@ auto GlobalScope::Impl::defaultArgument(TemplateParamDecl* p, const Decl* holder
   for (const TypeInProgress& t : typesInProgress)
     if (t.decl == p && sameArguments(t.subst, &subst))
     {
-      cycleCutAt = std::min(cycleCutAt, t.level);
+      cutCycle(t.level);
       return types.unknown();
     }
   LayoutOfItsOwn layout;
@@ -6018,7 +6596,7 @@ auto GlobalScope::Impl::resultForms(FunctionDecl* f, const Subst& s) -> bool
   for (const TypeInProgress& p : typesInProgress)
     if (p.decl == f && sameArguments(p.subst, &s))
     {
-      cycleCutAt = std::min(cycleCutAt, p.level);
+      cutCycle(p.level);
       return true; // (asked in computing it: nothing tells)
     }
   CachedEvaluation level;
@@ -7334,7 +7912,7 @@ auto GlobalScope::Impl::patternFits(const Ty* pattern, const Ty* arg, bool exact
       if (!cls || cls->baseTypes.empty())
         return types.isDependent(a);
       std::vector<const Ty*> bases; // (another instance of a's own template too: `Chain<T*>` of a Chain<i32> that derives from Chain<i32*>)
-      nearestBases(a, depth + 1, fits, bases);
+      nearestBases(a, pattern, depth + 1, fits, bases);
       return !bases.empty();
     }
     default:
@@ -7647,12 +8225,13 @@ auto GlobalScope::Impl::argumentsFor(const Ty* pattern, const Ty* t, int depth) 
   return ownArguments(t, depth + 1);
 }
 
-auto GlobalScope::Impl::nearestBases(const Ty* t, int depth, const std::function<bool(const Ty*)>& fits, std::vector<const Ty*>& out) -> void
+auto GlobalScope::Impl::nearestBases(const Ty* t, const Ty* pattern, int depth, const std::function<bool(const Ty*)>& fits, std::vector<const Ty*>& out)
+  -> void
 {
   Scope* cls = classScopeOf(t);
   if (!cls || depth > maxNestedLevels || cls->baseTypes.empty() || !cls->owner)
     return;
-  for (const Ty* base : directBaseInstances(t, cls, depth))
+  for (const Ty* base : directBaseInstances(t, cls, depth, {BaseQuestion::Of::Fitting, 0, types.unqualified(pattern)}))
   {
     base = base ? types.unqualified(base) : nullptr;
     if (!base || base->kind != TyKind::Class || !base->decl || std::find(out.begin(), out.end(), base) != out.end())
@@ -7660,7 +8239,7 @@ auto GlobalScope::Impl::nearestBases(const Ty* t, int depth, const std::function
     if (fits(base))
       out.push_back(base);
     else
-      nearestBases(base, depth + 1, fits, out);
+      nearestBases(base, pattern, depth + 1, fits, out);
   }
 }
 
@@ -7718,7 +8297,7 @@ auto GlobalScope::Impl::deduceInstance(const Ty* pattern, const Ty* a, Subst& ou
     std::vector<const Ty*> bases;
     std::vector<Subst> deduced;
     const Ty* instance = nullptr; // (a base that the pattern does not make)
-    nearestBases(a, depth + 1, [&](const Ty* base)
+    nearestBases(a, pattern, depth + 1, [&](const Ty* base)
     {
       if (Subst tried = out; deduces(base, tried))
       {
@@ -7734,7 +8313,7 @@ auto GlobalScope::Impl::deduceInstance(const Ty* pattern, const Ty* a, Subst& ou
       std::vector<const Ty*> above; // (a base of another one that fits is not asked)
       for (size_t k = 0; k < bases.size() && above.empty(); ++k)
         if (k != i)
-          nearestBases(bases[k], depth + 1, [&](const Ty* t) { return t == bases[i]; }, above);
+          nearestBases(bases[k], pattern, depth + 1, [&](const Ty* t) { return t == bases[i]; }, above);
       if (!above.empty())
       {
         bases.erase(bases.begin() + i);

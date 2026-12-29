@@ -193,8 +193,18 @@ struct Scope
   // Whether a base or a using-declaration of the class, or of one it derives from, is not public (GlobalScope::Impl::closesMembers):
   // 0 not asked yet, 1 none is, 2 one is or may be.
   std::atomic<uint8_t> closedMembers{0};
+  // What the scopes say of the class's bases, and theirs (GlobalScope::Impl::breakBaseCycles, before any other thread reads it): that
+  // each is known, whatever an instance's arguments are, so that they come to an end; that no scope is met again on the way down
+  // (a class template's one scope stands for all of its instances, and may be among its own bases: `template<i32 N> struct Row :
+  // Column<N - 1>` with a Column that derives from Row).
+  bool basesLinked = false;
+  bool basesAcyclic = false;
+  bool mayBeItsOwnBase() const { return !basesAcyclic && !baseTypes.empty(); }
   std::atomic<std::thread::id> baseResolver; // who resolves them
   int baseLevel = 0;                         // and that thread's level as it began (GlobalScope::Impl::cachedLevels), which only it asks for
+  // Whether baseScopes were found while the class itself was asked about, which has none there (GlobalScope::Impl::ensureBases): they may
+  // be others than its base clause gives (linkedToOthers).
+  bool linkedWhileAsked = false;
   std::vector<UsingDirectiveDecl*> usingDirectives;
   std::vector<Scope*> usingScopes;
   // A namespace's named inline namespaces ([namespace.def] 7): their names are its names too, for

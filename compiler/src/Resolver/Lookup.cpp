@@ -1104,6 +1104,12 @@ auto GlobalScope::Impl::ensureBases(Scope* cls, int depth) -> void
   int state = cls->baseState.load(std::memory_order_acquire);
   if (state == 2)
     return;
+  // A class inside a function is linked by who asks first, which its own clause may do (`struct Own : Num<(HasValue<Own> ? 2 : 1)>`): the
+  // clause is read first, so that what it asks of Own is asked in its reading, as in that of a class which the end of the index links.
+  // (one of a function template: its instance's, not the template's own)
+  if (state == 0 && cls->owner && declaredInFunction(cls->owner) && (instanceSubstOf(cls->owner) || !holdsTemplateParams(baseClauseLocals(cls))))
+    if (const Ty* t = types.classType(cls->owner, {}); decidesBases(t) && !readingBasesOf(t) && writtenBases(t, cls, depth, whetherBasesEnd).leftOut)
+      return cutLookup(0);
   if (state == 0 && cls->baseState.compare_exchange_strong(state, 1))
   {
     cls->baseLevel = cachedLevels;
@@ -1114,6 +1120,7 @@ auto GlobalScope::Impl::ensureBases(Scope* cls, int depth) -> void
     std::vector<uint8_t> dependent;
     const LocalStack params = baseClauseLocals(cls);
     const bool inTemplate = holdsTemplateParams(params);
+    const uint64_t cuts = lookupCuts;
     for (Type* t : cls->baseTypes)
       if (Scope* s = scopeOfType(t, cls->parent, &params, depth + 1))
         if (s != cls)
@@ -1131,11 +1138,13 @@ auto GlobalScope::Impl::ensureBases(Scope* cls, int depth) -> void
         }
     cls->baseScopes = std::move(bases);
     cls->baseScopeDependent = std::move(dependent);
+    cls->linkedWhileAsked = lookupCuts != cuts;
     markBuilt(cls->baseState);
     return;
   }
   // Another thread is resolving; if it is us (a cycle through aliases), or it waits for us, give up on bases.
-  if (!waitBuilt(cls->baseState, cls->baseResolver))
+  // (No level: a template's one scope stands for all of its instances, so this tells no cycle.)
+  if (!waitBuilt(cls->baseState, cls->baseResolver, nullptr))
     cutLookup(cls->baseResolver.load() == std::this_thread::get_id() ? cls->baseLevel : 0);
 }
 
@@ -1212,6 +1221,13 @@ auto GlobalScope::Impl::breakBaseCycles(std::vector<Scope*> classes) -> void
       ensureBases(at, 0);
       if (path.back().second >= at->baseScopes.size())
       {
+        auto each = [&](bool (*holds)(const Scope*))
+        {
+          return std::all_of(at->baseScopes.begin(), at->baseScopes.end(), [&](Scope* b) { return state[b] == 2 && holds(b); });
+        };
+        at->basesAcyclic = each([](const Scope* b) { return b->basesAcyclic; });
+        at->basesLinked = at->baseScopes.size() == at->baseTypes.size() &&
+                          each([](const Scope* b) { return b->basesLinked && !replaceableBySpecialisation(b->owner); });
         state[at] = 2;
         path.pop_back();
         continue;
@@ -1469,7 +1485,7 @@ auto GlobalScope::Impl::withNextBase(Lookup& out, const Lookup& r, uint32_t symb
 }
 
 auto GlobalScope::Impl::lookupInScope(Scope* s, uint32_t symbol, Lookup& out, int depth, bool withUsing, bool skipDependentBases,
-                                      bool withTemplateParams, bool pastOwn, bool scopesOnly) -> bool
+                                      bool withTemplateParams, bool pastOwn, bool scopesOnly, BaseAnswers* answers) -> bool
 {
   if (depth > maxNestedLevels)
     return false;
@@ -1544,6 +1560,9 @@ auto GlobalScope::Impl::lookupInScope(Scope* s, uint32_t symbol, Lookup& out, in
       // base is virtual, so two bases are two subobjects and neither's members dominate the
       // other's; hiding happens inside each base's own lookup.)
       ensureBases(s, depth);
+      std::optional<BaseAnswers> asked;
+      if (!answers && s->mayBeItsOwnBase())
+        answers = &asked.emplace();
       bool any = false;
       Lookup absentInBase;
       for (size_t i = 0; i < s->baseScopes.size(); ++i)
@@ -1552,7 +1571,23 @@ auto GlobalScope::Impl::lookupInScope(Scope* s, uint32_t symbol, Lookup& out, in
         if (skipDependentBases && i < s->baseScopeDependent.size() && s->baseScopeDependent[i])
           continue; // (an unqualified name: never a dependent base's member, [temp.dep] 3)
         Lookup r;
-        if (!lookupMember(b, symbol, r, depth + 1, scopesOnly)) // (a base's template parameters are no members of it, nor of this class)
+        bool found;
+        if (!answers || !b->mayBeItsOwnBase())
+          found = lookupMember(b, symbol, r, depth + 1, scopesOnly); // (a base's template parameters are no members of it, nor of this class)
+        else
+        {
+          // (one asked again on the way down has none of its own, and what its bases have is being looked for)
+          auto [at, first] = answers->try_emplace(b);
+          std::pair<bool, Lookup>& answer = at->second;
+          if (first)
+          {
+            found = lookupInScope(b, symbol, r, depth + 1, true, false, false, false, scopesOnly, answers);
+            answer = {found, r};
+          }
+          else
+            std::tie(found, r) = answer;
+        }
+        if (!found)
         {
           if (r.absent && !absentInBase.absent)
             absentInBase = r;
@@ -1615,25 +1650,16 @@ auto GlobalScope::Impl::lookupInScope(Scope* s, uint32_t symbol, Lookup& out, in
 
 auto GlobalScope::Impl::basesVaryByInstance(Scope* s, int depth) -> bool
 {
-  if (depth > maxNestedLevels || s->baseTypes.empty())
-    return false;
-  ensureBases(s, depth);
-  for (size_t i = 0; i < s->baseScopes.size(); ++i)
+  auto varies = [&](Scope* b)
   {
-    if (i < s->baseScopeDependent.size() && s->baseScopeDependent[i])
-      continue;
-    Scope* b = s->baseScopes[i];
-    if (b == s || b->baseTypes.empty())
-      continue;
-    ensureBases(b, depth + 1);
+    if (b->baseTypes.empty() || b->templateParams.empty())
+      return false;
+    ensureBases(b, depth);
     // (a parameter, or a member that a parameter decides, has no scope there: ensureBases)
-    if (!b->templateParams.empty() && (b->baseScopes.size() < b->baseTypes.size() ||
-                                       std::any_of(b->baseScopeDependent.begin(), b->baseScopeDependent.end(), [](uint8_t d) { return d != 0; })))
-      return true;
-    if (basesVaryByInstance(b, depth + 1))
-      return true;
-  }
-  return false;
+    return b->baseScopes.size() < b->baseTypes.size() ||
+           std::any_of(b->baseScopeDependent.begin(), b->baseScopeDependent.end(), [](uint8_t d) { return d != 0; });
+  };
+  return anyBaseScope(s, depth, varies, false);
 }
 
 auto GlobalScope::Impl::lookupInClassAround(Scope* s, uint32_t symbol, Lookup& out, int depth, bool withTemplateParams, const Ty* instance,
@@ -2672,17 +2698,18 @@ auto GlobalScope::Impl::keepArgumentDependent(Lookup& l, const std::vector<const
   return true;
 }
 
-auto GlobalScope::Impl::associatedTypes(const Ty* t, std::vector<const Ty*>& out) -> void
+auto GlobalScope::Impl::associatedTypes(const Ty* t, std::vector<const Ty*>& out, std::vector<const Ty*>* without) -> void
 {
   std::vector<const Ty*> visited;
-  associatedTypes(t, out, visited, 0);
+  associatedTypes(t, out, visited, 0, without);
 }
 
 // Until 2026-12-24 the class around brought all that is associated with it, the classes further out, their bases and arguments,
 // and so did a base: `found(Outer::Middle::Inner{}, 1)` called Outer's hidden friend, silently, where C++ calls the function that
 // it finds without. The arguments of an explicit specialization (`Pick<Key>` with `template<> struct Pick<Key>`), the packs of a
 // partial one and the namespace that a lambda is written in brought nothing.
-auto GlobalScope::Impl::associatedTypes(const Ty* t, std::vector<const Ty*>& out, std::vector<const Ty*>& visited, int depth) -> void
+auto GlobalScope::Impl::associatedTypes(const Ty* t, std::vector<const Ty*>& out, std::vector<const Ty*>& visited, int depth,
+                                        std::vector<const Ty*>* without) -> void
 {
   if (!t || depth > maxNestedLevels)
     return;
@@ -2695,8 +2722,8 @@ auto GlobalScope::Impl::associatedTypes(const Ty* t, std::vector<const Ty*>& out
   if (t && (t->kind == TyKind::Function || t->kind == TyKind::MemberPointer))
   {
     for (const Ty* p : t->args)
-      associatedTypes(p, out, visited, depth + 1);
-    associatedTypes(t->inner, out, visited, depth + 1);
+      associatedTypes(p, out, visited, depth + 1, without);
+    associatedTypes(t->inner, out, visited, depth + 1, without);
     return;
   }
   if (!t || !t->decl || (t->kind != TyKind::Class && t->kind != TyKind::Enum && t->kind != TyKind::Lambda))
@@ -2724,7 +2751,10 @@ auto GlobalScope::Impl::associatedTypes(const Ty* t, std::vector<const Ty*>& out
     if (ClassDecl* def = open ? nullptr : classDefinition(derived[i]))
     {
       std::vector<const Ty*> bases;
-      directBases(derived[i], def, bases);
+      bool leftOut = false;
+      directBases(derived[i], def, bases, nullptr, associatedBases, &leftOut);
+      if (leftOut && without && std::find(without->begin(), without->end(), derived[i]) == without->end())
+        without->push_back(derived[i]);
       for (const Ty* b : bases)
         if (b = types.unqualified(b); std::find(derived.begin(), derived.end(), b) == derived.end())
         {
@@ -2733,40 +2763,54 @@ auto GlobalScope::Impl::associatedTypes(const Ty* t, std::vector<const Ty*>& out
         }
     }
   for (const Ty* a : ownArguments(t, depth + 1))
-    associatedTypes(a, out, visited, depth + 1);
+    associatedTypes(a, out, visited, depth + 1, without);
 }
 
-auto GlobalScope::Impl::associatedNamespaces(const Ty* argument, std::vector<Scope*>& out, std::vector<const NamespaceDecl*>* unnamed) -> void
+auto GlobalScope::Impl::associatedNamespaces(const Ty* argument, std::vector<Scope*>& out, std::vector<const NamespaceDecl*>* unnamed,
+                                             std::vector<const Ty*>* without) -> void
 {
   std::vector<const Ty*> associated;
-  associatedTypes(argument, associated);
+  associatedTypes(argument, associated, without);
   for (const Ty* t : associated)
-  {
-    Scope* scope = t->kind == TyKind::Class ? classScopeOf(t) : t->decl->ownScope;
-    // (A class only declared has no scope of its own: the scope around its declaration, where a file's private names stand
-    // for the namespace they hide unless the class is private to that file, operandScopeOf. Until 2026-12-08 that file's
-    // private scope, so that another file's call of a private function of its own, OpenSSL's sk_BIGNUM_num(const
-    // STACK_OF(BIGNUM)*) of rsa_gen.c, found the declaring file's too and was ambiguous:
-    // kpp/private_functions_of_two_files_for_a_class_only_declared.)
-    Scope* s = scope ? scope->parent : operandScopeOf(t->decl);
-    while (s && s->kind != ScopeKind::Namespace)
-      s = s->parent;
-    // (The global namespace is one as any other ([basic.lookup.argdep] 2): a program's `hashOf(Key)` for its global Key, from
-    // a namespace with a hashOf of its own, or from std.) A class private to a file or an audience (design.md 15) is in the
-    // names those have in a namespace, and in that namespace; an inline namespace's is in the one around it too
-    // ([basic.lookup.argdep] 3). Until 2026-12-24 the innermost of the scopes alone: `show(key)` of a `private struct Key` and of a
-    // class of an inline namespace did not find the namespace's functions.
-    for (bool more = true; s && more; s = s->parent)
-      if (s->kind == ScopeKind::Namespace)
-      {
-        if (std::find(out.begin(), out.end(), s) == out.end())
-          out.push_back(s);
-        more = s->privateTo || s->audience ||
-               (s->parent && std::find(s->parent->inlineScopes.begin(), s->parent->inlineScopes.end(), s) != s->parent->inlineScopes.end());
-      }
-    if (const NamespaceDecl* u = unnamed ? unnamedNamespaceOf(t->decl) : nullptr; u && std::find(unnamed->begin(), unnamed->end(), u) == unnamed->end())
-      unnamed->push_back(u);
-  }
+    namespacesAround(t, out, unnamed);
+}
+
+auto GlobalScope::Impl::namespacesAround(const Ty* t, std::vector<Scope*>& out, std::vector<const NamespaceDecl*>* unnamed) -> void
+{
+  Scope* scope = t->kind == TyKind::Class ? classScopeOf(t) : t->decl->ownScope;
+  // (A class only declared has no scope of its own: the scope around its declaration, where a file's private names stand
+  // for the namespace they hide unless the class is private to that file, operandScopeOf. Until 2026-12-08 that file's
+  // private scope, so that another file's call of a private function of its own, OpenSSL's sk_BIGNUM_num(const
+  // STACK_OF(BIGNUM)*) of rsa_gen.c, found the declaring file's too and was ambiguous:
+  // kpp/private_functions_of_two_files_for_a_class_only_declared.)
+  Scope* s = scope ? scope->parent : operandScopeOf(t->decl);
+  while (s && s->kind != ScopeKind::Namespace)
+    s = s->parent;
+  // (The global namespace is one as any other ([basic.lookup.argdep] 2): a program's `hashOf(Key)` for its global Key, from
+  // a namespace with a hashOf of its own, or from std.) A class private to a file or an audience (design.md 15) is in the
+  // names those have in a namespace, and in that namespace; an inline namespace's is in the one around it too
+  // ([basic.lookup.argdep] 3). Until 2026-12-24 the innermost of the scopes alone: `show(key)` of a `private struct Key` and of a
+  // class of an inline namespace did not find the namespace's functions.
+  for (bool more = true; s && more; s = s->parent)
+    if (s->kind == ScopeKind::Namespace)
+    {
+      if (std::find(out.begin(), out.end(), s) == out.end())
+        out.push_back(s);
+      more = s->privateTo || s->audience ||
+             (s->parent && std::find(s->parent->inlineScopes.begin(), s->parent->inlineScopes.end(), s) != s->parent->inlineScopes.end());
+    }
+  if (const NamespaceDecl* u = unnamed ? unnamedNamespaceOf(t->decl) : nullptr; u && std::find(unnamed->begin(), unnamed->end(), u) == unnamed->end())
+    unnamed->push_back(u);
+}
+
+auto GlobalScope::Impl::noteCall(const std::vector<const Ty*>& without, uint32_t symbol, const ParsedFile* file, const std::vector<Entry>& found,
+                                 const std::vector<const Ty*>& argTypes) -> void
+{
+  std::vector<const void*> functions;
+  for (const Entry& e : found)
+    functions.push_back(e.decl);
+  for (const Ty* cls : without)
+    noteQuestion(cls, {BaseQuestion::Of::Function, symbol, file}, functions, argTypes);
 }
 
 auto GlobalScope::Impl::hiddenFriendsOf(ClassDecl* def, uint32_t symbol) -> const std::vector<Entry>*
@@ -2804,10 +2848,10 @@ auto GlobalScope::Impl::hiddenFriendsOf(ClassDecl* def, uint32_t symbol) -> cons
   return it->second.get();
 }
 
-auto GlobalScope::Impl::hiddenFriends(const Ty* t, uint32_t symbol, std::vector<HiddenFriends>& out) -> void
+auto GlobalScope::Impl::hiddenFriends(const Ty* t, uint32_t symbol, std::vector<HiddenFriends>& out, std::vector<const Ty*>* without) -> void
 {
   std::vector<const Ty*> associated;
-  associatedTypes(t, associated);
+  associatedTypes(t, associated, without);
   for (const Ty* cls : associated)
     if (ClassDecl* def = cls->kind == TyKind::Class && !types.isDependent(cls) ? classDefinition(cls) : nullptr)
       if (const std::vector<Entry>* entries = hiddenFriendsOf(def, symbol))
@@ -2858,8 +2902,17 @@ auto GlobalScope::Impl::hiddenFriendLookup(uint32_t symbol, const std::vector<co
 {
   Lookup out;
   std::vector<HiddenFriends> sets;
+  std::vector<const Ty*> without;
   for (const Ty* a : argTypes)
-    hiddenFriends(a, symbol, sets);
+    hiddenFriends(a, symbol, sets, &without);
+  if (!without.empty())
+  {
+    std::vector<const void*> classes;
+    for (const HiddenFriends& h : sets)
+      classes.push_back(h.cls);
+    for (const Ty* cls : without)
+      noteQuestion(cls, {BaseQuestion::Of::Friend, symbol, nullptr}, classes, argTypes);
+  }
   if (sets.empty())
     return out;
   if (instances)
@@ -3028,8 +3081,9 @@ auto GlobalScope::Impl::freeCandidates(uint32_t symbol, const std::vector<const 
   FreeCandidates out;
   std::vector<Scope*> namespaces;
   std::vector<const NamespaceDecl*> unnamed;
+  std::vector<const Ty*> without;
   for (const Ty* a : argTypes)
-    associatedNamespaces(a, namespaces, &unnamed);
+    associatedNamespaces(a, namespaces, &unnamed, &without);
   const ParsedFile* file = privateFileFor(scope, locals);
   for (Scope* ns : namespaces)
     out.add(associatedFunctions(symbol, ns, file, unnamed));
@@ -3042,6 +3096,8 @@ auto GlobalScope::Impl::freeCandidates(uint32_t symbol, const std::vector<const 
   if (Lookup look; own && lookupInScope(own, symbol, look, 0, false))
     out.add(look);
   hideGlobalsRedeclared(out.all, own);
+  if (!without.empty())
+    noteCall(without, symbol, file, out.all, argTypes);
   return out;
 }
 
@@ -3051,8 +3107,9 @@ auto GlobalScope::Impl::addArgumentDependentCandidates(Lookup& l, uint32_t symbo
 {
   std::vector<Scope*> namespaces;
   std::vector<const NamespaceDecl*> unnamed;
+  std::vector<const Ty*> without;
   for (const Ty* a : argTypes)
-    associatedNamespaces(a, namespaces, &unnamed);
+    associatedNamespaces(a, namespaces, &unnamed, &without);
   const ParsedFile* file = privateFileFor(scope, locals);
   // (ordinary lookup got that far: a file's `private` names, a package's, a library's stand before the global ones)
   const Scope* ordinary = l.foundIn && (l.foundIn->privateTo || l.foundIn->audience) ? l.foundIn->parent : l.foundIn;
@@ -3068,6 +3125,8 @@ auto GlobalScope::Impl::addArgumentDependentCandidates(Lookup& l, uint32_t symbo
     if (Lookup listed; ns != ordinary && !ns->privateTo && !ns->audience && lookupListed(symbol, ns, scope, locals, listed, 0))
       if (listed = withNamespaceUsings(listed, 0); listed.decl->kind == NodeKind::FunctionDecl && keepArgumentDependent(listed, unnamed))
         l = l.found == Found::No ? listed : mergeOverloads(l, listed);
+  if (!without.empty())
+    noteCall(without, symbol, file, l.overloads ? *l.overloads : std::vector<Entry>{{l.decl, nullptr}}, argTypes);
   InstanceArgs friendInstances;
   Lookup friends = hiddenFriendLookup(symbol, argTypes, friendArgs, nullptr, &friendInstances);
   if (!friends.decl)
@@ -4107,7 +4166,7 @@ auto GlobalScope::Impl::matchSpecialization(const Lookup& l, const std::vector<c
   for (const BeingMatched& m : beingMatched)
     if (m.key == matchKey)
     {
-      cycleCutAt = std::min(cycleCutAt, m.level);
+      cutCycle(m.level);
       ++matchesCut;
       return nullptr;
     }
@@ -4121,22 +4180,23 @@ auto GlobalScope::Impl::matchSpecialization(const Lookup& l, const std::vector<c
       --matchesUnderWay;
     }
   } done;
+  auto specialization = [](const Entry& e) -> ClassDecl*
+  {
+    auto* c = e.decl && e.decl->kind == NodeKind::ClassDecl && (e.decl->flags & DF_Specialization) ? static_cast<ClassDecl*>(e.decl) : nullptr;
+    return c && c->isDefinition && !c->name.empty() ? c : nullptr;
+  };
+  // `template<> struct is_optional<int>`: the written arguments, then the primary's defaults. No partial one is asked whether it matches
+  // then: the constraint of one may ask what is an error to ask there, about a class in its own base clause.
+  for (const Entry& e : *l.overloads)
+    if (ClassDecl* c = specialization(e); c && c->templateParams.empty() && specializedFor(c, primary, args, depth))
+      return types.classType(c, {});
   std::vector<Decl*> partials;
   std::vector<std::vector<const Ty*>> arguments; // (the arguments deduced for the parameters of each)
   for (const Entry& e : *l.overloads)
   {
-    if (!e.decl || e.decl->kind != NodeKind::ClassDecl || !(e.decl->flags & DF_Specialization))
+    ClassDecl* c = specialization(e);
+    if (!c || c->templateParams.empty())
       continue;
-    auto* c = static_cast<ClassDecl*>(e.decl);
-    if (!c->isDefinition || c->name.empty())
-      continue;
-    if (c->templateParams.empty())
-    {
-      // `template<> struct is_optional<int>`: the written arguments, then the primary's defaults.
-      if (specializedFor(c, primary, args, depth))
-        return types.classType(c, {});
-      continue;
-    }
     std::vector<const Ty*> deduced;
     if (!matchPatterns(c, primary, args, deduced, depth, enclosing))
       continue;

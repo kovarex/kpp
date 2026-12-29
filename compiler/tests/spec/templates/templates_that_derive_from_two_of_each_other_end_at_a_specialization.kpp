@@ -1,0 +1,43 @@
+// spec: class templates that each derive from two of each other are a program like any other where specializations end their instances: a member that one base has and one that none has, a conversion to a base, an overload for one, all as quickly as with one base each
+// found while repairing classes that are their own bases (2026-12-28): kpp followed the templates' bases every way there is through them, and never finished compiling such a program
+template<i32 N> struct Second;
+template<i32 N> struct Third;
+template<i32 N> struct First : Second<N - 1>, Third<N - 1>
+{
+  i32 first = N;
+};
+template<i32 N> struct Second : First<N - 1>, Third<N - 1>
+{
+  i32 second = 10 * N;
+};
+template<i32 N> struct Third : First<N - 1>, Second<N - 1>
+{
+  i32 third = 100 * N;
+};
+template<> struct First<0>
+{
+  i32 endOfFirst = 1;
+};
+template<> struct Second<0>
+{
+  i32 endOfSecond = 2;
+};
+template<> struct Third<0>
+{
+  i32 endOfThird = 3;
+};
+
+i32 take(const Third<0>&) { return 1; }
+i32 take(const Second<1>& one) { return one.second; }
+template<typename T> constexpr bool hasNone = requires(T t) { t.none; };
+template<typename T> constexpr bool hasEndOfThird = requires(T t) { t.endOfThird; };
+
+i32 main()
+{
+  First<2> two;
+  const Third<1>& third = two;
+  std::println(two.first, " ", third.third, " ", two.endOfSecond, " ", two.endOfThird, " ", take(two));
+  std::println(hasNone<First<2>>, " ", hasEndOfThird<First<2>>, " ", hasEndOfThird<Third<1>>);
+  std::println(std::isBaseOf<Third<1>, First<2>>, " ", std::isBaseOf<Third<2>, First<2>>, " ", std::isBaseOf<Third<0>, First<2>>);
+  return 0;
+}

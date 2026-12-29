@@ -1,0 +1,30 @@
+// spec: the second operand of a constraint's `||` is not asked for where the first one holds, nor that of an `&&` where the first one does not, in a requires-clause and in a concept, so what would be an error there is none ([temp.constr.op] 2 and 3)
+// found by generated programs (2026-12-29): the second operand was worked out too, so a static assertion that fails in it was an error in a right program
+template<typename T> struct Large
+{
+  static_assert(sizeof(T) > 1, "a large type");
+  static constexpr bool yes = true;
+};
+template<typename T> concept Small = sizeof(T) == 1;
+template<typename T> concept Either = Small<T> || Large<T>::yes;
+template<typename T> concept Neither = !Small<T> && Large<T>::yes;
+
+template<typename T> constexpr i32 clause(T) requires (Small<T> || Large<T>::yes) { return 1; }
+template<typename T> constexpr i32 both(T) requires (!Small<T> && Large<T>::yes) { return 1; }
+constexpr i32 both(i8) { return 2; }
+template<typename T> constexpr i32 picks(T) { return 3; }
+template<Neither T> constexpr i32 picks(T) { return 4; }
+template<typename T> struct Box
+{
+  i32 size() const requires (Small<T> || Large<T>::yes) { return i32(sizeof(T)); }
+  i32 large() const requires (!Small<T> && Large<T>::yes) { return 5; }
+};
+
+i32 main()
+{
+  std::println(clause(i8(1)), " ", clause(1), " ", both(i8(1)), " ", both(1), " ", picks(i8(1)), " ", picks(1), " ", Either<i8>, " ", Either<i32>, " ", Neither<i8>);
+  Box<i8> small;
+  Box<i32> large;
+  std::println(small.size(), " ", large.size(), " ", large.large());
+  return 0;
+}

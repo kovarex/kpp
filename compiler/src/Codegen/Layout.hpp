@@ -68,9 +68,9 @@
     bool declaredOnly(const Ty* t);
 
     ClassDecl* classDef(Decl* decl, Node* at);
-    // A class's bases as written, their types under the class's arguments: a pack of bases
-    // (`struct overloaded : Ts...`) one per element of its pack, in order (null for a type unknown).
-    std::vector<const Ty*> basesOf(ClassDecl* c, const TemplateArgs& args, Node* at, std::vector<bool>* isPublic = nullptr);
+    // The bases of class cls (canonicalClass), in order, under its arguments: a pack of bases (`struct overloaded : Ts...`) one per
+    // element of its pack (null for a type unknown).
+    std::vector<const Ty*> basesOf(const Ty* cls, Node* at, std::vector<bool>* isPublic = nullptr);
 
     // The instantiation type with the definition as its decl (forward declarations map here).
     const Ty* canonicalClass(const Ty* t, Node* at);
