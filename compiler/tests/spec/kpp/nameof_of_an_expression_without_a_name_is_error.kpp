@@ -1,0 +1,22 @@
+// spec: `nameof(e)` of an expression that has no name is an error: an element of an array, a call, an operator's result, a literal, a sizeof
+// found while curing nameof in constants (2026-12-29): each was a token of the expression, silently: `[`, `(`, `-`, `+`, `5`, `sizeof`
+// error: nameof_of_an_expression_without_a_name_is_error.kpp:15: error: nameof takes a name, `x`, `Direction::Up` or `this.sprite`: this expression has none (at '[')
+// error: nameof_of_an_expression_without_a_name_is_error.kpp:16: error: nameof takes a name, `x`, `Direction::Up` or `this.sprite`: this expression has none (at '(')
+// error: nameof_of_an_expression_without_a_name_is_error.kpp:17: error: nameof takes a name, `x`, `Direction::Up` or `this.sprite`: this expression has none (at '-')
+// error: nameof_of_an_expression_without_a_name_is_error.kpp:18: error: nameof takes a name, `x`, `Direction::Up` or `this.sprite`: this expression has none (at '+')
+// error: nameof_of_an_expression_without_a_name_is_error.kpp:19: error: nameof takes a name, `x`, `Direction::Up` or `this.sprite`: this expression has none (at '5')
+// error: nameof_of_an_expression_without_a_name_is_error.kpp:20: error: nameof takes a name, `x`, `Direction::Up` or `this.sprite`: this expression has none (at 'sizeof')
+i32 half(i32 n) { return n / 2; }
+i32 main()
+{
+  i32 cells[] = {3, 4};
+  i32 count = 2;
+  std::println(nameof(cells), " ", nameof(count), " ", nameof(half));
+  std::println(nameof(cells[1]));
+  std::println(nameof(half(count)));
+  std::println(nameof(-count));
+  std::println(nameof(count + 1));
+  std::println(nameof(5));
+  std::println(nameof(sizeof(count)));
+  return 0;
+}

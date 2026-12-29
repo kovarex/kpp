@@ -1,0 +1,40 @@
+// spec: `__func__`, `__FUNCTION__` and `__PRETTY_FUNCTION__` are arrays, as C++'s `static const char __func__[] = "name";` declares the first ([dcl.fct.def.general] 8): sizeof, with parentheses or not, gives the characters and the null, a template deduces what it deduces from such an array, decltype, `auto&` and a range-for see it, and it becomes a pointer where one is wanted
+// found counting the errors of a large converted program (2026-12-28): `sizeof(__PRETTY_FUNCTION__) - 1` was "not declared", the name in the parentheses read as a type's, and `sizeof __PRETTY_FUNCTION__` was 8, a pointer's size, silently
+extern "C" import "stdio.h";
+template<typename T> const char* byReference(const T&) { return std::isSame<T, char[5]> ? "char[5]" : std::isPointer<T> ? "pointer" : "other"; }
+template<typename T> const char* forwarded(T&&) { return std::isSame<T, const char(&)[5]> ? "const char(&)[5]" : "other"; }
+template<typename T> const char* byValue(T) { return std::isSame<T, const char*> ? "const char*" : "other"; }
+template<usize N> usize lengthOf(const char (&)[N]) { return N; }
+struct Label { implicit Label(const char* text) : text(text) {} const char* text; };
+const char* textOf(Label label) { return label.text; }
+const char* chosen(const char*) { return "text"; }
+const char* chosen(const void*) { return "address"; }
+auto& referred() { return __func__; }
+decltype(auto) kept() { return (__func__); }
+struct Gear
+{
+  Gear() { std::println(sizeof(__func__), " ", sizeof __func__, " ", __func__); }
+  ~Gear() { std::println(sizeof(__func__), " ", sizeof __func__, " ", __func__); }
+  usize operator()(i32) const { return sizeof(__func__); }
+  template<typename T> usize size() const { return sizeof(__PRETTY_FUNCTION__) * 100 + lengthOf(__PRETTY_FUNCTION__); }
+};
+i32 main()
+{
+  static const char table[] = "main";
+  std::println(sizeof(__func__), " ", sizeof __func__, " ", sizeof((__func__)), " ", sizeof(__FUNCTION__), " ", sizeof(__PRETTY_FUNCTION__), " ", sizeof(__func__) / sizeof(__func__[0]));
+  std::println(byReference(__func__), " ", byReference(table), " ", forwarded(__func__), " ", forwarded(table), " ", byValue(__func__), " ", byValue(table), " ", lengthOf(__func__));
+  std::println(std::isSame<decltype(__func__), const char[5]>, " ", std::isSame<decltype((__func__)), const char(&)[5]>, " ", chosen(__func__), " ", textOf(__func__));
+  auto& name = __func__;
+  auto text = __func__;
+  const char* list[] = {__func__, "x"};
+  i32 sum = 0;
+  for (char c : __func__)
+    sum += c;
+  std::println(sizeof(name), " ", sizeof(text), " ", list[0], list[1], " ", sum, " ", text ? __func__ : "none", " ", text[1], __func__[2], 3[__func__], " ", *__func__, " ", __func__ + 1);
+  std::println(sizeof(referred()), " ", referred(), " ", sizeof(kept()), " ", kept());
+  Gear gear;
+  std::println(gear(1), " ", gear.size<i32>(), " ", gear.size<Gear>());
+  printf("%s %d\n", __func__, i32(sizeof(__func__)));
+  fflush(stdout);
+  return 0;
+}
