@@ -1,0 +1,66 @@
+// spec: a class template that derives from a class in its base, `class Any : public Super::Any` with `using Super = Base<T, Heap<T>>;`, names that class's protected members by using-declarations, qualified and in its declarations, also where Base has a partial specialization
+// found 2026-12-29: "Base::Any::data is protected, named in Heap::Any::data" for each of these names
+template <typename T, typename Derived>
+class Base
+{
+public:
+  class Any
+  {
+  public:
+    Any() : data(7) {}
+  protected:
+    i32 data;
+    static constexpr i32 LIMIT = 5;
+    using Hidden = T;
+    struct Inner { T value = T(3); };
+    enum class Kind : u8 { One = 1, Two = 2 };
+    i32 plus(i32 n) const { return this.data + n; }
+    i32 plus(f64 n) const { return this.data + i32(n * 2); }
+    static i32 twice(i32 n) { return n * 2; }
+    template <typename U> static i32 size() { return i32(sizeof(U)); }
+    template <typename U> struct Of { U value = U(4); };
+  };
+};
+// (another Any, which has none of these members)
+template <typename Derived> class Base<void*, Derived> { public: class Any { protected: i32 data = 0; }; };
+template <typename T>
+class Heap : public Base<T, Heap<T>>
+{
+public:
+  using Super = Base<T, Heap<T>>;
+  class Any : public Super::Any
+  {
+  public:
+    using Super::Any::data;
+    using Super::Any::LIMIT;
+    using typename Super::Any::Hidden;
+    using typename Super::Any::Inner;
+    using typename Super::Any::Kind;
+    using Super::Any::plus;
+    using Super::Any::twice;
+    using Super::Any::size;
+    using Own = typename Super::Any::Hidden;
+    typename Super::Any::Inner held;
+    i32 limit = Super::Any::LIMIT;
+    i32 cells[Super::Any::LIMIT] = {};
+    i32 one() const { return this.Super::Any::data; }
+    i32 two() const { return Super::Any::LIMIT; }
+    i32 three() const { return Super::Any::twice(4); }
+    i32 four() const { return this.Super::Any::plus(1) + this.Super::Any::plus(1.5); }
+    i32 five() const { typename Super::Any::Inner made; return i32(made.value); }
+    i32 six() const { return i32(Super::Any::Kind::Two); }
+    i32 seven() const { return Super::Any::template size<i64>(); }
+    i32 eight() const { typename Super::Any::template Of<T> made; return i32(made.value); }
+    i32 nine(typename Super::Any::Hidden n = typename Super::Any::Hidden(6)) const { return i32(n); }
+    auto ten() const -> typename Super::Any::Hidden { return T(8); }
+  };
+};
+i32 main()
+{
+  Heap<i16>::Any a;
+  std::println(a.data, " ", Heap<i16>::Any::LIMIT, " ", sizeof(typename Heap<i16>::Any::Hidden), " ", i32(Heap<i16>::Any::Inner().value), " ",
+               i32(Heap<i16>::Any::Kind::Two), " ", a.plus(1), " ", a.plus(1.5), " ", Heap<i16>::Any::twice(3), " ", Heap<i16>::Any::size<i64>());
+  std::println(sizeof(Heap<i16>::Any::Own), " ", i32(a.held.value), " ", a.limit, " ", sizeof(a.cells), " ", a.one(), " ", a.two(), " ", a.three(), " ", a.four(), " ",
+               a.five(), " ", a.six(), " ", a.seven(), " ", a.eight(), " ", a.nine(), " ", i32(a.ten()));
+  return 0;
+}
