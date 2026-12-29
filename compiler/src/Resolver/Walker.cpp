@@ -3599,7 +3599,7 @@ auto GlobalScope::Impl::Walker::checkElidedBound(VariableDecl* v, const Ty* decl
     return; // (elements whose braces no value elides: an element for each value, or a string's characters)
   Span<Expr*> values = static_cast<BraceInitExpr*>(v->init)->args;
   Subst storage;
-  size_t count = impl.elementsFromValues(t->inner, values, [&](Expr* x) { return x->ty; }, impl.withPacksWhole(ctx(), storage), &locals);
+  size_t count = impl.elementsFromValues(t->inner, values, [&](Expr* x) { return x->ty; }, impl.withPacksWhole(ctx(), storage), &locals, scope);
   if (count != t->count)
   {
     std::string name = v->name.empty() ? std::string("?") : impl.namePartText(v->name.last());
@@ -10741,7 +10741,7 @@ auto GlobalScope::Impl::Walker::namesExpandedPack(Expr* pattern) -> bool
   const Subst* whole = impl.withPacksWhole(ctx(), storage);
   std::vector<Decl*> packs;
   if (whole)
-    impl.packsNamedIn(pattern, *whole, packs, 0, &locals);
+    impl.packsNamedIn(pattern, *whole, packs, 0, &locals, scope);
   return !packs.empty();
 }
 
@@ -20922,9 +20922,9 @@ auto GlobalScope::Impl::Walker::typeOfExpansion(UnaryExpr* u) -> const Ty*
   std::vector<Decl*> expanded = templatePacks;
   if (pd && expanded.empty())
   {
-    impl.packsNamedIn(u->operand, *outer, expanded, 0, &locals);
+    impl.packsNamedIn(u->operand, *outer, expanded, 0, &locals, scope);
     if (pd->kind == NodeKind::ParamDecl)
-      impl.packsNamedIn(static_cast<ParamDecl*>(pd)->type, *outer, expanded, 0, &locals);
+      impl.packsNamedIn(static_cast<ParamDecl*>(pd)->type, *outer, expanded, 0, &locals, scope);
   }
   // (an init-capture's pack is bound by its local, typed as the element)
   std::vector<std::pair<Decl*, const Ty*>> captured = capturedPacksIn(u->operand);
@@ -29236,7 +29236,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       if (decided && activeSubst)
       {
         std::vector<Decl*> packs;
-        impl.packsNamedIn(r, *activeSubst, packs, 0, &locals);
+        impl.packsNamedIn(r, *activeSubst, packs, 0, &locals, scope);
         decided = packs.empty();
       }
       r->value = !decided ? int8_t(-1) : int8_t(satisfied);

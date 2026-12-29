@@ -383,8 +383,9 @@
   std::optional<ConstValue> constValueIn(Expr* e, const TypeContext& ctx, int depth);
 
   // A template parameter pack s binds that n names (`Ts` in `isFundamental<RemoveReference<Ts>>`,
-  // `Ns` in `Ns * 2`), or null. A function parameter pack's name, where no walk has bound it, is looked up in locals.
-  Decl* packNamedIn(Node* n, const Subst& s, int depth = 0, const LocalStack* locals = nullptr);
+  // `Ns` in `Ns * 2`), or null. A function parameter pack's name, where no walk has bound it, is looked up in locals. scope (and locals):
+  // where n is written, which of the parameters of a name it names (parameterCalled); without it, the first that s binds.
+  Decl* packNamedIn(Node* n, const Subst& s, int depth = 0, const LocalStack* locals = nullptr, Scope* scope = nullptr);
   // Required `this.` (design.md 23c, Q10) of a bare name lookup found as l, from scope: l unless the name carries the mark
   // (QualifiedName::requiresThis) and l is a data member, a member function or a static member of a class around the code;
   // then what the name finds outside every class around it, or l with *onlyMember set to the member when that is nothing
@@ -1321,7 +1322,7 @@
   // (`int a[] = {0, v..., 100}`) is a value for each of the pack's elements under subst, of the types that typeOf gives the
   // expansion (a Pack's); the bound is unknown without them (0).
   size_t elementsFromValues(const Ty* et, Span<Expr*> values, const std::function<const Ty*(Expr*)>& typeOf, const Subst* subst = nullptr,
-                            const LocalStack* locals = nullptr);
+                            const LocalStack* locals = nullptr, Scope* scope = nullptr);
   // The type of array, of unknown bound, with the bound that values give it, each value's type as the walk gave it (a local's,
   // walked before its type is asked for), else as a signature's expression has it (a global's).
   const Ty* arrayOfValues(const Ty* array, Span<Expr*> values, const TypeContext& ctx);

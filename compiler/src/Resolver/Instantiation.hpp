@@ -1007,11 +1007,17 @@
   // The same for any declaration named there, one of a class or a namespace too, which is around every pattern (withPacksWhole).
   static const Subst* substOf(const Decl* d, const TypeContext& ctx, Subst& storage);
 
+  // The template parameter that the name symbol finds in scope, with locals around, where s has one of the name: s also holds the
+  // arguments of the code that names an alias or a class's member (an alias template's, qualifierSubst's, a base's) or calls a
+  // function, whose parameters nothing written in the alias, the member or the function can name, nor what is written there the
+  // class's. Null where the name finds no parameter, or where scope is not known.
+  const Decl* parameterCalled(uint32_t symbol, const Subst& s, Scope* scope, const LocalStack* locals, int depth);
+
   // The parameter packs that s binds to packs and the pattern n names (by name, in its names and
   // template arguments, in types and expressions written in it), each once.
   // locals: where n is written, whose function parameter packs it may name (`decltype(*ps)...` of `Ps*... ps`): the
-  // template packs their types are. scope (and locals): where n is written, which of two parameters of a name s binds it
-  // names (an alias's own and those of the code naming it); without it, both.
+  // template packs their types are. scope (and locals): where n is written, which of the parameters of a name it names
+  // (parameterCalled); without it, all of them that s binds.
   void packsOfParameter(Decl* parameter, const Subst& s, std::vector<Decl*>& out, int depth, const LocalStack* locals, Scope* scope);
   void packsNamedIn(Node* n, const Subst& s, std::vector<Decl*>& out, int depth = 0, const LocalStack* locals = nullptr,
                     Scope* scope = nullptr);
