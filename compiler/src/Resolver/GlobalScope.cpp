@@ -1392,20 +1392,12 @@ std::string GlobalScope::undecidedInstanceError(bool layoutsToo)
   // Whether a walk asks for cls, itself or through other instances (what the checks alone made is there too: `Box<T>().value` in
   // the decltype of an alias of Inner<T> makes Box<int32> for the check of Inner<int32>).
   std::unordered_map<const void*, bool> known;
+  bool indexed = false;
   auto asked = [&](const Ty* cls)
   {
-    const void* instance = nullptr;
-    {
-      Impl::InstShard& shard = impl->instShards[(reinterpret_cast<uintptr_t>(cls) >> 4) % Impl::instShardCount];
-      std::lock_guard lock(shard.mutex);
-      if (auto it = shard.classes.find(cls); it != shard.classes.end())
-        instance = it->second.get();
-    }
-    if (!instance)
-      return false;
-    if (known.empty())
+    if (!std::exchange(indexed, true))
       impl->indexAskers();
-    return impl->askedFromARoot(instance, known);
+    return impl->classAskedFromARoot(cls, known);
   };
   std::string undecided;
   for (const Ty* cls : found)
@@ -1430,9 +1422,24 @@ std::string GlobalScope::undecidedInstanceError(bool layoutsToo)
   for (size_t i = 0; i < asserts.size(); ++i)
     if (undecided.empty() && !holds[i] && !asked(asserts[i].instanceTy))
       undecided = impl->types.toString(asserts[i].instanceTy, &impl->symbols);
-  if (!known.empty() && !impl->program)
+  if (indexed && !impl->program)
     impl->forgetAskers();
   return undecided;
+}
+
+std::vector<const Ty*> GlobalScope::askedByNoWalk(const std::vector<const Ty*>& classes)
+{
+  std::vector<const Ty*> found;
+  if (classes.empty())
+    return found;
+  impl->indexAskers();
+  std::unordered_map<const void*, bool> known;
+  for (const Ty* cls : classes)
+    if (!impl->classAskedFromARoot(impl->types.unqualified(cls), known))
+      found.push_back(cls);
+  if (!impl->program)
+    impl->forgetAskers();
+  return found;
 }
 
 void GlobalScope::forgetInstanceChecks()
@@ -9574,6 +9581,18 @@ bool GlobalScope::Impl::askedByAny(const void* instance)
   {
     return (unit->root || liveByUnit.count(unit)) && unit->asksFor(it->second.kind, instance);
   });
+}
+
+bool GlobalScope::Impl::classAskedFromARoot(const Ty* cls, std::unordered_map<const void*, bool>& known)
+{
+  const void* instance = nullptr;
+  {
+    InstShard& shard = instShards[(reinterpret_cast<uintptr_t>(cls) >> 4) % instShardCount];
+    std::lock_guard lock(shard.mutex);
+    if (auto it = shard.classes.find(cls); it != shard.classes.end())
+      instance = it->second.get();
+  }
+  return instance && askedFromARoot(instance, known);
 }
 
 // Whether a root (a walk, a declared type) asks for instance, itself or through live instances that ask for one another: its askers

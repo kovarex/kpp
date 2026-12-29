@@ -1380,7 +1380,8 @@ static NameKeyMap<std::string> definedNames(const Shared& sh)
 // the class (below); an asked one's only when a text of no function made on demand, or a reached one's, uses its layout (a
 // definition's recorded layouts), names one of its tables (a constructor stores the vtable's address, a constant object
 // holds it), or is the layout of a class that holds it (a base, a member). Otherwise the class's member functions and its
-// tables would keep each other: the functions named by the tables, the layout used by the functions.
+// tables would keep each other: the functions named by the tables, the layout used by the functions. A class without tables may be
+// asked about too, where it holds such a one: its layout is a use of that only where a text uses it in turn.
 // failed: the instances whose emission failed, each reached or not as the others; failedAsks: what each function whose emission failed
 // asked for (Emitter::failedRequests), as its text would have named it: a use by the program, or by the instance of failed that it is;
 // failedLayouts: and the class layouts it used.
@@ -1483,7 +1484,7 @@ static std::vector<std::string> unreachedOnDemand(Shared& sh, unsigned threads, 
   std::unordered_map<const StructInfo*, uint32_t> layoutNumber;
   NameViewKeyMap<uint32_t> tableNumber;
   for (const Ty* key : asked)
-    if (auto it = sh.structs.find(key); it != sh.structs.end() && !it->second.vtableText.empty())
+    if (auto it = sh.structs.find(key); it != sh.structs.end())
       if (uint32_t number = uint32_t(names.size() + layouts.size()); layoutNumber.emplace(&it->second, number).second)
       {
         layouts.push_back({key, &it->second});
@@ -1672,7 +1673,7 @@ static std::vector<std::string> unreachedOnDemand(Shared& sh, unsigned threads, 
   }
   if (unusedAsked)
     for (size_t i = 0; i < layouts.size(); ++i)
-      if (!reached[names.size() + i])
+      if (!reached[names.size() + i] && !layouts[i].second->vtableText.empty())
         unusedAsked->push_back(layouts[i].first);
   std::vector<std::string> unreached;
   for (size_t i = 0; i < functions; ++i)
@@ -8110,14 +8111,15 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // definition emitted now uses lost nothing, as a name does not.
   // So may one that a layout held which went or changed (`class Square<T> : public Sides<T>`, a data member taken out).
   std::unordered_set<const Ty*> lostLayouts;
-  auto layoutLost = [&](const Ty* used)
+  auto layoutLostIn = [&](std::unordered_set<const Ty*>& lost, const Ty* used)
   {
     while (used && used->kind == TyKind::Array)
       used = used->inner;
     if (const Ty* t = used ? layoutKey(used) : nullptr; t && !t->args.empty())
       if (auto it = sh.structs.find(t); it != sh.structs.end() && it->second.polymorphic && !it->second.vtableText.empty())
-        lostLayouts.insert(t);
+        lost.insert(t);
   };
+  auto layoutLost = [&](const Ty* used) { layoutLostIn(lostLayouts, used); };
   // A class's own member functions are no use of it, neither one dropped nor one emitted now, and what an instance made for it uses, a
   // template given it, is none until the program is found to name that one. Until 2026-12-30 any definition emitted now kept the layout:
   // `Poly<u8>`, whose last use an edit took out that also changed Poly's `ask`, stayed with its tables, its destructor and `ask`, emitted
@@ -8650,8 +8652,47 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         failedLayouts.insert(failedLayouts.end(), em->failedLayouts.begin(), em->failedLayouts.end());
       }
       bool shown = false;
+      // (The tables of a class instance that no walk asks for now stay with the functions made for it and name its virtual functions, but
+      // no code asks for those: they count where a text that is reached uses its layout, as those of lostLayouts do, or the layout of a
+      // class instance that holds it. So do those of a class instance that an instance with an error is a member of, or uses: a template's
+      // own walk may ask for that one, and nothing for the template's instances. Until 2026-12-30 such a function counted as reached
+      // whatever used the class: `using Prodction = Item;`, a mistyped name, then a data member renamed that `Frame<Item>::height` reads
+      // gave the error in height too, which a build from scratch, where nothing makes a Frame<Item>, does not give; spec
+      // kpp/server_error_in_a_virtual_function_that_no_code_asks_for_is_not_shown.)
       if (!failedInstances.empty() || countsOnDemand(sh, emitters, askedByProgram))
-        for (const std::string& name : unreachedOnDemand(sh, session.threads, false, std::vector<const Ty*>(lostLayouts.begin(), lostLayouts.end()),
+      {
+        std::unordered_set<const Ty*> layoutsAsked = lostLayouts, seen;
+        auto holdsAsked = [&](const std::vector<const Ty*>& fields)
+        {
+          return std::any_of(fields.begin(), fields.end(), [&](const Ty* field)
+          {
+            while (field && field->kind == TyKind::Array)
+              field = field->inner;
+            return field && layoutsAsked.count(layoutKey(field)) != 0;
+          });
+        };
+        for (auto& em : emitters)
+          for (const auto& [name, inst] : em->erroringInstances)
+            layoutLostIn(layoutsAsked, inst.classTy);
+        for (const auto& [by, used] : failedLayouts)
+          if (std::binary_search(failedInstances.begin(), failedInstances.end(), by))
+            layoutLostIn(layoutsAsked, used);
+        std::vector<const Ty*> instances;
+        for (const auto& [t, info] : sh.structs)
+          if (!info.vtableText.empty() && !t->args.empty())
+            instances.push_back(t);
+        for (bool more = true; more; more = !instances.empty())
+        {
+          seen.insert(instances.begin(), instances.end());
+          for (const Ty* alone : e.global.askedByNoWalk(instances))
+            layoutsAsked.insert(alone);
+          instances.clear();
+          if (!layoutsAsked.empty())
+            for (const auto& [t, info] : sh.structs)
+              if (!t->args.empty() && !seen.count(t) && (holdsAsked(info.fieldTypes) || holdsAsked(info.memberTypes)))
+                instances.push_back(t);
+        }
+        for (const std::string& name : unreachedOnDemand(sh, session.threads, false, std::vector<const Ty*>(layoutsAsked.begin(), layoutsAsked.end()),
                                                          &unusedLayouts, failedInstances, failedAsks, failedLayouts))
         {
           unreachedBeside.insert(name);
@@ -8661,6 +8702,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
             shown = shown || std::any_of(emitters.begin(), emitters.end(), [&](const std::unique_ptr<Emitter>& em) { return em->shownInstances.count(name) != 0; });
           }
         }
+      }
       // One whose error is given goes in the next rebuild, as what no text reaches does in a build without errors, and so does the code
       // that leads to it alone, and any other whose own error or warning counts, which nothing reaches: `helper(wrong)` made
       // `helper(right)`, where helper calls an instance that is right and that one calls the one with the error. What else nothing reaches

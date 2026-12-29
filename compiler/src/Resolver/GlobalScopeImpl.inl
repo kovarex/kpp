@@ -1861,6 +1861,7 @@
   std::vector<InstanceRecord*> functionInstancesAsking(const void* instance);
   bool askedByAny(const void* instance);
   bool askedFromARoot(const void* instance, std::unordered_map<const void*, bool>& known);
+  bool classAskedFromARoot(const Ty* cls, std::unordered_map<const void*, bool>& known); // (of a class instance; false where there is none)
   void noteInstanceMade(const void* instance, uint8_t kind, Dependencies* deps)
   {
     deps->program = program;

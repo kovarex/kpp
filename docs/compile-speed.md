@@ -747,25 +747,27 @@ body, made `helper(right)`). One that fails and that no program function asks fo
 (an overload added that the call takes now, the caller failing before the call): it is asked about with the functions
 made on demand, and one that no text names, nor a function that failed asked for, is no error of the program and goes
 in the build's next round, with the code that leads to it alone. What a function had asked for until its emission
-failed is asked about, once it is emitted again, as what a dropped text named. A build with errors, and a check, ask
-the same about an instance whose error the checker alone finds (control can reach the end of a function that returns a
-value), whose code is there all the same. What the checker found wrong in an instance's copy counts by the definitions
-and constants that use the copy: after each edit the uses of the wrong ones are looked for among what the program is
-made of now, and where one counts no more, codegen runs in full. In a build with errors, what the functions use that
-no text reaches counts for nothing: one with such a use goes as an instance with an error does, the code of the others
-stays until the first build without one, and what they use counts again in a build whose text reaches them. Until then
-that code follows the edits as all other code does, also that of a class instance which nothing asks for while a
-function has an error (`Frame<Item>`, its name mistyped where it is used): asked for again, it is whole. A copy
-that a constant ran and an edit has checked again counts by that constant still, though the edit changed only what a
-branch that the constant did not take reads. A check (`--check`, an editor's) with the checker's errors generates no
-code, its kept session left as it was: codegen keeps no session across an error that follows from a checker's, so that
-check and the clean one after it would each generate the whole program. Errors of names declared and never used alone
-are no such errors: codegen runs and follows the edit. A build that generates no code leaves what changed to the next
-one, and one that stops at the checker's errors after codegen assembled its modules compiles none of them: the next
-build assembles them again and compiles them, the program piece of its own that the stopped build gave an edited file
-too. So a server's first build may be one with errors: its modules were never assembled, and none counts as missing. A
-class instance that a build generating no code took out (a parse error took its only use out) and that a build since
-made again (the error fixed) is the one codegen kept: it stays as it was, its layout and debug definition with it.
+failed is asked about, once it is emitted again, as what a dropped text named. The tables of a class instance name its
+virtual functions: where no walk asks for that instance, they count as a use only where code that is reached uses its
+layout, or the layout of a class that holds it. A build with errors, and a check, ask the same about an instance whose
+error the checker alone finds (control can reach the end of a function that returns a value), whose code is there all
+the same. What the checker found wrong in an instance's copy counts by the definitions and constants that use the
+copy: after each edit the uses of the wrong ones are looked for among what the program is made of now, and where one
+counts no more, codegen runs in full. In a build with errors, what the functions use that no text reaches counts for
+nothing: one with such a use goes as an instance with an error does, the code of the others stays until the first
+build without one, and what they use counts again in a build whose text reaches them. Until then that code follows the
+edits as all other code does, also that of a class instance which nothing asks for while a function has an error
+(`Frame<Item>`, its name mistyped where it is used): asked for again, it is whole. A copy that a constant ran and an
+edit has checked again counts by that constant still, though the edit changed only what a branch that the constant did
+not take reads. A check (`--check`, an editor's) with the checker's errors generates no code, its kept session left as
+it was: codegen keeps no session across an error that follows from a checker's, so that check and the clean one after
+it would each generate the whole program. Errors of names declared and never used alone are no such errors: codegen
+runs and follows the edit. A build that generates no code leaves what changed to the next one, and one that stops at
+the checker's errors after codegen assembled its modules compiles none of them: the next build assembles them again
+and compiles them, the program piece of its own that the stopped build gave an edited file too. So a server's first
+build may be one with errors: its modules were never assembled, and none counts as missing. A class instance that a
+build generating no code took out (a parse error took its only use out) and that a build since made again (the error
+fixed) is the one codegen kept: it stays as it was, its layout and debug definition with it.
 
 ### When codegen runs in full
 

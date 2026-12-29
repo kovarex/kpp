@@ -1,0 +1,219 @@
+// spec: an error in a virtual function of a class template's instance that no code asks for, as the one function that uses the instance has an error of its own, a mistyped name, is not shown, typed in the same edit or after it: the mistyped name is the one error, and the other is shown once the name is right (docs/compile-speed.md, "Edits with errors stay incremental")
+// factorio: none; until 2026-12-30 the compile server gave both errors, "Extra has no member 'number' (in S = Item)" beside "'Production' is not declared", where a build from scratch gives the second alone: the tables of Frame<Item>, kept for the build in which the name is right, named the function
+//--- step: the program
+struct Item { i32 id = 1; };
+struct Extra { i32 number = 5; };
+using Production = Item;
+
+template<typename S> class Frame
+{
+public:
+  virtual ~Frame() = default;
+  virtual i32 height() const { return Extra().number + this.kept; }
+  i32 kept = 2;
+};
+template<typename S> class Window
+{
+public:
+  [[noinline]] i32 size() const { return this.frame.height() * 10; }
+  Frame<S> frame;
+};
+
+[[noinline]] i32 all()
+{
+  Window<Production> window;
+  return window.size();
+}
+
+i32 main()
+{
+  std::println("", all());
+  return 0;
+}
+// expect: 70
+//--- step: the alias mistyped
+struct Item { i32 id = 1; };
+struct Extra { i32 number = 5; };
+using Prodction = Item;
+
+template<typename S> class Frame
+{
+public:
+  virtual ~Frame() = default;
+  virtual i32 height() const { return Extra().number + this.kept; }
+  i32 kept = 2;
+};
+template<typename S> class Window
+{
+public:
+  [[noinline]] i32 size() const { return this.frame.height() * 10; }
+  Frame<S> frame;
+};
+
+[[noinline]] i32 all()
+{
+  Window<Production> window;
+  return window.size();
+}
+
+i32 main()
+{
+  std::println("", all());
+  return 0;
+}
+// error: .kpp:21: error: 'Production' is not declared
+//--- step: a data member that height() reads renamed too
+struct Item { i32 id = 1; };
+struct Extra { i32 count = 5; };
+using Prodction = Item;
+
+template<typename S> class Frame
+{
+public:
+  virtual ~Frame() = default;
+  virtual i32 height() const { return Extra().number + this.kept; }
+  i32 kept = 2;
+};
+template<typename S> class Window
+{
+public:
+  [[noinline]] i32 size() const { return this.frame.height() * 10; }
+  Frame<S> frame;
+};
+
+[[noinline]] i32 all()
+{
+  Window<Production> window;
+  return window.size();
+}
+
+i32 main()
+{
+  std::println("", all());
+  return 0;
+}
+// error: .kpp:21: error: 'Production' is not declared
+//--- step: the alias right again
+struct Item { i32 id = 1; };
+struct Extra { i32 count = 5; };
+using Production = Item;
+
+template<typename S> class Frame
+{
+public:
+  virtual ~Frame() = default;
+  virtual i32 height() const { return Extra().number + this.kept; }
+  i32 kept = 2;
+};
+template<typename S> class Window
+{
+public:
+  [[noinline]] i32 size() const { return this.frame.height() * 10; }
+  Frame<S> frame;
+};
+
+[[noinline]] i32 all()
+{
+  Window<Production> window;
+  return window.size();
+}
+
+i32 main()
+{
+  std::println("", all());
+  return 0;
+}
+// error: .kpp:9: error: Extra has no member 'number' (in S = Item)
+//--- step: the data member too
+struct Item { i32 id = 1; };
+struct Extra { i32 number = 5; };
+using Production = Item;
+
+template<typename S> class Frame
+{
+public:
+  virtual ~Frame() = default;
+  virtual i32 height() const { return Extra().number + this.kept; }
+  i32 kept = 2;
+};
+template<typename S> class Window
+{
+public:
+  [[noinline]] i32 size() const { return this.frame.height() * 10; }
+  Frame<S> frame;
+};
+
+[[noinline]] i32 all()
+{
+  Window<Production> window;
+  return window.size();
+}
+
+i32 main()
+{
+  std::println("", all());
+  return 0;
+}
+// expect: 70
+//--- step: both mistakes in one edit
+struct Item { i32 id = 1; };
+struct Extra { i32 count = 5; };
+using Prodction = Item;
+
+template<typename S> class Frame
+{
+public:
+  virtual ~Frame() = default;
+  virtual i32 height() const { return Extra().number + this.kept; }
+  i32 kept = 2;
+};
+template<typename S> class Window
+{
+public:
+  [[noinline]] i32 size() const { return this.frame.height() * 10; }
+  Frame<S> frame;
+};
+
+[[noinline]] i32 all()
+{
+  Window<Production> window;
+  return window.size();
+}
+
+i32 main()
+{
+  std::println("", all());
+  return 0;
+}
+// error: .kpp:21: error: 'Production' is not declared
+//--- step: both corrected
+struct Item { i32 id = 1; };
+struct Extra { i32 number = 5; };
+using Production = Item;
+
+template<typename S> class Frame
+{
+public:
+  virtual ~Frame() = default;
+  virtual i32 height() const { return Extra().number + this.kept; }
+  i32 kept = 2;
+};
+template<typename S> class Window
+{
+public:
+  [[noinline]] i32 size() const { return this.frame.height() * 10; }
+  Frame<S> frame;
+};
+
+[[noinline]] i32 all()
+{
+  Window<Production> window;
+  return window.size();
+}
+
+i32 main()
+{
+  std::println("", all());
+  return 0;
+}
+// expect: 70

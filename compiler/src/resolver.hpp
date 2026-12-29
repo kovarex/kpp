@@ -619,6 +619,9 @@ public:
   // check finds an error and that no walk asks for, of which a build from scratch alone can tell; empty when
   // there is none. layoutsToo: the edit may have changed what the static_asserts left to the code generator's layouts say.
   std::string undecidedInstanceError(bool layoutsToo);
+  // Those of these class instances that no walk asks for now, itself or through other instances: what the code generator made for a
+  // function that has an error now keeps them, and what it emits again for no code asks for them again.
+  std::vector<const Ty*> askedByNoWalk(const std::vector<const Ty*>& classes);
   void layoutAssertFailed(); // the code generator: one of layoutStaticAsserts() does not hold
   // How many class instances checkInstanceStaticAsserts checked since the program was made, each time counted: a compile
   // server's log says how many a build checked (the language server's edit loop counts them, so that a build that checks every
