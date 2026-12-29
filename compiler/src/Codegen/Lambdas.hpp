@@ -45,6 +45,9 @@
     // names: what the closure is laid out from (GlobalScope::closureNames), or what the copy emitted names (namesOfLambda).
     // closureTy: the lambda's type, whose element a capture of a pack without `...` holds.
     std::vector<CaptureSlot> captureList(LambdaExpr* l, const GlobalScope::LambdaNames& names, const Ty* closureTy);
+    // l's captures as the code emitted here names them, one for each field of its closure, in the fields' order; an error where a field's
+    // variable is not among them. (That code may name more: what other elements of the pattern around it name.)
+    std::vector<CaptureSlot> capturesOfFields(LambdaExpr* l, const Ty* t, const ClosureInfo& info);
     // The parameter pack of the function being emitted that a capture of l names without `...` (`[&args]`), which
     // the expansion whose pattern holds l expands (packsIn); null for any other capture.
     Decl* capturedElementPack(LambdaExpr* l, const LambdaCapture& cap);

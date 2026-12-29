@@ -1,0 +1,258 @@
+// spec: a compile server's builds after edits that change which branch of an `if constexpr` the elements of a `for constexpr` or of an expansion take give the lambda around it what a build from scratch does: what the branches taken now name (design.md 23d)
+// found 2026-12-29, beside a_lambda_around_a_for_constexpr_holds_what_each_elements_branch_names: the closure held what the last element's branch names alone
+// steps: any
+//--- step: two branches, each of another element
+i64 inLoop(i64 a, i64 b)
+{
+  auto run = [=]()
+  {
+    i64 sum = 0;
+    for constexpr (typename T : types<f64, i32, i8>)
+    {
+      if constexpr (sizeof(T) > LIMIT)
+      {
+        if constexpr (sizeof(T) > LARGE)
+          sum = sum * 10 + a;
+        else
+          sum = sum * 10 + b;
+      }
+    }
+    return sum;
+  };
+  return run() * 100 + i64(sizeof(run));
+}
+
+template <typename... Ts> i64 inPattern(i64 a, i64 b)
+{
+  auto run = [=]()
+  {
+    i64 sum = 0;
+    ([&]
+     {
+       if constexpr (sizeof(Ts) > LIMIT)
+       {
+         if constexpr (sizeof(Ts) > LARGE)
+           sum = sum * 10 + a;
+         else
+           sum = sum * 10 + b;
+       }
+     }(),
+     ...);
+    return sum;
+  };
+  return run() * 100 + i64(sizeof(run));
+}
+
+i32 main()
+{
+  std::println(inLoop(4, 5), " ", inPattern<f64, i32, i8>(4, 5), " ", inPattern<i8, i32, f64>(4, 5));
+  return 0;
+}
+// expect: 4516 4516 5416
+//--- file: limits.kpp
+constexpr i32 LIMIT = 2;
+constexpr i32 LARGE = 4;
+//--- step: an element less in them
+i64 inLoop(i64 a, i64 b)
+{
+  auto run = [=]()
+  {
+    i64 sum = 0;
+    for constexpr (typename T : types<f64, i32, i8>)
+    {
+      if constexpr (sizeof(T) > LIMIT)
+      {
+        if constexpr (sizeof(T) > LARGE)
+          sum = sum * 10 + a;
+        else
+          sum = sum * 10 + b;
+      }
+    }
+    return sum;
+  };
+  return run() * 100 + i64(sizeof(run));
+}
+
+template <typename... Ts> i64 inPattern(i64 a, i64 b)
+{
+  auto run = [=]()
+  {
+    i64 sum = 0;
+    ([&]
+     {
+       if constexpr (sizeof(Ts) > LIMIT)
+       {
+         if constexpr (sizeof(Ts) > LARGE)
+           sum = sum * 10 + a;
+         else
+           sum = sum * 10 + b;
+       }
+     }(),
+     ...);
+    return sum;
+  };
+  return run() * 100 + i64(sizeof(run));
+}
+
+i32 main()
+{
+  std::println(inLoop(4, 5), " ", inPattern<f64, i32, i8>(4, 5), " ", inPattern<i8, i32, f64>(4, 5));
+  return 0;
+}
+// expect: 408 408 408
+//--- file: limits.kpp
+constexpr i32 LIMIT = 4;
+constexpr i32 LARGE = 4;
+//--- step: the other branch for the one that is left
+i64 inLoop(i64 a, i64 b)
+{
+  auto run = [=]()
+  {
+    i64 sum = 0;
+    for constexpr (typename T : types<f64, i32, i8>)
+    {
+      if constexpr (sizeof(T) > LIMIT)
+      {
+        if constexpr (sizeof(T) > LARGE)
+          sum = sum * 10 + a;
+        else
+          sum = sum * 10 + b;
+      }
+    }
+    return sum;
+  };
+  return run() * 100 + i64(sizeof(run));
+}
+
+template <typename... Ts> i64 inPattern(i64 a, i64 b)
+{
+  auto run = [=]()
+  {
+    i64 sum = 0;
+    ([&]
+     {
+       if constexpr (sizeof(Ts) > LIMIT)
+       {
+         if constexpr (sizeof(Ts) > LARGE)
+           sum = sum * 10 + a;
+         else
+           sum = sum * 10 + b;
+       }
+     }(),
+     ...);
+    return sum;
+  };
+  return run() * 100 + i64(sizeof(run));
+}
+
+i32 main()
+{
+  std::println(inLoop(4, 5), " ", inPattern<f64, i32, i8>(4, 5), " ", inPattern<i8, i32, f64>(4, 5));
+  return 0;
+}
+// expect: 508 508 508
+//--- file: limits.kpp
+constexpr i32 LIMIT = 4;
+constexpr i32 LARGE = 8;
+//--- step: none in either
+i64 inLoop(i64 a, i64 b)
+{
+  auto run = [=]()
+  {
+    i64 sum = 0;
+    for constexpr (typename T : types<f64, i32, i8>)
+    {
+      if constexpr (sizeof(T) > LIMIT)
+      {
+        if constexpr (sizeof(T) > LARGE)
+          sum = sum * 10 + a;
+        else
+          sum = sum * 10 + b;
+      }
+    }
+    return sum;
+  };
+  return run() * 100 + i64(sizeof(run));
+}
+
+template <typename... Ts> i64 inPattern(i64 a, i64 b)
+{
+  auto run = [=]()
+  {
+    i64 sum = 0;
+    ([&]
+     {
+       if constexpr (sizeof(Ts) > LIMIT)
+       {
+         if constexpr (sizeof(Ts) > LARGE)
+           sum = sum * 10 + a;
+         else
+           sum = sum * 10 + b;
+       }
+     }(),
+     ...);
+    return sum;
+  };
+  return run() * 100 + i64(sizeof(run));
+}
+
+i32 main()
+{
+  std::println(inLoop(4, 5), " ", inPattern<f64, i32, i8>(4, 5), " ", inPattern<i8, i32, f64>(4, 5));
+  return 0;
+}
+// expect: 1 1 1
+//--- file: limits.kpp
+constexpr i32 LIMIT = 8;
+constexpr i32 LARGE = 8;
+//--- step: the first program again
+i64 inLoop(i64 a, i64 b)
+{
+  auto run = [=]()
+  {
+    i64 sum = 0;
+    for constexpr (typename T : types<f64, i32, i8>)
+    {
+      if constexpr (sizeof(T) > LIMIT)
+      {
+        if constexpr (sizeof(T) > LARGE)
+          sum = sum * 10 + a;
+        else
+          sum = sum * 10 + b;
+      }
+    }
+    return sum;
+  };
+  return run() * 100 + i64(sizeof(run));
+}
+
+template <typename... Ts> i64 inPattern(i64 a, i64 b)
+{
+  auto run = [=]()
+  {
+    i64 sum = 0;
+    ([&]
+     {
+       if constexpr (sizeof(Ts) > LIMIT)
+       {
+         if constexpr (sizeof(Ts) > LARGE)
+           sum = sum * 10 + a;
+         else
+           sum = sum * 10 + b;
+       }
+     }(),
+     ...);
+    return sum;
+  };
+  return run() * 100 + i64(sizeof(run));
+}
+
+i32 main()
+{
+  std::println(inLoop(4, 5), " ", inPattern<f64, i32, i8>(4, 5), " ", inPattern<i8, i32, f64>(4, 5));
+  return 0;
+}
+// expect: 4516 4516 5416
+//--- file: limits.kpp
+constexpr i32 LIMIT = 2;
+constexpr i32 LARGE = 4;

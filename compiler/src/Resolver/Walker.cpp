@@ -430,20 +430,27 @@ static bool hasReturnOfValue(Stmt* body)
   return found;
 }
 
+// What an earlier walk decided of each `if constexpr` and `when` in body (IfStmt::constexprSeen, Decl::whenSeen), in the copies of its
+// loops' bodies too.
+static void forEachSeen(Stmt* body, const std::function<void(uint8_t&)>& each)
+{
+  forEachNode(body, [&](Node* n)
+  {
+    if (n->kind == NodeKind::IfStmt)
+      each(static_cast<IfStmt*>(n)->constexprSeen);
+    else if (n->kind == NodeKind::VariableDecl || n->kind == NodeKind::UsingAliasDecl || n->kind == NodeKind::ClassDecl || n->kind == NodeKind::EnumDecl)
+      each(static_cast<Decl*>(n)->whenSeen);
+    else if (n->kind == NodeKind::ForConstexprStmt)
+      for (Stmt* copy : static_cast<ForConstexprStmt*>(n)->elementBodies)
+        forEachSeen(copy, each);
+  });
+}
+
 // Forgets what an earlier walk of a for constexpr's body decided (IfStmt::constexprSeen, Decl::whenSeen), its own copies
 // of the body and the loops' inside them included, before its elements are walked again.
 static void clearSeen(Stmt* body)
 {
-  forEachNode(body, [](Node* n)
-  {
-    if (n->kind == NodeKind::IfStmt)
-      static_cast<IfStmt*>(n)->constexprSeen = 0;
-    else if (n->kind == NodeKind::VariableDecl || n->kind == NodeKind::UsingAliasDecl || n->kind == NodeKind::ClassDecl || n->kind == NodeKind::EnumDecl)
-      static_cast<Decl*>(n)->whenSeen = 0;
-    else if (n->kind == NodeKind::ForConstexprStmt)
-      for (Stmt* copy : static_cast<ForConstexprStmt*>(n)->elementBodies)
-        clearSeen(copy);
-  });
+  forEachSeen(body, [](uint8_t& seen) { seen = 0; });
 }
 
 // Whether a `for constexpr`'s body declares what names can reach apart from the walk of it: a local class or enum, a static
@@ -28620,6 +28627,11 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       // after `auto f = [&] { return 5; };` that calls f was "a conversion from void to int32").
       const std::vector<Stmt*>* path = retypePath;
       retypePath = nullptr;
+      // (what its own patterns and loops decide for the element that it is walked for, which its closure is made from, apart from what
+      // they decided for those walked before)
+      std::vector<std::pair<uint8_t*, uint8_t>> seenBefore;
+      if (elementWalks && !probing && !retypingElements && (l->defaultCapture || !l->captures.empty()))
+        forEachSeen(l->body, [&](uint8_t& seen) { if (seen) seenBefore.push_back({&seen, std::exchange(seen, uint8_t(0))}); });
       names.body(l->body);
       retypePath = path;
       markTextCapture(l, mark);
@@ -28642,6 +28654,8 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       if ((!expansionTrail.empty() || elementWalks) && (l->defaultCapture || !l->captures.empty()) && !probing && !retypingElements && l->closure &&
           static_cast<ClassDecl*>(l->closure)->lambda == l)
         ofElement = namesForElement(l);
+      for (auto& [seen, before] : seenBefore)
+        *seen |= before;
       locals.pop(mark);
       constCopyCaptures.resize(copiesMark);
       uint32_t element = expansionTrail.empty() ? 0 : expansionTrail.back() + 1;
