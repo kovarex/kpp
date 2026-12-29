@@ -14,6 +14,7 @@ template <typename L, typename R>
   requires requires(const L& x, const R& y) { x.a + y.a; }
 inline decltype(auto) fmax(const L& x, const R& y)
 {
+  using jets::isnan;
   using std::isnan;
   using std::midpoint;
   if (isnan(x) || isnan(y))
@@ -26,7 +27,12 @@ T middle(T a, T b)
   using std::midpoint;
   return midpoint(a, b);
 }
-f64 largest(f64 a, f64 b) { return ::fmax(a, b); }
+f64 largest(f64 a, f64 b)
+{
+  using jets::fmax;
+  using ::fmax;
+  return fmax(a, b);
+}
 } // namespace jets
 i32 main()
 {

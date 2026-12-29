@@ -1,0 +1,78 @@
+// cppinput: a bare name that finds functions of the program and of the library at one level (the global one, where `using namespace std;` and the program's directives bring them) is a call of the one that takes the arguments best, as in C++: the library's written with its name in kpp, the program's with its namespace; where a template's argument decides, or for a function's address, both are named by using-declarations in the block. Until 2026-12-29 all of them were the program's function, silently, `sqrt(4.0)` 304 for 2 and `max(1.5, 2.5)` 1002
+
+namespace units
+{
+struct Length
+{
+  f64 metres;
+  Length() = delete;
+  implicit Length(f64 v) : metres(v) {}
+};
+inline f64 sqrt(Length v) { return 300 + v.metres; }
+inline f64 abs(Length v) { return 400 + v.metres; }
+}
+private using units::abs;
+private using units::sqrt;
+
+struct Point
+{
+  i32 x, y;
+};
+i32 max(i32 a, i32 b) { return 1000 + (a > b ? a : b); }
+i32 count(const std::Vector<i32>& values, i32 value)
+{
+  i32 result = 500;
+  for (i32 v : values)
+    result += v == value;
+  return result;
+}
+f64 distance(Point a, Point b) { return 700 + (a.x - b.x) + (a.y - b.y); }
+void swap(Point& a, Point& b)
+{
+  Point old = a;
+  a = b;
+  b = old;
+  a.x += 40;
+}
+
+template<typename T>
+f64 both(T v)
+{
+  using units::sqrt;
+  using std::sqrt;
+  using units::abs;
+  using std::abs;
+  return sqrt(v) + abs(v);
+}
+
+i32 main()
+{
+  using ::distance;
+  using std::distance;
+  using units::sqrt;
+  using std::sqrt;
+  if (std::sqrt(4.0) != 2 || std::sqrt(9) != 3 || std::abs(-2.5) != 2.5 || std::abs(-3) != 3)
+    return 1;
+  if (sqrt(units::Length(1)) != 301 || abs(units::Length(2)) != 402)
+    return 2;
+  if (max(1, 2) != 1002 || std::max(1.5, 2.5) != 2.5 || std::max('a', 'b') != 'b')
+    return 3;
+  std::Vector<i32> values = {3, 1, 3, 2};
+  if (count(values, 3) != 502 || std::count(values.begin(), values.end(), 3) != 2)
+    return 4;
+  Point p{1, 2}, q{5, 7};
+  if (distance(q, p) != 709 || distance(values.begin(), values.end()) != 4)
+    return 5;
+  i32 a = 1, b = 2;
+  swap(p, q);
+  std::swap(a, b);
+  if (p.x != 45 || q.x != 1 || a != 2 || b != 1)
+    return 6;
+  f64 (*ofNumber)(f64) = sqrt;
+  f64 (*ofLength)(units::Length) = sqrt;
+  if (ofNumber(16) != 4 || ofLength(units::Length(1)) != 301)
+    return 7;
+  if (both(4.0) != 6 || both(units::Length(1)) != 702)
+    return 8;
+  return ::max(1, 2) == 1002 && units::abs(2.0) == 402 ? 0 : 9;
+}

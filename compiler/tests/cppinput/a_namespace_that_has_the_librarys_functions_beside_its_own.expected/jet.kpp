@@ -1,0 +1,29 @@
+// (ceres' jets: functions for a number and for a jet, called by templates of either)
+namespace jets
+{
+struct Jet
+{
+  f64 a;
+  Jet() = delete;
+  implicit Jet(f64 value) : a(value) {}
+};
+inline Jet abs(const Jet& f) { return Jet(std::abs(f.a) + 9); }
+inline Jet sqrt(const Jet& f) { return Jet(std::sqrt(f.a) + 2000); }
+inline Jet operator+(const Jet& x, const Jet& y) { return Jet(x.a + y.a); }
+template<typename T>
+T norm(const T& x)
+{
+  using jets::sqrt;
+  using std::sqrt;
+  using jets::abs;
+  using std::abs;
+  return sqrt(abs(x)) + T(0);
+}
+template<typename T>
+T root(const T& x)
+{
+  using std::sqrt;
+  using jets::sqrt;
+  return sqrt(x);
+}
+}

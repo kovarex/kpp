@@ -24,7 +24,7 @@ i32 main()
 {
 	i32 failures = 0;
 	if (abs(Money(-5)).value != 5) ++failures;
-	if (abs(-3) != 3 || abs(-2.5) != 2.5) ++failures;
+	if (abs(-3) != 3 || std::abs(-2.5) != 2.5) ++failures;
 	if (Grid::Snap(13) != 8) ++failures;
 	if (std::round(2.6) != 3.0 || std::floor(2.6) != 2.0) ++failures;
 	return failures;
