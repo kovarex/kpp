@@ -1,0 +1,106 @@
+// spec: whether `new` and `delete` of a class with operators of its own take the ones with an alignment (more than 16 bytes, [expr.new] 19) is asked once for each class, and again when an edit changes the alignment of what the class holds, in a member's class or in a constant
+// steps: any
+//--- step: the program
+constexpr i32 ALIGN = 16;
+struct Part
+{
+  alignas(ALIGN) u8 bytes[16];
+};
+struct Whole
+{
+  static void* operator new(size_t size) { std::print("plain "); return std::malloc(size); }
+  static void* operator new(size_t size, std::align_val_t align) { std::print("aligned ", size_t(align), " "); return std::malloc(size); }
+  static void operator delete(void* at) { std::println("plain"); std::free(at); }
+  static void operator delete(void* at, std::align_val_t align) { std::println("aligned ", size_t(align)); std::free(at); }
+
+  Part part;
+};
+template<typename T>
+void madeAndGone() { delete new T; }
+
+i32 main()
+{
+  delete new Whole;
+  madeAndGone<Whole>();
+  return 0;
+}
+// expect: plain plain
+// expect: plain plain
+//--- step: the constant
+constexpr i32 ALIGN = 64;
+struct Part
+{
+  alignas(ALIGN) u8 bytes[16];
+};
+struct Whole
+{
+  static void* operator new(size_t size) { std::print("plain "); return std::malloc(size); }
+  static void* operator new(size_t size, std::align_val_t align) { std::print("aligned ", size_t(align), " "); return std::malloc(size); }
+  static void operator delete(void* at) { std::println("plain"); std::free(at); }
+  static void operator delete(void* at, std::align_val_t align) { std::println("aligned ", size_t(align)); std::free(at); }
+
+  Part part;
+};
+template<typename T>
+void madeAndGone() { delete new T; }
+
+i32 main()
+{
+  delete new Whole;
+  madeAndGone<Whole>();
+  return 0;
+}
+// expect: aligned 64 aligned 64
+// expect: aligned 64 aligned 64
+//--- step: the class is aligned
+constexpr i32 ALIGN = 16;
+struct alignas(32) Part
+{
+  alignas(ALIGN) u8 bytes[16];
+};
+struct Whole
+{
+  static void* operator new(size_t size) { std::print("plain "); return std::malloc(size); }
+  static void* operator new(size_t size, std::align_val_t align) { std::print("aligned ", size_t(align), " "); return std::malloc(size); }
+  static void operator delete(void* at) { std::println("plain"); std::free(at); }
+  static void operator delete(void* at, std::align_val_t align) { std::println("aligned ", size_t(align)); std::free(at); }
+
+  Part part;
+};
+template<typename T>
+void madeAndGone() { delete new T; }
+
+i32 main()
+{
+  delete new Whole;
+  madeAndGone<Whole>();
+  return 0;
+}
+// expect: aligned 32 aligned 32
+// expect: aligned 32 aligned 32
+//--- step: all as it was
+constexpr i32 ALIGN = 16;
+struct Part
+{
+  alignas(ALIGN) u8 bytes[16];
+};
+struct Whole
+{
+  static void* operator new(size_t size) { std::print("plain "); return std::malloc(size); }
+  static void* operator new(size_t size, std::align_val_t align) { std::print("aligned ", size_t(align), " "); return std::malloc(size); }
+  static void operator delete(void* at) { std::println("plain"); std::free(at); }
+  static void operator delete(void* at, std::align_val_t align) { std::println("aligned ", size_t(align)); std::free(at); }
+
+  Part part;
+};
+template<typename T>
+void madeAndGone() { delete new T; }
+
+i32 main()
+{
+  delete new Whole;
+  madeAndGone<Whole>();
+  return 0;
+}
+// expect: plain plain
+// expect: plain plain

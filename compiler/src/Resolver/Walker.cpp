@@ -9988,8 +9988,16 @@ auto GlobalScope::Impl::Walker::newExtended(const Ty* t) -> bool
 {
   if (!t || !t->isKnown() || types.isDependent(t))
     return false;
-  std::optional<int64_t> a = impl.constAlignOf(t, 0);
-  return a && *a > 16;
+  const auto compute = [&]() -> std::optional<bool>
+  {
+    const std::optional<int64_t> a = impl.constAlignOf(t, 0);
+    return a ? std::optional<bool>(*a > 16) : std::nullopt;
+  };
+  // (Until 2026-12-30 each `new` of a class laid it out twice, with all that it holds, once for its operator new and once for its operator
+  // delete: a tenth of the front end's time in a program of 33,000 files whose objects are large.)
+  const Ty* const u = types.unqualified(t);
+  const bool kept = u->kind == TyKind::Class && u->decl && !impl.declaredInFunction(u->decl);
+  return (kept ? impl.askedOnce({Question::NewExtended, u, nullptr}, compute) : compute()).value_or(false);
 }
 
 auto GlobalScope::Impl::usualDeallocation(const MemberFunctions& found, const Ty* t, bool overAligned) -> Deallocation
