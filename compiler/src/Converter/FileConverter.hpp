@@ -5034,9 +5034,10 @@
       for (const MemberBody& b : memberBodies)
         if (b.begin <= offset && offset < b.end && (!innermost || b.end - b.begin < innermost->end - innermost->begin))
           innermost = &b;
-      return innermost && classDeclares(innermost->cls, name, 0);
+      return innermost && classDeclares(innermost->cls, name, 0, true);
     }
-    bool classDeclares(Decl* cls, const std::string& name, int depth) const
+    // (own: the class itself or a template around it, whose dependent bases C++ does not look in; else an instance that it derives from)
+    bool classDeclares(Decl* cls, const std::string& name, int depth, bool own) const
     {
       Decl* def = cls ? global.definitionOf(cls) : nullptr;
       if (!def || def->kind != NodeKind::ClassDecl || depth > 8)
@@ -5094,7 +5095,8 @@
         return true;
       for (const ClassDecl::Base& b : c->bases)
         if (b.type && b.type->kind == NodeKind::NamedType)
-          if (const Ty* bt = global.typeOfAst(b.type, c); bt && bt->decl && classDeclares(bt->decl, name, depth + 1))
+          if (const Ty* bt = global.typeOfAst(b.type, c); bt && bt->decl && classDeclares(bt->decl, name, depth + 1, own && global.types().isDependent(bt)) &&
+                                                          !(own && global.dependentBase(c, b.type)))
             return true;
       return false;
     }

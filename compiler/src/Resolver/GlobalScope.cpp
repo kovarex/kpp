@@ -3328,6 +3328,23 @@ Decl* GlobalScope::throughUsing(Decl* d)
   return impl->throughUsing(d, 0);
 }
 
+bool GlobalScope::dependentBase(ClassDecl* c, Type* base)
+{
+  const Scope* s = c->ownScope;
+  if (!s)
+    return false;
+  const LocalStack clause = impl->baseClauseLocals(s);
+  Impl::TokenScope tokenScope(c->file ? c->file->tokens : nullptr, c->file ? c->file->text : std::string_view());
+  const Ty* type = impl->convertType(base, Impl::TypeContext{s->parent, &clause, nullptr}, 0);
+  if (!impl->isDependentBase(type, base, s->parent, clause))
+    return false;
+  const Ty* t = impl->types.unqualified(type);
+  for (Decl* around = owningClass(c); t->decl && around; around = owningClass(around))
+    if (definitionOf(around) == definitionOf(t->decl))
+      return t != impl->selfType(t->decl);
+  return true;
+}
+
 Decl* GlobalScope::definitionOf(Decl* d)
 {
   if (!d)

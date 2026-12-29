@@ -4088,7 +4088,10 @@
       return it->second.count(v) != 0;
     }
 
-    // Non-static data members and methods of a class and its bases, by name.
+    // The non-static data members and methods that C++ finds for a bare name in a class: its own, but no friend that it declares, and
+    // those of its bases, but for a base that the arguments of a template around it decide, whose names a using-declaration of the
+    // class brings (`using Base<T>::size;`). Until 2026-12-30 `pick(t)` in a `struct Box : Base<T>` was `this->pick(t)` where Base has a
+    // pick, that one, silently, in the place of the one in t's namespace, and a friend's name in a template or a lambda an error.
     std::map<Decl*, std::set<uint32_t>> memberNameCache;
     const std::set<uint32_t>& memberNames(Decl* cls)
     {
@@ -4096,7 +4099,9 @@
       if (it != memberNameCache.end())
         return it->second;
       std::set<uint32_t>& names = memberNameCache[cls];
-      std::function<void(Decl*, int)> collect = [&](Decl* d, int depth)
+      std::set<uint32_t> ofDependent; // (the dependent bases')
+      // (own: the class itself or a template around it, whose dependent bases C++ does not look in; else an instance that it derives from)
+      std::function<void(Decl*, int, bool, std::set<uint32_t>&)> collect = [&](Decl* d, int depth, bool own, std::set<uint32_t>& into)
       {
         Decl* def = global.definitionOf(d);
         if (!def || def->kind != NodeKind::ClassDecl || depth > 8)
@@ -4104,23 +4109,27 @@
         auto* c = static_cast<ClassDecl*>(def);
         for (Decl* m : c->members)
         {
-          if (m->flags & DF_Static)
+          if (m->flags & (DF_Static | DF_Friend))
             continue;
           if (m->kind == NodeKind::VariableDecl && !(m->flags & DF_Typedef) && static_cast<VariableDecl*>(m)->name.parts.size() == 1)
-            names.insert(static_cast<VariableDecl*>(m)->name.parts[0].symbol);
+            into.insert(static_cast<VariableDecl*>(m)->name.parts[0].symbol);
           else if (m->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(m)->name.parts.size() == 1 &&
                    static_cast<FunctionDecl*>(m)->name.parts[0].special == 0)
-            names.insert(static_cast<FunctionDecl*>(m)->name.parts[0].symbol);
+            into.insert(static_cast<FunctionDecl*>(m)->name.parts[0].symbol);
         }
         for (const ClassDecl::Base& b : c->bases)
           if (b.type && b.type->kind == NodeKind::NamedType)
-          {
-            const Ty* bt = global.typeOfAst(b.type, c);
-            if (bt && bt->decl)
-              collect(bt->decl, depth + 1);
-          }
+            if (const Ty* bt = global.typeOfAst(b.type, c); bt && bt->decl)
+            {
+              const bool dependent = own && global.dependentBase(c, b.type);
+              collect(bt->decl, depth + 1, own && !dependent && global.types().isDependent(bt), dependent ? ofDependent : into);
+            }
+        if (own)
+          for (Decl* m : c->members)
+            if (m->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(m)->name.empty() && ofDependent.count(static_cast<UsingNameDecl*>(m)->name.last().symbol))
+              into.insert(static_cast<UsingNameDecl*>(m)->name.last().symbol);
       };
-      collect(cls, 0);
+      collect(cls, 0, true, names);
       return names;
     }
 

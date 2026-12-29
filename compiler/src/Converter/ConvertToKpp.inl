@@ -4092,7 +4092,7 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
       }
       for (auto& [key, names] : ownTypes)
         scopeTypeNames[key].insert(names.begin(), names.end());
-      collectClassBases(in.parsed->decls, "", symbols, classBases);
+      collectClassBases(in.parsed->decls, "", symbols, global, classBases);
       // (a source file's are its own, private: FileConverter::usingDeclaredNames)
       if (std::string ext = in.path.extension().string(); !in.c && ext != ".cpp" && ext != ".cc")
         collectUsingDeclarationNames(in.parsed->decls, "", symbols, usingDeclarationNames);
@@ -4158,8 +4158,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     ++convertErrors;
   }
   std::unordered_set<std::string> declaredAndInherited;
-  addInheritedNames(scopeNames, classBases, &declaredAndInherited);
-  addInheritedNames(scopeTypeNames, classBases);
+  addInheritedNames(scopeNames, classBases, false, &declaredAndInherited);
+  addInheritedNames(scopeTypeNames, classBases, true);
   variants.inPlaceClasses.insert(macroInPlaceTakers.begin(), macroInPlaceTakers.end());
   resolveInPlaceAliases(variants);
   // The files that every translation unit reading a file reads in full before it (a source file: none): their
