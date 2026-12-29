@@ -55,6 +55,11 @@ void cImportKeywordsAsNames(std::vector<Token>& tokens, std::string_view text, S
 void cStatementMacroEnds(std::vector<Token>& tokens, std::string_view text, const std::set<std::string>& statementMacros,
                          const std::set<std::string>& functionStatementMacros);
 
+// Before the resolver indexes the inputs: marks what each source file declares for its translation unit alone as the file's
+// private names (Decl::filePrivate), so that its code finds its own, as in C++, and no other file's code finds them
+// (Converter/TranslationUnitNames.inl).
+void markOwnNames(const std::vector<ConvertInput>& inputs, const SymbolTable& symbols);
+
 // Writes one .kpp file per input (a header and its source of the same stem merged into one)
 // under outDir, mirroring the paths below `roots`. A file of the same relative path under
 // Where a text defines a macro: the text, by its index, and the ranges of it from each #define line of the name to the #undef

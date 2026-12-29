@@ -127,6 +127,12 @@
   // where own's namespace is a named inline one of it (made again by finishIndex, for a namespace another file's block
   // made inline after).
   void linkInlinePrivate(ParsedFile& file, Scope* own);
+  // At the index's end, for a conversion, whose source files' own names are private (markOwnNames): beside each of these what its
+  // translation unit has more of the name in the namespace, as far as no lookup of kpp's joins them by itself (`struct stat` beside
+  // a file's own `static int stat()`), and in ownFunctions what an argument finds.
+  void joinOwnNames();
+  // The functions that source files have for themselves in a namespace, by its scope and their name, the namespace's own first.
+  std::map<std::pair<const Scope*, uint32_t>, std::vector<Entry>> ownFunctions;
   // Whether any file declares a private name in a namespace: the lookups consult a file's private names at a namespace
   // other than the global one only then (set by the index).
   std::atomic<bool> anyNamespacePrivate{false};

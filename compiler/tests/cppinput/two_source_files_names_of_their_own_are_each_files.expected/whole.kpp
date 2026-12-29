@@ -1,0 +1,32 @@
+private using metric::width;
+namespace unitsOfwhole = metric::exact;
+
+private struct Item
+{
+  i32 amount;
+  i32 member() const { return this->amount + 11; }
+};
+private i32 kind() { return 2; }
+private template<typename T> struct Held { i32 amount; };
+template<> struct Held<char> { i32 amount; };
+
+private struct Unit { i32 amount; };
+using AmountOfwhole = i32;
+private i32 own(char value) { return value == 'a' ? 5 : 0; }
+private const i32 LIMIT = 6;
+private i32 state = 7;
+std::String whole()
+{
+  Item item{1};
+  Unit unit{3};
+  AmountOfwhole alias = 4;
+  metric::Size size{8};
+  Held<i32> held{10};
+  Held<char> special{11};
+  unitsOfwhole::Weight weight{13};
+  std::String text = "item " + std::toString(item.amount) + " kind " + std::toString(kind()) + " unit " + std::toString(unit.amount);
+  text << " alias " + std::toString(alias) + " own " + std::toString(own('a')) + " constant " + std::toString(LIMIT);
+  text << " state " + std::toString(state) + " directive " + std::toString(size.amount) + " declaration " + std::toString(metric::width());
+  text << " template " + std::toString(held.amount) + " special " + std::toString(special.amount) + " member " + std::toString(item.member());
+  return text + " weight " + std::toString(weight.amount);
+}
