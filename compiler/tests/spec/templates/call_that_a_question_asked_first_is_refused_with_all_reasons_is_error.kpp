@@ -1,0 +1,42 @@
+// spec: a question whether a call would compile counts its error without writing its words; the same call written in code is still refused with the reason of each candidate, whether the question was asked before or after it
+// error: call_that_a_question_asked_first_is_refused_with_all_reasons_is_error.kpp:38: error: no take takes (Item): argument 1 (Item) deduces no const Tag<N> (line 15); argument 1 (Item) deduces no const Mark<N> (line 17)
+// error: call_that_a_question_asked_first_is_refused_with_all_reasons_is_error.kpp:39: error: no take takes (Other): argument 1 (Other) deduces no const Tag<N> (line 15); argument 1 (Other) deduces no const Mark<N> (line 17)
+template<i32 N>
+struct Tag
+{
+  i32 n = N;
+};
+template<i32 N>
+struct Mark
+{
+  i32 n = N;
+};
+template<i32 N>
+i32 take(const Tag<N>&) { return N; }
+template<i32 N>
+i32 take(const Mark<N>&) { return N; }
+
+struct No
+{
+  u8 bytes[2];
+};
+template<typename T>
+u8 asks(decltype(take(std::declval<const T&>()))* given);
+template<typename T>
+No asks(...);
+template<typename T>
+constexpr bool TAKEN = sizeof(asks<T>(nullptr)) == 1;
+
+struct Item {};
+struct Other {};
+
+i32 main()
+{
+  i32 sum = TAKEN<Item> ? 1 : 2;
+  sum += TAKEN<Tag<3>> ? 10 : 20;
+  sum += take(Tag<3>());
+  sum += take(Item());
+  sum += take(Other());
+  sum += TAKEN<Other> ? 100 : 200;
+  return sum;
+}

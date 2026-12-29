@@ -3072,6 +3072,9 @@ auto GlobalScope::Impl::Walker::reportTemplatesRejected(Decl* primary, const std
   const std::vector<FunctionDecl*> candidates = candidatesNamed(primary, overloads, name);
   if (std::none_of(candidates.begin(), candidates.end(), [](FunctionDecl* f) { return !f->templateParams.empty(); }) || judgedInCopies(candidates, objectTy))
     return;
+  // (Until 2026-12-30 written for a question too, `decltype(take(std::declval<T>()))` of a T that no `take` takes, which only counts the
+  // error: the lines of a file counted up to each candidate were 7 % of the time in a program of 33,000 files that asks many such.)
+  const bool unread = wordsUnread();
   std::string why;
   for (FunctionDecl* f : candidates)
   {
@@ -3080,8 +3083,11 @@ auto GlobalScope::Impl::Walker::reportTemplatesRejected(Decl* primary, const std
       one = impl.candidateRejection(f, argTypes, classSubst, &*given);
     if (one.empty())
       return;
-    why += (why.empty() ? "" : "; ") + one + " (" + Impl::placeFrom(file, f->file, f->token) + ")";
+    if (!unread)
+      why += (why.empty() ? "" : "; ") + one + " (" + Impl::placeFrom(file, f->file, f->token) + ")";
   }
+  if (unread)
+    return reportCheck(token, std::string());
   reportNoneTakes(name, objectTy, argTypes, why, token);
 }
 
