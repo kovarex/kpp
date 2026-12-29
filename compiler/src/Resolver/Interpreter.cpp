@@ -2830,7 +2830,7 @@ auto GlobalScope::Impl::constNamesIn(Node* n, std::vector<uint32_t>& out, int de
   }
 }
 
-auto GlobalScope::Impl::constPacksIn(Expr* pattern, const TypeContext& ctx) -> std::optional<ConstPacks>
+auto GlobalScope::Impl::constPacksIn(Node* pattern, const TypeContext& ctx) -> std::optional<ConstPacks>
 {
   std::optional<size_t> count;
   ConstPacks packs;
@@ -2885,6 +2885,26 @@ auto GlobalScope::Impl::constPacksIn(Expr* pattern, const TypeContext& ctx) -> s
     return std::nullopt;
   packs.count = *count;
   return packs;
+}
+
+auto GlobalScope::Impl::constBindElement(const ConstPacks& packs, size_t k, const TypeContext& ctx, Subst& substitution, TypeContext& elementCtx) -> const Ty*
+{
+  substitution = ctx.subst ? *ctx.subst : Subst{};
+  for (const auto& [pack, bound] : packs.types)
+    for (Subst::Pair& q : substitution.pairs)
+      if (q.param == pack)
+        q = {pack, bound->args[k], bound};
+  elementCtx.subst = substitution.empty() ? nullptr : &substitution;
+  const Ty* elementType = nullptr;
+  for (size_t i : packs.values)
+  {
+    const ConstBinding& b = (*ctx.env)[i];
+    if (!elementType)
+      elementType = b.type && b.type->kind == TyKind::Pack && k < b.type->args.size() ? b.type->args[k] : (*b.value.parts)[k].type;
+    ConstBinding element = constPackElement(*ctx.env, i, k);
+    ctx.env->push_back(std::move(element)); // the element, over the pack while the pattern runs
+  }
+  return elementType;
 }
 
 auto GlobalScope::Impl::constExpand(Expr* pattern, const TypeContext& ctx, int depth, std::vector<std::optional<ConstPlace>>* places, std::vector<uint8_t>* categories, std::vector<const Ty*>* elementTypes, bool backwards, const std::function<bool(const ConstValue&)>* each,
@@ -2960,25 +2980,12 @@ auto GlobalScope::Impl::constExpand(Expr* pattern, const TypeContext& ctx, int d
     pattern = retype ? constPatternFor(written, ctx, runLocals, elementPacks, uint32_t(k)) : written;
     if (!pattern)
       return std::nullopt;
-    Subst one = ctx.subst ? *ctx.subst : Subst{};
-    for (const auto& [pack, bound] : packs->types)
-      for (Subst::Pair& q : one.pairs)
-        if (q.param == pack)
-          q = {pack, bound->args[k], bound};
+    Subst one;
     TypeContext ectx = ctx;
-    ectx.subst = one.empty() ? nullptr : &one;
+    const size_t mark = ctx.env ? ctx.env->size() : 0;
+    const Ty* elementType = constBindElement(*packs, k, ctx, one, ectx);
     trail.back() = uint32_t(k);
     ectx.trail = &trail;
-    size_t mark = ctx.env ? ctx.env->size() : 0;
-    const Ty* elementType = nullptr;
-    for (size_t i : packs->values)
-    {
-      const ConstBinding& b = (*ctx.env)[i];
-      if (!elementType)
-        elementType = b.type && b.type->kind == TyKind::Pack && k < b.type->args.size() ? b.type->args[k] : (*b.value.parts)[k].type;
-      ConstBinding element = constPackElement(*ctx.env, i, k);
-      ctx.env->push_back(std::move(element)); // the element, over the pack while the pattern runs
-    }
     Expr* source = nullptr;
     uint8_t category = constCategory(pattern, source);
     // `fwd<U>(a)...`: a call's reference result, run once for its place too, as constArguments runs one
@@ -12536,11 +12543,76 @@ auto GlobalScope::Impl::constRunConstructor(FunctionDecl* ctor, const Ty* t, con
     return false;
   };
   auto absent = [&](const FunctionDecl::CtorInit& init) { return absentMemberInit(layout->decl, init) || absentInstanceInit(layout->decl, init, layout->subst); };
+  // `Parms(Cs... args) : Parm<Ts>(args)... {}`: for each base that such an initializer names, the packs that it expands and the
+  // element whose base it is. (Until 2026-12-29 no constant.)
+  struct ElementInit
+  {
+    ConstPacks packs;
+    size_t k = 0;
+  };
+  std::vector<ElementInit> elements;
+  auto expandBases = [&](const FunctionDecl::CtorInit& init) -> bool
+  {
+    auto nameOf = [&](const TypeContext& ctx, bool type, std::optional<ConstPacks>& packs) -> const Ty*
+    {
+      NamedType named{};
+      named.kind = NodeKind::NamedType;
+      named.token = ctor->token;
+      named.name = init.member;
+      if (type)
+        return convertType(&named, ctx, depth + 1);
+      packs = constPacksIn(&named, ctx);
+      return nullptr;
+    };
+    std::optional<ConstPacks> packs;
+    nameOf(fctx, false, packs);
+    for (Expr* a : init.args)
+      if (!constIsExpansion(a) && constNamesPack(a, fctx))
+      {
+        const std::optional<ConstPacks> more = constPacksIn(a, fctx);
+        if (!more || (packs && more->count != packs->count))
+          return false; // (packs of different lengths: code generation's error)
+        if (!packs)
+          packs = more;
+        for (const auto& type : more->types)
+          if (std::find(packs->types.begin(), packs->types.end(), type) == packs->types.end())
+            packs->types.push_back(type);
+        for (size_t value : more->values)
+          if (std::find(packs->values.begin(), packs->values.end(), value) == packs->values.end())
+            packs->values.push_back(value);
+      }
+    if (!packs || !constMayMake(packs->count))
+      return false;
+    elements.resize(nb);
+    for (size_t k = 0; k < packs->count; ++k)
+    {
+      const size_t mark = env.size();
+      Subst one;
+      TypeContext ectx = fctx;
+      constBindElement(*packs, k, fctx, one, ectx);
+      const Ty* bt = nameOf(ectx, true, packs);
+      env.resize(mark);
+      size_t b = 0;
+      while (b < nb && !(bt && layout->bases[b] && types.unqualified(types.stripRef(bt)) == types.unqualified(layout->bases[b])))
+        ++b;
+      if (b == nb || written[b])
+        return false; // (no base, or one twice: code generation's errors)
+      written[b] = &init;
+      elements[b] = {*packs, k};
+    }
+    return true;
+  };
   for (const FunctionDecl::CtorInit& init : ctor->ctorInits)
   {
     if (absent(init))
       continue; // (design.md 19)
-    if (init.member.empty() || init.isPack)
+    if (init.isPack && !init.member.empty())
+    {
+      if (!expandBases(init))
+        return std::nullopt;
+      continue;
+    }
+    if (init.member.empty())
       return std::nullopt;
     uint32_t symbol = init.member.last().symbol;
     bool found = false;
@@ -12699,8 +12771,36 @@ auto GlobalScope::Impl::constRunConstructor(FunctionDecl* ctor, const Ty* t, con
     }
     return constConstructFrom(target, init.args, fctx, depth, standing);
   };
+  // The same of element's base, from init, an initializer with `...`: its arguments typed for that element.
+  auto initializeElement = [&](const FunctionDecl::CtorInit& init, const ElementInit& element, const Ty* target) -> std::optional<ConstValue> {
+    std::vector<Decl*> packs;
+    for (const auto& [pack, bound] : element.packs.types)
+      packs.push_back(pack);
+    const LocalStack names = constNames(fctx);
+    std::vector<Expr*> args(init.args.begin(), init.args.end());
+    for (Expr*& a : args)
+      if (!constIsExpansion(a)) // (`Parm<Ts>(args...)...`: one that expands packs itself does so whole)
+        if (a = constPatternFor(a, fctx, names, packs, uint32_t(element.k)); !a)
+          return std::nullopt;
+    FunctionDecl::CtorInit one = init;
+    one.args = Span<Expr*>{args.data(), uint32_t(args.size())};
+    const size_t mark = env.size();
+    Subst storage;
+    TypeContext ectx = fctx;
+    constBindElement(element.packs, element.k, fctx, storage, ectx);
+    std::vector<uint32_t> trail = fctx.trail ? *fctx.trail : std::vector<uint32_t>{};
+    trail.push_back(uint32_t(element.k)); // (a lambda's closure there is this element's: lambdaPlace)
+    ectx.trail = &trail;
+    std::optional<ConstValue> part;
+    {
+      const Restore whole(fctx, std::exchange(fctx, ectx));
+      part = initialize(one, target);
+    }
+    env.resize(mark);
+    return part;
+  };
   for (const FunctionDecl::CtorInit& init : ctor->ctorInits)
-    if (!absent(init) && std::find(written.begin(), written.end(), &init) == written.end() &&
+    if (!absent(init) && !init.isPack && std::find(written.begin(), written.end(), &init) == written.end() &&
         std::none_of(innerInits.begin(), innerInits.end(), [&](const InnerInit& ii) { return ii.init == &init; }))
     {
       // `Frame(int x) : Frame(x, 0) {}`: the delegated-to constructor makes the object, this object ([class.base.init] 6):
@@ -12781,7 +12881,7 @@ auto GlobalScope::Impl::constRunConstructor(FunctionDecl* ctor, const Ty* t, con
     const std::optional<ConstValue> before = now ? std::optional<ConstValue>(*now) : std::nullopt;
     // (one of a class is made where it stands: what its constructor points at in it is there)
     standing = held && types.unqualified(partType)->kind == TyKind::Class ? &at : nullptr;
-    std::optional<ConstValue> part = written[k] ? initialize(*written[k], partType)
+    std::optional<ConstValue> part = written[k] ? written[k]->isPack ? initializeElement(*written[k], elements[k], partType) : initialize(*written[k], partType)
                                    : base     ? constEmpty(partType, false, depth + 1, standing)
                                               : constFieldDefaultOn(*layout, k - nb, false, home, depth);
     standing = nullptr;
