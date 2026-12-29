@@ -1,0 +1,94 @@
+// spec: an object of a class that derives from closures is a constant, and so is a call of it, which runs the lambda that overload resolution chooses with what the object's part holds: the set of overloads `struct Overload : Ts... { using Ts::operator()...; }`. A reference, a pointer, a cast or a copy names or takes the part that is a closure ([expr.const] 5, [expr.prim.lambda.closure] 1)
+// factorio: none; until 2026-12-29 no object of such a class was a constant: "the constexpr variable plain is no constant"
+extern "C" i32 printf(const char* format, ...);
+
+template<typename... Ts>
+struct Overload : Ts...
+{
+  using Ts::operator()...;
+};
+
+template<typename... Ts> Overload(Ts...) -> Overload<Ts...>;
+
+private constexpr auto adderOf(i32 more) { return [more](i32 a) { return a + more; }; }
+private constexpr auto scalerOf(f64 factor) { return [factor](f64 a) { return i32(a * factor); }; }
+
+private constexpr auto plain = Overload{[](i32 a) { return a + 1; }, [](f64 a) { return i32(a) + 2; }};
+private constexpr auto held = Overload{adderOf(7), scalerOf(2.5)};
+private constexpr auto generic = Overload{[](i32 a) { return a + 1; }, [](const auto& a) { return i32(sizeof(a)); }, [](const char* text) { return i32(text[0]); }};
+
+template<typename... Ts>
+struct Named : Ts...
+{
+  const char* name = "named";
+  i32 count = 3;
+  using Ts::operator()...;
+};
+
+private constexpr Named<decltype(adderOf(1)), decltype(scalerOf(1.0))> named{adderOf(100), scalerOf(0.5), "other", 9};
+
+static_assert(plain(1) == 2 && plain(1.0) == 3);
+static_assert(held(1) == 8 && held(2.0) == 5);
+static_assert(named(1) == 101 && named(4.0) == 2 && named.count == 9);
+static_assert(generic(1) == 2 && generic(1.0) == 8 && generic("A") == 65);
+
+// Each lambda changes what its own part holds, or what it refers to.
+private constexpr i32 changes(i32 n)
+{
+  auto counts = Overload{[n](i32 a) mutable { n += a; return n; }, [&n](f64 a) mutable { n += i32(a); return n; }};
+  counts(1);
+  counts(2.0);
+  auto copy = counts;
+  copy(1000);
+  return counts(10) * 100 + n;
+}
+
+static_assert(changes(5) == 1607);
+
+private constexpr auto adds = [](i32 a) { return a + 1; };
+using Adds = std::RemoveConst<decltype(adds)>;
+
+template<typename F>
+struct Heir : F
+{
+  i32 value = 5;
+  constexpr const F& part() const { return this; }
+  constexpr i32 run() const { return this.part()(this.value); }
+  constexpr i32 cast() const { return static_cast<const F&>(this)(this.value + 1); }
+  constexpr i32 call() const { return this(this.value + 2); }
+};
+
+private template<typename F> constexpr i32 runs(const F& f, i32 a) { return f(a); }
+private template<typename F> constexpr i32 runsPointer(const F* f, i32 a) { return (*f)(a); }
+private template<typename F> constexpr i32 runsCopy(F f, i32 a) { return f(a); }
+
+private constexpr i32 parts(i32 which)
+{
+  Heir<Adds> h{adds};
+  const Adds& reference = h;
+  Adds copy = h;
+  if (which == 0)
+    return reference(1) * 100 + copy(2);
+  if (which == 1)
+    return runs<Adds>(h, 3) * 100 + runsPointer<Adds>(&h, 4) * 10 + runsCopy<Adds>(h, 5);
+  if (which == 2)
+    return h.run() * 100 + h.cast() * 10 + h.call();
+  return static_cast<const Adds&>(Heir<Adds>{adds})(6);
+}
+
+static_assert(parts(0) == 203 && parts(1) == 456 && parts(2) == 678 && parts(3) == 7);
+
+private i32 given = 4;
+
+i32 main()
+{
+  printf("%d %d %d %d\n", plain(given), plain(f64(given)), held(given), held(f64(given)));
+  printf("%d %d %s %d\n", named(given), named(f64(given)), named.name, named.count);
+  auto copy = held;
+  printf("%d %d\n", copy(given), copy(f64(given)));
+  printf("%d %d %d\n", generic(given), generic(f64(given)), generic("z"));
+  static constexpr auto inside = Overload{adderOf(1000), [](const char* text) { return i32(text[1]); }};
+  printf("%d %d\n", inside(given), inside("ab"));
+  printf("%d %d %d %d %d\n", changes(given), parts(given - 4), parts(given - 3), parts(given - 2), parts(given));
+  return 0;
+}

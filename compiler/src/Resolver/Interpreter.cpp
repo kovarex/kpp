@@ -974,7 +974,7 @@ auto GlobalScope::Impl::constDynamicPart(ConstPlace whole, const Ty* want, int d
   const Ty* complete = types.unqualified(types.stripRef(object->type));
   if (complete != want)
   {
-    std::optional<ConstPath> base = complete->kind == TyKind::Class && want->kind == TyKind::Class ? constBasePath(complete, want, depth + 1) : std::nullopt;
+    std::optional<ConstPath> base = constPartPath(complete, want, depth + 1);
     if (!base)
       return std::nullopt;
     whole.path.append(base->begin(), base->end());
@@ -1069,7 +1069,7 @@ auto GlobalScope::Impl::constPointerTo(const ConstValue& v, const Ty* t) -> std:
     if (want->kind == TyKind::Function && have->kind == TyKind::Function && types.withNoexcept(have, false) == types.withNoexcept(want, false) &&
         (!want->isNoexcept() || have->isNoexcept() || constFunctionIsNoexcept(*v.target)))
       return ConstValue::address(t, *v.target);
-    if (std::optional<ConstPath> base = have->kind == TyKind::Class && want->kind == TyKind::Class ? constBasePath(have, want, 0) : std::nullopt)
+    if (std::optional<ConstPath> base = constPartPath(have, want, 0))
     {
       ConstTarget part = *v.target;
       part.path.append(base->begin(), base->end());
@@ -6490,7 +6490,7 @@ auto GlobalScope::Impl::constLayoutOf(const Ty* t, int /*depth*/) -> const Const
       for (const Ty* bt : baseInstances(b.type, bctx, 1)) // (a pack of bases: each element)
       {
         bt = bt ? types.unqualified(bt) : nullptr;
-        if (!bt || bt->kind != TyKind::Class || types.isDependent(bt))
+        if (!isObjectType(bt) || types.isDependent(bt)) // (a closure: `struct Overload : Ts...`)
           layout->ok = false;
         layout->bases.push_back(bt);
       }
@@ -7333,6 +7333,8 @@ auto GlobalScope::Impl::constMakeFrom(const Ty* t, const ConstObject& o, bool co
   }
   if (own == t && !(constHasConstructorTemplate(t) && constCopyRunsCode(t)))
     return Made(constCopyObject(t, o, depth, target));
+  if (own->kind == TyKind::Class && t->kind == TyKind::Lambda && constBasePath(own, t, depth + 1))
+    return Made(constCopyObject(t, o, depth, target)); // (the closure that its class derives from)
   if (own->kind != TyKind::Class || t->kind != TyKind::Class)
     return std::nullopt;
   if (depth > maxNestedLevels)
@@ -7624,7 +7626,7 @@ auto GlobalScope::Impl::constCastOfCall(Expr* e) -> Expr*
   const Ty* want = types.unqualified(e->ty->inner);
   if (have->kind != TyKind::Class)
     return want->kind == TyKind::Class && !isObjectType(have) && !have->isBraceList() && have->isKnown() && !types.isDependent(have) ? e : nullptr; // (a constructor runs)
-  if (have != want && !(want->kind == TyKind::Class && constBasePath(have, want, 0)))
+  if (have != want && !constPartPath(have, want, 0))
     return constOtherClass(have, want) ? e : nullptr; // (its class's conversion function runs; a number may be made an object)
   Expr* source = nullptr;
   return constCategory(operand, source) == 0 || constCallsForReference(operand) ? e : nullptr;
@@ -7688,7 +7690,7 @@ auto GlobalScope::Impl::constConditionalPart(std::optional<ConstValue> v, const 
 {
   const Ty* want = c->ty && c->ty->isKnown() ? types.unqualified(types.stripRef(c->ty)) : nullptr;
   const Ty* have = v && v->isObject() && v->type && !v->type->isBraceList() ? types.unqualified(types.stripRef(v->type)) : nullptr;
-  if (!want || !have || want == have || want->kind != TyKind::Class || have->kind != TyKind::Class)
+  if (!want || !have || want == have || !isObjectType(want) || have->kind != TyKind::Class)
     return v;
   std::optional<ConstPath> base = constBasePath(have, want, depth + 1);
   return base ? constPart(*v, *base) : v;
@@ -7699,7 +7701,7 @@ auto GlobalScope::Impl::constOperandConverts(const Expr* x, const ConditionalExp
   const Ty* want = c->ty && c->ty->isReference() ? types.unqualified(c->ty->inner) : nullptr;
   const Ty* have = x && x->ty ? types.unqualified(types.stripRef(x->ty)) : nullptr;
   return want && have && have != want && have->kind == TyKind::Class && want->isKnown() && !types.isDependent(want) && !types.isDependent(have) &&
-         !(want->kind == TyKind::Class && isBaseClass(want, have));
+         !(isObjectType(want) && isBaseClass(want, have));
 }
 
 auto GlobalScope::Impl::constOperandPlace(Expr* x, const Ty* type, const TypeContext& ctx, int depth) -> std::optional<ConstPlace>
@@ -8202,7 +8204,10 @@ auto GlobalScope::Impl::constCopyInit(Expr* init, const Ty* t, const TypeContext
     return std::nullopt; // (a prvalue: the object itself)
   const Ty* written = constGivenType(init);
   const Ty* own = written ? types.unqualified(types.stripRef(written)) : nullptr;
-  if (own ? own != u && !(isObjectType(own) && u->kind == TyKind::Class) && !constSameLambda(own, u) : u->kind != TyKind::Class && !constCopyRunsCode(u))
+  // (`F f = heir;`, with heir of a class that derives from F, a closure)
+  const bool closurePart = own && u->kind == TyKind::Lambda && own->kind == TyKind::Class && isBaseClass(u, own);
+  if (own ? own != u && !(isObjectType(own) && u->kind == TyKind::Class) && !constSameLambda(own, u) && !closurePart
+          : u->kind != TyKind::Class && !constCopyRunsCode(u))
     return std::nullopt;
   if (own && (own == u || constSameLambda(own, u)) && !constCopyRunsCode(u))
     return std::nullopt;
@@ -9059,6 +9064,9 @@ auto GlobalScope::Impl::constConvertTo(std::optional<ConstValue> v, const Ty* t,
   if (constIsBraceList(*v))
     return constFromBraceList(*v, t, depth, nullptr, nullptr, nullptr, nullptr, true);
   const Ty* u = types.unqualified(types.stripRef(t));
+  if (u->kind == TyKind::Lambda && constObjectClass(*v) && constObjectClass(*v)->kind == TyKind::Class)
+    if (const std::optional<ConstPath> base = constBasePath(v->type, u, 0))
+      return t->isReference() ? constPart(*v, *base) : constSliced(*v, *base); // (the closure that its class derives from)
   if (u->kind != TyKind::Class)
   {
     if (v->isObject() && v->type && !v->type->isBraceList() && types.unqualified(types.stripRef(v->type))->kind == TyKind::Class &&
@@ -10557,8 +10565,7 @@ auto GlobalScope::Impl::constDesignatedAs(ConstDesignated a, const Ty* to, int d
   {
     // (`const Shape& shape = circle;`: circle's Shape part)
     const Ty* derived = types.unqualified(a.type);
-    std::optional<ConstPath> path =
-      derived->kind == TyKind::Class && types.unqualified(to)->kind == TyKind::Class ? constBasePath(derived, types.unqualified(to), depth) : std::nullopt;
+    std::optional<ConstPath> path = constPartPath(derived, types.unqualified(to), depth);
     if (!path)
       return std::nullopt;
     a.target.path.append(path->begin(), path->end());
@@ -14347,6 +14354,17 @@ auto GlobalScope::Impl::constCallObjectValue(const ConstValue& object, std::opti
   const bool copied = !place && category != 0;
   if (!place)
     place = constMaterialize(*self, self->type);
+  // The call operator of a closure that the class derives from (`struct Overload : Ts... { using Ts::operator()...; }`): the
+  // lambda's body, its captures the base's. Until 2026-12-29 no object of such a class was a constant, nor was a call of one.
+  if (const ClosureCall* closure = maybeClosureCall(c->callOperator) ? closureCallOf(c->callOperator) : nullptr)
+  {
+    LambdaExpr* l = lambdaOf(closure->closure);
+    if (!l || (copied && l->isMutable))
+      return std::nullopt;
+    const ConstObject whole{*self, category, place, nullptr};
+    const std::optional<ConstObject> base = constBaseObject(whole, closure->closure, depth);
+    return base ? constCallClosure(l, base->value, c, ctx, depth, base->at ? &*base->at : nullptr, returnPlace) : std::nullopt;
+  }
   // The function that the walk chose, whose parameters are made with their arguments; else the one that the values choose.
   Subst subst;
   FunctionDecl* call = c->callOperator && c->callOperator->parent && c->callOperator->parent->ownScope && constOrderTells(c->args) ? c->callOperator : nullptr;
@@ -14484,7 +14502,7 @@ auto GlobalScope::Impl::constPlaceOf(Expr* e, const TypeContext& ctx, int depth,
       // The part of it that the conditional names: of a class and one derived from it, the base's (`c ? derived : base`).
       const Ty* want = types.unqualified(types.stripRef(c->ty));
       const Ty* have = place->type ? types.unqualified(types.stripRef(place->type)) : nullptr;
-      if (have && have != want && have->kind == TyKind::Class && want->kind == TyKind::Class)
+      if (have && have != want && have->kind == TyKind::Class && isObjectType(want))
       {
         std::optional<ConstPath> base = constBasePath(have, want, depth + 1);
         if (!base)
@@ -14967,7 +14985,7 @@ auto GlobalScope::Impl::constPlaceOf(Expr* e, const TypeContext& ctx, int depth,
     const Ty* have = types.unqualified(types.stripRef(at->type));
     if (want != have)
     {
-      std::optional<ConstPath> base = want->kind == TyKind::Class && have->kind == TyKind::Class ? constBasePath(have, want, depth + 1) : std::nullopt;
+      std::optional<ConstPath> base = constPartPath(have, want, depth + 1);
       if (!base && calls && constOtherClass(have, want))
       {
         // `static_cast<const Text&>(wrapper)`: what its conversion function refers to, or a temporary of the full expression
@@ -15427,7 +15445,7 @@ auto GlobalScope::Impl::constNamedBy(Expr* x, const Ty* reference, int depth) ->
   Expr* one = b->args.size() == 1 && b->designators.empty() && b->args[0] && b->args[0]->kind != NodeKind::BraceInitExpr && !constIsExpansion(b->args[0]) ? b->args[0] : nullptr;
   const Ty* given = one && one->ty && one->ty->isKnown() && !types.isDependent(one->ty) ? types.unqualified(types.stripRef(one->ty)) : nullptr;
   const Ty* want = types.unqualified(types.stripRef(reference));
-  return given && (types.similar(given, want) || (given->kind == TyKind::Class && want->kind == TyKind::Class && constBasePath(given, want, depth))) ? one : nullptr;
+  return given && (types.similar(given, want) || constPartPath(given, want, depth)) ? one : nullptr;
 }
 
 auto GlobalScope::Impl::constNamedOperand(Expr* e, int depth) -> Expr*
@@ -15505,7 +15523,7 @@ auto GlobalScope::Impl::constReferenceTo(Expr* x, const Ty* reference, bool dire
     // An object that x makes (`View view{Circle(3)};`): in a run a temporary, which the member refers to. Of a variable of static
     // storage, or where x is a number, the member keeps a copy of it.
     const Ty* made = x->ty && x->ty->isKnown() && !types.isDependent(x->ty) ? types.unqualified(x->ty) : nullptr;
-    if (!ctx.env || !constTempList() || !made || made->kind != TyKind::Class || !(made == want || (want->kind == TyKind::Class && constBasePath(made, want, 0))))
+    if (!ctx.env || !constTempList() || !made || made->kind != TyKind::Class || !(made == want || constPartPath(made, want, 0)))
       return std::nullopt;
     std::optional<ConstValue> object = constKeeping(keeps, [&] { return constInitialize(made, x, ctx, depth + 1); });
     std::optional<ConstPlace> at = object && object->isObject() ? constMaterialize(*object, made, keeps) : std::nullopt;
@@ -16300,7 +16318,7 @@ auto GlobalScope::Impl::constListBinds(const ConstValue& element, const Ty* refe
 {
   const Ty* own = element.type && !constIsBraceList(element) ? types.unqualified(types.stripRef(element.type)) : nullptr;
   const Ty* referenced = types.unqualified(types.stripRef(reference));
-  return own && (own == referenced || (own->kind == TyKind::Class && referenced->kind == TyKind::Class && constBasePath(own, referenced, depth + 1)));
+  return own && (own == referenced || constPartPath(own, referenced, depth + 1));
 }
 
 auto GlobalScope::Impl::constBindParameter(ParamDecl* p, const Ty* type, size_t i, const std::vector<ConstValue>& args, Expr* defaultValue, const TypeContext& fctx, int depth,
@@ -16372,7 +16390,7 @@ auto GlobalScope::Impl::constBindParameter(ParamDecl* p, const Ty* type, size_t 
     if (have && (have == want || want->kind == TyKind::Void || (have->kind == TyKind::Array && unqualifiedDeep(have) == unqualifiedDeep(want)) ||
                  (have->isScalar() && types.referenceCompatible(have, type->inner))))
       basePart = ConstPath{};
-    else if (have && have->kind == TyKind::Class && want->kind == TyKind::Class)
+    else if (have && have->kind == TyKind::Class && isObjectType(want))
       basePart = constBasePath(have, want, depth + 1);
     converted = have && !basePart;
   }
@@ -18144,7 +18162,7 @@ auto GlobalScope::Impl::constDeclare(VariableDecl* v, const TypeContext& ctx, st
     auto ofTemporary = [&](const ConstValue& whole) {
       const Ty* want = type->inner ? types.unqualified(type->inner) : nullptr;
       const Ty* have = whole.isObject() && whole.type && !whole.type->isBraceList() ? types.unqualified(types.stripRef(whole.type)) : nullptr;
-      std::optional<ConstPath> basePart = want && have && want != have && want->kind == TyKind::Class && have->kind == TyKind::Class ? constBasePath(have, want, 0) : std::nullopt;
+      std::optional<ConstPath> basePart = constPartPath(have, want, 0);
       if (!basePart || basePart->empty())
         return false;
       const bool writable = type->kind == TyKind::RRef && !type->inner->isConst;
@@ -18209,7 +18227,7 @@ auto GlobalScope::Impl::constDeclare(VariableDecl* v, const TypeContext& ctx, st
       const Ty* want = types.unqualified(type->inner);
       const Ty* have = types.unqualified(types.stripRef(init->ty));
       if (have == want || (have->kind == TyKind::Array && (unqualifiedDeep(have) == unqualifiedDeep(want) || containsAuto(want))) ||
-          (have->kind == TyKind::Class && want->kind == TyKind::Class && constBasePath(have, want, depth + 1)))
+          constPartPath(have, want, depth + 1))
         at = constStaticPlace(init, ctx, depth + 1);
     }
     // `long&& r = i;` or `const double& d = i;` with i an int: a temporary of the reference's own
@@ -18242,7 +18260,7 @@ auto GlobalScope::Impl::constDeclare(VariableDecl* v, const TypeContext& ctx, st
     }
     if (!((type->inner && isConstObject(type->inner)) || type->kind == TyKind::RRef) || !init)
       return ConstFlow::Failed; // a reference to no place the run holds
-    if (const Ty* want = type->inner ? types.unqualified(type->inner) : nullptr; want && want->kind == TyKind::Class && init->ty)
+    if (const Ty* want = type->inner ? types.unqualified(type->inner) : nullptr; want && isObjectType(want) && init->ty)
       if (const Ty* have = types.unqualified(types.stripRef(init->ty)); have != want && have->kind == TyKind::Class)
         if (std::optional<ConstPath> basePart = constBasePath(have, want, 0); basePart && !basePart->empty())
           if (Expr* source = nullptr; constCategory(init, source) == 0)
