@@ -214,6 +214,7 @@ struct EnumDecl : Decl
   Span<Decl*> members; // kpp: methods inside enums.
   bool isKpp = false;  // kpp enum (values in their own brace block): count, values, str(), exhaustive switch.
   bool isExplicitType = false; // `using X = explicit u16;` (design.md 33): arithmetic and comparisons with its own type only.
+  uint32_t patterns = 0;       // as ClassDecl::patterns
 };
 // inheritedDefault: defaultValue is another declaration's of the function, which walks it (mergeDefaultArguments).
 // nameInParentheses: written `T(x)`, which C++ reads as `T x` where x names no type and as an unnamed parameter of the

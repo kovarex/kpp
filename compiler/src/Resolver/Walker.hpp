@@ -3398,15 +3398,27 @@
     {
       if (!waitForInstance(record))
         return e; // (its own expression, while this thread types the copy)
-      return record->init ? record->init : e;
+      if (!record->forItsAsker)
+        return record->init ? record->init : e;
+      record = nullptr;
     }
-    record->constant = true;
-    RecordInto into(&record->deps); // what typing the copy reads is its own
+    std::optional<RecordInto> into;
+    if (record)
+    {
+      record->constant = true;
+      into.emplace(&record->deps); // what typing the copy reads is its own
+    }
     // Whoever asks first, a static_assert too: the copy is everyone's. (One typed as a static_assert measures, which leaves a class's size
     // to the code generator, had `u8 bytes[sizeof(Data)]` of the constant's lambda "an array without a length": spec
     // language/static_assert_on_a_constant_that_measures_a_class_in_its_lambda; and the code generator's own layouts, which it lends its
     // evaluations, are in no record: spec kpp/server_constant_that_measures_a_class_in_its_lambda_follows_an_edit.)
     KeptWalk kept;
+    // (Its own count of nested signatures too: an enumerator that is named before it is declared, `F2 = F1 + F1, F1 = F0 + F0`, is typed
+    // inside one. In a chain of seventeen the last was typed too deep: it had no type for anyone, and until 2026-12-29 such a chain was
+    // "an evaluation of more than a million steps".)
+    std::optional<SignaturesOfItsOwn> signatures;
+    if (record && key->kind == NodeKind::EnumeratorDecl)
+      signatures.emplace();
     if (key->kind == NodeKind::VariableDecl && !s.empty())
     {
       typeInitializerCopy(static_cast<VariableDecl*>(paramsOf), s, record);
@@ -3426,7 +3438,8 @@
     const Subst* active = around.empty() ? s.empty() ? nullptr : &s : &around;
     Expr* copy = copier.expression(e);
     noteSharedLocals(copier);
-    record->init = copy;
+    if (record)
+      record->init = copy;
     ResolveStats scratch;
     Walker w(*this, scratch, LocalStack(key), *file->tokens, file->text);
     for (Decl* p = paramsOf; p; p = p->parent)
@@ -3451,9 +3464,25 @@
       w.thisType = nullptr; // (a default argument has no object: walkParam)
       w.inDefaultArgument = true;
     }
+    // An enumerator's value may be asked for by the match that its value names, which has the primary template there (matchSpecialization):
+    // `enum Kind { Big = 0x1'0000'0000, B = Pick<Row<i32, 8>>::VALUE };` by the size in `struct Pick<Row<T, i32(sizeof(Kind))>>`, a size
+    // that is not known either while B's value is found (sizeNotKnownYet). The copy says so for that asker alone. Until 2026-12-29 it was
+    // everyone's, and which value B had depended on who asked first.
+    std::optional<CachedEvaluation> evaluation;
+    if (key->kind == NodeKind::EnumeratorDecl)
+      evaluation.emplace();
+    const uint64_t cut = matchesCut;
+    const uint32_t asked = ownSizeAsked.times;
     w.walkExpr(copy);
     if (parameter && parameter->type)
       w.bindTemplateAddresses(copy, w.typeOf(parameter->type));
+    if (!record)
+      return copy;
+    if (evaluation && (matchesCut != cut || ownSizeAsked.times != asked) && evaluation->cutFromOutside())
+    {
+      record->init = nullptr;
+      record->forItsAsker = true;
+    }
     markBuilt(record->state);
     return copy;
   }

@@ -1,0 +1,90 @@
+// spec: an enumeration that the code of a template declares, `enum { PACKET = Traits<P>::SIZE };`, has a size of its own in each instance: that size can be asked for there, by a function template and by an operator's requires clause too, whatever the template's own walk can tell of it.
+// factorio: none; Eigen's `enum { PacketSize = unpacket_traits<Packet>::size };` compared with a number, beside operators that ask every type whether it is a container
+
+template<typename T> struct Traits { static constexpr i32 SIZE = i32(sizeof(T)); };
+template<typename T, usize N = sizeof(T)> struct Checker
+{
+  static constexpr usize SIZE = N;
+  static T& func();
+};
+template<typename T> struct IsContainer
+{
+  static_assert(sizeof(Checker<T>::func()), "incomplete");
+  static constexpr bool VALUE = sizeof(T) == 0;
+};
+template<typename T> struct View { T* data; };
+template<typename R> requires (IsContainer<R>::VALUE) bool operator==(const R& a, View<i32> b) { return &a && b.data; }
+template<typename T> i32 sizeOf(T) { return i32(Checker<T>::SIZE); }
+
+template<typename P> i32 inFunction()
+{
+  enum { PACKET = Traits<P>::SIZE };
+  static_assert(sizeof(PACKET) == 4);
+  char bytes[sizeof(PACKET)] = {};
+  if (PACKET == 1)
+    return i32(sizeof(bytes));
+  return PACKET + sizeOf(PACKET);
+}
+
+template<typename P> struct Holder
+{
+  i32 inside() const
+  {
+    enum Kind { FIRST = Traits<P>::SIZE, SECOND };
+    Kind kind = SECOND;
+    if (kind == 2)
+      return sizeOf(kind);
+    return SECOND + sizeOf(kind);
+  }
+  i32 outside() const;
+
+  static inline i32 size = []()
+  {
+    enum { PACKET = Traits<P>::SIZE };
+    if (PACKET == 1)
+      return 1;
+    return PACKET + sizeOf(PACKET);
+  }();
+};
+template<typename P> i32 Holder<P>::outside() const
+{
+  struct Local
+  {
+    enum { PACKET = Traits<P>::SIZE };
+    static i32 get()
+    {
+      if (PACKET == 1)
+        return 10;
+      return PACKET + sizeOf(PACKET);
+    }
+  };
+  return Local::PACKET == 1 ? Local::get() : Local::get() * 10;
+}
+
+struct Row { i8 a = 1; i64 b = 2; };
+
+i32 main()
+{
+  auto inLambda = [](auto value)
+  {
+    enum { PACKET = Traits<decltype(value)>::SIZE };
+    if (PACKET == 1)
+      return 1;
+    return PACKET + sizeOf(PACKET);
+  };
+  i32 inLoop = 0;
+  for constexpr (auto m : members(Row))
+  {
+    enum { PACKET = Traits<m.type>::SIZE };
+    if (PACKET == 1)
+      inLoop += 1;
+    else
+      inLoop += 10 * (PACKET + sizeOf(PACKET));
+  }
+  std::println("", inFunction<i8>(), " ", inFunction<i64>());
+  std::println("", Holder<i8>().inside(), " ", Holder<i64>().inside());
+  std::println("", Holder<i8>().outside(), " ", Holder<i64>().outside());
+  std::println("", Holder<i8>::size, " ", Holder<i64>::size);
+  std::println("", inLambda(i8(1)), " ", inLambda(i64(1)), " ", inLoop);
+  return 0;
+}

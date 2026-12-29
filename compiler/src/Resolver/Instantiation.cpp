@@ -213,9 +213,9 @@ auto GlobalScope::Impl::typeAmongItsOwn(Decl* d, const TypeContext& ctx, const S
   const Ty* type = typed ? types.unqualified(types.stripRef(typed)) : nullptr;
   if (type && type->kind == TyKind::Enum) // (`Last = Other::Blue`: that enumeration's underlying type, int where it tells none)
   {
-    bool notKnown = false;
-    const Ty* underlying = declaredUnderlying(type, nullptr, &notKnown);
-    type = underlying ? underlying : notKnown ? nullptr : types.intType(32);
+    EnumeratorsFound found;
+    const Ty* underlying = declaredUnderlying(type, nullptr, &found);
+    type = underlying ? underlying : found.notKnown ? nullptr : types.intType(32);
   }
   if (!type || !type->isKnown())
     return types.unknown(); // (a cycle, `X = K, K = X`, or arguments that are not known)
@@ -1121,9 +1121,9 @@ auto GlobalScope::Impl::valueNarrowing(const Ty* a, const Ty* of) -> std::string
     return {}; // (a floating parameter takes its argument's value: valueArgumentAs)
   if (from->kind == TyKind::Float)
     return types.toString(a, &symbols) + " to " + types.toString(of, &symbols); // (never a converted constant expression's conversion)
-  if (isUnscopedEnum(from)) // (an enumerator is a number of the type that holds its enumeration's)
+  if (isUnscopedEnum(from)) // (an enumerator is a number of the type that holds its enumeration's: of which only a negative one tells more)
   {
-    const Ty* holds = declaredUnderlying(from);
+    const Ty* holds = a->value < 0 ? declaredUnderlying(from) : nullptr;
     from = holds ? types.unqualified(holds) : types.intType(32);
   }
   if (from->kind != TyKind::Bool && from->kind != TyKind::Char && from->kind != TyKind::Int)

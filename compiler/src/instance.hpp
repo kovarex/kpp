@@ -76,13 +76,15 @@ public:
   }
 
   // What was copied is a pattern (a generic lambda, the body of a `for constexpr`), and the copy is that of one of its instances or
-  // elements, which leaves nothing of it unbound: its classes depend on that pattern no more (ClassDecl::patterns).
+  // elements, which leaves nothing of it unbound: its classes and enumerations depend on that pattern no more (ClassDecl::patterns).
   void leavePattern() const
   {
     forEachCopied([](Decl* d)
     {
       if (d->kind == NodeKind::ClassDecl && static_cast<ClassDecl*>(d)->patterns > 0)
         --static_cast<ClassDecl*>(d)->patterns;
+      else if (d->kind == NodeKind::EnumDecl && static_cast<EnumDecl*>(d)->patterns > 0)
+        --static_cast<EnumDecl*>(d)->patterns;
     });
   }
 

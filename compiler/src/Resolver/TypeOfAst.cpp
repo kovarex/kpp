@@ -1427,7 +1427,15 @@ auto GlobalScope::Impl::traitArgs(const NamePart& part, const TypeContext& ctx, 
 
 auto GlobalScope::Impl::enumUnderlyingType(const Ty* e, const TypeContext& ctx, int depth) -> const Ty*
 {
-  if (const Ty* u = declaredUnderlying(types.unqualified(e)); u && u->isKnown())
+  EnumeratorsFound found;
+  if (sizeNotKnownYet(e, true))
+    return types.unknown();
+  if (const Ty* u = declaredUnderlying(types.unqualified(e), nullptr, &found); found.forThisAsker)
+  {
+    noteOwnSize(found.forThisAsker, types.unqualified(e), true, 0);
+    return types.unknown();
+  }
+  else if (u && u->isKnown())
     return u; // (of an instance, and off Windows one as wide as its enumerators)
   Decl* def = e->decl;
   if (def && def->kind == NodeKind::EnumDecl && !def->ownScope)

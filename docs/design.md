@@ -1167,7 +1167,10 @@ In the enumeration's own values an enumerator is a number, as in C++ ([dcl.enum]
 for an enum class without one), else of the type its value has, and of another enumeration's enumerator of that one's
 underlying type. So `Both = First | 2` calls no `operator|` that the program declares for the enumeration. A bare name
 there is an enumerator before it or what is around the enumeration (`A = count` beside a `constexpr i32 count`), never
-one of the members that every enum has: that is `Color::count`.
+one of the members that every enum has: that is `Color::count`. An enumeration without a type written has the size that
+its values need, so none of them can ask for it: `enum Kind { Bytes = i32(sizeof(Kind)) };` is an error, as in C++
+([dcl.enum] 6), and so is a value that measures a class with a `Kind` in it or names a specialization that the size
+alone decides. An `enum class` and an enumeration with a type written (`enum Kind : i32`) have their size there.
 
 An enum may declare constructors, as a class does (`Direction() { this = None; }`). Its default constructor makes
 every value of it that has no initializer, wherever kpp would make it zero: a local, a global, a static, a member, an

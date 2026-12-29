@@ -152,11 +152,8 @@ auto GlobalScope::Impl::fieldBytes(const Ty* t, int depth) -> std::optional<Fiel
     }
     case TyKind::Enum:
     {
-      const Ty* u = declaredUnderlying(t);
-      if (u) // (one that is not known yet has no size: until 2026-12-25 an i32's, silently)
-        return u->isKnown() ? fieldBytes(u, depth + 1) : std::nullopt;
-      f.size = 4;
-      break;
+      const Ty* u = enumLaidOutAs(t);
+      return u ? fieldBytes(u, depth + 1) : std::nullopt;
     }
     case TyKind::Lambda:
       if (!t->decl)
@@ -722,12 +719,7 @@ auto GlobalScope::Impl::classByteLayout(const Ty* t, int depth) -> std::optional
         // wider one): int, as the code generator's layout has it (enumUnderlying). Unreal's FMeshBatchElement has
         // `EPrimitiveIdMode PrimitiveIdMode : PrimID_NumBits + 1;`; until 2026-12-21 its class had no layout here, and a
         // requires clause asking `sizeof(FMeshBatchElement) > 0` was "cannot be evaluated".
-        bool notKnown = false;
-        const Ty* e = unit;
-        unit = declaredUnderlying(e, nullptr, &notKnown);
-        if (!unit && !notKnown && !types.isDependent(e) && e->decl && e->decl->kind == NodeKind::EnumDecl &&
-            !static_cast<EnumDecl*>(e->decl)->underlying)
-          unit = types.intType(32);
+        unit = !types.isDependent(unit) && unit->decl && unit->decl->kind == NodeKind::EnumDecl ? enumLaidOutAs(unit) : declaredUnderlying(unit);
       }
       if (unit && unit->kind == TyKind::Bool)
         unit = types.intType(8, true);

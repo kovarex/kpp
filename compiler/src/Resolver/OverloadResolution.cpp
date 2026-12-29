@@ -5934,6 +5934,7 @@ auto GlobalScope::Impl::requiresHolds(FunctionDecl* f, const Subst& deduced) -> 
   // `template<class T> operator T()` without one too).
   if (!f->requiresClause)
     return true;
+  const uint32_t sizesAsked = ownSizeAsked.times;
   std::optional<bool> v = constraintValue(f->requiresClause, f, deduced);
   if (v)
     return *v;
@@ -5962,6 +5963,8 @@ auto GlobalScope::Impl::requiresHolds(FunctionDecl* f, const Subst& deduced) -> 
         args += (args.empty() ? "" : ", ") + debugName(static_cast<TemplateParamDecl*>(tp)->name) + " = " + types.toString(t, &symbols);
         follows = follows || holdsUnknown(t);
       }
+    if (ownSizeAsked.times != sizesAsked) // (C++ takes another overload in the enumeration, and may take this one after it)
+      args += ": " + ownSizeText();
     // (Until 2026-12-22 a `std::Vector<Holder>` was two errors in the library beside the one of the mistyped type of Holder's
     // member: spec language/undeclared_type_gives_no_error_that_only_follows_from_it.)
     reportCheckerError(f->file, f->requiresClause->token, "the requires clause of " + name + " cannot be evaluated for " + args, false, follows);

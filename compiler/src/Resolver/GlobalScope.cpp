@@ -1227,11 +1227,17 @@ bool GlobalScope::checkClassInstances(size_t& from)
       impl->checkInstanceBases(cls, c, [&](uint32_t token, const std::string& message) { impl->reportCheckerError(c->file, token, message); });
     }
     // An unscoped enumeration of the instance with a fixed underlying type, which C++ makes with its class: the values
-    // its arguments give are values of that type (a scoped one is made where it is used: the evaluator's).
+    // its arguments give are values of that type (a scoped one is made where it is used: the evaluator's). One without a fixed
+    // type, whose values may not ask for its size (one without a name: said where its value is used).
     if (c->file && !c->file->isImported)
       for (Decl* m : membersRead(c))
-        if (m->kind == NodeKind::EnumDecl && static_cast<EnumDecl*>(m)->underlying && !static_cast<EnumDecl*>(m)->isClass)
-          impl->checkInstanceEnumerators(static_cast<EnumDecl*>(m), cls, impl->types.toString(cls, &impl->symbols));
+        if (auto* e = m->kind == NodeKind::EnumDecl ? static_cast<EnumDecl*>(m) : nullptr; e && !e->isClass)
+        {
+          if (e->underlying)
+            impl->checkInstanceEnumerators(e, cls, impl->types.toString(cls, &impl->symbols));
+          else if (!e->name.empty())
+            impl->checkInstanceEnumeration(e, cls);
+        }
     // Its using-declarations of its bases' members, under its arguments (`using T::value;`, `using Base<T>::value;`).
     if (c->file && !c->file->isImported &&
         std::any_of(membersRead(c).begin(), membersRead(c).end(),
@@ -2705,6 +2711,9 @@ thread_local GlobalScope::Impl::Walker* GlobalScope::Impl::walkOnStack = nullptr
 thread_local const GlobalScope::Impl::TypeContext* GlobalScope::Impl::constSiteCtx = nullptr;
 thread_local const GlobalScope::Impl::ConstDefaultRun* GlobalScope::Impl::constDefaultRun = nullptr;
 thread_local const GlobalScope::Impl::EnumeratorValues* GlobalScope::Impl::enumeratorValues = nullptr;
+thread_local GlobalScope::Impl::OwnSizeAsked GlobalScope::Impl::ownSizeAsked;
+thread_local int GlobalScope::Impl::matchesUnderWay = 0;
+thread_local uint64_t GlobalScope::Impl::matchesCut = 0;
 thread_local std::string_view GlobalScope::Impl::fallbackText;
 
 const Ty* GlobalScope::typeOfAst(Type* t, Decl* context)

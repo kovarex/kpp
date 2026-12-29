@@ -232,6 +232,9 @@ public:
   const Ty* stripRef(const Ty* t) const { return t && t->isReference() ? t->inner : t; }
 
   bool isDependent(const Ty* t) const;
+  // Whether d, a class or an enumeration, is as the body of a template declares it, not the copy that an instance's body has: its members
+  // or its values may name the template's parameters, which the template's own walk leaves unbound.
+  static bool declaredInTemplateBody(const Decl* d);
   // Whether t is dependent on another template parameter than those of bound.
   bool isDependentBeside(const Ty* t, Span<Decl*> bound) const;
   // qualified: classes and enums with the namespaces and classes they are declared in, and a

@@ -1047,6 +1047,7 @@
     bool again = false;                 // a server's edit checks it again, and has not yet (GlobalScope::recheckInstancesOf, checkAgain)
     bool late = false;                  // made after the resolve (by codegen): a clean resolve may not make it (step 3b)
     bool constant = false;              // the copy of a constant's expression that the evaluator reads (constWalkedCopy)
+    bool forItsAsker = false;           // that copy was typed for who asked first alone, and is not kept: each asker has its own
     std::atomic<bool> generated{false}; // code generation asked for it (claimInstance): what it wrote may be made of it
     bool left = false;                  // late since an edit after which no walk asks for it, while code generation may hold it (keptForCodegen)
     std::unique_ptr<Recheck> recheck;

@@ -836,21 +836,24 @@ namespace
       if (externC)
         d->flags |= DF_ExternC;
       if constexpr (std::is_same_v<T, ClassDecl> || std::is_same_v<T, EnumDecl>)
+      {
         if (currentParent && currentParent->kind == NodeKind::FunctionDecl)
           static_cast<FunctionDecl*>(currentParent)->declaresTypes = true;
-      if constexpr (std::is_same_v<T, ClassDecl>)
-        ++classes;
+        ++typesMade;
+      }
       ++out.declCount;
       return d;
     }
     // A generic lambda and a `for constexpr` are patterns: code is what each instance or each element has a copy of, and its
-    // classes, as they are written, depend on what the pattern leaves unbound (ClassDecl::patterns).
+    // classes and enumerations, as they are written, depend on what the pattern leaves unbound (ClassDecl::patterns).
     static void notePattern(Node* code)
     {
       forEachNode(code, [](Node* n)
       {
         if (n->kind == NodeKind::ClassDecl && !static_cast<ClassDecl*>(n)->isClosure)
           ++static_cast<ClassDecl*>(n)->patterns;
+        else if (n->kind == NodeKind::EnumDecl)
+          ++static_cast<EnumDecl*>(n)->patterns;
       });
     }
     template<typename T>
@@ -9963,7 +9966,7 @@ namespace
       if (!v->isType && v->name != UINT32_MAX)
         descriptorNames.push_back(v->name);
       declareLocal(v);
-      const uint32_t classesBefore = classes;
+      const uint32_t typesBefore = typesMade;
       s->body = parseStatement();
       if (s->body && (s->body->kind == NodeKind::CaseStmt || s->body->kind == NodeKind::DefaultStmt))
       {
@@ -9977,7 +9980,7 @@ namespace
         block->stmts = makeSpanOf(stmts);
         s->body = block;
       }
-      if (classes != classesBefore)
+      if (typesMade != typesBefore)
         notePattern(s->body);
       if (!v->isType && v->name != UINT32_MAX)
         descriptorNames.pop_back();
@@ -11904,7 +11907,7 @@ namespace
       FunctionDecl* around = currentParent && currentParent->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(currentParent) : nullptr;
       const bool typesAround = around && around->declaresTypes;
       ClassDecl* closure = decl<ClassDecl>(start);
-      const uint32_t classesBefore = --classes; // (nor is a closure one that is written)
+      const uint32_t typesBefore = --typesMade; // (nor is a closure one that is written)
       if (around)
         around->declaresTypes = typesAround; // (no name finds a closure: the index has none to give a scope)
       closure->keyword = Kw::struct_;
@@ -12083,7 +12086,7 @@ namespace
         if (own->declaresTypes && !insideFunction())
           out.typedLambdas.push_back(l);
       }
-      if (!l->templateParams.empty() && classes != classesBefore)
+      if (!l->templateParams.empty() && typesMade != typesBefore)
       {
         // (what InstanceCopier::lambdaInstance copies)
         for (Decl* p : l->params)
@@ -12235,7 +12238,7 @@ namespace
     uint32_t kwTest, kwCheck, kwRequire, kwMain, kwCBool, kwGnuThread, kwTestSuite, kwFile, kwLibrary, kwPackage, kwDepends, kwTags, kwKppText, kwTextSlot, kwGenerate, kwFail, kwRequireThrows, kwCheckThrows;
     bool inTest = false;      // In a test's body: check(...) and require(...) are statements.
     uint32_t forConstexprs = 0; // The `for constexpr` loops made so far (BlockStmt::noForConstexpr).
-    uint32_t classes = 0;       // The classes made so far, but closures (notePattern).
+    uint32_t typesMade = 0;     // The classes and enumerations made so far, but closures (notePattern).
     bool inDefaultArgument = false; // In a parameter's default argument: `caller.line()` is the call site's.
     // The functions of the lambdas outside any function (LambdaExpr::ownFunction) made so far, until the declaration that they are
     // written in is made (adoptLambdaFunctions).

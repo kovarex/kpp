@@ -1,7 +1,12 @@
-// spec: a partial specialization whose arguments name the size of an enumeration without a fixed type is matched with the size that the enumeration has, also where a value of one of its own enumerators is the first to ask for the specialization, before that size is known
+// spec: a partial specialization whose arguments name the size of an enumeration without a fixed type is matched with the size that the enumeration has, also where a value of one of its own enumerators is the first to ask for a specialization of the template, one that other arguments refuse, before that size is known (one that the size alone decides is an error there: language/size_of_an_enumeration_that_its_own_enumerators_ask_for_is_error)
 // factorio: none; a guard: what the specializations of a template are matched with is kept, and what is made before the size is known must not be
 template<typename T, i32 N>
 struct Row
+{
+  T cells[N];
+};
+template<typename T, i32 N>
+struct Column
 {
   T cells[N];
 };
@@ -13,8 +18,8 @@ struct Pick
 enum Kind
 {
   Small = 2,
-  Eight = Pick<Row<i32, 8>>::VALUE,
-  Four = Pick<Row<i32, 4>>::VALUE,
+  Eight = Pick<Column<i32, 8>>::VALUE + 2,
+  Four = Pick<Column<i32, 4>>::VALUE + 3,
   Big = 0x1'0000'0000
 };
 template<typename T>
@@ -25,6 +30,7 @@ struct Pick<Row<T, i32(sizeof(Kind))>>
 i32 main()
 {
   constexpr i32 SIZE = i32(sizeof(Kind)); // (8, and 4 on Windows, where such an enumeration is an int)
-  std::println("", Pick<Row<i8, SIZE>>::VALUE, " ", Pick<Row<i8, 12 - SIZE>>::VALUE, " ", Pick<Row<i64, SIZE>>::VALUE, " ", Pick<Row<i64, 12 - SIZE>>::VALUE);
+  std::println("", i32(Eight), " ", i32(Four), " ", Pick<Row<i8, SIZE>>::VALUE, " ", Pick<Row<i8, 12 - SIZE>>::VALUE, " ", Pick<Row<i64, SIZE>>::VALUE, " ",
+               Pick<Row<i64, 12 - SIZE>>::VALUE);
   return 0;
 }

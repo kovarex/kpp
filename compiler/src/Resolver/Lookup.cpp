@@ -3325,13 +3325,16 @@ auto GlobalScope::Impl::makePatterns(Decl* c, Decl* primary, std::vector<const T
   {
     Node* a = part.templateArgs[i];
     EarlierArguments earlier = EarlierArguments::of(primary ? primary->templateParams : Span<Decl*>{}, Span<const Ty* const>{out.data(), uint32_t(out.size())});
+    const uint32_t asked = ownSizeAsked.times;
     const Ty* t = asPattern(templateArgument(a, parameterFor(primary, i), sctx, depth, earlier.get()));
     const bool known = t && t->isKnown();
     // `Width<T, EnableIfT<(sizeof(T) > 2)>>`, `Kind<T, Num<i32(sizeof(T))>>`: a value the parameters decide, which no type of the
     // template's own holds; matchPatterns, which asks for these, converts it once they are deduced (a non-deduced context).
     // Until 2026-11-10 such a specialization matched nothing, silently (the primary was taken), and until 2026-12-26 one that has
     // the value inside an argument.
-    if (a && (!known || mentionsUnknown(t)) && mentionsBound(a, params))
+    // (So is one that holds the size of an enumeration whose own values ask for the specialization: only where all else matches does
+    // that size decide, sizeNotKnownYet.)
+    if (a && (!known || mentionsUnknown(t)) && (ownSizeAsked.times != asked || mentionsBound(a, params)))
       valueDependent.push_back(i);
     else if (!known)
       return false;
@@ -3506,7 +3509,7 @@ auto GlobalScope::Impl::matchPatterns(Decl* c, Decl* primary, const std::vector<
         deferred.push_back(i);
       }
     }
-    else if (!byValue && !sameArgumentFor(parameterFor(primary, i), pattern, args[i]))
+    else if (byValue ? !patternFits(pattern, args[i], true) : !sameArgumentFor(parameterFor(primary, i), pattern, args[i]))
       return false;
   }
   if (defaultsLater)
@@ -3532,12 +3535,22 @@ auto GlobalScope::Impl::matchPatterns(Decl* c, Decl* primary, const std::vector<
     for (Decl* p : c->templateParams)
       own.push(static_cast<TemplateParamDecl*>(p)->name, p);
     TypeContext sctx = contextOf(c, own, &s);
+    bool sizeLeft = false; // (an enumeration's, which its own values ask for)
     for (size_t i : deferred)
     {
       // (the earlier parameters' arguments the instance's, which the patterns before matched)
       EarlierArguments earlier = EarlierArguments::of(primary ? primary->templateParams : Span<Decl*>{}, Span<const Ty* const>{args.data(), uint32_t(std::min(i, args.size()))});
       Node* a = part.templateArgs[i];
-      const Ty* retyped = withComputedNamed(templateArgument(a, parameterFor(primary, i), sctx, depth + 1, earlier.get()), a, c, s, primary->templateParams[0]);
+      const uint32_t asked = ownSizeAsked.times;
+      const Ty* retyped = templateArgument(a, parameterFor(primary, i), sctx, depth + 1, earlier.get());
+      const bool ofSize = ownSizeAsked.times != asked && (!retyped || mentionsUnknown(retyped));
+      if (!ofSize)
+        retyped = withComputedNamed(retyped, a, c, s, primary->templateParams[0]);
+      if (ofSize && (!retyped || !retyped->isKnown()))
+      {
+        sizeLeft = true;
+        continue;
+      }
       std::vector<const Ty*> made;
       if (!spliceIfPack(retyped, made))
         made.push_back(retyped);
@@ -3545,7 +3558,16 @@ auto GlobalScope::Impl::matchPatterns(Decl* c, Decl* primary, const std::vector<
         return false;
       for (size_t j = 0; j < made.size(); ++j)
         if (!sameArgumentFor(parameterFor(primary, i + j), made[j], args[i + j]))
-          return false;
+        {
+          if (!ofSize || !mayBeSame(made[j], args[i + j]))
+            return false;
+          sizeLeft = true;
+        }
+    }
+    if (sizeLeft)
+    {
+      ownSizeAsked.decides = true; // (all else matches)
+      return false;
     }
   }
   // C++'s substitution failure ([temp.class.spec.match] 2, [temp.deduct] 8): a decltype or a qualified
@@ -3743,6 +3765,7 @@ auto GlobalScope::Impl::specializedFor(Decl* c, Decl* primary, const std::vector
   TypeContext sctx = contextOf(c, own, nullptr);
   std::vector<const Ty*> full;
   EarlierArguments earlier; // (`template<> struct S<int, special>` of `template<class T, void (*F)(T)>`)
+  const uint32_t asked = ownSizeAsked.times;
   for (size_t i = 0; i < part.templateArgs.size(); ++i)
   {
     full.push_back(templateArgument(part.templateArgs[i], parameterFor(primary, i), sctx, depth, earlier.get()));
@@ -3751,10 +3774,17 @@ auto GlobalScope::Impl::specializedFor(Decl* c, Decl* primary, const std::vector
   appendDefaultPatterns(primary, full, depth);
   if (full.size() != args.size())
     return false;
+  bool sizeLeft = false; // (matchPatterns')
   for (size_t i = 0; i < args.size(); ++i)
     if (!sameArgumentFor(parameterFor(primary, i), full[i], args[i]))
-      return false;
-  return true;
+    {
+      if (ownSizeAsked.times == asked || (full[i] && !(mentionsUnknown(full[i]) && mayBeSame(full[i], args[i]))))
+        return false;
+      sizeLeft = true;
+    }
+  if (sizeLeft)
+    ownSizeAsked.decides = true;
+  return !sizeLeft;
 }
 
 auto GlobalScope::Impl::mostSpecialized(const std::vector<Decl*>& matching, Decl* primary, int depth, std::vector<Decl*>& tied) -> size_t
@@ -3853,12 +3883,18 @@ auto GlobalScope::Impl::matchSpecialization(const Lookup& l, const std::vector<c
     if (m.key == matchKey)
     {
       cycleCutAt = std::min(cycleCutAt, m.level);
+      ++matchesCut;
       return nullptr;
     }
   beingMatched.push_back({std::move(matchKey), cachedLevels});
+  ++matchesUnderWay;
   struct Done
   {
-    ~Done() { beingMatched.pop_back(); }
+    ~Done()
+    {
+      beingMatched.pop_back();
+      --matchesUnderWay;
+    }
   } done;
   std::vector<Decl*> partials;
   std::vector<std::vector<const Ty*>> arguments; // (the arguments deduced for the parameters of each)

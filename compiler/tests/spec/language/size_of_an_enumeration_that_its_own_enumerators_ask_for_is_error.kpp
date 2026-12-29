@@ -1,0 +1,58 @@
+// spec: an enumeration without a type written has the size that its enumerators' values need, so none of those values can ask for it: `sizeof(Kind)`, `alignof(Kind)`, a class or an array that holds one, a constant or a function that measures it, its underlying type and a specialization that its size alone decides are errors there, as in C++, where the type is incomplete up to its closing brace ([dcl.enum] 6); one with a type written (`enum Kind : i32`, an `enum class`) has its size there
+// found 2026-12-29 by reading the resolver, whose answer depended on who asked: `Bytes` was 4 in an enumeration of 8 bytes, silently
+// error: size_of_an_enumeration_that_its_own_enumerators_ask_for_is_error.kpp:20: error: the value of the enumerator Bytes asks for the size of Kind, which its enumerators decide once all are known ([dcl.enum] 6): C++ refuses it, and an enumeration with a type written (`enum E : i32`) has one there
+// error: size_of_an_enumeration_that_its_own_enumerators_ask_for_is_error.kpp:21: error: the value of the enumerator Align asks for the size of Aligned, which its enumerators decide once all are known ([dcl.enum] 6): C++ refuses it, and an enumeration with a type written (`enum E : i32`) has one there
+// error: size_of_an_enumeration_that_its_own_enumerators_ask_for_is_error.kpp:22: error: the value of the enumerator Items asks for the size of InArray, which its enumerators decide once all are known ([dcl.enum] 6): C++ refuses it, and an enumeration with a type written (`enum E : i32`) has one there
+// error: size_of_an_enumeration_that_its_own_enumerators_ask_for_is_error.kpp:23: error: the value of the enumerator Held asks for the size of InClass, which its enumerators decide once all are known ([dcl.enum] 6): C++ refuses it, and an enumeration with a type written (`enum E : i32`) has one there
+// error: size_of_an_enumeration_that_its_own_enumerators_ask_for_is_error.kpp:24: error: the value of the enumerator Small asks for the size of Measured, which its enumerators decide once all are known ([dcl.enum] 6): C++ refuses it, and an enumeration with a type written (`enum E : i32`) has one there
+// error: size_of_an_enumeration_that_its_own_enumerators_ask_for_is_error.kpp:25: error: the value of the enumerator ByCall asks for the size of Called, which its enumerators decide once all are known ([dcl.enum] 6): C++ refuses it, and an enumeration with a type written (`enum E : i32`) has one there
+// error: size_of_an_enumeration_that_its_own_enumerators_ask_for_is_error.kpp:26: error: the value of the enumerator Second asks for the size of Later, which its enumerators decide once all are known ([dcl.enum] 6): C++ refuses it, and an enumeration with a type written (`enum E : i32`) has one there
+// error: size_of_an_enumeration_that_its_own_enumerators_ask_for_is_error.kpp:27: error: the value of the enumerator Type asks for the underlying type of Under, which its enumerators decide once all are known ([dcl.enum] 6): C++ refuses it, and an enumeration with a type written (`enum E : i32`) has one there
+// error: size_of_an_enumeration_that_its_own_enumerators_ask_for_is_error.kpp:28: error: the value of the enumerator OfTwo asks for the size of One, which its enumerators decide once all are known ([dcl.enum] 6): C++ refuses it, and an enumeration with a type written (`enum E : i32`) has one there
+// error: size_of_an_enumeration_that_its_own_enumerators_ask_for_is_error.kpp:29: error: the value of the enumerator OfOne asks for the size of Two, which its enumerators decide once all are known ([dcl.enum] 6): C++ refuses it, and an enumeration with a type written (`enum E : i32`) has one there
+// error: size_of_an_enumeration_that_its_own_enumerators_ask_for_is_error.kpp:34: error: the value of the enumerator Value asks for the size of Chosen, which its enumerators decide once all are known ([dcl.enum] 6): C++ refuses it, and an enumeration with a type written (`enum E : i32`) has one there
+// error: size_of_an_enumeration_that_its_own_enumerators_ask_for_is_error.kpp:39: error: the value of the enumerator Own asks for the size of Local, which its enumerators decide once all are known ([dcl.enum] 6): C++ refuses it, and an enumeration with a type written (`enum E : i32`) has one there
+// error: size_of_an_enumeration_that_its_own_enumerators_ask_for_is_error.kpp:44: error: the value of the enumerator Size asks for the size of Box<int32>::Part, which its enumerators decide once all are known ([dcl.enum] 6): C++ refuses it, and an enumeration with a type written (`enum E : i32`) has one there
+template<typename T, i32 N> struct Row { T items[N]; };
+template<typename T> constexpr bool isSmall = sizeof(T) <= 4;
+template<typename T> constexpr i32 bytes() { return i32(sizeof(T)); }
+
+enum Kind { Bytes = i32(sizeof(Kind)), Big = 0x100000000 };
+enum Aligned { Before = 1, Align = i32(alignof(Aligned)) };
+enum InArray { Items = i32(sizeof(const InArray[4])) };
+enum InClass { Held = i32(sizeof(Row<InClass, 2>)) };
+enum Measured { Small = i32(isSmall<Measured>), Wide = 0x100000000 };
+enum Called { ByCall = bytes<Called>() };
+enum Later { First = Second, Second = i32(sizeof(Later)) };
+enum Under { Type = i32(sizeof(UnderlyingType<Under>)) };
+enum One { OfTwo = i32(sizeof(Two)) };
+enum Two { OfOne = i32(sizeof(One)) };
+
+// A specialization that the size alone decides (the other's argument has another shape, whatever the size is).
+template<typename T> struct Pick { static constexpr i32 VALUE = 1; };
+template<typename T> struct Pick<Row<T, i32(sizeof(Chosen))>> { static constexpr i32 VALUE = 5; };
+enum Chosen { Far = 0x100000000, Value = Pick<Row<i32, 8>>::VALUE };
+
+// In a function, and in each instance of a template.
+i32 count(i32 of)
+{
+  enum Local { Own = i32(sizeof(Local)), Last };
+  return i32(Last) + of;
+}
+template<typename T> struct Box
+{
+  enum Part { Size = i32(sizeof(Part)) + i32(sizeof(T)) };
+  T held;
+};
+
+// One with a type written has its size there, an enumerator in the values of its enumeration is a number, and a pointer has its own.
+enum Fixed : i64 { OfFixed = i32(sizeof(Fixed)), AlignOfFixed = i32(alignof(Fixed)) };
+enum class Scoped { OfScoped = i32(sizeof(Scoped)) };
+enum Plain { A = 1, B = i32(sizeof(A)), C = i32(sizeof(Plain*)) };
+
+i32 main()
+{
+  Box<i32> box{1};
+  std::println("", count(1) + box.held);
+  return 0;
+}

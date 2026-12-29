@@ -479,11 +479,42 @@
   {
     const EnumDecl* e;
     const Ty* type;
-    std::vector<std::pair<const Decl*, ConstValue>> values;
+    mutable std::vector<std::pair<const Decl*, ConstValue>> values;
     const EnumeratorValues* outer;
     int level; // (cachedLevels as they began: what asks for the range or the size meanwhile is kept by nothing inside, cycleCutAt)
+    mutable const EnumeratorDecl* at = nullptr; // the one whose written value is being found
   };
   static thread_local const EnumeratorValues* enumeratorValues;
+  static thread_local int matchesUnderWay; // the matches of a specialization that this thread is making (matchSpecialization)
+  static thread_local uint64_t matchesCut; // how often one of them was asked for again meanwhile, which has the primary template there
+  // What an evaluation of this thread asked of the size (or the underlying type) of an enumeration without a fixed type while it found
+  // the values of that enumeration's own enumerators, which decide the size: C++ has no complete type there ([dcl.enum] 6) and refuses
+  // the question. It has no answer, nothing that it led to is kept, and the enumeration's walk reports it (asksForItsOwnSize). Until
+  // 2026-12-29 the answer was an i32's size, silently: `enum Kind { Bytes = i32(sizeof(Kind)), Big = 0x1'0000'0000 };` had 4 in Bytes
+  // and 8 bytes (spec language/size_of_an_enumeration_that_its_own_enumerators_ask_for_is_error).
+  struct OwnSizeAsked
+  {
+    const EnumeratorDecl* by = nullptr; // the enumerator whose value asked last
+    const Ty* of = nullptr;             // of this enumeration, for its underlying type
+    bool underlying = false;
+    uint32_t times = 0;
+    bool decides = false; // whether nothing but the size was left to tell if a specialization is taken (matchPatterns)
+  };
+  static thread_local OwnSizeAsked ownSizeAsked;
+  bool sizeNotKnownYet(const Ty* t, bool underlying = false) { return enumeratorValues && noteOwnSizeAsked(t, underlying); }
+  bool noteOwnSizeAsked(const Ty* t, bool underlying);
+  void noteOwnSize(const EnumeratorDecl* by, const Ty* of, bool underlying, int level); // (level: cycleCutAt's)
+  std::string ownSizeText(); // (what it is that ownSizeAsked holds)
+  // The integer type that an enumeration is laid out as: null where its values, which decide it, are not known (constWhy).
+  const Ty* enumLaidOutAs(const Ty* t);
+  // The last enumerator of e whose value can lead to a question about e: it holds more than numbers, operators and the names of e's own
+  // enumerators. Its value is found after all those before it.
+  static EnumeratorDecl* lastThatReachesOut(const EnumDecl* e);
+  // The enumerator of e (in the instance of its template that `of` gives) whose value asks for the size of e, and what to say of it:
+  // null where none does.
+  const EnumeratorDecl* asksForItsOwnSize(EnumDecl* e, const TypeContext& ctx, const Subst* of, std::string& said);
+  // asksForItsOwnSize of e, an enumeration of the class template's instance cls, reported.
+  void checkInstanceEnumeration(EnumDecl* e, const Ty* cls);
   // The values of an enumeration's enumerators (not an instance's), all of them, by its type: computed
   // once by constValueOfDecl when one is first asked for, and kept as enumValueRange's answers are (for
   // this GlobalScope's life, a thread's own copy of what it asked: no lock again). Each was computed again

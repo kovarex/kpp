@@ -1,0 +1,30 @@
+// spec: the value of an enumerator that a specialization decides, whose arguments name another enumerator of the same enumeration, is the same wherever it is asked for: in a template argument, an array bound, the next enumerator and at run time, also where a constant before the enumeration asks for the specialization first
+// factorio: none; until 2026-12-29 the match that found the enumeration's values gave them the primary template's answer, and template arguments and array bounds kept it: `1 2 4` in place of `5 6 20`, silently
+template<typename T, i32 N>
+struct Row
+{
+  static constexpr i32 HOLDS = N;
+};
+template<typename T>
+struct Pick
+{
+  static constexpr i32 VALUE = 1;
+};
+constexpr i32 FIRST = Pick<Row<i32, 8>>::VALUE;
+template<typename T>
+struct Pick<Row<T, LIMIT>>
+{
+  static constexpr i32 VALUE = 5;
+};
+enum Kind
+{
+  LIMIT = 8,
+  PICKED = Pick<Row<i32, 8>>::VALUE,
+  NEXT
+};
+i32 values[PICKED];
+i32 main()
+{
+  std::println("", FIRST, " ", i32(PICKED), " ", Row<i32, PICKED>::HOLDS, " ", Row<i32, NEXT>::HOLDS, " ", sizeof(values));
+  return 0;
+}

@@ -118,9 +118,19 @@
   std::shared_mutex underlyingMutex;
   std::unordered_map<const Ty*, const Ty*> underlyingTypes;
   Dependencies underlyingReads; // what the written ones read, all together: an edit of one is built from scratch (invalidateReaders)
-  // local: of a function's instance, for an enumeration in its body; notKnown: set where the null is no int (enumerators not known yet), not
-  // where they fit in int; in: where the written type is read, the walk's own context for an enumeration that a body it walks declares
-  const Ty* declaredUnderlying(const Ty* t, const Subst* local = nullptr, bool* notKnown = nullptr, const TypeContext* in = nullptr);
+  // What the values of an enumeration without a fixed type tell of it beside its underlying type. notKnown: the null is no int, a value
+  // is not known (yet), that of `unknown` where it is no constant, `why`. forThisAsker: the first enumerator whose value holds for this
+  // question alone, as it asks for what asks for it (cycleCutAt): the answer is made of it and is not kept.
+  struct EnumeratorsFound
+  {
+    bool notKnown = false;
+    const EnumeratorDecl* unknown = nullptr;
+    std::string why;
+    const EnumeratorDecl* forThisAsker = nullptr;
+  };
+  // local: of a function's instance, for an enumeration in its body; in: where the written type is read, the walk's own context for an
+  // enumeration that a body it walks declares
+  const Ty* declaredUnderlying(const Ty* t, const Subst* local = nullptr, EnumeratorsFound* found = nullptr, const TypeContext* in = nullptr);
   // ConstArith::enumRange: the range of values of an enumeration declared without an underlying
   // type, from its enumerators' values; nullopt for one declared with, an instance's (a class
   // template's member enum), or one whose enumerators are being evaluated or do not evaluate.

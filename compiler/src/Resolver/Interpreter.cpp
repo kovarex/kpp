@@ -581,6 +581,9 @@ auto GlobalScope::Impl::enumValueRange(const Ty* t) -> std::optional<std::pair<i
   int64_t low = 0, high = 0;
   LocalStack ofEnumeration(e);
   TypeContext ctx = enumeratorsContext(e, ofEnumeration);
+  CachedEvaluation evaluation;
+  if (!evaluation.ok)
+    return std::nullopt;
   for (Decl* m : e->enumerators)
   {
     if (m->kind != NodeKind::EnumeratorDecl)
@@ -607,7 +610,7 @@ auto GlobalScope::Impl::enumValueRange(const Ty* t) -> std::optional<std::pair<i
     int m = std::max(bitsFor(high) + 1, bitsFor(~low) + 1);
     range = m >= 64 ? std::pair<int64_t, int64_t>{INT64_MIN, INT64_MAX} : std::pair<int64_t, int64_t>{-(int64_t(1) << (m - 1)), (int64_t(1) << (m - 1)) - 1};
   }
-  return keep(range);
+  return evaluation.cutFromOutside() ? range : keep(range); // (EnumeratorsFound::forThisAsker)
 }
 
 auto GlobalScope::Impl::keptEnumerators(const Ty* enumType) -> std::shared_ptr<const EnumeratorTable>
@@ -624,7 +627,7 @@ auto GlobalScope::Impl::keptEnumerators(const Ty* enumType) -> std::shared_ptr<c
   return it->second;
 }
 
-auto GlobalScope::Impl::declaredUnderlying(const Ty* t, const Subst* local, bool* notKnown, const TypeContext* in) -> const Ty*
+auto GlobalScope::Impl::declaredUnderlying(const Ty* t, const Subst* local, EnumeratorsFound* found, const TypeContext* in) -> const Ty*
 {
   if (t)
     lookInto(t); // (whoever asks: the kept answer may be one that its description for a debugger asked for first)
@@ -669,20 +672,34 @@ auto GlobalScope::Impl::declaredUnderlying(const Ty* t, const Subst* local, bool
     if (!u || !(u->kind == TyKind::Int || u->kind == TyKind::Char || u->kind == TyKind::Bool))
       return types.unknown(); // not kept: a later conversion may succeed
   }
-  else if (def && def->kind == NodeKind::EnumDecl && !static_cast<EnumDecl*>(def)->isClass && types.longBits() == 64 && static_cast<EnumDecl*>(def)->isDefinition)
+  else if (def && def->kind == NodeKind::EnumDecl && !static_cast<EnumDecl*>(def)->isClass && static_cast<EnumDecl*>(def)->isDefinition &&
+           (types.longBits() == 64 || lastThatReachesOut(static_cast<EnumDecl*>(def))))
   {
     // Without a fixed type, off Windows: the first of int, unsigned, long, unsigned long that holds
     // its enumerators ([dcl.enum] 7, as g++ and clang have it; MSVC's is always int). None known
     // while they are being evaluated (`B = A | 4`), and nothing kept.
+    // On Windows the values are found for one that asks for the size alone, an error on every target (asksForItsOwnSize): with the int
+    // told at once, a specialization's pattern `Row<T, i32(sizeof(Kind))>` that another thread had asked for would hide the question.
+    // (One that is no constant for another reason leaves it an int. Where a bound cut its value short those after it are not looked at,
+    // each would run into the bound again, and so nothing around keeps the int.)
     auto* e = static_cast<EnumDecl*>(def);
+    const bool alwaysInt = types.longBits() != 64;
     for (const EnumeratorValues* f = enumeratorValues; f; f = f->outer)
       if (f->e == e && (f->type == t || types.isDependent(t)))
       {
         cycleCutAt = std::min(cycleCutAt, f->level);
-        if (notKnown)
-          *notKnown = true;
+        if (found)
+          found->notKnown = true;
         return nullptr;
       }
+    CachedEvaluation evaluation;
+    if (!evaluation.ok)
+    {
+      if (found)
+        found->notKnown = true;
+      return nullptr;
+    }
+    const EnumeratorDecl* forThisAsker = nullptr;
     int64_t low = 0, high = 0;
     LocalStack ofEnumeration(e);
     TypeContext ctx = enumeratorsContext(e, ofEnumeration);
@@ -692,18 +709,36 @@ auto GlobalScope::Impl::declaredUnderlying(const Ty* t, const Subst* local, bool
         continue;
       std::string* outer = &constWhy();
       std::string saved = *outer;
+      const uint32_t asked = ownSizeAsked.times;
       std::optional<ConstValue> v = constValueOfDecl(m, ctx, 1, own);
-      *outer = saved; // (an enumerator that does not evaluate is the enumeration's error)
+      std::string why = std::exchange(*outer, saved); // (an enumerator that does not evaluate is the enumeration's error)
       if (!v || v->kind != ConstValue::Kind::Int)
       {
-        if (notKnown)
-          *notKnown = true;
+        if (alwaysInt && ownSizeAsked.times == asked)
+        {
+          if (!evaluation.tripped() && !evaluation.cutFromOutside())
+            continue;
+          cycleCutAt = 0;
+          return nullptr;
+        }
+        // (One that a template's body declares as written is an int in the template's own walk, whatever its values: they may name the
+        // template's parameters, and each instance has a copy of its own.)
+        if (found && !TypeTable::declaredInTemplateBody(e))
+          found->notKnown = true, found->unknown = static_cast<const EnumeratorDecl*>(m), found->why = std::move(why);
         return nullptr; // (of a template, or not known yet)
       }
       low = std::min(low, v->i), high = std::max(high, v->i);
+      if (!forThisAsker && evaluation.cutFromOutside())
+        forThisAsker = static_cast<const EnumeratorDecl*>(m);
     }
-    if (low < INT32_MIN || high > INT32_MAX)
+    if (!alwaysInt && (low < INT32_MIN || high > INT32_MAX))
       u = low >= 0 && high <= int64_t(UINT32_MAX) ? types.intType(32, true) : types.longType();
+    if (forThisAsker)
+    {
+      if (found)
+        found->forThisAsker = forThisAsker;
+      return u;
+    }
   }
   // (this call's answer; a later one's the shared map's, another thread's when it kept one first)
   const Ty* kept;

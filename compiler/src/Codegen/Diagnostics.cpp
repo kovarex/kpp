@@ -205,6 +205,15 @@ auto codegen::Emitter::holdsCheckerError(Node* at, uint32_t tokensAfter) -> bool
     Expr* value = at->kind == NodeKind::VariableDecl ? static_cast<VariableDecl*>(at)->init : static_cast<ReturnStmt*>(at)->value;
     return value && holdsCheckerError(value, tokensAfter);
   }
+  // An enumerator that has no value, failing at its name: an error that the checker reported in its enumeration's values
+  // (`enum Kind { A = i32(sizeof(Kind)) };`) is the one shown.
+  if (at && at->kind == NodeKind::EnumeratorDecl)
+  {
+    const Decl* e = static_cast<EnumeratorDecl*>(at)->parent;
+    return e && e->kind == NodeKind::EnumDecl &&
+           std::any_of(static_cast<const EnumDecl*>(e)->enumerators.begin(), static_cast<const EnumDecl*>(e)->enumerators.end(), [&](Decl* d)
+                       { return d->kind == NodeKind::EnumeratorDecl && global.checkerErrorOn(e->file, static_cast<EnumeratorDecl*>(d)->value, checkerChecked, checkedLambda); });
+  }
   if (!at || at->kind < NodeKind::NameExpr || at->kind > NodeKind::ParenExpr || !currentFile || !global.checkerErrorIn(checkerChecked, checkedLambda))
     return false;
   uint32_t first = at->token, last = at->token;

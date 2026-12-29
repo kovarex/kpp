@@ -23686,6 +23686,10 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
         }
       locals.pop(around);
       locals.enumeratorValuesOf = savedValuesOf;
+      // (a class template's own: checkInstanceEnumeration)
+      if (std::string said; file && !file->isImported && !probing && !substituting && (activeSubst || !inGenericTemplate()))
+        if (const EnumeratorDecl* asks = impl.asksForItsOwnSize(e, ctx(), activeSubst, said))
+          reportCheck(asks->value->token, said);
       checkDeclaredAccess(e, e->underlying);
       for (Decl* en : e->enumerators)
         checkDeclaredAccess(e, en);

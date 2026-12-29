@@ -2046,6 +2046,134 @@ auto GlobalScope::Impl::checkInstanceEnumerators(EnumDecl* e, const Ty* cls, con
   }
 }
 
+auto GlobalScope::Impl::noteOwnSizeAsked(const Ty* t, bool underlying) -> bool
+{
+  t = types.unqualified(t);
+  while (t->kind == TyKind::Array && t->inner)
+    t = types.unqualified(t->inner);
+  if (t->kind != TyKind::Enum)
+    return false;
+  for (const EnumeratorValues* f = enumeratorValues; f; f = f->outer)
+    if (f->type == t && f->at && !f->e->underlying && !f->e->isClass)
+    {
+      noteOwnSize(f->at, t, underlying, f->level);
+      return true;
+    }
+  return false;
+}
+
+auto GlobalScope::Impl::noteOwnSize(const EnumeratorDecl* by, const Ty* of, bool underlying, int level) -> void
+{
+  cycleCutAt = std::min(cycleCutAt, level);
+  ownSizeAsked.by = by;
+  ownSizeAsked.of = of;
+  ownSizeAsked.underlying = underlying;
+  ++ownSizeAsked.times;
+  constWhy() = ownSizeText();
+}
+
+auto GlobalScope::Impl::ownSizeText() -> std::string
+{
+  return "the value of the enumerator " + debugName(ownSizeAsked.by->name) + " asks for the " + (ownSizeAsked.underlying ? "underlying type" : "size") + " of " +
+         (static_cast<EnumDecl*>(ownSizeAsked.of->decl)->name.empty() ? std::string("its own enumeration") : instanceText(ownSizeAsked.of)) +
+         ", which its enumerators decide once all are known ([dcl.enum] 6)";
+}
+
+auto GlobalScope::Impl::enumLaidOutAs(const Ty* t) -> const Ty*
+{
+  if (sizeNotKnownYet(t))
+    return nullptr;
+  t = types.unqualified(t);
+  EnumeratorsFound found;
+  const Ty* u = declaredUnderlying(t, nullptr, &found);
+  // (A specialization's match asks for the size, `struct Pick<Row<T, i32(sizeof(Kind))>>` matched with a Row<i32, 8>, and the value of
+  // B for that match, `enum Kind { A = 0x1'0000'0000, B = Pick<Row<i32, 8>>::VALUE };`. B took the primary's value there and the
+  // specialization's wherever it was asked for later.)
+  if (found.forThisAsker)
+  {
+    noteOwnSize(found.forThisAsker, t, false, 0);
+    return nullptr;
+  }
+  if (found.notKnown && !types.isDependent(t))
+  {
+    if (constWhy().empty())
+    {
+      const std::string of = found.unknown ? debugName(found.unknown->name) : "one of them";
+      constWhy() = "the size of " + (static_cast<EnumDecl*>(t->decl)->name.empty() ? "the enumeration of " + of : instanceText(t)) +
+                   ", which its enumerators decide, is not known: the value of " + of + " is no constant" + (found.why.empty() ? "" : " (" + found.why + ")");
+    }
+    return nullptr;
+  }
+  return !u ? types.intType(32) : u->isKnown() ? u : nullptr; // (one that is not known yet has no size: until 2026-12-25 an i32's, silently)
+}
+
+auto GlobalScope::Impl::lastThatReachesOut(const EnumDecl* e) -> EnumeratorDecl*
+{
+  const auto own = [&](const QualifiedName& name, size_t at) // (from that enumerator back, then those after it: most name the one before)
+  {
+    const auto is = [&](size_t i)
+    { return e->enumerators[i]->kind == NodeKind::EnumeratorDecl && static_cast<const EnumeratorDecl*>(e->enumerators[i])->name == name.parts[0].symbol; };
+    if (name.parts.size() != 1 || name.parts[0].hasTemplateArgs || name.parts[0].special)
+      return false;
+    for (size_t i = at; i-- > 0;)
+      if (is(i))
+        return true;
+    for (size_t i = at; i < e->enumerators.size(); ++i)
+      if (is(i))
+        return true;
+    return false;
+  };
+  for (size_t i = e->enumerators.size(); i-- > 0;)
+  {
+    auto* m = e->enumerators[i]->kind == NodeKind::EnumeratorDecl ? static_cast<EnumeratorDecl*>(e->enumerators[i]) : nullptr;
+    if (!m || !m->value || m->value->kind == NodeKind::LiteralExpr)
+      continue;
+    bool out = false;
+    forEachNode(m->value, [&](Node* n)
+    {
+      out = out || !(n->kind == NodeKind::LiteralExpr || n->kind == NodeKind::ParenExpr || n->kind == NodeKind::UnaryExpr || n->kind == NodeKind::BinaryExpr ||
+                     n->kind == NodeKind::ConditionalExpr || (n->kind == NodeKind::NameExpr && own(static_cast<NameExpr*>(n)->name, i)));
+    });
+    if (out)
+      return m;
+  }
+  return nullptr;
+}
+
+auto GlobalScope::Impl::asksForItsOwnSize(EnumDecl* e, const TypeContext& ctx, const Subst* of, std::string& said) -> const EnumeratorDecl*
+{
+  if (e->underlying || e->isClass || !e->isDefinition)
+    return nullptr;
+  EnumeratorDecl* last = lastThatReachesOut(e);
+  if (!last)
+    return nullptr;
+  const std::string savedWhy = constWhy();
+  Restore<OwnSizeAsked> askedRestore(ownSizeAsked);
+  ownSizeAsked = {};
+  const bool found = constValueOfDecl(last, ctx, 0, of).has_value();
+  constWhy() = savedWhy;
+  // (one whose value is found all the same asked in what decided nothing: a specialization that other arguments refuse)
+  if (found || !ownSizeAsked.by || ownSizeAsked.by->parent != e)
+    return nullptr;
+  said = ownSizeText() + ": C++ refuses it, and an enumeration with a type written (`enum E : i32`) has one there";
+  return ownSizeAsked.by;
+}
+
+auto GlobalScope::Impl::checkInstanceEnumeration(EnumDecl* e, const Ty* cls) -> void
+{
+  if (!lastThatReachesOut(e))
+    return;
+  const Subst subst = substFor(cls);
+  if (subst.empty() || std::any_of(subst.pairs.begin(), subst.pairs.end(), [](const Subst::Pair& p) { return !p.type || mentionsUnknown(p.type); }))
+    return; // (checkInstanceEnumerators')
+  TokenScope tokenScope(e->file ? e->file->tokens : nullptr, e->file ? e->file->text : std::string_view());
+  const LocalStack ofEnumeration(e);
+  const TypeContext ctx{lexicalScopeOf(e), &ofEnumeration, nullptr, e->file ? e->file->tokens : nullptr, e->file ? e->file->text : std::string_view()};
+  std::string said;
+  if (const EnumeratorDecl* asks = asksForItsOwnSize(e, ctx, &subst, said))
+    reportCheckerError(e->file, asks->value->token, said);
+}
+
 auto GlobalScope::Impl::checkStaticAssert(StaticAssertDecl* s, const TypeContext& ctx, const std::string& instance, const FunctionDecl* inFunction) -> void
 {
   if (!s->cond)
@@ -2477,9 +2605,8 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
     // An enumerator written from the one before (`F1 = 2 * F0`) asks for it while this loop
     // computes it: the values found so far answer, so that a chain is evaluated once, not again
     // for each link (2^n steps).
-    // A written value, converted as the enumeration has it. (Off Windows an enumeration without a fixed type is as wide
-    // as its enumerators, which are what is being found out: declaredUnderlying. `big = 0x100000000` stays, on Windows it
-    // is int.)
+    // A written value, converted as the enumeration has it. (One without a fixed type keeps it, `big = 0x100000000`: off Windows it is
+    // as wide as its enumerators, which are what is being found out, declaredUnderlying.)
     // An instance's enumerator whose value its fixed underlying type cannot hold is no constant ([dcl.enum] 5), said where
     // it is used, as C++ makes a scoped enumeration of a class template's instance, and an enumeration template's
     // instance, where it is used (the walk checks an enumeration outside a class template, checkInstanceEnumerators an
@@ -2509,23 +2636,48 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
           constWhy() = refused;
           return std::nullopt;
         }
+      Restore<bool> decidesRestore(ownSizeAsked.decides);
+      ownSizeAsked.decides = false;
       // (its value as a walk of it typed it: constWalkedCopy)
       std::optional<ConstValue> written = constValue(constWalkedCopy(cur, cur->value, e->file, ectx.scope, e, instance), ectx, depth + 1);
+      // (a specialization that the size alone decides was not taken: no value, whoever asks first)
+      if (ownSizeAsked.decides)
+      {
+        constWhy() = ownSizeText();
+        return std::nullopt;
+      }
       std::string shown;
       if (fixed && written && written->kind == ConstValue::Kind::Int && !constantFitsType(*written, fixed, shown))
         return notHeld(cur, shown);
-      bool holdsItsValue = written && written->kind == ConstValue::Kind::Int && !e->underlying && !e->isClass && types.longBits() == 64;
+      bool holdsItsValue = written && written->kind == ConstValue::Kind::Int && !e->underlying && !e->isClass;
       return holdsItsValue ? ConstValue::integer(written->i, enumType) : constConverted(written, enumType);
     };
-    bool beingFound = false;
+    const EnumeratorValues* beingFound = nullptr;
     for (const EnumeratorValues* f = enumeratorValues; f; f = f->outer)
       if (f->e == e && f->type == enumType)
       {
         for (const auto& [at, value] : f->values)
           if (at == d)
             return value;
-        beingFound = true;
+        if (!beingFound)
+          beingFound = f;
       }
+    // Asked for by a match, d's value is found alone, not those of the others, one of which may name what is being matched: LIMIT of
+    // `enum Kind { LIMIT = 8, B = Pick<Row<i32, 8>>::VALUE };` for `struct Pick<Row<T, LIMIT>>`. Until 2026-12-29 B was found with
+    // it, by the primary template, and kept so for every template argument and array bound, while the code generator had the
+    // specialization's value, silently (spec templates/enumerator_that_asks_for_the_match_that_asks_for_its_enumeration).
+    struct Alone
+    {
+      explicit Alone(EnumeratorValues of) : values(std::move(of)) { enumeratorValues = &values; }
+      ~Alone() { enumeratorValues = values.outer; }
+      Alone(const Alone&) = delete;
+      Alone& operator=(const Alone&) = delete;
+
+      EnumeratorValues values;
+    };
+    std::optional<Alone> alone;
+    if (!beingFound && plain && matchesUnderWay && lastThatReachesOut(e))
+      beingFound = &alone.emplace(EnumeratorValues{e, enumType, {}, enumeratorValues, cachedLevels}).values;
     if (beingFound)
     {
       // One after the enumerator the loop below is at (`X = K, K = 3`: K asked while X is found): d alone, from the
@@ -2553,17 +2705,34 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
         return std::nullopt;
       if (from)
         pushEnumeratorsBefore(e, from, enumParams);
+      Restore<const EnumeratorDecl*> atRestore(beingFound->at);
+      if (from)
+        beingFound->at = from;
+      CachedEvaluation evaluation;
+      if (!evaluation.ok)
+        return std::nullopt;
       std::optional<ConstValue> v = from ? writtenValue(from) : std::optional<ConstValue>(ConstValue::integer(0, enumType));
       if (!v)
         return std::nullopt;
       if (!from)
         --offset; // (counting from 0: the first enumerator is 0, offset counted it)
+      // (found once here: `F2 = F1 + F1, F1 = F0 + F0` asks for each twice)
+      const bool holds = !evaluation.cutFromOutside();
+      if (from && holds)
+        beingFound->values.push_back({from, *v});
       v->i += offset;
+      if (d != from && holds)
+        beingFound->values.push_back({d, *v});
       return v;
     }
     std::optional<EnumeratorReads> reads; // (of the values kept)
+    std::optional<CachedEvaluation> evaluation;
     if (plain)
+    {
       reads.emplace(*outer, e);
+      if (!evaluation.emplace().ok)
+        return std::nullopt;
+    }
     EnumeratorValues found{e, enumType, {}, enumeratorValues, cachedLevels};
     enumeratorValues = &found;
     struct Pop
@@ -2577,6 +2746,7 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
     // d that does not evaluate leaves d's value as before, its reason as it was at d, nothing kept)
     std::optional<ConstValue> asked;
     std::string whyAtAsked;
+    int cutAtAsked = INT_MAX;
     bool firstEnumerator = true;
     for (Decl* m : e->enumerators)
     {
@@ -2585,11 +2755,15 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
       auto* cur = static_cast<EnumeratorDecl*>(m);
       if (cur->value)
       {
+        found.at = cur;
         std::optional<ConstValue> v = writtenValue(cur);
         if (!v)
         {
           if (asked)
+          {
             constWhy() = whyAtAsked;
+            cycleCutAt = cutAtAsked;
+          }
           return asked;
         }
         next = *v;
@@ -2608,6 +2782,7 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
           return next;
         asked = next;
         whyAtAsked = constWhy();
+        cutAtAsked = cycleCutAt;
       }
       found.values.push_back({cur, next});
       ++next.i;
@@ -2616,14 +2791,17 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
     }
     if (asked)
     {
-      auto table = std::make_shared<EnumeratorTable>();
-      for (const auto& [at, value] : found.values)
-        table->emplace(at, value);
+      // (none whose values hold for this asker alone)
+      if (!evaluation->cutFromOutside())
       {
+        auto table = std::make_shared<EnumeratorTable>();
+        for (const auto& [at, value] : found.values)
+          table->emplace(at, value);
         std::lock_guard lock(enumeratorTablesMutex);
         enumeratorTables.emplace(enumType, std::move(table));
       }
       constWhy() = whyAtAsked; // (as the evaluation left it at d, where it returned before)
+      cycleCutAt = cutAtAsked;
       return asked;
     }
   }
@@ -2845,7 +3023,7 @@ auto GlobalScope::Impl::constSizeOf(const Ty* t, int depth) -> std::optional<int
 {
   if (!t || depth > maxNestedLevels)
     return std::nullopt;
-  if (arrayWithoutLength(t))
+  if (arrayWithoutLength(t) || sizeNotKnownYet(t))
     return std::nullopt;
   if (const ConstHooks* h = constHooks(); h && h->layout)
   {
@@ -2884,10 +3062,8 @@ auto GlobalScope::Impl::constSizeOf(const Ty* t, int depth) -> std::optional<int
     case TyKind::Enum:
     {
       // (Of the instance, and off Windows as wide as its enumerators: declaredUnderlying.)
-      const Ty* u = declaredUnderlying(types.unqualified(t));
-      if (u) // (one that is not known yet has no size: until 2026-12-25 an i32's, silently)
-        return u->isKnown() ? constSizeOf(u, depth + 1) : std::nullopt;
-      return 4; // default: int-sized
+      const Ty* u = enumLaidOutAs(t);
+      return u ? constSizeOf(u, depth + 1) : std::nullopt;
     }
     case TyKind::Lambda:
       if (!t->decl)
@@ -2925,7 +3101,7 @@ auto GlobalScope::Impl::measuresLayout(const Ty* t) -> bool
 
 auto GlobalScope::Impl::constAlignOf(const Ty* t, int depth) -> std::optional<int64_t>
 {
-  if (!t || depth > maxNestedLevels) return std::nullopt;
+  if (!t || depth > maxNestedLevels || sizeNotKnownYet(t)) return std::nullopt;
   if (const ConstHooks* h = constHooks(); h && h->layout)
   {
     if (measuresLayout(t))
