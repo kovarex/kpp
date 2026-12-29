@@ -1,0 +1,195 @@
+// spec: whether a concept holds for a type is decided once for all the functions that it constrains, and is decided again for each of them when an edit changes what the concept asks for: a member of the type, the size of the type, a function's body that the concept runs
+// steps: any
+//--- step: the program
+struct Item
+{
+  i32 a = 3;
+};
+constexpr bool allowed(u64 size) { return size == 4; }
+template<typename T>
+concept Fits = requires (const T& t) { t.weight(); } && allowed(sizeof(T));
+
+template<typename T>
+struct Held
+{
+  template<typename O> requires Fits<O>
+  i32 take(const O& o) const { return o.weight(); }
+  template<typename O>
+  i32 take(const O&) const { return -1; }
+  template<typename O> requires Fits<O>
+  i32 give(const O& o) const { return o.weight() + 1; }
+  template<typename O>
+  i32 give(const O&) const { return -2; }
+  i32 own() const requires Fits<T> { return 1; }
+  i32 own() const { return -3; }
+};
+
+template<Fits T>
+i32 alone(const T& t) { return t.weight() + 2; }
+template<typename T>
+i32 alone(const T&) { return -4; }
+
+i32 main()
+{
+  Item item;
+  Held<Item> held;
+  std::println(held.take(item), " ", held.give(item), " ", held.own(), " ", alone(item), " ", Fits<Item>);
+  return 0;
+}
+// expect: -1 -2 -3 -4 false
+//--- step: the function that the concept asks for
+struct Item
+{
+  i32 a = 3;
+
+  i32 weight() const { return 7; }
+};
+constexpr bool allowed(u64 size) { return size == 4; }
+template<typename T>
+concept Fits = requires (const T& t) { t.weight(); } && allowed(sizeof(T));
+
+template<typename T>
+struct Held
+{
+  template<typename O> requires Fits<O>
+  i32 take(const O& o) const { return o.weight(); }
+  template<typename O>
+  i32 take(const O&) const { return -1; }
+  template<typename O> requires Fits<O>
+  i32 give(const O& o) const { return o.weight() + 1; }
+  template<typename O>
+  i32 give(const O&) const { return -2; }
+  i32 own() const requires Fits<T> { return 1; }
+  i32 own() const { return -3; }
+};
+
+template<Fits T>
+i32 alone(const T& t) { return t.weight() + 2; }
+template<typename T>
+i32 alone(const T&) { return -4; }
+
+i32 main()
+{
+  Item item;
+  Held<Item> held;
+  std::println(held.take(item), " ", held.give(item), " ", held.own(), " ", alone(item), " ", Fits<Item>);
+  return 0;
+}
+// expect: 7 8 1 9 true
+//--- step: a second member: the size is another
+struct Item
+{
+  i32 a = 3;
+  i32 b = 4;
+
+  i32 weight() const { return 7; }
+};
+constexpr bool allowed(u64 size) { return size == 4; }
+template<typename T>
+concept Fits = requires (const T& t) { t.weight(); } && allowed(sizeof(T));
+
+template<typename T>
+struct Held
+{
+  template<typename O> requires Fits<O>
+  i32 take(const O& o) const { return o.weight(); }
+  template<typename O>
+  i32 take(const O&) const { return -1; }
+  template<typename O> requires Fits<O>
+  i32 give(const O& o) const { return o.weight() + 1; }
+  template<typename O>
+  i32 give(const O&) const { return -2; }
+  i32 own() const requires Fits<T> { return 1; }
+  i32 own() const { return -3; }
+};
+
+template<Fits T>
+i32 alone(const T& t) { return t.weight() + 2; }
+template<typename T>
+i32 alone(const T&) { return -4; }
+
+i32 main()
+{
+  Item item;
+  Held<Item> held;
+  std::println(held.take(item), " ", held.give(item), " ", held.own(), " ", alone(item), " ", Fits<Item>);
+  return 0;
+}
+// expect: -1 -2 -3 -4 false
+//--- step: the body of the function that the concept runs
+struct Item
+{
+  i32 a = 3;
+  i32 b = 4;
+
+  i32 weight() const { return 7; }
+};
+constexpr bool allowed(u64 size) { return size == 8; }
+template<typename T>
+concept Fits = requires (const T& t) { t.weight(); } && allowed(sizeof(T));
+
+template<typename T>
+struct Held
+{
+  template<typename O> requires Fits<O>
+  i32 take(const O& o) const { return o.weight(); }
+  template<typename O>
+  i32 take(const O&) const { return -1; }
+  template<typename O> requires Fits<O>
+  i32 give(const O& o) const { return o.weight() + 1; }
+  template<typename O>
+  i32 give(const O&) const { return -2; }
+  i32 own() const requires Fits<T> { return 1; }
+  i32 own() const { return -3; }
+};
+
+template<Fits T>
+i32 alone(const T& t) { return t.weight() + 2; }
+template<typename T>
+i32 alone(const T&) { return -4; }
+
+i32 main()
+{
+  Item item;
+  Held<Item> held;
+  std::println(held.take(item), " ", held.give(item), " ", held.own(), " ", alone(item), " ", Fits<Item>);
+  return 0;
+}
+// expect: 7 8 1 9 true
+//--- step: all as it was
+struct Item
+{
+  i32 a = 3;
+};
+constexpr bool allowed(u64 size) { return size == 4; }
+template<typename T>
+concept Fits = requires (const T& t) { t.weight(); } && allowed(sizeof(T));
+
+template<typename T>
+struct Held
+{
+  template<typename O> requires Fits<O>
+  i32 take(const O& o) const { return o.weight(); }
+  template<typename O>
+  i32 take(const O&) const { return -1; }
+  template<typename O> requires Fits<O>
+  i32 give(const O& o) const { return o.weight() + 1; }
+  template<typename O>
+  i32 give(const O&) const { return -2; }
+  i32 own() const requires Fits<T> { return 1; }
+  i32 own() const { return -3; }
+};
+
+template<Fits T>
+i32 alone(const T& t) { return t.weight() + 2; }
+template<typename T>
+i32 alone(const T&) { return -4; }
+
+i32 main()
+{
+  Item item;
+  Held<Item> held;
+  std::println(held.take(item), " ", held.give(item), " ", held.own(), " ", alone(item), " ", Fits<Item>);
+  return 0;
+}
+// expect: -1 -2 -3 -4 false

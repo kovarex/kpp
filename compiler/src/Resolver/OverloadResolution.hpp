@@ -619,6 +619,7 @@
   // The concept's definition evaluated for the arguments given (a trailing pack parameter takes
   // the rest); nullopt when that cannot be told. conceptArguments: its parameters bound to them.
   std::optional<bool> conceptHolds(VariableDecl* concept_, const std::vector<const Ty*>& given, int depth);
+  std::optional<bool> conceptHoldsNow(VariableDecl* concept_, const std::vector<const Ty*>& given, int depth);
   std::optional<Subst> conceptArguments(VariableDecl* concept_, const std::vector<const Ty*>& given, int depth);
 
   // The concept a constrained template parameter of owner names (`template<SmallInt T>`,
@@ -747,17 +748,18 @@
   // constraints hold for its arguments (constraintsHoldFor), whether its `implicit(condition)` leaves it explicit under them
   // (isExplicit), whether a constructor of a class converts a type (convertsByConstructor), and whether two of them do alike
   // (ambiguousCopy); whether what a function's signature writes forms for them (signatureForms); and of a name with a specialized
-  // template's arguments, whether one specialization at most takes them (Walker::checkSpecializationTie). The answer is the same
+  // template's arguments, whether one specialization at most takes them (Walker::checkSpecializationTie); and whether a concept holds
+  // for its arguments, whichever function's constraint names it (conceptHolds). The answer is the same
   // wherever it is asked ([temp.constr.atomic] 3: a program in which a constraint holds at one place and not at another is
   // ill-formed), so it is kept as a declared type is (DeclaredAnswer), by the question and what it is asked of: the calls of
   // std::Function's constructors alone asked for each of its requirements several times a call.
-  enum class Question : uint8_t { ConstraintsHold, Explicit, ConvertsByConstructor, AmbiguousCopy, SignatureForms, OneSpecialization };
+  enum class Question : uint8_t { ConstraintsHold, Explicit, ConvertsByConstructor, AmbiguousCopy, SignatureForms, OneSpecialization, ConceptHolds };
   struct Asked
   {
     Question question;
-    const void* of;              // the function, the type converted, or the template
+    const void* of;              // the function, the type converted, the template or the concept
     const Subst* subst;          // its arguments; null: none
-    const Ty* to = nullptr;      // the class that it is converted to, or the template's instance
+    const Ty* to = nullptr;      // the class that it is converted to, the template's instance, or a pack of the concept's arguments
     int number = 0;              // how deep the conversion is asked, or whether a null pointer constant is copied
   };
   struct AskedAnswer
@@ -785,9 +787,10 @@
   static constexpr int maxAsked = 16;
   // compute's answer, or the one kept. (Not kept: with the code generator's hooks or in a static assertion, which measure a class
   // otherwise; while an enumeration's values are computed, whose range is not known yet; before the declarations are collected; in the
-  // walk of an instance's initializer, whose errors are its own, initializerChecked; and what was cut short.)
+  // walk of an instance's initializer, whose errors are its own, initializerChecked; what was cut short; and what cannot be told, where
+  // compute may say so by a std::optional without a value.)
   template<typename Compute>
-  bool askedOnce(const Asked& asked, const Compute& compute)
+  auto askedOnce(const Asked& asked, const Compute& compute) -> decltype(compute())
   {
     if (exactLayoutOnly || constHooks() || enumeratorValues || !answersKept.load(std::memory_order_relaxed))
       return compute();
@@ -806,17 +809,19 @@
       cutAnswers(0);
       return compute();
     }
-    const Restore nesting(askedNesting(), askedNesting()++);
+    // (A concept is asked by the constraint of a function, which counts already: both would halve how deep a recursion of them may go.)
+    const Restore nesting(askedNesting(), std::exchange(askedNesting(), askedNesting() + (asked.question != Question::ConceptHolds)));
     SignaturesOfItsOwn signatures;
     CollectUses collected;
     CachedEvaluation level;
     const uint64_t cuts = lookupCuts;
     const uint64_t cycles = valueCycles;
-    const bool holds = compute();
-    if (level.ok && !level.tripped() && !level.cutFromOutside() && lookupCuts == cuts && valueCycles == cycles)
+    const auto answer = compute();
+    const std::optional<bool> holds = answer;
+    if (holds && level.ok && !level.tripped() && !level.cutFromOutside() && lookupCuts == cuts && valueCycles == cycles)
       shard.keep(std::make_unique<AskedAnswer>(AskedAnswer{asked.question, asked.of, asked.subst ? *asked.subst : Subst{}, asked.to,
-                                                           asked.number, hash, holds, collected.uses, level.needed()}), same);
-    return holds;
+                                                           asked.number, hash, *holds, collected.uses, level.needed()}), same);
+    return answer;
   }
   // The call operator of a closure type whose lambda has constraints (`[](Small auto x)`, a requires clause) or is a template whose
   // signature writes a template's arguments (`[]<i32 N>(Row<N>) -> Small<N> {...}`), which may not form; null for any other.
