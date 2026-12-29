@@ -17335,7 +17335,7 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
       FunctionDecl* f = nullptr;
       EntrySubsts entrySubsts;
       {
-        Impl::AllowArgumentsByType byType(true);
+        Impl::AllowArgumentsByType byType(true, {c, &tokens, activeSubst});
         f = pickOverload(d, l.overloads, argTypes, classSubst, implicitObject ? types.lref(implicitObject) : nullptr, ambiguous, &n->name.last(), c->args, &tied,
                          entrySubsts.build(callInstances.empty() ? nullptr : &callInstances, classSubst));
       }
@@ -17655,7 +17655,7 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
       FunctionDecl* f = nullptr;
       EntrySubsts entrySubsts;
       {
-        Impl::AllowArgumentsByType byType(true); // (by type where by position takes none, as for a name: design.md 32)
+        Impl::AllowArgumentsByType byType(true, {c, &tokens, activeSubst}); // (by type where by position takes none, as for a name: design.md 32)
         f = pickOverload(r.decl, r.overloads, argTypes, &r.subst, category, ambiguous, &last, c->args, &tied, entrySubsts.build(r.instances.get(), &r.subst));
       }
       if (entrySubsts.chosen)

@@ -5636,6 +5636,9 @@ auto GlobalScope::Impl::constraintsHoldFor(FunctionDecl* f, const Subst& deduced
 
 auto GlobalScope::Impl::constraintsHoldNow(FunctionDecl* f, const Subst& deduced) -> bool
 {
+  const JudgeFunction judged(*this, Judging::Constraints, f, deduced);
+  if (judged.again)
+    return false;
   // The template parameters' type-constraints first, then the requires clause, as C++ conjoins
   // them ([temp.constr.decl] 3). One that cannot be told while an argument is not known holds for
   // now; for known arguments it is an error, as an unevaluable requires clause is.
@@ -8048,6 +8051,48 @@ auto GlobalScope::Impl::compareUserDefined(const Ty* arg, const Ty* paramA, cons
 }
 
 thread_local bool GlobalScope::Impl::membersThroughBases = true;
+thread_local GlobalScope::Impl::WrittenCall GlobalScope::Impl::writtenCall;
+thread_local std::vector<GlobalScope::Impl::FunctionInProgress> GlobalScope::Impl::functionsInProgress;
+
+auto GlobalScope::Impl::inOwnDeclaration(const WrittenCall& call, const FunctionDecl* f, const Subst* given) -> bool
+{
+  if (!call.node || !f->file || f->file->tokens != call.tokens || call.node->token >= (f->body ? f->body->token : f->endToken))
+    return false;
+  uint32_t begin = f->token;
+  if (!f->templateParams.empty())
+    begin = std::min(begin, f->templateParams[0]->token);
+  if (f->returnType)
+    begin = std::min(begin, f->returnType->token); // (`decltype(rank(i8(1))) rank(auto x)`: its template parameter is x's)
+  if (call.node->token < begin)
+    return false;
+  // (what a call of f evaluates belongs to its body: a parameter's default argument, a constructor's initializers. A copy of the
+  // declaration has nodes of its own.)
+  bool evaluated = false;
+  const auto look = [&](Node* part) {
+    forEachNode(part, [&](Node* n) { evaluated = evaluated || (n->token == call.node->token && n->kind == call.node->kind); });
+  };
+  for (const Decl* p : f->params)
+    if (Expr* value = static_cast<const ParamDecl*>(p)->defaultValue)
+      look(value);
+  for (const FunctionDecl::CtorInit& init : f->ctorInits)
+    for (Expr* a : init.args)
+      look(a);
+  return !evaluated && (!given || std::all_of(given->pairs.begin(), given->pairs.end(), [&](const Subst::Pair& p) {
+    return call.under && call.under->find(p.param) == p.type;
+  }));
+}
+
+GlobalScope::Impl::JudgeFunction::JudgeFunction(Impl& impl, Judging what, const FunctionDecl* f, const Subst& arguments)
+{
+  const auto& given = arguments.pairs;
+  const auto same = std::find_if(functionsInProgress.begin(), functionsInProgress.end(), [&](const FunctionInProgress& p) {
+    return p.what == what && p.function == f && p.count == given.size() && std::equal(given.begin(), given.end(), p.arguments->pairs.begin());
+  });
+  again = same != functionsInProgress.end();
+  if (again)
+    impl.cutCycle(same->level);
+  functionsInProgress.push_back({what, f, &arguments, given.size(), cachedLevels});
+}
 
 auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates, const std::vector<const Ty*>& argTypes, const Subst* sharedSubst, const Ty* objectTy, bool& ambiguous, const std::function<bool(FunctionDecl*, Subst&)>* bindExplicit, const std::vector<bool>* nullConstants, std::vector<FunctionDecl*>* tiedOut, const std::vector<const Ty*>* bitFieldPromotions, const std::vector<const Subst*>* candidateSubsts, size_t* chosenIndex, const std::function<bool(size_t, Subst&)>* afterDeduction, const std::function<void(std::vector<Candidate>&)>* beside, bool userDefined) -> FunctionDecl*
 {
@@ -8058,6 +8103,7 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
     argPack = argPack || (at && at->kind == TyKind::Pack);
   }
   bool byType = argumentsByTypeAllowed; // (this call's alone: what it asks inside is matched by position)
+  const WrittenCall call = writtenCall;
   AllowArgumentsByType inside(false);
   std::vector<Candidate> viable;
   std::vector<Candidate> throughBases; // (membersThroughBases: those that take the arguments where viable has none)
@@ -8076,6 +8122,8 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
     const Subst* classSubst = candidateSubsts && index < candidateSubsts->size() && (*candidateSubsts)[index] ? (*candidateSubsts)[index] : sharedSubst;
     if (isFunctionSpecialization(f))
       continue; // `template<> ForceID parse<ForceID>(...)`: its template is the candidate
+    if (f->templateParams.empty() && argsConcrete && inOwnDeclaration(call, f, classSubst))
+      continue;
     size_t required = 0, total = f->params.size();
     bool variadic = (f->flags & DF_Variadic) != 0;
     for (Decl* p : f->params)
@@ -8127,10 +8175,13 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
     if (bindExplicit && !(*bindExplicit)(f, deduced))
       continue;
     size_t givenCount = deduced.pairs.size(); // the class's and the explicit arguments: not deduced
+    std::optional<JudgeFunction> judged; // (while it is: by its constraints and its signature, below)
     if (!f->templateParams.empty() && ft && ft->kind == TyKind::Function)
     {
       if (!deducesCall(f, ft, argTypes, deduced))
         continue; // `f(1, 2.5)` of `f(T, T)`: T deduced as int and as double, no candidate
+      if (argsConcrete && inOwnDeclaration(call, f, &deduced))
+        continue;
       FormingNote inDefault;
       if (!fillDefaultTemplateArgs(f, deduced, &inDefault))
         continue; // a default template argument that is no type: not a candidate
@@ -8148,6 +8199,8 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
       if (afterDeduction && !(*afterDeduction)(index, deduced))
         continue;
     }
+    if ((f->requiresClause || !f->templateParams.empty()) && judged.emplace(*this, Judging::Candidate, f, deduced).again)
+      continue;
     const std::optional<bool> stands =
       argsConcrete && !f->templateParams.empty() ? standsBeforeParameters(f, ft, deduced, membersThroughBases) : std::nullopt;
     if (stands == std::optional<bool>(false))

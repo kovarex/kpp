@@ -1081,15 +1081,60 @@
   // argument the one of the rest it fits (exactly, else by a conversion). part: "parameter" or "member", for why.
   std::optional<std::vector<int32_t>> matchByType(const std::vector<const Ty*>& params, size_t required, const std::function<std::string(size_t)>& named,
                                                   const std::vector<const Ty*>& argTypes, std::string* why, const char* part);
+  // A call that a walk chooses a function for: its node, the tokens of the file that it is written in, and the arguments that it is
+  // walked under. No node: another question.
+  struct WrittenCall
+  {
+    const Node* node;
+    const std::vector<Token>* tokens;
+    const Subst* under;
+  };
+  static thread_local WrittenCall writtenCall;
   // Whether chooseAmong may take a candidate by type (the walk sets it around a call it rewrites, and isConstructible
-  // around its question; never codegen or the interpreter, which see the rewritten call). chooseAmong clears it for
-  // what it asks inside (a conversion's constructors), so only the call itself is matched so.
+  // around its question; never codegen or the interpreter, which see the rewritten call), and which call it chooses for.
+  // chooseAmong clears both for what it asks inside (a conversion's constructors), so only the call itself is matched so.
   static thread_local bool argumentsByTypeAllowed;
   struct AllowArgumentsByType
   {
     bool saved;
-    explicit AllowArgumentsByType(bool allow) : saved(argumentsByTypeAllowed) { argumentsByTypeAllowed = allow; }
-    ~AllowArgumentsByType() { argumentsByTypeAllowed = saved; }
+    WrittenCall savedCall;
+    explicit AllowArgumentsByType(bool allow, const WrittenCall& call = {})
+      : saved(std::exchange(argumentsByTypeAllowed, allow)), savedCall(std::exchange(writtenCall, call))
+    {
+    }
+    ~AllowArgumentsByType()
+    {
+      argumentsByTypeAllowed = saved;
+      writtenCall = savedCall;
+    }
+  };
+  // Whether call stands in the declaration of function f, for a template's of the very arguments that it is declared for there (given: its
+  // class's and those that the call deduces; null: none). f is no candidate of it then, as C++ has not declared f yet at that place:
+  // `template<typename T> requires (rank(T()) > 2) i32 rank(T)` asks the other functions of the name. Of other arguments the template is
+  // one, as a function needs no declaration before its use: `-> decltype(x + sum(rest...))`.
+  static bool inOwnDeclaration(const WrittenCall& call, const FunctionDecl* f, const Subst* given);
+  // What this thread is finding out about a function for the arguments given (the first `count` of arguments, to which its defaults are
+  // added): its default template arguments, whether its constraints hold, whether it is a candidate of a call. Asked for the same again on the
+  // way there (through a class template, a variable, a concept), it is no candidate (again), and the cycle is cut there: a constraint whose
+  // satisfaction depends on itself is ill-formed ([temp.constr.atomic] 3).
+  enum class Judging : uint8_t { Defaults, Constraints, Candidate };
+  struct FunctionInProgress
+  {
+    Judging what;
+    const FunctionDecl* function;
+    const Subst* arguments;
+    size_t count;
+    int level;
+  };
+  static thread_local std::vector<FunctionInProgress> functionsInProgress;
+  struct JudgeFunction
+  {
+    JudgeFunction(Impl& impl, Judging what, const FunctionDecl* f, const Subst& arguments);
+    ~JudgeFunction() { functionsInProgress.pop_back(); }
+    JudgeFunction(const JudgeFunction&) = delete;
+    JudgeFunction& operator=(const JudgeFunction&) = delete;
+
+    bool again;
   };
   // Whether chooseAmong takes, where no other candidate takes the arguments, one whose type names a member through a base
   // that is not accessible (`C::Id first(const C&)` of a C whose base with Id is private): C++ has no function to call there,
