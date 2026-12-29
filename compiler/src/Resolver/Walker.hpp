@@ -2996,7 +2996,7 @@
 
     // A `when` declaration's condition as written (design.md 19), for a message: its tokens from the first
     // to the `)` that closes `when (`.
-    std::string conditionText(Decl* d);
+    std::string conditionText(const Decl* d);
 
     // Where the walk is, for a message about what exists: "here", or which instance.
     std::string whenWhere();
@@ -3015,6 +3015,9 @@
     // names (whenUse); false after an error, or where this walk cannot tell which. Or one that found a class template's
     // `when` data member: whenMemberLookup.
     bool whenLookup(Lookup& l, NameExpr* n);
+    // Whether the type that the first part of a qualified name names, where that is a local a `when` declares, exists here
+    // (`More::VALUE`); false after the error that it does not.
+    bool whenQualifier(const QualifiedName& name, uint32_t token);
 
     // An unqualified use, in a member of a class template's instance, of a name that `when` data members of the class
     // declare (design.md 19): the instance's own, whose condition holds under its arguments, as memberOf takes it for

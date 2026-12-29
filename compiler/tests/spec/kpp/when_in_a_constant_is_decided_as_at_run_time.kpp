@@ -1,0 +1,62 @@
+// spec: a `when` declaration in code that runs at compile time exists where its condition holds, as at run time (design.md 19): of two that declare one name a constant has the one that exists, and an object that does not exist is neither made nor destroyed
+// found 2026-12-29: a constant ran every `when` declaration whatever its condition: of `when (sizeof(T) > 2) const i64 more = 3; when (sizeof(T) <= 2) const i64 more = 5;` it had the last one for every T, silently: `Num<plain(4)>::value` was 54 for 34, and `Num<guarded(4)>::value` 134553 for 1343
+template <i64 N> struct Num { static constexpr i64 value = N; };
+template <typename T> constexpr i64 plain(T given)
+{
+  when (sizeof(T) > 2) const i64 more = 3;
+  when (sizeof(T) <= 2) const i64 more = 5;
+  return more * 10 + i64(given);
+}
+template <typename T> constexpr i64 other(T given)
+{
+  when (sizeof(T) <= 2) i8 more = 5;
+  when (sizeof(T) > 2) i64 more = 3;
+  more += 1;
+  return (more * 10 + i64(sizeof(more))) * 10 + i64(given);
+}
+// One alone: where it does not exist, the name is only used in code that is left out too.
+template <typename T> constexpr i64 alone(T given)
+{
+  i64 sum = i64(given);
+  when (sizeof(T) > 2) const i64 more = sum * 2;
+  if constexpr (sizeof(T) > 2)
+    sum = sum * 10 + more;
+  return sum;
+}
+// An object that writes when it is made and when it is destroyed.
+struct Guard
+{
+  i64* log;
+  i64 name;
+  constexpr Guard(i64* log, i64 name) : log(log), name(name) { *log = *log * 10 + name; }
+  constexpr ~Guard() { *this.log = *this.log * 10 + this.name; }
+};
+template <typename T> constexpr i64 guarded(T given)
+{
+  i64 log = 1;
+  {
+    when (sizeof(T) > 2) Guard first(&log, 3);
+    log = log * 10 + i64(given);
+    when (sizeof(T) <= 2) Guard second(&log, 5);
+  }
+  return log;
+}
+template <typename T> constexpr i64 inLambda(T given)
+{
+  auto run = [=](i64 factor)
+  {
+    when (sizeof(T) > 2) const i64 more = 3;
+    when (sizeof(T) <= 2) const i64 more = 5;
+    return more * factor + i64(given);
+  };
+  return run(10);
+}
+i32 main()
+{
+  std::println("plain    ", plain(4), " ", plain(i8(4)), " ", Num<plain(4)>::value, " ", Num<plain(i8(4))>::value);
+  std::println("other    ", other(4), " ", other(i8(4)), " ", Num<other(4)>::value, " ", Num<other(i8(4))>::value);
+  std::println("alone    ", alone(4), " ", alone(i8(4)), " ", Num<alone(4)>::value, " ", Num<alone(i8(4))>::value);
+  std::println("guarded  ", guarded(4), " ", guarded(i8(4)), " ", Num<guarded(4)>::value, " ", Num<guarded(i8(4))>::value);
+  std::println("inLambda ", inLambda(4), " ", inLambda(i8(4)), " ", Num<inLambda(4)>::value, " ", Num<inLambda(i8(4))>::value);
+  return 0;
+}
