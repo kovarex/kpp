@@ -2961,6 +2961,15 @@ by one, again at every upstream update.
   its namespace (an inline namespace's names are its enclosing one's), and that no header declares, is `private`: C++
   keeps each in its translation unit, and kpp's one scope would make the name ambiguous in both files. One a typedef
   declares goes with its alias, renamed.
+- The conversion reads the code of each source file by the file's own declarations, as C++ and C compile it, wherever what
+  it writes depends on what a name means: a std::to_string or a printf by the type of `item.amount`, a cast, the class
+  that a body goes into. So each file has for itself, whatever another one declares under the name: what it declares
+  `static` or in an unnamed namespace, its constants, its aliases, its using-declarations and using-directives, and the
+  classes, enumerations, functions and variables that no other file declares. What another file may mean is every
+  file's: what stands before an #include of a file that spells its name; what a source file has that another one
+  includes; an operator; and a name that another file declares and does not define, as a header does, or that it may
+  declare (a class's `friend`, `struct Item* next` without a declaration of Item, an `extern` in a block, an argument of
+  a macro at a namespace's scope).
 - A `.c` file's static that the headers it includes name only as a struct's member or a parameter is its file's,
   `private`, as any other; one a header names otherwise stays the program's.
 - C's scopes that kpp has not. The enumerators of an enumeration defined in a struct or a union are the file scope's

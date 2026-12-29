@@ -480,6 +480,16 @@ void reportParse(Build& build, double parseTime)
     }
 }
 
+// The files as the converter takes them.
+static std::vector<ConvertInput> convertInputs(Build& build)
+{
+  std::vector<ConvertInput> inputs;
+  for (size_t i = 0; i < build.parsed.size(); ++i)
+    inputs.push_back({build.files[i].path, build.files[i].text, &build.lexed[i].tokens, build.parsed[i].get(),
+                      build.options.cSources && isCSource(build.files[i].path)});
+  return inputs;
+}
+
 void runResolve(Build& build)
 {
   using Clock = std::chrono::steady_clock;
@@ -516,6 +526,8 @@ void runResolve(Build& build)
   GlobalScope::recordDependencies(servingBuild() || getenv("KPP_DEPENDENCY_STATS"));
   GlobalScope::countStatistics(statisticsRead());
   auto start = Clock::now();
+  if (!options.convertDir.empty())
+    markOwnNames(convertInputs(build), symbols);
   constexpr size_t PIECE = 4096; // of the C headers' declarations (GlobalScope::indexImported)
   std::vector<std::pair<size_t, size_t>> pieces; // a file, and the first declaration of its piece
   for (size_t i = 0; i < parsed.size(); ++i)
@@ -789,13 +801,10 @@ void reportResolve(Build& build)
   }
   if (!options.convertDir.empty())
   {
-    std::vector<ConvertInput> inputs;
-    for (size_t i = 0; i < parsed.size(); ++i)
-      inputs.push_back({files[i].path, files[i].text, &lexed[i].tokens, parsed[i].get(), options.cSources && isCSource(files[i].path)});
     std::vector<std::filesystem::path> roots(options.roots.begin(), options.roots.end());
     setConvertLibraries(options.convertLibraries);
     std::string summary =
-      convertToKpp(inputs, global, symbols, roots, options.convertDir, options.overridesDir, options.configuration, options.conversionLibrary,
+      convertToKpp(convertInputs(build), global, symbols, roots, options.convertDir, options.overridesDir, options.configuration, options.conversionLibrary,
                    options.convertBase);
     report("convert: %s\n%s", options.convertDir.c_str(), summary.c_str());
     if (charSignWarningsOn())
