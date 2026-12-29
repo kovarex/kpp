@@ -110,10 +110,14 @@
           locals.push(static_cast<ParamDecl*>(p)->name, p);
     }
     auto isType = [&](NameExpr* n) {
-      Decl* d = lookupQualified(n->name, scope, &locals, 0).decl;
-      return d && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl || d->kind == NodeKind::UsingAliasDecl ||
-                   (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef)) ||
-                   (d->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(d)->isType));
+      const auto tell = [this, scope, locals, n]
+      {
+        Decl* d = lookupQualified(n->name, scope, &locals, 0).decl;
+        return d && (declaresType(d) || (d->kind == NodeKind::TemplateParamDecl && static_cast<TemplateParamDecl*>(d)->isType));
+      };
+      const bool type = tell();
+      noteToldByName(n->name.last().symbol, {&file, b, type, tell});
+      return type;
     };
     if (!isType(name) || (second && !isType(second)))
       return;
@@ -633,6 +637,43 @@
   DraftShard tagShards[draftShardCount];
   std::deque<NamePart> tagNames; // their names' storage (under draftStorageMutex)
   std::unordered_set<uint32_t> templateParamNames;
+  // What the index tells of code once, by whether a name in it names a type, by the name's symbol: whether the parameter of
+  // `template<Kind K>` is a constant, of a type Kind, or a type (classifyTemplateParam), and whether `(HANDLE) -1` is a cast or a
+  // subtraction (castFromBinary). Noted in a compile server, where an edit may put such a name in or take it out, wherever (namesEdited),
+  // or change an alias that it is found through (aliasesBefore): what is told otherwise then (again) makes it a build from scratch,
+  // unless the code is none of the program's any more (GlobalScope::invalidateReaders).
+  struct ToldByName
+  {
+    const ParsedFile* file;
+    const Node* code; // the parameter, or the cast
+    bool type;        // what was told
+    std::function<bool()> again;
+  };
+  std::unordered_map<uint32_t, std::vector<ToldByName>> toldByName;
+  std::unordered_set<uint32_t> namesEdited;
+  uint64_t aliasesBefore = 0;    // (aliasesVersion when the edit began)
+  uint64_t aliasTypesBefore = 0; // (aliasTypesForgotten then)
+  void noteToldByName(uint32_t symbol, ToldByName told)
+  {
+    if (recordingDependencies)
+      toldByName[symbol].push_back(std::move(told));
+  }
+  void noteNameEdited(uint32_t symbol)
+  {
+    if (toldByName.count(symbol))
+      namesEdited.insert(symbol);
+  }
+  static bool inProgram(const ToldByName& told)
+  {
+    bool found = false;
+    forEachNode(told.file->decls, [&](Node* n) { found = found || n == told.code; });
+    return found;
+  }
+  static bool declaresType(const Decl* d)
+  {
+    return d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl || d->kind == NodeKind::UsingAliasDecl ||
+           (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef));
+  }
   // What each name is declared as anywhere in the program, by its symbol, while finishIndex runs (collectTemplateParamNames).
   enum : uint8_t { NAMED_Type = 1, NAMED_Concept = 2, NAMED_Parameter = 4 };
   std::vector<uint8_t> namedAs;
@@ -705,8 +746,7 @@
     {
       for (const Entry& e : entries)
       {
-        if (e.decl->kind == NodeKind::ClassDecl || e.decl->kind == NodeKind::EnumDecl || e.decl->kind == NodeKind::UsingAliasDecl ||
-            (e.decl->kind == NodeKind::VariableDecl && (e.decl->flags & DF_Typedef)))
+        if (declaresType(e.decl))
           noteNamed(symbol, NAMED_Type);
         else if (conceptOf(e.decl))
           noteNamed(symbol, NAMED_Concept);
@@ -786,6 +826,19 @@
   // byNameAlone: without a lookup. Whether p is told.
   bool classifyTemplateParam(TemplateParamDecl* p, Scope* scope, Span<Decl*> siblings, const std::vector<Decl*>& around = {}, bool byNameAlone = false)
   {
+    const bool named = p->isType && p->valueType && p->valueType->kind == NodeKind::NamedType && !static_cast<NamedType*>(p->valueType)->name.empty();
+    const bool told = tellTemplateParam(p, scope, siblings, around, byNameAlone);
+    if (named && told && p->file)
+      noteToldByName(static_cast<NamedType*>(p->valueType)->name.last().symbol, {p->file, p, !p->isType, [=, this]
+      {
+        const bool before = std::exchange(p->isType, true);
+        tellTemplateParam(p, scope, siblings, around, false);
+        return !std::exchange(p->isType, before);
+      }});
+    return told;
+  }
+  bool tellTemplateParam(TemplateParamDecl* p, Scope* scope, Span<Decl*> siblings, const std::vector<Decl*>& around, bool byNameAlone)
+  {
     // `template<template<typename, Kind K> typename Store>`: K as a parameter of any template is told. (Until 2026-12-24 none
     // was, and nothing asked.)
     if (!p->innerParams.empty())
@@ -837,8 +890,7 @@
       pushEnclosingLocals(p, ofParameter);
     }
     Decl* d = throughUsing(lookupQualified(name, scope, &ofParameter, 0).decl, 0);
-    if (d && (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::EnumDecl || d->kind == NodeKind::UsingAliasDecl ||
-              (d->kind == NodeKind::VariableDecl && (d->flags & DF_Typedef))))
+    if (d && declaresType(d))
       p->isType = false;
     // A type parameter of a template around this one, `template<typename E> struct Bits { template<E Mask> struct Id; };`
     // (Unreal's FBitManip::FRepMask). Until 2026-12-22 a type parameter constrained by E: `Id<5>` was "a template argument

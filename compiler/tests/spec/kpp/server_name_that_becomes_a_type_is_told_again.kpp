@@ -1,0 +1,227 @@
+// spec: a compile server's build whose edit declares a name as a type, or no longer as one, reads again what the name decided, as a build from scratch does: whether `(Count) - 1` is a cast, whether the parameter in `template<Mode M>` and `[]<Small T>` is a constant's or a type's, also where an alias of a namespace is changed that the name is found through (docs/compile-speed.md, "What an edit builds again")
+// factorio: none; until 2026-12-29 a template's parameter stayed what its name had made it, and so did a cast: "'Count' is a variable, not a type" for a right program, and no error where `template<Small T>` takes a constant now
+//--- step: two types and a concept
+template<Mode M> i32 value(i32 n) { return n + i32(M); }
+template<Small T> i32 size(i32 n) { return n + i32(sizeof(T)); }
+i32 main()
+{
+  const i32 cast = (Count) - 1;
+  const i32 through = i32((N::Size) - 1);
+  const auto also = []<Mode M>(i32 n) { return n + i32(M); };
+  std::println(cast, " ", through, ", ", value<Mode::B>(3), " ", also.operator()<Mode::B>(4), ", ", size<i32>(5));
+  return 0;
+}
+// expect: -1 -1, 10 11, 9
+//--- file: other.kpp
+enum class Kind : i32 { A = 1, B = 7 };
+namespace types { using Size = i64; }
+namespace numbers { constexpr i32 Size = 5; }
+namespace N = types;
+using Count = i32;
+using Mode = Kind;
+template<typename T> concept Small = sizeof(T) == 4;
+//--- step: no types of these names
+template<Mode M> i32 value(i32 n) { return n + i32(M); }
+template<Small T> i32 size(i32 n) { return n + i32(sizeof(T)); }
+i32 main()
+{
+  const i32 cast = (Count) - 1;
+  const i32 through = i32((N::Size) - 1);
+  const auto also = []<Mode M>(i32 n) { return n + i32(M); };
+  std::println(cast, " ", through, ", ", value<Mode::B>(3), " ", also.operator()<Mode::B>(4), ", ", size<i32>(5));
+  return 0;
+}
+// error: .kpp:1: error: 'Mode' is not declared
+// error: .kpp:5: error: 'Count' is not declared
+// error: .kpp:7: error: 'Mode' is not declared
+// error: .kpp:8: error: 'Mode' is not declared
+//--- file: other.kpp
+enum class Kind : i32 { A = 1, B = 7 };
+namespace types { using Size = i64; }
+namespace numbers { constexpr i32 Size = 5; }
+namespace N = types;
+using Counted = i32;
+using Moded = Kind;
+template<typename T> concept Small = sizeof(T) == 4;
+//--- step: a variable and a type
+template<Mode M> i32 value(i32 n) { return n + i32(M); }
+template<Small T> i32 size(i32 n) { return n + i32(sizeof(T)); }
+i32 main()
+{
+  const i32 cast = (Count) - 1;
+  const i32 through = i32((N::Size) - 1);
+  const auto also = []<Mode M>(i32 n) { return n + i32(M); };
+  std::println(cast, " ", through, ", ", value<Mode::B>(3), " ", also.operator()<Mode::B>(4), ", ", size<i32>(5));
+  return 0;
+}
+// expect: 3 -1, 10 11, 9
+//--- file: other.kpp
+enum class Kind : i32 { A = 1, B = 7 };
+namespace types { using Size = i64; }
+namespace numbers { constexpr i32 Size = 5; }
+namespace N = types;
+i32 Count = 4;
+using Mode = Kind;
+template<typename T> concept Small = sizeof(T) == 4;
+//--- step: neither again
+template<Mode M> i32 value(i32 n) { return n + i32(M); }
+template<Small T> i32 size(i32 n) { return n + i32(sizeof(T)); }
+i32 main()
+{
+  const i32 cast = (Count) - 1;
+  const i32 through = i32((N::Size) - 1);
+  const auto also = []<Mode M>(i32 n) { return n + i32(M); };
+  std::println(cast, " ", through, ", ", value<Mode::B>(3), " ", also.operator()<Mode::B>(4), ", ", size<i32>(5));
+  return 0;
+}
+// error: .kpp:1: error: 'Mode' is not declared
+// error: .kpp:5: error: 'Count' is not declared
+// error: .kpp:7: error: 'Mode' is not declared
+// error: .kpp:8: error: 'Mode' is not declared
+//--- file: other.kpp
+enum class Kind : i32 { A = 1, B = 7 };
+namespace types { using Size = i64; }
+namespace numbers { constexpr i32 Size = 5; }
+namespace N = types;
+i32 Counted = 4;
+using Moded = Kind;
+template<typename T> concept Small = sizeof(T) == 4;
+//--- step: the types again
+template<Mode M> i32 value(i32 n) { return n + i32(M); }
+template<Small T> i32 size(i32 n) { return n + i32(sizeof(T)); }
+i32 main()
+{
+  const i32 cast = (Count) - 1;
+  const i32 through = i32((N::Size) - 1);
+  const auto also = []<Mode M>(i32 n) { return n + i32(M); };
+  std::println(cast, " ", through, ", ", value<Mode::B>(3), " ", also.operator()<Mode::B>(4), ", ", size<i32>(5));
+  return 0;
+}
+// expect: -1 -1, 10 11, 9
+//--- file: other.kpp
+enum class Kind : i32 { A = 1, B = 7 };
+namespace types { using Size = i64; }
+namespace numbers { constexpr i32 Size = 5; }
+namespace N = types;
+using Count = i32;
+using Mode = Kind;
+template<typename T> concept Small = sizeof(T) == 4;
+//--- step: no concept of its name
+template<Mode M> i32 value(i32 n) { return n + i32(M); }
+template<Small T> i32 size(i32 n) { return n + i32(sizeof(T)); }
+i32 main()
+{
+  const i32 cast = (Count) - 1;
+  const i32 through = i32((N::Size) - 1);
+  const auto also = []<Mode M>(i32 n) { return n + i32(M); };
+  std::println(cast, " ", through, ", ", value<Mode::B>(3), " ", also.operator()<Mode::B>(4), ", ", size<i32>(5));
+  return 0;
+}
+// error: .kpp:2: error: 'Small' is not declared
+//--- file: other.kpp
+enum class Kind : i32 { A = 1, B = 7 };
+namespace types { using Size = i64; }
+namespace numbers { constexpr i32 Size = 5; }
+namespace N = types;
+using Count = i32;
+using Mode = Kind;
+//--- step: a type of the name
+template<Mode M> i32 value(i32 n) { return n + i32(M); }
+template<Small T> i32 size(i32 n) { return n + i32(sizeof(T)); }
+i32 main()
+{
+  const i32 cast = (Count) - 1;
+  const i32 through = i32((N::Size) - 1);
+  const auto also = []<Mode M>(i32 n) { return n + i32(M); };
+  std::println(cast, " ", through, ", ", value<Mode::B>(3), " ", also.operator()<Mode::B>(4), ", ", size<i32>(5));
+  return 0;
+}
+// error: .kpp:8: error: no size takes (int32): a template argument for its T, a constant parameter, is a type, int32 ([temp.arg.nontype] 2) (line 2)
+//--- file: other.kpp
+enum class Kind : i32 { A = 1, B = 7 };
+namespace types { using Size = i64; }
+namespace numbers { constexpr i32 Size = 5; }
+namespace N = types;
+using Count = i32;
+using Mode = Kind;
+using Small = i32;
+//--- step: no type of the name
+template<Mode M> i32 value(i32 n) { return n + i32(M); }
+template<Small T> i32 size(i32 n) { return n + i32(sizeof(T)); }
+i32 main()
+{
+  const i32 cast = (Count) - 1;
+  const i32 through = i32((N::Size) - 1);
+  const auto also = []<Mode M>(i32 n) { return n + i32(M); };
+  std::println(cast, " ", through, ", ", value<Mode::B>(3), " ", also.operator()<Mode::B>(4), ", ", size<i32>(5));
+  return 0;
+}
+// error: .kpp:2: error: 'Small' is not declared
+//--- file: other.kpp
+enum class Kind : i32 { A = 1, B = 7 };
+namespace types { using Size = i64; }
+namespace numbers { constexpr i32 Size = 5; }
+namespace N = types;
+using Count = i32;
+using Mode = Kind;
+using Smaller = i32;
+//--- step: the concept again
+template<Mode M> i32 value(i32 n) { return n + i32(M); }
+template<Small T> i32 size(i32 n) { return n + i32(sizeof(T)); }
+i32 main()
+{
+  const i32 cast = (Count) - 1;
+  const i32 through = i32((N::Size) - 1);
+  const auto also = []<Mode M>(i32 n) { return n + i32(M); };
+  std::println(cast, " ", through, ", ", value<Mode::B>(3), " ", also.operator()<Mode::B>(4), ", ", size<i32>(5));
+  return 0;
+}
+// expect: -1 -1, 10 11, 9
+//--- file: other.kpp
+enum class Kind : i32 { A = 1, B = 7 };
+namespace types { using Size = i64; }
+namespace numbers { constexpr i32 Size = 5; }
+namespace N = types;
+using Count = i32;
+using Mode = Kind;
+template<typename T> concept Small = sizeof(T) == 4;
+//--- step: a namespace whose Size is no type
+template<Mode M> i32 value(i32 n) { return n + i32(M); }
+template<Small T> i32 size(i32 n) { return n + i32(sizeof(T)); }
+i32 main()
+{
+  const i32 cast = (Count) - 1;
+  const i32 through = i32((N::Size) - 1);
+  const auto also = []<Mode M>(i32 n) { return n + i32(M); };
+  std::println(cast, " ", through, ", ", value<Mode::B>(3), " ", also.operator()<Mode::B>(4), ", ", size<i32>(5));
+  return 0;
+}
+// expect: -1 4, 10 11, 9
+//--- file: other.kpp
+enum class Kind : i32 { A = 1, B = 7 };
+namespace types { using Size = i64; }
+namespace numbers { constexpr i32 Size = 5; }
+namespace N = numbers;
+using Count = i32;
+using Mode = Kind;
+template<typename T> concept Small = sizeof(T) == 4;
+//--- step: and back
+template<Mode M> i32 value(i32 n) { return n + i32(M); }
+template<Small T> i32 size(i32 n) { return n + i32(sizeof(T)); }
+i32 main()
+{
+  const i32 cast = (Count) - 1;
+  const i32 through = i32((N::Size) - 1);
+  const auto also = []<Mode M>(i32 n) { return n + i32(M); };
+  std::println(cast, " ", through, ", ", value<Mode::B>(3), " ", also.operator()<Mode::B>(4), ", ", size<i32>(5));
+  return 0;
+}
+// expect: -1 -1, 10 11, 9
+//--- file: other.kpp
+enum class Kind : i32 { A = 1, B = 7 };
+namespace types { using Size = i64; }
+namespace numbers { constexpr i32 Size = 5; }
+namespace N = types;
+using Count = i32;
+using Mode = Kind;
+template<typename T> concept Small = sizeof(T) == 4;

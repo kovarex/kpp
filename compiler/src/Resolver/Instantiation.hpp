@@ -1221,6 +1221,9 @@
   // for in the class that its name gives; null where the class declares none, and where a part of spec's type is not known, told
   // where the type is (untold is then false).
   FunctionDecl* specializedMember(FunctionDecl* spec, bool& untold);
+  // Whether the class or the enumeration that f, a function defined outside it, is of declares it, by its type and its constraint
+  // (true where f is of none).
+  bool declaredInItsClass(FunctionDecl* f);
   // The explicit specialization that a call of f with these arguments runs in f's place, null where there is none: f's own, a
   // function template's, or for the class template's instance that classSubst (else subst) tells, f its member.
   FunctionDecl* specializationRun(FunctionDecl* f, const Subst& subst, const Subst* classSubst);

@@ -3680,6 +3680,14 @@ bool namesStand(CodegenSession& session, const std::vector<const Decl*>& functio
   return true;
 }
 
+bool specialisationStands(CodegenSession& session, const ClassDecl* spec)
+{
+  Shared& sh = *session.shared;
+  const auto it = sh.specialisations.find(spec);
+  return it == sh.specialisations.end() || session.emitters.empty() ||
+         session.emitters.front()->spelledSpecialisationArgs(const_cast<ClassDecl*>(spec)) == it->second;
+}
+
 void describeAgain(CodegenSession& session, const Decl* cls)
 {
   if (session.shared && session.shared->fullDebugInfo)

@@ -1,0 +1,102 @@
+// spec: a compile server's build whose edit gives an alias another type names the functions of a full specialization written with it, `template<> struct Row<Given>`, by the arguments that it has now, as a build from scratch does; so with two specializations whose arguments are exchanged (docs/compile-speed.md, "What an edit builds again")
+// factorio: none; until 2026-12-29 they kept the names of the arguments of before: "duplicate symbol: Row<int32>::size() const" for a right program, or, of two exchanged, each ran the other's function, without a message
+//--- step: the start
+using Given = i32;
+template<typename T> struct Row { [[noinline]] i32 size() const { return 1; } };
+template<> struct Row<Given>
+{
+  [[noinline]] i32 size() const { return 2; }
+  static i32 made();
+};
+i32 Row<Given>::made() { return 7; }
+using First = i32;
+using Second = u32;
+template<typename T> struct Cell { [[noinline]] i32 size() const { return 3; } };
+template<> struct Cell<First> { [[noinline]] i32 size() const { return 4; } };
+template<> struct Cell<Second> { [[noinline]] i32 size() const { return 5; } };
+i32 main()
+{
+  std::println(Row<i32>().size(), " ", Row<u32>().size(), ", ", Row<Given>::made(), ", ", Cell<i32>().size(), " ", Cell<u32>().size());
+  return 0;
+}
+// expect: 2 1, 7, 4 5
+//--- step: of another argument
+using Given = u32;
+template<typename T> struct Row { [[noinline]] i32 size() const { return 1; } };
+template<> struct Row<Given>
+{
+  [[noinline]] i32 size() const { return 2; }
+  static i32 made();
+};
+i32 Row<Given>::made() { return 7; }
+using First = i32;
+using Second = u32;
+template<typename T> struct Cell { [[noinline]] i32 size() const { return 3; } };
+template<> struct Cell<First> { [[noinline]] i32 size() const { return 4; } };
+template<> struct Cell<Second> { [[noinline]] i32 size() const { return 5; } };
+i32 main()
+{
+  std::println(Row<i32>().size(), " ", Row<u32>().size(), ", ", Row<Given>::made(), ", ", Cell<i32>().size(), " ", Cell<u32>().size());
+  return 0;
+}
+// expect: 1 2, 7, 4 5
+//--- step: and back
+using Given = i32;
+template<typename T> struct Row { [[noinline]] i32 size() const { return 1; } };
+template<> struct Row<Given>
+{
+  [[noinline]] i32 size() const { return 2; }
+  static i32 made();
+};
+i32 Row<Given>::made() { return 7; }
+using First = i32;
+using Second = u32;
+template<typename T> struct Cell { [[noinline]] i32 size() const { return 3; } };
+template<> struct Cell<First> { [[noinline]] i32 size() const { return 4; } };
+template<> struct Cell<Second> { [[noinline]] i32 size() const { return 5; } };
+i32 main()
+{
+  std::println(Row<i32>().size(), " ", Row<u32>().size(), ", ", Row<Given>::made(), ", ", Cell<i32>().size(), " ", Cell<u32>().size());
+  return 0;
+}
+// expect: 2 1, 7, 4 5
+//--- step: two of them exchanged
+using Given = i32;
+template<typename T> struct Row { [[noinline]] i32 size() const { return 1; } };
+template<> struct Row<Given>
+{
+  [[noinline]] i32 size() const { return 2; }
+  static i32 made();
+};
+i32 Row<Given>::made() { return 7; }
+using First = u32;
+using Second = i32;
+template<typename T> struct Cell { [[noinline]] i32 size() const { return 3; } };
+template<> struct Cell<First> { [[noinline]] i32 size() const { return 4; } };
+template<> struct Cell<Second> { [[noinline]] i32 size() const { return 5; } };
+i32 main()
+{
+  std::println(Row<i32>().size(), " ", Row<u32>().size(), ", ", Row<Given>::made(), ", ", Cell<i32>().size(), " ", Cell<u32>().size());
+  return 0;
+}
+// expect: 2 1, 7, 5 4
+//--- step: exchanged back
+using Given = i32;
+template<typename T> struct Row { [[noinline]] i32 size() const { return 1; } };
+template<> struct Row<Given>
+{
+  [[noinline]] i32 size() const { return 2; }
+  static i32 made();
+};
+i32 Row<Given>::made() { return 7; }
+using First = i32;
+using Second = u32;
+template<typename T> struct Cell { [[noinline]] i32 size() const { return 3; } };
+template<> struct Cell<First> { [[noinline]] i32 size() const { return 4; } };
+template<> struct Cell<Second> { [[noinline]] i32 size() const { return 5; } };
+i32 main()
+{
+  std::println(Row<i32>().size(), " ", Row<u32>().size(), ", ", Row<Given>::made(), ", ", Cell<i32>().size(), " ", Cell<u32>().size());
+  return 0;
+}
+// expect: 2 1, 7, 4 5

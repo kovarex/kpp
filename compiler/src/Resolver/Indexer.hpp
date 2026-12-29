@@ -13,6 +13,25 @@
   // and a compile server's build that adds such definitions (step 4). ownerless: those whose name's qualifier names no
   // class, enum or namespace, each with the scope it is written in (reportNoOwner).
   std::unordered_map<const FunctionDecl*, Scope*> outOfLineScope; // the class each out-of-line definition was attached to
+  // By what the definitions with names before their own were placed (`i32 Short::size() const { ... }`, `struct Short::Inner { ... };`,
+  // `i32 Short::made = 3;`), by the scope that each belongs to (null: none was found). The index places a definition once: an edit of a
+  // name or an alias read here is built from scratch (GlobalScope::invalidateReaders). recentPlaceReads: those of the definitions that
+  // the edit under way put in, which found its names already (GlobalScope::beginEdit).
+  std::unordered_map<const Scope*, Dependencies> placeReads, recentPlaceReads;
+  // Records what the lookups of one such definition's place read, until it is found (in): which declaration of that scope it is of is asked
+  // by the declarations' types (GlobalScope::matchesStand).
+  struct PlacedBy : RecordReads
+  {
+    explicit PlacedBy(Impl& impl) : RecordReads(&impl.recentPlaceReads[nullptr]), reads(impl.recentPlaceReads) {}
+    static void in(std::optional<PlacedBy>& place, const Scope* scope)
+    {
+      if (recordingDependencies)
+        place->target = &place->reads[scope];
+      place.reset();
+    }
+
+    std::unordered_map<const Scope*, Dependencies>& reads;
+  };
   // The scope in which a function of a namespace is defined outside it, where its name has template arguments, which are looked
   // up there and not in the namespace ([basic.lookup.unqual] 7): `template<> i32 space::leaf<front>(i32) {...}` is of the
   // file's front, not of space's (which it was, silently, until 2026-12-23).

@@ -301,6 +301,7 @@ auto GlobalScope::Impl::sortAdded(const std::vector<std::pair<Scope*, uint32_t>>
     {
       putInOrder(it->second);
       linkName(links, scope, symbol, it->second);
+      noteNameEdited(symbol);
     }
     scopes.push_back(scope);
   }

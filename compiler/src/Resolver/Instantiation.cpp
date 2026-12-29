@@ -8641,6 +8641,28 @@ auto GlobalScope::Impl::specializedMember(FunctionDecl* spec, bool& untold) -> F
   return nullptr;
 }
 
+auto GlobalScope::Impl::declaredInItsClass(FunctionDecl* f) -> bool
+{
+  if (declarationOfDefinition(f))
+    return true;
+  Decl* cls = owningClassOf(f);
+  if (!cls || (cls->kind != NodeKind::ClassDecl && cls->kind != NodeKind::EnumDecl))
+    return true;
+  // Constructors, destructors and conversions are no entries of the class's scope: its members.
+  // (Not a read of the member list: a special member that another definition outside the class defines is asked about here
+  // alone, and an edit of one defined outside its class, or only declared in it, is never built from the kept program:
+  // BodyGraft's plainSpecialMember.)
+  const uint32_t special = f->flags & (DF_Constructor | DF_Destructor | DF_Conversion);
+  const Span<Decl*> members = cls->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(cls)->members : static_cast<EnumDecl*>(cls)->members;
+  return special && std::any_of(members.begin(), members.end(), [&](Decl* m)
+  {
+    if (m->kind != NodeKind::FunctionDecl || m == f || (m->flags & (DF_Constructor | DF_Destructor | DF_Conversion)) != special)
+      return false;
+    auto* declaration = static_cast<FunctionDecl*>(m);
+    return !declaration->body && ((special & DF_Destructor) || typeAs(f, declaration) == matchedType(declaration)) && definesDeclaration(f, declaration, cls);
+  });
+}
+
 auto GlobalScope::Impl::specializedTemplateOf(FunctionDecl* spec) -> FunctionDecl*
 {
   if (spec->name.parts.size() != 1)

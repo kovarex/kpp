@@ -2852,6 +2852,7 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   }
   double parseTime = seconds(Clock::now() - start);
   keptChanged = true;
+  kept.global->beginEdit();
   // The last build generated no code (parse errors, a clash): what it changed, codegen's kept
   // session has not seen, and this build emits it too. What codegen cannot take as changed bodies
   // and globals (functions added or removed, layouts, instances), or could not follow then, makes
@@ -2986,6 +2987,7 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   // The functions whose declared types read a change (a class added nearer than the typedef a parameter's type names), each with
   // the type it had: compared after the walks.
   std::vector<std::pair<const Decl*, const Ty*>> retyped;
+  std::vector<const ClassDecl*> specializationsReading; // class templates' specializations whose own walks read a change
   size_t entriesBefore = global.entryCount(), scopesBefore = global.scopeCount();
   // A changed initializer: its variable's name is what readers named, its value what the evaluator read (through a pointer
   // to it, not named: a run of its initializer, Impl::readInitializer). The copies of the old initializer it read go; its type,
@@ -3577,10 +3579,16 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
         kept.changedGlobals.push_back(d); // (its constructor emitted again)
       else if (d->kind == NodeKind::ClassDecl || d->kind == NodeKind::VariableDecl || d->kind == NodeKind::UsingAliasDecl ||
                d->kind == NodeKind::UsingNameDecl || d->kind == NodeKind::StaticAssertDecl || d->kind == NodeKind::EmptyDecl)
-        continue; // No code holds what it read: a class's own checks (Walker.cpp, walkDecl), a typedef, a concept, an alias, a
-                  // using-declaration (the code naming what it brings in reads the name itself), a static_assert. Its file's walk
-                  // reports their errors again; a declared type it changed is followed (invalidateReaders), and a decision that a
-                  // concept's constraint check made is compared (decisionsStand).
+      {
+        // No code holds what it read: a class's own checks (Walker.cpp, walkDecl), a typedef, a concept, an alias, a
+        // using-declaration (the code naming what it brings in reads the name itself), a static_assert. Its file's walk
+        // reports their errors again; a declared type it changed is followed (invalidateReaders), and a decision that a
+        // concept's constraint check made is compared (decisionsStand). But a specialization's arguments are in the names of
+        // its functions and static members (compared once the walks are done).
+        if (d->kind == NodeKind::ClassDecl && (d->flags & DF_Specialization))
+          specializationsReading.push_back(static_cast<const ClassDecl*>(d));
+        continue;
+      }
       // A declaration without a body has no code of its own: what its walk read is read again as its file is walked, its
       // definition emitted again (emittedAgain). (Until 2026-12-07 codegen in full: a member function's walk reads its
       // bases' member lists, the overrides' checks, so a data member added to a base, OpenTTD's Vehicle, made 70 such
@@ -3676,6 +3684,18 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
   }
   global.forgetTypesFromWalks(typedByWalk);
   global.beginRewalk();
+  // What the index told by the declared types that the edit gives functions: a build from scratch where another is right now, or where it
+  // says an error. (Until 2026-12-29 nothing asked again. `i32 Plain::size() const { ... }`, declared `Size size() const;`, was built
+  // without a message once `using Size = i32;` was u32, and after an edit that exchanged two such aliases a definition stayed static that
+  // was the other declaration's now, SILENT: spec kpp/server_definition_outside_its_class_is_matched_by_the_types_an_edit_gives.)
+  for (const auto& [f, before] : retyped)
+    if (!before || global.typeOfDecl(const_cast<Decl*>(f)) != before)
+      if (!global.matchesStand(static_cast<FunctionDecl*>(const_cast<Decl*>(f))))
+      {
+        logBuildNote("not incremental: the declared type of " + global.writtenName(const_cast<Decl*>(f)) +
+                     " is another now, by which the index matched a definition or another declaration");
+        return false;
+      }
   // A template's changed body: its instances copied anew and checked again, their statistics
   // replacing theirs (the kept total is made again from every instance walk's own). Before the
   // walks: one that runs the function in the evaluator (a static_assert) runs the instance's copy,
@@ -3862,6 +3882,13 @@ bool incrementalBuild(Build& kept, std::vector<SourceFile>& files, const std::ve
     if (codegenCanFollow && kept.codegen && !retypedNow.empty() && !namesStand(*kept.codegen, retypedNow, renamed))
       inFull("codegen's name " + renamed + " is another function's now: its declared type changed");
   }
+  // A class template's specialization that an edited alias makes one for other arguments: codegen's names of its functions and static
+  // members are those of another instance now. (Until 2026-12-29 they stayed: `template<> struct Row<Given>`'s size() was still
+  // `Row<int32>::size` once `using Given = i32;` was u32, a second function of that name beside the one that Row<i32> has from the
+  // template now, and the link refused the program: spec kpp/server_specialization_is_named_by_the_arguments_an_edit_gives_it.)
+  for (const ClassDecl* spec : specializationsReading)
+    if (codegenCanFollow && kept.codegen && !specialisationStands(*kept.codegen, spec))
+      inFull("the specialization " + global.writtenName(const_cast<ClassDecl*>(spec)) + " is for other arguments now");
   // The declarations whose default arguments are compared now that their walks are done (checkedDefault): unless each is the
   // constant it was, codegen runs in full, as for any other default (its callers that leave it out hold it).
   if (!checkedAfterWalks.empty())

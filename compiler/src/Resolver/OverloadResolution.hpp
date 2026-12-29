@@ -977,6 +977,10 @@
   // its parameters (their own const aside) and whether it is variadic. A declaration whose type is
   // not known yet is not compared.
   void checkCFunctionTypes();
+  // The type that checkCFunctionTypes compares of f, a C function's declaration, null while it is not known; and whether those of two
+  // declarations are one (true where one is not known).
+  const Ty* cFunctionType(FunctionDecl* f);
+  bool oneCType(FunctionDecl* a, FunctionDecl* b);
 
   // Whether two candidates are one function declared twice: a declaration and its definition, a
   // member declared in its class and defined outside it, a function declared in two places of its

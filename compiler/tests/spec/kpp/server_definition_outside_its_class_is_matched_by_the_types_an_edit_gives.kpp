@@ -1,0 +1,536 @@
+// spec: a compile server's build whose edit gives an alias another type matches again what its types matched, as a build from scratch does: a definition outside its class whose declaration writes the alias (of a constructor, a function, a class template's member, `= default;`), two overloads of which one is static, a C function declared twice, default arguments split over two declarations: the definition is another declaration's, or an error where it is no one's (docs/compile-speed.md, "What an edit builds again")
+// factorio: none; until 2026-12-29 each stayed matched as the server had read it: the errors of the types that no longer agree were not told, or others were, and the definition of an overload that is not static any more was emitted as the static one's
+//--- step: the start
+using Given = i32;
+struct Plain
+{
+  Plain(Given n);
+  i32 size(Given n) const;
+  i32 size(const char* text) const { return text ? 1 : 0; }
+  i32 kept;
+};
+Plain::Plain(i32 n) : kept(n) {}
+i32 Plain::size(i32 n) const { return this.kept + n; }
+template<typename T> struct Box { i32 size(Given n) const; };
+template<typename T> i32 Box<T>::size(i32 n) const { return n; }
+using First = i32;
+using Second = u32;
+struct Pair
+{
+  static i32 made(First n);
+  i32 made(Second n);
+};
+i32 Pair::made(i32 n) { return n + 1; }
+i32 Pair::made(u32 n) { return i32(n) + 2; }
+struct Row;
+using Same = Row;
+struct Row
+{
+  Row() = default;
+  Row(const Same& other);
+  i32 count = 9;
+};
+Row::Row(const Row& other) = default;
+using Counted = i32;
+extern "C" i32 twice(Counted n);
+extern "C" i32 twice(i32 n) { return 2 * n; }
+using Split = i32;
+i32 sum(Split a, i32 b = 5);
+i32 sum(i32 a = 4, i32 b) { return a + b; }
+i32 main()
+{
+  const Plain plain(3);
+  const Box<f32> box;
+  Pair pair;
+  const Row row;
+  const Row copy(row);
+  std::println(plain.size(1), " ", box.size(2), ", ", pair.made(3), " ", pair.made(4u), ", ", copy.count, ", ", twice(5), ", ", sum());
+  return 0;
+}
+// expect: 4 2, 4 6, 9, 10, 9
+//--- step: a parameter of another type
+using Given = u32;
+struct Plain
+{
+  Plain(Given n);
+  i32 size(Given n) const;
+  i32 size(const char* text) const { return text ? 1 : 0; }
+  i32 kept;
+};
+Plain::Plain(i32 n) : kept(n) {}
+i32 Plain::size(i32 n) const { return this.kept + n; }
+template<typename T> struct Box { i32 size(Given n) const; };
+template<typename T> i32 Box<T>::size(i32 n) const { return n; }
+using First = i32;
+using Second = u32;
+struct Pair
+{
+  static i32 made(First n);
+  i32 made(Second n);
+};
+i32 Pair::made(i32 n) { return n + 1; }
+i32 Pair::made(u32 n) { return i32(n) + 2; }
+struct Row;
+using Same = Row;
+struct Row
+{
+  Row() = default;
+  Row(const Same& other);
+  i32 count = 9;
+};
+Row::Row(const Row& other) = default;
+using Counted = i32;
+extern "C" i32 twice(Counted n);
+extern "C" i32 twice(i32 n) { return 2 * n; }
+using Split = i32;
+i32 sum(Split a, i32 b = 5);
+i32 sum(i32 a = 4, i32 b) { return a + b; }
+i32 main()
+{
+  const Plain plain(3);
+  const Box<f32> box;
+  Pair pair;
+  const Row row;
+  const Row copy(row);
+  std::println(plain.size(1), " ", box.size(2), ", ", pair.made(3), " ", pair.made(4u), ", ", copy.count, ", ", twice(5), ", ", sum());
+  return 0;
+}
+// error: .kpp:9: error: the out-of-line definition of Plain::Plain matches no declaration in Plain
+// error: .kpp:10: error: the out-of-line definition of Plain::size matches no declaration in Plain
+// error: .kpp:12: error: the out-of-line definition of Box::size matches no declaration in Box
+// error: .kpp:11: error: Box::size is used, but no definition of it was found (@"Box<float>::size(uint32) const")
+// error: .kpp:4: error: Plain::Plain is used, but no definition of it was found (@"Plain::Plain(uint32)")
+// error: .kpp:5: error: Plain::size is used, but no definition of it was found (@"Plain::size(uint32) const")
+//--- step: and back
+using Given = i32;
+struct Plain
+{
+  Plain(Given n);
+  i32 size(Given n) const;
+  i32 size(const char* text) const { return text ? 1 : 0; }
+  i32 kept;
+};
+Plain::Plain(i32 n) : kept(n) {}
+i32 Plain::size(i32 n) const { return this.kept + n; }
+template<typename T> struct Box { i32 size(Given n) const; };
+template<typename T> i32 Box<T>::size(i32 n) const { return n; }
+using First = i32;
+using Second = u32;
+struct Pair
+{
+  static i32 made(First n);
+  i32 made(Second n);
+};
+i32 Pair::made(i32 n) { return n + 1; }
+i32 Pair::made(u32 n) { return i32(n) + 2; }
+struct Row;
+using Same = Row;
+struct Row
+{
+  Row() = default;
+  Row(const Same& other);
+  i32 count = 9;
+};
+Row::Row(const Row& other) = default;
+using Counted = i32;
+extern "C" i32 twice(Counted n);
+extern "C" i32 twice(i32 n) { return 2 * n; }
+using Split = i32;
+i32 sum(Split a, i32 b = 5);
+i32 sum(i32 a = 4, i32 b) { return a + b; }
+i32 main()
+{
+  const Plain plain(3);
+  const Box<f32> box;
+  Pair pair;
+  const Row row;
+  const Row copy(row);
+  std::println(plain.size(1), " ", box.size(2), ", ", pair.made(3), " ", pair.made(4u), ", ", copy.count, ", ", twice(5), ", ", sum());
+  return 0;
+}
+// expect: 4 2, 4 6, 9, 10, 9
+//--- step: two overloads, one of them static, exchanged
+using Given = i32;
+struct Plain
+{
+  Plain(Given n);
+  i32 size(Given n) const;
+  i32 size(const char* text) const { return text ? 1 : 0; }
+  i32 kept;
+};
+Plain::Plain(i32 n) : kept(n) {}
+i32 Plain::size(i32 n) const { return this.kept + n; }
+template<typename T> struct Box { i32 size(Given n) const; };
+template<typename T> i32 Box<T>::size(i32 n) const { return n; }
+using First = u32;
+using Second = i32;
+struct Pair
+{
+  static i32 made(First n);
+  i32 made(Second n);
+};
+i32 Pair::made(i32 n) { return n + 1; }
+i32 Pair::made(u32 n) { return i32(n) + 2; }
+struct Row;
+using Same = Row;
+struct Row
+{
+  Row() = default;
+  Row(const Same& other);
+  i32 count = 9;
+};
+Row::Row(const Row& other) = default;
+using Counted = i32;
+extern "C" i32 twice(Counted n);
+extern "C" i32 twice(i32 n) { return 2 * n; }
+using Split = i32;
+i32 sum(Split a, i32 b = 5);
+i32 sum(i32 a = 4, i32 b) { return a + b; }
+i32 main()
+{
+  const Plain plain(3);
+  const Box<f32> box;
+  Pair pair;
+  const Row row;
+  const Row copy(row);
+  std::println(plain.size(1), " ", box.size(2), ", ", pair.made(3), " ", pair.made(4u), ", ", copy.count, ", ", twice(5), ", ", sum());
+  return 0;
+}
+// expect: 4 2, 4 6, 9, 10, 9
+//--- step: exchanged back
+using Given = i32;
+struct Plain
+{
+  Plain(Given n);
+  i32 size(Given n) const;
+  i32 size(const char* text) const { return text ? 1 : 0; }
+  i32 kept;
+};
+Plain::Plain(i32 n) : kept(n) {}
+i32 Plain::size(i32 n) const { return this.kept + n; }
+template<typename T> struct Box { i32 size(Given n) const; };
+template<typename T> i32 Box<T>::size(i32 n) const { return n; }
+using First = i32;
+using Second = u32;
+struct Pair
+{
+  static i32 made(First n);
+  i32 made(Second n);
+};
+i32 Pair::made(i32 n) { return n + 1; }
+i32 Pair::made(u32 n) { return i32(n) + 2; }
+struct Row;
+using Same = Row;
+struct Row
+{
+  Row() = default;
+  Row(const Same& other);
+  i32 count = 9;
+};
+Row::Row(const Row& other) = default;
+using Counted = i32;
+extern "C" i32 twice(Counted n);
+extern "C" i32 twice(i32 n) { return 2 * n; }
+using Split = i32;
+i32 sum(Split a, i32 b = 5);
+i32 sum(i32 a = 4, i32 b) { return a + b; }
+i32 main()
+{
+  const Plain plain(3);
+  const Box<f32> box;
+  Pair pair;
+  const Row row;
+  const Row copy(row);
+  std::println(plain.size(1), " ", box.size(2), ", ", pair.made(3), " ", pair.made(4u), ", ", copy.count, ", ", twice(5), ", ", sum());
+  return 0;
+}
+// expect: 4 2, 4 6, 9, 10, 9
+//--- step: a copy constructor no more
+using Given = i32;
+struct Plain
+{
+  Plain(Given n);
+  i32 size(Given n) const;
+  i32 size(const char* text) const { return text ? 1 : 0; }
+  i32 kept;
+};
+Plain::Plain(i32 n) : kept(n) {}
+i32 Plain::size(i32 n) const { return this.kept + n; }
+template<typename T> struct Box { i32 size(Given n) const; };
+template<typename T> i32 Box<T>::size(i32 n) const { return n; }
+using First = i32;
+using Second = u32;
+struct Pair
+{
+  static i32 made(First n);
+  i32 made(Second n);
+};
+i32 Pair::made(i32 n) { return n + 1; }
+i32 Pair::made(u32 n) { return i32(n) + 2; }
+struct Row;
+using Same = Plain;
+struct Row
+{
+  Row() = default;
+  Row(const Same& other);
+  i32 count = 9;
+};
+Row::Row(const Row& other) = default;
+using Counted = i32;
+extern "C" i32 twice(Counted n);
+extern "C" i32 twice(i32 n) { return 2 * n; }
+using Split = i32;
+i32 sum(Split a, i32 b = 5);
+i32 sum(i32 a = 4, i32 b) { return a + b; }
+i32 main()
+{
+  const Plain plain(3);
+  const Box<f32> box;
+  Pair pair;
+  const Row row;
+  const Row copy(row);
+  std::println(plain.size(1), " ", box.size(2), ", ", pair.made(3), " ", pair.made(4u), ", ", copy.count, ", ", twice(5), ", ", sum());
+  return 0;
+}
+// error: .kpp:30: error: the out-of-line definition of Row::Row matches no declaration in Row
+//--- step: a copy constructor again
+using Given = i32;
+struct Plain
+{
+  Plain(Given n);
+  i32 size(Given n) const;
+  i32 size(const char* text) const { return text ? 1 : 0; }
+  i32 kept;
+};
+Plain::Plain(i32 n) : kept(n) {}
+i32 Plain::size(i32 n) const { return this.kept + n; }
+template<typename T> struct Box { i32 size(Given n) const; };
+template<typename T> i32 Box<T>::size(i32 n) const { return n; }
+using First = i32;
+using Second = u32;
+struct Pair
+{
+  static i32 made(First n);
+  i32 made(Second n);
+};
+i32 Pair::made(i32 n) { return n + 1; }
+i32 Pair::made(u32 n) { return i32(n) + 2; }
+struct Row;
+using Same = Row;
+struct Row
+{
+  Row() = default;
+  Row(const Same& other);
+  i32 count = 9;
+};
+Row::Row(const Row& other) = default;
+using Counted = i32;
+extern "C" i32 twice(Counted n);
+extern "C" i32 twice(i32 n) { return 2 * n; }
+using Split = i32;
+i32 sum(Split a, i32 b = 5);
+i32 sum(i32 a = 4, i32 b) { return a + b; }
+i32 main()
+{
+  const Plain plain(3);
+  const Box<f32> box;
+  Pair pair;
+  const Row row;
+  const Row copy(row);
+  std::println(plain.size(1), " ", box.size(2), ", ", pair.made(3), " ", pair.made(4u), ", ", copy.count, ", ", twice(5), ", ", sum());
+  return 0;
+}
+// expect: 4 2, 4 6, 9, 10, 9
+//--- step: a C function
+using Given = i32;
+struct Plain
+{
+  Plain(Given n);
+  i32 size(Given n) const;
+  i32 size(const char* text) const { return text ? 1 : 0; }
+  i32 kept;
+};
+Plain::Plain(i32 n) : kept(n) {}
+i32 Plain::size(i32 n) const { return this.kept + n; }
+template<typename T> struct Box { i32 size(Given n) const; };
+template<typename T> i32 Box<T>::size(i32 n) const { return n; }
+using First = i32;
+using Second = u32;
+struct Pair
+{
+  static i32 made(First n);
+  i32 made(Second n);
+};
+i32 Pair::made(i32 n) { return n + 1; }
+i32 Pair::made(u32 n) { return i32(n) + 2; }
+struct Row;
+using Same = Row;
+struct Row
+{
+  Row() = default;
+  Row(const Same& other);
+  i32 count = 9;
+};
+Row::Row(const Row& other) = default;
+using Counted = i64;
+extern "C" i32 twice(Counted n);
+extern "C" i32 twice(i32 n) { return 2 * n; }
+using Split = i32;
+i32 sum(Split a, i32 b = 5);
+i32 sum(i32 a = 4, i32 b) { return a + b; }
+i32 main()
+{
+  const Plain plain(3);
+  const Box<f32> box;
+  Pair pair;
+  const Row row;
+  const Row copy(row);
+  std::println(plain.size(1), " ", box.size(2), ", ", pair.made(3), " ", pair.made(4u), ", ", copy.count, ", ", twice(5), ", ", sum());
+  return 0;
+}
+// error: .kpp:33: error: the C function twice is declared with two types: int32(int32) here and int32(int64)
+//--- step: the C function as before
+using Given = i32;
+struct Plain
+{
+  Plain(Given n);
+  i32 size(Given n) const;
+  i32 size(const char* text) const { return text ? 1 : 0; }
+  i32 kept;
+};
+Plain::Plain(i32 n) : kept(n) {}
+i32 Plain::size(i32 n) const { return this.kept + n; }
+template<typename T> struct Box { i32 size(Given n) const; };
+template<typename T> i32 Box<T>::size(i32 n) const { return n; }
+using First = i32;
+using Second = u32;
+struct Pair
+{
+  static i32 made(First n);
+  i32 made(Second n);
+};
+i32 Pair::made(i32 n) { return n + 1; }
+i32 Pair::made(u32 n) { return i32(n) + 2; }
+struct Row;
+using Same = Row;
+struct Row
+{
+  Row() = default;
+  Row(const Same& other);
+  i32 count = 9;
+};
+Row::Row(const Row& other) = default;
+using Counted = i32;
+extern "C" i32 twice(Counted n);
+extern "C" i32 twice(i32 n) { return 2 * n; }
+using Split = i32;
+i32 sum(Split a, i32 b = 5);
+i32 sum(i32 a = 4, i32 b) { return a + b; }
+i32 main()
+{
+  const Plain plain(3);
+  const Box<f32> box;
+  Pair pair;
+  const Row row;
+  const Row copy(row);
+  std::println(plain.size(1), " ", box.size(2), ", ", pair.made(3), " ", pair.made(4u), ", ", copy.count, ", ", twice(5), ", ", sum());
+  return 0;
+}
+// expect: 4 2, 4 6, 9, 10, 9
+//--- step: default arguments split over two declarations
+using Given = i32;
+struct Plain
+{
+  Plain(Given n);
+  i32 size(Given n) const;
+  i32 size(const char* text) const { return text ? 1 : 0; }
+  i32 kept;
+};
+Plain::Plain(i32 n) : kept(n) {}
+i32 Plain::size(i32 n) const { return this.kept + n; }
+template<typename T> struct Box { i32 size(Given n) const; };
+template<typename T> i32 Box<T>::size(i32 n) const { return n; }
+using First = i32;
+using Second = u32;
+struct Pair
+{
+  static i32 made(First n);
+  i32 made(Second n);
+};
+i32 Pair::made(i32 n) { return n + 1; }
+i32 Pair::made(u32 n) { return i32(n) + 2; }
+struct Row;
+using Same = Row;
+struct Row
+{
+  Row() = default;
+  Row(const Same& other);
+  i32 count = 9;
+};
+Row::Row(const Row& other) = default;
+using Counted = i32;
+extern "C" i32 twice(Counted n);
+extern "C" i32 twice(i32 n) { return 2 * n; }
+using Split = u32;
+i32 sum(Split a, i32 b = 5);
+i32 sum(i32 a = 4, i32 b) { return a + b; }
+i32 main()
+{
+  const Plain plain(3);
+  const Box<f32> box;
+  Pair pair;
+  const Row row;
+  const Row copy(row);
+  std::println(plain.size(1), " ", box.size(2), ", ", pair.made(3), " ", pair.made(4u), ", ", copy.count, ", ", twice(5), ", ", sum());
+  return 0;
+}
+// error: .kpp:36: error: b needs a default argument: a, before it, has one ([dcl.fct.default] 4)
+// error: .kpp:44: error: no overload of sum takes ()
+//--- step: of one function again
+using Given = i32;
+struct Plain
+{
+  Plain(Given n);
+  i32 size(Given n) const;
+  i32 size(const char* text) const { return text ? 1 : 0; }
+  i32 kept;
+};
+Plain::Plain(i32 n) : kept(n) {}
+i32 Plain::size(i32 n) const { return this.kept + n; }
+template<typename T> struct Box { i32 size(Given n) const; };
+template<typename T> i32 Box<T>::size(i32 n) const { return n; }
+using First = i32;
+using Second = u32;
+struct Pair
+{
+  static i32 made(First n);
+  i32 made(Second n);
+};
+i32 Pair::made(i32 n) { return n + 1; }
+i32 Pair::made(u32 n) { return i32(n) + 2; }
+struct Row;
+using Same = Row;
+struct Row
+{
+  Row() = default;
+  Row(const Same& other);
+  i32 count = 9;
+};
+Row::Row(const Row& other) = default;
+using Counted = i32;
+extern "C" i32 twice(Counted n);
+extern "C" i32 twice(i32 n) { return 2 * n; }
+using Split = i32;
+i32 sum(Split a, i32 b = 5);
+i32 sum(i32 a = 4, i32 b) { return a + b; }
+i32 main()
+{
+  const Plain plain(3);
+  const Box<f32> box;
+  Pair pair;
+  const Row row;
+  const Row copy(row);
+  std::println(plain.size(1), " ", box.size(2), ", ", pair.made(3), " ", pair.made(4u), ", ", copy.count, ", ", twice(5), ", ", sum());
+  return 0;
+}
+// expect: 4 2, 4 6, 9, 10, 9

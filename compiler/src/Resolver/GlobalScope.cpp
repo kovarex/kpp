@@ -286,6 +286,7 @@ void GlobalScope::finishIndex(unsigned threads)
     pending.swap(impl->deferredQualified);
     for (auto& [d, context] : pending)
     {
+      std::optional<Impl::PlacedBy> place(std::in_place, *impl);
       const LocalStack ofDefinition(d);
       const QualifiedName& name = d->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(d)->name
                                                                  : static_cast<EnumDecl*>(d)->name;
@@ -346,6 +347,7 @@ void GlobalScope::finishIndex(unsigned threads)
                                                         " for one instance of " + std::string(impl->symbols.name(qualifier.last().symbol)) + " yet");
         continue;
       }
+      Impl::PlacedBy::in(place, l.scope);
       // Re-index as a simple name inside the found scope.
       QualifiedName simple;
       simple.parts.data = name.parts.data + (name.parts.size() - 1);
@@ -473,6 +475,7 @@ void GlobalScope::finishIndex(unsigned threads)
   std::map<std::pair<const Decl*, const Ty*>, VariableDecl*> membersDefined; // (by the declaration, and the instance that one is for)
   for (auto& [v, context] : impl->deferredVariables)
   {
+    std::optional<Impl::PlacedBy> place(std::in_place, *impl);
     if (!v->templateParams.empty())
       templateVariables.emplace_back(v, context);
     QualifiedName qualifier = v->name;
@@ -497,6 +500,7 @@ void GlobalScope::finishIndex(unsigned threads)
       if (tied)
         impl->reportTiedSpecializations(v, v->name);
     }
+    Impl::PlacedBy::in(place, l.scope);
     if (l.scope)
       impl->checkDefinedAround(v, v->name, context, l.scope);
     // (a kpp enum's static data member too, `const std::Array<Dir, 2> Dir::vertical = {...};`: until 2026-11-11 the definition was
@@ -839,30 +843,14 @@ void GlobalScope::finishIndex(unsigned threads)
       continue;
     }
     Impl::TokenScope tokenScope(f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view());
-    if (impl->declarationOfDefinition(f))
+    if (impl->declaredInItsClass(f))
       continue;
-    Decl* cls = impl->owningClassOf(f);
-    if (!cls || (cls->kind != NodeKind::ClassDecl && cls->kind != NodeKind::EnumDecl))
-      continue;
-    // Constructors, destructors and conversions are no entries of the class's scope: its members.
-    // (Not a read of the member list: a special member that another definition outside the class defines is asked about here
-    // alone, and an edit of one defined outside its class, or only declared in it, is never built from the kept program:
-    // BodyGraft's plainSpecialMember.)
-    const uint32_t special = DF_Constructor | DF_Destructor | DF_Conversion;
-    bool declared = false;
-    if (f->flags & special)
-      for (Decl* m : cls->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(cls)->members : static_cast<EnumDecl*>(cls)->members)
-        if (!declared && m->kind == NodeKind::FunctionDecl && m != f && (m->flags & special) == (f->flags & special) &&
-            !static_cast<FunctionDecl*>(m)->body)
-          declared = ((f->flags & DF_Destructor) ||
-                      impl->typeAs(f, static_cast<FunctionDecl*>(m)) == impl->matchedType(static_cast<FunctionDecl*>(m))) &&
-                     impl->definesDeclaration(f, static_cast<FunctionDecl*>(m), cls);
     // (one whose constraint is none of its class's specializations', attached to the primary template: said already,
     // reportTiedSpecializations)
     auto ofThis = [&](const auto& error) { return error.first.file == f->file && error.first.token == f->token; };
-    if (!declared && std::none_of(impl->checkerErrorSet.begin(), impl->checkerErrorSet.end(), ofThis))
+    if (std::none_of(impl->checkerErrorSet.begin(), impl->checkerErrorSet.end(), ofThis))
       impl->reportCheckerError(f->file, f->token,
-                               "the out-of-line definition of " + writtenName(f) + " matches no declaration in " + writtenName(cls));
+                               "the out-of-line definition of " + writtenName(f) + " matches no declaration in " + writtenName(impl->owningClassOf(f)));
   }
   for (FunctionDecl* f : attached)
     settleDefaulted(f);
@@ -6895,6 +6883,75 @@ void GlobalScope::makeAliasNames()
   }
 }
 
+void GlobalScope::beginEdit()
+{
+  if (impl->placeReads.empty())
+    impl->placeReads.swap(impl->recentPlaceReads); // (the first edit since the index was made)
+  for (auto& [scope, reads] : impl->recentPlaceReads)
+    impl->placeReads[scope].add(reads.list);
+  impl->recentPlaceReads.clear();
+  impl->namesEdited.clear();
+  impl->aliasesBefore = impl->aliasesVersion;
+  impl->aliasTypesBefore = impl->aliasTypesForgotten;
+}
+
+bool GlobalScope::matchesStand(FunctionDecl* f)
+{
+  Impl::TokenScope tokenScope(f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view());
+  const uint32_t symbol = impl->functionSymbol(f->name);
+  // The declarations of a C function, in whichever namespace, have one type (checkCFunctionTypes), and a function declared beside one of
+  // them with its parameters is C's too (redeclaresC).
+  const bool isC = Impl::isCFunction(f);
+  const auto otherwise = [&](Scope* scope)
+  {
+    const std::vector<Entry>* entries = scope->kind == ScopeKind::Namespace && f->templateParams.empty() ? scope->find(symbol) : nullptr;
+    return entries && std::any_of(entries->begin(), entries->end(), [&](const Entry& e)
+    {
+      if (!e.decl || e.decl == f || e.decl->kind != NodeKind::FunctionDecl || !e.decl->templateParams.empty())
+        return false;
+      auto* other = static_cast<FunctionDecl*>(e.decl);
+      const bool otherIsC = Impl::isCFunction(other);
+      return isC && otherIsC ? !impl->oneCType(f, other) : isC != otherIsC && impl->redeclaresC(f, other);
+    });
+  };
+  if (isC ? otherwise(&impl->root) || std::any_of(impl->namespaces.begin(), impl->namespaces.end(), otherwise) : otherwise(impl->homeScope(f)))
+    return false;
+  // (which declarations give each other their default arguments is told by their types too: mergeDefaultArguments)
+  auto ofItsName = [&](const FunctionDecl* s) { return impl->functionSymbol(s->name) == symbol; };
+  if (f->file && std::any_of(f->file->splitDefaults.begin(), f->file->splitDefaults.end(), ofItsName))
+    return false;
+  // Whether definition d, outside its class, still is of a declaration in it, and of one with the `static` and `virtual` that it took
+  // from the one it was of (declarationOfDefinition, specializedMember): the walks and code generation read them on the definition.
+  constexpr uint32_t onDeclaration = DF_Static | DF_Virtual;
+  const auto stands = [&](FunctionDecl* d)
+  {
+    const uint32_t taken = d->flags & onDeclaration;
+    if (Impl::isExplicitSpecialization(d))
+    {
+      bool untold = false;
+      const FunctionDecl* member = impl->specializedMember(d, untold);
+      return member ? (member->flags & onDeclaration) == taken : !untold;
+    }
+    if (Impl::isMemberSpecialization(d) || d->name.last().hasTemplateArgs || ((d->flags & DF_Specialization) && d->templateParams.empty()))
+      return true;
+    if ((d->flags & DF_Default) && !d->body)
+      return false; // (its declaration is defaulted by it: settleDefaulted)
+    const FunctionDecl* declaration = impl->declarationOfDefinition(d);
+    return declaration ? (declaration->flags & onDeclaration) == taken : impl->declaredInItsClass(d);
+  };
+  if (impl->outOfLineScope.count(f))
+    return stands(f);
+  if (!f->parent || !f->parent->ownScope || (f->parent->kind != NodeKind::ClassDecl && f->parent->kind != NodeKind::EnumDecl))
+    return true;
+  const uint32_t special = DF_Constructor | DF_Destructor | DF_Conversion;
+  const std::vector<FunctionDecl*>& outside = f->parent->ownScope->outOfLineMembers;
+  return std::all_of(outside.begin(), outside.end(), [&](FunctionDecl* d)
+  {
+    const bool named = (d->flags & special) == (f->flags & special) && ((f->flags & special) || impl->functionSymbol(d->name) == symbol);
+    return !named || stands(d);
+  });
+}
+
 void GlobalScope::unindexFunction(FunctionDecl* f)
 {
   ++impl->indexVersion;
@@ -6964,6 +7021,7 @@ Scope* GlobalScope::Impl::scopeToIndexIn(Decl* d)
 
 void GlobalScope::Impl::takeOutEntry(const Decl* d, uint32_t symbol)
 {
+  noteNameEdited(symbol);
   Scope* scope = scopeOfEntry(d);
   Scope::Shard& shard = scope->shardFor(symbol);
   std::lock_guard lock(shard.mutex);
@@ -7152,6 +7210,7 @@ void GlobalScope::unindexClass(ClassDecl* c)
   if (c->name.parts.size() == 1)
   {
     uint32_t symbol = c->name.parts[0].symbol;
+    impl->noteNameEdited(symbol);
     Scope* scope = containerScope(c->parent, impl->root);
     Scope::Shard& shard = scope->shardFor(symbol);
     std::lock_guard lock(shard.mutex);
@@ -7509,7 +7568,7 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
   NameReaders names = nameReaders(changed, relations, true);
   std::unordered_set<const void*> types(decls.begin(), decls.end()); // declarations whose declared types are no more what was read
   std::unordered_set<const void*> ran(bodies.begin(), bodies.end());  // changed bodies the evaluator may have run, constants it may have read
-  auto fail = [&](const char* reason)
+  auto fail = [&](std::string_view reason)
   {
     if (why)
       *why = reason;
@@ -7732,6 +7791,29 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
   // An enumeration's underlying type is kept as it was found (declaredUnderlying: `enum Kind : typename T::Count { A, B };`).
   if (reads(impl->underlyingReads))
     return fail("an enumeration's underlying type read a changed name (it is kept as it was found)");
+  // A definition outside its class, its enumeration or its namespace stays where the names before its own placed it. Until 2026-12-29
+  // no one asked for them, SILENT: `i32 Short::size() const { ... }` was still Plain's function after an edit that made `using Short =
+  // Plain;` name another class (spec kpp/server_definition_outside_its_class_follows_the_alias_that_names_the_class).
+  auto placedAnew = [&](const Scope* scope)
+  {
+    return fail("a definition outside " + (scope && scope->owner ? writtenName(scope->owner) : "its class") + " was placed by a name that is another now");
+  };
+  for (auto& [scope, by] : impl->placeReads)
+    if (reads(by))
+      return placedAnew(scope);
+  // (one that this edit put in found the edit's names, but may have read the type that an alias of a changed one had until now)
+  for (auto& [scope, by] : impl->recentPlaceReads)
+    for (const auto& [kind, what] : by.list.uses)
+      if (kind == USE_DeclaredType && types.count(what))
+        return placedAnew(scope);
+  // Until 2026-12-29 a parameter told a type while nothing declared Mode, `template<Mode M> i32 count() { return i32(M); }`, stayed one
+  // once `using Mode = Kind;` was put in, and `(N::Value) - 1` a subtraction once `namespace N = numbers;` named a namespace whose Value
+  // is a type (spec kpp/server_name_that_becomes_a_type_is_told_again).
+  const bool aliases = impl->aliasesVersion != impl->aliasesBefore || impl->aliasTypesForgotten != impl->aliasTypesBefore;
+  for (const auto& [symbol, told] : impl->toldByName)
+    if ((aliases || impl->namesEdited.count(symbol)) &&
+        std::any_of(told.begin(), told.end(), [](const Impl::ToldByName& t) { return t.again() != t.type && Impl::inProgram(t); }))
+      return fail(std::string(impl->symbols.name(symbol)) + ", which a template parameter or a cast is written with, is declared as something else now");
   // The cached answers that ran a changed body are computed again by whoever asks next (every
   // unit that read one recorded its bodies, and is found above or below). So is every one that measured a layout with the code
   // generator's hooks (USE_MeasuredLayout: a class's, or one holding it, whose members changed), which recorded no member list,

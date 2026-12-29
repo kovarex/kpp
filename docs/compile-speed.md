@@ -472,6 +472,12 @@ elsewhere it lists every root each build. Then, by what changed:
   head and its `}` are at one new class's places. An anonymous class (`struct { ... } inner;`) is named by its number
   in its file, which an edit elsewhere in the file does not change; an edit that gives a kept one another number is a
   build from scratch.
+- **An alias that names something else:** what the index settled by it is settled anew, in a build from scratch, where
+  the edit makes it another: a definition placed by the alias outside its class, enumeration or namespace
+  (`i32 X::size() const { ... }`), one matched with its declaration by the types that the alias gives (so with two
+  declarations of a C function and default arguments split over two declarations), a template's constant parameter
+  (`template<X N>`) and a cast (`(X) - 1`) told by its name. A full specialization that is for other arguments then
+  (`template<> struct Row<X>`) names its functions by them, and codegen is done in full.
 - **Enumerators:** an `enum class` of a namespace (not a template's, an explicit type, or under a `when`) whose
   enumerators an edit adds, takes out or gives other values, its head and its `}` where they were, is kept, with what
   the compiler generates for it (count, values, str(), isValid() ...): its enumerators up to the first that changed

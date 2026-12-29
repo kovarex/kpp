@@ -791,6 +791,13 @@ public:
   // definition matching no declaration, an object declaration to decide). Both forget the cached
   // overload sets that merged the names' entries.
   void unindexFunction(FunctionDecl* f);
+  // An edit of the kept program begins: what the definitions that the edit before put in found their places by is read as every other's
+  // is from now on (Impl::placeReads).
+  void beginEdit();
+  // Whether what the index told by the declared types of functions stands now that an edit gave f another: the declaration in its class
+  // that each definition outside it is of (f, or one of f's name), with the `static` and `virtual` that the definition took from it; one
+  // type for every declaration of a C function. (False too where declarations of f's name give each other default arguments.)
+  bool matchesStand(FunctionDecl* f);
   // A class's data members taken out of its scope (with their walks' recorded reads) and indexed in
   // it (their parents set): step 4's layout edits. membersReadOutsideUnits: whether the class's member
   // list was read outside any recorded unit (an edit of it is then a build from scratch).

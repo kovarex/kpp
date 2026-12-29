@@ -49,6 +49,7 @@
     // The arguments of a specialisation in brackets, as its members' names spell them (`<int32, 3>`, `<(Kind)0>`): each as an
     // instantiation takes it, and the specialisation's number after them when one is not taken so (`<x>/spec6c1f0e2a_7`).
     std::string specialisationArgs(ClassDecl* spec);
+    std::string spelledSpecialisationArgs(ClassDecl* spec);
 
     std::string computeFunctionName(FunctionDecl* f, const TemplateArgs& args, const Ty* classTy);
     // GlobalScope::signatureMark as the names of function template f's instances have it after their arguments (`lists<int32>#8c5e1f03(...)`),

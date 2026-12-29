@@ -135,6 +135,7 @@ auto GlobalScope::Impl::attachOutOfLine(std::vector<FunctionDecl*>& attached, st
 {
   for (auto& [f, context] : deferredFunctions)
   {
+    std::optional<PlacedBy> place(std::in_place, *this);
     QualifiedName qualifier = f->name;
     qualifier.parts.count -= 1;
     LocalStack params(f);
@@ -171,6 +172,7 @@ auto GlobalScope::Impl::attachOutOfLine(std::vector<FunctionDecl*>& attached, st
       if (tied)
         reportTiedSpecializations(f, f->name);
     }
+    PlacedBy::in(place, l.scope);
     bool member = l.scope && (l.scope->kind == ScopeKind::Class || l.scope->kind == ScopeKind::Enum);
     if (l.scope && (member || l.scope->kind == ScopeKind::Namespace))
     {

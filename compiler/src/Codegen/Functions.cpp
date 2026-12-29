@@ -44,6 +44,20 @@ auto codegen::Emitter::withSpecialisationArgs(std::string q, Decl* d) -> std::st
 
 auto codegen::Emitter::specialisationArgs(ClassDecl* spec) -> std::string
 {
+  if (debuggerNamesNow)
+    return spelledSpecialisationArgs(spec);
+  {
+    std::shared_lock lock(sh.specialisationsMutex);
+    if (auto it = sh.specialisations.find(spec); it != sh.specialisations.end())
+      return it->second;
+  }
+  std::string spelled = spelledSpecialisationArgs(spec);
+  std::unique_lock lock(sh.specialisationsMutex);
+  return sh.specialisations.try_emplace(spec, std::move(spelled)).first->second;
+}
+
+auto codegen::Emitter::spelledSpecialisationArgs(ClassDecl* spec) -> std::string
+{
   // The specialisation's arguments in brackets, each as an instantiation takes it through the primary template's parameter: a
   // type, or a constant's value as an instance's name has it (`Traits<Kind::A>` is `Traits<(Kind)0>`, `Sum<1 + 2>` is
   // `Sum<3>`). Until 2026-12-05 a constant was spelled as the parser read it, an enumerator as its enumeration (`Traits<Kind>`)

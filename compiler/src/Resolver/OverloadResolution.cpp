@@ -6319,6 +6319,25 @@ auto GlobalScope::Impl::homeScope(FunctionDecl* f) -> Scope*
   return lexical;
 }
 
+auto GlobalScope::Impl::cFunctionType(FunctionDecl* f) -> const Ty*
+{
+  TokenScope tokenScope(f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view());
+  const Ty* t = declaredTypeOf(f, nullptr, 0);
+  return t && t->kind == TyKind::Function && t->isKnown() && !mentionsUnknown(t) ? t : nullptr;
+}
+
+auto GlobalScope::Impl::oneCType(FunctionDecl* a, FunctionDecl* b) -> bool
+{
+  const Ty* of = a == b ? nullptr : cFunctionType(a);
+  const Ty* other = of ? cFunctionType(b) : nullptr;
+  if (!other)
+    return true;
+  bool same = of->inner == other->inner && of->variadic == other->variadic && of->args.size() == other->args.size();
+  for (size_t i = 0; same && i < of->args.size(); ++i)
+    same = types.unqualified(of->args[i]) == types.unqualified(other->args[i]);
+  return same;
+}
+
 auto GlobalScope::Impl::checkCFunctionTypes() -> void
 {
   std::vector<std::pair<uint32_t, std::vector<FunctionDecl*>*>> names;
@@ -6350,35 +6369,18 @@ auto GlobalScope::Impl::checkCFunctionTypes() -> void
       for (FunctionDecl* f : *declarations)
         f->weak = true;
   }
-  auto signature = [&](FunctionDecl* f) -> const Ty*
-  {
-    TokenScope tokenScope(f->file ? f->file->tokens : nullptr, f->file ? f->file->text : std::string_view());
-    const Ty* t = declaredTypeOf(f, nullptr, 0);
-    return t && t->kind == TyKind::Function && t->isKnown() && !mentionsUnknown(t) ? t : nullptr;
-  };
   for (auto& [symbol, declarations] : names)
   {
     FunctionDecl* first = nullptr;
-    const Ty* firstType = nullptr;
     for (FunctionDecl* f : *declarations)
-    {
-      const Ty* t = signature(f);
-      if (!t)
+      if (!cFunctionType(f))
         continue;
-      if (!first)
-      {
+      else if (!first)
         first = f;
-        firstType = t;
-        continue;
-      }
-      bool same = t->inner == firstType->inner && t->variadic == firstType->variadic && t->args.size() == firstType->args.size();
-      for (size_t i = 0; same && i < t->args.size(); ++i)
-        same = types.unqualified(t->args[i]) == types.unqualified(firstType->args[i]);
-      if (!same)
+      else if (!oneCType(f, first))
         reportCheckerError(f->file, f->token,
-                           "the C function " + std::string(symbols.name(symbol)) + " is declared with two types: " + types.toString(t, &symbols) +
-                               " here and " + types.toString(firstType, &symbols) + " at " + locationOf(first->file, first->token));
-    }
+                           "the C function " + std::string(symbols.name(symbol)) + " is declared with two types: " + types.toString(cFunctionType(f), &symbols) +
+                               " here and " + types.toString(cFunctionType(first), &symbols) + " at " + locationOf(first->file, first->token));
   }
 }
 

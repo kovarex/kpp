@@ -243,6 +243,10 @@ void unassembledAgain(CodegenSession& session, const std::vector<bool>& changedM
 // name its callers' calls and its definition have. False sets changed to the first that is not.
 bool namesStand(CodegenSession& session, const std::vector<const Decl*>& functions, std::string& changed);
 
+// Whether spec, a class template's specialization, is for the arguments that it was for when the kept session named its functions and
+// its static members, whose names have them (`template<> struct Row<Given>` of a `using Given = i32;`: `Row<int32>::size`).
+bool specialisationStands(CodegenSession& session, const ClassDecl* spec);
+
 // The class cls (as written: a template's for its instances) has a member function that an edit gave another access or another declared
 // type, the function kept: the next rebuildLLVM describes the class and its member functions to the debugger again.
 void describeAgain(CodegenSession& session, const Decl* cls);

@@ -1125,6 +1125,9 @@ namespace codegen
       std::unordered_map<const FunctionDecl*, SignatureMark> marks;
     };
     SignatureMarkShard signatureMarkShards[16];
+    // The arguments of each class specialization as the names of its functions and static members have them (Emitter::specialisationArgs).
+    std::shared_mutex specialisationsMutex;
+    std::unordered_map<const ClassDecl*, std::string> specialisations;
     std::vector<std::vector<uint64_t>> debugHomes; // per module, the classes it defines (their keys, in order)
     std::shared_ptr<const std::vector<DebugClass>> debugClasses; // those classes with their names (CodegenResult's), made with debugHomes
     std::atomic<bool> debugClassRetyped{false}; // a class's name leads to another type than when debugClasses was made

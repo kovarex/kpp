@@ -1,0 +1,514 @@
+// spec: a compile server's build whose edit gives an alias another class, enumeration or namespace places what is defined through the alias as a build from scratch does: `i32 A::size() const { ... }` after `using A = Other;` is Other's function; so with a class declared in the class (`struct B::Inner { ... };`), a specialization named by its arguments (`Row<C>::size`), an alias of an alias and an alias of a namespace, the definitions in another file too (docs/compile-speed.md, "What an edit builds again")
+// factorio: none; until 2026-12-29 the definitions stayed those of the class that the alias had named when the server read them: Plain and Other each ran the other's function, without a message
+//--- step: the start
+struct Plain
+{
+  i32 size() const;
+  struct Inner;
+  i32 kept = 3;
+};
+struct Other
+{
+  i32 size() const;
+  struct Inner;
+  i32 kept = 4;
+};
+using A = Plain;
+using A2 = Other;
+i32 A::size() const { return this.kept + 10; }
+i32 A2::size() const { return this.kept + 20; }
+using B = Plain;
+using B2 = Other;
+struct B::Inner { i32 value = 5; };
+struct B2::Inner { i32 value = 6; };
+template<typename T> struct Row { i32 size() const; };
+template<> struct Row<i32> { i32 size() const; };
+template<> struct Row<u32> { i32 size() const; };
+using C = i32;
+using C2 = u32;
+i32 Row<C>::size() const { return 7; }
+i32 Row<C2>::size() const { return 8; }
+struct Holder { struct Deep { i32 size() const; }; };
+struct Another { struct Deep { i32 size() const; }; };
+using D = Holder;
+using D2 = Another;
+using Through = D;
+i32 Through::Deep::size() const { return 1; }
+i32 D2::Deep::size() const { return 2; }
+enum class Way : u8
+{
+  { North, South }
+  i32 code() const;
+};
+enum class Side : u8
+{
+  { Left, Right }
+  i32 code() const;
+};
+using E = Way;
+using E2 = Side;
+i32 E::code() const { return 3; }
+i32 E2::code() const { return 4; }
+namespace first { i32 size(); }
+namespace second { i32 size(); }
+namespace F = first;
+namespace F2 = second;
+i32 main()
+{
+  std::println(Plain().size(), " ", Other().size(), ", ", Plain::Inner().value, " ", Other::Inner().value, ", ", Row<i32>().size(), " ", Row<u32>().size());
+  std::println(Holder::Deep().size(), " ", Another::Deep().size(), ", ", Way::North.code(), " ", Side::Left.code(), ", ", first::size(), " ", second::size());
+  return 0;
+}
+// expect: 13 24, 5 6, 7 8
+// expect: 1 2, 3 4, 5 6
+//--- file: other.kpp
+i32 F::size() { return 5; }
+i32 F2::size() { return 6; }
+//--- step: a member function
+struct Plain
+{
+  i32 size() const;
+  struct Inner;
+  i32 kept = 3;
+};
+struct Other
+{
+  i32 size() const;
+  struct Inner;
+  i32 kept = 4;
+};
+using A = Other;
+using A2 = Plain;
+i32 A::size() const { return this.kept + 10; }
+i32 A2::size() const { return this.kept + 20; }
+using B = Plain;
+using B2 = Other;
+struct B::Inner { i32 value = 5; };
+struct B2::Inner { i32 value = 6; };
+template<typename T> struct Row { i32 size() const; };
+template<> struct Row<i32> { i32 size() const; };
+template<> struct Row<u32> { i32 size() const; };
+using C = i32;
+using C2 = u32;
+i32 Row<C>::size() const { return 7; }
+i32 Row<C2>::size() const { return 8; }
+struct Holder { struct Deep { i32 size() const; }; };
+struct Another { struct Deep { i32 size() const; }; };
+using D = Holder;
+using D2 = Another;
+using Through = D;
+i32 Through::Deep::size() const { return 1; }
+i32 D2::Deep::size() const { return 2; }
+enum class Way : u8
+{
+  { North, South }
+  i32 code() const;
+};
+enum class Side : u8
+{
+  { Left, Right }
+  i32 code() const;
+};
+using E = Way;
+using E2 = Side;
+i32 E::code() const { return 3; }
+i32 E2::code() const { return 4; }
+namespace first { i32 size(); }
+namespace second { i32 size(); }
+namespace F = first;
+namespace F2 = second;
+i32 main()
+{
+  std::println(Plain().size(), " ", Other().size(), ", ", Plain::Inner().value, " ", Other::Inner().value, ", ", Row<i32>().size(), " ", Row<u32>().size());
+  std::println(Holder::Deep().size(), " ", Another::Deep().size(), ", ", Way::North.code(), " ", Side::Left.code(), ", ", first::size(), " ", second::size());
+  return 0;
+}
+// expect: 23 14, 5 6, 7 8
+// expect: 1 2, 3 4, 5 6
+//--- file: other.kpp
+i32 F::size() { return 5; }
+i32 F2::size() { return 6; }
+//--- step: a class declared in the class
+struct Plain
+{
+  i32 size() const;
+  struct Inner;
+  i32 kept = 3;
+};
+struct Other
+{
+  i32 size() const;
+  struct Inner;
+  i32 kept = 4;
+};
+using A = Other;
+using A2 = Plain;
+i32 A::size() const { return this.kept + 10; }
+i32 A2::size() const { return this.kept + 20; }
+using B = Other;
+using B2 = Plain;
+struct B::Inner { i32 value = 5; };
+struct B2::Inner { i32 value = 6; };
+template<typename T> struct Row { i32 size() const; };
+template<> struct Row<i32> { i32 size() const; };
+template<> struct Row<u32> { i32 size() const; };
+using C = i32;
+using C2 = u32;
+i32 Row<C>::size() const { return 7; }
+i32 Row<C2>::size() const { return 8; }
+struct Holder { struct Deep { i32 size() const; }; };
+struct Another { struct Deep { i32 size() const; }; };
+using D = Holder;
+using D2 = Another;
+using Through = D;
+i32 Through::Deep::size() const { return 1; }
+i32 D2::Deep::size() const { return 2; }
+enum class Way : u8
+{
+  { North, South }
+  i32 code() const;
+};
+enum class Side : u8
+{
+  { Left, Right }
+  i32 code() const;
+};
+using E = Way;
+using E2 = Side;
+i32 E::code() const { return 3; }
+i32 E2::code() const { return 4; }
+namespace first { i32 size(); }
+namespace second { i32 size(); }
+namespace F = first;
+namespace F2 = second;
+i32 main()
+{
+  std::println(Plain().size(), " ", Other().size(), ", ", Plain::Inner().value, " ", Other::Inner().value, ", ", Row<i32>().size(), " ", Row<u32>().size());
+  std::println(Holder::Deep().size(), " ", Another::Deep().size(), ", ", Way::North.code(), " ", Side::Left.code(), ", ", first::size(), " ", second::size());
+  return 0;
+}
+// expect: 23 14, 6 5, 7 8
+// expect: 1 2, 3 4, 5 6
+//--- file: other.kpp
+i32 F::size() { return 5; }
+i32 F2::size() { return 6; }
+//--- step: a specialization by its arguments
+struct Plain
+{
+  i32 size() const;
+  struct Inner;
+  i32 kept = 3;
+};
+struct Other
+{
+  i32 size() const;
+  struct Inner;
+  i32 kept = 4;
+};
+using A = Other;
+using A2 = Plain;
+i32 A::size() const { return this.kept + 10; }
+i32 A2::size() const { return this.kept + 20; }
+using B = Other;
+using B2 = Plain;
+struct B::Inner { i32 value = 5; };
+struct B2::Inner { i32 value = 6; };
+template<typename T> struct Row { i32 size() const; };
+template<> struct Row<i32> { i32 size() const; };
+template<> struct Row<u32> { i32 size() const; };
+using C = u32;
+using C2 = i32;
+i32 Row<C>::size() const { return 7; }
+i32 Row<C2>::size() const { return 8; }
+struct Holder { struct Deep { i32 size() const; }; };
+struct Another { struct Deep { i32 size() const; }; };
+using D = Holder;
+using D2 = Another;
+using Through = D;
+i32 Through::Deep::size() const { return 1; }
+i32 D2::Deep::size() const { return 2; }
+enum class Way : u8
+{
+  { North, South }
+  i32 code() const;
+};
+enum class Side : u8
+{
+  { Left, Right }
+  i32 code() const;
+};
+using E = Way;
+using E2 = Side;
+i32 E::code() const { return 3; }
+i32 E2::code() const { return 4; }
+namespace first { i32 size(); }
+namespace second { i32 size(); }
+namespace F = first;
+namespace F2 = second;
+i32 main()
+{
+  std::println(Plain().size(), " ", Other().size(), ", ", Plain::Inner().value, " ", Other::Inner().value, ", ", Row<i32>().size(), " ", Row<u32>().size());
+  std::println(Holder::Deep().size(), " ", Another::Deep().size(), ", ", Way::North.code(), " ", Side::Left.code(), ", ", first::size(), " ", second::size());
+  return 0;
+}
+// expect: 23 14, 6 5, 8 7
+// expect: 1 2, 3 4, 5 6
+//--- file: other.kpp
+i32 F::size() { return 5; }
+i32 F2::size() { return 6; }
+//--- step: through a second alias
+struct Plain
+{
+  i32 size() const;
+  struct Inner;
+  i32 kept = 3;
+};
+struct Other
+{
+  i32 size() const;
+  struct Inner;
+  i32 kept = 4;
+};
+using A = Other;
+using A2 = Plain;
+i32 A::size() const { return this.kept + 10; }
+i32 A2::size() const { return this.kept + 20; }
+using B = Other;
+using B2 = Plain;
+struct B::Inner { i32 value = 5; };
+struct B2::Inner { i32 value = 6; };
+template<typename T> struct Row { i32 size() const; };
+template<> struct Row<i32> { i32 size() const; };
+template<> struct Row<u32> { i32 size() const; };
+using C = u32;
+using C2 = i32;
+i32 Row<C>::size() const { return 7; }
+i32 Row<C2>::size() const { return 8; }
+struct Holder { struct Deep { i32 size() const; }; };
+struct Another { struct Deep { i32 size() const; }; };
+using D = Another;
+using D2 = Holder;
+using Through = D;
+i32 Through::Deep::size() const { return 1; }
+i32 D2::Deep::size() const { return 2; }
+enum class Way : u8
+{
+  { North, South }
+  i32 code() const;
+};
+enum class Side : u8
+{
+  { Left, Right }
+  i32 code() const;
+};
+using E = Way;
+using E2 = Side;
+i32 E::code() const { return 3; }
+i32 E2::code() const { return 4; }
+namespace first { i32 size(); }
+namespace second { i32 size(); }
+namespace F = first;
+namespace F2 = second;
+i32 main()
+{
+  std::println(Plain().size(), " ", Other().size(), ", ", Plain::Inner().value, " ", Other::Inner().value, ", ", Row<i32>().size(), " ", Row<u32>().size());
+  std::println(Holder::Deep().size(), " ", Another::Deep().size(), ", ", Way::North.code(), " ", Side::Left.code(), ", ", first::size(), " ", second::size());
+  return 0;
+}
+// expect: 23 14, 6 5, 8 7
+// expect: 2 1, 3 4, 5 6
+//--- file: other.kpp
+i32 F::size() { return 5; }
+i32 F2::size() { return 6; }
+//--- step: an enumeration
+struct Plain
+{
+  i32 size() const;
+  struct Inner;
+  i32 kept = 3;
+};
+struct Other
+{
+  i32 size() const;
+  struct Inner;
+  i32 kept = 4;
+};
+using A = Other;
+using A2 = Plain;
+i32 A::size() const { return this.kept + 10; }
+i32 A2::size() const { return this.kept + 20; }
+using B = Other;
+using B2 = Plain;
+struct B::Inner { i32 value = 5; };
+struct B2::Inner { i32 value = 6; };
+template<typename T> struct Row { i32 size() const; };
+template<> struct Row<i32> { i32 size() const; };
+template<> struct Row<u32> { i32 size() const; };
+using C = u32;
+using C2 = i32;
+i32 Row<C>::size() const { return 7; }
+i32 Row<C2>::size() const { return 8; }
+struct Holder { struct Deep { i32 size() const; }; };
+struct Another { struct Deep { i32 size() const; }; };
+using D = Another;
+using D2 = Holder;
+using Through = D;
+i32 Through::Deep::size() const { return 1; }
+i32 D2::Deep::size() const { return 2; }
+enum class Way : u8
+{
+  { North, South }
+  i32 code() const;
+};
+enum class Side : u8
+{
+  { Left, Right }
+  i32 code() const;
+};
+using E = Side;
+using E2 = Way;
+i32 E::code() const { return 3; }
+i32 E2::code() const { return 4; }
+namespace first { i32 size(); }
+namespace second { i32 size(); }
+namespace F = first;
+namespace F2 = second;
+i32 main()
+{
+  std::println(Plain().size(), " ", Other().size(), ", ", Plain::Inner().value, " ", Other::Inner().value, ", ", Row<i32>().size(), " ", Row<u32>().size());
+  std::println(Holder::Deep().size(), " ", Another::Deep().size(), ", ", Way::North.code(), " ", Side::Left.code(), ", ", first::size(), " ", second::size());
+  return 0;
+}
+// expect: 23 14, 6 5, 8 7
+// expect: 2 1, 4 3, 5 6
+//--- file: other.kpp
+i32 F::size() { return 5; }
+i32 F2::size() { return 6; }
+//--- step: a namespace, in another file
+struct Plain
+{
+  i32 size() const;
+  struct Inner;
+  i32 kept = 3;
+};
+struct Other
+{
+  i32 size() const;
+  struct Inner;
+  i32 kept = 4;
+};
+using A = Other;
+using A2 = Plain;
+i32 A::size() const { return this.kept + 10; }
+i32 A2::size() const { return this.kept + 20; }
+using B = Other;
+using B2 = Plain;
+struct B::Inner { i32 value = 5; };
+struct B2::Inner { i32 value = 6; };
+template<typename T> struct Row { i32 size() const; };
+template<> struct Row<i32> { i32 size() const; };
+template<> struct Row<u32> { i32 size() const; };
+using C = u32;
+using C2 = i32;
+i32 Row<C>::size() const { return 7; }
+i32 Row<C2>::size() const { return 8; }
+struct Holder { struct Deep { i32 size() const; }; };
+struct Another { struct Deep { i32 size() const; }; };
+using D = Another;
+using D2 = Holder;
+using Through = D;
+i32 Through::Deep::size() const { return 1; }
+i32 D2::Deep::size() const { return 2; }
+enum class Way : u8
+{
+  { North, South }
+  i32 code() const;
+};
+enum class Side : u8
+{
+  { Left, Right }
+  i32 code() const;
+};
+using E = Side;
+using E2 = Way;
+i32 E::code() const { return 3; }
+i32 E2::code() const { return 4; }
+namespace first { i32 size(); }
+namespace second { i32 size(); }
+namespace F = second;
+namespace F2 = first;
+i32 main()
+{
+  std::println(Plain().size(), " ", Other().size(), ", ", Plain::Inner().value, " ", Other::Inner().value, ", ", Row<i32>().size(), " ", Row<u32>().size());
+  std::println(Holder::Deep().size(), " ", Another::Deep().size(), ", ", Way::North.code(), " ", Side::Left.code(), ", ", first::size(), " ", second::size());
+  return 0;
+}
+// expect: 23 14, 6 5, 8 7
+// expect: 2 1, 4 3, 6 5
+//--- file: other.kpp
+i32 F::size() { return 5; }
+i32 F2::size() { return 6; }
+//--- step: all of them back
+struct Plain
+{
+  i32 size() const;
+  struct Inner;
+  i32 kept = 3;
+};
+struct Other
+{
+  i32 size() const;
+  struct Inner;
+  i32 kept = 4;
+};
+using A = Plain;
+using A2 = Other;
+i32 A::size() const { return this.kept + 10; }
+i32 A2::size() const { return this.kept + 20; }
+using B = Plain;
+using B2 = Other;
+struct B::Inner { i32 value = 5; };
+struct B2::Inner { i32 value = 6; };
+template<typename T> struct Row { i32 size() const; };
+template<> struct Row<i32> { i32 size() const; };
+template<> struct Row<u32> { i32 size() const; };
+using C = i32;
+using C2 = u32;
+i32 Row<C>::size() const { return 7; }
+i32 Row<C2>::size() const { return 8; }
+struct Holder { struct Deep { i32 size() const; }; };
+struct Another { struct Deep { i32 size() const; }; };
+using D = Holder;
+using D2 = Another;
+using Through = D;
+i32 Through::Deep::size() const { return 1; }
+i32 D2::Deep::size() const { return 2; }
+enum class Way : u8
+{
+  { North, South }
+  i32 code() const;
+};
+enum class Side : u8
+{
+  { Left, Right }
+  i32 code() const;
+};
+using E = Way;
+using E2 = Side;
+i32 E::code() const { return 3; }
+i32 E2::code() const { return 4; }
+namespace first { i32 size(); }
+namespace second { i32 size(); }
+namespace F = first;
+namespace F2 = second;
+i32 main()
+{
+  std::println(Plain().size(), " ", Other().size(), ", ", Plain::Inner().value, " ", Other::Inner().value, ", ", Row<i32>().size(), " ", Row<u32>().size());
+  std::println(Holder::Deep().size(), " ", Another::Deep().size(), ", ", Way::North.code(), " ", Side::Left.code(), ", ", first::size(), " ", second::size());
+  return 0;
+}
+// expect: 13 24, 5 6, 7 8
+// expect: 1 2, 3 4, 5 6
+//--- file: other.kpp
+i32 F::size() { return 5; }
+i32 F2::size() { return 6; }
