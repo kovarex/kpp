@@ -1,0 +1,95 @@
+// spec: a `when` in a generic lambda of a function template is decided for each call of the lambda in each instance of the template: by the function's parameter, the lambda's, or both (design.md 19)
+// found 2026-12-29: each such `when` was the error "a when condition is a constant expression, as if constexpr's (design.md 19)", as the template's own walk of a call `run(1)` knows the lambda's parameter alone
+template <i64 N> struct Num { static constexpr i64 value = N; };
+// The function's own parameter decides.
+template <typename T> constexpr i64 ofTheFunction(T given)
+{
+  auto run = [=](auto z)
+  {
+    when (sizeof(T) > 2) const i64 more = 3;
+    when (sizeof(T) <= 2) const i64 more = 5;
+    return more * 100 + i64(z) * 10 + i64(given);
+  };
+  return run(1);
+}
+// The lambda's, and both together.
+template <typename T> constexpr i64 ofTheCall(T given)
+{
+  auto run = [=](auto z)
+  {
+    when (sizeof(z) > 2) using Taken = i64;
+    when (sizeof(z) <= 2) using Taken = i16;
+    when (sizeof(T) + sizeof(z) > 5) const i64 more = 3;
+    when (sizeof(T) + sizeof(z) <= 5) const i64 more = 5;
+    return (more * 10 + i64(sizeof(Taken))) * 100 + i64(z) * 10 + i64(given);
+  };
+  return run(1) * 100000 + run(i8(2));
+}
+// In a lambda in it, in a member template of a class template, in a loop's body.
+template <typename T> struct Holder
+{
+  T held;
+  template <typename U> constexpr i64 use(U given) const
+  {
+    auto outer = [=, &this](auto y)
+    {
+      when (sizeof(U) > 2) const i64 more = 3;
+      when (sizeof(U) <= 2) const i64 more = 5;
+      auto inner = [=](auto z)
+      {
+        when (sizeof(T) > sizeof(y)) const i64 most = 7;
+        when (sizeof(T) <= sizeof(y)) const i64 most = 9;
+        return (most * 10 + more) * 10 + i64(z);
+      };
+      return inner(given) * 10 + i64(this.held);
+    };
+    return outer(1) * 100000 + outer(i8(2));
+  }
+};
+template <typename T> i64 each()
+{
+  auto run = [](auto z)
+  {
+    i64 sum = 0;
+    for constexpr (typename E : types<i8, i32>)
+    {
+      when (sizeof(E) > sizeof(T)) const i64 more = 3;
+      when (sizeof(E) <= sizeof(T)) const i64 more = 5;
+      sum = sum * 10 + more;
+    }
+    return sum * 10 + i64(z);
+  };
+  return run(1);
+}
+// In a constant also where no template is around: a generic lambda of a plain function, and the body of a `for constexpr`.
+constexpr i64 looped()
+{
+  i64 sum = 0;
+  for constexpr (typename T : types<i8, i32, i16>)
+  {
+    when (sizeof(T) > 2) const i64 more = 3;
+    when (sizeof(T) <= 2) const i64 more = 5;
+    sum = sum * 10 + more;
+  }
+  return sum;
+}
+constexpr i64 plain()
+{
+  auto run = [](auto z)
+  {
+    when (sizeof(z) > 2) const i64 more = 3;
+    when (sizeof(z) <= 2) const i64 more = 5;
+    return more * 10 + i64(z);
+  };
+  return run(1) * 100 + run(i8(2));
+}
+i32 main()
+{
+  std::println("function ", ofTheFunction(4), " ", ofTheFunction(i8(4)), " ", Num<ofTheFunction(4)>::value, " ", Num<ofTheFunction(i8(4))>::value);
+  std::println("call     ", ofTheCall(4), " ", ofTheCall(i8(4)), " ", Num<ofTheCall(4)>::value, " ", Num<ofTheCall(i8(4))>::value);
+  std::println("holder   ", Holder<i32>{6}.use(4), " ", Holder<i8>{6}.use(4), " ", Holder<i32>{6}.use(i8(4)), " ", Num<Holder<i32>{6}.use(4)>::value);
+  std::println("each     ", each<i8>(), " ", each<i64>());
+  std::println("looped   ", looped(), " ", Num<looped()>::value);
+  std::println("plain    ", plain(), " ", Num<plain()>::value);
+  return 0;
+}
