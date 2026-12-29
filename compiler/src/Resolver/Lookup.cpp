@@ -2172,13 +2172,23 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
   // 2026-12-23 both names found it: with `struct T { ... };` in the program, `T` in `template<typename U> i32 Box<U>::count
   // = i32(sizeof(T));` was the argument of `template<typename T> struct Box`, silently.
   // (Looked for once, and only where a parameter is found or the search comes to a class: most names are neither.)
+  // Or the name is in the base clause of a member class defined so, or in its alignment, which are looked up from around the class
+  // (pushHeaderNames: the names of its header are locals there): the class. Until 2026-12-29 the template's names were found there
+  // too: `template<typename Head> struct Row<Head>::Inner : Number<sizeof(First)>` took the First of `template<typename First>
+  // struct Row` before the program's, silently.
   const Decl* definitionAround = nullptr;
-  bool definitionKnown = !locals || renamedHeaders.empty();
+  bool definitionKnown = !locals || (renamedHeaders.empty() && !anyHeaderParams);
   auto renamedIn = [&]
   {
     if (!definitionKnown)
     {
       definitionKnown = true;
+      const Scope* own = locals->code && locals->code->kind == NodeKind::ClassDecl ? locals->code->ownScope : nullptr;
+      const Scope* inside = own && !own->headerParams.empty() ? context : nullptr;
+      while (inside && inside != own)
+        inside = inside->parent;
+      if (own && !own->headerParams.empty() && !inside)
+        return definitionAround = locals->code;
       definitionAround = outsideDefinitionAround(locals->code);
       if (definitionAround && !renamedHeaders.count(definitionAround->templateParams[0]))
         definitionAround = nullptr;
@@ -2189,6 +2199,11 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
   {
     if (!anyHeaderParams && !renamedIn())
       return false;
+    if (const Decl* definition = renamedIn(); definition && definition->kind == NodeKind::ClassDecl)
+    {
+      const Span<Decl*> params = effectiveParams(const_cast<Decl*>(definition));
+      return std::find(params.begin(), params.end(), param) != params.end() && parameterByHeader(definition->ownScope, symbol, nullptr) != param;
+    }
     for (Scope* s = context; s; s = s->parent)
     {
       if (!s->headerParams.empty() && !renamedIn())
