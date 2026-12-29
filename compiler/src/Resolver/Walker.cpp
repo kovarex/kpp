@@ -6150,7 +6150,8 @@ auto GlobalScope::Impl::Walker::noteNamingClass(Node* n, const QualifiedName& na
   --written.name.parts.count;
   const Ty* q = typeOf(written.name.parts.empty() ? name.typeQualifier : &written);
   q = q && q->isKnown() ? types.unqualified(types.stripRef(q)) : nullptr;
-  if (q && q->kind == TyKind::Class)
+  // (one that the arguments decide too, `Super::Any` of `using Super = Base<T>;`: Impl::accessOf)
+  if (q && (q->kind == TyKind::Class || q->kind == TyKind::DependentMember))
     nameThrough(n, l.decl, q);
 }
 
@@ -25613,6 +25614,9 @@ auto GlobalScope::Impl::writtenThroughArguments(Decl* c) -> std::vector<WrittenP
     }
     else if (!dependent)
       dependent = !static_cast<Expr*>(n)->ty || types.isDependent(static_cast<Expr*>(n)->ty);
+    // (what is named through an alias that the class declares, `i32 cells[Super::LIMIT];` with `using Super = Base<T>;`: a constant of each
+    // instance's Super, whose access that instance's class is asked)
+    dependent = dependent || (member && (decided || decidedByArguments(n, scope, &own)));
     if (dependent || decided)
       parts.push_back({code, n, scope, member && dependent, held && dependent, judged, pack, walked && dependent, place, dependent ? compound : uint8_t(0)});
   };
