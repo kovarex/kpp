@@ -6630,6 +6630,16 @@ auto GlobalScope::Impl::closureCallOf(const FunctionDecl* f) -> ClosureCall*
   return it == closureCallsByDecl.end() ? nullptr : it->second;
 }
 
+// Whether the headers of two function templates with as many parameters say no more than that: types alone, in both.
+static bool plainHeaders(const FunctionDecl* a, const FunctionDecl* b)
+{
+  for (size_t i = 0; i < a->templateParams.size(); ++i)
+    for (const auto* p = static_cast<const TemplateParamDecl*>(a->templateParams[i]); const FunctionDecl* f : {a, b})
+      if (const auto* q = static_cast<const TemplateParamDecl*>(f->templateParams[i]); !q->isType || q->isPack != p->isPack || !q->innerParams.empty())
+        return false;
+  return true;
+}
+
 auto GlobalScope::Impl::sameFunction(FunctionDecl* a, FunctionDecl* b, bool anyScope) -> bool
 {
   if (a == b)
@@ -6665,13 +6675,14 @@ auto GlobalScope::Impl::sameFunction(FunctionDecl* a, FunctionDecl* b, bool anyS
   const Ty* const type = matchedType(a);
   if (typeAs(b, a) != type)
     return false;
-  // (nor are two of which an expression or a value of the template's parameters that decides a part of the type says something else)
-  if (Decl* const cls = owningClassOf(a); !a->templateParams.empty() && mentionsUnknown(type) && cls == owningClassOf(b) &&
-                                          writtenDifference(a, cls, type, false) != writtenDifference(b, cls, type, false))
-    return false;
-  // (nor are two whose constraints say something else, one of them a declaration: definesDeclaration)
-  return !(constrained(a) || constrained(b)) || owningClassOf(a) != owningClassOf(b) || a->parent != b->parent ||
-         writtenConstraint(a->templateParams, 0, a->requiresClause, false) == writtenConstraint(b->templateParams, 0, b->requiresClause, false);
+  // Nor are two of which one is a declaration and whose types do not tell all that they write: an expression of the template's parameters
+  // says something else, the header's constants do, or the constraints ([temp.over.link] 5 to 7).
+  Decl* const cls = owningClassOf(a);
+  if (cls != owningClassOf(b) || (a->templateParams.empty() && effectiveParams(cls).empty()) ||
+      (tellsAll(type) && plainHeaders(a, b) && !constrained(a) && !constrained(b) && !((writes(a) | writes(b)) & WRITES_Forming)))
+    return true;
+  const auto alike = [&](Words words) { return writtenDifference(a, cls, type, words) == writtenDifference(b, cls, type, words); };
+  return alike(Words::LastParts) || alike(Words::Meant);
 }
 
 namespace
@@ -6737,9 +6748,43 @@ namespace
       for (size_t i = first; i < params.size(); ++i)
       {
         auto* p = static_cast<TemplateParamDecl*>(params[i]);
-        out += std::string(p->isType ? "type" : "value") + (p->isPack ? "..." : "") + std::to_string(p->innerParams.size()) + of(p->valueType);
+        out += std::string(p->isType ? "type" : "value") + (p->isPack ? "..." : "") + std::to_string(p->innerParams.size());
+        if (!p->innerParams.empty()) // (`template <typename X, X V> class Op`: names of its own)
+        {
+          const auto around = places;
+          placeParams(p->innerParams);
+          out += ofParams(p->innerParams, 0);
+          places = around;
+        }
+        out += of(p->valueType);
       }
       return out;
+    }
+
+    // Whether the type written as n says something that t, the type that it is, does not tell: an expression of the parameters, whatever its
+    // type is (`decltype(void(v.count))`), or a member of one that an alias template leaves out (`std::VoidT<typename T::Own>`).
+    bool saysMore(Node* n, const Ty* t)
+    {
+      const auto ofParameter = [this](const QualifiedName& q)
+      { return !q.global && !q.typeQualifier && !q.empty() && (places.count(q.parts[0].symbol) || (ofTemplate && isClass(q.parts[0]))); };
+      const std::function<bool(const Ty*)> holdsMember = [&](const Ty* part)
+      { return part && (part->kind == TyKind::DependentMember || holdsMember(part->inner) || std::any_of(part->args.begin(), part->args.end(), holdsMember)); };
+      const bool told = holdsMember(t);
+      bool more = false;
+      const auto inOperand = [&](Node* x)
+      {
+        more = more || (x->kind == NodeKind::ThisExpr && ofTemplate) || (x->kind == NodeKind::NameExpr && ofParameter(static_cast<NameExpr*>(x)->name)) ||
+               (x->kind == NodeKind::NamedType && ofParameter(static_cast<NamedType*>(x)->name));
+      };
+      if (n)
+        forEachNode(n, [&](Node* x)
+        {
+          if (Expr* operand = x->kind == NodeKind::DecltypeType ? static_cast<DecltypeType*>(x)->expr : nullptr)
+            forEachNode(operand, inOperand);
+          else if (const auto* q = x->kind == NodeKind::NamedType && !told ? &static_cast<NamedType*>(x)->name : nullptr)
+            more = more || (q->parts.size() > 1 && ofParameter(*q));
+        });
+      return more;
     }
 
     bool isClass(const NamePart& part)
@@ -6814,6 +6859,7 @@ namespace
 
     uint32_t thisType = UINT32_MAX;
     uint32_t className = UINT32_MAX - 1;
+    bool ofTemplate = false; // (its class is a template's)
     bool qualified = true;
     const Subst* arguments = nullptr; // (its class's parameters as the types of an instance: writtenAlike)
     std::function<const Decl*(const QualifiedName&)> declared; // (what another name names, for one that says it by its declaration)
@@ -6867,7 +6913,7 @@ auto GlobalScope::Impl::toldInText(Node* n, const TypeContext& ctx) -> const Ty*
   }
   else
     t = convertType(static_cast<Type*>(n), ctx, 0);
-  return t && !mentionsUnknown(t) && !mentionsUntold(t) ? t : nullptr;
+  return t && tellsAll(t) ? t : nullptr;
 }
 
 auto GlobalScope::Impl::withComputedNamed(const Ty* t, Node* n, Decl* d, const Subst& s, Decl* of) -> const Ty*
@@ -6961,7 +7007,7 @@ auto GlobalScope::Impl::writtenAlike(FunctionDecl* a, const Subst* ofA, Function
                                             { return static_cast<TemplateParamDecl*>(p)->isType && static_cast<TemplateParamDecl*>(p)->valueType; });
   };
   // (its type, where that does not tell a parameter's or its result)
-  auto open = [](const Ty* t) { return mentionsUnknown(t) || mentionsUntold(t); };
+  auto open = [](const Ty* t) { return !tellsAll(t); };
   auto untold = [&](FunctionDecl* f, const Subst* of) -> const Ty*
   {
     const Ty* t = f->templateParams.empty() ? nullptr : declaredTypeOf(f, of && !of->pairs.empty() ? of : nullptr, 0);
@@ -7006,15 +7052,16 @@ auto GlobalScope::Impl::writtenAlike(FunctionDecl* a, const Subst* ofA, Function
   return written(a, ofA, typeOfA) == written(b, ofB, typeOfB);
 }
 
-auto GlobalScope::Impl::writtenDifference(const FunctionDecl* f, Decl* cls, const Ty* type, bool qualified) -> std::string
+auto GlobalScope::Impl::writtenDifference(FunctionDecl* f, Decl* cls, const Ty* type, Words words) -> std::string
 {
   // (a definition outside the class has the class's parameters before its own: typeAs)
   Span<Decl*> shared = cls ? effectiveParams(cls) : Span<Decl*>{};
   const bool outside = cls && f->parent != cls;
   const size_t first = outside ? std::min(shared.size(), f->templateParams.size()) : 0;
   WrittenNames names;
-  names.qualified = qualified;
+  names.qualified = words != Words::LastParts;
   names.thisType = symThisType;
+  names.ofTemplate = !shared.empty();
   if (!outside)
     names.placeParams(shared);
   names.placeParams(f->templateParams);
@@ -7033,17 +7080,31 @@ auto GlobalScope::Impl::writtenDifference(const FunctionDecl* f, Decl* cls, cons
   }
   for (Decl* p : f->params)
     names.place(static_cast<ParamDecl*>(p)->name);
+  LocalStack locals = words == Words::Meant ? constraintLocals(f, true) : LocalStack(f);
+  const TypeContext ctx = contextOf(f, locals, nullptr);
+  if (words == Words::Meant)
+  {
+    names.declared = [&](const QualifiedName& q) { return namedInText(q, f, locals); };
+    names.told = [&](Node* n)
+    {
+      const Ty* t = toldInText(n, ctx);
+      return t && !types.isDependent(t) && !names.saysMore(n, t) ? t : nullptr;
+    };
+  }
   std::string out = names.ofParams(f->templateParams, first);
   Expr* clause = f->requiresClause;
   if (f->classRequires)
     clause = f->classRequires == 2 ? static_cast<BinaryExpr*>(clause)->rhs : nullptr;
   out += names.of(clause);
-  const bool known = type && type->kind == TyKind::Function;
-  if (!known || mentionsUnknown(type->inner))
-    out += names.of(f->trailingReturn ? f->trailingReturn : f->returnType ? f->returnType : f->name.last().convType);
+  const bool known = type && type->kind == TyKind::Function && type->args.size() == f->params.size();
+  auto add = [&](Type* written, const Ty* t)
+  {
+    if (!t || !tellsAll(t) || names.saysMore(written, t))
+      out += names.of(written);
+  };
+  add(f->trailingReturn ? f->trailingReturn : f->returnType ? f->returnType : f->name.last().convType, known ? type->inner : nullptr);
   for (size_t i = 0; i < f->params.size(); ++i)
-    if (!known || type->args.size() != f->params.size() || mentionsUnknown(type->args[i]))
-      out += names.of(static_cast<ParamDecl*>(f->params[i])->type);
+    add(static_cast<ParamDecl*>(f->params[i])->type, known ? type->args[i] : nullptr);
   return out;
 }
 
@@ -7080,13 +7141,13 @@ auto GlobalScope::Impl::definesDeclaration(FunctionDecl* def, FunctionDecl* decl
   if (others.empty())
     return true;
   const Ty* type = matchedType(declaration);
-  for (bool qualified : {true, false})
+  for (Words words : {Words::Qualified, Words::LastParts, Words::Meant})
   {
-    std::string written = writtenDifference(def, cls, type, qualified);
-    bool own = writtenDifference(declaration, cls, type, qualified) == written;
-    bool another = std::any_of(others.begin(), others.end(), [&](FunctionDecl* o) { return writtenDifference(o, cls, type, qualified) == written; });
+    std::string written = writtenDifference(def, cls, type, words);
+    bool own = writtenDifference(declaration, cls, type, words) == written;
+    bool another = std::any_of(others.begin(), others.end(), [&](FunctionDecl* o) { return writtenDifference(o, cls, type, words) == written; });
     if (own || another)
-      return own && (qualified || !another); // (two alike to the last name are one function declared twice)
+      return own && (words != Words::LastParts || !another); // (two alike to the last name are one function declared twice)
   }
   return false;
 }
@@ -7129,7 +7190,7 @@ auto GlobalScope::Impl::definesAgain(FunctionDecl* a, FunctionDecl* b, Decl* cls
     type = settledType(type);
     other = settledType(substitute(other, alike));
   }
-  return type && type == other && writtenDifference(a, cls, type, true) == writtenDifference(b, cls, type, true);
+  return type && type == other && writtenDifference(a, cls, type, Words::Qualified) == writtenDifference(b, cls, type, Words::Qualified);
 }
 
 auto GlobalScope::Impl::repeatedFunctions(std::vector<FunctionDecl*>& definitions, const std::vector<FunctionDecl*>& templates, Decl* cls, Repeats& out)
