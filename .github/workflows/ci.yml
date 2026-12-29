@@ -1348,6 +1348,11 @@ jobs:
       - name: a large program's C import
         run: python3 compiler/tests/early_import.py
 
+      # Two C++ files whose paths differ only in the case of letters (tests/case_names.py), which no checkout on Windows holds:
+      # an error of their conversion.
+      - name: a conversion's names that differ in case
+        run: python3 compiler/tests/case_names.py
+
       # When a project's build links (tests/project_links.py): only where an object, a library or the link itself changed
       # since the program's last link, whichever build changed it.
       - name: a project's links

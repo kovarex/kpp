@@ -56,10 +56,22 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
         ++convertErrors;
       }
     }
-    std::map<std::string, const ConvertInput*> keyed;
+    std::map<std::string, const ConvertInput*> keyed, pathed;
     for (const ConvertInput& in : inputs)
       if (!convertErrors && in.parsed && !in.parsed->isImported && in.path.string().rfind("<", 0) != 0)
       {
+        // (Two files whose paths differ only in the case of letters, which Linux tells apart: pathKeyOf, by which a file is
+        // found here, takes them for one, as Windows does, and one of them was left out of the conversion, silently.)
+        auto [same, first] = pathed.emplace(pathKeyOf(in.path), &in);
+        if (std::error_code ec; !first && same->second->path != in.path && !std::filesystem::equivalent(same->second->path, in.path, ec))
+        {
+          fprintf(stderr,
+                  "%s: error: the path of this file and that of %s differ only in the case of letters, and the converter takes them for "
+                  "one, as Windows does: one of the two would be left out; rename one, or leave it out (--exclude)\n",
+                  in.path.generic_string().c_str(), same->second->path.generic_string().c_str());
+          ++convertErrors;
+          continue;
+        }
         auto [other, added] = keyed.emplace(relativeTo(in.path, rootKeys), &in);
         if (!added && pathKeyOf(other->second->path) != pathKeyOf(in.path))
         {
