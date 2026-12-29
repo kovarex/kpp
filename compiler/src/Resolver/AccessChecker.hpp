@@ -911,6 +911,12 @@
   };
   static thread_local std::vector<TypeInProgress> typesInProgress;
   static thread_local int cycleCutAt;
+  // A lookup's guard cuts it short (lookupCuts): what it asks for began at that level, 0 where another thread decides that it is cut.
+  static void cutLookup(int level)
+  {
+    ++lookupCuts;
+    lookupCutAt = std::min(lookupCutAt, level);
+  }
 
   // A static member's value for a class instance's arguments, kept: a template recursion asks for
   // the same ones over and over. Only values that were found; while a static_assert is checked, under a key of its own,

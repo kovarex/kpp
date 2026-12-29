@@ -1,0 +1,33 @@
+// spec: a chain of class template instances, each naming two members of the one before in its base's arguments, whose end lacks one of them is an error at once: a base that is not known is worked out once too
+// found counting how often the bases of Eigen's classes are worked out (2026-12-29): with only the known ones kept, this chain of 30 had not ended after 20 s
+// error: a_chain_of_instances_whose_end_lacks_a_member_is_an_error_at_once.kpp:21: error: Level<0> has no member 'First' (in N = 1)
+template<typename A, typename B>
+struct Mix
+{
+  using First = A;
+  using Second = B;
+  enum { same = 0 };
+};
+
+template<typename A>
+struct Mix<A, A>
+{
+  using First = A;
+  using Second = A;
+  enum { same = 1 };
+};
+
+template<i32 N>
+struct Level : Mix<typename Level<N - 1>::First, typename Level<N - 1>::Second> {};
+
+template<>
+struct Level<0>
+{
+  using Firts = i32;
+  using Second = i32;
+};
+
+int main()
+{
+  return i32(Level<30>::same);
+}

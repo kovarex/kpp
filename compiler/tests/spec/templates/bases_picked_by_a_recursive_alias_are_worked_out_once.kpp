@@ -1,0 +1,48 @@
+// spec: the bases of a class are worked out once, also where its base clause goes through a member type that asks for the same one of another instance (`using Type = typename Indices<T, N - 1, T(N - 1), indices...>::Type;`, as every recursion through class templates does): 40 classes, each with the size of the one before in its base clause, compile at once; clang prints the same
+// found by checking a converted Unreal Engine program with the change that keeps the bases of classes: not kept for 9,800 of its classes (`TTuple<K, V> : TTupleBase<TMakeIntegerSequence<uint32, 2>, K, V>`), they were read anew by each asker, twice for each class on the way, and 14 classes of this chain took 25 s (0.1 s)
+template<typename T, T... indices>
+struct Sequence
+{
+};
+
+template<typename T, u64 N, T... indices>
+struct Indices
+{
+  using Type = typename Indices<T, N - 1, T(N - 1), indices...>::Type;
+};
+
+template<typename T, T... indices>
+struct Indices<T, 0, indices...>
+{
+  using Type = Sequence<T, indices...>;
+};
+
+template<typename Of, u64 size>
+struct Room;
+
+template<u32... indices, u64 size>
+struct Room<Sequence<u32, indices...>, size>
+{
+  u64 before = (u64(indices) + ...) + size;
+};
+
+template<i32 N>
+struct Level : Room<typename Indices<u32, 3>::Type, sizeof(Level<N - 1>)>
+{
+  i32 own = N;
+};
+
+template<>
+struct Level<0>
+{
+  i32 own = 0;
+};
+
+int main()
+{
+  Level<1> first;
+  Level<40> last;
+  std::println(first.before, " ", first.own, " ", sizeof(first));
+  std::println(last.before, " ", last.own, " ", sizeof(last));
+  return 0;
+}

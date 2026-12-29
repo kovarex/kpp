@@ -198,11 +198,16 @@
   // like `Ts...` expands to (`struct Overload : Ts...` with Ts = (F, G) has the bases F and G).
   std::vector<const Ty*> baseInstances(Type* b, const TypeContext& ctx, int depth);
   // The direct bases of class type t, whose class's scope is cls, under t's arguments (baseInstances of each written
-  // base, in order): for a t whose arguments are known, computed once per (t, cls) as a cached answer is
-  // (CachedEvaluation: as if asked from the top, kept only when nothing tripped or was cut from outside, what it read
-  // replayed to each asker), a static_assert's (exactLayoutOnly) as its own. Deduction against a class
-  // template's pattern walks the argument's bases for every candidate (instantiationsOfBase): converting each base anew
-  // was four fifths of the front end's samples converting Unreal's Core (2026-11-30).
+  // base, in order): computed once per (t, cls) as a cached answer is (CachedEvaluation: as if asked from the top, what it
+  // read replayed to each asker), a static_assert's (exactLayoutOnly) as its own. Not kept: one that tripped or was cut from
+  // outside, as one of its lookups may be (lookupCutAt); and before the index is complete, or in a function,
+  // that of a type which depends on a template's parameters or has a part that is not known. A base that is not known is
+  // kept as such: in a chain of instances, each of which names two members of the one before in its base clause, each would
+  // compute the one before twice as often (`struct Level : Mix<typename Level<N - 1>::First, typename Level<N - 1>::Second>`
+  // whose Level<0> has no First). Deduction against a class template's pattern walks the argument's bases for every
+  // candidate (instantiationsOfBase): converting each base anew was four fifths of the front end's samples converting
+  // Unreal's Core (2026-11-30). A template's own walk asks for the bases of its classes at each member that it names: until
+  // 2026-12-29 they were converted anew each time, those of one class 1,188 times in a program of Eigen's.
   std::vector<const Ty*> directBaseInstances(const Ty* t, Scope* cls, int depth);
   struct DirectBases
   {

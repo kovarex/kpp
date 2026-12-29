@@ -194,6 +194,7 @@ struct Scope
   // 0 not asked yet, 1 none is, 2 one is or may be.
   std::atomic<uint8_t> closedMembers{0};
   std::atomic<std::thread::id> baseResolver; // who resolves them
+  int baseLevel = 0;                         // and that thread's level as it began (GlobalScope::Impl::cachedLevels), which only it asks for
   std::vector<UsingDirectiveDecl*> usingDirectives;
   std::vector<Scope*> usingScopes;
   // A namespace's named inline namespaces ([namespace.def] 7): their names are its names too, for
