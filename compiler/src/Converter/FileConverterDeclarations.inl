@@ -294,7 +294,8 @@
         // which other files include). (Until 2026-12-13 not in a named namespace, where private was no kpp: its
         // `static` went, and the name was the program's, "defined twice" beside another file's: 1,081 of Blender's
         // functions, 173 `static CLG_LogRef LOG`s.) One that a header only this file includes names stays global, its
-        // `static` gone (headerSharedNames).
+        // `static` gone (headerSharedNames), and so does a function that a header's template finds by an argument
+        // (foundByArgument).
         // (a `static` that a macro writes too: stb_truetype's STBTT_DEF, staticByMacro)
         // An operator function too, which has no name of its own: a candidate for its file's operators only, as C++
         // has it in its translation unit only (until 2026-12-02 its `static` stayed, which kpp's top level does not
@@ -309,7 +310,7 @@
             (d->kind == NodeKind::VariableDecl || d->kind == NodeKind::FunctionDecl) && (cDeclName(d).size() || operatorFunction) &&
             !(d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->name.parts.size() > 1))
         {
-          if (!operatorFunction && headerSharedNames.count(cDeclName(d)))
+          if (!operatorFunction && (headerSharedNames.count(cDeclName(d)) || (foundByArgument && foundByArgument->count(d))))
             writeShared(d);
           else
             writePrivate(d, &decls, index);

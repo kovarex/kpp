@@ -1516,8 +1516,9 @@
              (toks[after].getKind() == TokenKind::Identifier || toks[after].getKind() == TokenKind::Keyword ||
               toks[after].is(P::ColonColon) || (toks[after].is(P::LBracket) && toks[after + 1].is(P::LBracket)));
     }
-    // C++: a source file's own name that a header only it includes names (headerSharedNames) stays global, as the
-    // header's own names do: its `static` goes, as writePrivate takes it, and no `private` comes.
+    // C++: a source file's own name that a header only it includes names (headerSharedNames), and a function of its own that a
+    // header's template finds by an argument (foundByArgument), stays global, as the header's own names do: its `static` goes, as
+    // writePrivate takes it, and no `private` comes.
     void writeShared(Decl* d)
     {
       uint32_t start = 0;
@@ -1525,7 +1526,8 @@
         return;
       sharedAt.insert(start);
       dropStatic(d, start);
-      counts.add("C++ names of a source file that a header only it includes names kept global");
+      counts.add(foundByArgument && foundByArgument->count(d) ? "C++ functions of a source file that a header's template finds by an argument kept global"
+                                                              : "C++ names of a source file that a header only it includes names kept global");
     }
     // Where writePrivate or writeShared writes d (start: its first character), once; not a function's prototype (but one it
     // keeps, prototype) or a type's forward declaration, which the conversion removes.
