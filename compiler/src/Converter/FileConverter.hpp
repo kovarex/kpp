@@ -543,6 +543,27 @@
             return "::" + key;
       return key;
     }
+    // The program's other names of namespaces (`namespace fs = std::filesystem;`), by their ScopeNames keys.
+    const std::set<std::string>* namespaceAliases = nullptr;
+    // Whether key is such a name of a namespace that the conversion does not have, a library's: it knows no name in it.
+    bool namesALibrarysNamespace(const std::string& key, int depth = 0) const
+    {
+      if (!namespaceAliases || !namespaceAliases->count(key) || depth > 8)
+        return false;
+      if (auto names = scopeNames->find(key); names != scopeNames->end() && !names->second.empty())
+        return false;
+      if (!namespaceDirectives)
+        return true;
+      auto named = namespaceDirectives->find(key); // (the namespaces of the program's that it is a name of, another such name among them)
+      return named == namespaceDirectives->end() ||
+             std::all_of(named->second.begin(), named->second.end(), [&](const std::string& other) { return namesALibrarysNamespace(other, depth + 1); });
+    }
+    // The using-directives that name a library's namespace (`using namespace std::filesystem;`) in a source file's namespaces or, by
+    // std's own name, at a header's file scope: the tokens that they start at. The conversion cannot write the names that they find
+    // with the namespace, as it does those of one of the program's, so they stay, and private: C++'s translation units have them.
+    // Until 2026-12-29 one by another name that the program gives the namespace went, its names not declared, and one by std's name
+    // was every file's.
+    std::set<uint32_t> libraryDirectives;
     // Whether the range sr, after offset covered, is code of the namespace `around` (its ScopeNames key) or of one inside it, which
     // finds the names that the using-directives and declarations of the namespace's block before it bring: another block of it, or
     // a function or a class of theirs defined outside their blocks, from its own name on ([basic.lookup.unqual] 6, 7). Until
@@ -586,9 +607,13 @@
           for (; j < toks.size() && !toks[j].is(P::Semi); ++j)
             name += spelling(j);
           const std::string_view bare = std::string_view(name).substr(name.compare(0, 2, "::") == 0 ? 2 : 0);
+          if (keptNamespaceOfStd(bare) && namespaceBlocks.back() && (!isHeader() || pending.size() == 1))
+            libraryDirectives.insert(i);
           if (bare.empty() || bare == "std" || bare.compare(0, 5, "std::") == 0 || j == toks.size())
             continue;
-          if (const std::string key = namespaceNamedAt(name, toks[i].offset); !key.empty())
+          if (const std::string key = namespaceNamedAt(name, toks[i].offset); namesALibrarysNamespace(key) && namespaceBlocks.back() && !isHeader())
+            libraryDirectives.insert(i);
+          else if (!key.empty())
           {
             pending.back().push_back(directiveRanges.size());
             bool removed = namespaceBlocks.back() && !isHeader();
