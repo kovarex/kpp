@@ -1686,7 +1686,14 @@ namespace
         // (and an operator before a fold's `...`, `(count<Ts> + ...)`, Unreal's StructuredLog.h: binary there)
         bool binaryOnly = at(P::EqEq) || at(P::NotEq) || at(P::AndAnd) || at(P::OrOr) || at(P::Question) ||
                           at(P::Slash) || at(P::Percent) || at(P::Pipe) || at(P::Caret) || at(P::Assign) ||
-                          at(P::Less) || at(P::LessEq) || at(P::Shl) || at(P::Spaceship) || at(P::Elvis) ||
+                          at(P::Less) || at(P::LessEq) || at(P::GreaterEq) || at(P::Shl) || at(P::Spaceship) || at(P::Elvis) ||
+                          at(P::PlusAssign) || at(P::MinusAssign) || at(P::StarAssign) || at(P::SlashAssign) ||
+                          at(P::PercentAssign) || at(P::AmpAssign) || at(P::PipeAssign) || at(P::CaretAssign) ||
+                          at(P::ShlAssign) || at(P::ShrAssign) ||
+                          at(P::DotStar) || at(P::ArrowStar) || at(P::SafeArrow) ||
+                          // (`counted<T>++;`: a prefix one has its operand after it)
+                          ((at(P::PlusPlus) || at(P::MinusMinus)) &&
+                           (at(P::Semi, 1) || at(P::RParen, 1) || at(P::Comma, 1) || at(P::RBracket, 1))) ||
                           (at(TokenKind::Punctuator) && at(P::Ellipsis, 1) && at(P::RParen, 2));
         if (inRequires)
           plausible = true, sawLogical = false;

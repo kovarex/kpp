@@ -5352,10 +5352,10 @@ What the sections above leave as C++ has it, and the rules kpp adds there:
   3. `name<...>` is a template-id in type positions always. In expression positions it is one when one of its
      arguments can only be a type (a type keyword, `const`, a pointer, reference, array or function type,
      `decltype`, `typename`), whatever follows: `pi_v<f32> * x`. Otherwise it is one when what follows the closing
-     `>` cannot continue a comparison: `(`, `::`, `{`, `.`, `->`, `)`, `,`, `;`, `]`, `...`, `>`, or a binary
-     operator that cannot start an operand (`==`, `!=`, `&&`, `||`, `?`, `/`, `%`, `|`, `^`, `=`, `<`, `<=`, `<<`,
-     `<=>`). Anything else reads as comparisons (`a < b > c`, and `v<N> * 2` with a value as the argument): `(v<N>) *
-     2` is the template-id.
+     `>` cannot continue a comparison: `(`, `::`, `{`, `.`, `->`, `)`, `,`, `;`, `]`, `...`, `>`, a binary operator
+     that cannot start an operand (`==`, `!=`, `&&`, `||`, `?`, `/`, `%`, `|`, `^`, `<`, `<=`, `>=`, `<<`, `<=>`, `=`,
+     `+=` and the other assignments), or a `++` or `--` that no operand follows (`count<T>++;`). Anything else reads as
+     comparisons (`a < b > c`, and `v<N> * 2` with a value as the argument): `(v<N>) * 2` is the template-id.
   4. `f(*p);` and `f(&x);` are calls. A parenthesised declarator is a declaration only when a parameter list or an
      array bound follows: `R (*f)(i32)`, `T (&a)[3]`. Pointer and reference variables are written `T* p;`, never `T
      (*p);` (the C++ reading turns every `QueryPerformanceFrequency(&f);` into a declaration).

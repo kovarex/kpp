@@ -1,0 +1,44 @@
+// spec: design.md, "Grammar parseable without name lookup", rule 3: in an expression `name<...>` is a template-id before an operator that cannot start an operand, `>=`, `+=` and the other assignments, `.*`, and before a `++` or `--` that no operand follows
+// factorio: none; until 2026-12-29 only before some of them: `rank<T> >= rank<U>` was "expected expression (at '>=')", `total<T> += 5` and `total<T>++` too (toml++'s `node_type_of<A> >= node_type_of<B>`)
+template<typename T>
+constexpr i32 rank = 1;
+template<>
+constexpr i32 rank<f64> = 2;
+template<typename T>
+i32 total = 1;
+struct Pair { i32 first = 3; i32 second = 4; };
+template<typename T>
+Pair pair;
+
+template<typename T, typename U>
+bool atLeast(T, U) { return rank<T> >= rank<U>; }
+
+template<typename T>
+i32 step(T)
+{
+  total<T> += 5;
+  total<T> -= 1;
+  total<T> *= 6;
+  total<T> /= 2;
+  total<T> %= 100;
+  total<T> |= 64;
+  total<T> &= 127;
+  total<T> ^= 1;
+  total<T> <<= 2;
+  total<T> >>= 1;
+  total<T>++;
+  i32 before = (total<T>--);
+  return before;
+}
+
+template<typename T>
+i32 member(i32 Pair::*which) { return pair<T>.*which; }
+
+i32 main()
+{
+  std::println(atLeast(1, 2.0), " ", atLeast(2.0, 1), " ", rank<i32> >= 1);
+  i32 first = step(1), again = step(1), other = step('a');
+  std::println(first, " ", again, " ", other, " ", total<i32>, " ", total<char>);
+  std::println(member<i32>(&Pair::first), " ", member<i32>(&Pair::second));
+  return 0;
+}
