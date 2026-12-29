@@ -1,0 +1,10 @@
+class Reporter : public unit::Reporter
+{
+public:
+  Reporter() = delete;
+  implicit Reporter(i32 base) : base(base) {}
+  i32 start(i32 n) override { return this->base + n; }
+  static i32 count() { return 3; }
+private:
+  i32 base;
+};
