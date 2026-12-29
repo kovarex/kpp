@@ -1,0 +1,67 @@
+// spec: [dcl.init] 6.4, [dcl.init.aggr] 5: a union made of `{}` has its first member zero, of the type that it has in the class template's instance: a pointer to a member is null, not the first one's offset
+// found 2026-12-29: `Slot<i32 Item::*> slot{}` of a `template <typename T> union Slot { T value; i64 other; }` held a pointer to Item's first member, silently; an object with a union whose member's type names an enumerator of the class template around it had no layout
+struct Item { i32 a = 1; i32 b = 2; };
+using Member = i32 Item::*;
+template <typename T> union Slot { T value; i64 other; };
+template <typename T> struct Box { i32 before; union { T value; i64 other; }; i32 after; };
+template <typename T> struct Named { union Held { T value; i64 other; }; Held held; };
+template <typename T, usize N> struct List { union { T values[N]; i64 other; }; };
+template <typename T> struct Deep { union { struct { i32 n; T value; } in; i64 other; }; };
+// of the enumerators of the class template around it
+struct Fields { enum Type { Sum, Average, Max, Num }; };
+template <i32 Size, u32 Alignment> struct Bytes { alignas(Alignment) u8 pad[Size]; };
+template <typename E> struct Message
+{
+  static constexpr i32 count = E::Num;
+  enum { SIZE = 8 * This::count, ALIGN = 8 };
+  union { Bytes<SIZE, ALIGN> data; };
+  i32 name;
+};
+class Complex : public Message<Fields>
+{
+public:
+  Complex() {}
+};
+
+template <typename T> i32 inTemplate()
+{
+  Slot<T> slot{};
+  Box<T> box{};
+  return (slot.value == nullptr ? 1 : 0) + (box.value == nullptr ? 10 : 0);
+}
+constexpr i32 constant()
+{
+  Slot<Member> slot{};
+  Box<Member> box{};
+  List<Member, 2> list{};
+  return (slot.value == nullptr ? 1 : 0) + (box.value == nullptr ? 10 : 0) + (list.values[0] == nullptr && list.values[1] == nullptr ? 100 : 0);
+}
+Slot<Member> slotEverywhere{};
+Box<Member> boxEverywhere{};
+constexpr Slot<Member> CONSTANT{};
+
+i32 main()
+{
+  Slot<Member> slot{};
+  Box<Member> box{};
+  Named<Member> named{};
+  List<Member, 2> list{};
+  Deep<Member> deep{};
+  std::println(slot.value == nullptr, " ", box.value == nullptr, " ", named.held.value == nullptr, " ", list.values[0] == nullptr, " ", list.values[1] == nullptr, " ", deep.in.value == nullptr);
+  Slot<Member> several[3]{};
+  static Box<Member> once{};
+  auto* made = new Box<Member>();
+  std::println(several[2].value == nullptr, " ", once.value == nullptr, " ", made->value == nullptr, " ", slotEverywhere.value == nullptr, " ", boxEverywhere.value == nullptr);
+  delete made;
+  constexpr i32 value = constant();
+  std::println(CONSTANT.value == nullptr, " ", value, " ", constant(), " ", inTemplate<Member>(), " ", inTemplate<i32*>());
+  slot.value = &Item::b;
+  box.value = &Item::a;
+  Item item;
+  std::println(item.*slot.value, " ", item.*box.value, " ", box.before, " ", box.after);
+  Message<Fields> message{};
+  Complex complex;
+  complex.data.pad[23] = 7;
+  std::println(i32(sizeof(message)), " ", i32(message.data.pad[23]), " ", i32(sizeof(complex.data)), " ", i32(complex.data.pad[23]));
+  return 0;
+}
