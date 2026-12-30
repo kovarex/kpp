@@ -21,11 +21,11 @@ struct Params
 {
   i32 a = 1, b = 2;
   friend u32 hashOf(const Params& key);
-  u32 plain() const { return hashOf(*this); }
+  u32 plain() const { return ::hashOf(*this); }
   u32 combined() const
   {
     u32 hash = 0;
-    auto combine = [&hash](const auto&... values) { ([&] { hash = hash * 10 + hashOf(values); }(), ...); };
+    auto combine = [&hash](const auto&... values) { ([&] { hash = hash * 10 + ::hashOf(values); }(), ...); };
     combine(this->a, this->b, 5);
     return hash;
   }
@@ -34,7 +34,7 @@ u32 hashOf(const Params& key) { return key.combined() + 1; }
 struct Named : Params
 {
   template <typename... Ts>
-  u32 each(const Ts&... values) const { return (hashOf(values) + ... + 0u); }
+  u32 each(const Ts&... values) const { return (::hashOf(values) + ... + 0u); }
 };
 struct Both
 {
