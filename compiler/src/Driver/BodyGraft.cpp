@@ -478,6 +478,18 @@ bool remapKeptFile(Build& kept, ParsedFile& file, const std::vector<uint32_t>& m
                    const std::unordered_set<const Decl*>& staleSources, const ParsedFile& fresh, std::string& why)
 {
   kept.global->takeOut(skip);
+  // The lambdas that the edit takes out or replaces and that are written in no function: an initializer's, and those in what declares
+  // something, an alias's type (`using Less = decltype([](Item a, Item b) { ... });`), a data member's, a signature, a base clause. Their
+  // closures go, and the functions that what their bodies declare belongs to (rebuildModules). (Until 2026-12-30 an initializer's alone:
+  // a lambda edited in an alias kept its old code where a template's instance called it, SILENT, spec
+  // kpp/server_lambda_that_only_its_type_makes_follows_its_edits.)
+  auto lambdaGoes = [&](Node* n)
+  {
+    if (auto* l = n->kind == NodeKind::LambdaExpr ? static_cast<LambdaExpr*>(n) : nullptr; l && l->ownFunction)
+      kept.replacedLambdas.insert(kept.replacedLambdas.end(), {l->closure, l->ownFunction});
+  };
+  for (Node* n : skip)
+    lambdaGoes(n);
   // Names in the code carry numbers, not places: a lambda's closure its number in its file
   // (`f::__lambda_6c1f0e2a_1`), a local class or enumeration, an anonymous one and a class
   // specialization theirs (`f::Local@6c1f0e2a_3`, ClassDecl::number), a static local its number in its
@@ -561,6 +573,14 @@ bool remapKeptFile(Build& kept, ParsedFile& file, const std::vector<uint32_t>& m
   // in a constexpr function's local class) was "a kept node's token has no place in the new version" (the edit fuzzer, seed 131).
   std::vector<std::pair<Node*, const Decl*>> copies;
   kept.global->forEachInstanceCopy(file, [&](Node* copy, const Decl* source) { copies.push_back({copy, source}); });
+  // (and the lambdas of the types that the file writes, where a copy of their own was typed: the closure that such a copy made is a type
+  // of the program, whose call operator is emitted from its nodes)
+  const size_t instanceCopies = copies.size();
+  kept.global->forEachSignatureLambda(file, [&](LambdaExpr* copy, const Decl* written)
+  {
+    copies.push_back({copy, written});
+    return true;
+  });
   std::vector<bool> old(copies.size(), false);
   {
     auto closureOf = [](Node* copy) -> Decl*
@@ -651,6 +671,10 @@ bool remapKeptFile(Build& kept, ParsedFile& file, const std::vector<uint32_t>& m
   for (size_t c = 0; c < copies.size(); ++c)
     if (old[c])
       kept.oldCopies.insert(copies[c].first);
+  for (size_t c = instanceCopies; c < copies.size(); ++c)
+    if (old[c])
+      forEachNode(copies[c].first, lambdaGoes);
+  kept.global->forEachSignatureLambda(file, [&](LambdaExpr* copy, const Decl*) { return !kept.oldCopies.count(copy); });
   bool renumbered = false;
   auto followNumbers = [&](Node* n, std::unordered_map<uint32_t, uint32_t>& occurrences)
   {
@@ -1007,24 +1031,10 @@ static void dropReplaced(const Body& was, std::unordered_set<Node*>& dropped, st
   d->endToken = 0; // (its last token was the old one's: the new declaration's end is set with the graft)
 }
 
-// The lambdas of an initializer that the edit replaces, or takes out with its data member, which are written in no function: their
-// closures, and the functions that what their bodies declare belongs to (rebuildModules).
-static void lambdasGo(Build& kept, VariableDecl* v)
-{
-  forEachInitializerNode(v, [&](Node* n)
-  {
-    if (n->kind == NodeKind::LambdaExpr)
-      for (const Decl* own : {static_cast<LambdaExpr*>(n)->closure, static_cast<LambdaExpr*>(n)->ownFunction})
-        if (own)
-          kept.replacedLambdas.push_back(own);
-  });
-}
-
 // A kept variable takes the initializer of its new version, whose nodes are the kept file's now (a literal's spelling and a
 // decltype's walk read its tokens). The variable's readers are found by its name and by what the evaluator read (incrementalBuild).
-static void graftInitializer(Build& kept, ParsedFile& file, VariableDecl* keptV, VariableDecl* newV)
+static void graftInitializer(ParsedFile& file, VariableDecl* keptV, VariableDecl* newV)
 {
-  lambdasGo(kept, keptV);
   keptV->init = newV->init;
   keptV->bracedInit = newV->bracedInit;
   keptV->endToken = newV->endToken;
@@ -1087,7 +1097,7 @@ bool graftBodies(Build& kept, ChangedFile& c, std::string& why)
   }
   for (size_t k : c.changed)
     if (c.oldBodies[k].v)
-      graftInitializer(kept, file, c.oldBodies[k].v, c.newBodies[k].v);
+      graftInitializer(file, c.oldBodies[k].v, c.newBodies[k].v);
     else
       graftDefinition(kept, file, c.oldBodies[k].f, c.newBodies[k].f);
   kept.files[i].text = std::move(c.text);
@@ -2923,7 +2933,7 @@ bool graftFunctions(Build& kept, FunctionChange& c, std::string& why)
   {
     castsPutIn(*c.parsed, now.open, now.close, was.v ? was.v->parent : was.f, c.casts);
     if (was.v)
-      graftInitializer(kept, file, was.v, now.v);
+      graftInitializer(file, was.v, now.v);
     else
       graftDefinition(kept, file, was.f, now.f);
   }
@@ -3798,7 +3808,6 @@ bool incrementalBuild(Build& kept, Build& now, std::vector<size_t>& keptAt, doub
         kept.changedLayouts.push_back(cls);
       if (v->flags & DF_Static)
         kept.removedGlobals.push_back(v);
-      lambdasGo(kept, v);
       taken.push_back(v);
       forEachNode(v, [&](Node* n) { dropTypeOf(kept, n); }); // (its unnamed class, those a lambda in its initializer declares)
     }
@@ -3835,8 +3844,6 @@ bool incrementalBuild(Build& kept, Build& now, std::vector<size_t>& keptAt, doub
         taken.push_back(m);
         if (m->kind != NodeKind::FunctionDecl)
         {
-          if (m->kind == NodeKind::VariableDecl)
-            lambdasGo(kept, static_cast<VariableDecl*>(m));
           if (m->kind != NodeKind::VariableDecl || (m->flags & DF_Static))
             gone.push_back(m);
           return;
