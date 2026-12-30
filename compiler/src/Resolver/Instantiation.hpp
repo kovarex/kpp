@@ -183,6 +183,16 @@
     return m && m->kind == NodeKind::VariableDecl && !(m->flags & (DF_Static | DF_Typedef)) && !static_cast<const VariableDecl*>(m)->name.empty();
   }
 
+  // The data members of class type t that names bind, its bases' too. several: more than one class declares some, anonymous: an
+  // anonymous struct or union is among them, which C++ binds in no way. None where t or a base of it has no definition.
+  struct BoundMembers
+  {
+    size_t count = 0;
+    bool several = false;
+    bool anonymous = false;
+  };
+  std::optional<BoundMembers> boundMembers(const Ty* t, int depth = 0);
+
   // The type of the name symbol of `auto [a, b] = e;` (v), whose hidden object is of type object (a reference to it, or one of its
   // own): the data member's, or the array element's, that it stands for, const where the object is. Null when symbol is no
   // binding of v, unknown when the object has no such member. (A tuple-like binding names a variable of its own: tupleBindings.)

@@ -1,0 +1,101 @@
+// spec: a structured binding of as many names as its object has elements or data members compiles wherever it is written, a template's instance, a generic lambda, a `for constexpr`, a requirement and a constant expression among them; static members, unnamed bit-fields, functions, types and members that a `when` leaves out are not counted, and an empty base beside the class that has the members changes nothing
+// factorio: none; the right code beside language/structured_binding_of_another_number_of_names_is_error
+struct Point { i32 x = 1; i32 y = 2; };
+struct Segment { Point from; Point to{3, 4}; };
+struct Tag { static i32 made = 7; };
+struct Tagged : Tag, Point {};
+struct Deeper : Tagged { using Number = i32; i32 sum() const { return this.x + this.y; } };
+struct Bits { u32 low : 3 = 1; u32 : 5; u32 high : 4 = 2; };
+struct Inner { struct { i32 value = 5; } part; i32 after = 6; };
+struct Absent { i32 kept = 8; when (false) i32 dropped = 0; i32 last = 9; };
+
+template<typename T, bool Counted>
+struct Held { T value{}; when (Counted) i32 count = 3; };
+
+template<typename T, usize N>
+struct Row { T cells[N]; };
+
+template<typename T>
+i32 sumOfTwo(const T& value)
+{
+  const auto& [first, second] = value;
+  return first + second;
+}
+
+template<typename T>
+i32 heldSum(const T& held)
+{
+  if constexpr (std::isSame<T, Held<i32, true>>)
+  {
+    auto [value, count] = held;
+    return value + count;
+  }
+  else
+  {
+    auto [value] = held;
+    return value;
+  }
+}
+
+template<usize N>
+i32 ofArray(const i32 (&cells)[N])
+{
+  if constexpr (N == 1)
+  {
+    auto [only] = cells;
+    return only;
+  }
+  else if constexpr (N == 3)
+  {
+    auto& [a, b, c] = cells;
+    return a * 100 + b * 10 + c;
+  }
+  return 0;
+}
+
+template<typename... Ts>
+i32 sumOfAll(const Ts&... values)
+{
+  return ([&] { auto [a, b] = values; return a + b; }() + ...);
+}
+
+template<typename T>
+concept TwoInts = requires(const T& value) { { sumOfTwo(value) } -> std::SameAs<i32>; };
+
+constexpr i32 constant()
+{
+  i32 cells[3] = {1, 2, 3};
+  auto [a, b, c] = cells;
+  i32 sum = a + b + c;
+  for (Point points[2] = {Point{1, 2}, Point{3, 4}}; auto [x, y] : points)
+    sum += x * y;
+  return sum;
+}
+
+i32 main()
+{
+  auto [x, y] = Deeper();
+  auto [low, high] = Bits();
+  auto [part, after] = Inner();
+  auto [kept, last] = Absent();
+  std::println(x, y, " ", low, high, " ", part.value, after, " ", kept, last);
+  i32 one[1] = {5};
+  i32 three[3] = {6, 7, 8};
+  i32 two[2] = {1, 2};
+  std::println(ofArray(one), " ", ofArray(three), " ", sumOfTwo(two), " ", sumOfTwo(Point()), " ", sumOfAll(Point(), Point{3, 4}));
+  std::println(heldSum(Held<i32, true>()), " ", heldSum(Held<i32, false>{4}));
+  auto [cells] = Row<i32, 2>{{5, 6}};
+  std::println(cells[1]);
+  auto generic = [](const auto& value) { auto& [a, b] = value; return a * b; };
+  std::println(generic(Point{5, 6}), " ", generic(two));
+  Segment segment;
+  for constexpr (auto m : members(Segment))
+  {
+    auto& [a, b] = segment.[m];
+    a += b;
+  }
+  std::println(segment.from.x, " ", segment.to.x, " ", TwoInts<Point>);
+  static_assert(constant() == 20);
+  std::println(constant());
+  return 0;
+}

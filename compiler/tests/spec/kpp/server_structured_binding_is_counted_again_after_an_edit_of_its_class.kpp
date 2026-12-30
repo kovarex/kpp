@@ -1,0 +1,47 @@
+// spec: the names of a structured binding are counted again when an edit gives its object's class, a base of it or an array another number of data members or elements: the build is an error until the binding names them all
+// factorio: none; a binding of too few names was no error at all
+//--- step: the program
+struct Shape { i32 id = 1; };
+struct Point { i32 x = 1; i32 y = 2; };
+struct Corner : Point {};
+i32 cells[2] = {3, 4};
+i32 ofCorner() { auto [x, y] = Corner(); return x * 10 + y; }
+i32 ofCells() { auto& [a, b] = cells; return a * 10 + b; }
+i32 main() { std::println(ofCorner(), " ", ofCells(), " ", Shape().id); return 0; }
+// expect: 12 34 1
+//--- step: a third data member in the base
+struct Shape { i32 id = 1; };
+struct Point { i32 x = 1; i32 y = 2; i32 z = 5; };
+struct Corner : Point {};
+i32 cells[2] = {3, 4};
+i32 ofCorner() { auto [x, y] = Corner(); return x * 10 + y; }
+i32 ofCells() { auto& [a, b] = cells; return a * 10 + b; }
+i32 main() { std::println(ofCorner(), " ", ofCells(), " ", Shape().id); return 0; }
+// error: 2 names bound to Corner, which has 3 data members
+//--- step: named by the binding
+struct Shape { i32 id = 1; };
+struct Point { i32 x = 1; i32 y = 2; i32 z = 5; };
+struct Corner : Point {};
+i32 cells[2] = {3, 4};
+i32 ofCorner() { auto [x, y, z] = Corner(); return x * 100 + y * 10 + z; }
+i32 ofCells() { auto& [a, b] = cells; return a * 10 + b; }
+i32 main() { std::println(ofCorner(), " ", ofCells(), " ", Shape().id); return 0; }
+// expect: 125 34 1
+//--- step: a base with a data member of its own
+struct Shape { i32 id = 1; };
+struct Point { i32 x = 1; i32 y = 2; i32 z = 5; };
+struct Corner : Point, Shape {};
+i32 cells[2] = {3, 4};
+i32 ofCorner() { auto [x, y, z] = Corner(); return x * 100 + y * 10 + z; }
+i32 ofCells() { auto& [a, b] = cells; return a * 10 + b; }
+i32 main() { std::println(ofCorner(), " ", ofCells(), " ", Shape().id); return 0; }
+// error: a structured binding of Corner, whose data members are not all in one class
+//--- step: without it, and a longer array
+struct Shape { i32 id = 1; };
+struct Point { i32 x = 1; i32 y = 2; i32 z = 5; };
+struct Corner : Point {};
+i32 cells[3] = {3, 4, 6};
+i32 ofCorner() { auto [x, y, z] = Corner(); return x * 100 + y * 10 + z; }
+i32 ofCells() { auto& [a, b] = cells; return a * 10 + b; }
+i32 main() { std::println(ofCorner(), " ", ofCells(), " ", Shape().id); return 0; }
+// error: 2 names bound to int32[3], an array of 3 elements

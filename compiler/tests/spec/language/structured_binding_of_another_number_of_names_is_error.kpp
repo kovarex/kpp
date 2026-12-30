@@ -1,0 +1,86 @@
+// spec: a structured binding names every element of an array and every data member of a class, no more and no fewer ([dcl.struct.bind] 3, 5): another number of names is an error in a function, a range-for, a condition's declaration, a constant expression, a template's instance, a generic lambda and a `for constexpr`; so is a binding of a class whose data members are not all in one class or that has an anonymous union, and of what is neither an array nor a class
+// factorio: none; `auto [a, b, c, d] = cells;` of three cells read behind the array, silently, and `auto [a, b] = cells;` left the third out
+// error: structured_binding_of_another_number_of_names_is_error.kpp:39: error: 2 names bound to int32[3], an array of 3 elements
+// error: structured_binding_of_another_number_of_names_is_error.kpp:46: error: 2 names bound to int32[3], an array of 3 elements
+// error: structured_binding_of_another_number_of_names_is_error.kpp:55: error: 4 names bound to int32[3], an array of 3 elements
+// error: structured_binding_of_another_number_of_names_is_error.kpp:56: error: 2 names bound to int32[3], an array of 3 elements
+// error: structured_binding_of_another_number_of_names_is_error.kpp:57: error: 1 name bound to const int32[3], an array of 3 elements
+// error: structured_binding_of_another_number_of_names_is_error.kpp:58: error: 1 name bound to Point, which has 2 data members
+// error: structured_binding_of_another_number_of_names_is_error.kpp:59: error: 3 names bound to Point, which has 2 data members
+// error: structured_binding_of_another_number_of_names_is_error.kpp:60: error: a structured binding of Named, whose data members are not all in one class
+// error: structured_binding_of_another_number_of_names_is_error.kpp:61: error: a structured binding of Placed, whose data members are not all in one class
+// error: structured_binding_of_another_number_of_names_is_error.kpp:62: error: 3 names bound to Bits, which has 2 data members
+// error: structured_binding_of_another_number_of_names_is_error.kpp:63: error: a structured binding of Mixed, which has an anonymous struct or union: no name stands for one
+// error: structured_binding_of_another_number_of_names_is_error.kpp:64: error: 1 name bound to Nothing, which has 0 data members
+// error: structured_binding_of_another_number_of_names_is_error.kpp:65: error: a structured binding of Order, a typed union: its tag says which alternative it holds
+// error: structured_binding_of_another_number_of_names_is_error.kpp:66: error: a structured binding of int32, which is neither an array nor a class
+// error: structured_binding_of_another_number_of_names_is_error.kpp:67: error: a structured binding of Point*, which is neither an array nor a class
+// error: structured_binding_of_another_number_of_names_is_error.kpp:68: error: a structured binding of a lambda, which is neither an array nor a class
+// error: structured_binding_of_another_number_of_names_is_error.kpp:69: error: 3 names bound to int32[2], an array of 2 elements
+// error: structured_binding_of_another_number_of_names_is_error.kpp:71: error: 1 name bound to Point, which has 2 data members
+// error: structured_binding_of_another_number_of_names_is_error.kpp:75: error: 1 name bound to Point, which has 2 data members
+// error: structured_binding_of_another_number_of_names_is_error.kpp:82: error: 1 name bound to Point, which has 2 data members
+struct Point { i32 x = 1; i32 y = 2; };
+struct Named : Point { i32 name = 3; };
+struct Size { i32 width = 4; };
+struct Placed : Point, Size {};
+struct Bits { u32 low : 3 = 1; u32 : 5; u32 high : 4 = 2; };
+struct Mixed { i32 kind = 0; union { i32 whole; f32 part; }; };
+struct Nothing { static i32 made = 0; };
+struct Segment { Point from; Point to; };
+union enum class Order : u8
+{
+  { {Move, i32}, {Stop, void} }
+};
+
+template<typename T>
+i32 firstOfTwo(T& value)
+{
+  auto& [first, second] = value;
+  return first;
+}
+
+constexpr i32 constant()
+{
+  i32 cells[3] = {1, 2, 3};
+  auto [a, b] = cells;
+  return a + b;
+}
+
+i32 main()
+{
+  i32 cells[3] = {1, 2, 3};
+  i32 rows[2][2] = {{1, 2}, {3, 4}};
+  Point point;
+  auto [a0, a1, a2, a3] = cells;
+  auto& [b0, b1] = cells;
+  const auto [c0] = cells;
+  auto [d0] = point;
+  auto&& [e0, e1, e2] = point;
+  auto [f0] = Named();
+  auto [g0, g1, g2] = Placed();
+  auto [h0, h1, h2] = Bits();
+  auto [i0, i1] = Mixed();
+  auto [j0] = Nothing();
+  auto [k0, k1] = Order::Move(1);
+  auto [l0, l1] = 5;
+  auto [m0, m1] = &point;
+  auto [n0] = [point] { return point.x; };
+  for (auto& [o0, o1, o2] : rows)
+    o0 = 1;
+  if (auto [p0] = Point(); p0 > 0)
+    std::println(p0);
+  auto generic = [](auto& value)
+  {
+    auto& [q0] = value;
+    return q0;
+  };
+  static_assert(constant() == 3);
+  Segment segment;
+  for constexpr (auto m : members(Segment))
+  {
+    auto& [r0] = segment.[m];
+    r0 = 1;
+  }
+  return firstOfTwo(cells) + firstOfTwo(point) + generic(point);
+}

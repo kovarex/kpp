@@ -2924,6 +2924,9 @@
     // other object (an array, a class without TupleSize<E>::value) binds member by member
     // (bindingType).
     void tupleBindings(VariableDecl* v, const Ty* object);
+    // The error of `auto [a, b] = e;` whose names are not as many as the elements of the array, or the data members of the
+    // class, that e is (object, no reference), or of an e that no names bind ([dcl.struct.bind] 3, 5).
+    void checkBindingCount(const VariableDecl* v, const Ty* object);
 
     // A `when` declaration's condition as written (design.md 19), for a message: its tokens from the first
     // to the `)` that closes `when (`.

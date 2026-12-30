@@ -25952,6 +25952,40 @@ auto GlobalScope::Impl::Walker::checkDeclaredOnce(Decl* d, uint32_t symbol, uint
   }
 }
 
+auto GlobalScope::Impl::Walker::checkBindingCount(const VariableDecl* v, const Ty* object) -> void
+{
+  if (inGenericTemplate())
+    return; // (each instance's walk says it)
+  const size_t n = v->structuredBindings.size();
+  const std::string type = object->kind == TyKind::Lambda ? "a lambda" : types.toString(object, &impl.symbols);
+  const std::string bound = std::to_string(n) + (n == 1 ? " name" : " names") + " bound to " + type;
+  auto counted = [](size_t count, const char* what) { return std::to_string(count) + " " + what + (count == 1 ? "" : "s"); };
+  if (object->kind == TyKind::Array)
+  {
+    if (object->isUnboundedArray())
+      impl.reportCheckerError(v->file, v->token, bound + ", an array whose length is not known");
+    else if (object->count != n)
+      impl.reportCheckerError(v->file, v->token, bound + ", an array of " + counted(object->count, "element"));
+    return;
+  }
+  if (object->kind != TyKind::Class)
+  {
+    impl.reportCheckerError(v->file, v->token, "a structured binding of " + type + ", which is neither an array nor a class");
+    return;
+  }
+  const std::optional<Impl::BoundMembers> members = impl.boundMembers(object);
+  if (!members)
+    return; // (a class that is not defined, an error of its own)
+  if (const auto* c = static_cast<const ClassDecl*>(object->decl); c && c->isTypedUnion)
+    impl.reportCheckerError(v->file, v->token, "a structured binding of " + type + ", a typed union: its tag says which alternative it holds");
+  else if (members->anonymous)
+    impl.reportCheckerError(v->file, v->token, "a structured binding of " + type + ", which has an anonymous struct or union: no name stands for one");
+  else if (members->several)
+    impl.reportCheckerError(v->file, v->token, "a structured binding of " + type + ", whose data members are not all in one class");
+  else if (members->count != n)
+    impl.reportCheckerError(v->file, v->token, bound + ", which has " + counted(members->count, "data member"));
+}
+
 auto GlobalScope::Impl::Walker::tupleBindings(VariableDecl* v, const Ty* object) -> void
 {
   if (v->structuredBindings.empty() || probesSharedNodes())
@@ -25970,12 +26004,14 @@ auto GlobalScope::Impl::Walker::tupleBindings(VariableDecl* v, const Ty* object)
     b->resolved = nullptr; // (named again below, unless the object binds member by member here)
   }
   const Ty* e = object ? types.unqualified(types.stripRef(object)) : nullptr;
-  if (!e || e->kind != TyKind::Class || !e->isKnown() || types.isDependent(e) || Impl::mentionsUnknown(e))
+  if (!e || !e->isKnown() || impl.containsAuto(e) || types.isDependent(e) || Impl::mentionsUnknown(e))
     return;
   std::optional<int64_t> size;
-  if (!impl.tupleSizeOf(e, size, 0))
+  if (e->kind != TyKind::Class || !impl.tupleSizeOf(e, size, 0))
   {
-    noteBoundMembers(v, e);
+    checkBindingCount(v, e);
+    if (e->kind == TyKind::Class)
+      noteBoundMembers(v, e);
     return;
   }
   size_t n = v->structuredBindings.size();

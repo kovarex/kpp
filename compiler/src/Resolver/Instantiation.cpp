@@ -1007,6 +1007,34 @@ auto GlobalScope::Impl::bindingMembersClass(const Ty* t, int depth) -> const Ty*
   return found;
 }
 
+auto GlobalScope::Impl::boundMembers(const Ty* t, int depth) -> std::optional<BoundMembers>
+{
+  t = types.unqualified(types.stripRef(t));
+  Scope* cs = classScopeOf(t);
+  if (!cs || !cs->owner || cs->owner->kind != NodeKind::ClassDecl || depth > maxNestedLevels)
+    return std::nullopt;
+  BoundMembers all;
+  const Subst own = substFor(t);
+  for (Decl* m : membersRead(static_cast<ClassDecl*>(cs->owner)))
+    if (anonymousMember(m))
+      all.anonymous = true;
+    else if (bindsMember(m) && !absentMember(m, own))
+      ++all.count;
+  bool some = all.count > 0 || all.anonymous;
+  for (const Ty* base : directBaseInstances(t, cs, depth))
+  {
+    const std::optional<BoundMembers> inherited = base && base->kind == TyKind::Class ? boundMembers(base, depth + 1) : std::nullopt;
+    if (!inherited)
+      return std::nullopt;
+    const bool has = inherited->count > 0 || inherited->anonymous;
+    all.several |= inherited->several || (some && has);
+    all.anonymous |= inherited->anonymous;
+    all.count += inherited->count;
+    some |= has;
+  }
+  return all;
+}
+
 auto GlobalScope::Impl::madeWithArguments(const Ty* t) -> bool
 {
   return !t->args.empty() || (t->decl && instanceSubstOf(t->decl));

@@ -604,15 +604,17 @@ Clang's model, one file at a time with every name declared before its use, canno
   get<i>(e)`. That is `e.get<i>()` when E has a member function template `get` whose first template parameter is a
   constant, else a `get` of the global scope or of E's namespace (argument-dependent lookup), never a member or local
   named `get` where the binding is written. Any other object (an array, a class without `TupleSize<E>::value`) binds
-  its elements or data members in order. Two simplifications against C++: e is passed to get as an lvalue (C++ passes
-  an xvalue when the hidden object is no reference, to pick a `get(E&&)`; the library's get takes `E&` and `const E&`,
-  which name the same element), and a binding's type is what get gives without its reference, which is also what
-  `decltype(a)` gives (C++ takes it from `std::tuple_element<i, E>::type`; the two agree whenever get returns the
-  element by reference). A get that returns a value gives the binding that value, which lives as long as the binding.
-  A count other than `value`, or a `value` that is no constant, is an error. The hidden object of `auto [a, b, c] =
-  arr;` (no ref-qualifier) given an array is an array of its type, cv from the declaration, each element copied from
-  arr's (moved from an xvalue), as C++ has it ([dcl.struct.bind] 1), and a range-for's `auto [u, w]` over arrays
-  copies each element alike.
+  its elements or data members in order, and has exactly as many as there are names ([dcl.struct.bind] 3, 5): another
+  number is an error, as is a binding of a class whose data members are not all in one class or that has an anonymous
+  struct or union, and of what is neither an array nor a class. Two simplifications against C++: e is passed to get as
+  an lvalue (C++ passes an xvalue when the hidden object is no reference, to pick a `get(E&&)`; the library's get
+  takes `E&` and `const E&`, which name the same element), and a binding's type is what get gives without its
+  reference, which is also what `decltype(a)` gives (C++ takes it from `std::tuple_element<i, E>::type`; the two agree
+  whenever get returns the element by reference). A get that returns a value gives the binding that value, which lives
+  as long as the binding. A count other than `value`, or a `value` that is no constant, is an error. The hidden object
+  of `auto [a, b, c] = arr;` (no ref-qualifier) given an array is an array of its type, cv from the declaration, each
+  element copied from arr's (moved from an xvalue), as C++ has it ([dcl.struct.bind] 1), and a range-for's `auto [u,
+  w]` over arrays copies each element alike.
 - **`<regex>`** is the library's Regex ([stdlib/regex.md](stdlib/regex.md)): ECMAScript's grammar alone, over bytes in
   the C locale, matched as ECMAScript's backtracking is, on a stack of its own in the heap. The other grammars (basic,
   extended, awk, grep, egrep) are not declared, so a program that names one does not compile; groups and lookaheads
