@@ -1410,7 +1410,7 @@ auto GlobalScope::Impl::Walker::countedBy() const -> FunctionDecl*
 auto GlobalScope::Impl::Walker::reportInInstance(uint32_t token, std::string message, Node* because, bool codegenSays, bool alone) -> void
 {
   FunctionDecl* owner = countedBy();
-  if ((!owner && !initializerOf && !lambdaCopy && !defaultArgumentOf && !instanceDeclarations) || undecidedBranches > 0)
+  if ((!owner && !initializerOf && !lambdaCopy && !defaultArgumentOf && !instanceDeclarations) || undecidedBranches > 0 || walksNoElement)
     return;
   // (not where the instance was asked for: the first request to claim it, which varies with the
   // threads' order, and the error is to be the same at every thread count)
@@ -3856,7 +3856,7 @@ auto GlobalScope::Impl::Walker::checkClassMembers(Walker& sub, const Ty* classTy
 
 auto GlobalScope::Impl::Walker::demandMember(FunctionDecl* f, const Subst* classSubst) -> void
 {
-  if (!f || !classSubst || classSubst->empty() || probing || !f->templateParams.empty() || instantiationDepth > maxInstantiationDepth)
+  if (!f || !classSubst || classSubst->empty() || probing || walksNoElement || !f->templateParams.empty() || instantiationDepth > maxInstantiationDepth)
     return;
   Decl* cls = f->parent && f->parent->kind == NodeKind::ClassDecl ? f->parent : impl.owningClassOf(f);
   if (!cls || cls->kind != NodeKind::ClassDecl || !cls->isTemplate || cls->templateParams.empty() || !cls->ownScope)
@@ -3919,7 +3919,7 @@ auto GlobalScope::Impl::Walker::taskOfClass(const Ty* classTy) const -> Impl::Cl
 // `Plain p(4)` ran Number(i64), silently).
 auto GlobalScope::Impl::Walker::demandConstructor(const Ty* c, FunctionDecl* chosen, const std::vector<const Ty*>& argTypes) -> void
 {
-  if (!chosen || !c || c->kind != TyKind::Class || !c->decl || probing)
+  if (!chosen || !c || c->kind != TyKind::Class || !c->decl || probing || walksNoElement)
     return;
   bool instance = !c->args.empty() && c->decl->isTemplate;
   Subst classSubst = instance ? impl.substFor(c) : Subst{};
@@ -3963,7 +3963,7 @@ auto GlobalScope::Impl::Walker::declaresConstructorTemplate(ClassDecl* def) -> b
 // silently. A class's members once per walker (implicitDefaults).
 auto GlobalScope::Impl::Walker::demandDefaultConstruction(const Ty* t) -> void
 {
-  if (!t || probing || t->isReference())
+  if (!t || probing || walksNoElement || t->isReference())
     return;
   t = types.unqualified(t);
   while (t->kind == TyKind::Array && t->inner)
@@ -4148,6 +4148,8 @@ auto GlobalScope::Impl::Walker::demandDefaultConstructed(FunctionDecl* f, const 
 
 auto GlobalScope::Impl::Walker::instantiateFunction(FunctionDecl* f, const Subst& subst, bool needReturn, const Subst* classSubst, const Ty* objectType, Impl::InstanceRecord** record) -> const Ty*
 {
+  if (walksNoElement)
+    return nullptr;
   for (Decl* p : f->templateParams)
   {
     const Ty* t = subst.find(p);
@@ -6525,6 +6527,7 @@ auto GlobalScope::Impl::Walker::noteBaseConstructors(const FunctionDecl::CtorIni
     noteBaseConstructor(init, named, f);
   });
   const Restore classes(TypeTable::patternWhole(), std::exchange(TypeTable::patternWhole(), TypeTable::patternWhole() || !packs.empty()));
+  const Restore none(walksNoElement, std::exchange(walksNoElement, walksNoElement || (!packs.empty() && count == 0)));
   typeArguments(); // (the packs whole last: walkExpansionPattern)
 }
 
@@ -20571,9 +20574,11 @@ auto GlobalScope::Impl::Walker::typeOfExpansion(UnaryExpr* u) -> const Ty*
   size_t n = pt->args.size();
   if (n == 0)
   {
-    // No element: C++ instantiates no pattern, so nothing is typed or counted; its names are
-    // still resolved, on a scratch walk, for the code generator, which finds the pack
-    // through them.
+    // No element: C++ instantiates no pattern, so nothing is typed, counted or an error; its names are still resolved, on a
+    // scratch walk, for the code generator, which finds the pack through them. Until 2026-12-30 what a constant in it named was
+    // an error, `([&] { constexpr i32 n = sizeof(Ts); ... }(), ...)`, and so was one in the instance of a function or a generic
+    // lambda that it calls; and `(kept.get<typename Argument<Ts>::Type>(), ...)`, whose argument is none, was ambiguous between
+    // a get of a type and one of an index (found by the threads of Blender's and Lyra's conversions).
     ResolveStats scratch;
     Walker probe(impl, scratch, locals, tokens, text);
     probe.file = file;
@@ -20581,6 +20586,7 @@ auto GlobalScope::Impl::Walker::typeOfExpansion(UnaryExpr* u) -> const Ty*
     probe.activeSubst = activeSubst;
     probe.thisType = thisType;
     const Restore classes(TypeTable::patternWhole(), std::exchange(TypeTable::patternWhole(), true));
+    const Restore none(walksNoElement, std::exchange(walksNoElement, true));
     probe.walkExpr(u->operand);
     return record(u->operand, types.pack({}));
   }
@@ -23454,6 +23460,7 @@ auto GlobalScope::Impl::Walker::walkExpansionPattern(Node* pattern, const TypePl
   forEachElement(packs, count, caller, [&] { walkNode(pattern, place); });
   Quiet quiet(*this);
   const Restore classes(TypeTable::patternWhole(), std::exchange(TypeTable::patternWhole(), true));
+  const Restore none(walksNoElement, std::exchange(walksNoElement, walksNoElement || count == 0));
   walkNode(pattern, place);
 }
 

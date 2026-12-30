@@ -6238,6 +6238,8 @@ auto GlobalScope::Impl::initializerChecked() -> const InstanceRecord*
 
 auto GlobalScope::Impl::reportCheckerError(const CheckerError& error) -> void
 {
+  if (walksNoElement)
+    return;
   const InstanceRecord* initializer = initializerChecked();
   std::lock_guard lock(checkerErrorsMutex);
   if (initializer)

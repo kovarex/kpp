@@ -1,0 +1,26 @@
+variables: 0 14
+values: 0 53
+numbers: 0 23
+asserts: 0 12
+requirements: 0 14
+classes: 0 14
+tables: 0 28
+bounds: 0 48
+deduced: 0 55
+branches: 0 12
+loops: 0 104
+folded: 0 5
+given: 0 2
+local classes: 0 100
+nested: 0 141144
+generic: 0 25
+generic assert: 0 11
+generic pack: 0 36
+passed: 0 25
+returned: 0 7
+members: 0 2356
+objects: 0 25
+inside: 0 42
+pointers: 0 25
+around: 0 25
+row: 0 69

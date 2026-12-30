@@ -262,7 +262,9 @@ Clang's model, one file at a time with every name declared before its use, canno
   The type of a pack of parameters is a pattern as well: `[](decltype(args)... more)`. An element may be of any type,
   and a constant of any: an object, a pointer, a function (`template<i32 (*... FS)(i32)>`). `Opt<Ts>` in a pattern is a
   class for each element, and none for an empty pack: those are the ones whose declarations and static assertions are
-  checked.
+  checked. So is everything else in a pattern: a constant that a lambda there declares
+  (`([&] { constexpr i32 n = sizeof(Ts); use(n); }(), ...)`), an overload that a call chooses, the function or generic
+  lambda that it calls, for each element, and for an empty pack nothing.
 - **An expansion of more than the pack's name** inside an argument (`Row<Opt<Ts>...>`, `Row<Two<K, Ts>...>`,
   `R (*)(Opt<As>...)`, `Row<T[NS]...>`) matches any number of arguments, none too, in a partial specialization, a call,
   a deduction guide, a conversion function's type and a generic lambda's pointer alike. Each argument has the form

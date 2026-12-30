@@ -2183,7 +2183,7 @@ auto GlobalScope::Impl::checkInstanceEnumeration(EnumDecl* e, const Ty* cls) -> 
 
 auto GlobalScope::Impl::checkStaticAssert(StaticAssertDecl* s, const TypeContext& ctx, const std::string& instance, const FunctionDecl* inFunction) -> void
 {
-  if (!s->cond)
+  if (!s->cond || walksNoElement)
     return;
   TokenScope tokenScope(ctx.tokens, ctx.text);
   // An instance whose arguments the checker does not know (`EnumType = ?`) decides nothing.
@@ -2255,7 +2255,7 @@ auto GlobalScope::Impl::checkStaticAssert(StaticAssertDecl* s, const TypeContext
 auto GlobalScope::Impl::checkConstexprVariable(VariableDecl* v, const Ty* t, const TypeContext& ctx, const FunctionDecl* inFunction, const ParsedFile* in) -> void
 {
   const ParsedFile* where = v->file ? v->file : in;
-  if (!t || !t->isKnown() || types.isDependent(t) || mentionsUnknown(t) || containsAuto(t) || v->name.empty())
+  if (!t || !t->isKnown() || types.isDependent(t) || mentionsUnknown(t) || containsAuto(t) || v->name.empty() || walksNoElement)
     return;
   if (ctx.subst)
     for (const Subst::Pair& p : ctx.subst->pairs)

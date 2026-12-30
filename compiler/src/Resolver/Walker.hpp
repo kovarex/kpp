@@ -2997,6 +2997,8 @@
   {
     LambdaEnv found;
     LambdaEnv& env = environment ? *environment : found;
+    if (walksNoElement)
+      return nullptr;
     {
       std::lock_guard lock(lambdaEnvMutex);
       auto it = lambdaEnvs.find(lambdaTy);

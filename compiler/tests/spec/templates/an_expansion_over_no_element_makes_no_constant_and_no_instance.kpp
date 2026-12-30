@@ -1,0 +1,185 @@
+// spec: an expansion of a pack without elements makes nothing of its pattern ([temp.variadic] 7): no constexpr variable, static_assert or array's bound in a lambda there is evaluated, and no function or generic lambda that it calls has an instance for none
+// factorio: none; until 2026-12-30 25 of the 26 were errors for no element, "the constexpr variable n is no constant" or "static assertion whose condition the compiler cannot evaluate yet"; found by the thread of Blender's conversion
+i32 total = 0;
+void add(i32 n) { total = total * 10 + n; }
+
+template<typename T> concept Small = sizeof(T) < 3;
+
+template<typename T>
+struct Held
+{
+  T value = T();
+  static constexpr i32 SIZE = i32(sizeof(T));
+};
+
+template<typename F> void run(F f) { f(1); }
+template<typename F> auto resultOf(F f) { return f(1); }
+
+struct Each
+{
+  template<typename F> void each(F f) const { f(1); f(i8(2)); }
+};
+
+template<typename F>
+struct Runner
+{
+  F f;
+  Runner(F f) : f(f) {}
+
+  void go() { this.f(1); }
+};
+
+template<typename... Ts> i32 count(Ts... values) { return i32(sizeof...(values)); }
+
+// What the lambda itself declares.
+template<typename... Ts> void variables() { ([&] { constexpr i32 n = i32(sizeof(Ts)); add(n); }(), ...); }
+template<typename... Ts> void values(Ts... vs) { ([&] { constexpr i32 n = i32(sizeof(vs)); add(n + i32(vs)); }(), ...); }
+template<i32... Ns> void numbers() { ([&] { constexpr i32 n = Ns + 1; add(n); }(), ...); }
+template<i32... Ns> void asserts() { ([&] { static_assert(Ns > 0); add(Ns); }(), ...); }
+template<typename... Ts> void requirements() { ([&] { static_assert(requires(Ts t) { t + t; }); add(i32(sizeof(Ts))); }(), ...); }
+template<typename... Ts> void classes() { ([&] { static_assert(sizeof(Held<Ts>) == sizeof(Ts)); add(Held<Ts>::SIZE); }(), ...); }
+
+template<typename... Ts> void tables()
+{
+  ([&] { static constexpr i32 cells[] = {i32(sizeof(Ts)), 2}; add(cells[0] * cells[1]); }(), ...);
+}
+
+template<i32... Ns> void bounds()
+{
+  ([&] { i32 cells[Ns] = {}; static_assert(sizeof(cells) == usize(4 * Ns)); add(i32(sizeof(cells))); }(), ...);
+}
+
+template<typename... Ts> void deduced() { ([&] { constexpr auto n = Ts(4) + 1; add(i32(n)); }(), ...); }
+template<typename... Ts> void branches() { ([&] { if constexpr (Small<Ts>) add(1); else add(2); }(), ...); }
+
+template<typename... Ts> void loops()
+{
+  ([&] { for (i32 i = 0; i < 2; ++i) { constexpr i32 n = i32(sizeof(Ts)); add(n * i); } }(), ...);
+}
+
+template<typename... Ts> i32 folded() { return (0 + ... + [] { constexpr i32 n = i32(sizeof(Ts)); return n; }()); }
+
+template<typename... Ts> i32 given(Ts... vs)
+{
+  return count([&] { constexpr i32 n = i32(sizeof(Ts)); return n + i32(vs); }()...);
+}
+
+template<typename... Ts>
+void localClasses()
+{
+  ([&]
+  {
+    struct Own
+    {
+      Ts value;
+      i32 cells[sizeof(Ts)];
+      static_assert(sizeof(Ts) > 0);
+    };
+    add(i32(sizeof(Own)));
+  }(), ...);
+}
+
+template<typename... Ts>
+void nested()
+{
+  ([&]
+  {
+    (([&] { constexpr i32 n = i32(sizeof(Ts)); add(n); }()), ...);
+    constexpr i32 own = i32(sizeof(Ts));
+    add(own);
+  }(), ...);
+}
+
+// A generic lambda, called in the pattern, given to a function there, and around the expansion.
+template<typename... Ts> void generic() { ([&](auto v) { constexpr i32 n = i32(sizeof(Ts)); add(n + v); }(1), ...); }
+template<typename... Ts> void genericAssert() { ([&](auto v) { static_assert(sizeof(Ts) > 0); add(v); }(1), ...); }
+
+template<typename... Ts> void genericPack()
+{
+  ([&](auto... vs) { constexpr i32 n = i32(sizeof(Ts) + sizeof...(vs)); add(n); }(1, 2), ...);
+}
+
+template<typename... Ts> void passed() { (run([&](auto v) { constexpr i32 n = i32(sizeof(Ts)); add(n + v); }), ...); }
+
+template<typename... Ts> void returned()
+{
+  ((total += resultOf([&](auto v) { constexpr i32 n = i32(sizeof(Ts)); return n + v; })), ...);
+}
+
+template<typename... Ts> void members()
+{
+  (Each().each([&](auto v) { constexpr i32 n = i32(sizeof(Ts)); add(n + i32(v)); }), ...);
+}
+
+template<typename... Ts> void objects() { (Runner([&](auto v) { constexpr i32 n = i32(sizeof(Ts)); add(n + v); }).go(), ...); }
+template<typename... Ts> void inside() { ([&] { [&](auto v) { constexpr i32 n = i32(sizeof(Ts)); add(n * v); }(3); }(), ...); }
+
+template<typename... Ts>
+void pointers()
+{
+  ([&]
+  {
+    i32 (*f)(i32) = [](auto v) { constexpr i32 n = i32(sizeof(Ts)); return n + v; };
+    add(f(1));
+  }(), ...);
+}
+
+template<typename... Ts>
+void around()
+{
+  auto work = [&](auto v) { ([&] { constexpr i32 n = i32(sizeof(Ts)); add(n + v); }(), ...); };
+  work(1);
+}
+
+template<typename... Ts>
+struct Row
+{
+  template<typename U> static void run(U u) { ([&] { constexpr i32 n = i32(sizeof(Ts) + sizeof(U)); add(n + i32(u)); }(), ...); }
+};
+
+i32 taken()
+{
+  const i32 was = total;
+  total = 0;
+  return was;
+}
+
+template<typename F, typename G>
+void show(const char* name, F none, G two)
+{
+  none();
+  const i32 first = taken();
+  two();
+  std::println(name, ": ", first, " ", taken());
+}
+
+i32 main()
+{
+  show("variables", [] { variables<>(); }, [] { variables<i8, i32>(); });
+  show("values", [] { values(); }, [] { values(1, i8(2)); });
+  show("numbers", [] { numbers<>(); }, [] { numbers<1, 2>(); });
+  show("asserts", [] { asserts<>(); }, [] { asserts<1, 2>(); });
+  show("requirements", [] { requirements<>(); }, [] { requirements<i8, i32>(); });
+  show("classes", [] { classes<>(); }, [] { classes<i8, i32>(); });
+  show("tables", [] { tables<>(); }, [] { tables<i8, i32>(); });
+  show("bounds", [] { bounds<>(); }, [] { bounds<1, 2>(); });
+  show("deduced", [] { deduced<>(); }, [] { deduced<i8, i32>(); });
+  show("branches", [] { branches<>(); }, [] { branches<i8, i32>(); });
+  show("loops", [] { loops<>(); }, [] { loops<i8, i32>(); });
+  std::println("folded: ", folded<>(), " ", folded<i8, i32>());
+  std::println("given: ", given(), " ", given(1, i8(2)));
+  show("local classes", [] { localClasses<>(); }, [] { localClasses<i8, i32>(); });
+  show("nested", [] { nested<>(); }, [] { nested<i8, i32>(); });
+  show("generic", [] { generic<>(); }, [] { generic<i8, i32>(); });
+  show("generic assert", [] { genericAssert<>(); }, [] { genericAssert<i8, i32>(); });
+  show("generic pack", [] { genericPack<>(); }, [] { genericPack<i8, i32>(); });
+  show("passed", [] { passed<>(); }, [] { passed<i8, i32>(); });
+  show("returned", [] { returned<>(); }, [] { returned<i8, i32>(); });
+  show("members", [] { members<>(); }, [] { members<i8, i32>(); });
+  show("objects", [] { objects<>(); }, [] { objects<i8, i32>(); });
+  show("inside", [] { inside<>(); }, [] { inside<i8, i32>(); });
+  show("pointers", [] { pointers<>(); }, [] { pointers<i8, i32>(); });
+  show("around", [] { around<>(); }, [] { around<i8, i32>(); });
+  show("row", [] { Row<>::run(1); }, [] { Row<i8, i32>::run(1); });
+  return 0;
+}

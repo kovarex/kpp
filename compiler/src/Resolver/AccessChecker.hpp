@@ -549,6 +549,10 @@
   // generator, whose layout is the exact one (bit fields, empty bases), and layoutNeeded says so.
   static thread_local bool exactLayoutOnly;
   static thread_local bool layoutNeeded;
+  // Set while the pattern of an expansion is walked for a pack without elements, for the names that this leaves in its nodes alone
+  // (Walker::typeOfExpansion): C++ instantiates nothing of it ([temp.variadic] 7), so it is no error whatever is wrong there for no
+  // element, a constant made of the pack, a choice between overloads, and no function's, member's or lambda's instance is made.
+  static thread_local bool walksNoElement;
   // The layout flags hold for a static_assert's own condition only: a walk or a typing nested in
   // its evaluation (an instance asked for on the way, a call's argument typed) sizes classes as
   // always, and what it computes is kept.
@@ -814,6 +818,7 @@
     OwnBudget budget;
     OrdinaryLayout ordinary;
     Restore<bool> whole{TypeTable::patternWhole(), std::exchange(TypeTable::patternWhole(), false)};
+    Restore<bool> none{walksNoElement, std::exchange(walksNoElement, false)};
     Restore<bool> check{TypeTable::checkAlone(), std::exchange(TypeTable::checkAlone(), false)};
   };
   // A cached answer's computation (memberConstant, byteLayoutOf, resolveSpecialization,

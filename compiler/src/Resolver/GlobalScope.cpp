@@ -3023,6 +3023,7 @@ void GlobalScope::forgetTypesFromWalks(const std::vector<const Decl*>& decls)
 
 thread_local const std::vector<Token>* GlobalScope::Impl::fallbackTokens = nullptr;
 thread_local bool GlobalScope::Impl::exactLayoutOnly = false;
+thread_local bool GlobalScope::Impl::walksNoElement = false;
 thread_local bool GlobalScope::Impl::constRequired = false;
 thread_local bool GlobalScope::Impl::argumentsByTypeAllowed = false;
 thread_local GlobalScope::Impl::ArgumentsByType GlobalScope::Impl::lastArgumentsByType;
