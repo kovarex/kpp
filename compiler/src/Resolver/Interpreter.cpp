@@ -358,7 +358,7 @@ auto GlobalScope::Impl::ranInChecker(const void* copy) -> void
         units.push_back(by);
     }
     else
-      counts = shard.in[by].insert(copy).second;
+      counts = shard.in[by].insert(copy);
   }
   if (counts)
     constCountedChanged();
