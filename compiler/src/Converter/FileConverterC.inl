@@ -354,10 +354,8 @@
     // The member of t spelled member (cMemberOf's, by a name that a macro's body spells), or null.
     Decl* cMemberSpelled(Type* t, std::string_view member, bool arrow) const
     {
-      for (uint32_t id = 0; id < symbols.size(); ++id)
-        if (symbols.name(id) == member)
-          return cMemberOf(t, id, arrow);
-      return nullptr;
+      const uint32_t id = symbols.find(member);
+      return id == UINT32_MAX ? nullptr : cMemberOf(t, id, arrow);
     }
     // C: the struct of cDriverTags (a struct each driver of the library completes in its own files) that a type names, or
     // null.
