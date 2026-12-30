@@ -4767,6 +4767,12 @@ bool incrementalBuild(Build& kept, Build& now, const std::vector<size_t>& keptAt
   else
     global.forgetChecksOfTakenOut();
   kept.instancesCheckedBefore = global.instancesChecked();
+  // (and what the driver keeps of the declarations: Build::entries, Build::debugValues)
+  if (!declarationsSame)
+    kept.entries.reset();
+  if (!declarationsSame ||
+      std::any_of(kept.replacedBodies.begin(), kept.replacedBodies.end(), [&](const FunctionDecl* f) { return kept.debugValues.bodies.count(f) != 0; }))
+    kept.debugValues.right = false;
   if (const std::string instance = global.undecidedInstanceError(!declarationsSame); !instance.empty())
   {
     logBuildNote("not incremental: the check of " + instance + " finds an error, and its last use may be gone");
