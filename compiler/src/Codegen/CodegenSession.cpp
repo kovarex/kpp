@@ -9402,18 +9402,51 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
           unusedLayouts.erase(layoutKey(t));
     if (!unusedLayouts.empty())
     {
-      std::vector<std::vector<const Ty*>> used(sh.moduleCount); // (a spelling of one of them, or one whose key layoutKey finds here)
+      // Then the kept ones, until each of these layouts is found used: first a few thousand on this thread, those of the modules that
+      // something was dropped in, whose functions mostly use the same classes, then all of them on the threads. (Until 2026-12-30 every
+      // definition was asked in every build, though nearly every class that an edited function uses is used by others.)
+      std::unordered_map<const Ty*, uint32_t> numbers; // (by layoutKey)
+      for (const Ty* t : unusedLayouts)
+        numbers.emplace(t, uint32_t(numbers.size()));
+      std::vector<std::atomic<bool>> used(numbers.size());
+      std::atomic<size_t> open{numbers.size()};
+      std::vector<std::vector<const Ty*>> spelled(sh.moduleCount); // (those whose key layoutKey finds, here)
       const uint64_t unusedBits = Shared::listBits(unusedLayouts);
-      onParts(sh.moduleCount, [&](size_t k)
+      auto ask = [&](size_t k)
       {
-        for (size_t i = 0; i < std::min(dropped[k].keptDefinitions, sh.definitions[k].size()); ++i)
+        const size_t kept = std::min(dropped[k].keptDefinitions, sh.definitions[k].size());
+        for (size_t i = 0; i < kept && open.load(std::memory_order_relaxed); ++i)
           if (const Shared::Definition& d = sh.definitions[k][i]; d.layoutBits & unusedBits)
             for (const Ty* t : d.layouts)
-              if (const Ty* u = e.types.unqualified(t); unusedLayouts.count(u) || (u != t && (unusedLayouts.count(t) || !sh.structs.count(u))))
-                used[k].push_back(t);
-      });
-      for (const std::vector<const Ty*>& spelled : used)
-        for (const Ty* t : spelled)
+            {
+              const Ty* u = e.types.unqualified(t);
+              const Ty* key = u == t || sh.structs.count(t) ? t : sh.structs.count(u) ? u : nullptr;
+              if (!key)
+                spelled[k].push_back(t);
+              else if (auto it = numbers.find(key); it != numbers.end() && !used[it->second].load(std::memory_order_relaxed) && !used[it->second].exchange(true))
+                --open;
+            }
+      };
+      std::vector<char> asked(sh.moduleCount, 0);
+      size_t here = 0;
+      for (size_t k = 0; k < sh.moduleCount && here < 4096 && open; ++k)
+        if (!dropped[k].definitions.empty())
+        {
+          here += dropped[k].keptDefinitions;
+          asked[k] = 1;
+          ask(k);
+        }
+      if (open)
+        onParts(sh.moduleCount, [&](size_t k)
+        {
+          if (!asked[k])
+            ask(k);
+        });
+      for (const auto& [t, number] : numbers)
+        if (used[number])
+          unusedLayouts.erase(t);
+      for (const std::vector<const Ty*>& types : spelled)
+        for (const Ty* t : types)
           if (!unusedLayouts.empty())
             unusedLayouts.erase(layoutKey(t));
     }
