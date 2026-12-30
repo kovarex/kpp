@@ -19,11 +19,13 @@
 #include <array>
 #include <atomic>
 #include <bit>
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <deque>
 #include <filesystem>
 #include <functional>
+#include <iterator>
 #include <mutex>
 #include <condition_variable>
 #if defined(_M_X64) || defined(__x86_64__)
@@ -35,6 +37,7 @@
 #include <shared_mutex>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 #ifdef _WIN32
 #include <windows.h>
 #endif
@@ -281,6 +284,92 @@ namespace codegen
     uint32_t used = 0;
   };
 
+  // The names that a text uses, each once, in the order they come: where each stands in it (offset, length), and the low half of its
+  // hash (NameHash), by which a search for a few names among all that the program's definitions use, 4.5 million in the game, passes
+  // over the others without reading a text (NameFilter). In one block, the hashes first.
+  class NameList
+  {
+  public:
+    struct Name
+    {
+      uint32_t at, length;
+    };
+    class Iterator
+    {
+    public:
+      using iterator_category = std::input_iterator_tag;
+      using value_type = Name;
+      using difference_type = std::ptrdiff_t;
+      using pointer = void;
+      using reference = Name;
+      Iterator() = default;
+      explicit Iterator(const uint32_t* place) : place(place) {}
+      Name operator*() const { return {this->place[0], this->place[1]}; }
+      Iterator& operator++() { return this->place += 2, *this; }
+      Iterator operator++(int) { return Iterator(std::exchange(this->place, this->place + 2)); }
+      bool operator==(const Iterator&) const = default;
+
+    private:
+      const uint32_t* place = nullptr;
+    };
+
+    NameList() = default;
+    NameList(const std::vector<Name>& names, const std::vector<uint32_t>& hashes)
+      : block(names.empty() ? nullptr : std::make_unique_for_overwrite<uint32_t[]>(names.size() * 3)), count(uint32_t(names.size()))
+    {
+      std::copy(hashes.begin(), hashes.end(), this->block.get());
+      for (size_t i = 0; i < names.size(); ++i)
+      {
+        this->places()[i * 2] = names[i].at;
+        this->places()[i * 2 + 1] = names[i].length;
+      }
+    }
+
+    size_t size() const { return this->count; }
+    Iterator begin() const { return Iterator(this->places()); }
+    Iterator end() const { return Iterator(this->places() + size_t(this->count) * 2); }
+    // Calls found(offset, length) for each name that may be one of wanted's.
+    template<typename Wanted, typename F>
+    void eachLike(const Wanted& wanted, F&& found) const
+    {
+      const uint32_t* const hashes = this->block.get();
+      for (size_t i = 0; i < this->count; ++i)
+        if (wanted.mayHold(hashes[i]))
+          found(this->places()[i * 2], this->places()[i * 2 + 1]);
+    }
+    void moveTo(size_t i, uint32_t at) { this->places()[i * 2] = at; } // (the text is another one now, which has the same names)
+
+  private:
+    uint32_t* places() const { return this->block.get() + this->count; }
+
+    std::unique_ptr<uint32_t[]> block;
+    uint32_t count = 0;
+  };
+
+  // Of a few names looked for, a bit for each one's hash: mayHold says no of nearly every other name.
+  class NameFilter
+  {
+  public:
+    explicit NameFilter(size_t names) // (so many at most)
+    {
+      size_t bits = 4096;
+      while (bits < names * 16)
+        bits *= 2;
+      this->words.resize(bits / 64);
+      this->mask = uint32_t(bits - 1);
+    }
+    void add(std::string_view name)
+    {
+      const uint32_t bit = uint32_t(NameHash::hash(name.data(), name.size())) & this->mask;
+      this->words[bit / 64] |= uint64_t(1) << (bit % 64);
+    }
+    bool mayHold(uint32_t hash) const { return hash &= this->mask, (this->words[hash / 64] >> (hash % 64) & 1) != 0; }
+
+  private:
+    std::vector<uint64_t> words;
+    uint32_t mask = 0;
+  };
+
   // What the emitters of one program share, under `mutex` (recursive: laying out a class lays out
   // the classes of its fields): class layouts, closures, globals, the instantiations asked for,
   // and the output. Everything else an emitter has is its own (the function it is emitting, and
@@ -376,7 +465,7 @@ namespace codegen
       std::string name;  // the IR name it defines (empty for a helper placed in its home module)
       std::string owner; // the function whose emission added it: itself, or the function a lambda is written in
       KeptText text; // (shared with the module pieces that hold it: ModulePieces.hpp)
-      std::vector<std::pair<uint32_t, uint32_t>> names; // the `@names` in the text (offset, length), in order, as moduleText scans them
+      NameList names; // the `@names` in the text, as moduleText scans them
       std::vector<std::pair<uint32_t, uint32_t>> types; // the `%struct...`/`%closure...` it names
       // The definitions (as written: an instance's template's) of the trivial callees whose bodies
       // this function's emission holds, its lambdas' included (Emitter::noteInlined), and the constants
@@ -1546,7 +1635,8 @@ namespace codegen
   }
 
   // Calls found(offset, length) for each `@name` a text names, as module assembly has always scanned
-  // them: every '@', a quoted name to its closing quote, an unquoted one over [A-Za-z0-9-$._].
+  // them: every '@', a quoted name to its closing quote, an unquoted one over [A-Za-z0-9-$._]. (Also the '@' that ends a
+  // quoted name, MSVC's `@"??_7Shape@@6B@"`: what follows, up to the next quote or the text's end, is no name.)
   template<typename F>
   inline void irNamesIn(std::string_view text, F&& found)
   {
@@ -1554,14 +1644,17 @@ namespace codegen
     {
       size_t end;
       if (i + 1 < text.size() && text[i + 1] == '"')
-        end = text.find('"', i + 2) + 1;
+      {
+        end = text.find('"', i + 2);
+        end = end == std::string_view::npos ? text.size() : end + 1;
+      }
       else
       {
         end = i + 1;
         while (end < text.size() && (isalnum((unsigned char)text[end]) || strchr("-$._", text[end])))
           ++end;
       }
-      found(i, std::min(end, text.size()) - i);
+      found(i, end - i);
     }
   }
 
@@ -1581,12 +1674,28 @@ namespace codegen
     Definition d;
     d.text = KeptText(std::move(text));
     std::string_view t = d.text;
-    NameViewKeySet seen;
+    struct Hashed
+    {
+      std::string_view name;
+      uint64_t hash;
+      bool operator==(const Hashed& other) const { return this->hash == other.hash && this->name == other.name; }
+    };
+    struct HashOf
+    {
+      size_t operator()(const Hashed& name) const { return size_t(name.hash); }
+    };
+    FlatSet<Hashed, HashOf> seen;
+    std::vector<NameList::Name> names;
+    std::vector<uint32_t> hashes;
     irNamesIn(t, [&](size_t at, size_t length)
     {
-      if (seen.insert(t.substr(at, length)).second)
-        d.names.push_back({uint32_t(at), uint32_t(length)});
+      const uint64_t hash = NameHash::hash(t.data() + at, length);
+      if (!seen.insert(Hashed{t.substr(at, length), hash}).second)
+        return;
+      names.push_back({uint32_t(at), uint32_t(length)});
+      hashes.push_back(uint32_t(hash));
     });
+    d.names = NameList(names, hashes);
     NameViewKeySet types;
     for (size_t i = t.find('%'); i != std::string_view::npos; i = t.find('%', i + 1))
     {
@@ -1635,13 +1744,17 @@ namespace codegen
         at = to == t.size() ? std::string_view::npos : t.find(declaration, to);
       }
     }
-    for (auto& span : {&d.names, &d.types})
-      for (auto& [at, length] : *span)
-      {
-        uint32_t now = uint32_t(out.size());
-        out.append(t.substr(at, length)).push_back('\n');
-        at = now;
-      }
+    auto moved = [&](uint32_t at, uint32_t length)
+    {
+      const uint32_t now = uint32_t(out.size());
+      out.append(t.substr(at, length)).push_back('\n');
+      return now;
+    };
+    size_t name = 0;
+    for (auto [at, length] : d.names)
+      d.names.moveTo(name++, moved(at, length));
+    for (auto& [at, length] : d.types)
+      at = moved(at, length);
     d.text = KeptText(std::move(out));
     d.outline = true;
   }
