@@ -1,0 +1,81 @@
+// spec: language/a_name_that_two_scopes_have_as_one_brought_in_or_called
+// found 2026-12-29: beside a_name_that_two_scopes_have_brought_in_or_called_is_error, what stays right: one declaration that two using-directives or two bases reach, one type by two aliases, the functions of two namespaces, a nearer one, and a class's own beside its bases'
+namespace front
+{
+enum class Level { LOW = 3, DEEP };
+struct Range { i32 to = 3; i32 more = 0; };
+using Number = i16;
+i32 volume = 3;
+i32 weigh(i32 v) { return v + 100; }
+struct Tone { i32 v = 5; };
+}
+namespace sound
+{
+using front::Level;
+using front::Range;
+using front::volume;
+using Number = i16;
+i32 weigh(f64 v) { return i32(v * 2); }
+struct Tone { i32 v = 9; };
+}
+namespace both
+{
+using namespace front;
+using namespace sound;
+}
+namespace nearer
+{
+using namespace front;
+using namespace sound;
+struct Tone { i32 v = 70; };
+}
+struct Top { enum class Level { DEEP = 4 }; struct Range { i32 to = 6; }; static constexpr i32 LIMIT = 6; };
+struct Left : Top {};
+struct Right : Top {};
+struct Diamond : Left, Right {};
+struct Own : Diamond { enum class Level { DEEP = 40 }; struct Range { i32 to = 60; }; };
+template <typename T> struct Of { using Number = i16; using Self = T; };
+struct Twice : Of<i8>, Of<i32> {};
+
+using both::volume;
+namespace outer
+{
+using both::Range;
+using both::weigh;
+using enum both::Level;
+}
+struct Holder { using enum both::Level; };
+struct Kept { using enum Diamond::Level; };
+
+i32 inBlock()
+{
+  using both::weigh;
+  using enum both::Level;
+  using nearer::Tone;
+  return weigh(1) * 1000 + weigh(4.0) * 10 + i32(DEEP) + Tone().v * 10000;
+}
+i32 byDirectives()
+{
+  using namespace front;
+  using namespace sound;
+  using enum Level;
+  return i32(DEEP) + Range().to * 10 + Range(5, 1).to * 100 + i32(Number(70000)) * 1000;
+}
+template <typename T> i32 inTemplate(T v)
+{
+  using enum Diamond::Level;
+  return i32(DEEP) * 100 + Diamond::Range().to * 10 + i32(v);
+}
+template <typename T, i32 N = Diamond::LIMIT> struct Sized { static constexpr i32 value = N; };
+struct Reader : Own
+{
+  i32 read() const { using enum Level; return i32(DEEP) + Range().to; }
+};
+
+i32 main()
+{
+  std::println(::volume, " ", outer::Range().to, " ", outer::weigh(2), " ", outer::weigh(2.5), " ", i32(outer::LOW), " ", i32(Holder::DEEP), " ", i32(Kept::DEEP));
+  std::println(inBlock(), " ", byDirectives());
+  std::println(inTemplate(i8(3)), " ", Sized<i32>::value, " ", Reader().read(), " ", i32(Twice::Number(3)), " ", sizeof(Twice::Number(3)));
+  return 0;
+}

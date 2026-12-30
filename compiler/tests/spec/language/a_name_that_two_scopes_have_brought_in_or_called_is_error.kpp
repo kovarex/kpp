@@ -1,0 +1,119 @@
+// spec: language/a_name_that_two_scopes_have_brought_in_or_called_is_error
+// found 2026-12-29: a using-declaration, a `using enum` and a call by a type's name, `Range()`, of a name that two using-directives' namespaces or two bases of a class have took the first one's without a word, where a use of the name has long been an error; so did a template's own code whose instances have no walk of it, `using enum Both::Level;` and a parameter's default
+// error: a_name_that_two_scopes_have_brought_in_or_called_is_error.kpp:63: error: 'both::volume' is ambiguous: the one declared at
+// error: a_name_that_two_scopes_have_brought_in_or_called_is_error.kpp:64: error: 'both::Range' is ambiguous: the one declared at
+// error: a_name_that_two_scopes_have_brought_in_or_called_is_error.kpp:65: error: 'both::Level' is ambiguous: the one declared at
+// error: a_name_that_two_scopes_have_brought_in_or_called_is_error.kpp:66: error: 'both::Level' is ambiguous: the one declared at
+// error: a_name_that_two_scopes_have_brought_in_or_called_is_error.kpp:67: error: the member Level is ambiguous: both bases First and Second have one
+// error: a_name_that_two_scopes_have_brought_in_or_called_is_error.kpp:69: error: 'both::volume' is ambiguous: the one declared at
+// error: a_name_that_two_scopes_have_brought_in_or_called_is_error.kpp:70: error: 'both::Range' is ambiguous: the one declared at
+// error: a_name_that_two_scopes_have_brought_in_or_called_is_error.kpp:71: error: 'both::Level' is ambiguous: the one declared at
+// error: a_name_that_two_scopes_have_brought_in_or_called_is_error.kpp:76: error: 'Level' is ambiguous: the one declared at
+// error: a_name_that_two_scopes_have_brought_in_or_called_is_error.kpp:83: error: 'Level' is ambiguous: the one declared at
+// error: a_name_that_two_scopes_have_brought_in_or_called_is_error.kpp:86: error: the member Level is ambiguous: both bases First and Second have one
+// error: a_name_that_two_scopes_have_brought_in_or_called_is_error.kpp:87: error: the member Level is ambiguous: both bases Of<i8> and Of<i32> have one
+// error: a_name_that_two_scopes_have_brought_in_or_called_is_error.kpp:89: error: 'both::Range' is ambiguous: the one declared at
+// error: a_name_that_two_scopes_have_brought_in_or_called_is_error.kpp:90: error: 'both::Number' is ambiguous: the one declared at
+// error: a_name_that_two_scopes_have_brought_in_or_called_is_error.kpp:91: error: 'both::Level' is ambiguous: the one declared at
+// error: a_name_that_two_scopes_have_brought_in_or_called_is_error.kpp:92: error: 'both::Row' is ambiguous: the one declared at
+// error: a_name_that_two_scopes_have_brought_in_or_called_is_error.kpp:93: error: 'both::Error' is ambiguous: the one declared at
+// error: a_name_that_two_scopes_have_brought_in_or_called_is_error.kpp:94: error: 'both::weigh' is ambiguous: the one declared at
+// error: a_name_that_two_scopes_have_brought_in_or_called_is_error.kpp:99: error: 'Range' is ambiguous: the one declared at
+// error: a_name_that_two_scopes_have_brought_in_or_called_is_error.kpp:101: error: the member Range is ambiguous: both bases First and Second have one
+// error: a_name_that_two_scopes_have_brought_in_or_called_is_error.kpp:102: error: the member Range is ambiguous: both bases Of<i8> and Of<i32> have one
+// error: a_name_that_two_scopes_have_brought_in_or_called_is_error.kpp:105: error: the member Range is ambiguous: both bases First and Second have one
+// error: a_name_that_two_scopes_have_brought_in_or_called_is_error.kpp:106: error: the member Level is ambiguous: both bases First and Second have one
+// error: a_name_that_two_scopes_have_brought_in_or_called_is_error.kpp:109: error: the member Level is ambiguous: both bases First and Second have one
+// error: a_name_that_two_scopes_have_brought_in_or_called_is_error.kpp:110: error: the member Level is ambiguous: both bases Of<i8> and Of<i32> have one
+// error: a_name_that_two_scopes_have_brought_in_or_called_is_error.kpp:111: error: the member LIMIT is ambiguous: both bases First and Second have one
+// error: a_name_that_two_scopes_have_brought_in_or_called_is_error.kpp:112: error: the member LIMIT is ambiguous: both bases Of<i8> and Of<i32> have one
+// error: a_name_that_two_scopes_have_brought_in_or_called_is_error.kpp:113: error: the member Range is ambiguous: both bases First and Second have one
+// error: a_name_that_two_scopes_have_brought_in_or_called_is_error.kpp:114: error: the member Range is ambiguous: both bases First and Second have one
+namespace front
+{
+enum class Level { LOW = 3, DEEP };
+struct Range { i32 to = 3; };
+struct Error { i32 code = 3; };
+template <typename T> struct Row { T v; Row(T given) : v(given) {} };
+using Number = i8;
+i32 volume = 3;
+i32 weigh(i32 v) { return v; }
+}
+namespace sound
+{
+enum class Level { DEEP = 9, LOW };
+struct Range { i32 to = 9; };
+struct Error { i32 code = 9; };
+template <typename T> struct Row { T v; Row(T given) : v(given) {} };
+using Number = i64;
+i32 volume = 9;
+struct weigh { i32 v; };
+}
+namespace both
+{
+using namespace front;
+using namespace sound;
+}
+struct First { enum class Level { DEEP = 4 }; struct Range { i32 to = 3; }; static constexpr i32 LIMIT = 3; };
+struct Second { enum class Level { DEEP = 10 }; struct Range { i32 to = 9; }; static constexpr i32 LIMIT = 9; };
+struct Two : First, Second {};
+template <typename T> struct Of { enum class Level { DEEP = 4 }; struct Range { T to = 3; }; static constexpr i32 LIMIT = sizeof(T); };
+struct Twice : Of<i8>, Of<i32> {};
+
+using both::volume;
+namespace outer { using both::Range; }
+namespace inner { using enum both::Level; }
+struct Holder { using enum both::Level; };
+struct Kept { using enum Two::Level; };
+
+i32 ofBlock() { using both::volume; return volume; }
+i32 typeOfBlock() { using both::Range; return Range().to; }
+i32 enumOfBlock() { using enum both::Level; return i32(DEEP); }
+i32 enumOfDirectives()
+{
+  using namespace front;
+  using namespace sound;
+  using enum Level;
+  return i32(DEEP);
+}
+i32 enumInLambda()
+{
+  using namespace front;
+  using namespace sound;
+  auto read = [] { using enum Level; return i32(DEEP); };
+  return read();
+}
+i32 enumOfBases() { using enum Two::Level; return i32(DEEP); }
+i32 enumOfInstances() { using enum Twice::Level; return i32(DEEP); }
+
+i32 made() { return both::Range().to; }
+i32 converted() { return i32(both::Number(5)); }
+i32 enumeration() { return i32(both::Level(4)); }
+i32 deduced() { return both::Row(5).v; }
+void thrown() { throw both::Error(); }
+i32 functionOrClass() { return i32(sizeof(both::weigh(1))); }
+i32 unqualified()
+{
+  using namespace front;
+  using namespace sound;
+  return Range().to;
+}
+i32 ofBases() { return Two::Range().to; }
+i32 ofInstances() { return i32(Twice::Range().to); }
+struct Member : Two
+{
+  i32 to() const { return Range().to; }
+  i32 deep() const { using enum Level; return i32(DEEP); }
+};
+
+template <typename T> i32 inTemplate(T) { using enum Two::Level; return i32(DEEP); }
+template <typename T> i32 ofInstancesInTemplate(T) { using enum Twice::Level; return i32(DEEP); }
+template <typename T, i32 N = Two::LIMIT> struct Sized { static constexpr i32 value = N; };
+template <typename T, i32 N = Twice::LIMIT> struct SizedOfInstances { static constexpr i32 value = N; };
+template <typename T> concept Fits = sizeof(T) <= sizeof(Two::Range);
+template <typename T> struct Never : Two::Range { T v; };
+
+i32 main()
+{
+  return inTemplate(1) + ofInstancesInTemplate(1) + Sized<i32>::value + SizedOfInstances<i32>::value + i32(Fits<i32>);
+}
