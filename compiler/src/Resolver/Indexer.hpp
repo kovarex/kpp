@@ -39,6 +39,11 @@
   void attachOutOfLine(std::vector<FunctionDecl*>& attached, std::vector<std::pair<FunctionDecl*, Scope*>>& ownerless);
   // The out-of-line definition d of name, a member of nothing that context sees: an error, as in C++ ([dcl.meaning] 1).
   void reportNoOwner(const Decl* d, const QualifiedName& name, Scope* context);
+  // Whether a name before a `::` in name, a definition's outside its class or namespace that is written in context, is of two of them, which
+  // two using-directives or two bases have (Lookup::twoAt), so that the definition is of neither. l: what the qualifier's lookup found.
+  bool qualifiedByTwo(const Lookup& l, const QualifiedName& name, Scope* context, const LocalStack& locals);
+  // The error of such a name, the definition's or the friend function's d; false where there is none.
+  bool reportTwoQualifiers(const Decl* d, const QualifiedName& name, Scope* context, const LocalStack& locals);
   // The definition d, written in context, of a member of the namespace, class or enumeration `of` by its qualified name: an
   // error where context's namespace is not around `of` ([namespace.memdef] 2, [class.mfct.non-inline] 1).
   void checkDefinedAround(Decl* d, const QualifiedName& name, const Scope* context, const Scope* of);
