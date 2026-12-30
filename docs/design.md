@@ -2981,8 +2981,14 @@ by one, again at every upstream update.
   BLI_STR_UTF8_BLACK_RIGHT_POINTING_SMALL_TRIANGLE`), in parentheses too (`#define SUFFIX (".kpp")`), is those literals,
   as the preprocessor writes them: the value of its constant, and at its uses, where it may stand beside another
   literal. The constant is an array as the literal is (`const char SUFFIX[] = ".kpp";`) where a use may not be known as
-  a literal, so that a `sizeof` or a template that takes the array has its size. One that makes a string (`#a`) of a
-  name that no converted file defines as a macro, which may be a system header's, is left with a TODO.
+  a literal, so that a `sizeof` or a template that takes the array has its size.
+- A string that a macro makes of its argument (`#a`) is the literal that the preprocessor makes. An argument that
+  another macro hands on (`#define SPELL(a) TEXT_OF(a)` before `#define TEXT_OF(a) #a`) has the macros in it written out
+  first, the converted files' and those that none of them defines: the system headers' as the overrides'
+  system-macros-PLATFORM.txt has them, the compiler's and the build's as --convert-predefines' file has them, and in C++
+  `NULL`, `EOF`, `errno` and `<limits.h>`'s as the platform and the compiler have them: `"%" SPELL(PATH_MAX) "s"` is
+  `"%4096s"`. One of the C library's or the compiler's whose text none of these says is an error of the conversion,
+  which names it.
 - C++: an object-like macro whose text is a name and that a file names after `namespace` (gflags'
   `#define GFLAGS_NAMESPACE google`; glog's and gflags' MUTEX_NAMESPACE, each its own library's namespace) or after `::`
   (Blender's `#define RAYTRACE_RADIANCE_FORMAT UFLOAT_11_11_10`, named `gpu::TextureFormat::RAYTRACE_RADIANCE_FORMAT`)

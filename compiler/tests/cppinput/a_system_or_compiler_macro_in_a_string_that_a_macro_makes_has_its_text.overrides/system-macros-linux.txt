@@ -1,0 +1,8 @@
+// The case's system headers as its build would find them (kpp's SystemHeaders, the format of a C library's
+// system-macros-PLATFORM.txt): what an #include of each defines.
+#include <fakelib/fakelimits.h>
+#define FAKE_PATH_MAX 4096
+#define FAKE_ENTRY 2
+#define __FAKE_LONG(c) c ## L
+#define FAKE_LONG(c) __FAKE_LONG(c)
+#define FAKE_BIGGEST (FAKE_LONG(9223372036854775807))

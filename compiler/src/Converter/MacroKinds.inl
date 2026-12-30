@@ -136,6 +136,135 @@
     }
   }
 
+  // Whether an object-like macro of the C library's headers (C's and POSIX's) has this name, or one of the compiler's
+  // whose text no list of its macros has (clangValueMacros).
+  bool isLibraryMacroName(const std::string& name)
+  {
+    static const std::set<std::string, std::less<>> names = []
+    {
+      std::set<std::string, std::less<>> all = {
+        "NULL", "EOF", "WEOF", "BUFSIZ", "FILENAME_MAX", "FOPEN_MAX", "TMP_MAX", "L_tmpnam", "SEEK_SET", "SEEK_CUR",
+        "SEEK_END", "_IOFBF", "_IOLBF", "_IONBF", "EXIT_SUCCESS", "EXIT_FAILURE", "RAND_MAX", "MB_CUR_MAX",
+        "CLOCKS_PER_SEC", "TIME_UTC", "errno", "CHAR_BIT", "CHAR_MIN", "CHAR_MAX", "SCHAR_MIN", "SCHAR_MAX",
+        "UCHAR_MAX", "SHRT_MIN", "SHRT_MAX", "USHRT_MAX", "INT_MIN", "INT_MAX", "UINT_MAX", "LONG_MIN", "LONG_MAX",
+        "ULONG_MAX", "LLONG_MIN", "LLONG_MAX", "ULLONG_MAX", "MB_LEN_MAX", "SIZE_MAX", "SSIZE_MAX", "PTRDIFF_MIN",
+        "PTRDIFF_MAX", "INTPTR_MIN", "INTPTR_MAX", "UINTPTR_MAX", "INTMAX_MIN", "INTMAX_MAX", "UINTMAX_MAX",
+        "WCHAR_MIN", "WCHAR_MAX", "WINT_MIN", "WINT_MAX", "SIG_ATOMIC_MIN", "SIG_ATOMIC_MAX", "PATH_MAX", "NAME_MAX",
+        "LINE_MAX", "ARG_MAX", "OPEN_MAX", "PIPE_BUF", "IOV_MAX", "HOST_NAME_MAX", "LOGIN_NAME_MAX", "MAX_PATH",
+        "_MAX_PATH", "FLT_RADIX", "FLT_ROUNDS", "FLT_EVAL_METHOD", "DECIMAL_DIG", "HUGE_VAL", "HUGE_VALF", "HUGE_VALL",
+        "INFINITY", "NAN", "M_E", "M_LOG2E", "M_LOG10E", "M_LN2", "M_LN10", "M_PI", "M_PI_2", "M_PI_4", "M_1_PI",
+        "M_2_PI", "M_2_SQRTPI", "M_SQRT2", "M_SQRT1_2", "FP_NAN", "FP_INFINITE", "FP_ZERO", "FP_SUBNORMAL", "FP_NORMAL",
+        "FE_DIVBYZERO", "FE_INEXACT", "FE_INVALID", "FE_OVERFLOW", "FE_UNDERFLOW", "FE_ALL_EXCEPT", "FE_DOWNWARD",
+        "FE_TONEAREST", "FE_TOWARDZERO", "FE_UPWARD", "FE_DFL_ENV", "LC_ALL", "LC_COLLATE", "LC_CTYPE", "LC_MONETARY",
+        "LC_NUMERIC", "LC_TIME", "LC_MESSAGES", "SIGABRT", "SIGFPE", "SIGILL", "SIGINT", "SIGSEGV", "SIGTERM", "SIGHUP",
+        "SIGQUIT", "SIGTRAP", "SIGBUS", "SIGKILL", "SIGUSR1", "SIGUSR2", "SIGPIPE", "SIGALRM", "SIGCHLD", "SIGCONT",
+        "SIGSTOP", "SIGTSTP", "SIGTTIN", "SIGTTOU", "SIG_DFL", "SIG_IGN", "SIG_ERR", "STDIN_FILENO", "STDOUT_FILENO",
+        "STDERR_FILENO", "O_RDONLY", "O_WRONLY", "O_RDWR", "O_CREAT", "O_EXCL", "O_TRUNC", "O_APPEND", "O_NONBLOCK",
+        "O_CLOEXEC", "O_DIRECTORY", "F_GETFD", "F_SETFD", "F_GETFL", "F_SETFL", "FD_CLOEXEC", "R_OK", "W_OK", "X_OK",
+        "F_OK", "S_IRUSR", "S_IWUSR", "S_IXUSR", "S_IRWXU", "S_IRGRP", "S_IWGRP", "S_IXGRP", "S_IRWXG", "S_IROTH",
+        "S_IWOTH", "S_IXOTH", "S_IRWXO", "S_IFMT", "S_IFREG", "S_IFDIR", "S_IFLNK", "RTLD_LAZY", "RTLD_NOW",
+        "RTLD_GLOBAL", "RTLD_LOCAL", "RTLD_DEFAULT", "RTLD_NEXT", "PROT_NONE", "PROT_READ", "PROT_WRITE", "PROT_EXEC",
+        "MAP_FAILED", "MAP_SHARED", "MAP_PRIVATE", "MAP_FIXED", "MAP_ANONYMOUS", "FD_SETSIZE", "INADDR_ANY",
+        "INADDR_LOOPBACK", "EPERM", "ENOENT", "ESRCH", "EINTR", "EIO", "ENXIO", "E2BIG", "ENOEXEC", "EBADF", "ECHILD",
+        "EAGAIN", "ENOMEM", "EACCES", "EFAULT", "EBUSY", "EEXIST", "EXDEV", "ENODEV", "ENOTDIR", "EISDIR", "EINVAL",
+        "ENFILE", "EMFILE", "ENOTTY", "ETXTBSY", "EFBIG", "ENOSPC", "ESPIPE", "EROFS", "EMLINK", "EPIPE", "EDOM",
+        "ERANGE", "EDEADLK", "ENAMETOOLONG", "ENOLCK", "ENOSYS", "ENOTEMPTY", "ELOOP", "EWOULDBLOCK", "EILSEQ",
+        "EOVERFLOW", "ENOTSUP", "EOPNOTSUPP", "ETIMEDOUT", "ECONNREFUSED", "ECONNRESET", "ECONNABORTED", "EINPROGRESS",
+        "EALREADY", "ENOTSOCK", "EADDRINUSE", "EADDRNOTAVAIL", "ENETUNREACH", "EHOSTUNREACH", "EISCONN", "ENOTCONN",
+        "EMSGSIZE", "ENOBUFS", "EPROTO", "EBADMSG", "ECANCELED", "EOWNERDEAD", "ENOTRECOVERABLE", "__DATE__",
+        "__TIME__", "__TIMESTAMP__", "__COUNTER__", "__INCLUDE_LEVEL__", "__BASE_FILE__"};
+      for (const char* bits : {"8", "16", "32", "64"})
+        for (const char* kind : {"", "_LEAST", "_FAST"})
+          for (const char* end : {"_MIN", "_MAX"})
+          {
+            all.insert(std::string("INT") + kind + bits + end);
+            if (end == std::string_view("_MAX"))
+              all.insert(std::string("UINT") + kind + bits + end);
+          }
+      for (const char* type : {"FLT", "DBL", "LDBL"})
+        for (const char* end : {"_DIG", "_MANT_DIG", "_DECIMAL_DIG", "_EPSILON", "_MIN", "_MAX", "_TRUE_MIN", "_MIN_EXP",
+                                "_MAX_EXP", "_MIN_10_EXP", "_MAX_10_EXP", "_HAS_SUBNORM"})
+          all.insert(std::string(type) + end);
+      return all;
+    }();
+    return names.count(name);
+  }
+
+  // Whether the name is a macro of the system headers or of the compiler, whose text C++ has and the conversion does not
+  // where no list of them says it (convertToKpp's systemMacroText). The compiler's own are all in --convert-predefines'
+  // file, where one is given; without it the common ones are known by their names.
+  bool isSystemMacroName(const std::string& name)
+  {
+    static const std::set<std::string, std::less<>> compilers = {
+      "__cplusplus", "__STDC_VERSION__", "__STDC_HOSTED__", "__VERSION__", "__GNUC__", "__GNUC_MINOR__", "__GNUC_PATCHLEVEL__",
+      "__clang__", "__clang_major__", "__clang_minor__", "__clang_patchlevel__", "__clang_version__", "_MSC_VER", "_MSC_FULL_VER",
+      "__linux__", "__unix__", "__x86_64__", "__SIZEOF_POINTER__", "__SIZEOF_LONG__", "__SIZEOF_INT__", "__BYTE_ORDER__",
+      "__CHAR_BIT__", "__INT_MAX__", "__LONG_MAX__", "__SIZE_MAX__", "__OPTIMIZE__"};
+    return isLibraryMacroName(name) || (convertPredefines.empty() && compilers.count(name));
+  }
+
+  // The text of a macro of <limits.h>, which is the compiler's own header by clang and by g++: made of the compiler's
+  // macros (clang's `(__SCHAR_MAX__*2 +1)` is 255), and those by their numbers where no list has them. Without a list
+  // Visual C++'s stands for Windows, clang's for the others.
+  std::optional<std::string> limitMacroText(const std::string& name)
+  {
+    const bool listed = !convertPredefines.empty();
+    if (!listed && convertPlatform != "windows")
+    {
+      static const std::map<std::string, const char*, std::less<>> numbers = {
+        {"__CHAR_BIT__", "8"}, {"__SCHAR_MAX__", "127"}, {"__SHRT_MAX__", "32767"}, {"__INT_MAX__", "2147483647"},
+        {"__LONG_MAX__", "9223372036854775807L"}, {"__LONG_LONG_MAX__", "9223372036854775807LL"}};
+      if (auto number = numbers.find(name); number != numbers.end())
+        return number->second;
+    }
+    struct Texts
+    {
+      const char *clang, *gcc, *visualC;
+    };
+    static const std::map<std::string, Texts, std::less<>> limits = {
+      {"CHAR_BIT", {"__CHAR_BIT__", "__CHAR_BIT__", "8"}},
+      {"SCHAR_MIN", {"(-__SCHAR_MAX__-1)", "(-SCHAR_MAX - 1)", "(-128)"}},
+      {"SCHAR_MAX", {"__SCHAR_MAX__", "__SCHAR_MAX__", "127"}},
+      {"UCHAR_MAX", {"(__SCHAR_MAX__*2 +1)", "(SCHAR_MAX * 2 + 1)", "0xff"}},
+      {"CHAR_MIN", {"SCHAR_MIN", "SCHAR_MIN", "SCHAR_MIN"}},
+      {"CHAR_MAX", {"__SCHAR_MAX__", "SCHAR_MAX", "SCHAR_MAX"}},
+      {"SHRT_MIN", {"(-__SHRT_MAX__ -1)", "(-SHRT_MAX - 1)", "(-32768)"}},
+      {"SHRT_MAX", {"__SHRT_MAX__", "__SHRT_MAX__", "32767"}},
+      {"USHRT_MAX", {"(__SHRT_MAX__ * 2 + 1)", "(SHRT_MAX * 2 + 1)", "0xffff"}},
+      {"INT_MIN", {"(-__INT_MAX__ -1)", "(-INT_MAX - 1)", "(-2147483647 - 1)"}},
+      {"INT_MAX", {"__INT_MAX__", "__INT_MAX__", "2147483647"}},
+      {"UINT_MAX", {"(__INT_MAX__ *2U +1U)", "(INT_MAX * 2U + 1U)", "0xffffffff"}},
+      {"LONG_MIN", {"(-__LONG_MAX__ -1L)", "(-LONG_MAX - 1L)", "(-2147483647L - 1)"}},
+      {"LONG_MAX", {"__LONG_MAX__", "__LONG_MAX__", "2147483647L"}},
+      {"ULONG_MAX", {"(__LONG_MAX__ *2UL+1UL)", "(LONG_MAX * 2UL + 1UL)", "0xffffffffUL"}},
+      {"LLONG_MIN", {"(-__LONG_LONG_MAX__-1LL)", "(-LLONG_MAX - 1LL)", "(-9223372036854775807i64 - 1)"}},
+      {"LLONG_MAX", {"__LONG_LONG_MAX__", "__LONG_LONG_MAX__", "9223372036854775807i64"}},
+      {"ULLONG_MAX", {"(__LONG_LONG_MAX__*2ULL+1ULL)", "(LLONG_MAX * 2ULL + 1ULL)", "0xffffffffffffffffui64"}}};
+    // (FreeBSD's clang takes the system's header)
+    auto limit = limits.find(name);
+    if (limit == limits.end() || convertPlatform == "freebsd")
+      return std::nullopt;
+    if (convertPredefines.count("__CHAR_UNSIGNED__") && name.starts_with("CHAR_M"))
+      return name == "CHAR_MIN" ? "0" : "UCHAR_MAX";
+    if (listed ? !convertPredefines.count("__GNUC__") && !convertPredefines.count("__clang__") : convertPlatform == "windows")
+      return limit->second.visualC;
+    return !listed || convertPredefines.count("__clang__") ? limit->second.clang : limit->second.gcc;
+  }
+
+  // The text of one of the C library's macros in C++ where every library of the platform has the same one, by the
+  // platform's own headers: the ones that a program's own assertion macros meet most.
+  std::optional<std::string> libraryMacroText(const std::string& name)
+  {
+    const bool windows = convertPlatform == "windows", bsd = convertPlatform == "freebsd", mac = convertPlatform == "mac";
+    if (name == "EOF")
+      return "(-1)";
+    if (name == "NULL" && (!windows || convertPredefines.empty()))
+      return windows ? "0" : "__null";
+    if (name == "errno")
+      return windows ? "(*_errno())" : bsd ? "(* __error())" : mac ? "(*__error())" : "(*__errno_location ())";
+    return limitMacroText(name);
+  }
+
   // The text of a macro body made of string literals, string macros (in objects, or the library's system
   // headers' in system) and calls of function-like macros (in macros) that give string literals, expanded:
   // luaconf.h's `LUA_QL("%s")` with `#define LUA_QL(x) "'" x "'"` is `"'" "%s" "'"`, SDL_stdinc.h's

@@ -1,0 +1,2 @@
+C++ puts the text of PATH_MAX, a macro of the system headers, in the string that TEXT_OF makes of it, and the conversion does not know it: give its #define line in --convert-predefines' file or in the overrides' system-macros-linux.txt
+C++ puts the text of __clang_major__, a macro of the compiler, in the string that TEXT_OF makes of it, and the conversion does not know it

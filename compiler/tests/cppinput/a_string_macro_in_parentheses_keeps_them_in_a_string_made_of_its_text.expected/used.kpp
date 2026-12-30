@@ -1,0 +1,9 @@
+inline i32 length_of(const char* text)
+{
+  i32 n = 0;
+  while (text[n])
+    ++n;
+  return n + 2;
+}
+
+inline i32 in_header() { return length_of("(\"abcd\")") * 100 + i32(sizeof("abcd")); }

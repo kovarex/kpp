@@ -84,6 +84,34 @@
       text.erase(std::remove_if(text.begin(), text.end(), mark), text.end());
       return text;
     }
+    // Before a name in an argument's spelling (preExpandedSpelling), one of a macro whose text C++ puts in there and the
+    // conversion does not know (isSystemMacroName): the name stands for it, but in a string (knownSpelling).
+    static constexpr char unknownText = '\x1a';
+    static std::string withoutUnknownTexts(std::string text)
+    {
+      text.erase(std::remove(text.begin(), text.end(), unknownText), text.end());
+      return text;
+    }
+    // An argument's spelling as the macro named makes a string of it at useOffset: C++'s string has the text of a system
+    // header's or the compiler's macro that stands in it, `"%" SPELL(PATH_MAX) "s"` being "%4096s", so one whose text the
+    // conversion does not know is an error.
+    std::string knownSpelling(std::string spelling, const std::string& macro, uint32_t useOffset)
+    {
+      for (size_t at; (at = spelling.find(unknownText)) != std::string::npos;)
+      {
+        spelling.erase(at, 1);
+        size_t end = at;
+        while (end < spelling.size() && isIdentChar(spelling[end]))
+          ++end;
+        const std::string name = spelling.substr(at, end - at);
+        if (unknownTextsTold.emplace(useOffset, name).second)
+          error(useOffset, "C++ puts the text of " + name + ", a macro of the " +
+                             (name.starts_with("_") ? "compiler" : "system headers") + ", in the string that " + macro +
+                             " makes of it, and the conversion does not know it: give its #define line in " +
+                             "--convert-predefines' file or in the overrides' system-macros-" + convertPlatform + ".txt");
+      }
+      return spelling;
+    }
     static std::string untagged(const std::string& text, bool rewritten)
     {
       if (text.find('\x01') == std::string::npos)
@@ -350,11 +378,14 @@
         if (m.handsOn && (stringize || pasted))
         {
           std::vector<std::string> hidden = rescanned ? *rescanned : std::vector<std::string>();
-          return preExpandedSpelling(spelling, useOffset, &hidden);
+          std::string expanded = preExpandedSpelling(spelling, useOffset, &hidden);
+          return stringize ? expanded : withoutUnknownTexts(expanded);
         }
-        if (stringize || pasted || member)
+        if (stringize)
           return spelling;
-        bool rewritten = (rescanned ? withoutRescanMarks(argument) : argument) != spelling;
+        if (pasted || member)
+          return withoutUnknownTexts(spelling);
+        bool rewritten = (rescanned ? withoutRescanMarks(argument) : argument) != withoutUnknownTexts(spelling);
         // Passed on to another macro, which may stringize or paste it: C puts in an argument that this body neither
         // stringizes nor pastes with the macros in it expanded (C11 6.10.3.1), and the other macro takes that. The
         // two-level idioms: `#define STR(x) STR2(x)` makes STR(VERSION) "3" where VERSION is 3, and `#define CAT(a, b)
@@ -430,10 +461,11 @@
           if (which < m.params.size())
           {
             std::string argument = argumentAt(which, j, stringize, pasteBefore);
-            out += stringize ? stringized(withoutProtection(untagged(argument, false))) : argument;
+            out += !stringize ? argument
+                              : stringized(knownSpelling(withoutProtection(untagged(argument, false)), m.name, useOffset));
           }
           else if (stringize && word == "__VA_ARGS__" && variadic(m))
-            out += stringized(spellings ? variadicOf(*spellings) : variadicArgs);
+            out += stringized(knownSpelling(spellings ? variadicOf(*spellings) : variadicArgs, m.name, useOffset));
           else
             out.append(b, i, j - i);
           i = j;
@@ -479,8 +511,10 @@
     // (withFileAndLine's values: a macro that stringizes what another passed on to it has them in its text, BLI_assert's
     // of an expression that holds another BLI_assert `_BLI_assert_print_pos( \"bmesh_interp.cc\", 1157, __func__,
     // ...)`, where __func__, no macro, stays); its function-like ones (localMacroAt), their own arguments put in so
-    // (substitutedSpelling). A macro's name inside its own expansion stays (hidden), as C leaves it; a name the
-    // conversion knows no macro of stays as written.
+    // (substitutedSpelling); a macro that no converted file defines, a system header's, the compiler's or the build's
+    // (systemMacroText; until 2026-12-30 only in C: `SPELL(INT_MAX)` was "INT_MAX"). A macro's name inside its own
+    // expansion stays (hidden), as C leaves it; a name the conversion knows no macro of stays as written, marked where it
+    // is one of the library's or the compiler's whose text it does not know (unknownText).
     std::string preExpandedSpelling(const std::string& text, uint32_t useOffset, std::vector<std::string>* hiddenNames = nullptr, int depth = 0)
     {
       std::vector<std::string> none;
@@ -559,7 +593,15 @@
         }
         const std::string* body = cOwnObjectAt(name, useOffset);
         if (!body)
+        {
           body = objectMacroUseAt(name, useOffset);
+          // (a string's text with the parentheses around it, which its uses are written without: `("abcd")`)
+          const bool oneText = objectMacroTexts && macroNamesOfSeveralTexts && !macroNamesOfSeveralTexts->count(name);
+          if (body && !in.c && oneText && isStringLiterals(*body))
+            if (auto written = objectMacroTexts->find(name);
+                written != objectMacroTexts->end() && trimmed(written->second).starts_with("("))
+              body = &written->second;
+        }
         if (!body && !ownMacroRanges.count(name))
           if (auto macro = systemObjectMacros.find(name); macro != systemObjectMacros.end())
             body = &macro->second;
@@ -576,8 +618,13 @@
           included = trimmed(*included);
           body = &*included;
         }
+        if (!body && systemMacroText && !ownMacroRanges.count(name) && !(preprocessed && preprocessed->undefined.count(name)))
+          if ((included = systemMacroText(name)))
+            body = &*included;
         if (!body)
         {
+          if (isSystemMacroName(name) && (out.empty() || out.back() != unknownText))
+            out += unknownText;
           out += name;
           continue;
         }
@@ -654,13 +701,16 @@
         if (!argument)
           out.append(b, i, j - i);
         else if (stringize)
-          out += stringized(m.handsOn ? preExpandedSpelling(*argument, useOffset, &hidden, depth + 1) : *argument);
+        {
+          const std::string spelled = m.handsOn ? preExpandedSpelling(*argument, useOffset, &hidden, depth + 1) : *argument;
+          out += stringized(knownSpelling(spelled, m.name, useOffset));
+        }
         else
         {
           size_t next = b.find_first_not_of(" \t", j);
           bool pasteAfter = next != std::string::npos && b.compare(next, 2, "##") == 0;
           out += (pasteBefore || pasteAfter) && !m.handsOn
-                   ? *argument
+                   ? withoutUnknownTexts(*argument)
                    : preExpandedSpelling(*argument, useOffset, &hidden, depth + 1);
         }
         i = j;

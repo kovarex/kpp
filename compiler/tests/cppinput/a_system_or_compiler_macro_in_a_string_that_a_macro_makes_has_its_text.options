@@ -1,0 +1,1 @@
+--convert-platform linux --convert-predefines a_system_or_compiler_macro_in_a_string_that_a_macro_makes_has_its_text.predefines

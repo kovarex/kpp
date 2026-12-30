@@ -1,0 +1,6 @@
+#define __GNUC__ 4
+#define __GNUC_MINOR__ 2
+#define __SCHAR_MAX__ 127
+#define __INT_MAX__ 2147483647
+#define __cplusplus 202002L
+#define TOOL_VERSION 1.7-beta

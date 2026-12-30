@@ -5139,6 +5139,12 @@
     // name; false where they say nothing of it, or unset. preExpandedSpelling expands such a macro in an argument passed
     // on to be stringized or pasted, as C does.
     std::function<bool(const ParsedFile*, const std::string&, uint32_t, std::optional<std::string>*)> includedObjectTextAt;
+    // The text of an object-like macro that no converted file defines, a system header's that this file reads, or the
+    // compiler's or the build's (convertToKpp's systemMacroText): nullopt where the conversion knows none of the name.
+    // preExpandedSpelling expands such a macro too. The uses, by their offsets, whose strings C++ makes of the text of one
+    // that it does not know (knownSpelling), each an error once.
+    std::function<std::optional<std::string>(const std::string&)> systemMacroText;
+    std::set<std::pair<uint32_t, std::string>> unknownTextsTold;
     // The includes of this file that name a converted file beside it (siblingIncludes): removed.
     const std::set<std::string>* siblingIncludes = nullptr;
     // The offsets of this file's #include lines that name an input of the conversion, beside it or not.
@@ -5364,6 +5370,8 @@
     // The names of the object-like macros that the converted files give two or more texts (convertToKpp): a header's
     // macro constant in a namespace is written before the namespace where its name has one text.
     const std::set<std::string>* macroNamesOfSeveralTexts = nullptr;
+    // And the texts of all of them, the first one's of a name with several (convertToKpp).
+    const std::map<std::string, std::string>* objectMacroTexts = nullptr;
     // The names of the object-like macros of the program's headers whose one text is a value of literals (convertToKpp,
     // isValueOfLiterals): constants of the program, which a constant's value may name wherever it goes.
     const std::set<std::string>* literalMacroConstants = nullptr;

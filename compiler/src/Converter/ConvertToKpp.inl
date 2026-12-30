@@ -5342,6 +5342,23 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     size_t provider = includerProvider(i);
     return provider != SIZE_MAX && says(provider);
   };
+  // The text of an object-like macro that no converted file defines (FileConverter::systemMacroText): the one of the
+  // system headers that a file reads (the overrides' system-macros-PLATFORM.txt), the compiler's or the build's, or in
+  // C++ one that is known without a list (libraryMacroText).
+  auto systemMacroText = [&](const ConvertInput& in, const std::string& name) -> std::optional<std::string>
+  {
+    if (!configuration)
+      return std::nullopt;
+    if (std::optional<std::string> text = configuration->impl->systemObjectOf(configuration->impl->indexOf(in.path), name))
+      return text;
+    // (the converter's own tables are for #if lines: the C library's macros stand there by their values, NULL as 0L, and
+    // an empty text says only that the build defines the name)
+    const std::map<std::string, std::string>& build = in.c ? configuration->impl->cDefines : buildDefines();
+    if (auto macro = build.find(name); macro != build.end() && !isFunctionMacroEntry(macro->second) &&
+                                       (convertPredefines.count(name) || (!macro->second.empty() && !isLibraryMacroName(name))))
+      return macro->second;
+    return in.c ? std::nullopt : libraryMacroText(name);
+  };
   // The files left out below, for the classes defined only there (FileConverter::leftOutFiles).
   std::set<const ParsedFile*> leftOutFiles;
   for (const ConvertInput& in : inputs)
@@ -5498,6 +5515,8 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     fc.varyingNames = &varyingNames;
     fc.macrosOfOtherPlaces = &namesOfOtherPlaces[size_t(&in - inputs.data())];
     fc.macroNamesOfSeveralTexts = &macroNamesOfSeveralTexts;
+    fc.objectMacroTexts = &objectMacroTexts;
+    fc.systemMacroText = [&](const std::string& name) { return systemMacroText(in, name); };
     if (configuration)
     {
       fc.givenMacros = configuration->impl->givenMacrosOf(in.path);

@@ -68,6 +68,27 @@ static std::string pathKeyOf(const std::filesystem::path& p)
   return s;
 }
 
+// The parameters and the body of a function-like macro's entry in a macro table (functionMacroEntry).
+static std::optional<std::pair<std::vector<std::string>, std::string>> functionMacroOfEntry(const std::string& entry)
+{
+  const size_t mark = isFunctionMacroEntry(entry) ? entry.find(functionMacroMark, 1) : std::string::npos;
+  if (mark == std::string::npos)
+    return std::nullopt;
+  std::vector<std::string> params;
+  std::string list = entry.substr(1, mark - 1);
+  for (size_t start = 0; start <= list.size();)
+  {
+    size_t comma = std::min(list.find(',', start), list.size());
+    size_t a = list.find_first_not_of(" \t", start), b = list.find_last_not_of(" \t", comma == 0 ? 0 : comma - 1);
+    if (a != std::string::npos && a < comma && b != std::string::npos && b >= a)
+      params.push_back(list.substr(a, b + 1 - a));
+    start = comma + 1;
+  }
+  std::string body = entry.substr(mark + 1);
+  standardVariadicParameter(params, body);
+  return std::make_pair(std::move(params), std::move(body));
+}
+
 // The system headers' function-like macros a C file reaches (those of its `defined` that a system header gave), as the
 // conversion writes them out where the code calls them, C expanding them there (OpenSSL's BIO_reset(b), `(int)BIO_ctrl(b,
 // BIO_CTRL_RESET,0,NULL)`; glibc's FD_SET, its fd_set's bits): not those whose header declares a function of the name
@@ -151,26 +172,14 @@ static SystemMacros systemFunctionMacros(const Preprocessed& p, const std::set<s
   for (const std::string& name : p.systemDefined)
   {
     auto entry = p.defined.find(name);
-    if (entry == p.defined.end() || !isFunctionMacroEntry(entry->second) || functions.count(name) || kppOwn.count(name) ||
-        name.rfind("_mm_", 0) == 0 || name.rfind("_MM_", 0) == 0)
+    if (entry == p.defined.end() || functions.count(name) || kppOwn.count(name) || name.rfind("_mm_", 0) == 0 ||
+        name.rfind("_MM_", 0) == 0)
       continue;
-    size_t mark = entry->second.find(functionMacroMark, 1);
-    if (mark == std::string::npos)
-      continue;
-    std::vector<std::string> params;
-    std::string list = entry->second.substr(1, mark - 1);
-    for (size_t start = 0; start <= list.size();)
+    if (auto macro = functionMacroOfEntry(entry->second))
     {
-      size_t comma = std::min(list.find(',', start), list.size());
-      size_t a = list.find_first_not_of(" \t", start), b = list.find_last_not_of(" \t", comma == 0 ? 0 : comma - 1);
-      if (a != std::string::npos && a < comma && b != std::string::npos && b >= a)
-        params.push_back(list.substr(a, b + 1 - a));
-      start = comma + 1;
+      std::set<std::string> active = {name};
+      out[name] = {macro->first, writtenOut(macro->second, macro->first, active)};
     }
-    std::string body = entry->second.substr(mark + 1);
-    standardVariadicParameter(params, body);
-    std::set<std::string> active = {name};
-    out[name] = {params, writtenOut(body, params, active)};
   }
   return out;
 }
@@ -2195,6 +2204,61 @@ struct SourceConfiguration::Impl
   SystemTypes systemObjectsOf(size_t i, std::set<std::string>* differing = nullptr) const
   {
     return withIncluders(i, differing, [&](size_t k) -> const SystemTypes& { return ownOf(ownObjects, k, systemObjectMacros); });
+  }
+  // The text of one object-like macro of a system header's that file i reads, or, where i reads none of the name, the one
+  // that the files have which include it, or those that include them: with the function-like macros of the system headers
+  // that it calls written out (glibc's INT64_MAX, `(__INT64_C(9223372036854775807))`). None where they have two.
+  std::optional<std::string> systemObjectOf(size_t i, const std::string& name) const
+  {
+    if (!cSystem || i >= results.size())
+      return std::nullopt;
+    auto textIn = [&](size_t k) -> std::optional<std::string>
+    {
+      if (!results[k])
+        return std::nullopt;
+      const Preprocessed& p = *results[k];
+      auto entry = p.defined.find(name);
+      if (entry == p.defined.end() || isFunctionMacroEntry(entry->second) || !p.systemDefined.count(name))
+        return std::nullopt;
+      SystemMacros called; // (by the text, or by the text of one of them)
+      std::vector<std::string> open = {entry->second};
+      while (!open.empty())
+      {
+        const std::string text = open.back();
+        open.pop_back();
+        identifiersIn(text, 0, text.size(), false, [&](const std::string& word, size_t)
+        {
+          auto function = p.defined.find(word);
+          if (function != p.defined.end() && p.systemDefined.count(word) && !called.count(word))
+            if (auto macro = functionMacroOfEntry(function->second))
+            {
+              open.push_back(macro->second);
+              called.emplace(word, *std::move(macro));
+            }
+        });
+      }
+      std::set<std::string> active;
+      return called.empty() ? entry->second : expandSystemMacroCalls(called, entry->second, active);
+    };
+    std::set<size_t> seen = {i}, files = {i};
+    while (!files.empty())
+    {
+      std::set<std::string> found;
+      std::set<size_t> next;
+      for (size_t k : files)
+      {
+        if (std::optional<std::string> text = textIn(k))
+          found.insert(*text);
+        if (k < includers.size())
+          for (size_t includer : includers[k])
+            if (seen.insert(includer).second)
+              next.insert(includer);
+      }
+      if (!found.empty())
+        return found.size() == 1 ? std::optional<std::string>(*found.begin()) : std::nullopt;
+      files = std::move(next);
+    }
+    return std::nullopt;
   }
   template <class Own> SystemTypes withIncluders(size_t i, std::set<std::string>* differing, Own own) const
   {

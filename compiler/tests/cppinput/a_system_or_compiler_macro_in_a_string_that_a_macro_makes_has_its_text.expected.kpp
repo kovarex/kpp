@@ -1,0 +1,35 @@
+// cppinput: a macro that hands its argument on to one which makes a string of it (`SPELL(PATH_MAX)`, the usual pair of
+// macros around `#x`) gives the text of the macro that the argument names, as C++ has it, also of one that no converted
+// file defines: a system header's (the overrides' system-macros-linux.txt), the compiler's and the build's (the
+// predefines), and NULL, EOF, errno and <limits.h>'s, which need no list. `#x` alone gives the name. Until 2026-12-30
+// the string was the macro's name in both, without a word: `"%" SPELL(PATH_MAX) "s"` was "%PATH_MAXs", no conversion of
+// scanf's.
+
+private const char COMPILER[] = "4" "." "2";
+// macro written out at its uses: SCAN_FORMAT
+private const auto LIMIT = INT_MAX;
+
+constexpr bool same(const char* a, const char* b)
+{
+  while (*a && *a == *b)
+    ++a, ++b;
+  return *a == *b;
+}
+
+i32 main()
+{
+  i32 failed = 0;
+  failed += !same("%" "4096" "s", "%4096s");
+  failed += !same("FAKE_PATH_MAX", "FAKE_PATH_MAX");
+  failed += !same(COMPILER, "4.2");
+  failed += !same("1.7-beta", "1.7-beta");
+  failed += !same("2147483647", "2147483647");
+  failed += !same("(9223372036854775807L)", "(9223372036854775807L)");
+  failed += !same("pointer != __null" " failed", "pointer != __null failed");
+  failed += !same("getchar() == (-1)" " failed", "getchar() == (-1) failed");
+  failed += !same("(*__errno_location ()) == 2" " failed", "(*__errno_location ()) == 2 failed");
+  failed += !same("size <= (127 * 2 + 1)" " failed", "size <= (127 * 2 + 1) failed");
+  failed += !same("2" "," "Plain" ",", "2,Plain,");
+  failed += sizeof("4096") != 5;
+  return failed;
+}
