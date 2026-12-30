@@ -340,14 +340,44 @@ namespace codegen
     // A definition in a module (a function's, a helper's in its home module) with the names its text
     // uses, found once on the thread that emitted it: module assembly reads these instead of scanning
     // the module's text again (and they are what an incremental build will keep per function).
-    struct Definition
+    struct alignas(64) Definition
     {
+      // What an incremental build's passes over every definition ask of it (rebuildLLVM), each taken once and kept: its owner's
+      // hash (a set of owners tests it before the name), whether it is its own owner, the function an instance is emitted from as
+      // written (GlobalScope::definitionOf, while the index is the one it was taken in: GlobalScope::indexVersion), whether its
+      // own function is declared in a function's body, and whether its instance is made of what a function's body declares (a
+      // lambda's closure, a local class or enumeration: localScopes). Taking them for each of the
+      // game's 263,467 definitions at every edit was most of a language server's check of a body edit (kovarex, 2026-11-18: 0.3 s).
+      struct Asked
+      {
+        size_t ownerHash = 0;
+        const FunctionDecl* written = nullptr;
+        const FunctionDecl* function = nullptr; // (emitted's, taken with isInstance)
+        uint32_t writtenAt = 0; // GlobalScope::indexVersion() + 1 when written was taken, 0 before
+        bool ownerHashed = false;
+        bool hasLambda : 1 = false; // its instance is made of a lambda's closure
+        signed char ownsItself : 2 = -1, inFunction : 2 = -1; // -1: not taken yet
+        signed char madeOfLocals : 2 = -1;
+        signed char isInstance : 2 = -1; // emitted for arguments or a class, or a member of a class declared in a function
+      };
+      // First what those passes read of every definition, in one line of the processor's cache: the game has 263,467 definitions of 320
+      // bytes, and most passes of a small edit look into a few of them only. (Until 2026-12-30 it stood all over them: each pass read
+      // three lines and more of each.)
+      // The bits of two lists below, inlined and layouts (listBits): a pass looks at a list where its bits meet those of what it looks
+      // for. (A layout spelled otherwise than its class, const or a reference to it: all of them.)
+      uint64_t inlinedBits = 0, layoutBits = 0;
+      // How it was emitted: set with inlined or positions, and for every instance's own definition (an edit of its
+      // template's body, as written, emits it again).
+      std::unique_ptr<Instantiation> emitted;
+      mutable Asked asked;
+      bool counted = false; // one of the build's functions (result.functions): not a catch filter, nor a global's constructor
+      bool outline = false; // text is its outline (outlineText), not its IR
+
       std::string name;  // the IR name it defines (empty for a helper placed in its home module)
       std::string owner; // the function whose emission added it: itself, or the function a lambda is written in
       KeptText text; // (shared with the module pieces that hold it: ModulePieces.hpp)
       std::vector<std::pair<uint32_t, uint32_t>> names; // the `@names` in the text (offset, length), in order, as moduleText scans them
       std::vector<std::pair<uint32_t, uint32_t>> types; // the `%struct...`/`%closure...` it names
-      bool counted = false; // one of the build's functions (result.functions): not a catch filter, nor a global's constructor
       // The definitions (as written: an instance's template's) of the trivial callees whose bodies
       // this function's emission holds, its lambdas' included (Emitter::noteInlined), and the constants
       // whose values its folds read: an edit of one of those bodies or initializers changes this
@@ -359,45 +389,20 @@ namespace codegen
       // file and line, sorted: an edit that moves one emits it again (rebuildLLVM's movedPositions), in every build. A
       // global's constructor has its own.
       std::vector<std::pair<const ParsedFile*, uint32_t>> positions;
-      // How it was emitted: set with inlined or positions, and for every instance's own definition (an edit of its
-      // template's body, as written, emits it again).
-      std::unique_ptr<Instantiation> emitted;
       // The class types whose layouts (or answers computed from them: size, destruction, bitwise
       // copy) its emission and its lambdas' used (Emitter::noteLayout), sorted: a changed layout
       // emits it again (rebuildLLVM's changedLayouts).
       std::vector<const Ty*> layouts;
-      // The two lists' bits (listBits): a pass over every definition looks at a list where its bits meet those of what it looks
-      // for. (A layout spelled otherwise than its class, const or a reference to it: all of them.)
-      uint64_t inlinedBits = 0, layoutBits = 0;
       // A lambda's call operator its first caller emitted (Emitter::emitCallOperatorOnDemand): its
       // closure and call types, to emit it again on its own once its writer's edit dropped it.
       const Ty* closure = nullptr;
       const Ty* callType = nullptr;
-      // What an incremental build's passes over every definition ask of it (rebuildLLVM), each taken once and kept: its owner's
-      // hash (a set of owners tests it before the name), whether it is its own owner, the function an instance is emitted from as
-      // written (GlobalScope::definitionOf, while the index is the one it was taken in: GlobalScope::indexVersion), whether its
-      // own function is declared in a function's body, and what its instance is made of that a function's body declares (a
-      // lambda's closure, a local class or enumeration: the functions whose bodies declare them). Taking them for each of the
-      // game's 263,467 definitions at every edit was most of a language server's check of a body edit (kovarex, 2026-11-18: 0.3 s).
-      struct Asked
-      {
-        size_t ownerHash = 0;
-        const FunctionDecl* written = nullptr;
-        uint64_t writtenAt = 0; // GlobalScope::indexVersion() + 1 when written was taken, 0 before
-        const FunctionDecl* function = nullptr; // (emitted's, taken with isInstance)
-        std::vector<const Decl*> localScopes; // the functions whose bodies declare what its instance is made of, sorted
-        bool ownerHashed = false;
-        bool hasLambda = false; // its instance is made of a lambda's closure
-        int8_t ownsItself = -1, inFunction = -1, madeOfLocals = -1; // -1: not taken yet
-        int8_t isInstance = -1; // emitted for arguments or a class, or a member of a class declared in a function
-      };
-      mutable Asked asked;
+      mutable std::vector<const Decl*> localScopes; // the functions whose bodies declare what its instance is made of, sorted (taken with madeOfLocals)
       // Folding (foldInstances, Codegen/FoldInstances.cpp): what its text is made of, taken by the first fold after it was
       // emitted, and a candidate's part in the folds while it stays (FoldState holds it too, by which the next fold finds the
       // definitions that came and went: one emitted again has a new one).
       struct FoldShape;
       mutable std::shared_ptr<FoldShape> fold;
-      bool outline = false; // text is its outline (outlineText), not its IR
     };
     static Definition definitionOf(std::string text);
     // The bits of a list of declarations or types, one of the 64 for each: two lists that have one in common have its bit.
