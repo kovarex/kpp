@@ -31,8 +31,7 @@ struct RecordInto
     unitNumber = savedNumber;
     reportingUnit = savedReporting;
     lastUse = nullptr;
-    recordingUnit = ++unitCounter; // the outer unit's remembered uses may have been overwritten
-    (void)savedUnit;
+    recordingUnit = savedUnit; // (as unitNumber: what recentUses still has under it is in the outer unit's list)
     if (target)
       target->add(part);
   }
