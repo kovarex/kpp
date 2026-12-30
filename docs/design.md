@@ -5313,6 +5313,10 @@ What the sections above leave as C++ has it, and the rules kpp adds there:
   call deduced. Not built yet, an error: in a constant expression, a lambda of a pattern whose code names the element of
   a pack of parameters that it captures (`[&] { return args; }`), and one that is not generic with a pack of parameters
   of its own.
+- **A lambda's parameters may expand a pack of the template around the lambda**, `[](Ts... each, auto... more)`: in an
+  instance the closure has a parameter for each element, none for an empty pack. A call, a requirement,
+  `std::isInvocable`, a class derived from the closure and a constant's run count and match the arguments by them.
+  `[](i32 n = 1, Ts... rest)` takes as many arguments as it has parameters, and leaves out n only for an empty Ts.
 - **What a function's code declares** (a class, an enumeration, an alias, a constant) is what its name means there, also
   where the program has one of that name, and in the values of an enumeration's own enumerators and in its functions
   ([basic.scope.pdecl] 3): in an expression, a type, a base clause, `members(T)` and the other reflections, a template's

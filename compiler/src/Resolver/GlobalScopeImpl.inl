@@ -2364,6 +2364,9 @@
     std::vector<Entry> entries;
     const Ty* closure = nullptr;
     const Ty* signature = nullptr;
+    // A parameter for each of the signature's, what the arguments of a call are given to (closureParameters): the lambda's, whose names
+    // its declaration keeps, but for one that expands a pack of the code around the lambda.
+    Span<Decl*> each;
   };
   std::mutex closureCallMutex;
   std::unordered_map<const Ty*, std::unique_ptr<ClosureCall>> closureCalls;

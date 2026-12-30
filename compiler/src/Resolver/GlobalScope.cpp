@@ -5120,6 +5120,12 @@ bool GlobalScope::closurePlace(const Ty* lambdaTy, TemplateArgs& args, const Ty*
   return true;
 }
 
+std::vector<size_t> GlobalScope::parameterCounts(const LambdaExpr* l, size_t slots, const TemplateArgs& args)
+{
+  const Subst s = toSubst(args);
+  return impl->parameterCounts(l, slots, &s);
+}
+
 LambdaExpr* GlobalScope::privateLambdaInstance(const Ty* lambdaTy, LambdaExpr* body, const TemplateArgs& args, bool withBody)
 {
   Impl::LambdaEnv env;

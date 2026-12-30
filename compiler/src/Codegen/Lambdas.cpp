@@ -1227,23 +1227,18 @@ auto codegen::Emitter::emitLambda(LambdaExpr* l, const Ty* t, const Ty* callTy, 
       if (std::string name = debugName(d); !name.empty())
         debugVariable(name, d, field, capturedTy, 0, false, true);
     }
-    // The call operator's parameters, one slot each; a parameter pack (`auto... xs`) takes the
-    // slots the parameters after it leave, each one of its elements (packLocals: what the body's
-    // expansions and sizeof... read). It took one slot, as a parameter of its own.
+    // The call operator's parameters, one slot each; a parameter pack (`auto... xs`) takes a slot for each of its elements
+    // (packLocals: what the body's expansions and sizeof... read).
+    const std::vector<size_t> counts = global.parameterCounts(l, callTy->args.size(), currentArgs ? *currentArgs : noArgs);
+    if (counts.size() != l->params.size())
+      unsupported(l, "a lambda's parameter packs that were not deduced");
     size_t slot = 0;
     for (size_t i = 0; i < l->params.size(); ++i)
     {
       auto* pd = l->params[i]->kind == NodeKind::ParamDecl ? static_cast<ParamDecl*>(l->params[i]) : nullptr;
-      size_t count = 1;
       if (pd && pd->isPack)
-      {
-        size_t after = l->params.size() - i - 1;
-        count = callTy->args.size() - slot >= after ? callTy->args.size() - slot - after : 0;
         packLocals[pd] = {}; // (`g()` of `[](auto... xs)`: none)
-      }
-      else if (slot >= callTy->args.size())
-        break;
-      for (size_t k = 0; k < count; ++k, ++slot)
+      for (size_t k = 0; k < counts[i]; ++k, ++slot)
       {
         const Ty* pt = callTy->args[slot];
         Local local;
@@ -1790,14 +1785,21 @@ auto codegen::Emitter::callClosure(Value closure, Span<Expr*> callArgs, const st
   // `[&](auto& value, OpenGuiType initIfType, bool load = true)` with two, and the operator read
   // whatever its third register held (no targeter was read, and the map loading lost its place).
   LambdaExpr* declared = genericBody ? genericBody : lambdaOf(t);
+  std::vector<size_t> counts; // (a pack, `[](Ts... values, i32 n = 5)`, is one parameter and as many arguments as it has elements)
+  if (declared && position < callTy->args.size())
+  {
+    TemplateArgs around;
+    const Ty* enclosing = nullptr;
+    if (!genericBody && !global.closurePlace(t, around, enclosing))
+      around = {};
+    counts = global.parameterCounts(declared, callTy->args.size(), genericBody ? instanceArgs : around);
+  }
+  size_t parameter = 0, end = 0; // (the parameter that takes the argument, and the arguments up to its last one)
   for (; position < callTy->args.size(); ++position)
   {
-    // (Counted from the last one: a pack before it, `[](Ts... values, i32 n = 5)`, is one parameter and as many arguments as
-    // it has elements. Until 2026-12-23 counted from the first: a call without n passed nothing for it, silently, and the
-    // operator read what its register held.)
-    const size_t after = callTy->args.size() - position;
-    const size_t parameter = declared && after <= declared->params.size() ? declared->params.size() - after : SIZE_MAX;
-    auto* pd = parameter != SIZE_MAX ? static_cast<ParamDecl*>(declared->params[parameter]) : nullptr;
+    while (parameter < counts.size() && end + counts[parameter] <= position)
+      end += counts[parameter++];
+    auto* pd = parameter < counts.size() ? static_cast<ParamDecl*>(declared->params[parameter]) : nullptr;
     if (!pd || pd->isPack || !pd->defaultValue)
       unsupported(at, "a call to a lambda without an argument for its parameter " +
                         (pd && pd->name != UINT32_MAX ? sym(pd->name) : std::to_string(position + 1)));

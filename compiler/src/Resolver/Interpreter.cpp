@@ -11425,7 +11425,7 @@ auto GlobalScope::Impl::constCallClosure(LambdaExpr* l, const ConstValue& closur
     if (LambdaExpr* typed = constTypedCopyOf(l, closure.type))
       l = typed;
   std::vector<ConstCapture> captures;
-  bool variadic = !l->params.empty() && l->params[l->params.size() - 1]->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(l->params[l->params.size() - 1])->isPack;
+  const bool variadic = std::any_of(l->params.begin(), l->params.end(), [](Decl* p) { return p->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(p)->isPack; });
   if (!l->body || (c->args.size() > l->params.size() && !variadic) || !closure.isObject() || !closure.parts ||
       !constClosureCaptures(l, closure.type, captures) || captures.size() != closure.parts->size())
     return std::nullopt;
@@ -11615,31 +11615,38 @@ auto GlobalScope::Impl::constCallClosure(LambdaExpr* l, const ConstValue& closur
   // scope (D, 2026-11-06: `[](N<T>* x, N<T>* y) {...}` given an N<int>* was no constant, and so
   // List<T>::sort at compile time).
   const Ty* closureTy = closure.type ? types.unqualified(types.stripRef(closure.type)) : nullptr;
-  bool typedClosure = run == l && closureTy && closureTy->kind == TyKind::Lambda && closureTy->args.size() == l->params.size();
-  for (size_t i = 0; i < run->params.size(); ++i)
+  // (a parameter pack is as many of the call operator's parameters as it has elements)
+  const std::vector<size_t> counts = variadic ? parameterCounts(run, signature ? signature->args.size() : 0, fctx.subst) : std::vector<size_t>(run->params.size(), 1);
+  if (counts.size() != run->params.size())
+    return std::nullopt;
+  bool typedClosure = run == l && closureTy && closureTy->kind == TyKind::Lambda && (variadic || closureTy->args.size() == l->params.size());
+  size_t taken = 0; // (the arguments of the parameters before)
+  for (size_t i = 0; i < run->params.size(); taken += counts[i++])
   {
     auto* p = static_cast<ParamDecl*>(run->params[i]);
     if (p->kind != NodeKind::ParamDecl)
       return std::nullopt;
     if (p->isPack)
     {
-      // `auto... xs`: the arguments from here on, as a function's parameter pack (constRun).
-      if (!constBindPack(p, run != l && i + 1 == run->params.size() ? declaredTypeOf(p, fctx.subst, depth + 1) : nullptr, i, values, fctx, depth, &places, &categories, env))
+      const Ty* pack = types.pack(Span<const Ty*>{signature->args.data + taken, uint32_t(counts[i])});
+      if (!constBindPack(p, pack, taken, counts[i], values, fctx, depth, &places, &categories, env))
         return std::nullopt;
-      break;
+      continue;
     }
     // (A generic lambda's parameter: of the type its instance has, `auto a` given 2 an int.)
-    const Ty* type = run != l ? instanceTy->args[i] : p->type ? convertType(p->type, fctx, 1) : nullptr;
-    if (typedClosure && (!type || !type->isKnown() || types.isDependent(type) || mentionsUnknown(type)) && closureTy->args[i] && closureTy->args[i]->isKnown() &&
-        !types.isDependent(closureTy->args[i]))
-      type = closureTy->args[i];
+    const Ty* type = run != l ? instanceTy->args[taken] : p->type ? convertType(p->type, fctx, 1) : nullptr;
+    if (typedClosure && (!type || !type->isKnown() || types.isDependent(type) || mentionsUnknown(type)) && closureTy->args[taken] && closureTy->args[taken]->isKnown() &&
+        !types.isDependent(closureTy->args[taken]))
+      type = closureTy->args[taken];
     if (type && containsAuto(type))
       return std::nullopt;
-    if (run != l && i >= values.size() && p->defaultValue)
+    if (run != l && taken >= values.size() && p->defaultValue)
       useCopy(p); // (its errors, which the instance's walk found, count)
-    if (!constBindLambdaParameter(p, type, i, values, places, categories, fctx, depth, env))
+    if (!constBindLambdaParameter(p, type, taken, values, places, categories, fctx, depth, env))
       return std::nullopt;
   }
+  if (values.size() > taken)
+    return std::nullopt;
   // (A generic lambda's result: the one its instance deduced.)
   const Ty* returns = run != l ? instanceTy->inner : l->returnType ? convertType(l->returnType, fctx, 1) : constDeducedClassResult(closureTy);
   if (typedClosure && returns && (!returns->isKnown() || types.isDependent(returns) || mentionsUnknown(returns)) && closureTy->inner && closureTy->inner->isKnown() &&
@@ -12084,7 +12091,8 @@ auto GlobalScope::Impl::constRunConstructor(FunctionDecl* ctor, const Ty* t, con
     if (p->isPack)
     {
       // `Holder(int, Args&&... args)`: the arguments from here on, as constRun binds them.
-      if (!constBindPack(p, i + 1 == ctor->params.size() ? declaredTypeOf(p, fctx.subst, depth + 1) : nullptr, i, args, fctx, depth, places, categories, env))
+      if (!constBindPack(p, i + 1 == ctor->params.size() ? declaredTypeOf(p, fctx.subst, depth + 1) : nullptr, i, args.size() - std::min(i, args.size()), args, fctx, depth,
+                         places, categories, env))
         return std::nullopt;
       break;
     }
@@ -16285,7 +16293,8 @@ auto GlobalScope::Impl::constRunCall(FunctionDecl* f, const std::vector<ConstVal
     {
       // `Args&&... args`: the arguments from here on, each converted to its element's type.
       keepTypes = false;
-      if (!constBindPack(p, i + 1 == def->params.size() ? declaredTypeOf(p, fctx.subst, depth + 1) : nullptr, i, args, fctx, depth, places, categories, env))
+      if (!constBindPack(p, i + 1 == def->params.size() ? declaredTypeOf(p, fctx.subst, depth + 1) : nullptr, i, args.size() - std::min(i, args.size()), args, fctx, depth,
+                         places, categories, env))
         return std::nullopt;
       break;
     }
@@ -16667,15 +16676,15 @@ auto GlobalScope::Impl::constSameLambda(const Ty* a, const Ty* b) -> bool
   return a && b && a->kind == TyKind::Lambda && b->kind == TyKind::Lambda && (a == b || (a->decl && a->decl == b->decl));
 }
 
-auto GlobalScope::Impl::constBindPack(ParamDecl* p, const Ty* packTy, size_t i, const std::vector<ConstValue>& args, const TypeContext& fctx, int depth,
+auto GlobalScope::Impl::constBindPack(ParamDecl* p, const Ty* packTy, size_t i, size_t count, const std::vector<ConstValue>& args, const TypeContext& fctx, int depth,
                                        const std::vector<std::optional<ConstPlace>>* places, const std::vector<uint8_t>* categories, std::vector<ConstBinding>& env) -> bool
 {
-  if (!packTy || packTy->kind != TyKind::Pack || packTy->args.size() != (args.size() > i ? args.size() - i : 0))
+  if (!packTy || packTy->kind != TyKind::Pack || packTy->args.size() != count || (count > 0 && args.size() < i + count))
     return false;
   std::vector<ConstValue> elements;
   std::vector<ConstPlace> elementPlaces;
   bool owns = false;
-  for (size_t k = i; k < args.size(); ++k)
+  for (size_t k = i; k < i + count; ++k)
   {
     const Ty* type = packTy->args[k - i];
     // Until 2026-12-22 the argument's value: an object taken by value was neither copied by its class's constructor nor
