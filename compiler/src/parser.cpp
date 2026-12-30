@@ -5129,7 +5129,7 @@ namespace
           at(P::LBrace, 1) || startsNoParameter(1))
         return false;
       if (scope != Scope::Local) // At namespace/class scope `name(...)` is a function.
-        return !laterArgumentIsLiteral() && !firstParameterIsExpression() &&
+        return !laterArgumentIsLiteral() && !argumentHasBraces() && !firstParameterIsExpression() &&
                !(scope == Scope::Namespace && !isC() && laterArgumentIsCall());
       // A block-scope extern takes no initializer ([dcl.init]; C's constraint too), so its `name(...)` is a function, whatever
       // its parameters' types: strings.cpp's `extern void Win32SetCurrentLocaleName(std::string iso_code);` in OpenTTD's
@@ -5182,6 +5182,35 @@ namespace
                   startsNoParameter(i + 1)))
           return true;
       }
+    }
+
+    // At the `(` after a declarator's name: whether an argument is a value with braces, `Sum total(first, Arg{});`, which no
+    // parameter is: a parameter's braces are in its default value, after its `=`. Brackets and template argument lists are
+    // skipped, as in laterArgumentIsLiteral.
+    bool argumentHasBraces()
+    {
+      int depth = 0;
+      bool inDefault = false;
+      for (int i = 1; !at(TokenKind::End, i) && !at(P::Semi, i); ++i)
+      {
+        if (depth == 0 && at(P::LBrace, i) && !inDefault)
+          return true;
+        if (at(P::LParen, i) || at(P::LBracket, i) || at(P::LBrace, i) || at(P::Less, i))
+          ++depth;
+        else if (at(P::RParen, i) || at(P::RBracket, i) || at(P::RBrace, i) || at(P::Greater, i))
+        {
+          if (depth == 0)
+            return false;
+          --depth;
+        }
+        else if (at(P::Shr, i))
+          depth = depth >= 2 ? depth - 2 : 0;
+        else if (depth == 0 && at(P::Comma, i))
+          inDefault = false;
+        else if (depth == 0 && at(P::Assign, i))
+          inDefault = true;
+      }
+      return false;
     }
 
     // At the `(` after a declarator's name at namespace scope, in the C++ the converter reads, where the list ends the
@@ -5501,8 +5530,15 @@ namespace
           inDefaultArgument = outer;
         }
       }
-      else if (at(P::LBrace))
-        p->defaultValue = parseBraceInit();
+      else if (at(P::LBrace)) // (never a default value: `Sum s(Arg{}, Arg{});` would declare a function, silently, where C++ makes an object)
+      {
+        if (p->name != UINT32_MAX)
+          error("a parameter's default value is written after `=`: `T name = T{...}`");
+        else
+          error("a parameter takes no braces: at namespace and class scope `T name(...)` declares a function; write a variable "
+                "`T name{...}` or `T name = T(...)` (design.md 22)");
+        skipBalanced(); // (recover() would end the declaration at them)
+      }
       return p;
     }
 

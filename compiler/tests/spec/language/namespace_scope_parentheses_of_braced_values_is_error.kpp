@@ -1,0 +1,32 @@
+// spec: a parameter takes no braces (design.md 22): at namespace and class scope `T name(Arg{}, Arg{});` declares a function, so an argument that is a value with braces is an error, as a literal is, a static data member's definition too; nor has a named parameter a default value without its `=`; in a body it is an object
+// error: namespace_scope_parentheses_of_braced_values_is_error.kpp:19: error: a parameter takes no braces: at namespace and class scope `T name(...)` declares a function; write a variable `T name{...}` or `T name = T(...)` (design.md 22)
+// error: namespace_scope_parentheses_of_braced_values_is_error.kpp:20: error: a parameter takes no braces: at namespace and class scope `T name(...)` declares a function; write a variable `T name{...}` or `T name = T(...)` (design.md 22)
+// error: namespace_scope_parentheses_of_braced_values_is_error.kpp:21: error: a parameter takes no braces: at namespace and class scope `T name(...)` declares a function; write a variable `T name{...}` or `T name = T(...)` (design.md 22)
+// error: namespace_scope_parentheses_of_braced_values_is_error.kpp:24: error: a parameter takes no braces: at namespace and class scope `T name(...)` declares a function; write a variable `T name{...}` or `T name = T(...)` (design.md 22)
+// error: namespace_scope_parentheses_of_braced_values_is_error.kpp:26: error: a parameter's default value is written after `=`: `T name = T{...}`
+struct Arg
+{
+  i32 v = 1;
+};
+struct Sum
+{
+  i32 v = 0;
+  static Sum shared;
+  Sum() {}
+  Sum(Arg a) : v(a.v) {}
+  Sum(Arg a, Arg b) : v(a.v + b.v) {}
+};
+Sum two(Arg{}, Arg{});
+Sum one(Arg{2});
+Sum Sum::shared(Arg{}, Arg{3});
+struct Holder
+{
+  Sum member(Arg{}, Arg{});
+};
+void take(Arg a{});
+i32 main()
+{
+  Sum local(Arg{}, Arg{});
+  std::println(local.v);
+  return 0;
+}
