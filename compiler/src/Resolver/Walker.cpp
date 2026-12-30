@@ -17449,9 +17449,6 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
     checkQualifierTies(n->name, n->token); // `S<const int, int*>::v()`
     Lookup l = lookupHere(n->name);
     Impl::preferValue(l); // (`stat("/", &s)`: the function, not the struct's aggregate initialisation)
-    // (`This::make()`, `make()`, `Box::make()` with two instances of Box as bases, `Both::make()` of two bases' functions)
-    if (!reportTwiceReached(l, n->name, n->token))
-      reportOfTwoBases(l, n->name, n->token);
     if (!whenLookup(l, n))
     {
       record(n, types.unknown());
@@ -17460,6 +17457,9 @@ auto GlobalScope::Impl::Walker::typeOfCallUnpacked(CallExpr* c) -> const Ty*
     noteImplicitMember(n, n->name, l, true);
     if (Lookup outside = bareMemberRule(n, n->name, l, true); outside.decl != l.decl)
       l = outside; // (required `this.`: a bare call of a name that is a member and a global, the global's)
+    // (`This::make()`, `make()`, `Box::make()` with two instances of Box as bases, `Both::make()` of two bases' functions; `Range()`,
+    // `both::Error(5)` of a type that two using-directives' namespaces have, until 2026-12-29 the first one's, silently)
+    reportAmbiguity(l, n->name, n->token);
     Subst friendArgs; // the class arguments of the friend functions argument-dependent lookup finds
     InstanceArgs callInstances; // where two instances of one class template bring candidates: theirs (InstanceArgs)
     // privateOnly: the functions of several audiences joined (design.md 15), whose levels say which are narrower than the one a
