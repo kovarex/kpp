@@ -6382,16 +6382,74 @@ auto GlobalScope::Impl::homeScope(FunctionDecl* f) -> Scope*
     if (Lookup l = lookupQualified(qualifier, lexicalScopeOf(f), &ofDefinition, 0); l.scope)
       return l.scope;
   }
+  return homeOf(f);
+}
+
+auto GlobalScope::Impl::homeOf(Decl* d) -> Scope*
+{
   // A file with private names sees the global scope through its own (lexicalScopeOf), where a declaration not private
   // itself is the global scope's: one function with another file's declaration of it (until 2026-11-29 two, whose
   // calls were "ambiguous": Unreal's ReportCrash, declared in ExceptionHandling.h and defined beside private helpers).
   // (a package's or a library's function is in the scope of its audience's names, design.md 15)
-  if (Scope* home = audienceHome(f))
+  if (Scope* home = audienceHome(d))
     return home;
-  Scope* lexical = lexicalScopeOf(f);
-  if (lexical && lexical->privateTo && !f->filePrivate && lexical->parent)
+  Scope* lexical = lexicalScopeOf(d);
+  if (lexical && lexical->privateTo && !d->filePrivate && lexical->parent)
     return lexical->parent;
   return lexical;
+}
+
+auto GlobalScope::Impl::isHiddenFriend(const Decl* d) -> bool
+{
+  return d && d->kind == NodeKind::FunctionDecl && (d->flags & DF_Friend) && (d->flags & DF_Static) && static_cast<const FunctionDecl*>(d)->body &&
+         d->parent && d->parent->kind == NodeKind::ClassDecl;
+}
+
+auto GlobalScope::Impl::noteFriendDefinition(FunctionDecl* f) -> void
+{
+  // (a local class defines no friend: [class.friend] 6)
+  if (const uint32_t symbol = functionSymbol(f->name); symbol != UINT32_MAX && f->name.parts.size() == 1 && !declaredInFunction(f->parent))
+  {
+    std::lock_guard lock(friendDefinitionsMutex);
+    friendDefinitions[symbol].push_back(f);
+  }
+}
+
+auto GlobalScope::Impl::forgetFriendDefinition(FunctionDecl* f) -> void
+{
+  std::lock_guard lock(friendDefinitionsMutex);
+  if (auto it = friendDefinitions.find(functionSymbol(f->name)); it != friendDefinitions.end())
+  {
+    std::erase(it->second, f);
+    if (it->second.empty())
+      friendDefinitions.erase(it);
+  }
+}
+
+auto GlobalScope::Impl::friendDefining(FunctionDecl* f) -> FunctionDecl*
+{
+  auto it = f->body || (f->parent && f->parent->kind != NodeKind::NamespaceDecl) ? friendDefinitions.end() : friendDefinitions.find(functionSymbol(f->name));
+  if (it == friendDefinitions.end())
+    return nullptr;
+  FunctionDecl* found = nullptr;
+  for (FunctionDecl* g : it->second)
+    if ((!found || declaredBefore(g, found)) && sameFunction(f, g)) // (of two, which is an error, the first: checkDefinedOnce)
+      found = g;
+  return found;
+}
+
+auto GlobalScope::Impl::homeOfFriend(FunctionDecl* f) -> Scope*
+{
+  Decl* cls = f->parent;
+  while (cls->parent && cls->parent->kind == NodeKind::ClassDecl)
+    cls = cls->parent;
+  if (static_cast<ClassDecl*>(cls)->name.parts.size() <= 1)
+    return homeOf(cls);
+  // (`struct shop::Box {...}`, `struct Outer::Inner {...}`: a member of what its name names)
+  Scope* scope = cls->ownScope;
+  while (scope && scope->kind != ScopeKind::Namespace)
+    scope = scope->parent;
+  return scope && scope->privateTo && scope->parent ? scope->parent : scope;
 }
 
 auto GlobalScope::Impl::cFunctionType(FunctionDecl* f) -> const Ty*
@@ -6528,13 +6586,24 @@ auto GlobalScope::Impl::sameFunction(FunctionDecl* a, FunctionDecl* b, bool anyS
   // static one (C11 6.2.2p4): MSVC 14.44's time.h defines time static inline, CTime.kpp declares
   // it extern "C", one function.
   uint32_t compared = isCFunction(a) && isCFunction(b) ? DF_Const | DF_Volatile | DF_RefQual : DF_Const | DF_Volatile | DF_RefQual | DF_Static;
+  // A friend that its class defines (its DF_Static says that it takes no object) is one function with the declaration of it in the namespace
+  // around the class; a class template's is another one for each instance. (Until 2026-12-30 always two: a call with an argument of the class
+  // was "ambiguous", and one that found the declaration alone had "no definition".)
+  const bool ofNamespace = isHiddenFriend(a) != isHiddenFriend(b);
+  if (ofNamespace)
+  {
+    compared &= ~uint32_t(DF_Static);
+    if (isCFunction(a) || isCFunction(b) || !effectiveParams((isHiddenFriend(a) ? a : b)->parent).empty())
+      return false;
+  }
+  auto home = [&](FunctionDecl* f) { return ofNamespace && isHiddenFriend(f) ? homeOfFriend(f) : homeScope(f); };
   if (a->params.size() != b->params.size() || a->name.empty() || b->name.empty() || functionSymbol(a->name) != functionSymbol(b->name) || !sameNamePart(a->name.last(), b->name.last()) ||
       a->templateParams.size() != b->templateParams.size() || (a->flags & compared) != (b->flags & compared) || a->refQualifier != b->refQualifier)
     return false;
   // A function declared `extern "C"` and then defined without it is one C function (C++
   // [dcl.link] 5: the later declaration takes the earlier one's linkage), as Lua's
   // lua_getnresults is in lua.kpp and ldebug.kpp.
-  if (!anyScope && !(isCFunction(a) && isCFunction(b)) && homeScope(a) != homeScope(b))
+  if (!anyScope && !(isCFunction(a) && isCFunction(b)) && home(a) != home(b))
     return false;
   // Two definitions of one signature that constraints tell apart are two overloads (`requires A<T>`
   // and `requires B<T>`, `template<Small T>` and `template<SmallInt T>`), never one function
@@ -6553,8 +6622,8 @@ auto GlobalScope::Impl::sameFunction(FunctionDecl* a, FunctionDecl* b, bool anyS
     return false;
   // Nor are two of which one is a declaration and whose types do not tell all that they write: an expression of the template's parameters
   // says something else, the header's constants do, or the constraints ([temp.over.link] 5 to 7).
-  Decl* const cls = owningClassOf(a);
-  if (cls != owningClassOf(b) || (a->templateParams.empty() && effectiveParams(cls).empty()) ||
+  Decl* const cls = ofNamespace ? nullptr : owningClassOf(a);
+  if ((!ofNamespace && cls != owningClassOf(b)) || (a->templateParams.empty() && effectiveParams(cls).empty()) ||
       (tellsAll(type) && plainHeaders(a, b) && !constrained(a) && !constrained(b) && !((writes(a) | writes(b)) & WRITES_Forming)))
     return true;
   const auto alike = [&](Words words) { return writtenDifference(a, cls, type, words) == writtenDifference(b, cls, type, words); };

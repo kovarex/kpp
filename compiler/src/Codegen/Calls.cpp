@@ -298,6 +298,9 @@ auto codegen::Emitter::classOfCode(FunctionDecl* f, TemplateArgs& args) -> const
 
 auto codegen::Emitter::useFunction(FunctionDecl* f, const TemplateArgs& args, const Ty* classTy, Node* at) -> std::string
 {
+  // (a namespace's function that a class defines as its friend: one function, whichever of the two the code names)
+  if (FunctionDecl* ofClass = classTy || f->body ? nullptr : global.friendDefining(f))
+    return useFunction(ofClass, definitionArguments(f, ofClass, args), nullptr, at);
   if (!classTy && (f->flags & DF_Static))
     if (TemplateArgs own = args; const Ty* declaring = classOfCode(f, own))
       return useFunction(f, own, declaring, at);

@@ -3417,12 +3417,14 @@ auto GlobalScope::Impl::Walker::checkDefinedOnce(FunctionDecl* f) -> void
   // definition before an unchanged one is not reported by the server's build: clang rejects the
   // two definitions, a build from scratch reports them.)
   RecordInto none(nullptr);
-  Scope* home = impl.homeScope(f);
+  // (a friend that its class defines: a function of the namespace around it, which another class, or the namespace, may define too)
+  const bool hidden = Impl::isHiddenFriend(f);
+  Scope* home = hidden ? impl.homeOfFriend(f) : impl.homeScope(f);
   if (!home)
     return;
   // A constructor is no entry of its class's name: its overloads are the class's constructors
   // (`C(int a)` and `C(int b)` reached clang as an "invalid redefinition" until 2026-11-22).
-  std::vector<Entry> constructors;
+  std::vector<Entry> constructors, withFriends;
   Lookup look;
   if (f->flags & DF_Constructor)
   {
@@ -3436,9 +3438,28 @@ auto GlobalScope::Impl::Walker::checkDefinedOnce(FunctionDecl* f) -> void
   else
   {
     uint32_t symbol = impl.functionSymbol(f->name);
-    if (symbol == UINT32_MAX || !impl.lookupInScope(home, symbol, look, 0, false) || !look.overloads)
+    if (symbol == UINT32_MAX)
+      return;
+    if (!impl.lookupInScope(home, symbol, look, 0, false))
+      look = Lookup();
+    if (auto it = impl.friendDefinitions.find(symbol); it != impl.friendDefinitions.end() && home->kind == ScopeKind::Namespace)
+    {
+      if (look.overloads)
+        withFriends = *look.overloads;
+      else if (look.decl)
+        withFriends.push_back({look.decl, nullptr});
+      for (FunctionDecl* g : it->second)
+        withFriends.push_back({g, nullptr});
+      look.overloads = &withFriends;
+    }
+    if (!look.overloads)
       return;
   }
+  auto same = [&](FunctionDecl* g)
+  {
+    return hidden && Impl::isHiddenFriend(g) ? impl.homeOfFriend(g) == home && Impl::effectiveParams(g->parent).empty() && impl.sameFunction(f, g, true)
+                                             : impl.sameFunction(f, g);
+  };
   auto before = [](const FunctionDecl* a, const FunctionDecl* b) // a's definition comes first
   {
     uint32_t fa = a->file ? a->file->index : 0, fb = b->file ? b->file->index : 0;
@@ -3452,11 +3473,11 @@ auto GlobalScope::Impl::Walker::checkDefinedOnce(FunctionDecl* f) -> void
     auto* g = static_cast<FunctionDecl*>(e.decl);
     // [except.spec] 4: every declaration of a function says the same (an instance's conditions are
     // compared where they are known, none of a template's here).
-    if (!g->body && !impl.isCFunction(f) && f->templateParams.empty() && !inGenericTemplate() && impl.sameFunction(f, g) &&
+    if (!g->body && !impl.isCFunction(f) && f->templateParams.empty() && !inGenericTemplate() && same(g) &&
         impl.isNoexcept(f, activeSubst) && impl.isNoexcept(g, activeSubst) && impl.isNoexcept(f, activeSubst) != impl.isNoexcept(g, activeSubst))
       impl.reportCheckerError(file, f->token, "the function " + impl.namePartText(f->name.last()) + " says otherwise of noexcept than its declaration at " + Impl::locationOf(g->file, g->token));
     if (g->body && g->templateParams.empty() && !g->condition && !Impl::isFunctionSpecialization(g) && !Impl::isMemberSpecialization(g) &&
-        before(g, f) && (!first || before(g, first)) && !impl.replacedAllocation(g) && !impl.replacedAllocation(f) && impl.sameFunction(f, g))
+        before(g, f) && (!first || before(g, first)) && !impl.replacedAllocation(g) && !impl.replacedAllocation(f) && same(g))
       first = g;
   }
   if (!first)

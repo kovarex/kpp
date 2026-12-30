@@ -3130,6 +3130,8 @@ const Ty* GlobalScope::typeOfAst(Type* t, Decl* context)
 }
 
 FunctionDecl* GlobalScope::declarationOf(FunctionDecl* def) { return impl->declarationOfDefinition(def); }
+
+FunctionDecl* GlobalScope::friendDefining(FunctionDecl* f) { return impl->friendDefinitions.empty() ? nullptr : impl->friendDefining(f); }
 uint64_t GlobalScope::signatureMark(FunctionDecl* f) { return impl->signatureMark(f); }
 std::vector<FunctionDecl*> GlobalScope::templatesBeside(FunctionDecl* f) { return impl->templatesBeside(f); }
 
@@ -3453,6 +3455,8 @@ Decl* GlobalScope::definitionOf(Decl* d)
       // (of C linkage, and defined in another namespace: linkCFunctions)
       if (auto it = impl->cDefinitions.find(f); it != impl->cDefinitions.end())
         return it->second;
+      if (FunctionDecl* ofClass = specialization ? nullptr : impl->friendDefining(f))
+        return ofClass;
     }
     return f;
   }
@@ -7768,6 +7772,8 @@ void GlobalScope::Impl::takeOut(Node* root, const IndexedIn& indexed)
     {
       if (n->kind == NodeKind::ClassDecl || n->kind == NodeKind::EnumDecl)
         takenOut.insert(static_cast<const Decl*>(n));
+      else if (n->kind == NodeKind::FunctionDecl && isHiddenFriend(static_cast<const Decl*>(n)))
+        forgetFriendDefinition(static_cast<FunctionDecl*>(n));
     });
   }
   if (!indexed.own.empty())

@@ -473,6 +473,19 @@
   std::mutex hiddenFriendsMutex;
   std::map<std::pair<const Decl*, uint32_t>, std::unique_ptr<std::vector<Entry>>> hiddenFriendSets;
   std::vector<ClassDecl*> hiddenFriendsDecided; // the classes whose hiddenFriendState is set (forgetMergedOverloads)
+  // The friend functions that classes define, by name. Such a friend is a function of the namespace around its class ([namespace.memdef]
+  // 3), and so the definition of the one that this namespace declares: `i32 weigh(const Box& b);` beside `friend i32 weigh(const Box& b)
+  // { return b.v; }` in Box. Noted by the index, on several threads: in no order.
+  std::mutex friendDefinitionsMutex;
+  std::unordered_map<uint32_t, std::vector<FunctionDecl*>> friendDefinitions;
+  static bool isHiddenFriend(const Decl* d);
+  void noteFriendDefinition(FunctionDecl* f);
+  void forgetFriendDefinition(FunctionDecl* f);
+  // The friend that defines f, a function which a namespace declares; null where none does.
+  FunctionDecl* friendDefining(FunctionDecl* f);
+  // The scope that a declaration outside every class is in, and the one of the function that the hidden friend f is.
+  Scope* homeOf(Decl* d);
+  Scope* homeOfFriend(FunctionDecl* f);
   const std::vector<Entry>* hiddenFriendsOf(ClassDecl* def, uint32_t symbol);
 
   // The hidden friends named symbol that argument-dependent lookup finds through an argument of

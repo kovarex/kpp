@@ -519,6 +519,8 @@ auto GlobalScope::Impl::indexDecl(Decl* d, Scope* scope) -> void
     case NodeKind::FunctionDecl:
     {
       auto* f = static_cast<FunctionDecl*>(d);
+      if (isHiddenFriend(f))
+        noteFriendDefinition(f);
       // Out-of-line definitions (`void A::f()`) are not new names. Constructors/destructors
       // are reachable through the class name.
       if (!(f->flags & DF_Friend) && namesTheGlobal(f->name, scope))

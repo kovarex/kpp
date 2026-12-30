@@ -1449,6 +1449,9 @@ public:
   // The in-class declaration of an out-of-line member definition (`static` and `virtual` are
   // written there and copied onto the definition); null when there is none.
   FunctionDecl* declarationOf(FunctionDecl* def);
+  // The friend, defined in its class, that is the definition of f, a function which the namespace around the class declares ([namespace.memdef]
+  // 3); null where none is. Code generation knows the function by the friend's name.
+  FunctionDecl* friendDefining(FunctionDecl* f);
   void mergeDefaultArguments(FunctionDecl* f); // finishIndex: every declaration of f in its file gets all of its default arguments
   // finishIndex: an out-of-line definition `= default` (`Flow::Flow() = default;`) makes the declaration in its class defaulted
   // too (DF_Default, FunctionDecl::defaultedOutOfLine), before any walk reads it.
