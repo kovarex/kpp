@@ -1,0 +1,173 @@
+// spec: the first call of a lambda whose closure no code makes (`Rule()(n)`, Rule = decltype([](i32 v) { ... })), put in by an edit, has its call operator, one taken out takes it out, and one put in again has it as it is then; so has a pointer to function made of it.
+// found 2026-12-30: the build after the first call was put in stopped with "clang rejected module" (use of undefined value), and the operator stayed when the last call went.
+// steps: incremental
+//--- step: 1 no call
+i32 main()
+{
+  std::println(run(1));
+  return 0;
+}
+// expect: 1
+//--- file: run.kpp
+i32 run(i32 n) { return n; }
+//--- file: rules.kpp
+using Rule = decltype([](i32 v) { return weigh(v); });
+
+template <typename C> i32 use(i32 n) { return C()(n); }
+
+i32 take(i32 (*f)(i32), i32 n) { return f(n); }
+//--- file: weigh.kpp
+constexpr i32 weigh(i32 v) { return v + 1; }
+//--- step: 2 the first call
+i32 main()
+{
+  std::println(run(1));
+  return 0;
+}
+// expect: 2
+//--- file: run.kpp
+i32 run(i32 n) { return Rule()(n); }
+//--- file: rules.kpp
+using Rule = decltype([](i32 v) { return weigh(v); });
+
+template <typename C> i32 use(i32 n) { return C()(n); }
+
+i32 take(i32 (*f)(i32), i32 n) { return f(n); }
+//--- file: weigh.kpp
+constexpr i32 weigh(i32 v) { return v + 1; }
+//--- step: 3 what it calls edited
+i32 main()
+{
+  std::println(run(1));
+  return 0;
+}
+// expect: 6
+//--- file: run.kpp
+i32 run(i32 n) { return Rule()(n); }
+//--- file: rules.kpp
+using Rule = decltype([](i32 v) { return weigh(v); });
+
+template <typename C> i32 use(i32 n) { return C()(n); }
+
+i32 take(i32 (*f)(i32), i32 n) { return f(n); }
+//--- file: weigh.kpp
+constexpr i32 weigh(i32 v) { return v + 5; }
+//--- step: 4 the last call taken out
+i32 main()
+{
+  std::println(run(1));
+  return 0;
+}
+// expect: 1
+//--- file: run.kpp
+i32 run(i32 n) { return n; }
+//--- file: rules.kpp
+using Rule = decltype([](i32 v) { return weigh(v); });
+
+template <typename C> i32 use(i32 n) { return C()(n); }
+
+i32 take(i32 (*f)(i32), i32 n) { return f(n); }
+//--- file: weigh.kpp
+constexpr i32 weigh(i32 v) { return v + 5; }
+//--- step: 5 what it calls edited, no call
+i32 main()
+{
+  std::println(run(1));
+  return 0;
+}
+// expect: 1
+//--- file: run.kpp
+i32 run(i32 n) { return n; }
+//--- file: rules.kpp
+using Rule = decltype([](i32 v) { return weigh(v); });
+
+template <typename C> i32 use(i32 n) { return C()(n); }
+
+i32 take(i32 (*f)(i32), i32 n) { return f(n); }
+//--- file: weigh.kpp
+constexpr i32 weigh(i32 v) { return v + 7; }
+//--- step: 6 a template's instance calls it
+i32 main()
+{
+  std::println(run(1));
+  return 0;
+}
+// expect: 8
+//--- file: run.kpp
+i32 run(i32 n) { return use<Rule>(n); }
+//--- file: rules.kpp
+using Rule = decltype([](i32 v) { return weigh(v); });
+
+template <typename C> i32 use(i32 n) { return C()(n); }
+
+i32 take(i32 (*f)(i32), i32 n) { return f(n); }
+//--- file: weigh.kpp
+constexpr i32 weigh(i32 v) { return v + 7; }
+//--- step: 7 both
+i32 main()
+{
+  std::println(run(1));
+  return 0;
+}
+// expect: 16
+//--- file: run.kpp
+i32 run(i32 n) { return use<Rule>(n) + Rule()(n); }
+//--- file: rules.kpp
+using Rule = decltype([](i32 v) { return weigh(v); });
+
+template <typename C> i32 use(i32 n) { return C()(n); }
+
+i32 take(i32 (*f)(i32), i32 n) { return f(n); }
+//--- file: weigh.kpp
+constexpr i32 weigh(i32 v) { return v + 7; }
+//--- step: 8 one
+i32 main()
+{
+  std::println(run(1));
+  return 0;
+}
+// expect: 8
+//--- file: run.kpp
+i32 run(i32 n) { return Rule()(n); }
+//--- file: rules.kpp
+using Rule = decltype([](i32 v) { return weigh(v); });
+
+template <typename C> i32 use(i32 n) { return C()(n); }
+
+i32 take(i32 (*f)(i32), i32 n) { return f(n); }
+//--- file: weigh.kpp
+constexpr i32 weigh(i32 v) { return v + 7; }
+//--- step: 9 a pointer to it alone
+i32 main()
+{
+  std::println(run(1));
+  return 0;
+}
+// expect: 8
+//--- file: run.kpp
+i32 run(i32 n) { return take(Rule(), n); }
+//--- file: rules.kpp
+using Rule = decltype([](i32 v) { return weigh(v); });
+
+template <typename C> i32 use(i32 n) { return C()(n); }
+
+i32 take(i32 (*f)(i32), i32 n) { return f(n); }
+//--- file: weigh.kpp
+constexpr i32 weigh(i32 v) { return v + 7; }
+//--- step: 10 what it calls edited
+i32 main()
+{
+  std::println(run(1));
+  return 0;
+}
+// expect: 10
+//--- file: run.kpp
+i32 run(i32 n) { return take(Rule(), n); }
+//--- file: rules.kpp
+using Rule = decltype([](i32 v) { return weigh(v); });
+
+template <typename C> i32 use(i32 n) { return C()(n); }
+
+i32 take(i32 (*f)(i32), i32 n) { return f(n); }
+//--- file: weigh.kpp
+constexpr i32 weigh(i32 v) { return v + 9; }

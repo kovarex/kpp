@@ -817,10 +817,16 @@ namespace codegen
     std::unordered_map<const Ty*, ClosureInfo> closures; // keyed by the lambda type (one per enclosing instantiation)
     std::unordered_map<const Ty*, ClosureWriter> closureWriters; // by the (unqualified) lambda type
     std::unordered_set<const Ty*> closuresEmitted;       // lambdas whose call operator is emitted (or being emitted)
-    // The lambdas written outside any function whose call operators a constant made (Emitter::emitOwnCallOperator), by the
-    // (unqualified) lambda type: the arguments of the template instance that made the closure, under which rebuildLLVM emits
-    // one again on its own when a layout it used, a body it inlined or a position it holds changed.
-    std::unordered_map<const Ty*, std::vector<std::pair<Decl*, const Ty*>>> ownCallOperators;
+    // The lambdas whose call operators no function's emission makes, by the (unqualified) lambda type. One written outside any function,
+    // whose operator a constant made (Emitter::emitOwnCallOperator): the arguments of the template instance that made the closure. And one
+    // that code calls and whose closure no code makes (unmade: Emitter::emitUnmadeCallOperator, which asks for its place anew). rebuildLLVM
+    // emits one again on its own when a layout it used, a body it inlined or a position it holds changed.
+    struct OwnOperator
+    {
+      std::vector<std::pair<Decl*, const Ty*>> instance;
+      bool unmade = false;
+    };
+    std::unordered_map<const Ty*, OwnOperator> ownCallOperators;
     NameKeyMap<const Ty*> lambdaInstances; // call operators of generic lambdas and thunks of lambdas emitted so far, by IR name: whose closure
     // A lambda's function-pointer thunk (Emitter::lambdaThunk), by its IR name -> the (unqualified) closure whose call operator it
     // calls. Its own owner, made once by the first use that converts the closure, it goes with an old closure's operator, or

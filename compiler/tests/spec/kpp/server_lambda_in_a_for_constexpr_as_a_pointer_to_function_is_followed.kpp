@@ -1,0 +1,155 @@
+// spec: a lambda in the body of a `for constexpr` that only a `constexpr` pointer to function or its type holds follows an edit of what it calls, of its own body and of the function around it, for each element.
+// found 2026-12-30: the pointers went on calling the old code, SILENT, also after an edit of the lambda itself: `3040208` was printed in the first three steps.
+// steps: incremental
+//--- step: 1 as written
+i32 main()
+{
+  std::println(run(1));
+  return 0;
+}
+// expect: 3040208
+//--- file: run.kpp
+i32 run(i32 n)
+{
+  i32 sum = 0;
+  for constexpr (i32 k : {1, 2})
+  {
+    constexpr i32 (*f)(i32) = [](i32 v) { return weigh(v) + k; };
+    sum = sum * 100 + f(n);
+  }
+  for constexpr (typename X : types<i8, i32>)
+  {
+    using Rule = decltype([](i32 v) { return weigh(v) * i32(sizeof(X)); });
+    sum = sum * 100 + Rule()(n);
+  }
+  return sum;
+}
+//--- file: weigh.kpp
+constexpr i32 weigh(i32 v) { return v + 1; }
+//--- step: 2 what it calls edited
+i32 main()
+{
+  std::println(run(1));
+  return 0;
+}
+// expect: 4050312
+//--- file: run.kpp
+i32 run(i32 n)
+{
+  i32 sum = 0;
+  for constexpr (i32 k : {1, 2})
+  {
+    constexpr i32 (*f)(i32) = [](i32 v) { return weigh(v) + k; };
+    sum = sum * 100 + f(n);
+  }
+  for constexpr (typename X : types<i8, i32>)
+  {
+    using Rule = decltype([](i32 v) { return weigh(v) * i32(sizeof(X)); });
+    sum = sum * 100 + Rule()(n);
+  }
+  return sum;
+}
+//--- file: weigh.kpp
+constexpr i32 weigh(i32 v) { return v + 2; }
+//--- step: 3 the lambda edited
+i32 main()
+{
+  std::println(run(1));
+  return 0;
+}
+// expect: 10110936
+//--- file: run.kpp
+i32 run(i32 n)
+{
+  i32 sum = 0;
+  for constexpr (i32 k : {1, 2})
+  {
+    constexpr i32 (*f)(i32) = [](i32 v) { return weigh(v) * 3 + k; };
+    sum = sum * 100 + f(n);
+  }
+  for constexpr (typename X : types<i8, i32>)
+  {
+    using Rule = decltype([](i32 v) { return weigh(v) * 3 * i32(sizeof(X)); });
+    sum = sum * 100 + Rule()(n);
+  }
+  return sum;
+}
+//--- file: weigh.kpp
+constexpr i32 weigh(i32 v) { return v + 2; }
+//--- step: 4 the function around it edited
+i32 main()
+{
+  std::println(run(1));
+  return 0;
+}
+// expect: 10120936
+//--- file: run.kpp
+i32 run(i32 n)
+{
+  i32 sum = 0;
+  for constexpr (i32 k : {1, 2})
+  {
+    constexpr i32 (*f)(i32) = [](i32 v) { return weigh(v) * 3 + k; };
+    sum = sum * 100 + f(n);
+  }
+  sum += n;
+  for constexpr (typename X : types<i8, i32>)
+  {
+    using Rule = decltype([](i32 v) { return weigh(v) * 3 * i32(sizeof(X)); });
+    sum = sum * 100 + Rule()(n);
+  }
+  return sum;
+}
+//--- file: weigh.kpp
+constexpr i32 weigh(i32 v) { return v + 2; }
+//--- step: 5 what it calls edited again
+i32 main()
+{
+  std::println(run(1));
+  return 0;
+}
+// expect: 7090624
+//--- file: run.kpp
+i32 run(i32 n)
+{
+  i32 sum = 0;
+  for constexpr (i32 k : {1, 2})
+  {
+    constexpr i32 (*f)(i32) = [](i32 v) { return weigh(v) * 3 + k; };
+    sum = sum * 100 + f(n);
+  }
+  sum += n;
+  for constexpr (typename X : types<i8, i32>)
+  {
+    using Rule = decltype([](i32 v) { return weigh(v) * 3 * i32(sizeof(X)); });
+    sum = sum * 100 + Rule()(n);
+  }
+  return sum;
+}
+//--- file: weigh.kpp
+constexpr i32 weigh(i32 v) { return v + 1; }
+//--- step: 6 back as written
+i32 main()
+{
+  std::println(run(1));
+  return 0;
+}
+// expect: 3040208
+//--- file: run.kpp
+i32 run(i32 n)
+{
+  i32 sum = 0;
+  for constexpr (i32 k : {1, 2})
+  {
+    constexpr i32 (*f)(i32) = [](i32 v) { return weigh(v) + k; };
+    sum = sum * 100 + f(n);
+  }
+  for constexpr (typename X : types<i8, i32>)
+  {
+    using Rule = decltype([](i32 v) { return weigh(v) * i32(sizeof(X)); });
+    sum = sum * 100 + Rule()(n);
+  }
+  return sum;
+}
+//--- file: weigh.kpp
+constexpr i32 weigh(i32 v) { return v + 1; }
