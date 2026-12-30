@@ -1,0 +1,26 @@
+// A helper of the tests, whose includers have included GoogleTest's header before it.
+
+test class Recorder
+{
+public:
+  std::String text;
+
+  void begin()
+  {
+    check(!this->recording);
+    this->recording = true;
+  }
+  void record(const char *what)
+  {
+    check(this->recording, "not recording: ", what);
+    this->text << std::StringView(what);
+  }
+  void end()
+  {
+    require(this->recording);
+    this->recording = false;
+  }
+
+private:
+  bool recording = false;
+};

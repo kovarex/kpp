@@ -577,9 +577,27 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
     }
   }
   // The files that see GoogleTest's macros (GoogleTests.inl): its header's includers, themselves or through others (Blender's
-  // tests include their own testing/testing.h, which includes it).
+  // tests include their own testing/testing.h, which includes it), and a header that uses one and leaves the #include to the
+  // files that include it (its vk_render_graph_test_types.hh).
   std::vector<bool> googleTestFiles(inputs.size(), false);
-  for (bool more = true; more;)
+  std::vector<bool> besideGoogleTest(inputs.size(), false); // (the headers that such a file includes, also through others)
+  std::set<std::string> ownTestMacros; // (of GoogleTest's names, those that the program defines itself)
+  auto usesGoogleTest = [&](const ConvertInput& in)
+  {
+    const auto& macros = googleTestMacros(true);
+    for (size_t t = 0; t + 1 < in.tokens->size(); ++t)
+    {
+      const Token& name = (*in.tokens)[t];
+      if (name.getKind() != TokenKind::Identifier || !(*in.tokens)[t + 1].is(P::LParen) ||
+          !isupper((unsigned char)in.text[name.offset]))
+        continue;
+      const std::string spelled(in.text.substr(name.offset, name.length));
+      if (macros.count(spelled) && !ownTestMacros.count(spelled))
+        return true;
+    }
+    return false;
+  };
+  for (bool more = true, first = true; more; first = false)
   {
     more = false;
     for (size_t k = 0; k < inputs.size(); ++k)
@@ -588,6 +606,22 @@ std::string convertToKpp(const std::vector<ConvertInput>& inputs, GlobalScope& g
            std::any_of(includedInputs[k].begin(), includedInputs[k].end(),
                        [&](size_t header) { return googleTestFiles[header] || isGoogleTestHeader(inputs[header].path.filename().string()); })))
         googleTestFiles[k] = more = true;
+    if (first && more)
+      for (const ConvertInput& in : inputs)
+        forEachMacroLine(in.text, [&](std::string_view name, std::string_view, bool undefines)
+        {
+          if (!undefines && googleTestMacros(true).count(std::string(name)))
+            ownTestMacros.emplace(name);
+        });
+    for (size_t k = 0; k < inputs.size(); ++k)
+      if (googleTestFiles[k] || besideGoogleTest[k])
+        for (size_t header : includedInputs[k])
+          if (!besideGoogleTest[header] && !googleTestFiles[header] && !inputs[header].c)
+          {
+            besideGoogleTest[header] = more = true;
+            if (usesGoogleTest(inputs[header]))
+              googleTestFiles[header] = true;
+          }
   }
   // An includer macro header (includerMacroHeaders) comes first in the header that relies on it, once
   // every file that includes that header has been seen to include the macro header before it.

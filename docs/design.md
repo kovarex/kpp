@@ -1710,17 +1710,18 @@ suite DragBuildingBelt depends DragBuilding, TransportBelt
   checks after them; what has no counterpart stays Catch2's macro, a compile error. `kpp --test --this-pointer` builds
   such tests before the passes convert `this`.
 - **GoogleTest's tests** convert likewise (Converter/GoogleTests.inl), in a file that includes GoogleTest's or
-  GoogleMock's header, itself or through a converted one: `TEST(Suite, Name)` is `test Suite_Name`, `TEST_F(Fixture,
-  Name)` `test Fixture_Name : testing::Running<Fixture>`, an `EXPECT` `check` and an `ASSERT` `require` (which ends
-  the test, where GoogleTest's returns from its function), and what is streamed into one its message. A fixture's
-  `SetUp()` and `TearDown()`, the numbers compared within a tolerance and `GTEST_SKIP` are of kpp's library
-  [testing](../libraries/testing/README.md), which the converted program uses (`use("testing")` in its build.kpp, or
-  `--library-root testing DIR`, with `--this-reference-library testing` beside `--this-pointer`). A `TEST_P` or
-  `TYPED_TEST` is a suite whose `generate` adds a test for each value or type, and its body a member function of a test
-  class derived from the fixture; `EXPECT_THAT` is `check(testing::matches(value, matcher))`, a `MATCHER` a class and a
-  function (a source file's `private`), `EXPECT_DEATH` and `EXPECT_EXIT` `check(testing::dies(...))` and
-  `check(testing::ends(...))`: in the copy of the process that runs such a body a failing assert writes its text to
-  stderr and aborts, instead of throwing. `TYPED_TEST_P` and GoogleMock's mocks stay macros, compile errors.
+  GoogleMock's header, itself or through a converted one, and in a header that uses its macros and leaves the `#include`
+  to such a file: `TEST(Suite, Name)` is `test Suite_Name`, `TEST_F(Fixture, Name)` `test Fixture_Name :
+  testing::Running<Fixture>`, an `EXPECT` `check` and an `ASSERT` `require` (which ends the test, where GoogleTest's
+  returns from its function), and what is streamed into one its message. A fixture's `SetUp()` and `TearDown()`, the
+  numbers compared within a tolerance and `GTEST_SKIP` are of kpp's library [testing](../libraries/testing/README.md),
+  which the converted program uses (`use("testing")` in its build.kpp, or `--library-root testing DIR`, with
+  `--this-reference-library testing` beside `--this-pointer`). A `TEST_P` or `TYPED_TEST` is a suite whose `generate`
+  adds a test for each value or type, and its body a member function of a test class derived from the fixture;
+  `EXPECT_THAT` is `check(testing::matches(value, matcher))`, a `MATCHER` a class and a function (a source file's
+  `private`), `EXPECT_DEATH` and `EXPECT_EXIT` `check(testing::dies(...))` and `check(testing::ends(...))`: in the copy
+  of the process that runs such a body a failing assert writes its text to stderr and aborts, instead of throwing.
+  `TYPED_TEST_P` and GoogleMock's mocks stay macros, compile errors.
 
 ### 9. Exceptions and RTTI
 - kpp has exceptions, with C++'s `throw`/`try`/`catch` semantics, implemented on LLVM's unwinding: Windows SEH on
