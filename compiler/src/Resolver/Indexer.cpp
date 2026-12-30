@@ -646,6 +646,34 @@ auto GlobalScope::Impl::indexCopy(const InstanceCopier& copier, Node* copy, Scop
   indexLocalTypes(copy, scope, f);
 }
 
+auto GlobalScope::Impl::noteSignatureLambdas(Node* written, Node* copy) -> void
+{
+  // (the outermost ones, in the order in which both have them)
+  auto lambdasOf = [](Node* n)
+  {
+    std::vector<LambdaExpr*> found;
+    forEachNodeExcept(n, [&](Node* part)
+    {
+      if (part->kind == NodeKind::LambdaExpr)
+        found.push_back(static_cast<LambdaExpr*>(part));
+    }, [](Node* part) { return part->kind == NodeKind::LambdaExpr; });
+    return found;
+  };
+  const std::vector<LambdaExpr*> from = lambdasOf(written), to = lambdasOf(copy);
+  std::lock_guard lock(signatureLambdasMutex);
+  for (size_t i = 0; i < from.size() && i < to.size(); ++i)
+    signatureLambdas.push_back({to[i], from[i]->closure});
+}
+
+void GlobalScope::forEachSignatureLambda(const ParsedFile& file, const std::function<bool(LambdaExpr* copy, const Decl* written)>& stays)
+{
+  std::lock_guard lock(impl->signatureLambdasMutex);
+  std::erase_if(impl->signatureLambdas, [&](const Impl::SignatureLambda& l)
+  {
+    return l.copy->closure && l.copy->closure->file == &file && !stays(l.copy, l.written);
+  });
+}
+
 auto GlobalScope::Impl::ownLambdaFunctions(Node* copy, Decl* in) -> void
 {
   // Until 2026-12-28 what they declare was the function's around, whose body has the lambda that the copy is made of: a name in

@@ -2052,6 +2052,9 @@ public:
   void forEachInstanceCopy(const ParsedFile& file, const std::function<void(Node* copy, const Decl* source)>& visit);
   // The same for every file at once, with the file each copy's tokens index (`kpp --lsp`'s rename).
   void forEachInstanceCopy(const std::function<void(Node* copy, const Decl* source, const ParsedFile& file)>& visit);
+  // The lambdas in a file's aliases, types and signatures that were typed on a copy of their own, each with the closure of the one
+  // written there: one that stays does not want is forgotten.
+  void forEachSignatureLambda(const ParsedFile& file, const std::function<bool(struct LambdaExpr* copy, const Decl* written)>& stays);
   // The instances' own copies of functions and of generic lambdas' bodies, each with what it is an instance of: its template's
   // arguments and its class's (args), and the class instance it is a member of (thisType, null for none). `kpp query`'s calls
   // of one instance.

@@ -969,7 +969,8 @@ auto codegen::Emitter::emitLambda(LambdaExpr* l, const Ty* t, const Ty* callTy, 
   // in a constant's lambda's body, the operator kept the lines of the build before (--verify-incremental with --debug-info:
   // "what it wrote differs"; spec kpp/server_lambda_written_outside_a_function_has_its_lines_after_lines_added_above_and_in_it).
   // (The lines of its tokens: one with none, empty or a comment, holds no code.)
-  if (sh.debugInfo && moduleCount > 1 && l->ownFunction && l->closure && l->closure->file && l->closure->file->tokens &&
+  // So does one written in a function whose operator is emitted on its own, as no function's emission makes it (emitUnmadeCallOperator).
+  if (sh.debugInfo && moduleCount > 1 && (l->ownFunction || owner == name) && l->closure && l->closure->file && l->closure->file->tokens &&
       l->body && l->body->kind == NodeKind::BlockStmt)
   {
     const ParsedFile* file = l->closure->file;
@@ -1490,6 +1491,8 @@ auto codegen::Emitter::lambdaThunk(const Ty* t, const Ty* fnTy, Node* at) -> std
     if (suffix.empty())
       sh.closureCalls.emplace(functionName, t);
   }
+  if (suffix.empty() && recordingRequests()) // (declared as by a call: callClosure)
+    withoutFailing([&] { recordRequestDeclaration(functionName, declarationText(lambdaSignatureOf(callTy, at), functionName)); });
   bool hasSret = returnsInMemory(ret);
   std::string retType = hasSret ? "void" : (!ret || !ret->isKnown()) ? "ptr" : ret->isReference() ? "ptr" : llType(ret, at);
   std::string params, args = "ptr null";
@@ -1548,7 +1551,7 @@ auto codegen::Emitter::emitOwnCallOperator(const Ty* t, const std::vector<std::p
   // follows_a_layout_an_inlined_body_and_a_moved_line).
   {
     auto lock = sharedLock();
-    sh.ownCallOperators[t] = instance;
+    sh.ownCallOperators[t] = {instance, false};
   }
   emitCallOperatorAlone(l, t, closureFor(t, at).functionName, inTemplate || retypedPerElement(l->body, args) ? &args : nullptr);
   return true;
@@ -1573,6 +1576,11 @@ auto codegen::Emitter::emitUnmadeCallOperator(const Ty* t) -> bool
       return false;
     if (ClosureWriter& recorded = sh.closureWriters[t]; !recorded.enclosingClass)
       recorded.enclosingClass = enclosing;
+    // Its own, as emitOwnCallOperator's is. Until 2026-12-30 it was nobody's in a compile server's builds: `using Less = decltype([](Item a,
+    // Item b) { return key(a.v) < key(b.v); });` went on with the key() of the build before an edit, SILENT, as a `constexpr` pointer to
+    // function made of a lambda in a `for constexpr` did, even after an edit of the lambda (specs
+    // kpp/server_lambda_that_only_its_type_makes_follows_its_edits, kpp/server_lambda_in_a_for_constexpr_as_a_pointer_to_function_is_followed).
+    sh.ownCallOperators[t] = {{}, true};
   }
   // As where the lambda is written: under those arguments, its nodes' choices those their walk recorded.
   ArgsScope argsScope(*this, args.empty() ? nullptr : &args);

@@ -208,6 +208,18 @@
   // walk: a class with no scope is a mere declaration to it, and its definition the program's class of the name. f: copy itself,
   // where it is one of a function, for one instantiation of it: what its signature and its body declare.
   void indexCopy(const InstanceCopier& copier, Node* copy, Scope* scope, const Subst* instance, FunctionDecl* f = nullptr);
+  // The lambdas of a copy that what a declaration writes is typed on (walkInSignature), beside those written: signatureLambdas.
+  void noteSignatureLambdas(Node* written, Node* copy);
+  // Each lambda of such a copy with the closure of the lambda written. `using Less = decltype([](Item a, Item b) { ... });` that another
+  // file's walk asks for before its own is walked, or a class template's instance: its closure is a type of the program, whose call operator
+  // code generation emits from the copy, which a compile server's edit has to follow as it does an instance's (remapKeptFile).
+  struct SignatureLambda
+  {
+    LambdaExpr* copy;
+    const Decl* written;
+  };
+  std::mutex signatureLambdasMutex;
+  std::vector<SignatureLambda> signatureLambdas;
   // Each lambda of a function in copy, an expression or a type copied without that function, gets a function that stands for its
   // call operator (LambdaExpr::instanceFunction), which what its code declares belongs to. in: that of the lambda whose parameters
   // copy is of.
