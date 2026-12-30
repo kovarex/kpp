@@ -53,14 +53,17 @@
   std::string ltoLinkFlags(const Options& options);
 
 
+  EntryPoints entryPoints(const std::vector<std::unique_ptr<ParsedFile>>& parsed, const SymbolTable& symbols);
+
+
   // Whether the program's files define a global wmain and no main (the game's entry on Windows).
-  bool definesWideEntryOnly(const std::vector<std::unique_ptr<ParsedFile>>& parsed, const SymbolTable& symbols);
+  bool definesWideEntryOnly(const EntryPoints& entries);
 
 
   // Whether the program is entered through wmain, so that the link names wmainCRTStartup: on Windows,
   // a main that takes arguments (the generated wmain hands it the wide argv as UTF-8: codegen's
   // emitEntry) or, without a main, the program's own wmain (the game's).
-  bool wideEntry(const std::vector<std::unique_ptr<ParsedFile>>& parsed, const SymbolTable& symbols, const Target& target);
+  bool wideEntry(const EntryPoints& entries, const Target& target);
 
 
   // Splits a flag string on spaces, keeping quoted paths whole (without the quotes).

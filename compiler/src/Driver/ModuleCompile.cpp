@@ -685,7 +685,9 @@ void runCodegen(Build& build)
   SymbolTable& symbols = *build.symbols;
   const Options& options = build.options;
   using Clock = std::chrono::steady_clock;
-  if (!options.target.windows() && definesWideEntryOnly(parsed, symbols))
+  if (!build.entries)
+    build.entries = entryPoints(parsed, symbols);
+  if (!options.target.windows() && definesWideEntryOnly(*build.entries))
   {
     fprintf(stderr, "error: the program's entry is wmain, which is Windows'; for --target %s it defines main\n", options.target.name.c_str());
     codegenExit = 1;
@@ -721,7 +723,7 @@ void runCodegen(Build& build)
   auto linkFlagLines = [&]
   {
     std::string lines;
-    for (const std::string& flag : splitFlags(linkFlags(options, wideEntry(parsed, symbols, options.target))))
+    for (const std::string& flag : splitFlags(linkFlags(options, wideEntry(*build.entries, options.target))))
     {
       // A library under "C:\Program Files (x86)\..." (the Windows SDK's) stays one argument.
       std::string one = slashes(flag);
@@ -1381,11 +1383,22 @@ void runCodegen(Build& build)
   if (!cg.errors.empty())
     codegenExit = 1;
   // A debugValue() the debugger cannot compute is the build's error, in every build and the language
-  // server's check (docs/debugging.md, "debugValue").
-  for (const std::string& error : debugValueErrors(global, symbols, cg.debugValueClasses, options.threads))
+  // server's check (docs/debugging.md, "debugValue"). Not asked again where nothing changed that the answer is made of
+  // (Build::debugValues; with KPP_CHECK_BARRIER, the specification's runs, asked all the same).
+  std::vector<const Ty*> shown;
+  for (const DebugClass& c : cg.debugValueClasses)
+    shown.push_back(c.type);
+  const bool knownRight = build.debugValues.right && build.debugValues.classes == shown;
+  if (!knownRight || getenv("KPP_CHECK_BARRIER"))
   {
-    fprintf(stderr, "%s\n", global.withAliasNames(error).c_str());
-    codegenExit = 1;
+    std::unordered_set<const FunctionDecl*> bodies;
+    const std::vector<std::string> wrong = debugValueErrors(global, symbols, cg.debugValueClasses, options.threads, bodies);
+    for (const std::string& error : wrong)
+    {
+      fprintf(stderr, "%s%s\n", global.withAliasNames(error).c_str(), knownRight ? " (and no edit since the build before changed it: kpp's error)" : "");
+      codegenExit = 1;
+    }
+    build.debugValues = {wrong.empty(), std::move(shown), std::move(bodies)};
   }
   reportAccessWarnings(build);
   reportReturnCopyWarnings(build);
@@ -1592,18 +1605,18 @@ void runCodegen(Build& build)
     const std::string said = options.profileUse.empty() || options.deferLink ? std::string() : options.exe + ".clang.txt";
     const std::string saying = said.empty() ? std::string() : " 2> \"" + said + "\"";
     std::string command = "\"" + clang + "\" " + level + targetFlags(options) + " " + compileFlags + " " + options.clangFlags + " " + source + " -o \"" + options.exe + "\" " +
-                          (fullLTO ? "-fuse-ld=lld " + ltoLinkFlags(options) + " " : std::string()) + linkFlags(options, wideEntry(parsed, symbols, options.target)) +
+                          (fullLTO ? "-fuse-ld=lld " + ltoLinkFlags(options) + " " : std::string()) + linkFlags(options, wideEntry(*build.entries, options.target)) +
                           saying + splitDebugInfoCommand(options);
     // --toolchain xcode: the module compiled by kpp's clang into an object, which Xcode's clang links (two
     // commands: the one above would link through kpp's clang).
     if (xcodeToolchain())
       command = "\"" + clang + "\" " + level + targetFlags(options) + " " + compileFlags + " " + options.clangFlags + " -c " + source + " -o \"" + options.exe + ".o\"" + saying + " && \"" +
-                platformClangPath() + "\" \"" + options.exe + ".o\" -o \"" + options.exe + "\" " + linkFlags(options, wideEntry(parsed, symbols, options.target));
+                platformClangPath() + "\" \"" + options.exe + ".o\" -o \"" + options.exe + "\" " + linkFlags(options, wideEntry(*build.entries, options.target));
     // --emit-asm: the module compiled to assembly as the command above compiles it, or, when the link generates its
     // code (--lto full), that link writing assembly.
     std::string asmCommand = "\"" + clang + "\" " + level + targetFlags(options) + " " + compileFlags + " " + options.clangFlags + " " + source;
     if (asmFromLink)
-      asmCommand += " -o \"" + asmPiece + "\" -fuse-ld=lld " + ltoLinkFlags(options) + " " + asmLinkFlag + " " + linkFlags(options, wideEntry(parsed, symbols, options.target));
+      asmCommand += " -o \"" + asmPiece + "\" -fuse-ld=lld " + ltoLinkFlags(options) + " " + asmLinkFlag + " " + linkFlags(options, wideEntry(*build.entries, options.target));
     else
       asmCommand += " -S -o \"" + asmPiece + "\"";
     if (emitAsm && !asmFromLink && (host::shell(asmCommand) != 0 || !asmDone()))

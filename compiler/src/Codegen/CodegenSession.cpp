@@ -110,7 +110,7 @@ static void forgetFailures(Shared& sh, const std::vector<std::unique_ptr<Emitter
     }
   std::erase_if(sh.structsByType, [&](const auto& entry) { return gone.count(entry.second) != 0; });
   for (const Ty* key : keys)
-    sh.structs.erase(key);
+    sh.takeOutLayout(key);
   std::vector<const Ty*> closures;
   for (const auto& [t, info] : sh.closures)
     if (!info.failure.empty())
@@ -4263,7 +4263,8 @@ CodegenResult rebuildLLVM(CodegenSession& session, const std::vector<FunctionDec
       // read at a token of the new text: "a string literal with a prefix or an escape" failed the build where a build from
       // scratch builds (found by the edit fuzzer, seed 159, `final` added to a class with a debugValue;
       // kpp/server_debug_value_of_a_class_whose_head_an_edit_changed_is_its_own).
-      session.emitters[0]->findDebugValueClasses();
+      if (!session.emitters[0]->findDebugValueClasses())
+        out.errors.push_back("codegen: the classes with a debugValue are others now, though no declaration and no layout changed (findDebugValueClasses)");
     }
     out.debugClasses = session.shared->debugClasses;
     out.debugValueClasses = session.shared->debugValueClasses;
@@ -6303,7 +6304,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       if (info.complete)
         --sh.result.structs; // (counted again when laid out again: the count is a build from scratch's)
       sh.typeLinesGone.insert(info.name); // (till its new line takes the old one's place, below or in the build that corrects an error)
-      sh.structs.erase(key);
+      sh.takeOutLayout(key);
     }
     // Their helpers are made again for who asks from here on: a class laid out for a global below or for trivialNow asks for the
     // destructor its table names. The old texts go with the definitions (dropDestructorHelper). (Until 2026-12-23 the names were
@@ -7502,7 +7503,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         if (sh.structs[key].complete)
           --sh.result.structs;
         sh.typeLinesGone.insert(sh.structs[key].name);
-        sh.structs.erase(key);
+        sh.takeOutLayout(key);
         dropDebugClass(key);
         layoutsGone.insert(key);
       }
@@ -9542,7 +9543,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         // (its name given back: a class declared in an instance's body is another type in the copy that the next use of the instance
         // makes, and had `.2` after its name until 2026-12-23; spec kpp/server_instance_that_only_codegen_asks_for_now_follows_what_it_reads)
         sh.irTypeNames.erase(sh.structs[t].name);
-        sh.structs.erase(t);
+        sh.takeOutLayout(t);
         dropDebugClass(t);
       }
       onEachEmitter([](Emitter& em) { em.forgetLayoutAnswers(); });
