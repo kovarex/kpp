@@ -1952,7 +1952,15 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
         // the number of elements the pack, a type pack or a function parameter pack, is bound to.
         const QualifiedName* name = s->type && s->type->kind == NodeKind::NamedType ? &static_cast<NamedType*>(s->type)->name
                                   : s->operand && s->operand->kind == NodeKind::NameExpr ? &static_cast<NameExpr*>(s->operand)->name : nullptr;
-        if (!name || name->parts.size() != 1 || !ctx.subst)
+        if (!name || name->parts.size() != 1)
+          return std::nullopt;
+        // A pack of the function or the lambda that runs, which hides what has its name outside. (Until 2026-12-29 `sizeof...(rest)` in
+        // `[](auto... rest) {...}` was no constant where the program has a function `rest`, and counted the elements of a template's pack
+        // of the name, silently.)
+        for (size_t i = ctx.env && !name->global ? ctx.env->size() : 0; i-- > 0;)
+          if (const ConstBinding& b = (*ctx.env)[i]; b.symbol == name->parts[0].symbol && !b.packElement)
+            return b.pack && countedPack(b.type) ? std::optional<ConstValue>(ConstValue::integer(int64_t(b.type->args.size()), types.sizeType())) : std::nullopt;
+        if (!ctx.subst)
           return std::nullopt;
         Lookup l = lookupQualified(*name, ctx, depth + 1);
         Decl* d = l.decl;
@@ -2312,8 +2320,10 @@ auto GlobalScope::Impl::constFold(FoldExpr* f, const TypeContext& ctx, int depth
     return std::nullopt;
   const bool logical = *op == P::AndAnd || *op == P::OrOr;
   const size_t operandCount = packs->count + (init ? 1 : 0);
-  if (operandCount == 0) // (an empty fold of another operator is ill-formed, but a comma's, void())
-    return logical ? std::optional<ConstValue>(ConstValue::integer(*op == P::AndAnd, types.boolType())) : std::nullopt;
+  // (an empty fold of a comma is void(), one of another operator is ill-formed, [temp.variadic] 10. Until 2026-12-29 `((sum += ts), ...);`
+  // of no elements made a run no constant.)
+  if (operandCount == 0)
+    return logical || *op == P::Comma ? std::optional<ConstValue>(ConstValue::integer(*op == P::AndAnd, logical ? types.boolType() : types.voidType())) : std::nullopt;
   if (operandCount == 1) // (the fold is that operand, not its truth, [temp.variadic] 10)
   {
     if (init)
@@ -2687,6 +2697,34 @@ auto GlobalScope::Impl::constIsExpansion(const Expr* e) -> bool
          static_cast<const UnaryExpr*>(e)->postfix;
 }
 
+auto GlobalScope::Impl::constGivenBy(Span<Expr*> args) -> ConstGiven
+{
+  ConstGiven given;
+  for (const Expr* a : args)
+    if (constIsExpansion(a))
+      given.more = true;
+    else
+      ++given.count;
+  return given;
+}
+
+auto GlobalScope::Impl::constTakes(FunctionDecl* f, const ConstGiven& given) -> bool
+{
+  // (Until 2026-12-29 the last parameter alone was asked whether it is a pack, and an expansion counted as one argument: `s.at(1, 2, 3)` of
+  // `at(Ts... ts, i32 last)` and `s.pair(ts...)` of `pair(i32 a, i32 b)` were no constants.)
+  const FunctionDecl* const definition = constDefinition(f);
+  size_t required = 0;
+  bool pack = false;
+  for (size_t i = 0; i < f->params.size(); ++i)
+  {
+    const auto* p = static_cast<ParamDecl*>(f->params[i]);
+    const bool defaulted = p->defaultValue || (definition && i < definition->params.size() && static_cast<ParamDecl*>(definition->params[i])->defaultValue);
+    pack = pack || p->isPack;
+    required += !p->isPack && !defaulted;
+  }
+  return (given.more || given.count >= required) && (pack || given.count <= f->params.size());
+}
+
 auto GlobalScope::Impl::constNamesIn(Node* n, std::vector<uint32_t>& out, int depth) -> void
 {
   if (!n || depth > maxNestedLevels)
@@ -2836,21 +2874,19 @@ auto GlobalScope::Impl::constExpand(Expr* pattern, const TypeContext& ctx, int d
   std::vector<std::pair<size_t, const Ty*>> capturedItems;
   if (retype)
   {
-    runLocals = localsOf(ctx);
-    if (ctx.env)
-      for (const ConstBinding& b : *ctx.env)
-        if (b.decl)
-        {
-          const size_t before = runLocals.mark();
-          runLocals.push(b.symbol, b.decl);
-          if (runLocals.mark() == before)
-            continue;
-          runLocals.items.back().constCopies = b.constCopies;
-          if (initCaptured(b))
-            capturedItems.push_back({runLocals.items.size() - 1, b.type});
-        }
+    runLocals = constNames(ctx);
+    for (size_t i : packs->values)
+      if (const ConstBinding& b = (*ctx.env)[i]; initCaptured(b))
+        for (size_t item = runLocals.items.size(); item-- > 0;)
+          if (runLocals.items[item].decl == b.decl)
+          {
+            capturedItems.push_back({item, b.type});
+            break;
+          }
   }
   Expr* const written = pattern;
+  std::vector<uint32_t> trail = ctx.trail ? *ctx.trail : std::vector<uint32_t>{};
+  trail.push_back(0);
   std::vector<ConstValue> out;
   size_t placesFrom = places ? places->size() : 0, categoriesFrom = categories ? categories->size() : 0, typesFrom = elementTypes ? elementTypes->size() : 0;
   for (size_t step = first; step < count; ++step)
@@ -2871,36 +2907,16 @@ auto GlobalScope::Impl::constExpand(Expr* pattern, const TypeContext& ctx, int d
           q = {pack, bound->args[k], bound};
     TypeContext ectx = ctx;
     ectx.subst = one.empty() ? nullptr : &one;
+    trail.back() = uint32_t(k);
+    ectx.trail = &trail;
     size_t mark = ctx.env ? ctx.env->size() : 0;
     const Ty* elementType = nullptr;
     for (size_t i : packs->values)
     {
       const ConstBinding& b = (*ctx.env)[i];
-      ConstBinding element{b.symbol, (*b.value.parts)[k]};
-      element.type = b.type && b.type->kind == TyKind::Pack && k < b.type->args.size() ? b.type->args[k] : (*b.value.parts)[k].type;
-      element.writable = false;
-      element.packElement = true;
-      elementType = elementType ? elementType : element.type;
-      if (k < b.packPlaces.size() && b.packPlaces[k].env)
-      {
-        // A reference element: the argument's object itself (a move empties it).
-        const ConstPlace& at = b.packPlaces[k];
-        element.value = ConstValue::unset(element.type);
-        constAliasTo(element, at, element.type && element.type->inner && element.type->inner->isConst);
-        element.type = at.type;
-      }
-      else if (element.type && (!element.type->isReference() || (element.value.isObject() && constObjectClass(element.value))))
-      {
-        // A by-value element: the object the parameter pack holds, which outlives the pattern, so that `&args...` gives
-        // addresses a callee can read through and `((args = args + 1), ...)` changes it. A reference element's temporary, which
-        // the pack holds as well, is where it is too: what forward gives of it is moved from there.
-        element.type = types.stripRef(element.type);
-        element.value = ConstValue::unset(element.type);
-        element.writable = !element.type->isConst;
-        element.aliasEnv = ctx.env;
-        element.aliasIndex = i;
-        element.aliasPath = {k};
-      }
+      if (!elementType)
+        elementType = b.type && b.type->kind == TyKind::Pack && k < b.type->args.size() ? b.type->args[k] : (*b.value.parts)[k].type;
+      ConstBinding element = constPackElement(*ctx.env, i, k);
       ctx.env->push_back(std::move(element)); // the element, over the pack while the pattern runs
     }
     Expr* source = nullptr;
@@ -2971,6 +2987,36 @@ auto GlobalScope::Impl::constExpand(Expr* pattern, const TypeContext& ctx, int d
   return out;
 }
 
+auto GlobalScope::Impl::constPackElement(std::vector<ConstBinding>& env, size_t pack, size_t k) -> ConstBinding
+{
+  const ConstBinding& b = env[pack];
+  ConstBinding element{b.symbol, (*b.value.parts)[k]};
+  element.type = b.type && b.type->kind == TyKind::Pack && k < b.type->args.size() ? b.type->args[k] : (*b.value.parts)[k].type;
+  element.writable = false;
+  element.packElement = true;
+  if (k < b.packPlaces.size() && b.packPlaces[k].env)
+  {
+    // A reference element: the argument's object itself (a move empties it).
+    const ConstPlace& at = b.packPlaces[k];
+    element.value = ConstValue::unset(element.type);
+    constAliasTo(element, at, element.type && element.type->inner && element.type->inner->isConst);
+    element.type = at.type;
+  }
+  else if (element.type && (!element.type->isReference() || (element.value.isObject() && constObjectClass(element.value))))
+  {
+    // A by-value element: the object the parameter pack holds, which outlives the pattern, so that `&args...` gives
+    // addresses a callee can read through and `((args = args + 1), ...)` changes it. A reference element's temporary, which
+    // the pack holds as well, is where it is too: what forward gives of it is moved from there.
+    element.type = types.stripRef(element.type);
+    element.value = ConstValue::unset(element.type);
+    element.writable = !element.type->isConst;
+    element.aliasEnv = &env;
+    element.aliasIndex = pack;
+    element.aliasPath = {k};
+  }
+  return element;
+}
+
 auto GlobalScope::Impl::constElement(Expr* pattern, const TypeContext& ctx, size_t k) -> std::optional<ConstValue>
 {
   auto element = [&]() -> std::optional<ConstValue>
@@ -3002,6 +3048,24 @@ auto GlobalScope::Impl::constChoosesPerElement(Expr* pattern, bool operators) ->
               (operators && (n->kind == NodeKind::UnaryExpr || n->kind == NodeKind::BinaryExpr));
   });
   return chooses;
+}
+
+auto GlobalScope::Impl::constNames(const TypeContext& ctx) -> LocalStack
+{
+  LocalStack names = localsOf(ctx);
+  if (ctx.env)
+    for (const ConstBinding& b : *ctx.env)
+      if (b.decl && b.symbol != constOutOfSightSymbol)
+      {
+        const size_t before = names.mark();
+        names.push(b.symbol, b.decl);
+        if (names.mark() > before)
+        {
+          names.items.back().constCopies = b.constCopies;
+          names.items.back().type = b.deduced;
+        }
+      }
+  return names;
 }
 
 auto GlobalScope::Impl::constPatternFor(Expr* pattern, const TypeContext& ctx, const LocalStack& runLocals, const std::vector<Decl*>& elementPacks, uint32_t k) -> Expr*
@@ -3485,18 +3549,16 @@ auto GlobalScope::Impl::constBindTemplate(FunctionDecl* f, const std::vector<con
     LocalStack own(f);
     for (Decl* p : f->templateParams)
       own.push(static_cast<TemplateParamDecl*>(p)->name, p);
-    TypeContext pctx = contextOf(f, own, nullptr);
+    // (the packs of the class around f with the elements that its instance gives them: until 2026-12-29 one argument was taken for all
+    // of `Ts... ts` before f's own pack, and `at(Us... us, Ts...)` of a class with none deduced nothing: no constant)
+    const TypeContext pctx = contextOf(f, own, bound.empty() ? nullptr : &bound);
     // The arguments' types: as the walk types an argument written alone, else (`Math::isNaN(d)`
     // in a function being run, d a binding of the run; an expanded pack's elements) the value's.
     // The run's own locals and parameters are in scope for it, over anything of their names the
     // context's scope declares: a local `long long g2` beside a global `int g2` deduced int from
     // the global (D, 2026-11-06: `sizeOf(g2)` was 4 at compile time and 8 at run time, a silent
     // wrong answer). A name the run binds with no declaration recorded is typed by its value.
-    LocalStack runLocals = localsOf(ctx);
-    if (ctx.env)
-      for (const ConstBinding& b : *ctx.env)
-        if (b.decl)
-          runLocals.push(b.symbol, b.decl);
+    const LocalStack runLocals = constNames(ctx);
     TypeContext actx = ctx;
     actx.locals = &runLocals;
     auto boundWithoutDecl = [&](Expr* a) {
@@ -3551,8 +3613,7 @@ auto GlobalScope::Impl::constBindTemplate(FunctionDecl* f, const std::vector<con
       argTypes.push_back(argTy && argTy->isKnown() ? (a ? argumentType(a, argTy, types) : argTy) : nullptr);
     }
     std::vector<const Ty*> declared, made;
-    for (Decl* p : f->params)
-      declared.push_back(convertType(static_cast<ParamDecl*>(p)->type, pctx, depth + 1));
+    parameterTypes(f->params, pctx, depth, declared);
     Subst written; // (what they name of a class that the arguments written decide, as deducesCall has it)
     for (size_t i = 0; i < given.size() && i < packAt; ++i)
       written.pairs.push_back({f->templateParams[i], given[i]});
@@ -3561,12 +3622,7 @@ auto GlobalScope::Impl::constBindTemplate(FunctionDecl* f, const std::vector<con
     {
       // `sum(Ts... values)`: the pack takes the arguments from its position on; one before other parameters, as many as
       // were written for it.
-      bool known = true;
-      for (const Ty* t : argTypes)
-        known = known && t;
-      for (const Ty* t : patterns)
-        known = known && t && t->isKnown();
-      if (known)
+      if (std::find(argTypes.begin(), argTypes.end(), nullptr) == argTypes.end())
         deduceParams(f->templateParams, f->params, patterns, argTypes, fromArgs);
     }
     else
@@ -3840,7 +3896,9 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
   if (called->kind == NodeKind::LambdaExpr)
   {
     auto* l = static_cast<LambdaExpr*>(called);
-    if (l->captures.empty() && !l->defaultCapture && l->templateParams.empty())
+    // (until 2026-12-29 one with a pack of the template around it among its parameters was no constant called here, and one held was)
+    const bool pack = std::any_of(l->params.begin(), l->params.end(), [](const Decl* p) { return static_cast<const ParamDecl*>(p)->isPack; });
+    if (l->captures.empty() && !l->defaultCapture && l->templateParams.empty() && !pack)
       return constCallLambda(l, c, ctx, depth, returnPlace); // `[]() -> Shape { ... }()`
     // `[&]() { ... }()`, and a generic one, `[](auto x) { ... }(5)`, whose body is run typed for the arguments' types: its closure
     // made here, then called. (Until 2026-12-23 a generic one without captures was no constant.)
@@ -4253,8 +4311,7 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
   std::vector<const Ty*> elementTypes;           // what an expansion's elements present to deduction
   if (!constArguments(c->args, ctx, depth, values, &places, &categories, &elementTypes, &parameters))
     return std::nullopt;
-  bool variadic = !f->params.empty() && static_cast<ParamDecl*>(f->params[f->params.size() - 1])->isPack;
-  if (values.size() > f->params.size() && !variadic)
+  if (values.size() > f->params.size() && std::none_of(f->params.begin(), f->params.end(), [](Decl* p) { return static_cast<ParamDecl*>(p)->isPack; }))
   {
     // C's `...` (`constexpr bool IsUObjectPtr(...) { return false; }`, a detection overload): the arguments it takes are
     // evaluated and not passed on (a body reading them, through va_arg, is no constant anyway)
@@ -4475,22 +4532,10 @@ auto GlobalScope::Impl::constMemberCall(CallExpr* c, const TypeContext& ctx, int
     return through ? std::nullopt : constCallObject(m, c, ctx, depth, returnPlace); // `this->hasher(key)`: a member object's operator()
   // Of the functions of the name, the one the call's arguments fill.
   FunctionDecl* f = nullptr;
+  const ConstGiven written = constGivenBy(c->args);
   auto fills = [&](Decl* d) {
-    if (!d || d->kind != NodeKind::FunctionDecl || !constDefinition(static_cast<FunctionDecl*>(d)))
-      return false;
-    // As many arguments as parameters, or fewer and defaults for the rest (`moveToBlock(n)` of
-    // `moveToBlock(int, bool strong = true)`), in the declaration or the definition; a trailing
-    // parameter pack takes any number (`emplace_back(Args&&... args)`).
-    auto* fd = static_cast<FunctionDecl*>(d);
-    FunctionDecl* def = constDefinition(fd);
-    bool pack = !fd->params.empty() && static_cast<ParamDecl*>(fd->params[fd->params.size() - 1])->isPack;
-    if (c->args.size() > fd->params.size() && !pack)
-      return false;
-    for (size_t i = c->args.size(); i < fd->params.size(); ++i)
-      if (!static_cast<ParamDecl*>(fd->params[i])->defaultValue && !static_cast<ParamDecl*>(fd->params[i])->isPack &&
-          !(def && i < def->params.size() && static_cast<ParamDecl*>(def->params[i])->defaultValue))
-        return false;
-    return true;
+    auto* fd = d && d->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(d) : nullptr;
+    return fd && constDefinition(fd) && constTakes(fd, written);
   };
   if (m->resolved && m->resolved->kind == NodeKind::FunctionDecl)
     f = fills(m->resolved) ? static_cast<FunctionDecl*>(m->resolved) : nullptr;
@@ -4866,20 +4911,12 @@ auto GlobalScope::Impl::constCallPlace(FunctionDecl* f, const Subst& subst, cons
   return out;
 }
 
-auto GlobalScope::Impl::constPlaceMember(const Ty* t, uint32_t symbol, size_t args, bool writable, Subst& subst, int depth, Decl* preferred, const std::vector<const Ty*>* argTypes) -> FunctionDecl*
+auto GlobalScope::Impl::constPlaceMember(const Ty* t, uint32_t symbol, const ConstGiven& args, bool writable, Subst& subst, int depth, Decl* preferred,
+                                         const std::vector<const Ty*>* argTypes) -> FunctionDecl*
 {
   FunctionDecl* found = nullptr;
-  auto fills = [&](FunctionDecl* c) {
-    bool pack = !c->params.empty() && static_cast<ParamDecl*>(c->params[c->params.size() - 1])->isPack;
-    if (args > c->params.size() && !pack)
-      return false;
-    for (size_t i = args; i < c->params.size(); ++i)
-      if (!static_cast<ParamDecl*>(c->params[i])->defaultValue && !static_cast<ParamDecl*>(c->params[i])->isPack)
-        return false;
-    return true;
-  };
   MemberFunctions members = constMembersNamed(t, symbol, depth, true);
-  members.filter([&](FunctionDecl* c) { return fills(c) && constDefinition(c) && !(c->flags & DF_Static); });
+  members.filter([&](FunctionDecl* c) { return constTakes(c, args) && constDefinition(c) && !(c->flags & DF_Static); });
   const std::vector<FunctionDecl*>& fitting = members.functions;
   subst = members.shared;
   if (!members.instances.empty())
@@ -4889,7 +4926,7 @@ auto GlobalScope::Impl::constPlaceMember(const Ty* t, uint32_t symbol, size_t ar
     if (preferred)
       members.filter([&](FunctionDecl* c) { return c == preferred || constDefinition(c) == constDefinition(static_cast<FunctionDecl*>(preferred)); });
     bool ambiguous = false;
-    std::vector<const Ty*> given = argTypes ? *argTypes : std::vector<const Ty*>(args, nullptr);
+    std::vector<const Ty*> given = argTypes ? *argTypes : std::vector<const Ty*>(args.count, nullptr);
     FunctionDecl* chosen = chooseMember(members, given, types.lref(writable ? types.unqualified(t) : types.qualified(types.unqualified(t), true, false)), ambiguous);
     subst = members.shared;
     return chosen && !ambiguous ? chosen : nullptr;
@@ -10556,7 +10593,7 @@ auto GlobalScope::Impl::constElementOfStatic(const ConstDesignated& object, cons
     return std::nullopt;
   Subst subst;
   const std::vector<const Ty*> given{indexType};
-  FunctionDecl* f = constPlaceMember(types.unqualified(types.stripRef(object.type)), opSymbols[uint32_t(P::LBracket)], 1, self->writable(), subst, depth + 1, nullptr, &given);
+  FunctionDecl* f = constPlaceMember(types.unqualified(types.stripRef(object.type)), opSymbols[uint32_t(P::LBracket)], {1}, self->writable(), subst, depth + 1, nullptr, &given);
   const std::optional<ConstPlace> element = f && f->templateParams.empty() ? constCallPlace(f, subst, {index}, *self, depth + 1) : std::nullopt;
   if (!element || !element->type || element->type->isReference() || !constAddressable(*element))
     return std::nullopt;
@@ -11124,7 +11161,10 @@ auto GlobalScope::Impl::constClosureCaptures(LambdaExpr* l, const Ty* closure, s
       out.push_back({v->name.parts[0].symbol, cap.byRef, false, cap.init, v, cap.isPack});
     }
     else
-      out.push_back({cap.symbol, cap.byRef, false, nullptr, nullptr});
+    {
+      const Decl* d = cap.expandsPack ? nullptr : lambdaCaptured(l, cap.symbol, namesOfLambda(l).used);
+      out.push_back({cap.symbol, cap.byRef, false, nullptr, nullptr, false, d && isParameterPack(d)});
+    }
   }
   if (!l->defaultCapture)
     return true;
@@ -11132,21 +11172,25 @@ auto GlobalScope::Impl::constClosureCaptures(LambdaExpr* l, const Ty* closure, s
   // them, and `this` where it uses it, as codegen's captureList has them. (Until 2026-12-23 the names found by a search of
   // its own, which had not what a nested lambda captures and does not name, `[guard]` kept alive.)
   bool thisCaptured = std::any_of(out.begin(), out.end(), [](const ConstCapture& c) { return c.isThis; });
-  auto capture = [&](uint32_t symbol)
+  const bool inPattern = closure && types.unqualified(types.stripRef(closure))->count > 0;
+  auto capture = [&](const Decl* d, uint32_t symbol)
   {
-    if (std::none_of(out.begin(), out.end(), [&](const ConstCapture& c) { return !c.isThis && c.symbol == symbol; }))
-      out.push_back({symbol, l->defaultCapture == 2, false, nullptr, nullptr});
+    if (std::any_of(out.begin(), out.end(), [&](const ConstCapture& c) { return !c.isThis && c.symbol == symbol; }))
+      return;
+    // (in an expansion's pattern a pack named nowhere in an expansion of the lambda's own is the closure's element: slotsOfClosure)
+    const PackNames written = inPattern && isParameterPack(d) ? packNamesIn(l, d) : PackNames{};
+    out.push_back({symbol, l->defaultCapture == 2, false, nullptr, nullptr, false, written.alone > 0 && written.all == written.alone});
   };
   const GlobalScope::LambdaNames names = closureNames(l, closure);
   for (const Decl* d : names.used)
     if (d->kind == NodeKind::ParamDecl)
-      capture(static_cast<const ParamDecl*>(d)->name);
+      capture(d, static_cast<const ParamDecl*>(d)->name);
     else if (const auto* v = static_cast<const VariableDecl*>(d); v->structuredBindings.empty())
-      capture(v->name.last().symbol);
+      capture(d, v->name.last().symbol);
     else
       for (const GlobalScope::BindingUse& b : names.bindingUses)
         if (b.object == d)
-          capture(b.name);
+          capture(d, b.name);
   if (names.usesThis && !thisCaptured)
     out.push_back({UINT32_MAX, true, true, nullptr, nullptr});
   return true;
@@ -11217,6 +11261,9 @@ auto GlobalScope::Impl::constClosure(LambdaExpr* l, const Ty* type, const TypeCo
       return std::nullopt;
     return ConstValue::address(types.pointer(types.qualified(p.type, p.isConstant(), p.type->isVolatile)), constStorageTarget(p));
   };
+  // Whether the type tells the element that the closure is made for, by which its body names it: not one that a pattern has which was
+  // typed once for all its elements (constExpand).
+  const bool ofElement = t->count == 0 || (ctx.trail && !ctx.trail->empty() && ctx.trail->back() + 1 == t->count);
   std::vector<ConstValue> parts;
   for (const ConstCapture& c : captures)
   {
@@ -11288,15 +11335,18 @@ auto GlobalScope::Impl::constClosure(LambdaExpr* l, const Ty* type, const TypeCo
     else
     {
       // A parameter pack (`[args...]`, `[&args...]`): a part with its elements, a copy of each or the address of each.
-      if (std::optional<ConstValue> pack = constCapturedPack(c, ctx, depth))
+      std::optional<ConstValue> pack = c.element ? std::nullopt : constCapturedPack(c, ctx, depth);
+      if ((pack || c.element) && !ofElement)
+        return std::nullopt;
+      if (pack)
       {
         parts.push_back(*pack);
         continue;
       }
-      // A local of the run, by its name: its place (by reference), or a copy of it.
+      // A local of the run, by its name, or the element that the pattern around runs for: its place (by reference), or a copy of it.
       std::optional<ConstPlace> at;
       for (size_t i = ctx.env ? ctx.env->size() : 0; i-- > 0 && !at;)
-        if ((*ctx.env)[i].symbol == c.symbol && !(*ctx.env)[i].pack && !(*ctx.env)[i].packElement)
+        if ((*ctx.env)[i].symbol == c.symbol && !(*ctx.env)[i].pack && (c.element || !(*ctx.env)[i].packElement))
         {
           at = constResolve(ConstPlace{ctx.env, i, {}, (*ctx.env)[i].type});
           at->type = (*ctx.env)[i].type;
@@ -11325,11 +11375,20 @@ auto GlobalScope::Impl::constClosure(LambdaExpr* l, const Ty* type, const TypeCo
   {
     if (const Ty* typed = substitute(t, *ctx.subst); typed && typed->kind == TyKind::Lambda)
       t = typed;
-    if (std::optional<Subst> own = lambdaInstanceSubst(t);
-        own && std::any_of(own->pairs.begin(), own->pairs.end(), [&](const Subst::Pair& p) { return ctx.subst->find(p.param) != p.type; }))
+    if (std::optional<Subst> own = lambdaInstanceSubst(t))
     {
-      std::lock_guard lock(closureInstanceMutex);
-      closuresOfSeveral.insert(t);
+      if (t->count > 0)
+        constBindElements(lambdaPlace(t), *own);
+      const auto differs = [&](const Subst::Pair& p)
+      {
+        const Subst::Pair* here = ctx.subst->pairOf(p.param);
+        return !here || here->whole() != p.whole() || (p.pack && here->type != p.type);
+      };
+      if (std::any_of(own->pairs.begin(), own->pairs.end(), differs))
+      {
+        std::lock_guard lock(closureInstanceMutex);
+        closuresOfSeveral.insert(t);
+      }
     }
     // One written outside any function with nothing in its brackets may become a pointer to function (constPointerTo): the
     // arguments of the instance it is made in, under which the code generator emits its call operator, as no function's
@@ -11375,6 +11434,15 @@ auto GlobalScope::Impl::noteClosureMaker(const LambdaExpr* l, const Ty* closure)
   maker.classType = run->classType ? types.unqualified(run->classType) : cls ? substitute(selfType(cls), *run->arguments) : nullptr;
   std::lock_guard lock(closureInstanceMutex);
   closureMakers.insert_or_assign(closure, std::move(maker));
+}
+
+auto GlobalScope::Impl::constBindElements(const PatternPlace& place, Subst& s) -> void
+{
+  for (const PatternLambda& lambda : place.lambdas) // (the outermost first: a pack that an expansion in it expands as well is that one's)
+    for (const auto& [pack, whole] : lambda.packs)
+      for (Subst::Pair& p : s.pairs)
+        if (p.param == pack && lambda.index < whole->args.size())
+          p = {pack, whole->args[lambda.index], whole};
 }
 
 auto GlobalScope::Impl::closureArguments(const Ty* closure) -> std::optional<Subst>
@@ -11426,7 +11494,7 @@ auto GlobalScope::Impl::constCallClosure(LambdaExpr* l, const ConstValue& closur
       l = typed;
   std::vector<ConstCapture> captures;
   const bool variadic = std::any_of(l->params.begin(), l->params.end(), [](Decl* p) { return p->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(p)->isPack; });
-  if (!l->body || (c->args.size() > l->params.size() && !variadic) || !closure.isObject() || !closure.parts ||
+  if (!l->body || (constGivenBy(c->args).count > l->params.size() && !variadic) || !closure.isObject() || !closure.parts ||
       !constClosureCaptures(l, closure.type, captures) || captures.size() != closure.parts->size())
     return std::nullopt;
   // A generic lambda (`[](auto a, auto b) { return a + b; }`): the instance of its call operator
@@ -11477,6 +11545,12 @@ auto GlobalScope::Impl::constCallClosure(LambdaExpr* l, const ConstValue& closur
   // `((r = kind(args)), ...)` in `[&] { ... }` called for every element what it calls for the last one, in constants alone).
   else if ((written = closureArguments(closure.type)))
     instance = &*written;
+  // (One made for an element of an expansion: its body names that element of the packs expanded there, and what it declares is that
+  // element's.)
+  const uint32_t ofElement = closure.type ? types.unqualified(types.stripRef(closure.type))->count : 0;
+  const PatternPlace inPatterns = of ? of->place : ofElement > 0 ? lambdaPlace(closure.type) : PatternPlace{};
+  if (written)
+    constBindElements(inPatterns, *written);
   if (instance)
     for (const Subst::Pair& p : instance->pairs)
       if (p.param && p.param->kind == NodeKind::TemplateParamDecl)
@@ -11509,6 +11583,8 @@ auto GlobalScope::Impl::constCallClosure(LambdaExpr* l, const ConstValue& closur
   TypeContext fctx{l->closure ? lexicalScopeOf(l->closure) : ctx.scope, &instanceParams, instance && !instance->empty() ? instance : nullptr,
                    file ? file->tokens : ctx.tokens, file ? file->text : ctx.text};
   fctx.env = &env;
+  fctx.trail = &inPatterns.trail;
+  const ElementClosures elements(of ? PatternPlace{} : inPatterns); // (of holds those of a generic one)
   // The captures: one by reference, and `this`, referring to the object where it is; a copy, the
   // closure's part where the closure is (what the body changes stays for its next call, a `mutable`
   // lambda's state, as the program keeps it: it was read only, so `[n]() mutable { return ++n; }`
@@ -11530,6 +11606,16 @@ auto GlobalScope::Impl::constCallClosure(LambdaExpr* l, const ConstValue& closur
     for (const ConstCapture& c : captures)
       packs.push_back(c.isThis ? nullptr : c.decl ? c.decl : lambdaCaptured(l, c.symbol, used));
   }
+  // What the body's names of a copy, and of an init-capture's variable, are of, as its walk has them (Walker::pushCopy).
+  const auto declareCapture = [&](ConstBinding& b, const ConstCapture& c, const Ty* type, bool constant)
+  {
+    Decl* d = c.decl ? c.decl : c.byRef ? nullptr : instanceParams.find(c.symbol);
+    if (!d || !type || isParameterPack(d) || (d->kind == NodeKind::VariableDecl && !static_cast<VariableDecl*>(d)->structuredBindings.empty()) ||
+        (d->kind != NodeKind::VariableDecl && d->kind != NodeKind::ParamDecl))
+      return;
+    b.decl = d;
+    b.deduced = c.byRef ? types.lref(type) : types.qualified(types.stripRef(type), constant, false);
+  };
   size_t slot = 0; // (a pack's elements each have one)
   for (size_t i = 0; i < captures.size(); ++i)
   {
@@ -11573,6 +11659,11 @@ auto GlobalScope::Impl::constCallClosure(LambdaExpr* l, const ConstValue& closur
           b.packPlaces.push_back(constResolve(*place));
         }
       env.push_back(std::move(b));
+      if (ofElement > 0 && !captures[i].init && ofElement <= part.type->args.size()) // (which the body may name beside the whole pack)
+      {
+        ConstBinding element = constPackElement(env, env.size() - 1, ofElement - 1);
+        env.push_back(std::move(element));
+      }
       continue;
     }
     if (!captures[i].isThis && !captures[i].byRef && at)
@@ -11585,6 +11676,7 @@ auto GlobalScope::Impl::constCallClosure(LambdaExpr* l, const ConstValue& closur
       alias.aliasEnv = resolved.env;
       alias.aliasIndex = resolved.index;
       alias.aliasPath = resolved.path;
+      declareCapture(alias, captures[i], part.type, constantCopy(first));
       env.push_back(std::move(alias));
       continue;
     }
@@ -11600,12 +11692,15 @@ auto GlobalScope::Impl::constCallClosure(LambdaExpr* l, const ConstValue& closur
       alias.aliasEnv = resolved.env;
       alias.aliasIndex = resolved.index;
       alias.aliasPath = resolved.path;
+      if (!captures[i].isThis)
+        declareCapture(alias, captures[i], at->type, false);
       env.push_back(std::move(alias));
     }
     else
     {
       env.push_back(constBinding(captures[i].symbol, part, part.type)); // (a temporary closure's: its changes end with it)
       env.back().writable = env.back().writable && !constantCopy(first);
+      declareCapture(env.back(), captures[i], part.type, constantCopy(first));
     }
   }
   // The closure's type as the walk typed it where the lambda is (an instance's: its parameters'
@@ -11615,6 +11710,7 @@ auto GlobalScope::Impl::constCallClosure(LambdaExpr* l, const ConstValue& closur
   // scope (D, 2026-11-06: `[](N<T>* x, N<T>* y) {...}` given an N<int>* was no constant, and so
   // List<T>::sort at compile time).
   const Ty* closureTy = closure.type ? types.unqualified(types.stripRef(closure.type)) : nullptr;
+  const size_t parametersFrom = env.size();
   // (a parameter pack is as many of the call operator's parameters as it has elements)
   const std::vector<size_t> counts = variadic ? parameterCounts(run, signature ? signature->args.size() : 0, fctx.subst) : std::vector<size_t>(run->params.size(), 1);
   if (counts.size() != run->params.size())
@@ -11660,7 +11756,7 @@ auto GlobalScope::Impl::constCallClosure(LambdaExpr* l, const ConstValue& closur
   std::optional<ConstValue> result;
   struct BodyOf { const FunctionDecl* outer = constBodyOf; ~BodyOf() { constBodyOf = outer; } } bodyOf; constBodyOf = nullptr; // (`caller` defaults of the calls in it: constCallerLocation)
   ConstFlow flow = constStatement(run->body, fctx, env, result, 1);
-  if (!constEndLocals(env, captures.size(), depth, flow != ConstFlow::Failed)) // the by-value parameters
+  if (!constEndLocals(env, parametersFrom, depth, flow != ConstFlow::Failed)) // the by-value parameters
     return std::nullopt;
   if (returnPlace)
     return constReturnedPlace(flow, *returnPlace, result, returns, 0);
@@ -11864,7 +11960,7 @@ auto GlobalScope::Impl::constEnumConstruct(const Ty* t, const std::vector<ConstV
       return none("a parameter pack");
     const Ty* type = constParameterType(p, fctx, depth + 1);
     const bool own = holdsDefault(p);
-    if (!constBindParameter(p, type, i, args, own ? p->defaultValue : constDefaultLeftOut(ctor, i, args, around), own ? fctx : declared, depth, nullptr,
+    if (!constBindParameter(p, type, i, args, own ? p->defaultValue : constDefaultLeftOut(ctor, i, i, args, around), own ? fctx : declared, depth, nullptr,
                             nullptr, env))
       return std::nullopt;
   }
@@ -11972,7 +12068,7 @@ auto GlobalScope::Impl::constEnumMethod(FunctionDecl* f, ConstValue& self, const
       return none("a parameter pack");
     const Ty* type = constParameterType(p, fctx, depth + 1);
     const bool own = holdsDefault(p);
-    if (!constBindParameter(p, type, i, args, own ? p->defaultValue : constDefaultLeftOut(f, i, args, around), own ? fctx : declared, depth, places,
+    if (!constBindParameter(p, type, i, args, own ? p->defaultValue : constDefaultLeftOut(f, i, i, args, around), own ? fctx : declared, depth, places,
                             categories, env))
       return std::nullopt;
   }
@@ -12085,16 +12181,15 @@ auto GlobalScope::Impl::constRunConstructor(FunctionDecl* ctor, const Ty* t, con
   ConstRunOf run(ctor, declared ? declared : definition, &subst, t);
   fctx.env = &env;
   declaredCtx.env = &env;
+  size_t taken = 0; // (the arguments of the parameters before, as constRunCall counts them)
   for (size_t i = 0; i < ctor->params.size(); ++i)
   {
     auto* p = static_cast<ParamDecl*>(ctor->params[i]);
     if (p->isPack)
     {
-      // `Holder(int, Args&&... args)`: the arguments from here on, as constRun binds them.
-      if (!constBindPack(p, i + 1 == ctor->params.size() ? declaredTypeOf(p, fctx.subst, depth + 1) : nullptr, i, args.size() - std::min(i, args.size()), args, fctx, depth,
-                         places, categories, env))
+      if (!constBindPackOf(p, i + 1 == ctor->params.size(), taken, args, fctx, depth, places, categories, env))
         return std::nullopt;
-      break;
+      continue;
     }
     // As a function's (constBindParameter): `Text(Text&& other)` given the source's place refers to
     // it (a move empties it); `Optional(T&& v)` given `String("x")` to a temporary of the caller's
@@ -12104,9 +12199,10 @@ auto GlobalScope::Impl::constRunConstructor(FunctionDecl* ctor, const Ty* t, con
     // freed twice"), which the constructor destroys when it returns (constRunBody).
     const Ty* type = constParameterType(p, fctx, depth + 1);
     const bool own = holdsDefault(p);
-    if (!constBindParameter(p, type, i, args, own ? p->defaultValue : constDefaultLeftOut(declared ? declared : definition, i, args, declaredCtx.subst),
+    if (!constBindParameter(p, type, taken, args, own ? p->defaultValue : constDefaultLeftOut(declared ? declared : definition, i, taken, args, declaredCtx.subst),
                             own ? fctx : declaredCtx, depth, places, categories, env))
       return std::nullopt;
+    ++taken;
   }
   // The members' initial values: the bases' in their order, then the data members' in declaration
   // order, as C++ initializes them whatever order the initializers are written in ([class.base.init]
@@ -14872,7 +14968,7 @@ auto GlobalScope::Impl::constPlaceOf(Expr* e, const TypeContext& ctx, int depth,
       // refers to.
       Subst subst;
       std::vector<const Ty*> indexType{x->args[0]->ty ? argumentType(x->args[0], x->args[0]->ty, types) : nullptr};
-      FunctionDecl* f = constPlaceMember(at, opSymbols[uint32_t(P::LBracket)], 1, base->writable(), subst, depth + 1, nullptr, &indexType);
+      FunctionDecl* f = constPlaceMember(at, opSymbols[uint32_t(P::LBracket)], {1}, base->writable(), subst, depth + 1, nullptr, &indexType);
       std::vector<uint8_t> categories{key.category};
       std::vector<std::optional<ConstPlace>> places{key.place};
       return f && f->templateParams.empty() ? constCallPlace(f, subst, {*index}, *base, depth + 1, &places, &categories, ran) : std::nullopt;
@@ -15174,9 +15270,13 @@ auto GlobalScope::Impl::constPlaceOf(Expr* e, const TypeContext& ctx, int depth,
     // The overload the walk chose, else the one the arguments' types choose.
     std::vector<const Ty*> argTypes;
     for (Expr* a : c->args)
-      argTypes.push_back(a && a->ty && !constIsExpansion(a) ? argumentType(a, a->ty, types) : nullptr);
+      if (constIsExpansion(a) && a->ty && a->ty->kind == TyKind::Pack)
+        for (const Ty* element : a->ty->args)
+          argTypes.push_back(argumentType(static_cast<UnaryExpr*>(a)->operand, element, types));
+      else
+        argTypes.push_back(a && a->ty && !constIsExpansion(a) ? argumentType(a, a->ty, types) : nullptr);
     Decl* chosen = m->resolved && m->resolved->kind == NodeKind::FunctionDecl ? m->resolved : nullptr;
-    FunctionDecl* f = constPlaceMember(object->type, m->member.parts[0].symbol, c->args.size(), base->writable(), subst, depth + 1, chosen, &argTypes);
+    FunctionDecl* f = constPlaceMember(object->type, m->member.parts[0].symbol, constGivenBy(c->args), base->writable(), subst, depth + 1, chosen, &argTypes);
     if (!f)
       return std::nullopt;
     bool unknown = false;
@@ -16286,25 +16386,25 @@ auto GlobalScope::Impl::constRunCall(FunctionDecl* f, const std::vector<ConstVal
     }
     constNameDefinitionParameters(f, definition, fctx, ofDefinition, definitionArguments);
   }
+  size_t taken = 0; // (the arguments of the parameters before: a pack's are as many as it has elements)
   for (size_t i = 0; i < def->params.size(); ++i)
   {
     auto* p = static_cast<ParamDecl*>(def->params[i]);
     if (p->isPack)
     {
-      // `Args&&... args`: the arguments from here on, each converted to its element's type.
       keepTypes = false;
-      if (!constBindPack(p, i + 1 == def->params.size() ? declaredTypeOf(p, fctx.subst, depth + 1) : nullptr, i, args.size() - std::min(i, args.size()), args, fctx, depth,
-                         places, categories, env))
+      if (!constBindPackOf(p, i + 1 == def->params.size(), taken, args, fctx, depth, places, categories, env))
         return std::nullopt;
-      break;
+      continue;
     }
     const Ty* unkept = nullptr;
     const Ty*& type = i < std::size(signature.params) ? signature.params[i] : unkept;
     typeOnce(type, [&] { return constParameterType(p, fctx, depth + 1); });
     const bool own = holdsDefault(p);
-    if (!constBindParameter(p, type, i, args, own ? p->defaultValue : constDefaultLeftOut(f, i, args, given), own ? fctx : declared, depth, places,
+    if (!constBindParameter(p, type, taken, args, own ? p->defaultValue : constDefaultLeftOut(f, i, taken, args, given), own ? fctx : declared, depth, places,
                             categories, env))
       return std::nullopt;
+    ++taken;
   }
   size_t selfAt = env.size();
   if (self && *self && selfPlace)
@@ -16357,10 +16457,10 @@ auto GlobalScope::Impl::constRunCall(FunctionDecl* f, const std::vector<ConstVal
   return returns ? constConvertTo(result, returns, depth + 1) : result;
 }
 
-auto GlobalScope::Impl::constDefaultLeftOut(FunctionDecl* f, size_t i, const std::vector<ConstValue>& args, const Subst* subst) -> Expr*
+auto GlobalScope::Impl::constDefaultLeftOut(FunctionDecl* f, size_t i, size_t at, const std::vector<ConstValue>& args, const Subst* subst) -> Expr*
 {
   // (a specialization's parameters may be more than its template's, whose pack is several of them)
-  if (i >= f->params.size() || (i < args.size() && !isDefaultArgumentMark(args[i])))
+  if (i >= f->params.size() || (at < args.size() && !isDefaultArgumentMark(args[at])))
     return nullptr;
   return constDefaultOf(f, static_cast<ParamDecl*>(f->params[i]), subst);
 }
@@ -16673,7 +16773,22 @@ auto GlobalScope::Impl::constSameLambda(const Ty* a, const Ty* b) -> bool
 {
   a = a ? types.unqualified(types.stripRef(a)) : nullptr;
   b = b ? types.unqualified(types.stripRef(b)) : nullptr;
-  return a && b && a->kind == TyKind::Lambda && b->kind == TyKind::Lambda && (a == b || (a->decl && a->decl == b->decl));
+  if (!a || !b || a->kind != TyKind::Lambda || b->kind != TyKind::Lambda)
+    return false;
+  // (a lambda in an expansion's pattern has a closure class in each copy of the pattern that is typed for an element, constPatternFor: until
+  // 2026-12-29 `all([] { return sizeof(Ts); }...)` was no constant, the walk's type of its parameter being that of another copy's)
+  auto copyOfOne = [&] { return a->value && a->value == b->value && a->count == b->count && a->decl->token == b->decl->token && a->decl->file == b->decl->file; };
+  return a == b || (a->decl && b->decl && (a->decl == b->decl || copyOfOne()));
+}
+
+auto GlobalScope::Impl::constBindPackOf(ParamDecl* p, bool last, size_t& taken, const std::vector<ConstValue>& args, const TypeContext& fctx, int depth,
+                                         const std::vector<std::optional<ConstPlace>>* places, const std::vector<uint8_t>* categories, std::vector<ConstBinding>& env) -> bool
+{
+  // (Until 2026-12-29 a pack before other parameters, one of the class's or one whose elements the call writes, made a call no constant.)
+  const Ty* pack = declaredTypeOf(p, fctx.subst, depth + 1);
+  const size_t at = taken, count = pack ? pack->args.size() : 0;
+  taken += count;
+  return (!last || taken == args.size()) && constBindPack(p, pack, at, count, args, fctx, depth, places, categories, env);
 }
 
 auto GlobalScope::Impl::constBindPack(ParamDecl* p, const Ty* packTy, size_t i, size_t count, const std::vector<ConstValue>& args, const TypeContext& fctx, int depth,
@@ -16734,7 +16849,10 @@ auto GlobalScope::Impl::constBindLambdaParameter(ParamDecl* p, const Ty* type, s
   const bool object = isObjectType(type);
   if ((object || (type && type->isReference() && i < args.size())) &&
       constBindParameter(p, type, i, args, p->defaultValue, fctx, depth, &places, &categories, env))
+  {
+    env.back().deduced = type;
     return true;
+  }
   std::optional<ConstValue> v = object           ? std::nullopt
                               : i < args.size() ? constConvertTo(args[i], type, 1)
                               : p->defaultValue ? constInitialize(type, p->defaultValue, fctx, 1, nullptr, true)
@@ -16749,6 +16867,10 @@ auto GlobalScope::Impl::constBindLambdaParameter(ParamDecl* p, const Ty* type, s
     return false;
   }
   env.push_back(constBinding(p->name, *v, type));
+  // (Until 2026-12-29 a parameter that is no object had no declaration here: `[](T n) { return requires { requires sizeof(n) == 4;
+  // }; }(1)` in a variable template's initializer asked of the program's n, silently.)
+  env.back().decl = p;
+  env.back().deduced = type;
   if (type && type->isReference())
     env.back().writable = false; // a copy of what the argument names
   return true;
@@ -17582,6 +17704,23 @@ auto GlobalScope::Impl::constElementIsOfVariable(const Ty* elementTy, const Ty* 
   return declared->kind != TyKind::RRef && types.unqualified(types.stripRef(declared)) == types.unqualified(types.stripRef(elementTy));
 }
 
+auto GlobalScope::Impl::constNameElement(VariableDecl* v, const Ty* declared, const Ty* element, ConstBinding& variable) -> void
+{
+  // Its declaration names the variable for what is typed as the loop runs, an `auto` one with the type that the element gives.
+  // (Until 2026-12-29 an `auto` variable had none there: `for (auto n : all) sum += (0 + ... + (requires { requires sizeof(n) +
+  // sizeof(Ts) == 5; } ? 1 : 2));` in a constant asked of the program's n, silently.)
+  if (!declared)
+    return;
+  if (containsAuto(declared))
+  {
+    const Ty* deduced = element && element->isKnown() ? deduceVariable(v, declared, element) : nullptr;
+    if (!deduced || !deduced->isKnown() || containsAuto(deduced))
+      return;
+    variable.deduced = deduced;
+  }
+  variable.decl = v;
+}
+
 auto GlobalScope::Impl::constDeclareAlone(VariableDecl* v, Expr* init, const TypeContext& ctx, std::vector<ConstBinding>& env, int depth) -> ConstFlow
 {
   const size_t mark = env.size();
@@ -17687,8 +17826,8 @@ auto GlobalScope::Impl::constRangeForIterators(RangeForStmt* r, const TypeContex
       if (declared && declared->isReference())
         env.back().writable = false;
     }
-    if (ofVariable && name != constHiddenSymbol && declared && !containsAuto(declared))
-      env.back().decl = static_cast<VariableDecl*>(r->var); // (its declared type an argument's, as constRangeFor has it)
+    if (ofVariable && name != constHiddenSymbol)
+      constNameElement(static_cast<VariableDecl*>(r->var), declared, elementTy, env.back()); // (as constRangeFor does)
     if (ofVariable && name == constHiddenSymbol && !constBindNames(static_cast<VariableDecl*>(r->var), env, env.size() - 1, ctx, depth))
       return ConstFlow::Failed; // `for (const auto& [key, value] : map)`: the names in the element
     ConstFlow flow = constStatement(r->body, inner, env, result, depth + 1);
@@ -18136,8 +18275,8 @@ auto GlobalScope::Impl::constRangeFor(RangeForStmt* r, const TypeContext& ctx, s
       if (declared && declared->isReference())
         env.back().writable = false; // what begin() points at: a copy, which may only be read
     }
-    if (ofVariable && !structured && declared && !containsAuto(declared))
-      env.back().decl = v; // (`for (const Shape& s : squares) area(s);`: an argument of the declared type, no Square)
+    if (ofVariable && !structured)
+      constNameElement(v, declared, elementTy ? types.lref(elementTy) : nullptr, env.back()); // (`for (const Shape& s : squares) area(s);`: an argument of the declared type, no Square)
     if (ofVariable && structured && !constBindNames(v, env, env.size() - 1, ctx, depth))
       return ConstFlow::Failed;
     ConstFlow flow = constStatement(r->body, inner, env, result, depth + 1);
@@ -18715,6 +18854,12 @@ auto GlobalScope::Impl::constStatementIn(Stmt* s, const TypeContext& ctx, std::v
       {
         result = ConstValue::integer(0, types.voidType()); // `return;` from a void function
         return ConstFlow::Returned;
+      }
+      if (ctx.returnType && types.unqualified(ctx.returnType)->kind == TyKind::Void)
+      {
+        // `return add(sum);`, `return void();`: run for what it changes (until 2026-12-29 the call was no constant)
+        result = constValue(static_cast<ReturnStmt*>(s)->value, ctx, depth + 1);
+        return result ? ConstFlow::Returned : ConstFlow::Failed;
       }
       if (ctx.returnType && ctx.returnType->isReference())
       {

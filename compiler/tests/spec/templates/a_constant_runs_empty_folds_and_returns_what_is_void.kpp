@@ -1,0 +1,43 @@
+// spec: in a constant's run a fold of the comma over no element is `void()` ([expr.prim.fold] 3), and a function that returns nothing may return an expression of type void ([stmt.return] 4), which is evaluated
+// factorio: none; until 2026-12-29 neither was a constant
+
+template<i32 N> struct Num { static constexpr i32 value = N; };
+
+constexpr void one(i32& sum) { sum += 2; }
+constexpr void passed(i32& sum) { return one(sum); }
+constexpr void either(i32& sum) { return sum == 1 ? one(sum) : void(); }
+constexpr void nothing(i32&) { return void(); }
+template<typename T> constexpr T same(T (*f)(i32&), i32& sum) { return f(sum); }
+
+template<typename... Ts> constexpr void add(i32& sum, Ts... ts) { return ((sum += i32(ts)), ...), void(); }
+template<typename... Ts> constexpr void each(i32& sum, Ts... ts) { return (add(sum, ts), ...); }
+
+template<typename... Ts> constexpr i32 folded(Ts... ts)
+{
+  i32 sum = 1;
+  ((sum += i32(ts)), ...);
+  (..., (sum *= i32(ts)));
+  return ((sum += i32(ts)), ..., sum);
+}
+
+constexpr i32 returned()
+{
+  i32 sum = 1;
+  passed(sum);
+  either(sum);
+  nothing(sum);
+  same(one, sum);
+  add(sum);
+  add(sum, 10, 20);
+  each(sum);
+  each(sum, 100, 200);
+  return sum;
+}
+
+i32 main()
+{
+  std::println("folded ", folded(), " ", Num<folded()>::value);
+  std::println("folded ", folded(2, 3), " ", Num<folded(2, 3)>::value);
+  std::println("returned ", returned(), " ", Num<returned()>::value);
+  return 0;
+}

@@ -413,6 +413,18 @@
   // `args...`, `forward<Args>(args)...`: a pack expansion (the parser's postfix `...`).
   static bool constIsExpansion(const Expr* e);
 
+  // How many arguments a call writes, its pack expansions left out, and whether it has some, which give any number.
+  struct ConstGiven
+  {
+    size_t count = 0;
+    bool more = false;
+  };
+  static ConstGiven constGivenBy(Span<Expr*> args);
+
+  // Whether function f takes so many: a parameter without one has a default, its declaration's or its definition's, and a parameter
+  // pack, wherever it stands, takes any number.
+  bool constTakes(FunctionDecl* f, const ConstGiven& given);
+
   // The names a pattern mentions (its NameExprs' single symbols), for the function parameter packs
   // it expands.
   static void constNamesIn(Node* n, std::vector<uint32_t>& out, int depth = 0);
@@ -432,6 +444,8 @@
   // given an element's value as it is evaluated (its place and category last in places and categories), and says whether to
   // go on to the next. parameters: the types of what the elements initialize (constArguments), the first one's at firstParameter.
   // first: the element begun with.
+  // Element k of the pack that env binds at pack, as the pattern names it: a binding over the pack's.
+  ConstBinding constPackElement(std::vector<ConstBinding>& env, size_t pack, size_t k);
   std::optional<std::vector<ConstValue>> constExpand(Expr* pattern, const TypeContext& ctx, int depth, std::vector<std::optional<ConstPlace>>* places = nullptr, std::vector<uint8_t>* categories = nullptr, std::vector<const Ty*>* elementTypes = nullptr, bool backwards = false, const std::function<bool(const ConstValue&)>* each = nullptr,
                                                      const std::vector<const Ty*>* parameters = nullptr,
                                                      size_t firstParameter = 0, size_t first = 0);
@@ -448,6 +462,8 @@
   // what encloses f declares (`alt(rest...)` from `handOn<Ts...>`: handOn's Ts is no pack of alt's body, and counted
   // as one the expansion had two lengths).
   static bool constCallerArgumentStays(const Decl* param, const FunctionDecl* f);
+  // The names in sight of what a constant runs: ctx's, and over them the parameters and the locals of the run (ctx.env).
+  LocalStack constNames(const TypeContext& ctx);
   // pattern typed for element k of elementPacks (ctx.subst binding them whole), with runLocals in scope, as the code
   // generator retypes it: a copy, the template's nodes untouched. pattern itself when the copy is not typed, null for one with a lambda.
   Expr* constPatternFor(Expr* pattern, const TypeContext& ctx, const LocalStack& runLocals, const std::vector<Decl*>& elementPacks, uint32_t k);
@@ -658,7 +674,8 @@
   // arguments' types choose (argTypes, each known), else one of a pair that differs only in being
   // const; never one picked by the count alone (`config(StringView, i32)` beside
   // `config(StringView, bool)`).
-  FunctionDecl* constPlaceMember(const Ty* t, uint32_t symbol, size_t args, bool writable, Subst& subst, int depth, Decl* preferred = nullptr, const std::vector<const Ty*>* argTypes = nullptr);
+  FunctionDecl* constPlaceMember(const Ty* t, uint32_t symbol, const ConstGiven& args, bool writable, Subst& subst, int depth, Decl* preferred = nullptr,
+                                 const std::vector<const Ty*>* argTypes = nullptr);
 
   // A call the evaluator cannot run, the reason kept (why): the function has no body it sees (a C
   // function: `printf`, `puts`; one declared and defined nowhere in the program).
@@ -1622,6 +1639,9 @@
     Expr* init; // an init-capture's
     Decl* decl; // an init-capture's variable
     bool isPack = false; // `[...xs = e]`
+    // A parameter pack that an expansion around the lambda expands: the one element that the closure is made for, as its slot holds
+    // it (closureSlots).
+    bool element = false;
   };
   bool constClosureCaptures(LambdaExpr* l, const Ty* closure, std::vector<ConstCapture>& out);
   // A capture of a parameter pack of the run (`[args...]`, `[&args...]`): a part of Pack type with its elements, a
@@ -1638,6 +1658,8 @@
   // The arguments of the template's instance that a closure of this type is made in, by which its lambda's body names the
   // template's parameters: none outside a template, and where the type does not tell (closuresOfSeveral).
   std::optional<Subst> closureArguments(const Ty* closure);
+  // The packs of s that the patterns of place expand, bound to the elements that it is of (Subst::Pair::pack).
+  static void constBindElements(const PatternPlace& place, Subst& s);
   // A closure called: the lambda's body run where it is written, its captures bound by name (a copy
   // read only, one by reference referring to its object), its parameters to the arguments.
   // at: where the closure is (a local), whose captures by copy the body changes there.
@@ -2285,8 +2307,8 @@
   // not one that another declaration of the function gives.
   static bool holdsDefault(const ParamDecl* p) { return p->defaultValue && !p->inheritedDefault; }
   // Else the one that f, the function as the call names it, has for its parameter i (constDefaultOf), null where the call gives an
-  // argument.
-  Expr* constDefaultLeftOut(FunctionDecl* f, size_t i, const std::vector<ConstValue>& args, const Subst* subst);
+  // argument: the one at `at`.
+  Expr* constDefaultLeftOut(FunctionDecl* f, size_t i, size_t at, const std::vector<ConstValue>& args, const Subst* subst);
   // The body of an enumeration's method or constructor that a constant evaluation runs, noted as run: the copy its walk typed
   // (constInstanceBody).
   FunctionDecl* ranEnumBody(FunctionDecl* def);
@@ -2294,6 +2316,10 @@
   const Ty* constParameterType(ParamDecl* p, const TypeContext& fctx, int depth);
   bool constBindParameter(ParamDecl* p, const Ty* type, size_t i, const std::vector<ConstValue>& args, Expr* defaultValue, const TypeContext& fctx, int depth,
                           const std::vector<std::optional<ConstPlace>>* places, const std::vector<uint8_t>* categories, std::vector<ConstBinding>& env);
+  // Binds a function's parameter pack to the arguments from taken on, which are then as many more as the pack has elements: all that are
+  // left where it is the last parameter.
+  bool constBindPackOf(ParamDecl* p, bool last, size_t& taken, const std::vector<ConstValue>& args, const TypeContext& fctx, int depth,
+                       const std::vector<std::optional<ConstPlace>>* places, const std::vector<uint8_t>* categories, std::vector<ConstBinding>& env);
   // Binds a parameter pack to count arguments from the ith on, each to its element's type (packTy's): an object taken by value as
   // a parameter of its own is, copied or moved, and the callee's to destroy.
   bool constBindPack(ParamDecl* p, const Ty* packTy, size_t i, size_t count, const std::vector<ConstValue>& args, const TypeContext& fctx, int depth,
@@ -2386,6 +2412,9 @@
   // Whether a range-for's variable declared as `declared` refers to, or copies, an element that is an lvalue of its own
   // type (elementTy, what `*__begin` gives), which the loops do themselves; any other is declared (constDeclareAlone).
   bool constElementIsOfVariable(const Ty* elementTy, const Ty* declared);
+  // The loops' own binding of a range-for's variable v, of the written type declared, to an element (of the type element, an
+  // lvalue's a reference): what names v while the loop runs is typed by its declaration.
+  void constNameElement(VariableDecl* v, const Ty* declared, const Ty* element, ConstBinding& variable);
   // v declared, a full expression of its own: its temporaries end with it, but the ones that it refers to. init: a range-for's
   // element (`for-range-declaration = *it;`, [stmt.ranged] 1), or null for v's own initializer.
   ConstFlow constDeclareAlone(VariableDecl* v, Expr* init, const TypeContext& ctx, std::vector<ConstBinding>& env, int depth);

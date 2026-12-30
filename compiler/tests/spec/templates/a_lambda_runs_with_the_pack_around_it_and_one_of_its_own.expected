@@ -1,0 +1,18 @@
+rest 0 6 21 101 107 119 202 208 220
+sums 0 1 6 100 102 109 300 305 318
+between 300 1312 2339
+both 1 101 13 213 137
+defaults 5 3 105 104 305 306
+default between 30 70 71 1040 1070 1072
+objects 53
+objects 2044
+objects 6045
+objects 6005
+objects 2 4 4
+left 0
+constant rest 0 21 101 119 208
+constant sums 6 100 109 305
+constant between 300 1312 2339
+constant both 1 101 13 137
+constant defaults 5 105 306
+constant default between 30 1040 1070 1072

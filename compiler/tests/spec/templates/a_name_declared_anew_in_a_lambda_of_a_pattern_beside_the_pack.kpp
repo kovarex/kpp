@@ -1,0 +1,67 @@
+// spec: a name that something inside the pattern of an expansion declares anew is that one from its declaration to the end of its block ([basic.scope.scope] 4): beside it, before it and after it the pattern names the pack
+// factorio: none; until 2026-12-29 an error, "codegen does not support a fold expression that expands no parameter pack yet"
+
+template<typename... Ts> i32 total(Ts... values) { return (i32(values) + ... + 0); }
+
+template<typename... Ts> i32 block(Ts... value)
+{
+  return ([&]
+  {
+    i32 r = i32(value);
+    {
+      i32 value = 3;
+      r = r + value;
+    }
+    return r;
+  }() + ...);
+}
+
+template<typename... Ts> i32 loop(Ts... value)
+{
+  return ([&]
+  {
+    i32 r = i32(value);
+    for (i32 value : {1, 2})
+      r = r + value;
+    return r;
+  }() + ...);
+}
+
+template<typename... Ts> i32 parameter(Ts... value)
+{
+  return ([&] { return i32(value) + [](i32 value) { return value; }(2); }() + ...);
+}
+
+template<typename... Ts> i32 requirement(Ts... value)
+{
+  return ([&] { return i32(value) + (requires (i32 value) { value + 1; } ? 1 : 2); }() + ...);
+}
+
+template<typename... Ts> i32 list(Ts... value)
+{
+  return total([&] { return i32(value) + [](i32 value) { return value; }(2); }()...);
+}
+
+template<typename... Ts> i32 capture(Ts... value)
+{
+  return ([&] { return i32(value) + [value = 2] { return value; }(); }() + ...);
+}
+
+template<typename... Ts> constexpr i32 constant(Ts... value)
+{
+  return ([&] { return i32(value) + [](i32 value) { return value; }(2); }() + ...);
+}
+
+constexpr i32 SUM = constant(i8(3), i64(5));
+
+i32 main()
+{
+  std::println(block(i8(3), i64(5)));
+  std::println(loop(i8(3), i64(5)));
+  std::println(parameter(i8(3), i64(5)));
+  std::println(requirement(i8(3), i64(5)));
+  std::println(list(i8(3), i64(5)));
+  std::println(capture(i8(3), i64(5)));
+  std::println(SUM);
+  return 0;
+}

@@ -1,0 +1,107 @@
+// spec: in a constant's run a lambda in the pattern of an expansion or of a fold is a closure for each element ([temp.variadic] 5): what it captures of a pack without `...` is that element, by reference, by copy or by name, and so is what its body names of it, the element's type among it, called where it is written or given to a function
+// factorio: none; until 2026-12-29 only a lambda whose closure holds a copy that it declares itself (`[v = value]`), or nothing, was a constant there, and none that is given to a function
+
+template<i32 N> struct Num { static constexpr i32 value = N; };
+template<typename... Ts> struct List {};
+
+constexpr i32 pick(i8) { return 1; }
+constexpr i32 pick(i16) { return 2; }
+constexpr i32 pick(i64) { return 3; }
+
+template<typename... Fs> constexpr i32 all(Fs... fs) { i32 n = 0; ((n = n * 100 + fs()), ...); return n; }
+template<typename... Fs> constexpr i32 allBy(const Fs&... fs) { i32 n = 0; ((n = n * 100 + fs()), ...); return n; }
+
+struct Counted
+{
+  i32 n = 0;
+
+  constexpr Counted(i32 n) : n(n) {}
+  constexpr Counted(const Counted& other) : n(other.n + 1) {}
+};
+
+template<typename... Ts> constexpr i32 byReference(Ts... value) { return (0 + ... + [&] { return i32(value); }()); }
+template<typename... Ts> constexpr i32 byCopy(Ts... value) { return (0 + ... + [=] { return i32(value); }()); }
+template<typename... Ts> constexpr i32 named(Ts... value) { return (0 + ... + [&value] { return i32(value) + pick(value); }()); }
+template<typename... Ts> constexpr i32 made(Ts... value) { return (0 + ... + [v = value] { return i32(v) + pick(v); }()); }
+
+template<typename... Ts> constexpr i32 nested(Ts... value)
+{
+  return (0 + ... + [&] { return [&] { return i32(value) + pick(value); }(); }());
+}
+
+template<typename... Ts> constexpr i32 types(Ts...) { return (0 + ... + [] { return i32(sizeof(Ts)) * pick(Ts()); }()); }
+
+template<typename... Ts> constexpr i32 beside(Ts... value)
+{
+  return (0 + ... + [=] { return i32(value) * (0 + ... + i32(value)); }());
+}
+
+template<typename... Ts> constexpr i32 given(Ts... value) { return all([&] { return i32(value) + pick(value); }...); }
+template<typename... Ts> constexpr i32 givenTwice(Ts... value)
+{
+  return allBy([&] { return i32(value) + pick(value); }..., [=] { return i32(value); }...);
+}
+
+template<typename... Ts> constexpr i32 changed(Ts... value)
+{
+  i32 n = 0;
+  ([&] { value = Ts(value + 1); n = n * 10 + i32(value); }(), ...);
+  return n * 100 + (0 + ... + i32(value));
+}
+
+template<typename... Ts> constexpr i32 copied(Ts... value)
+{
+  i32 n = 0;
+  ((n = n * 10 + [value]() mutable { value = Ts(value + 1); return i32(value) + pick(value); }()), ...);
+  return n * 100 + (0 + ... + i32(value));
+}
+
+template<typename... Ts> constexpr i32 declares(Ts... value)
+{
+  i32 n = 0;
+  ((n = n * 10 + [&]
+  {
+    using Own = Ts;
+    const Own copy = value;
+    constexpr i32 SIZE = i32(sizeof(Ts));
+    return pick(copy) + SIZE;
+  }()), ...);
+  return n;
+}
+
+template<typename... Ts, typename... Us> constexpr i32 inside(List<Us...>, Ts... value)
+{
+  i32 n = 0;
+  ([&] { auto x = value; ([&] { auto y = x; n = n * 7 + pick(y) + i32(sizeof(Us)); }(), ...); }(), ...);
+  return n;
+}
+
+template<typename... Ts> constexpr i32 objects(const Ts&... value)
+{
+  return (0 + ... + [value] { return value.n; }()) * 100 + (0 + ... + [&] { return value.n; }());
+}
+
+constexpr i32 counted()
+{
+  const Counted one(1), two(2);
+  return objects(one, two);
+}
+
+i32 main()
+{
+  std::println("by reference ", byReference(i8(3), i64(5)), " ", Num<byReference(i8(3), i64(5))>::value);
+  std::println("by copy ", byCopy(i8(3), i64(5)), " ", Num<byCopy(i8(3), i64(5))>::value);
+  std::println("named ", named(i8(3), i64(5)), " ", Num<named(i8(3), i64(5))>::value);
+  std::println("made ", made(i8(3), i64(5)), " ", Num<made(i8(3), i64(5))>::value);
+  std::println("nested ", nested(i8(3), i64(5)), " ", Num<nested(i8(3), i64(5))>::value);
+  std::println("types ", types(i8(3), i64(5)), " ", Num<types(i8(3), i64(5))>::value);
+  std::println("beside the whole pack ", beside(i8(3), i64(5)), " ", Num<beside(i8(3), i64(5))>::value);
+  std::println("given ", given(i8(3), i64(5)), " ", Num<given(i8(3), i64(5))>::value);
+  std::println("given twice ", givenTwice(i8(3), i64(5)), " ", Num<givenTwice(i8(3), i64(5))>::value);
+  std::println("changed ", changed(i8(3), i64(5)), " ", Num<changed(i8(3), i64(5))>::value);
+  std::println("copied ", copied(i8(3), i64(5)), " ", Num<copied(i8(3), i64(5))>::value);
+  std::println("declares ", declares(i8(3), i64(5)), " ", Num<declares(i8(3), i64(5))>::value);
+  std::println("inside ", inside(List<i16, i32>(), i8(1), i64(2)), " ", Num<inside(List<i16, i32>(), i8(1), i64(2))>::value);
+  std::println("objects ", counted(), " ", Num<counted()>::value);
+  return 0;
+}

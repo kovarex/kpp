@@ -701,6 +701,7 @@ void forEachUnexpandedName(Node* written, const std::function<void(const Qualifi
 void forEachPatternName(Node* pattern, const std::function<void(Node*)>& each)
 {
   std::unordered_set<uint32_t> own;
+  std::unordered_set<const Decl*> declared; // (what own names: a name that a walk has resolved tells which one it is, `[&] { use(v); { T v = 1; use(v); } }`)
   // (what initializes a lambda's captures is in no scope of the lambda's, [expr.prim.lambda.capture] 6. Until 2026-12-25 the pack in
   // `([v = v] { return use(v); }() + ...)` was taken for the captured variable: "a fold expression that expands no parameter pack".)
   std::unordered_set<const Node*> initializers;
@@ -709,12 +710,15 @@ void forEachPatternName(Node* pattern, const std::function<void(Node*)>& each)
       if (capture.init)
       {
         own.insert(capture.symbol);
+        declared.insert(capture.decl);
         initializers.insert(capture.init);
         forEachPatternName(capture.init, each);
       }
   std::vector<Node*> names;
   forEachNodeExcept(pattern, [&](Node* n)
   {
+    if (n->kind == NodeKind::ParamDecl || n->kind == NodeKind::VariableDecl)
+      declared.insert(static_cast<const Decl*>(n));
     if (n->kind == NodeKind::ParamDecl)
       own.insert(static_cast<ParamDecl*>(n)->name);
     else if (n->kind == NodeKind::VariableDecl && !static_cast<VariableDecl*>(n)->name.empty())
@@ -725,7 +729,8 @@ void forEachPatternName(Node* pattern, const std::function<void(Node*)>& each)
   for (Node* n : names)
   {
     const QualifiedName& name = n->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(n)->name : static_cast<NamedType*>(n)->name;
-    if (name.parts.size() != 1 || name.global || !own.count(name.parts[0].symbol))
+    const Decl* told = n->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(n)->resolved : static_cast<NamedType*>(n)->resolved;
+    if (name.parts.size() != 1 || name.global || !own.count(name.parts[0].symbol) || (told && !declared.count(told)))
       each(n);
   }
 }
