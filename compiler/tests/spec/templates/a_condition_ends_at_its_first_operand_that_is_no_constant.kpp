@@ -1,0 +1,29 @@
+// spec: a chain of `&&` in a constant ends at its first operand that is no constant and asks for none after it: eight streams in a ring, of which each takes from the next one what it does not write itself, by a condition that asks for itself first
+template <typename Stream> struct Insertable { template <typename T> auto asked(Stream& stream, T& value) -> decltype(stream << value); };
+template <typename Concept, typename T> char (&asks(decltype(&Concept::template asked<T>)*))[2];
+template <typename Concept, typename T> char (&asks(...))[1];
+template <typename Stream, typename T> constexpr bool writes = sizeof(asks<Insertable<Stream>, T>(nullptr)) == 2;
+
+constexpr i32 COUNT = 8;
+template <i32 N> struct Stream { i32 count = 0; };
+template <i32 N, typename T, std::EnableIf<!writes<Stream<N>, T> && writes<Stream<(N + 1) % COUNT>, T>, i32> = 0> Stream<N>& operator<<(Stream<N>& stream, T& value)
+{
+  Stream<(N + 1) % COUNT> next;
+  next << value;
+  stream.count += next.count + 1000;
+  return stream;
+}
+struct Item { i32 v = 7; };
+struct Other { i32 v = 9; };
+struct Nothing {};
+Stream<5>& operator<<(Stream<5>& stream, Item& item) { stream.count += item.v; return stream; }
+Stream<1>& operator<<(Stream<1>& stream, Other& other) { stream.count += other.v; return stream; }
+
+template <i32 N, typename T> i32 written() { Stream<N> stream; T value; stream << value; return stream.count; }
+
+i32 main()
+{
+  std::println(written<5, Item>(), " ", written<4, Item>(), " ", written<1, Other>(), " ", written<0, Other>());
+  std::println(writes<Stream<3>, Item>, " ", writes<Stream<4>, Item>, " ", writes<Stream<5>, Item>, " ", writes<Stream<6>, Item>, " ", writes<Stream<2>, Nothing>);
+  return 0;
+}
