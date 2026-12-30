@@ -1533,7 +1533,7 @@ namespace
     remove(errPath.c_str());
     std::string after = writtenContents(outputs);
     if (fresh != builtExit)
-      problem = "exit code " + std::to_string(builtExit) + " kept, " + std::to_string(fresh) + " from scratch";
+      problem = "exit code " + std::to_string(builtExit) + " kept, " + std::to_string(fresh) + " from scratch; " + firstDifference(keptErr, freshErr);
     else if (keptOut != freshOut)
       problem = "stdout differs: " + firstDifference(keptOut, freshOut);
     else if (keptErr != freshErr)

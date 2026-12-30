@@ -4838,7 +4838,10 @@ auto GlobalScope::Impl::convertTypeNow(Type* t, const TypeContext& ctx, int dept
       const bool ofElement = ctx.elementPacks && !ctx.elementPacks->empty();
       if (ctx.subst && !ctx.subst->empty() && !d->isAuto && !ofElement && lambdasTypedFor(d->expr, *ctx.subst))
         return decltypeOfExpr(d->expr->ty, d->expr);
-      const Ty* generic = d->expr && d->expr->ty ? decltypeOfExpr(d->expr->ty, d->expr) : types.unknown();
+      // (Read once: another thread's walk of the declaration may type the operand meanwhile. Asked again below, it was typed there and not
+      // here, and the type stayed unknown.)
+      const Ty* walked = d->expr ? std::atomic_ref<const Ty*>(d->expr->ty).load(std::memory_order_acquire) : nullptr;
+      const Ty* generic = walked ? decltypeOfExpr(walked, d->expr) : types.unknown();
       if (namesTupleBinding(d->expr))
         generic = types.stripRef(generic); // `decltype(a)` of a tuple-like binding: the type get gives it, not its reference
       // Before any walk typed it (`decltype(Definition::migrations)` in a member's type), a copy typed as the template's own
@@ -4849,7 +4852,7 @@ auto GlobalScope::Impl::convertTypeNow(Type* t, const TypeContext& ctx, int dept
       // lambda given more arguments than it takes, substituted before its template was walked, kept its candidate where the
       // fallback is chosen (spec templates/decltype_in_a_signature_substituted_before_its_template_is_walked).
       Expr* genericParts = d->expr;
-      if (d->expr && !d->expr->ty && !d->isAuto)
+      if (d->expr && !walked && !d->isAuto)
       {
         TypeContext alone = ctx;
         LocalStack inScope = localsOf(ctx); // (with the parameters whose arguments it leaves aside: Walker::inGenericTemplate)
