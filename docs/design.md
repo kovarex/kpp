@@ -323,7 +323,11 @@ Clang's model, one file at a time with every name declared before its use, canno
   parameter that has its argument written is deduced by nothing, and the call's arguments convert to it; those written
   for a pack are its first elements, the call gives the others (`count<i32>(Row<i32, i64>())`), and so for a lambda's
   call operator (`closure.operator()<i32>(row)`). A call has an argument for each parameter of the instance, whoever
-  gave its pack's elements: `given<i32, i64, i32>(1)` of `given(Ts... values)` is an error.
+  gave its pack's elements: `given<i32, i64, i32>(1)` of `given(Ts... values)` is an error. A function's pack of
+  parameters that has others after it deduces nothing ([temp.deduct.type] 5.7) and has the elements written for it, else
+  none: `f(Ts... ts, i32 last)` takes `f(1)` and `f<i8>(1, 2)`. The packs of the class around the function are the
+  elements of the class's instance there, so in a class of an empty pack Us the Ts of `f(Ts... ts, Us... us)` stands at
+  the end and is deduced.
 - **The name of a function template, or of several functions, given to a call** (`given(only, i64(1))`, `&only` alike)
   has no type by itself: the parameter that takes it chooses the function ([over.over]), and the function called is
   chosen with it. A candidate takes the name where its parameter is a pointer or a reference to a function, or a pointer
@@ -4891,7 +4895,10 @@ special). Any function with a body may run, marked `constexpr` or not.
   `while`, `do`, range-for over arrays, brace lists and objects with begin/end, `break`, `continue`, `return`, `if
   constexpr`, `for constexpr`, `static_assert`, `assert`. A block's classes, enumerations and aliases, `using enum`,
   using-declarations and `using namespace` name for the statements after them what they name when the program runs,
-  in a switch's labels and groups too. A void function runs for what it checks.
+  in a switch's labels and groups too. A void function runs for what it checks, and its `return f();` runs f.
+- What the running code declares is what its names mean, before anything of the class or the program around it, also in
+  `sizeof...(rest)` of a lambda's own `auto... rest`. A call gives each pack of parameters its elements, wherever the
+  pack stands among the others, and a fold of the comma over no element is `void()`.
 - C functions: none has a body to run, but for these over the evaluation's own objects: `strlen`, `memcmp`, `memchr`
   and `strcmp` over chars; `memcpy`, `memmove` and `memset` by the objects' types (a whole object, a scalar's bits as
   another scalar of its size, element runs; anything else is no constant: the evaluator has typed values, not bytes);
@@ -5312,9 +5319,8 @@ What the sections above leave as C++ has it, and the rules kpp adds there:
   function's is. An `if constexpr` in a lambda of a pattern takes the element's branch. The type checker names the
   closure of element i by the instance's arguments and i (in an expansion inside another one, by the element of each),
   the same in the instance's walk and in the code generator's for that element, so that the closure built is the one a
-  call deduced. Not built yet, an error: in a constant expression, a lambda of a pattern whose code names the element of
-  a pack of parameters that it captures (`[&] { return args; }`), and one that is not generic with a pack of parameters
-  of its own.
+  call deduced. A constant's run has the closure of each element too, called where it is written or given to a function,
+  `all([&] { return args; }...)`.
 - **A lambda's parameters may expand a pack of the template around the lambda**, `[](Ts... each, auto... more)`: in an
   instance the closure has a parameter for each element, none for an empty pack. A call, a requirement,
   `std::isInvocable`, a class derived from the closure and a constant's run count and match the arguments by them.

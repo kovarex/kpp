@@ -1,0 +1,57 @@
+// spec: a function's own parameter pack before its class's stands at the end where the class's has no element in this instance, and the call's arguments give it its elements ([temp.deduct.call] 1); before parameters it deduces nothing and has those written for it ([temp.deduct.type] 5.7): for a static function, a member function, a constructor, in a constant and where overload resolution asks whether the function takes the arguments
+// factorio: none; until 2026-12-29 such a pack took no argument: `chosen(1)` called the other function and `takes<Out<>>(0, 1)` the other template, silently
+
+template<typename A, typename B> struct Pair { A a = A(); B b = B(); };
+
+// Ten for each element of the function's own pack and one for each of the class's.
+template<typename... Us> struct Out
+{
+  template<typename... As> constexpr Out(Pair<As, As>..., Us...) : n(i32(10 * sizeof...(As) + sizeof...(Us))) {}
+
+  template<typename... As> static constexpr i32 own(As..., Us...) { return i32(10 * sizeof...(As) + sizeof...(Us)); }
+  template<typename... As> static constexpr i32 pairs(Pair<As, i8>..., Us...) { return i32(10 * sizeof...(As) + sizeof...(Us)); }
+  template<typename... As> static constexpr i32 referred(As&&..., Us...) { return i32(10 * sizeof...(As) + sizeof...(Us)); }
+
+  template<typename... As> static constexpr i32 twice(As..., Us..., Pair<Us, i8>...)
+  {
+    return This::own<As...>(As()..., Us()...);
+  }
+
+  template<typename... As> constexpr i32 member(As..., Us...) const { return i32(10 * sizeof...(As) + sizeof...(Us)); }
+
+  // Beside a function that takes the argument by a conversion.
+  template<typename... As> static constexpr i32 chosen(As..., Us...) { return 1; }
+  static constexpr i32 chosen(i64) { return 2; }
+
+  i32 n = -1;
+};
+
+template<typename T, typename... As> constexpr auto takes(i32, As... as) -> decltype(T::own(as...), 1) { return 1; }
+template<typename T, typename... As> constexpr i32 takes(i64, As...) { return 2; }
+
+constexpr i32 OWN = Out<>::own(1, i8(2));
+constexpr i32 CHOSEN = Out<>::chosen(1);
+constexpr Out<> MADE{Pair<i32, i32>{}, Pair<i8, i8>{}};
+
+i32 main()
+{
+  i32 n = 1;
+  const Out<> out;
+  const Out<> one(Pair<i32, i32>{});
+  const Out<> two(Pair<i32, i32>{}, Pair<i8, i8>{});
+  std::println("own ", Out<>::own(), " ", Out<>::own(1), " ", Out<>::own(1, i8(2)));
+  std::println("pairs ", Out<>::pairs(Pair<i32, i8>()), " ", Out<>::pairs(Pair<i32, i8>(), Pair<i8, i8>()));
+  std::println("referred ", Out<>::referred(n), " ", Out<>::referred(n, 2));
+  std::println("twice ", Out<>::twice(1), " ", Out<>::twice(1, 2));
+  std::println("member ", out.member(), " ", out.member(1), " ", out.member(1, 2));
+  std::println("made ", out.n, " ", one.n, " ", two.n);
+  std::println("chosen ", Out<>::chosen(1), " ", Out<>::chosen(i64(1)), " ", Out<>::chosen(1, 2));
+  std::println("constants ", OWN, " ", CHOSEN, " ", MADE.n);
+
+  // The class's pack has elements: the function's own is before other parameters, and only what is written gives it elements.
+  std::println("a class with elements ", Out<i8>::own(i8(1)), " ", Out<i8>::own<i32>(1, i8(2)), " ",
+               Out<i8, i32>::own<i8, i8>(i8(1), i8(2), i8(3), 4));
+  std::println("takes ", takes<Out<>>(0, 1), takes<Out<>>(0, 1, i8(2)), takes<Out<>>(0), " ", takes<Out<i8>>(0, i8(2)),
+               takes<Out<i8>>(0, 1, i8(2)), takes<Out<i8>>(0));
+  return 0;
+}

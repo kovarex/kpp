@@ -50,6 +50,9 @@
     // is typed by when a call's template arguments are deduced (constBindTemplate), over anything
     // of its name the scope declares.
     Decl* decl = nullptr;
+    // The type that the run gives that declaration where its own does not tell it: a range-for's `auto` variable, a lambda's
+    // parameter. What names it is typed by it (constNames).
+    const Ty* deduced = nullptr;
   };
   // A class, alias or variable template where a written name names it with arguments: its parameters bound to what the name gives them
   // and to their defaults, those of the templates around it too.
@@ -88,6 +91,9 @@
     // nodes see it: a context made for a declaration they name starts without it.
     const std::vector<Decl*>* elementPacks = nullptr;
     uint32_t elementIndex = 0;
+    // Where a function runs at compile time: the elements that the patterns around this code run for, the outermost first. A lambda in
+    // a pattern typed there is those elements' closure (Walker::expansionTrail).
+    const std::vector<uint32_t>* trail = nullptr;
     // The element is itself the expansion of another pack (`Row<Opt<Us>...>` given `Ts...` for its Us): what the pattern makes of
     // it is one too.
     bool openElement = false;

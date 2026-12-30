@@ -1,0 +1,91 @@
+// spec: a copy that a lambda which is not mutable holds is const in its body ([expr.prim.id.unqual] 3), in a constant's run too: for a requirement, for the overload that a call chooses and for what a function template deduces
+// factorio: none; until 2026-12-29 a constant's run took the variable outside the lambda for its copy: `copied` was 2 there and 4 in the program, `taken` 21 and 22, silently
+
+struct Changing
+{
+  constexpr bool change(i32) { return true; }
+  constexpr bool ask(i32) const { return true; }
+
+  i32 n = 1;
+};
+
+template<i32 N> struct Num { static constexpr i32 value = N; };
+constexpr i32 kind(i32&) { return 1; }
+constexpr i32 kind(const i32&) { return 2; }
+template<typename T> constexpr i32 which(T&) { return std::isSame<T, const i32> ? 2 : 1; }
+
+// One for each element: 1 where the requirement holds, 2 where it does not. (clang 19 and g++ 13 take the variable outside for the copy
+// where nothing is evaluated, and say 1 for `copied`.)
+template<typename... Ts> constexpr i32 copied(Ts... ts)
+{
+  Changing n;
+  return [n] { return (0 + ... + (requires { n.change(ts); } ? 1 : 2)) + 0 * n.n; }();
+}
+
+template<typename... Ts> constexpr i32 asked(Ts... ts)
+{
+  Changing n;
+  return [n] { return (0 + ... + (requires { n.ask(ts); } ? 1 : 2)) + 0 * n.n; }();
+}
+
+template<typename... Ts> constexpr i32 changing(Ts... ts)
+{
+  Changing n;
+  return [n]() mutable { return (0 + ... + (requires { n.change(ts); } ? 1 : 2)) + 0 * n.n; }();
+}
+
+template<typename... Ts> constexpr i32 referred(Ts... ts)
+{
+  Changing n;
+  return [&n] { return (0 + ... + (requires { n.change(ts); } ? 1 : 2)) + 0 * n.n; }();
+}
+
+template<typename... Ts> constexpr i32 madeReferred(Ts... ts)
+{
+  Changing m;
+  return [&n = m] { return (0 + ... + (requires { n.change(ts); } ? 1 : 2)) + 0 * n.n; }();
+}
+
+template<typename... Ts> constexpr i32 byReference(Ts... ts)
+{
+  Changing n;
+  return [&] { return (0 + ... + (requires { n.change(ts); } ? 1 : 2)) + 0 * n.n; }();
+}
+
+// What a call takes for it.
+template<typename... Ts> constexpr i32 taken(Ts... ts)
+{
+  i32 n = 1;
+  return [n](auto... us) { return 10 * kind(n) + which(n) + 0 * (0 + ... + us); }(ts...);
+}
+
+template<typename... Ts> constexpr i32 takenMade(Ts... ts)
+{
+  return [n = 1](auto... us) { return 10 * kind(n) + which(n) + 0 * (0 + ... + us); }(ts...);
+}
+
+template<typename... Ts> constexpr i32 takenChanging(Ts... ts)
+{
+  return [n = 1](auto... us) mutable { return 10 * kind(n) + which(n) + 0 * (0 + ... + us); }(ts...);
+}
+
+template<typename... Ts> constexpr i32 takenReferred(Ts... ts)
+{
+  i32 m = 1;
+  return [&n = m](auto... us) { return 10 * kind(n) + which(n) + 0 * (0 + ... + us); }(ts...);
+}
+
+i32 main()
+{
+  std::println("copied ", copied(1, 2), " ", Num<copied(1, 2)>::value);
+  std::println("asked ", asked(1, 2), " ", Num<asked(1, 2)>::value);
+  std::println("changing ", changing(1, 2), " ", Num<changing(1, 2)>::value);
+  std::println("referred ", referred(1, 2), " ", Num<referred(1, 2)>::value);
+  std::println("made referred ", madeReferred(1, 2), " ", Num<madeReferred(1, 2)>::value);
+  std::println("by reference ", byReference(1, 2), " ", Num<byReference(1, 2)>::value);
+  std::println("taken ", taken(1, 2), " ", Num<taken(1, 2)>::value);
+  std::println("taken made ", takenMade(1, 2), " ", Num<takenMade(1, 2)>::value);
+  std::println("taken changing ", takenChanging(1, 2), " ", Num<takenChanging(1, 2)>::value);
+  std::println("taken referred ", takenReferred(1, 2), " ", Num<takenReferred(1, 2)>::value);
+  return 0;
+}

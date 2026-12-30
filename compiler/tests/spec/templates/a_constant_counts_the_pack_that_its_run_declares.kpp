@@ -1,0 +1,52 @@
+// spec: in a constant's run `sizeof...` of the name of a function's or a lambda's own parameter pack counts that pack ([expr.sizeof] 5), whatever else the program or the class around it calls so
+// factorio: none; until 2026-12-29 it was no constant beside a function, type, template or variable of the name, and beside the class's pack of the name it counted that one, silently: `inner(1, 2, 3)` of an Of<i8, i8> was 3 in the program and 2 in a constant
+
+template<i32 N> struct Num { static constexpr i32 value = N; };
+
+i32 rest(i32 n) { return n; }                      // names that the program has as well
+struct more { i32 n = 0; };
+template<typename T> struct some { T t = T(); };
+constexpr i32 others = 7;
+
+template<typename... Ts> constexpr i32 ofFunction(Ts... rest) { return i32(sizeof...(rest)); }
+template<typename... Ts> constexpr i32 ofType(Ts... more) { return i32(sizeof...(more)); }
+template<typename... Ts> constexpr i32 ofTemplate(Ts... some) { return i32(sizeof...(some)); }
+template<typename... Ts> constexpr i32 ofConstant(Ts... others) { return i32(sizeof...(others)); }
+
+template<typename... Ts> constexpr i32 inLambdas(Ts... values)
+{
+  auto function = [](auto... rest) { return i32(sizeof...(rest)); };
+  auto type = [](auto... more) { return i32(sizeof...(more)); };
+  auto constant = [](auto... others) { return i32(sizeof...(others)); };
+  auto around = [&](auto... rest) { return i32(sizeof...(rest) * 10 + sizeof...(values)); };
+  return function(values...) * 100000 + type(1, values...) * 10000 + constant() * 1000 + around(1, 2, 3, values...);
+}
+
+template<typename... Ts> struct Of
+{
+  template<typename... Us> static constexpr i32 both(Us... us)
+  {
+    auto own = [](auto... more) { return i32(sizeof...(more) * 10 + sizeof...(Ts)); };
+    return own(us...) * 100 + own();
+  }
+
+  static constexpr i32 inner(auto... values)
+  {
+    auto named = [](auto... Ts) { return i32(sizeof...(Ts)); }; // (a name declared anew, which C++ refuses: the inner one)
+    return named(values...);
+  }
+};
+
+i32 main()
+{
+  std::println("a function ", ofFunction(), ofFunction(1, 2), " ", Num<ofFunction()>::value, Num<ofFunction(1, 2)>::value);
+  std::println("a type ", ofType(1), ofType(1, 2, 3), " ", Num<ofType(1)>::value, Num<ofType(1, 2, 3)>::value);
+  std::println("a template ", ofTemplate(), ofTemplate(1, 2), " ", Num<ofTemplate()>::value, Num<ofTemplate(1, 2)>::value);
+  std::println("a constant ", ofConstant(), ofConstant(1, 2), " ", Num<ofConstant()>::value, Num<ofConstant(1, 2)>::value);
+  std::println("in lambdas ", inLambdas(), " ", inLambdas(1, 2), " ", Num<inLambdas()>::value, " ", Num<inLambdas(1, 2)>::value);
+  std::println("beside the class's ", Of<i8, i8>::both(1, 2, 3), " ", Of<>::both(1), " ", Num<Of<i8, i8>::both(1, 2, 3)>::value,
+               " ", Num<Of<>::both(1)>::value);
+  std::println("the class's name ", Of<i8, i8>::inner(1, 2, 3), Of<>::inner(1), " ", Num<Of<i8, i8>::inner(1, 2, 3)>::value,
+               Num<Of<>::inner(1)>::value);
+  return 0;
+}

@@ -4651,7 +4651,7 @@ auto GlobalScope::Impl::convertTypeNow(Type* t, const TypeContext& ctx, int dept
             const Ty* given = index && index->ty && index->ty->isKnown() ? argumentType(index, index->ty, types) : nullptr;
             std::vector<const Ty*> indexType{given};
             FunctionDecl* f =
-              constPlaceMember(object, opSymbols[uint32_t(P::LBracket)], 1, !object->isConst, subst, depth + 1, nullptr, &indexType);
+              constPlaceMember(object, opSymbols[uint32_t(P::LBracket)], {1}, !object->isConst, subst, depth + 1, nullptr, &indexType);
             if (!f || !f->templateParams.empty() || (object->isConst && !(f->flags & DF_Const)))
               return types.unknown();
             const Ty* ft = settledFunctionType(f, subst.empty() ? nullptr : &subst, depth + 1);
@@ -9297,14 +9297,16 @@ auto GlobalScope::Impl::deduceParams(Span<Decl*> own, Span<Decl*> params, Span<c
     }
     std::vector<Decl*> packs;
     packParamsIn(pattern, packs);
-    if (p + 1 < params.size())
+    const bool enclosing = packs.empty() || expandsEnclosingPack(pd);
+    // (`template<typename... As> f(As..., Ts...)` of a class whose Ts are none: As is the last)
+    if (p + 1 < params.size() && (enclosing || i + 1 < patterns.size()))
     {
       // A pack before other parameters is a non-deduced context ([temp.deduct.type] 5.7): it has the elements the explicit
       // arguments give it, else none ([temp.arg.explicit] 4), and the parameters after it take the arguments after those.
       // Until 2026-11-30 it took every argument left and those parameters none: `g(1, 2)` of `template<typename... A>
       // usize g(A... a, i32 x)` called g(i32, i32, i32), whose third argument nobody passed (a silent wrong answer, where
       // clang and g++ find no g to call).
-      if (packs.empty() || expandsEnclosingPack(pd))
+      if (enclosing)
       {
         // The enclosing class template's pack, which the function's type has expanded (`pairs(A... a, B... b)` of
         // `Outer<i32, i32>`): its elements are patterns of their own, as many as the type has more than the declaration.

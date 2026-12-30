@@ -27075,7 +27075,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         bool throws = canThrow(n->operand, unsupported);
         if (unsupported.empty())
           n->value = throws ? 0 : 1;
-        else if (file && !probing)
+        else if (file && !probing && !substituting) // (a declaration's noexcept that the arguments do not form is no answer)
         {
           n->value = -1; // (what a walk before an edit decided: the code generator went on by it, to an error that a build from scratch does not get to)
           if (formed)
@@ -28195,10 +28195,16 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       }
       if (instance != 0)
       {
+        PatternPlace place = patternPlaceOf(l);
+        for (PatternLambda& around : place.lambdas) // (the lambdas as they are written, which outlive a copy)
+          if (const LambdaExpr* written = static_cast<const ClassDecl*>(around.lambda->closure)->lambda)
+            around.lambda = written;
         std::lock_guard lock(impl.lambdaInstanceSubstMutex);
         Subst storage;
         if (!impl.lambdaInstanceSubsts.count(lambdaTy))
           impl.lambdaInstanceSubsts.emplace(lambdaTy, *closureArguments(storage));
+        if (!place.lambdas.empty())
+          impl.lambdaPlaces.insert_or_assign(lambdaTy, std::move(place));
       }
       if (ofElement)
       {

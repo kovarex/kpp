@@ -5076,6 +5076,8 @@ auto GlobalScope::Impl::walkInSignature(Node* written, const TypeContext& ctx, N
     probe.elementPacks = ctx.elementPacks;
     probe.elementIndex = ctx.elementIndex;
     probe.retypingElements = true;
+    if (ctx.trail)
+      probe.expansionTrail = *ctx.trail;
     probe.expansionTrail.push_back(ctx.elementIndex); // (a lambda in it: that element's closure)
   }
   if (f)

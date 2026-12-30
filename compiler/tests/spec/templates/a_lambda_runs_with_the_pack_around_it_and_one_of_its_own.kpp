@@ -1,0 +1,127 @@
+// spec: a lambda's parameters that expand the pack of the template around it are as many as that pack has elements in the instance ([temp.variadic] 4), beside parameters of its own, its own pack among them: each takes its own arguments, each default is its own parameter's, and the objects given are made and destroyed once, in the program and in a constant
+// factorio: none; until 2026-12-29 no such call was a constant, and in the program most were errors: "codegen does not support a pack whose elements are unknown yet", "too many arguments to a lambda yet", "a call to a lambda without an argument for its parameter rest yet"
+
+template<typename... Ts> struct List {};
+
+struct Counted
+{
+  Counted(i32 value) : value(value) { ++This::made; }
+  Counted(const Counted& other) : value(other.value) { ++This::made; }
+  ~Counted() { --This::made; }
+
+  static i32 made = 0;
+  i32 value = 0;
+};
+
+// How many of the arguments each pack takes, and the sizes of their types.
+template<typename... Ts, typename... As> i32 rest(List<Ts...>, As... as)
+{
+  auto f = [](Ts... xs, auto... rest)
+  {
+    const i32 sizes = (0 + ... + i32(sizeof(xs))) - (0 + ... + i32(sizeof(rest)));
+    return 100 * i32(sizeof...(xs)) + 10 * i32(sizeof...(rest)) + sizes;
+  };
+  return f(as...);
+}
+
+template<typename... Ts, typename... As> i32 sums(List<Ts...>, As... as)
+{
+  auto f = []<typename... Us>(Ts... xs, Us... rest) { return (0 + ... + i32(xs)) * 100 + (0 + ... + i32(rest)); };
+  return f(as...);
+}
+
+template<typename... Ts, typename... As> i32 between(List<Ts...>, As... as)
+{
+  auto f = [](Ts... xs, i32 n, Ts... ys)
+  {
+    return i32(sizeof...(xs)) * 1000 + n * 100 + (0 + ... + i32(xs)) * 10 + (0 + ... + i32(ys));
+  };
+  return f(as...);
+}
+
+template<typename... Ts, typename... Us> i32 both(List<Ts...>, List<Us...>, i32 first)
+{
+  auto f = [&](Ts... xs, Us... ys) { return i32(sizeof...(xs)) * 100 + i32(sizeof...(ys)) * 10 + (first + ... + i32(ys)); };
+  return f(Ts(1)..., Us(2)...);
+}
+
+// A default argument after the pack around the lambda, and before the lambda's own.
+template<typename... Ts, typename... As> i32 defaults(List<Ts...>, As... as)
+{
+  auto f = [](Ts... xs, i32 by = 5) { return (0 + ... + i32(xs)) * 100 + by; };
+  return f(as...);
+}
+
+template<typename... Ts, typename... As> i32 defaultBetween(List<Ts...>, As... as)
+{
+  auto f = [](Ts... xs, i32 by = i32(sizeof...(Ts)) + 3, auto... rest)
+  {
+    return ((0 + ... + i32(xs)) * 100 + by) * 10 + i32(sizeof...(rest));
+  };
+  return f(as...);
+}
+
+// Objects, by value and by reference.
+template<typename... Ts, typename... As> i32 objects(List<Ts...>, As&... as)
+{
+  auto f = [](Ts... xs, auto&... rest)
+  {
+    ((rest.value += 1), ...);
+    const i32 made = Counted::made;
+    return ((0 + ... + xs.value) * 100 + (0 + ... + rest.value)) * 10 + made;
+  };
+  return f(as...);
+}
+
+template<typename... Ns> void row(const char* name, Ns... ns)
+{
+  std::print(name);
+  (std::print(" ", ns), ...);
+  std::println();
+}
+
+using One = List<i8>;
+using Two = List<i8, i8>;
+constexpr i8 A = 1;
+constexpr i8 B = 2;
+constexpr i32 RESTS[] = {rest(List<>()), rest(List<>(), 1, 2, i8(3)), rest(One(), A), rest(One(), A, 2, 3, 4),
+                         rest(Two(), A, B, 5)};
+constexpr i32 SUMS[] = {sums(List<>(), 1, 2, i8(3)), sums(One(), A), sums(One(), A, 2, 3, 4), sums(Two(), A, B, 5)};
+constexpr i32 BETWEEN[] = {between(List<>(), 3), between(One(), A, 3, B),
+                           between(List<i8, i16>(), A, i16(2), 3, i8(4), i16(5))};
+constexpr i32 BOTH[] = {both(List<>(), List<>(), 1), both(One(), List<>(), 1), both(List<>(), One(), 1),
+                        both(One(), List<i8, i8, i8>(), 1)};
+constexpr i32 DEFAULTS[] = {defaults(List<>()), defaults(One(), A), defaults(Two(), A, B, 6)};
+constexpr i32 BY_DEFAULT[] = {defaultBetween(List<>()), defaultBetween(One(), A), defaultBetween(One(), A, 7),
+                              defaultBetween(One(), A, 7, 8, 9)};
+
+i32 main()
+{
+  row("rest", rest(List<>()), rest(List<>(), 1), rest(List<>(), 1, 2, i8(3)), rest(One(), A), rest(One(), A, 2),
+      rest(One(), A, 2, 3, 4), rest(Two(), A, B), rest(Two(), A, B, 5), rest(Two(), A, B, 5, 6, 7));
+  row("sums", sums(List<>()), sums(List<>(), 1), sums(List<>(), 1, 2, i8(3)), sums(One(), A), sums(One(), A, 2),
+      sums(One(), A, 2, 3, 4), sums(Two(), A, B), sums(Two(), A, B, 5), sums(Two(), A, B, 5, 6, 7));
+  row("between", between(List<>(), 3), between(One(), A, 3, B), between(List<i8, i16>(), A, i16(2), 3, i8(4), i16(5)));
+  row("both", both(List<>(), List<>(), 1), both(One(), List<>(), 1), both(List<>(), One(), 1), both(Two(), One(), 1),
+      both(One(), List<i8, i8, i8>(), 1));
+  row("defaults", defaults(List<>()), defaults(List<>(), 3), defaults(One(), A), defaults(One(), A, 4), defaults(Two(), A, B),
+      defaults(Two(), A, B, 6));
+  row("default between", defaultBetween(List<>()), defaultBetween(List<>(), 7), defaultBetween(List<>(), 7, 8),
+      defaultBetween(One(), A), defaultBetween(One(), A, 7), defaultBetween(One(), A, 7, 8, 9));
+  {
+    Counted one(1), two(2), three(3);
+    std::println("objects ", objects(List<>(), one, two));
+    std::println("objects ", objects(List<Counted>(), one, two));
+    std::println("objects ", objects(List<Counted, Counted>(), one, two, three));
+    std::println("objects ", objects(List<Counted, Counted>(), one, two));
+    row("objects", one.value, two.value, three.value);
+  }
+  std::println("left ", Counted::made);
+  row("constant rest", RESTS[0], RESTS[1], RESTS[2], RESTS[3], RESTS[4]);
+  row("constant sums", SUMS[0], SUMS[1], SUMS[2], SUMS[3]);
+  row("constant between", BETWEEN[0], BETWEEN[1], BETWEEN[2]);
+  row("constant both", BOTH[0], BOTH[1], BOTH[2], BOTH[3]);
+  row("constant defaults", DEFAULTS[0], DEFAULTS[1], DEFAULTS[2]);
+  row("constant default between", BY_DEFAULT[0], BY_DEFAULT[1], BY_DEFAULT[2], BY_DEFAULT[3]);
+  return 0;
+}

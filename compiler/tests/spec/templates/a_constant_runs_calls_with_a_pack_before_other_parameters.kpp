@@ -1,0 +1,113 @@
+// spec: in a constant's run a pack of parameters takes as many arguments as it has elements and the parameters after it take the next ones ([temp.variadic] 4, [expr.call] 7), and an argument that is an expansion counts as its elements: for a function, a member function (static, virtual, called by value, through a place or a const object), `operator()`, a constructor, a lambda and a function called through a pointer
+// factorio: none; until 2026-12-29 none of these calls was a constant
+
+template<typename... Ts> struct List {};
+template<i32 N> struct Num { static constexpr i32 value = N; };
+
+struct Held
+{
+  constexpr Held(i32 n) : n(n) {}
+  constexpr Held(const Held& other) : n(other.n + 1) {}
+
+  i32 n = 0;
+};
+
+template<typename... Ts> struct Row
+{
+  constexpr Row() {}
+  constexpr Row(Ts... ts, i32 by) : n((by + ... + i32(ts))) {}
+
+  static constexpr i32 last(Ts... ts, i32 by) { return ((by * 100) + ... + i32(ts)); }
+  static constexpr i32 defaulted(Ts... ts, i32 by = 5) { return ((by * 100) + ... + i32(ts)); }
+  static constexpr i32 twice(Ts... ts, Ts... us) { return ((i32(ts) * 10 + i32(us)) + ... + 0); }
+  static constexpr void add(Ts&... ts, i32 by) { ((ts += by), ...); }
+  static constexpr i32 objects(Ts... ts, i32 by) { return (by + ... + ts.n); }
+
+  template<typename... Us> static constexpr i32 own(Us... us, Ts... ts)
+  {
+    return (0 + ... + i32(ts)) * 100 + (0 + ... + i32(us));
+  }
+
+  constexpr i32 member(Ts... ts, i32 by) { return ((by * 100) + ... + i32(ts)); }
+  constexpr i32 member(Ts... ts, i32 by) const { return -((by * 100) + ... + i32(ts)); }
+  constexpr i32 passed(Ts... ts) const { return this.member(ts..., 7); }
+  constexpr i32 operator()(Ts... ts, i32 by) const { return ((by * 100) + ... + i32(ts)); }
+  constexpr i32& at(Ts..., i32 by) { this.n += by; return this.n; }
+
+  i32 n = 0;
+};
+
+struct Pair
+{
+  constexpr i32 both(i32 a, i32 b) const { return a * 10 + b; }
+  constexpr i32 more(i32 a, i32 b, i32 c = 9) const { return a * 100 + b * 10 + c; }
+};
+
+template<typename... Us> constexpr i32 written(Us... us, i32 last) { return ((last * 100) + ... + i32(us)); }
+template<typename... Ts, typename... Us> constexpr i32 deduced(List<Ts...>, Ts... ts, Us... us)
+{
+  return (0 + ... + i32(ts)) * 100 + (0 + ... + i32(us));
+}
+
+template<typename... Ts> constexpr i32 given(Ts... ts) { return Pair().both(ts...) * 1000 + Pair().more(ts...); }
+
+template<typename... Ts> constexpr i32 lambda(Ts... given)
+{
+  auto f = [](Ts... ts, i32 by) { return ((by * 100) + ... + i32(ts)); };
+  return f(given..., 5);
+}
+
+constexpr i32 changed()
+{
+  i32 a = 1;
+  i32 b = 2;
+  Row<i32, i32>::add(a, b, 10);
+  Row<>::add(1);
+  return a * 100 + b;
+}
+
+constexpr i32 copied()
+{
+  const Held a(10);
+  const Held b(20);
+  return Row<Held, Held>::objects(a, b, 100);
+}
+
+constexpr i32 members()
+{
+  Row<i8, i64> row;
+  const Row<i8, i64> fixed;
+  Row<> none;
+  row.at(1, 2, 3) += 4;
+  return row.member(1, 2, 3) * 1000 + fixed.member(1, 2, 4) + fixed.passed(1, 2) + none.member(5) + row.n;
+}
+
+constexpr i32 called() { return Row<i8, i64>()(1, 2, 3) * 1000 + Row<>()(4); }
+constexpr i32 made() { return Row<i8, i64>(1, 2, 3).n * 1000 + Row<>(4).n; }
+
+// Which of two functions a call takes, by a constant in the first one's signature.
+template<typename T> constexpr i32 which(Num<T::last(1, 2)>*) { return Num<T::last(1, 2)>::value; }
+template<typename T> constexpr i32 which(...) { return 0; }
+
+i32 main()
+{
+  std::println("last ", Row<i8, i64>::last(1, 2, 3), " ", Num<Row<i8, i64>::last(1, 2, 3)>::value);
+  std::println("defaulted ", Row<i8, i64>::defaulted(1, 2), " ", Num<Row<i8, i64>::defaulted(1, 2)>::value);
+  std::println("defaulted ", Row<>::defaulted(7), " ", Num<Row<>::defaulted(7)>::value);
+  std::println("twice ", Row<i8, i64>::twice(1, 2, 3, 4), " ", Num<Row<i8, i64>::twice(1, 2, 3, 4)>::value);
+  std::println("own ", Row<i8, i64>::own<i32>(1, 2, 3), " ", Num<Row<i8, i64>::own<i32>(1, 2, 3)>::value);
+  std::println("own ", Row<>::own(1, 2, 3), " ", Num<Row<>::own(1, 2, 3)>::value);
+  std::println("written ", written<i8, i8>(1, 2, 3), " ", Num<written<i8, i8>(1, 2, 3)>::value);
+  std::println("written ", written(3), " ", Num<written(3)>::value);
+  std::println("deduced ", deduced(List<i8, i8>(), i8(1), i8(2), 3, 4), " ",
+               Num<deduced(List<i8, i8>(), i8(1), i8(2), 3, 4)>::value);
+  std::println("given ", given(1, 2), " ", Num<given(1, 2)>::value);
+  std::println("lambda ", lambda(i8(1), i64(2)), " ", Num<lambda(i8(1), i64(2))>::value);
+  std::println("changed ", changed(), " ", Num<changed()>::value);
+  std::println("copied ", copied(), " ", Num<copied()>::value);
+  std::println("members ", members(), " ", Num<members()>::value);
+  std::println("called ", called(), " ", Num<called()>::value);
+  std::println("made ", made(), " ", Num<made()>::value);
+  std::println("which ", which<Row<i8>>(nullptr), " ", which<Row<i8, i8>>(nullptr));
+  return 0;
+}

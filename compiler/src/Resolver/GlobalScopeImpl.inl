@@ -2309,6 +2309,15 @@
     auto it = lambdaInstanceSubsts.find(types.unqualified(lambdaTy));
     return it == lambdaInstanceSubsts.end() ? std::nullopt : std::optional<Subst>(it->second);
   }
+  // Where a lambda stands in the patterns of pack expansions, by its type, under the same mutex: the elements that its closure is
+  // made for (LambdaEnv::place, of every lambda there).
+  std::unordered_map<const Ty*, PatternPlace> lambdaPlaces;
+  PatternPlace lambdaPlace(const Ty* lambdaTy)
+  {
+    std::lock_guard lock(lambdaInstanceSubstMutex);
+    auto it = lambdaPlaces.find(types.unqualified(lambdaTy));
+    return it == lambdaPlaces.end() ? PatternPlace{} : it->second;
+  }
   // The variables that a lambda captures by copy, by the lambda's type, noted by the walk that makes the type where the
   // declaration alone does not tell: in a template's instance, and where the code around the lambda sees one as const.
   struct CapturedAs
