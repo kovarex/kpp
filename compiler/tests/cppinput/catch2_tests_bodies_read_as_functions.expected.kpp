@@ -1,0 +1,42 @@
+// cppinput: The body of a Catch2 test is converted as a function's is: a `switch` gets its `fallthrough;` and loses its last
+// `break;`, also in a SECTION, and a member of the fixture its `this->`.
+// found by the same of GoogleTest's (Blender's tests)
+
+struct Counter
+{
+	i32 count = 3;
+};
+
+test RunsOnToTheNextCase_InASection
+{
+	i32 sum = 0;
+	for (i32 i = 0; i < 3; ++i)
+		switch (i)
+		{
+			case 0: sum += 1;
+			fallthrough;
+			case 1: sum += 10;
+			default: sum += 100;
+		}
+	check(sum == 121);
+	switch (sum)
+	{
+		case 121: sum = 0;
+		fallthrough;
+		case 1: ++sum;
+		default: sum = 7;
+	}
+	check(sum == 1);
+}
+
+test CounterRunsOn : Counter
+{
+	switch (this->count)
+	{
+		case 3: ++this->count;
+		fallthrough;
+		case 4: ++this->count;
+		default: this->count = 0;
+	}
+	check(this->count == 5);
+}

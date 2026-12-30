@@ -38,7 +38,7 @@ public:
 
 test More_8 : testing::Running<More>
 {
-  check(made == 4);
+  check(this->made == 4);
 }
 
 class Doubled : public testing::TestWithParam<i32> {
@@ -48,7 +48,7 @@ public:
 
 test class Doubled_half_Test : public Doubled { public: void TestBody(); };
 suite Doubled_half { generate Cases { testing::addCases<Doubled, Doubled_half_Test>(*this); } }
-test void Doubled_half_Test::TestBody() { check(twice() / 2 == GetParam()); }
+test void Doubled_half_Test::TestBody() { check(this->twice() / 2 == GetParam()); }
 
 private testing::Instances<Doubled> half_Doubled_instances{"half", [] { return testing::Values(1, 2); }};
 

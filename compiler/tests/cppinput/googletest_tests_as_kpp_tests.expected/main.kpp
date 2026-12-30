@@ -81,19 +81,19 @@ test class ShapesTest : public testing::Test {
 
 test ShapesTest_Sides : testing::Running<ShapesTest>
 {
-  check(has_sides(4), "it has ", sides_, "; ", "a square");
-  ++sides_;
-  check(sides_ == 5, "a square");
+  check(this->has_sides(4), "it has ", this->sides_, "; ", "a square");
+  ++this->sides_;
+  check(this->sides_ == 5, "a square");
 }
 
 test ShapesTest_SidesAgain : testing::Running<ShapesTest>
 {
-  check(has_sides(4));
+  check(this->has_sides(4));
 }
 
 test ShapesTest_Skipped : testing::Running<ShapesTest>
 {
-  if (has_sides(4)) {
+  if (this->has_sides(4)) {
     return testing::skip("a square is no triangle");
   }
   fail("not skipped");

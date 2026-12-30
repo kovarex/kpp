@@ -24,8 +24,8 @@ test class ParityTest_TwiceIsEven_Test : public ParityTest { public: void TestBo
 suite ParityTest_TwiceIsEven { generate Cases { testing::addCases<ParityTest, ParityTest_TwiceIsEven_Test>(*this); } }
 test void ParityTest_TwiceIsEven_Test::TestBody()
 {
-  check(is_even(twice_), "of ", GetParam());
-  check(twice_ / 2 == GetParam());
+  check(is_even(this->twice_), "of ", GetParam());
+  check(this->twice_ / 2 == GetParam());
 }
 
 test class ParityTest_NextIsOdd_Test : public ParityTest { public: void TestBody(); };
@@ -61,7 +61,7 @@ test void DrawingTest_Area_Test::TestBody()
 {
   const Shape shape = std::get<1>(GetParam());
   const f32 size = std::get<2>(GetParam());
-  check(filled == std::get<0>(GetParam()));
+  check(this->filled == std::get<0>(GetParam()));
   check(testing::isNear(area(shape == Shape::Circle, size), shape == Shape::Circle ? 3.1416f * size * size : size * size, 0.01f));
 }
 

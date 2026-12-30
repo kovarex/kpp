@@ -1,0 +1,98 @@
+// cppinput: The body of a test with a fixture (GoogleTest's TEST_F, TEST_P and TYPED_TEST) is converted as a function's is: a
+// `switch` gets its `fallthrough;` and loses its last `break;`, a member of the fixture gets its `this->`, a range's adaptors
+// are called.
+// found by Blender (its crazyspace, main and node tests)
+
+class Steps : public testing::Test
+{
+protected:
+  i32 base = 5;
+  std::Vector<i32> all = {1, 2, 3};
+  i32 count(i32 from)
+  {
+    i32 sum = 0;
+    switch (from)
+    {
+      case 0: sum += 1;
+      fallthrough;
+      case 1: sum += 10;
+      default: sum += 100;
+    }
+    return sum;
+  }
+};
+
+test Steps_runsOnToTheNextCase : testing::Running<Steps>
+{
+  i32 sum = 0;
+  for (i32 i = 0; i < 3; ++i)
+    switch (i)
+    {
+      case 0: sum += 1;
+      fallthrough;
+      case 1: sum += 10;
+      default: sum += this->base;
+    }
+  check(sum == 26);
+  check(this->count(0) + this->base == 16);
+}
+
+test Steps_backwards : testing::Running<Steps>
+{
+  i32 expected = 3;
+  for (i32 value : std::reverseView(this->all))
+    check(value == expected--);
+  i32 base = 7; // (hides the fixture's)
+  check(base == 7);
+  check(!HasFailure());
+}
+
+class Given : public testing::TestWithParam<i32>
+{
+protected:
+  i32 more = 1;
+};
+
+test class Given_runsOnToTheNextCase_Test : public Given { public: void TestBody(); };
+suite Given_runsOnToTheNextCase { generate Cases { testing::addCases<Given, Given_runsOnToTheNextCase_Test>(*this); } }
+test void Given_runsOnToTheNextCase_Test::TestBody()
+{
+  i32 sum = 0;
+  switch (GetParam())
+  {
+    case 1: sum += this->more;
+    fallthrough;
+    case 2: sum += 10;
+    default: sum += 100;
+  }
+  check(sum == (GetParam() == 1 ? 11 : 10));
+}
+
+private testing::Instances<Given> Few_Given_instances{"Few", [] { return testing::Values(1, 2); }};
+
+template<typename T>
+class Typed : public testing::Test
+{
+protected:
+  T zero = T();
+};
+
+using Numbers = testing::Types<i32, f64>;
+private using Typed_types = testing::TypedSuite<Numbers>;
+
+test template<typename TypeParam> class Typed_runsOnToTheNextCase_Test : public Typed<TypeParam> { public: using TestFixture = Typed<TypeParam>; void TestBody(); };
+suite Typed_runsOnToTheNextCase { generate Types { testing::addTypes<Typed_runsOnToTheNextCase_Test, Typed_types>(*this); } }
+test template<typename TypeParam> void Typed_runsOnToTheNextCase_Test<TypeParam>::TestBody()
+{
+  TypeParam sum = this->zero;
+  TestFixture::Test *test = this;
+  switch (sizeof(TypeParam))
+  {
+    case 4: sum += 1;
+    fallthrough;
+    case 8: sum += 10;
+    default: sum += 100;
+  }
+  check(sum == TypeParam(sizeof(TypeParam) == 4 ? 11 : 10));
+  check(test != nullptr);
+}

@@ -2488,6 +2488,131 @@ namespace
       return scratch.size() > mark ? static_cast<Decl*>(scratch.back()) : nullptr;
     }
 
+    // The macros of C++ test frameworks before a test's body, and what the body is there: UnitTest++'s, GoogleTest's (a
+    // name with `TEST(Suite, Name)`'s two arguments, _F, _P, TYPED_) and Catch2's (its test's name a text).
+    struct TestMacro
+    {
+      enum Body
+      {
+        Function,    // `void TestBody_Name()`, a function of its own
+        Run,         // `void Run()` of the class FixtureNameHelper, derived from the macro's first argument, the fixture
+        TestBody,    // `void TestBody()` of the class Fixture_Name_Test, derived so
+        TypedTestBody, // of `template<typename TypeParam> class Fixture_Name_Test : public Fixture<TypeParam>`
+      };
+
+      std::string_view name;
+      Body body;
+    };
+    static const TestMacro* testMacro(std::string_view name)
+    {
+      static constexpr TestMacro macros[] = {
+        {"TEST", TestMacro::Function},     {"TEST_FIXTURE", TestMacro::Run},    {"TEST_PARAMETRISED_FIXTURE", TestMacro::Run},
+        {"GTEST_TEST", TestMacro::Function}, {"TEST_F", TestMacro::TestBody},   {"TEST_P", TestMacro::TestBody},
+        {"TYPED_TEST", TestMacro::TypedTestBody}, {"TEST_CASE", TestMacro::Function}, {"TEST_CASE_METHOD", TestMacro::TestBody},
+      };
+      for (const TestMacro& m : macros)
+        if (m.name == name)
+          return &m;
+      return nullptr;
+    }
+
+    // The test at pos, a use of macro and the block after it, as the function that the framework makes of the block, so that
+    // the converter's typed rules reach its statements: a fixture's members are found in it, as the class it is a member of
+    // derives from the fixture. (The converter writes the test out by its text.) False where no block comes after the use.
+    bool parseTest(const TestMacro& macro)
+    {
+      const uint32_t start = pos;
+      advance();
+      const uint32_t arguments = pos + 1;
+      skipBalanced();
+      const Token& last = toks[pos - 2]; // (the test's name, or Catch2's text)
+      if (!at(P::LBrace) || (last.getKind() != TokenKind::Identifier && last.getKind() != TokenKind::String))
+      {
+        restore(start);
+        return false;
+      }
+      const std::string test =
+        last.getKind() == TokenKind::Identifier ? std::string(symbols.name(last.id)) : std::to_string(start);
+      auto named = [&](const std::string& text)
+      {
+        NamePart part;
+        part.symbol = symbols.intern(text);
+        return part;
+      };
+      auto function = [&](const std::string& name)
+      {
+        FunctionDecl* f = decl<FunctionDecl>(start);
+        BuiltinType* voidType = node<BuiltinType>(start);
+        voidType->keyword = Kw::void_;
+        f->returnType = voidType;
+        f->name.parts = makeSpanOf(std::vector<NamePart>{named(name)});
+        f->body = parseBlock();
+        f->declaresTypes = true; // (it may: the body's declarations are the class's or the namespace's, not its)
+        pushDecl(f);
+      };
+      // The fixture's type, the macro's first argument.
+      NamedType* fixture = nullptr;
+      if (macro.body != TestMacro::Function)
+      {
+        const uint32_t block = pos;
+        pos = arguments;
+        fixture = node<NamedType>(pos);
+        if (!parseQualifiedName(fixture->name, true, false) || !at(P::Comma))
+          fixture = nullptr;
+        pos = block;
+      }
+      if (!fixture)
+      {
+        function("TestBody_" + test);
+        return true;
+      }
+      const std::string fixtureName(symbols.name(fixture->name.last().symbol));
+      ClassDecl* c = decl<ClassDecl>(start);
+      c->keyword = Kw::class_;
+      const NamePart name =
+        named(macro.body == TestMacro::Run ? fixtureName + test + "Helper" : fixtureName + "_" + test + "_Test");
+      c->name.parts = makeSpanOf(std::vector<NamePart>{name});
+      c->isDefinition = true;
+      UsingAliasDecl* alias = nullptr;
+      if (macro.body == TestMacro::TypedTestBody)
+      {
+        TemplateParamDecl* parameter = decl<TemplateParamDecl>(start);
+        parameter->name = symbols.intern("TypeParam");
+        setTemplateParams(c, makeSpanOf(std::vector<Decl*>{parameter}));
+        NamedType* argument = node<NamedType>(start);
+        argument->name.parts = makeSpanOf(std::vector<NamePart>{named("TypeParam")});
+        NamePart& of = fixture->name.parts[fixture->name.parts.size() - 1];
+        of.templateArgs = makeSpanOf(std::vector<Node*>{argument});
+        of.hasTemplateArgs = true;
+        alias = decl<UsingAliasDecl>(start); // `using TestFixture = Fixture<TypeParam>;`, its member
+        alias->name = symbols.intern("TestFixture");
+        alias->type = fixture;
+      }
+      c->bases = makeSpanOf(std::vector<ClassDecl::Base>{ClassDecl::Base{fixture, Access::Public, false, false}});
+      Decl* savedParent = currentParent;
+      Access savedAccess = currentAccess;
+      LabelAudience savedAudience = std::exchange(currentAudience, LabelAudience()); // (a label's audience is its class's)
+      uint32_t savedClassName = currentClassName;
+      currentParent = c;
+      currentAccess = Access::Public;
+      currentClassName = name.symbol;
+      const size_t mark = scratch.size();
+      if (alias)
+      {
+        alias->parent = c;
+        pushDecl(alias);
+      }
+      function(macro.body == TestMacro::Run ? "Run" : "TestBody");
+      c->members = makeSpan<Decl*>(mark);
+      checkWhenClash(c);
+      currentParent = savedParent;
+      currentAccess = savedAccess;
+      currentAudience = savedAudience;
+      currentClassName = savedClassName;
+      pushDecl(c);
+      return true;
+    }
+
     // Parses one declaration (possibly producing several Decl nodes, e.g. `int a, b;`) and pushes
     // the results onto scratch.
     // Generated members of a kpp enum: `static const int count`, `static const E values[]`,
@@ -4171,83 +4296,10 @@ namespace
         pushDecl(ns);
         return;
       }
-      // A test, `TEST(Name) { ... }`, `TEST_FIXTURE(Fixture, Name) { ... }`: its body parsed as
-      // UnitTest++ makes it, so that the converter's typed rules reach the statements (the
-      // converter writes the test out by text, as before). A fixture's test is the member
-      // `void Run()` of the class FixtureNameHelper derived from the fixture, whose members it
-      // uses; a TEST (the empty NullFixture's) the function `void TestBody_Name()`.
-      if (!isKpp() && scope == Scope::Namespace && atMacroName() && at(P::LParen, 1) &&
-          (spelling(0) == "TEST" || spelling(0) == "TEST_FIXTURE" || spelling(0) == "TEST_PARAMETRISED_FIXTURE"))
-      {
-        uint32_t save = pos;
-        uint32_t start = pos;
-        bool fixture = spelling(0) != "TEST";
-        advance();
-        uint32_t fixtureToken = pos + 1;
-        skipBalanced();
-        uint32_t nameToken = pos - 2;
-        if (fixture && at(P::LBrace) && toks[nameToken].getKind() == TokenKind::Identifier)
-        {
-          // The fixture's type, from the macro's first argument.
-          uint32_t afterArguments = pos;
-          pos = fixtureToken;
-          NamedType* base = node<NamedType>(pos);
-          bool parsed = parseQualifiedName(base->name, true, false) && at(P::Comma);
-          pos = afterArguments;
-          if (parsed)
-          {
-            ClassDecl* c = decl<ClassDecl>(start);
-            c->keyword = Kw::class_;
-            NamePart classPart;
-            classPart.symbol = symbols.intern(std::string(symbols.name(base->name.last().symbol)) + std::string(symbols.name(toks[nameToken].id)) + "Helper");
-            c->name.parts = makeSpanOf(std::vector<NamePart>{classPart});
-            c->isDefinition = true;
-            ClassDecl::Base b{base, Access::Public, false, false};
-            c->bases = makeSpanOf(std::vector<ClassDecl::Base>{b});
-            Decl* savedParent = currentParent;
-            Access savedAccess = currentAccess;
-            LabelAudience savedAudience = std::exchange(currentAudience, LabelAudience()); // (a label's audience is its class's)
-            uint32_t savedClassName = currentClassName;
-            currentParent = c;
-            currentAccess = Access::Public;
-            currentClassName = classPart.symbol;
-            size_t mark = scratch.size();
-            FunctionDecl* run = decl<FunctionDecl>(start);
-            BuiltinType* voidType = node<BuiltinType>(start);
-            voidType->keyword = Kw::void_;
-            run->returnType = voidType;
-            NamePart runPart;
-            runPart.symbol = symbols.intern("Run");
-            run->name.parts = makeSpanOf(std::vector<NamePart>{runPart});
-            run->body = parseBlock();
-            run->declaresTypes = true; // (it may: the body's declarations are the class's, not its)
-            pushDecl(run);
-            c->members = makeSpan<Decl*>(mark);
-            checkWhenClash(c);
-            currentParent = savedParent;
-            currentAccess = savedAccess;
-            currentAudience = savedAudience;
-            currentClassName = savedClassName;
-            pushDecl(c);
-            return;
-          }
-        }
-        if (at(P::LBrace) && toks[nameToken].getKind() == TokenKind::Identifier)
-        {
-          FunctionDecl* f = decl<FunctionDecl>(start);
-          BuiltinType* voidType = node<BuiltinType>(start);
-          voidType->keyword = Kw::void_;
-          f->returnType = voidType;
-          NamePart part;
-          part.symbol = symbols.intern("TestBody_" + std::string(symbols.name(toks[pos - 2].id)));
-          f->name.parts = makeSpanOf(std::vector<NamePart>{part});
-          f->body = parseBlock();
-          f->declaresTypes = true; // (as Run above)
-          pushDecl(f);
+      // A test of a C++ test framework, in the C++ the converter reads (testMacro): its body.
+      if (!isKpp() && scope == Scope::Namespace && atMacroName() && at(P::LParen, 1))
+        if (const TestMacro* test = testMacro(spelling(0)); test && parseTest(*test))
           return;
-        }
-        restore(save);
-      }
 
       // Macro invocation used as a declaration: MACRO(...) ; or MACRO(...) { ... }
       if (atMacroName() && at(P::LParen, 1) && !(scope == Scope::Class && tok().id == currentClassName))
