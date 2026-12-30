@@ -87,12 +87,13 @@ reports, codegen's included, and nothing written. Codegen is part of it because 
 buildInThisProcess), its output captured instead of printed: kept for the next check, which follows the edit
 incrementally where the compile server can, an edit with errors or a body that does not parse included. An edit
 inside function bodies parses and walks its file again and emits the edited functions again in codegen's kept
-session; a check writes no module's text (`CodegenOptions::assemble`) and, when no declaration changed, checks only
-the class instances made since (`forgetInstanceChecks`). A check stops at the front end's errors when there are any,
-and codegen's show once they are fixed (Driver/FrontEnd.cpp, reportResolve; tests/checkerrors.ps1): codegen's kept
-session is left as it was, and the next check that generates code emits what every edit since changed, so typing
-through an error never generates the whole program. A name declared and never used (a local being typed) is the
-exception: codegen fails at nothing of it, so it runs beside such errors and its own show with them.
+session; a check writes no module's text (`CodegenOptions::assemble`) and checks only the class instances made since
+and those whose checks read what the edit changed (`forgetInstanceChecks`). A check stops at the front end's errors
+when there are any, and codegen's show once they are fixed (Driver/FrontEnd.cpp, reportResolve;
+tests/checkerrors.ps1): codegen's kept session is left as it was, and the next check that generates code emits what
+every edit since changed, so typing through an error never generates the whole program. A name declared and never used
+(a local being typed) is the exception: codegen fails at nothing of it, so it runs beside such errors and its own show
+with them.
 
 The language server keeps a program of its own rather than asking the build's compile server, which is keyed by
 arguments that include `--exe` and serves one client at a time: a check would wait behind a build's clang and link.

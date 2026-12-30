@@ -1,0 +1,97 @@
+// spec: an edit of a constexpr function that only the static_assert of a class template's instance runs, which holds for one value and not for another, is followed by a compile server: the instance's check is asked again, its error shown and taken back as in a build from scratch (docs/compile-speed.md, "What an edit builds again")
+// factorio: none; until 2026-12-30 nothing noted that the check had run the function, and each such edit was a build from scratch ("a function that a constant ran" outside any recorded unit)
+// steps: incremental
+//--- step: the program
+constexpr i32 limit() { return 4; }
+
+template<typename T>
+struct Row
+{
+  static_assert(limit() + i32(sizeof(T)) * 0 == 4, "the limit of a Row is 4");
+
+  T value;
+};
+
+i32 main()
+{
+  Row<i32> row{3};
+  std::println("", row.value);
+  return 0;
+}
+// expect: 3
+//--- step: the function that only the check runs gives another value
+constexpr i32 limit() { return 5; }
+
+template<typename T>
+struct Row
+{
+  static_assert(limit() + i32(sizeof(T)) * 0 == 4, "the limit of a Row is 4");
+
+  T value;
+};
+
+i32 main()
+{
+  Row<i32> row{3};
+  std::println("", row.value);
+  return 0;
+}
+// error: .kpp:6: error: static assertion failed: "the limit of a Row is 4" (5 == 4) (in Row<int32>)
+// log: checks: 1 class instance(s) checked
+//--- step: and the right one, in another way
+constexpr i32 limit() { return 2 + 2; }
+
+template<typename T>
+struct Row
+{
+  static_assert(limit() + i32(sizeof(T)) * 0 == 4, "the limit of a Row is 4");
+
+  T value;
+};
+
+i32 main()
+{
+  Row<i32> row{3};
+  std::println("", row.value);
+  return 0;
+}
+// expect: 3
+// log: checks: 1 class instance(s) checked
+//--- step: another again
+constexpr i32 limit() { return 6; }
+
+template<typename T>
+struct Row
+{
+  static_assert(limit() + i32(sizeof(T)) * 0 == 4, "the limit of a Row is 4");
+
+  T value;
+};
+
+i32 main()
+{
+  Row<i32> row{3};
+  std::println("", row.value);
+  return 0;
+}
+// error: .kpp:6: error: static assertion failed: "the limit of a Row is 4" (6 == 4) (in Row<int32>)
+// log: checks: 1 class instance(s) checked
+//--- step: and the first
+constexpr i32 limit() { return 4; }
+
+template<typename T>
+struct Row
+{
+  static_assert(limit() + i32(sizeof(T)) * 0 == 4, "the limit of a Row is 4");
+
+  T value;
+};
+
+i32 main()
+{
+  Row<i32> row{3};
+  std::println("", row.value);
+  return 0;
+}
+// expect: 3
+// log: checks: 1 class instance(s) checked

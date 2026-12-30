@@ -1110,6 +1110,7 @@ size_t GlobalScope::checkInstanceStaticAsserts(size_t from, size_t after, bool i
     if (!next.empty() && (depth >= Impl::maxInstanceBases || (depth >= 16 && next.size() >= 65536)))
     {
       impl->reportWithoutEnd(impl->shortestNamesFirst(next).front(), "more than " + std::to_string(depth));
+      impl->checksOfAll = true;
       return std::max(from, impl->instanceChecksStanding.load()) + next.size();
     }
     const bool ends = checkClassInstances(from);
@@ -1126,6 +1127,14 @@ auto GlobalScope::Impl::madeOf(const Ty* t, const std::unordered_set<const Decl*
     return false;
   return (t->decl && decls.count(t->decl)) || madeOf(t->inner, decls, depth + 1) ||
          std::any_of(t->args.begin(), t->args.end(), [&](const Ty* a) { return madeOf(a, decls, depth + 1); });
+}
+
+auto GlobalScope::Impl::madeOfLocal(const Ty* t, int depth) -> bool
+{
+  if (!t || depth > 64)
+    return false;
+  return t->kind == TyKind::Lambda || (t->decl && declaredInFunction(t->decl)) || madeOfLocal(t->inner, depth + 1) ||
+         std::any_of(t->args.begin(), t->args.end(), [&](const Ty* a) { return madeOfLocal(a, depth + 1); });
 }
 
 auto GlobalScope::Impl::madeAsWritten(const Ty* t, int depth) -> bool
@@ -1178,7 +1187,22 @@ bool GlobalScope::checkClassInstances(size_t& from)
   // they reported stands too, outside any walk (kovarex, 2026-11-18: each language-server check checked all of the
   // game's again, 0.15 s).
   from = std::max(from, impl->instanceChecksStanding.load());
-  const std::vector<const Ty*> instances = impl->types.instancesLookedInto(from);
+  const bool partly = std::exchange(impl->checksPartly, false);
+  std::vector<const Ty*> instances;            // those that an edit has checked again, then those looked into since
+  std::vector<Impl::InstanceChecks*> records;  // each one's (null where nothing is recorded: in a build in its own process)
+  for (Impl::InstanceChecks* c : std::exchange(impl->checkedAgain, {}))
+  {
+    c->again = false;
+    instances.insert(instances.end(), c->instances.begin(), c->instances.end());
+    records.resize(instances.size(), c);
+  }
+  const std::vector<const Ty*> since = impl->types.instancesLookedInto(from);
+  for (const Ty* t : since)
+  {
+    instances.push_back(t);
+    records.push_back(recordingDependencies && t->decl ? impl->checksOf(t) : nullptr);
+  }
+  impl->checksOfAll = impl->checksOfAll || !recordingDependencies;
   // An instance made of a class, an enumeration or a closure that a compile server's edit took out (Impl::takenOut: `Box<Small>`
   // of the Small that the edit adding a base to it made again, the old closure's `Box<__lambda_1a806dfe_0>` beside the new
   // one's), which the type table keeps and a build from scratch never makes: none of it is checked. (Until 2026-12-19 the
@@ -1191,16 +1215,39 @@ bool GlobalScope::checkClassInstances(size_t& from)
     std::lock_guard lock(impl->takenOutMutex);
     takenOut = impl->takenOut;
   }
-  // What the declarations of each class template write that its instances are checked in, found once: most have none.
-  std::unordered_map<const Decl*, std::vector<Impl::WrittenPart>> written;
+  // What the declarations of each class template write that its instances are checked in, found once: most have none. (What that reads,
+  // each of them has read.)
+  struct Written
   {
-    std::vector<std::pair<Decl*, std::vector<Impl::WrittenPart>*>> classes;
-    for (const Ty* cls : instances)
-      if (Decl* c = cls->decl; c && c->file && !c->file->isImported)
-        if (auto [it, first] = written.try_emplace(c); first)
-          classes.push_back({c, &it->second});
+    std::vector<Impl::WrittenPart> parts;
+    std::vector<Impl::InstanceChecks*> by;
+  };
+  std::unordered_map<const Decl*, Written> written;
+  {
+    std::vector<std::pair<Decl*, Written*>> classes;
+    for (size_t i = 0; i < instances.size(); ++i)
+      if (Decl* c = instances[i]->decl; c && c->file && !c->file->isImported)
+      {
+        auto [it, first] = written.try_emplace(c);
+        Written& w = it->second;
+        if (first)
+          classes.push_back({c, &w});
+        if (records[i] && (w.by.empty() || w.by.back() != records[i]))
+          w.by.push_back(records[i]);
+      }
     parallelFor(classes.size(), unsigned(std::min<size_t>(std::max(1u, std::thread::hardware_concurrency()), std::max<size_t>(1, classes.size() / 256))),
-                [&](size_t i) { *classes[i].second = impl->writtenThroughArguments(classes[i].first); });
+                [&](size_t i)
+    {
+      Written& w = *classes[i].second;
+      Dependencies reads;
+      {
+        const RecordReads into(w.by.empty() ? nullptr : &reads);
+        w.parts = impl->writtenThroughArguments(classes[i].first);
+      }
+      DependencyList list = reads.list.unpacked();
+      for (Impl::InstanceChecks* c : w.by)
+        c->deps.add(list);
+    });
   }
   // The static_asserts among c's members, under the arguments of its instance.
   auto checkAsserts = [&](const Ty* instance, Decl* c, Span<Decl*> members)
@@ -1241,10 +1288,10 @@ bool GlobalScope::checkClassInstances(size_t& from)
     // What it writes through its arguments: the types its declarations name, their access, the arguments they give templates.
     auto checkWritten = [&](Decl* c)
     {
-      if (auto it = written.find(c); it != written.end() && !it->second.empty())
+      if (auto it = written.find(c); it != written.end() && !it->second.parts.empty())
       {
-        impl->checkInstanceDeclarations(cls, c, it->second);
-        impl->checkInstanceNames(cls, c, it->second);
+        impl->checkInstanceDeclarations(cls, c, it->second.parts);
+        impl->checkInstanceNames(cls, c, it->second.parts);
       }
     };
     // An instance's enumeration (design.md 8.4): its members are declarations as a class's are.
@@ -1303,16 +1350,48 @@ bool GlobalScope::checkClassInstances(size_t& from)
   // (An endless chain of bases, `struct G : G<N + 1>`, whose limit directBases says, is an error of its own: the checks end with the
   // instances there are, and what those looked into, further links of the chain, is not checked.)
   std::atomic<bool> endless{false}, basesEndless{false};
-  parallelFor(instances.size(), threads, [&](size_t i)
+  auto check = [&](const Ty* cls)
   {
     if (endless.load(std::memory_order_relaxed))
       return;
     const uint64_t bases = Impl::endlessBases;
-    if (meetsBound(instances[i]))
+    if (meetsBound(cls))
       endless.store(true, std::memory_order_relaxed);
     if (Impl::endlessBases != bases)
       basesEndless.store(true, std::memory_order_relaxed);
+  };
+  // Where what they read is recorded, a thread that has checked an instance goes on with the next one of its record: most of what the
+  // instances of a class read is the same, and is noted once then. Each place of the list leads a thread to its record, to help with what
+  // is left there: a class whose checks take long holds up no more than one of them does.
+  for (size_t i = 0; i < instances.size(); ++i)
+    if (records[i])
+      records[i]->asked.push_back(instances[i]);
+  parallelFor(instances.size(), threads, [&](size_t i)
+  {
+    Impl::InstanceChecks* const record = records[i];
+    if (!record)
+      return check(instances[i]);
+    size_t k = record->taken.fetch_add(1, std::memory_order_relaxed);
+    if (k >= record->asked.size())
+      return;
+    const RecordReads reads(&record->deps); // (what they report stays each instance's)
+    for (; k < record->asked.size(); k = record->taken.fetch_add(1, std::memory_order_relaxed))
+      check(record->asked[k]);
   });
+  for (Impl::InstanceChecks* record : records)
+    if (record)
+    {
+      record->asked = {};
+      record->taken.store(0, std::memory_order_relaxed);
+    }
+  if (partly && (endless || basesEndless))
+  {
+    // (which of them are told of depends on all that there are)
+    impl->checkAllInstancesAgain();
+    return checkClassInstances(from = 0);
+  }
+  if (endless || basesEndless)
+    impl->checksOfAll = true;
   if (endless)
   {
     // One by one then, the shortest names first, up to the first that meets it: the same errors whatever the threads came to.
@@ -1333,7 +1412,7 @@ bool GlobalScope::checkClassInstances(size_t& from)
       impl->reportWithoutEnd(*first, "too");
     }
   }
-  from += instances.size();
+  from += since.size();
   impl->instanceChecksStanding = from;
   impl->instancesChecked += instances.size();
   return !endless && !basesEndless;
@@ -1341,19 +1420,109 @@ bool GlobalScope::checkClassInstances(size_t& from)
 
 size_t GlobalScope::instancesChecked() const { return impl->instancesChecked.load(); }
 
-void GlobalScope::forgetChecksOfTakenOut()
+void GlobalScope::forgetInstanceChecks()
 {
+  if (impl->checksOfAll || !recordingDependencies)
+    return impl->checkAllInstancesAgain();
+  impl->checksPartly = true;
+  // The instances that edits took out of the tables since the last call: what one of them reads is no longer found (invalidateReaders),
+  // so a check that asked for it asks again, and has it made again.
+  std::unordered_set<const void*> dropped;
+  for (size_t& n = impl->droppedInstancesKnown; n < impl->droppedInstances.size(); ++n)
+    dropped.insert(impl->droppedInstances[n].get());
+  for (size_t& n = impl->droppedClassesKnown; n < impl->droppedClasses.size(); ++n)
+    dropped.insert(impl->droppedClasses[n].get());
+  // (Until 2026-12-24 an instance's error stayed when an edit of another file had made it right.)
+  std::unordered_set<const Ty*> wrong;
+  {
+    std::lock_guard lock(impl->checkerErrorsMutex);
+    for (const auto& [cls, errors] : impl->classInstanceErrors)
+      wrong.insert(cls);
+  }
+  if (!dropped.empty() || !wrong.empty())
+    impl->checkAgainWhere([&](Impl::InstanceChecks& c)
+    {
+      if (!wrong.empty() && std::any_of(c.instances.begin(), c.instances.end(), [&](const Ty* t) { return wrong.count(t) != 0; }))
+        return true;
+      if (!dropped.empty())
+        for (auto [kind, what] : c.deps.list.uses())
+          if ((kind == USE_Instance || kind == USE_ClassInstance) && dropped.count(what))
+            return true;
+      return false;
+    });
   std::unordered_set<const Decl*> takenOut;
+  bool takenSince = false; // (since the last call)
   {
     std::lock_guard lock(impl->takenOutMutex);
-    if (impl->takenOut.size() == impl->takenOutForgotten)
-      return; // (nothing since the last call)
-    impl->takenOutForgotten = impl->takenOut.size();
-    takenOut = impl->takenOut;
+    takenSince = std::exchange(impl->takenOutForgotten, impl->takenOut.size()) != impl->takenOut.size();
+    if (takenSince || !impl->checkedAgain.empty())
+      takenOut = impl->takenOut;
   }
+  if (impl->checkedAgain.empty() && !takenSince)
+    return;
+  std::unordered_set<const Ty*> again;
+  bool gone = false;
+  for (Impl::InstanceChecks* c : impl->checkedAgain)
+  {
+    c->deps.list = {};
+    again.insert(c->instances.begin(), c->instances.end());
+    // (one made of what an edit took out is checked no more: checkClassInstances)
+    std::erase_if(c->instances, [&](const Ty* t) { return Impl::madeOf(t, takenOut); });
+    gone = gone || c->instances.empty();
+  }
+  if (gone)
+  {
+    std::erase_if(impl->checkedAgain, [](const Impl::InstanceChecks* c) { return c->instances.empty(); });
+    std::erase_if(impl->newestChecks, [](const auto& newest) { return newest.second->instances.empty(); });
+    std::erase_if(impl->instanceChecks, [](const auto& c) { return c->instances.empty(); });
+  }
+  // What they reported goes, and the asserts they left to the code generator's layouts (`static_assert(sizeof(T) <= 8)` of a class): the
+  // checks leave them again, for the instances there are now. Until 2026-12-15 they stayed, and of an instance's two the code generator
+  // took the first, the old one: a class whose head an edit changed, made again under its name, was checked as the old class, SILENTLY:
+  // `Box<Small>` built, its assert of 8 bytes at most passed, after a base of 16 bytes was added to Small, where a build from scratch
+  // fails (found by the edit fuzzer, seed 159, library/atomic_ref, as a missing error:
+  // kpp/server_class_instance_s_static_assert_follows_its_argument_s_new_base).
   std::lock_guard lock(impl->checkerErrorsMutex);
-  std::erase_if(impl->layoutAsserts,
-                [&](const Impl::LayoutAssert& a) { return a.ofInstanceCheck && Impl::madeOf(a.instanceTy, takenOut); });
+  std::erase_if(impl->layoutAsserts, [&](const Impl::LayoutAssert& a)
+                { return a.ofInstanceCheck && (again.count(a.instanceTy) || (takenSince && Impl::madeOf(a.instanceTy, takenOut))); });
+  std::erase_if(impl->classInstanceErrors, [&](const auto& found) { return again.count(found.first) != 0; });
+}
+
+// Has the class instances checked again by the next checks whose record `changed` says yes to.
+auto GlobalScope::Impl::checkAgainWhere(const std::function<bool(InstanceChecks&)>& changed) -> void
+{
+  constexpr size_t part = 64;
+  std::vector<std::vector<InstanceChecks*>> found((instanceChecks.size() + part - 1) / part);
+  parallelFor(found.size(), std::max(1u, std::thread::hardware_concurrency()), [&](size_t i)
+  {
+    for (size_t k = i * part, end = std::min(instanceChecks.size(), (i + 1) * part); k < end; ++k)
+      if (InstanceChecks& c = *instanceChecks[k]; !c.again && changed(c))
+      {
+        c.again = true;
+        found[i].push_back(&c);
+      }
+  });
+  for (const std::vector<InstanceChecks*>& some : found)
+    checkedAgain.insert(checkedAgain.end(), some.begin(), some.end());
+}
+
+// Has every class instance checked again by the next checks, as if none had been.
+auto GlobalScope::Impl::checkAllInstancesAgain() -> void
+{
+  instanceChecksStanding = 0;
+  instanceChecks.clear();
+  newestChecks.clear();
+  checkedAgain.clear();
+  checksPartly = checksOfAll = false;
+  droppedInstancesKnown = droppedInstances.size();
+  droppedClassesKnown = droppedClasses.size();
+  {
+    std::lock_guard lock(takenOutMutex);
+    takenOutForgotten = takenOut.size();
+  }
+  std::lock_guard lock(checkerErrorsMutex);
+  std::erase_if(layoutAsserts, [](const LayoutAssert& a) { return a.ofInstanceCheck; });
+  classInstanceErrors.clear();
 }
 
 void GlobalScope::takeOut(const std::unordered_set<Node*>& nodes)
@@ -1364,12 +1533,6 @@ void GlobalScope::takeOut(const std::unordered_set<Node*>& nodes)
       impl->takenOut.insert(static_cast<const Decl*>(n));
 }
 
-bool GlobalScope::hasInstanceErrors()
-{
-  std::lock_guard lock(impl->checkerErrorsMutex);
-  return !impl->classInstanceErrors.empty();
-}
-
 void GlobalScope::layoutAssertFailed() { impl->layoutAssertsFail = true; }
 
 std::string GlobalScope::undecidedInstanceError(bool layoutsToo)
@@ -1378,7 +1541,12 @@ std::string GlobalScope::undecidedInstanceError(bool layoutsToo)
   // (The initializers that constants read are checked once the edit's code is generated, as in a build from scratch: rebuildModules.
   // Checked here, before it, one was who first asked for an instance that only its evaluation runs, and the error of a static_assert in
   // that one named the place, "asked for at limits.kpp:13": spec kpp/server_error_in_an_instance_that_only_a_constant_runs.)
+  const bool partly = impl->checksPartly;
   checkInstanceStaticAsserts(0, 0, false);
+  // (with KPP_CHECK_BARRIER, the specification's runs, all are checked again too, and compared)
+  static const bool compared = std::getenv("KPP_CHECK_BARRIER") != nullptr;
+  if (partly && compared)
+    impl->compareInstanceChecks(*this);
   std::vector<const Ty*> found;
   std::vector<Impl::LayoutAssert> asserts;
   {
@@ -1417,6 +1585,8 @@ std::string GlobalScope::undecidedInstanceError(bool layoutsToo)
     Impl::TypeContext ctx{c->ownScope ? c->ownScope : impl->lexicalScopeOf(c), &params, subst.empty() ? nullptr : &subst,
                           c->file ? c->file->tokens : nullptr, c->file ? c->file->text : std::string_view()};
     Impl::TokenScope tokenScope(ctx.tokens, ctx.text);
+    Dependencies dropped; // (asked at each edit: what it reads is no unit's, nor outside of all)
+    const RecordReads into(&dropped);
     holds[i] = impl->constCondition(asserts[i].decl->cond, ctx, 0) == std::optional<bool>(true);
   });
   for (size_t i = 0; i < asserts.size(); ++i)
@@ -1442,19 +1612,57 @@ std::vector<const Ty*> GlobalScope::askedByNoWalk(const std::vector<const Ty*>& 
   return found;
 }
 
-void GlobalScope::forgetInstanceChecks()
+// What the checks of the class instances say, some of them checked again for an edit, is what they say when all are checked again: an error
+// of kpp's where it is not. The records stay as they were, so that the next edit is followed as in a build without the comparison.
+auto GlobalScope::Impl::compareInstanceChecks(GlobalScope& global) -> void
 {
-  impl->instanceChecksStanding = 0;
-  // So are the asserts they left to the code generator's layouts (`static_assert(sizeof(T) <= 8)` of a class): the checks
-  // leave them again, for the instances there are now. Until 2026-12-15 they stayed, and of an instance's two the code
-  // generator took the first, the old one: a class whose head an edit changed, made again under its name, was checked as the
-  // old class, SILENTLY: `Box<Small>` built, its assert of 8 bytes at most passed, after a base of 16 bytes was added to
-  // Small, where a build from scratch fails (found by the edit fuzzer, seed 159, library/atomic_ref, as a missing error:
-  // kpp/server_class_instance_s_static_assert_follows_its_argument_s_new_base).
-  std::lock_guard lock(impl->checkerErrorsMutex);
-  std::erase_if(impl->layoutAsserts, [](const Impl::LayoutAssert& a) { return a.ofInstanceCheck; });
-  // (and what they found: until 2026-12-24 an instance's error stayed when an edit of another file had made it right)
-  impl->classInstanceErrors.clear();
+  struct Said
+  {
+    std::map<const Ty*, std::multiset<std::string>> errors;
+    std::multiset<std::pair<const Ty*, const Decl*>> asserts;
+    size_t instances = 0;
+  };
+  auto said = [&]
+  {
+    Said out;
+    std::lock_guard lock(checkerErrorsMutex);
+    for (const auto& [cls, errors] : classInstanceErrors)
+      for (const CheckerError& e : errors)
+        out.errors[cls].insert(e.text());
+    for (const LayoutAssert& a : layoutAsserts)
+      if (a.ofInstanceCheck)
+        out.asserts.insert({a.instanceTy, a.decl});
+    out.instances = types.instancesLookedInto(0).size();
+    return out;
+  };
+  const Said kept = said();
+  auto records = std::move(instanceChecks);
+  auto newest = std::move(newestChecks);
+  const bool all = checksOfAll;
+  const size_t checked = instancesChecked;
+  checkAllInstancesAgain();
+  global.checkInstanceStaticAsserts(0, 0, false);
+  const Said now = said();
+  instanceChecks = std::move(records);
+  newestChecks = std::move(newest);
+  checksOfAll = all;
+  instancesChecked = checked;
+  std::string other = kept.instances != now.instances ? std::to_string(now.instances - kept.instances) + " further instances looked into" : std::string();
+  auto differs = [&](const auto& these, const auto& those, const char* which)
+  {
+    for (const auto& [cls, what] : these)
+      if (auto it = those.find(cls); it == those.end() || it->second != what)
+        other = types.toString(cls, &symbols) + which;
+  };
+  differs(kept.errors, now.errors, ", an error of which stays");
+  differs(now.errors, kept.errors, ", an error of which is missing");
+  for (const auto* list : {&kept.asserts, &now.asserts})
+    for (const auto& a : *list)
+      if (kept.asserts.count(a) != now.asserts.count(a))
+        other = types.toString(a.first, &symbols) + ", an assert of which is left to the layouts " +
+                (kept.asserts.count(a) > now.asserts.count(a) ? "no more" : "now");
+  if (!other.empty())
+    std::fprintf(stderr, "error: KPP_CHECK_BARRIER: an edit's checks of some class instances are not those of all: %s (kpp's error)\n", other.c_str());
 }
 
 std::vector<std::string> GlobalScope::checkerErrors(size_t instancesChecked, const std::vector<std::string>& codegenErrors)
@@ -8395,6 +8603,8 @@ bool GlobalScope::invalidateReaders(const std::vector<ChangedName>& changed, con
           reads(*deps, true) || (!typedAgain.empty() && typedAgain.count(d)) || (!enumerations.empty() && enumerations.count(d)))
         reading[i].push_back(d);
   });
+  // So are the checks of the class instances, once the walks are done (forgetInstanceChecks).
+  impl->checkAgainWhere([&](Impl::InstanceChecks& c) { return reads(c.deps, true); });
   if (!ran.empty() || !lists.empty() || !types.empty() || !deduced.empty() || names.any())
   {
     std::unordered_set<const void*> walkedAgain;
@@ -8953,6 +9163,11 @@ void GlobalScope::Impl::eachRecord(const std::function<void(Dependencies&)>& fn)
     std::lock_guard lock(shard.mutex);
     for (auto& [key, inst] : shard.classes)
       fn(inst->deps);
+  });
+  forEachParallel((instanceChecks.size() + 63) / 64, [&](size_t c)
+  {
+    for (size_t k = c * 64, end = std::min(instanceChecks.size(), k + 64); k < end; ++k)
+      fn(instanceChecks[k]->deps);
   });
   std::lock_guard lock(relationScopesMutex);
   for (const Scope* s : relationScopes)

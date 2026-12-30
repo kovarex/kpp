@@ -247,7 +247,7 @@
     std::string instance;
     const FunctionDecl* inFunction = nullptr;                      // the instance's function body it is in: counts if emitted
     const void* unit = nullptr;                                    // the unit that met it (reportingUnit)
-    bool ofInstanceCheck = false;                                  // met by checkInstanceStaticAsserts (forgetInstanceChecks)
+    bool ofInstanceCheck = false;                                  // met by checkInstanceStaticAsserts, and forgotten with that check
     const Ty* instanceTy = nullptr;                                // the class instance it checked then
   };
   std::vector<LayoutAssert> layoutAsserts;                          // (under checkerErrorsMutex) for the code generator
@@ -257,7 +257,7 @@
   // that body, errors once the code generator emits it (GlobalScope::copyUsed).
   std::unordered_map<const FunctionDecl*, std::vector<CheckerError>> instanceAssertErrors;
   // (under checkerErrorsMutex) What the check of a class template's instance found (GlobalScope::checkClassInstances), by the
-  // instance: forgotten when the instances are checked again (forgetInstanceChecks). No walk's, which would take it back.
+  // instance: forgotten when the instance is checked again (forgetInstanceChecks). No walk's, which would take it back.
   std::unordered_map<const Ty*, std::vector<CheckerError>> classInstanceErrors;
   // (under checkerErrorsMutex) Names a template instance's function body uses that its arguments'
   // lookup does not find either, by that body: errors once the code generator emits it.
@@ -1966,10 +1966,43 @@
     return slot.get();
   }
   // How many class instances (TypeTable::classInstances, in the order made) have had their static_asserts and overrides
-  // checked (checkInstanceStaticAsserts) with the answers still standing: a compile server's edit that cannot change
-  // them keeps the count, any other forgets it (GlobalScope::forgetInstanceChecks), and those made since are checked.
+  // checked (checkInstanceStaticAsserts): the next checks are of those made since, and of those in checkedAgain.
   std::atomic<size_t> instanceChecksStanding{0};
   std::atomic<size_t> instancesChecked{0}; // (GlobalScope::instancesChecked)
+  // In a compile server, what the checks of up to `most` instances of one class or enumeration read. An edit has them checked again where
+  // that is something it changes (invalidateReaders), an instance that it took out, or where one of them found an error
+  // (forgetInstanceChecks). (Until 2026-12-30 an edit of any declaration had every instance checked again, 36,670 in a program of 4,600 files:
+  // 17 of the 180 ms of one that adds a function.)
+  struct InstanceChecks
+  {
+    static constexpr size_t most = 32;
+    Dependencies deps; // (in no program's index of askers: no instance stays because a check asked for it)
+    std::vector<const Ty*> instances;
+    bool again = false; // (in checkedAgain)
+    // While the checks run (GlobalScope::checkClassInstances): those of them that are asked now, and how many of these a thread has taken.
+    std::vector<const Ty*> asked;
+    std::atomic<size_t> taken{0};
+  };
+  std::vector<std::unique_ptr<InstanceChecks>> instanceChecks;
+  std::unordered_map<const Decl*, InstanceChecks*> newestChecks; // the one that the next instance of a class goes into (checksOf)
+  std::vector<InstanceChecks*> checkedAgain;
+  bool checksPartly = false; // the next checks are an edit's, of some of the instances
+  bool checksOfAll = false;  // the next edit has every instance checked again: some were checked with nothing recorded
+  size_t droppedInstancesKnown = 0, droppedClassesKnown = 0; // how many droppedInstances and droppedClasses there were at the last edit's
+  // The record that instance's check goes into. One made of a closure or a class that a function declares has its own, and goes with it when
+  // an edit of that function takes the closure out.
+  InstanceChecks* checksOf(const Ty* instance)
+  {
+    InstanceChecks* own = nullptr;
+    InstanceChecks*& newest = madeOfLocal(instance) ? own : newestChecks[instance->decl];
+    if (!newest || newest->instances.size() >= InstanceChecks::most)
+      newest = instanceChecks.emplace_back(std::make_unique<InstanceChecks>()).get();
+    newest->instances.push_back(instance);
+    return newest;
+  }
+  void checkAgainWhere(const std::function<bool(InstanceChecks&)>& changed);
+  void checkAllInstancesAgain();
+  void compareInstanceChecks(GlobalScope& global);
   std::atomic<bool> layoutAssertsFail{false}; // GlobalScope::layoutAssertFailed
   // GlobalScope::indexVersion: one more for each edit's indexing or unindexing of declarations.
   uint64_t indexVersion = 0;
@@ -2111,7 +2144,7 @@
   // finds nothing (wasTakenOut). Nor is an instance made of one checked (checkClassInstances).
   std::mutex takenOutMutex;
   std::unordered_set<const Decl*> takenOut; // (under takenOutMutex)
-  size_t takenOutForgotten = 0;             // (under takenOutMutex) how many there were at the last forgetChecksOfTakenOut
+  size_t takenOutForgotten = 0;             // (under takenOutMutex) how many there were at the last forgetInstanceChecks
   // What a body made anew for its arguments declares as it is written: the closures' types that the walk of a template gives its
   // lambdas (a function template, a generic lambda, the body of a `for constexpr`), and the classes and enumerations of such a
   // loop's body (a closure's Ty, a class's or an enumeration's declaration; under writtenTypesMutex). The program makes none of
@@ -2255,7 +2288,7 @@
   std::vector<const void*> environmentAnswers(const LocalStack& locals, LambdaExpr* l, bool& known);
   void toldStand(DecidedAnew& anew);
   // Each unit's record of what it read, on the machine's threads: the walks' and the declared types', the instances', the class
-  // instances' and the scopes' relations.
+  // instances' and the scopes' relations, and those of the class instances' checks.
   void eachRecord(const std::function<void(Dependencies&)>& fn);
   // The static locals of copies that keep the types of the nodes copied, each with the variable it is (GlobalScope::sharedLocalOf).
   std::mutex sharedLocalsMutex;

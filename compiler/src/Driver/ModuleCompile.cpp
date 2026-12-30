@@ -1357,8 +1357,8 @@ void runCodegen(Build& build)
   // access on a non-class object" came before "E has no member 'str'").
   std::unordered_set<std::string> said;
   size_t checkerErrors = reportCheckerErrors(global, true, cg.instanceAssertsChecked, &said, cg.errors);
-  // (a compile server's rebuild: the class instances it checked, those made since the last build unless an edit could change what
-  // the others' checks say, GlobalScope::forgetInstanceChecks)
+  // (a compile server's rebuild: the class instances it checked, those made since the last build and those whose checks read what
+  // the edit changed, GlobalScope::forgetInstanceChecks)
   if (rebuilt)
     logBuildNote("checks: " + std::to_string(global.instancesChecked() - build.instancesCheckedBefore) + " class instance(s) checked");
   // A failure in the test runner's own text (`<tests>.kpp`) beside the checker's errors follows from one of them: its

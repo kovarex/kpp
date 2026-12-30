@@ -1,0 +1,223 @@
+// spec: a function template's instance that a class instance's static_assert runs, and that a function asked for as well, is the assert's alone once that function asks for it no longer: a nearer overload of what it calls, put in by a later edit, has the static_assert asked again, as in a build from scratch (docs/compile-speed.md, "What an edit builds again")
+// factorio: none; found writing the records of what the checks of the class instances read: such an instance goes with the function that asked for it, and the check that ran it must be noted as one that ran a dropped one
+// steps: incremental
+//--- step: main asks for weighedAs<Item> as the check of Row<Item> does
+struct Item
+{
+  static constexpr i32 ONE = 1;
+  i32 n = 1;
+};
+
+constexpr i32 weighed(i64 n) { return i32(n) + 3; }
+
+template<typename T>
+constexpr i32 weighedAs()
+{
+  return weighed(T::ONE);
+}
+
+template<typename T>
+struct Row
+{
+  static_assert(weighedAs<T>() == 4, "a Row's items weigh 4");
+
+  T value;
+};
+
+i32 main()
+{
+  Row<Item> row;
+  std::println("", row.value.n, " ", weighedAs<Item>());
+  return 0;
+}
+// expect: 1 4
+//--- step: main does no longer
+struct Item
+{
+  static constexpr i32 ONE = 1;
+  i32 n = 1;
+};
+
+constexpr i32 weighed(i64 n) { return i32(n) + 3; }
+
+template<typename T>
+constexpr i32 weighedAs()
+{
+  return weighed(T::ONE);
+}
+
+template<typename T>
+struct Row
+{
+  static_assert(weighedAs<T>() == 4, "a Row's items weigh 4");
+
+  T value;
+};
+
+i32 main()
+{
+  Row<Item> row;
+  std::println("", row.value.n);
+  return 0;
+}
+// expect: 1
+// log: checks: 0 class instance(s) checked
+//--- step: a nearer overload of what weighedAs<Item> calls
+struct Item
+{
+  static constexpr i32 ONE = 1;
+  i32 n = 1;
+};
+
+constexpr i32 weighed(i64 n) { return i32(n) + 3; }
+constexpr i32 weighed(i32 n) { return n + 4; }
+
+template<typename T>
+constexpr i32 weighedAs()
+{
+  return weighed(T::ONE);
+}
+
+template<typename T>
+struct Row
+{
+  static_assert(weighedAs<T>() == 4, "a Row's items weigh 4");
+
+  T value;
+};
+
+i32 main()
+{
+  Row<Item> row;
+  std::println("", row.value.n);
+  return 0;
+}
+// error: .kpp:19: error: static assertion failed: "a Row's items weigh 4" (5 == 4) (in Row<Item>)
+// log: checks: 1 class instance(s) checked
+//--- step: it gives the right weight
+struct Item
+{
+  static constexpr i32 ONE = 1;
+  i32 n = 1;
+};
+
+constexpr i32 weighed(i64 n) { return i32(n) + 3; }
+constexpr i32 weighed(i32 n) { return n * 4; }
+
+template<typename T>
+constexpr i32 weighedAs()
+{
+  return weighed(T::ONE);
+}
+
+template<typename T>
+struct Row
+{
+  static_assert(weighedAs<T>() == 4, "a Row's items weigh 4");
+
+  T value;
+};
+
+i32 main()
+{
+  Row<Item> row;
+  std::println("", row.value.n);
+  return 0;
+}
+// expect: 1
+// log: checks: 1 class instance(s) checked
+//--- step: main asks for it again
+struct Item
+{
+  static constexpr i32 ONE = 1;
+  i32 n = 1;
+};
+
+constexpr i32 weighed(i64 n) { return i32(n) + 3; }
+constexpr i32 weighed(i32 n) { return n * 4; }
+
+template<typename T>
+constexpr i32 weighedAs()
+{
+  return weighed(T::ONE);
+}
+
+template<typename T>
+struct Row
+{
+  static_assert(weighedAs<T>() == 4, "a Row's items weigh 4");
+
+  T value;
+};
+
+i32 main()
+{
+  Row<Item> row;
+  std::println("", row.value.n, " ", weighedAs<Item>());
+  return 0;
+}
+// expect: 1 4
+// log: checks: 0 class instance(s) checked
+//--- step: main does not, and the overload is wrong
+struct Item
+{
+  static constexpr i32 ONE = 1;
+  i32 n = 1;
+};
+
+constexpr i32 weighed(i64 n) { return i32(n) + 3; }
+constexpr i32 weighed(i32 n) { return n + 4; }
+
+template<typename T>
+constexpr i32 weighedAs()
+{
+  return weighed(T::ONE);
+}
+
+template<typename T>
+struct Row
+{
+  static_assert(weighedAs<T>() == 4, "a Row's items weigh 4");
+
+  T value;
+};
+
+i32 main()
+{
+  Row<Item> row;
+  std::println("", row.value.n);
+  return 0;
+}
+// error: .kpp:19: error: static assertion failed: "a Row's items weigh 4" (5 == 4) (in Row<Item>)
+// log: checks: 1 class instance(s) checked
+//--- step: the overload is taken out
+struct Item
+{
+  static constexpr i32 ONE = 1;
+  i32 n = 1;
+};
+
+constexpr i32 weighed(i64 n) { return i32(n) + 3; }
+
+template<typename T>
+constexpr i32 weighedAs()
+{
+  return weighed(T::ONE);
+}
+
+template<typename T>
+struct Row
+{
+  static_assert(weighedAs<T>() == 4, "a Row's items weigh 4");
+
+  T value;
+};
+
+i32 main()
+{
+  Row<Item> row;
+  std::println("", row.value.n);
+  return 0;
+}
+// expect: 1
+// log: checks: 1 class instance(s) checked

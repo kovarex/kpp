@@ -608,12 +608,12 @@ public:
   // initializersToo: false, the class instances alone.
   size_t checkInstanceStaticAsserts(size_t from = 0, size_t after = 0, bool initializersToo = true);
   bool checkClassInstances(size_t& from); // (its part for the class instances alone; false: one of them has no end)
-  // A compile server's edit that may change what the class instances' static_asserts and overrides say (a changed
-  // declaration, layout or name, a body the evaluator may have run, an instance checked again): every
-  // instance is checked again by the next checkInstanceStaticAsserts. Without it, those checked keep their answers.
+  // A compile server's edit, its walks done: the class instances whose static_asserts and overrides it may have changed the answers of are
+  // checked again by the next checkInstanceStaticAsserts, those whose checks read what it changes (invalidateReaders found them) or asked
+  // for an instance that it took out, and those with an error, whose place it may have moved. What the checks of the instances made of a
+  // closure, a class or an enumeration that it took out left to the code generator's layouts goes (an instance made of the new body's
+  // closure, under the same name, has its own). The other instances' checks keep their answers.
   void forgetInstanceChecks();
-  // Whether the check of a class template's instance found an error.
-  bool hasInstanceErrors();
   // A compile server's edit: no walk records which class template's instances it looks into, so one that nothing looks into any
   // more is checked with the others, and what is wrong in it may be no error of the program. The name of an instance whose
   // check finds an error and that no walk asks for, of which a build from scratch alone can tell; empty when
@@ -627,10 +627,6 @@ public:
   // server's log says how many a build checked (the language server's edit loop counts them, so that a build that checks every
   // instance again shows).
   size_t instancesChecked() const;
-  // A compile server's edit that changed nothing the instances' checks read: what those of the instances made of a closure, a
-  // class or an enumeration that edits took out left to the code generator's layouts goes (an instance made of the new body's
-  // closure, under the same name, has its own). The other instances' checks keep their answers.
-  void forgetChecksOfTakenOut();
   // The nodes of code that a compile server's edit replaced or took out: the classes, enumerations and closures that they declare
   // are out of the program.
   void takeOut(const std::unordered_set<Node*>& nodes);
