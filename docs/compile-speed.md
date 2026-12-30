@@ -623,7 +623,8 @@ An edit of a few names does not open every unit's list, of which a large program
 has 32 bits beside it, one for each name or declaration in it, hashed, and the search for the readers of a change
 opens only the lists whose bits meet the change's, on all of the server's threads. The instances are listed by the
 file that their bodies are copied from as well: which of them hold an edited body, take their tokens' new places or
-are checked again is asked of a changed file's alone.
+are checked again is asked of a changed file's alone. Most of these loops are shorter than the start of a thread, so a
+build after an edit keeps their threads from one loop to the next (LoopThreads, Parallel.hpp).
 
 ### Codegen's kept session
 
