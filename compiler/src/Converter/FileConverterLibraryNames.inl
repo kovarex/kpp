@@ -167,7 +167,12 @@
         return out;
       }
       const bool abs = name == "abs"; // (<cmath>'s and <cstdlib>'s)
-      const bool own = included(std::string(ofC) + ".h") || (abs && included("math.h")), cpps = included("c" + std::string(ofC)) || (abs && included("cmath"));
+      // (<cctype>'s come by every library's streams and locales, whose facets call them, and by GCC's <string>)
+      static const std::set<std::string_view> withCharacters = {"fstream", "iomanip", "ios", "iostream", "istream", "locale", "ostream", "regex", "sstream"};
+      const bool characters = ofC == "ctype" && (std::any_of(headers.begin(), headers.end(), [&](const std::string& h) { return withCharacters.count(h) != 0; }) ||
+                                                 (convertPlatform == "linux" && included("string")));
+      const bool own = included(std::string(ofC) + ".h") || (abs && included("math.h"));
+      const bool cpps = included("c" + std::string(ofC)) || (abs && included("cmath")) || characters;
       if (convertPlatform != "linux" || directive || (ofC != "math" && !abs))
       {
         out.cpp = true;
@@ -975,6 +980,27 @@
         return Whose::Programs; // (C's, which kpp finds beside the program's as it is written)
       return whose;
     }
+    // The same for the bare name at token i, a call's or another use.
+    Whose whoseNameIs(uint32_t i, const std::string& name, const std::vector<const FunctionDecl*>& functions, const BesideLibrarys& beside, bool asWritten, bool own)
+    {
+      const auto call = bareCallAt.find(i);
+      const Whose whose = call == bareCallAt.end() ? Whose::Either : whoseCallIs(*call->second, name, functions, beside, asWritten, own);
+      return whose == Whose::Librarys && anotherByArgument(name, i, beside.found, false) ? Whose::Either : whose;
+    }
+    // Whether a namespace's `using std::NAME;` at offset stays for the use of the name at token i: one in no block, where using-declarations could
+    // name both, that C++ takes for the library's functions and those of this namespace together (absl's traits,
+    // `using std::swap; void swap(); template<class T> using Swapped = decltype(swap(std::declval<T&>(), std::declval<T&>()));`).
+    bool keepsNamespacesUsing(const std::string& name, uint32_t offset, uint32_t i)
+    {
+      const std::string space = namespaceAround(offset);
+      if (space.empty() || blockForUsing(name, toks[i].offset))
+        return false;
+      const std::optional<BesideLibrarys> beside = foundBesideLibrarys(name, toks[i].offset);
+      if (!beside || !beside->librarys.cpp || beside->librarys.none || beside->found.size() != 1 || *beside->found.begin() != space)
+        return false;
+      const Whose whose = whoseNameIs(i, name, functionsFoundIn(space, name, toks[i].offset), *beside, false, false);
+      return whose != Whose::Programs && whose != Whose::Librarys;
+    }
     // Writes the bare name at token i, of functions, where C++ finds the program's beside the library's (foundBesideLibrarys): a call of the
     // library's with its name in kpp, and one of the program's as any other name, programs. Where the arguments decide it, or a function's
     // name is no call's, both are named by using-declarations in the block of the use, and the name stays as it is written. An error where that
@@ -996,10 +1022,7 @@
       const bool own = std::any_of(functions.begin(), functions.end(), [&](const FunctionDecl* f) { return f->file == in.parsed && ((f->flags & DF_Static) || inUnnamedNamespace(f)); });
       if (asWritten && !own && !beside->librarys.cpp)
         return false;
-      const auto call = bareCallAt.find(i);
-      Whose whose = call == bareCallAt.end() ? Whose::Either : whoseCallIs(*call->second, name, functions, *beside, asWritten, own);
-      if (whose == Whose::Librarys && anotherByArgument(name, i, beside->found, false))
-        whose = Whose::Either;
+      Whose whose = whoseNameIs(i, name, functions, *beside, asWritten, own);
       if (whose == Whose::Either && asWritten && (beside->librarys.c || beside->librarys.none))
         whose = Whose::Programs;
       if (whose == Whose::Programs)
@@ -1127,6 +1150,9 @@
       const std::string scope = beside.librarys.cpp ? scopeBefore(written, name) : std::string("::");
       const BodyBlock* block = blockForUsing(name, offset);
       const bool renamed = renamedBesideLibrarys(name, beside);
+      if (!block && !beside.librarys.none && scope == "std::" && beside.found.size() == 1 && *beside.found.begin() == namespaceAround(offset) &&
+          std::any_of(keptStdUsings.begin(), keptStdUsings.end(), [&](const auto& kept) { return kept.name == name && kept.begin < offset && offset < kept.end; }))
+        return true; // (the namespace's own using-declaration names the library's beside them: keepsNamespacesUsing)
       if (beside.librarys.none || renamed || scope.empty() || !block)
       {
         error(offset, "C++ takes this " + name + " for the functions of " + listedNamespaces(beside.found) + " and the library's together" +

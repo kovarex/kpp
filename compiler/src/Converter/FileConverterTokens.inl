@@ -6715,6 +6715,10 @@
               for (uint32_t k = stdName + 2; k < end && !kept; ++k)
                 kept = toks[k].getKind() == TokenKind::Identifier && spelling(k) == name && !cRemoveAt(k) &&
                        (mayFindByArgument(name, k) || foundBesideMember(name, k));
+            else if (spelling(i + 1) == "std" && library == "std::" + name)
+              for (uint32_t k = stdName + 2; k < end && !kept; ++k)
+                kept = toks[k].getKind() == TokenKind::Identifier && spelling(k) == name && !cRemoveAt(k) && !foundInWrittenScope(k) && !memberAccessAt(k) &&
+                       !declaredNameAt(k) && keepsNamespacesUsing(name, t.offset, k);
             if (kept)
               keptStdUsings.push_back({name, t.offset, used.lastEnd});
             else

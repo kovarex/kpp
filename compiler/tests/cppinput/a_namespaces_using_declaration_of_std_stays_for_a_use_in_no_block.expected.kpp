@@ -1,0 +1,60 @@
+// cppinput: a namespace that has std's swap by a using-declaration beside a function of its own, `using std::swap; void swap();`, and names both where no block is around the use, in an alias's decltype: absl's way to ask whether a type can be swapped. The using-declaration stays there, as kpp finds both by it. Until 2026-12-30 it went, and the traits were false for every type that has no swap of its own, silently
+
+namespace lib
+{
+namespace swap_internal
+{
+using std::swap;
+void swap();
+
+template <class T>
+using SwappedAs = decltype(swap(std::declval<T&>(), std::declval<T&>()));
+template <class T, class IsNoexcept = std::IntegralConstant<bool, noexcept(swap(std::declval<T&>(), std::declval<T&>()))>>
+using QuietlyAs = std::EnableIf<IsNoexcept::value>;
+
+template <class T, class = void>
+struct Swaps : std::FalseType {};
+template <class T>
+struct Swaps<T, std::VoidT<SwappedAs<T>>> : std::TrueType {};
+template <class T, class = void>
+struct SwapsQuietly : std::FalseType {};
+template <class T>
+struct SwapsQuietly<T, std::VoidT<QuietlyAs<T>>> : std::TrueType {};
+
+template <class T>
+void Swap(T& a, T& b)
+{
+  using lib::swap_internal::swap;
+  using std::swap;
+  swap(a, b);
+}
+}
+private using swap_internal::Swap;
+}
+
+namespace shop
+{
+struct Fixed
+{
+  const i32 price = 1;
+};
+struct Loud
+{
+  i32 value;
+};
+void swap(Loud& a, Loud& b) { a.value = b.value = 7; }
+}
+
+i32 main()
+{
+  i32 a = 1, b = 2;
+  lib::Swap(a, b);
+  shop::Loud c{1}, d{2};
+  lib::Swap(c, d);
+  std::print(a, " ", b, " ", c.value, " ", d.value, "\n");
+  if (!lib::swap_internal::Swaps<i32>::value || lib::swap_internal::Swaps<shop::Fixed>::value || !lib::swap_internal::Swaps<shop::Loud>::value)
+    return 1;
+  if (!lib::swap_internal::SwapsQuietly<i32>::value || lib::swap_internal::SwapsQuietly<shop::Loud>::value)
+    return 2;
+  return a == 2 && b == 1 && c.value == 7 && d.value == 7 ? 0 : 3;
+}

@@ -3191,10 +3191,11 @@ by one, again at every upstream update.
   as it is written (`using math::sqrt; using std::sqrt;`). At the global level that is what the headers declare which
   the translation unit includes: C's functions alone for the <cmath> and <cstdlib> of a program converted for Linux,
   whose library is GCC's, and all of std's overloads for C's own <math.h> and <stdlib.h>, on the other platforms, and
-  where a `using namespace std;` reaches. The conversion is an error where a use needs both and is in no block or has
-  a namespace before it (`lib::max(a, b)` in a template or a macro), where one of them is the file's own function,
-  whose name has the file's after it in kpp (`maxOfBelt`), and where no header that the file includes is known to
-  declare the library's.
+  where a `using namespace std;` reaches; <cctype>'s come by the streams' headers and <locale> too. A namespace's own
+  `using std::swap;` stays where a use in no block needs both, an alias's `decltype(swap(a, b))`. The conversion is an
+  error where another use needs both and is in no block or has a namespace before it (`lib::max(a, b)` in a template
+  or a macro), where one of them is the file's own function, whose name has the file's after it in kpp (`maxOfBelt`),
+  and where no header that the file includes is known to declare the library's.
 - A header's using-directive at file scope is private, and every file that the translation units read after the header
   writes it private too, at its start: the files that include it, directly or not, and the files that every
   translation unit reading one of those reads after it. Global, it would be every file's in kpp's one program, where
