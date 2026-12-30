@@ -423,15 +423,25 @@ inline thread_local uint64_t unitNumber = 0, unitNumbers = 0, collectionNumber =
 template<typename Key>
 struct Recent
 {
+  // Which of the current unit and collection have key already; it is taken as both's. (Where there is none now, either answer may come.)
+  struct Had
+  {
+    bool unit, collection;
+  };
+  Had take(Key key, size_t hash)
+  {
+    const uint64_t unit = recordingInto ? unitNumber : 0, collection = usesCollector ? collectionNumber : 0;
+    Slot& s = slots[hash % std::size(slots)];
+    const bool same = s.key == key;
+    const Had had{same && s.unit == unit, same && s.collection == collection};
+    s = {key, unit, collection};
+    return had;
+  }
   // Whether key is the current unit's and collection's already; if not, it is taken as theirs.
   bool taken(Key key, size_t hash)
   {
-    uint64_t unit = recordingInto ? unitNumber : 0, collection = usesCollector ? collectionNumber : 0;
-    Slot& s = slots[hash % std::size(slots)];
-    if (s.key == key && s.unit == unit && s.collection == collection)
-      return true;
-    s = {key, unit, collection};
-    return false;
+    const Had had = take(key, hash);
+    return had.unit && had.collection;
   }
   // The same without taking it.
   bool has(Key key, size_t hash) const
@@ -475,7 +485,7 @@ inline bool collectedAlready(const CollectedUse& u)
                               : uint64_t(reinterpret_cast<uintptr_t>(u.second) + u.first) << 1;
   if (!recentCollected)
     recentCollected = madeOfThread<Recent<uint64_t>, 1>();
-  return recentCollected->taken(key, size_t((key * 0x9E3779B97F4A7C15ull) >> 52));
+  return recentCollected->take(key, size_t((key * 0x9E3779B97F4A7C15ull) >> 52)).collection; // (whichever unit is recorded into)
 }
 
 // Takes u into the current collection. recentCollected forgets: two reads of one slot, each putting the other out, were
@@ -517,17 +527,20 @@ inline void collectName(RecordedName n)
 }
 
 // A name into the current unit and collection, unless they took it already (a lookup visits a chain of scopes with one
-// symbol, a walk asks for one declaration's type many times in a row).
+// symbol, a walk asks for one declaration's type many times in a row). Each of the two is asked for itself: until 2026-12-30 a unit
+// took a name again for every cached answer whose computation asked for it too, and every use again after each unit inside it had
+// ended (~RecordInto): in a file with Eigen a unit's list held what it read 3.5 times, a class instance's check's 12 times, and all of
+// it was sorted to keep one of each.
 inline void takeName(RecordedName n)
 {
   if (!recordingInto && !usesCollector)
     return;
   if (!recentNames)
     recentNames = madeOfThread<Recent<RecordedName>, 2>();
-  if (recentNames->taken(n, size_t((n * 0x9E3779B97F4A7C15ull) >> 52)))
-    return;
-  collectName(n);
-  if (recordingInto)
+  const Recent<RecordedName>::Had had = recentNames->take(n, size_t((n * 0x9E3779B97F4A7C15ull) >> 52));
+  if (!had.collection)
+    collectName(n);
+  if (recordingInto && !had.unit)
     recordingInto->names.push_back(n);
 }
 
