@@ -5077,7 +5077,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     }
     return d.asked.isInstance != 0;
   };
-  const uint64_t indexNow = e.global.indexVersion() + 1;
+  const uint32_t indexNow = uint32_t(e.global.indexVersion() + 1);
   auto writtenOf = [&](const Shared::Definition& d)
   {
     if (d.asked.writtenAt != indexNow)
@@ -5951,7 +5951,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     if (d.asked.madeOfLocals < 0)
     {
       const Instantiation& inst = *d.emitted;
-      std::vector<const Decl*>& scopes = d.asked.localScopes;
+      std::vector<const Decl*>& scopes = d.localScopes;
       auto scopesOf = [&](const Decl* decl)
       {
         const size_t before = scopes.size();
@@ -5997,7 +5997,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   };
   auto goneIn = [&](const Shared::Definition& d)
   {
-    for (const Decl* s : d.asked.localScopes)
+    for (const Decl* s : d.localScopes)
       if (goneBodies.count(s))
         return true;
     return false;
