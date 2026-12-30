@@ -3182,14 +3182,14 @@ static std::string objectGone(const Build& kept, size_t k)
   // all code again, "module 0's object is missing"; spec kpp/server_first_build_with_an_error_keeps_its_code)
   if (kept.moduleBytes[k] == 0 || kept.options.check)
     return "";
-  if (kept.options.exe.empty() || !std::filesystem::exists(base + ".o", ec) || !std::filesystem::exists(base + ".hash", ec))
-    return "module " + std::to_string(k) + "'s object is missing";
   // Written since by another build of the same outputs (another server: Visual Studio's and a
   // terminal's): its objects hold that build's program, never this one's (2026-11-04: a build
   // after the other server's linked the other's code, silently).
-  if (!leftAsKept(base + ".o") || !leftAsKept(base + ".hash"))
-    return "module " + std::to_string(k) + "'s object was written by another build";
-  return "";
+  if (!kept.options.exe.empty() && leftAsKept(base + ".o") && leftAsKept(base + ".hash"))
+    return "";
+  if (kept.options.exe.empty() || !std::filesystem::exists(base + ".o", ec) || !std::filesystem::exists(base + ".hash", ec))
+    return "module " + std::to_string(k) + "'s object is missing";
+  return "module " + std::to_string(k) + "'s object was written by another build";
 }
 
 // A file is its place in the sorted list of the program's files (ParsedFile::index), and the kept build's lists of what it has of
@@ -4969,9 +4969,14 @@ bool incrementalBuild(Build& kept, Build& now, std::vector<size_t>& keptAt, doub
     std::unordered_set<const FunctionDecl*> added(kept.addedFunctions.begin(), kept.addedFunctions.end());
     std::erase_if(kept.changedBodies, [&](FunctionDecl* f) { return added.count(f) != 0; });
   }
-  for (size_t k = 0; codegenCanFollow && k < kept.moduleBytes.size(); ++k)
-    if (std::string gone = objectGone(kept, k); !gone.empty())
-      inFull(std::move(gone));
+  if (codegenCanFollow)
+  {
+    // (on a few threads: 264 pieces' objects and their hashes, a millisecond on one)
+    std::vector<std::string> gone(kept.moduleBytes.size());
+    parallelFor(gone.size(), std::min(8u, std::max(1u, kept.options.threads)), [&](size_t k) { gone[k] = objectGone(kept, k); });
+    if (auto first = std::find_if(gone.begin(), gone.end(), [](const std::string& why) { return !why.empty(); }); first != gone.end())
+      inFull(std::move(*first));
+  }
   kept.rebuildCodegen = codegenCanFollow && kept.codegen && (!kept.options.exe.empty() || kept.options.check);
   if (!kept.rebuildCodegen)
     logBuildNote(std::string("codegen in full: ") + (!kept.codegen ? "no kept session" : !codegenCanFollow ? codegenInFullBecause + (codegenInFullOthers ? " (and " + std::to_string(codegenInFullOthers) + " more)" : std::string()) : "no executable"));

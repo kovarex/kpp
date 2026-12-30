@@ -4222,6 +4222,7 @@ auto GlobalScope::Impl::functionInstance(FunctionDecl* f, const TemplateArgs& ar
   FunctionDecl* copy = copier.function(f);
   copy->instanceMark = instanceMarkOf(subst);
   record->body = copy;
+  noteCopied(record);
   // (an instance that no walk asked for, as no call names it: a conversion function, a destructor, an operator that a defaulted
   // one calls. Its errors are said as those of the others, where code generation emits it.)
   record->deducedReturn = outer->typeFunctionFor(f, copy, args, objectType, &copier, false, false, nullptr, true);
@@ -5169,7 +5170,12 @@ void GlobalScope::beginRewalk(bool further)
   impl->forgetDeclaredAnswers(); // (what an edit's walks may change, computed before them)
 }
 
-void GlobalScope::releaseAnswers() { impl->releaseKeptAnswers(); }
+void GlobalScope::releaseAnswers()
+{
+  impl->releaseKeptAnswers();
+  std::lock_guard lock(impl->recordsByFileMutex);
+  impl->listRecords(); // (those that the build made, so that the next edit need not)
+}
 
 bool GlobalScope::endRewalk(std::string& why, std::vector<const Decl*>& instancesOf, std::vector<const Ty*>& droppedClasses, DecidedAnew& anew)
 {
@@ -5823,29 +5829,127 @@ std::vector<FunctionDecl*> GlobalScope::outOfLineDefinitions(const Decl* type)
   return type && type->ownScope ? type->ownScope->outOfLineMembers : std::vector<FunctionDecl*>{};
 }
 
+// Moves the records that the shards noted into recordsByFile (whose mutex the caller holds).
+void GlobalScope::Impl::listRecords()
+{
+  for (InstanceShard& shard : instanceShards)
+  {
+    std::vector<std::pair<InstanceRecord*, const ParsedFile*>> made;
+    {
+      std::lock_guard lock(shard.mutex);
+      made.swap(shard.toList);
+    }
+    for (auto [record, file] : made)
+    {
+      if (!record->key) // (taken out since)
+        continue;
+      RecordsOfFile& list = recordsByFile[file];
+      list.records.push_back(record);
+      list.mayRepeat = list.mayRepeat || file != record->of->file;
+    }
+  }
+}
+
+// The records that `wanted` says yes to, each once: all of them are of a declaration, or hold a copy of a body, that is written in one of files.
+auto GlobalScope::Impl::recordsWhere(std::vector<const ParsedFile*> files, const std::function<bool(const InstanceRecord*)>& wanted) -> std::vector<InstanceRecord*>
+{
+  // (on every thread where there are many: a library's file may have 50,000 instances)
+  auto found = [](size_t parts, auto&& part)
+  {
+    std::vector<std::vector<InstanceRecord*>> of(parts);
+    forEachParallel(parts, [&](size_t i) { part(i, of[i]); });
+    std::vector<InstanceRecord*> out;
+    for (const std::vector<InstanceRecord*>& some : of)
+      out.insert(out.end(), some.begin(), some.end());
+    return out;
+  };
+  auto ofAll = [&]
+  {
+    return found(std::size(instanceShards), [&](size_t i, std::vector<InstanceRecord*>& out)
+    {
+      std::lock_guard lock(instanceShards[i].mutex);
+      for (auto& [key, record] : instanceShards[i].map)
+        if (wanted(record.get()))
+          out.push_back(record.get());
+    });
+  };
+  if (recordsUnlisted.load(std::memory_order_relaxed))
+    return ofAll();
+  std::sort(files.begin(), files.end());
+  files.erase(std::unique(files.begin(), files.end()), files.end());
+  std::vector<InstanceRecord*> listed;
+  {
+    std::lock_guard lock(recordsByFileMutex);
+    listRecords();
+    auto eachOnce = [](std::vector<InstanceRecord*>& records)
+    {
+      std::sort(records.begin(), records.end());
+      records.erase(std::unique(records.begin(), records.end()), records.end());
+    };
+    for (const ParsedFile* file : files)
+      if (auto it = recordsByFile.find(file); it != recordsByFile.end())
+      {
+        if (std::exchange(it->second.mayRepeat, false))
+          eachOnce(it->second.records);
+        listed.insert(listed.end(), it->second.records.begin(), it->second.records.end());
+      }
+    if (files.size() > 1) // (its declaration in one of them, the body copied in another)
+      eachOnce(listed);
+  }
+  constexpr size_t part = 2048;
+  std::vector<InstanceRecord*> out = found((listed.size() + part - 1) / part, [&](size_t i, std::vector<InstanceRecord*>& some)
+  {
+    for (size_t k = i * part, end = std::min(listed.size(), (i + 1) * part); k < end; ++k)
+      if (listed[k]->key && wanted(listed[k])) // (no key: taken out)
+        some.push_back(listed[k]);
+  });
+  // (with KPP_CHECK_BARRIER, the specification's runs, all are looked at too, and compared)
+  static const bool check = std::getenv("KPP_CHECK_BARRIER") != nullptr;
+  if (check)
+  {
+    std::vector<InstanceRecord*> all = ofAll(), sorted = out;
+    std::sort(all.begin(), all.end());
+    std::sort(sorted.begin(), sorted.end());
+    if (all != sorted)
+    {
+      std::fprintf(stderr, "error: KPP_CHECK_BARRIER: %zu instances are listed by their files where %zu are of what an edit changed (kpp's error)\n", sorted.size(), all.size());
+      return all;
+    }
+  }
+  return out;
+}
+
+// The instances of these declarations: a record's template, or the declaration that its body was copied from.
+auto GlobalScope::Impl::recordsOf(const std::unordered_set<const Decl*>& declarations) -> std::vector<InstanceRecord*>
+{
+  if (declarations.empty())
+    return {};
+  std::vector<const ParsedFile*> files;
+  for (const Decl* d : declarations)
+    files.push_back(d->file);
+  return recordsWhere(std::move(files), [&](const InstanceRecord* r)
+  {
+    return declarations.count(r->of) || (r->recheck && declarations.count(r->recheck->source));
+  });
+}
+
 void GlobalScope::forEachInstanceCopy(const ParsedFile& file, const std::function<void(Node* copy, const Decl* source)>& visit)
 {
-  // (the shards scanned on every thread, the full game's in a body edit; the copies visited in the
-  // shards' order after)
-  std::vector<std::vector<std::pair<Node*, const Decl*>>> copies(std::size(impl->instanceShards));
-  forEachParallel(std::size(impl->instanceShards), [&](size_t i)
+  auto writtenHere = [&](const Impl::InstanceRecord* r) { return r->of && r->of->file == &file; };
+  const auto records = impl->recordsWhere({&file}, [&](const Impl::InstanceRecord* r)
   {
-    Impl::InstanceShard& shard = impl->instanceShards[i];
-    std::lock_guard lock(shard.mutex);
-    for (auto& [key, record] : shard.map)
-    {
-      const Decl* source = record->recheck ? record->recheck->source : record->of;
-      if (record->body && record->body->file == &file)
-        copies[i].push_back({record->body, source});
-      if (record->init && record->of && record->of->file == &file)
-        copies[i].push_back({record->init, source});
-      if (record->lambda && record->of && record->of->file == &file)
-        copies[i].push_back({record->lambda, source});
-    }
+    return (r->body && r->body->file == &file) || ((r->init || r->lambda) && writtenHere(r));
   });
-  for (const auto& shard : copies)
-    for (auto [copy, source] : shard)
-      visit(copy, source);
+  for (const Impl::InstanceRecord* r : records)
+  {
+    const Decl* source = r->recheck ? r->recheck->source : r->of;
+    if (r->body && r->body->file == &file)
+      visit(r->body, source);
+    if (r->init && writtenHere(r))
+      visit(r->init, source);
+    if (r->lambda && writtenHere(r))
+      visit(r->lambda, source);
+  }
 }
 
 void GlobalScope::forEachInstanceCopy(const std::function<void(Node* copy, const Decl* source, const ParsedFile& file)>& visit)
@@ -6205,26 +6309,16 @@ ResolveStats GlobalScope::instanceStatsAtResolveEnd()
 
 std::vector<FunctionDecl*> GlobalScope::withBodyCopies(const std::vector<FunctionDecl*>& functions)
 {
-  std::unordered_set<const void*> wanted(functions.begin(), functions.end());
-  if (wanted.empty())
-    return {};
-  // (the shards scanned on every thread: the full game's, in every body edit)
-  std::vector<std::unordered_set<const void*>> found(std::size(impl->instanceShards));
-  forEachParallel(std::size(impl->instanceShards), [&](size_t i)
+  std::unordered_set<const Decl*> found;
+  for (const Impl::InstanceRecord* r : impl->recordsOf({functions.begin(), functions.end()}))
   {
-    Impl::InstanceShard& shard = impl->instanceShards[i];
-    std::lock_guard lock(shard.mutex);
-    for (auto& [key, record] : shard.map)
-    {
-      if (record->recheck && wanted.count(record->recheck->source))
-        found[i].insert(record->recheck->source);
-      if (wanted.count(record->of))
-        found[i].insert(record->of);
-    }
-  });
+    found.insert(r->of);
+    if (r->recheck)
+      found.insert(r->recheck->source);
+  }
   std::vector<FunctionDecl*> out;
   for (FunctionDecl* f : functions)
-    if (std::any_of(found.begin(), found.end(), [&](const auto& set) { return set.count(f) != 0; }))
+    if (found.count(f))
       out.push_back(f);
   return out;
 }
@@ -6279,28 +6373,17 @@ bool GlobalScope::writtenOnce(const std::vector<const Decl*>& variables, std::st
 
 bool GlobalScope::takeOutInitializerCopies(const std::vector<const Decl*>& variables, std::string& why)
 {
-  std::unordered_set<const Decl*> of(variables.begin(), variables.end());
-  std::vector<std::vector<Impl::InstanceRecord*>> found(std::size(impl->instanceShards));
-  forEachParallel(std::size(impl->instanceShards), [&](size_t i)
-  {
-    Impl::InstanceShard& shard = impl->instanceShards[i];
-    std::lock_guard lock(shard.mutex);
-    for (auto& [key, record] : shard.map)
-      if (record->of && of.count(record->of))
-        found[i].push_back(record.get());
-  });
-  for (const std::vector<Impl::InstanceRecord*>& ofShard : found)
-    for (const Impl::InstanceRecord* r : ofShard)
-      if (r->state.load() != 2)
-        return why = "the copy of an edited initializer is unfinished: " + impl->accessName(const_cast<Decl*>(r->of)), false;
+  const std::vector<Impl::InstanceRecord*> found = impl->recordsOf({variables.begin(), variables.end()});
+  for (const Impl::InstanceRecord* r : found)
+    if (r->state.load() != 2)
+      return why = "the copy of an edited initializer is unfinished: " + impl->accessName(const_cast<Decl*>(r->of)), false;
   std::unordered_set<const void*> drop, units;
-  for (const std::vector<Impl::InstanceRecord*>& ofShard : found)
-    for (Impl::InstanceRecord* r : ofShard)
-    {
-      drop.insert(r);
-      units.insert(&r->deps);
-      impl->takeOutInstance(r);
-    }
+  for (Impl::InstanceRecord* r : found)
+  {
+    drop.insert(r);
+    units.insert(&r->deps);
+    impl->takeOutInstance(r);
+  }
   if (drop.empty())
     return true;
   {
@@ -6311,12 +6394,11 @@ bool GlobalScope::takeOutInitializerCopies(const std::vector<const Decl*>& varia
   impl->forgetErrorsOf(units);
   impl->forgetAnswersOf(drop);
   std::lock_guard lock(impl->checkerErrorsMutex);
-  for (const std::vector<Impl::InstanceRecord*>& ofShard : found)
-    for (const Impl::InstanceRecord* r : ofShard)
-    {
-      impl->forgetInitializerChecks(r);
-      impl->forgetConstRuns(r);
-    }
+  for (const Impl::InstanceRecord* r : found)
+  {
+    impl->forgetInitializerChecks(r);
+    impl->forgetConstRuns(r);
+  }
   return true;
 }
 
@@ -6372,6 +6454,7 @@ void GlobalScope::Impl::checkAgain(InstanceRecord* r)
     RecordInto into(&r->deps);
     FunctionDecl* copy = copyInstance(rc.source, rc.scope, rc.subst);
     r->body = copy;
+    noteCopied(r);
     r->rootFile = rc.rootFile;
     r->rootToken = rc.rootToken;
     ResolveStats mine;
@@ -6469,42 +6552,33 @@ bool GlobalScope::recheckInstancesOf(const std::vector<FunctionDecl*>& sources, 
   // or a body folds): until 2026-11-02 such a copy made every edit of the function a build from
   // scratch (the game's MapPosition::operator+, the wide edit: 1.9 s -> 20 to 60 s).
   std::unordered_set<Impl::InstanceRecord*> drop;
-  std::vector<std::vector<Impl::InstanceRecord*>> found(std::size(impl->instanceShards));
-  if (!changed.empty() || !removed.empty()) // (else the readers alone, below: no instance is of a changed function)
-    forEachParallel(std::size(impl->instanceShards), [&](size_t i)
+  std::unordered_set<const Decl*> asked(sources.begin(), sources.end());
+  asked.insert(removed.begin(), removed.end());
+  for (Impl::InstanceRecord* record : impl->recordsOf(asked))
+  {
+    if (ofRemoved(record))
     {
-      Impl::InstanceShard& shard = impl->instanceShards[i];
-      std::lock_guard lock(shard.mutex);
-      for (auto& [key, record] : shard.map)
-        if (ofRemoved(record.get()) || (record->recheck && changed.count(record->recheck->source)) || changed.count(record->of))
-          found[i].push_back(record.get());
-    });
-  for (const std::vector<Impl::InstanceRecord*>& ofShard : found)
-    for (Impl::InstanceRecord* record : ofShard)
-    {
-      if (ofRemoved(record))
-      {
-        drop.insert(record);
-        std::lock_guard l(record->deps.mutex);
-        for (auto [kind, what] : record->deps.list.uses())
-          if (kind == USE_Instance || kind == USE_ClassInstance)
-            askedByRemoved.push_back(what);
-        continue;
-      }
-      if (record->state.load() != 2)
-        return why = "an instance of a changed function not finished" +
-                     (record->of ? ": " + impl->accessName(const_cast<Decl*>(record->of)) + " (" + Impl::locationOf(record->of->file, record->of->token) + ")"
-                                 : std::string()),
-               false;
-      if (record->late)
-        drop.insert(record);
-      else if (!record->recheck)
-        return why = "an instance of a changed function with no record of how it was checked" +
-                     (record->of ? ": " + impl->accessName(const_cast<Decl*>(record->of)) : std::string()),
-               false;
-      else
-        stale.push_back(record);
+      drop.insert(record);
+      std::lock_guard l(record->deps.mutex);
+      for (auto [kind, what] : record->deps.list.uses())
+        if (kind == USE_Instance || kind == USE_ClassInstance)
+          askedByRemoved.push_back(what);
+      continue;
     }
+    if (record->state.load() != 2)
+      return why = "an instance of a changed function not finished" +
+                   (record->of ? ": " + impl->accessName(const_cast<Decl*>(record->of)) + " (" + Impl::locationOf(record->of->file, record->of->token) + ")"
+                               : std::string()),
+             false;
+    if (record->late)
+      drop.insert(record);
+    else if (!record->recheck)
+      return why = "an instance of a changed function with no record of how it was checked" +
+                   (record->of ? ": " + impl->accessName(const_cast<Decl*>(record->of)) : std::string()),
+             false;
+    else
+      stale.push_back(record);
+  }
   // The instances whose recorded reads met the change (invalidateReaders), checked again from their
   // templates' bodies as they are; a late one dropped, as above.
   size_t unrecorded = 0, unfinished = 0;
@@ -7490,20 +7564,8 @@ std::vector<const void*> GlobalScope::instancesUsedBy(const std::vector<const De
 
 std::vector<const void*> GlobalScope::instancesMadeOf(const std::vector<const Decl*>& decls)
 {
-  std::unordered_set<const Decl*> of(decls.begin(), decls.end());
-  std::vector<std::vector<const void*>> found(std::size(impl->instanceShards));
-  forEachParallel(std::size(impl->instanceShards), [&](size_t i)
-  {
-    Impl::InstanceShard& shard = impl->instanceShards[i];
-    std::lock_guard lock(shard.mutex);
-    for (auto& [key, record] : shard.map)
-      if ((record->of && of.count(record->of)) || (record->recheck && of.count(record->recheck->source)))
-        found[i].push_back(record.get());
-  });
-  std::vector<const void*> out;
-  for (const std::vector<const void*>& ofShard : found)
-    out.insert(out.end(), ofShard.begin(), ofShard.end());
-  return out;
+  const std::vector<Impl::InstanceRecord*> found = impl->recordsOf({decls.begin(), decls.end()});
+  return {found.begin(), found.end()};
 }
 
 bool GlobalScope::indexClasses(const std::vector<ClassDecl*>& added)

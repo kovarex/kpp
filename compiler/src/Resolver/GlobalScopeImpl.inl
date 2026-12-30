@@ -1184,9 +1184,35 @@
   {
     std::mutex mutex;
     std::unordered_map<std::string, std::unique_ptr<InstanceRecord>, PointerKeyHash, std::equal_to<>> map; // key: f, this type, sorted argument pointers
+    std::vector<std::pair<InstanceRecord*, const ParsedFile*>> toList; // in a compile server: not in recordsByFile yet
   };
   static constexpr size_t instanceShardCount = 64;
   InstanceShard instanceShards[instanceShardCount];
+  // A compile server's records by the file whose nodes they hold copies of: that of the declaration a record is of (claimInstance), and,
+  // where the body copied is written in another file, that one too (noteCopied). One that is taken out stays listed. An edit asks which
+  // copies are of a changed file's nodes and which instances are of a few declarations, three to five times (recordsWhere). Until
+  // 2026-12-30 each of these questions went over every instance of the program, on all threads: 5 of the 130 ms that a small edit of a program
+  // of 4,600 files took.
+  struct RecordsOfFile
+  {
+    std::vector<InstanceRecord*> records;
+    bool mayRepeat = false; // (a body copied again is listed again)
+  };
+  std::mutex recordsByFileMutex;
+  std::unordered_map<const ParsedFile*, RecordsOfFile> recordsByFile;
+  std::atomic<bool> recordsUnlisted{false}; // some are not listed: made in a process of its own, whose program the language server may ask
+  void noteCopied(InstanceRecord* record)
+  {
+    const ParsedFile* file = record->body ? record->body->file : nullptr;
+    if (!recordingDependencies || !file || !record->of || file == record->of->file)
+      return;
+    InstanceShard& shard = instanceShards[record->shard];
+    std::lock_guard lock(shard.mutex);
+    shard.toList.push_back({record, file});
+  }
+  void listRecords();
+  std::vector<InstanceRecord*> recordsWhere(std::vector<const ParsedFile*> files, const std::function<bool(const InstanceRecord*)>& wanted);
+  std::vector<InstanceRecord*> recordsOf(const std::unordered_set<const Decl*>& declarations);
   // In a compile server, the types that the walk of a copy which keeps the classes declared in it (InstanceCopier::keepClosures) gave the
   // variables copied (Walker::typeVariable), by the copy's record: GlobalScope::giveTypesAgain.
   using TypesGiven = std::vector<std::pair<VariableDecl*, const Ty*>>;
@@ -1395,6 +1421,10 @@
     slot->of = f;
     slot->shard = uint8_t(&shard - instanceShards);
     slot->key = &ownKey;
+    if (recordingDependencies)
+      shard.toList.push_back({slot.get(), f->file});
+    else if (!recordsUnlisted.load(std::memory_order_relaxed))
+      recordsUnlisted.store(true, std::memory_order_relaxed);
     noteInstanceMade(slot.get(), USE_Instance, &slot->deps);
     // (Made by a rewalk: a build from scratch makes it too; what the old walks asked for and no one
     // uses now goes, GlobalScope::dropUnusedInstances.)
