@@ -7248,6 +7248,7 @@
         return;
       const auto savedCounts = counts;
       const size_t savedErrors = errors.size(), savedTodos = todos.size();
+      const auto savedTold = unknownTextsTold; // (what an error here says is told where the text is written)
       for (const LocalMacroUse& use : localMacroUses)
       {
         std::vector<std::string> args;
@@ -7258,6 +7259,7 @@
       counts = savedCounts;
       errors.resize(savedErrors);
       todos.resize(savedTodos);
+      unknownTextsTold = savedTold;
     }
     // Has kpp find the functions of bareFunctionNames as C++ does: where a removed directive was, a private using-declaration names
     // those that it finds (`private using lib::pick;`), which are the file's candidates beside the namespace's own, and another
