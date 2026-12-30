@@ -715,12 +715,12 @@
               // whatever defines one of its name and type elsewhere (`template<typename T> static T math_abs(const T v);` beside
               // `template<> double math_abs(const double v) {...}` in Blender's test of delaunay_2d.cc, which has a template of
               // its own of the name). Until 2026-12-22 it went, and the specialization was the other file's template's (until
-              // 2026-12-29 that of an unnamed namespace).
+              // 2026-12-29 that of an unnamed namespace). Such a template finds no other file's definition (markOwnNames).
               const bool ofItsFile = unwrapped || (f->flags & DF_Static) || staticByMacro(f);
               std::string space = prefix;
               if (unwrapped)
                 space.erase(unwrappedPrefix.size() - 2, 2); // (an unnamed namespace's are told as those of the one around it)
-              if (!specializedOnly && def && def->file != f->file && !f->templateParams.empty() && !isHeader() && inputOfParsed &&
+              if (!specializedOnly && (!def || def == f || def->file != f->file) && !f->templateParams.empty() && !isHeader() && inputOfParsed &&
                   namespaceFunctionDecls && ofItsFile)
                 if (auto named = namespaceFunctionDecls->find(space + nameText(f->name, symbols));
                     named != namespaceFunctionDecls->end())

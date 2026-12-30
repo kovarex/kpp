@@ -19,7 +19,8 @@
 // - what a source file declares that another file includes, a part of that one's translation unit;
 // - what has external linkage, where another file declares the name in the same namespace and does not define it, as a header
 //   does, or may: as a friend, as `struct Item` without a declaration, by `extern` in a block, as an argument of a macro at a
-//   namespace's scope. A constant where one of the last two may;
+//   namespace's scope, or pasted of one by a macro that writes `extern` (`#define DEF_COLOR(id) extern const int id##_color;`).
+//   A constant where one of the last three may;
 // - a `static` function or variable that a header declares, whose code calls the source file's;
 // - operators, which an argument finds in a template's instance of any file.
 void markOwnNames(const std::vector<ConvertInput>& inputs, const SymbolTable& symbols)
@@ -353,6 +354,102 @@ void markOwnNames(const std::vector<ConvertInput>& inputs, const SymbolTable& sy
     }
   }
 
+  // The texts that a macro which writes `extern`, or names one that does, pastes before or after its argument: a name with one of them is
+  // declared where the macro is used, `DEF_COLOR(red)`, `COLOR_LIST(DEF_COLOR)`, and is no word of any file there.
+  std::set<std::string_view> pastedBefore, pastedAfter;
+  {
+    auto isWord = [](char c) { return isalnum((unsigned char)c) || c == '_'; };
+    struct Macro
+    {
+      std::string_view name, parameters, body;
+      bool declares = false;
+    };
+    std::vector<Macro> macros;
+    std::unordered_set<std::string_view> declaring; // (the names of those that do)
+    auto eachWord = [&](std::string_view text, const auto& each)
+    {
+      for (size_t at = 0; at < text.size();)
+      {
+        const size_t begin = at;
+        while (at < text.size() && isWord(text[at]))
+          ++at;
+        if (at > begin)
+          each(text.substr(begin, at - begin));
+        else
+          ++at;
+      }
+    };
+    for (size_t k = 0; k < inputs.size(); ++k)
+    {
+      if (!readable(k))
+        continue;
+      const std::string_view text = inputs[k].text;
+      constexpr size_t none = std::string_view::npos;
+      for (size_t at = text.find("define"); at != none; at = text.find("define", at + 6))
+      {
+        const size_t hash = at ? text.find_last_not_of(" \t", at - 1) : none;
+        size_t name = at + 6;
+        while (name < text.size() && (text[name] == ' ' || text[name] == '\t'))
+          ++name;
+        size_t open = name;
+        while (open < text.size() && isWord(text[open]))
+          ++open;
+        if (hash == none || text[hash] != '#' || name == at + 6 || open == name || open == text.size() || text[open] != '(')
+          continue; // (one without parameters pastes no argument)
+        const size_t close = text.find(')', open);
+        size_t end = close;
+        while (end < text.size() && (text[end] != '\n' || text[end - 1] == '\\' || (text[end - 1] == '\r' && text[end - 2] == '\\')))
+          ++end;
+        if (close != none)
+          macros.push_back({text.substr(name, open - name), text.substr(open, close - open), text.substr(close + 1, end - close - 1)});
+      }
+    }
+    for (bool more = true; more;)
+    {
+      more = false;
+      for (Macro& m : macros)
+        if (!m.declares)
+        {
+          eachWord(m.body, [&](std::string_view word) { m.declares = m.declares || word == "extern" || declaring.count(word); });
+          more = (m.declares && declaring.insert(m.name).second) || more;
+        }
+    }
+    for (const Macro& m : macros)
+      for (size_t at = m.declares ? m.body.find("##") : std::string_view::npos; at != std::string_view::npos; at = m.body.find("##", at + 2))
+      {
+        auto note = [&](size_t begin, size_t end, std::set<std::string_view>& pasted)
+        {
+          const std::string_view word = m.body.substr(begin, end - begin);
+          bool parameter = word.empty() || word == "__VA_ARGS__";
+          eachWord(m.parameters, [&](std::string_view p) { parameter = parameter || p == word; });
+          if (!parameter)
+            pasted.insert(word);
+        };
+        size_t before = at, after = at + 2;
+        while (before > 0 && isspace((unsigned char)m.body[before - 1]))
+          --before;
+        size_t begin = before;
+        while (begin > 0 && isWord(m.body[begin - 1]))
+          --begin;
+        while (after < m.body.size() && isspace((unsigned char)m.body[after]))
+          ++after;
+        size_t end = after;
+        while (end < m.body.size() && isWord(m.body[end]))
+          ++end;
+        // (not the declaration's type, `extern F##id Default##id;`)
+        const size_t next = m.body.find_first_not_of(" \t\r\n\\", end);
+        if (next != std::string_view::npos && (isWord(m.body[next]) || strchr("*&:<", m.body[next])))
+          continue;
+        note(begin, before, pastedBefore);
+        note(after, end, pastedAfter);
+      }
+  }
+  auto mayBePasted = [&](std::string_view name)
+  {
+    return std::any_of(pastedBefore.begin(), pastedBefore.end(), [&](std::string_view p) { return name.size() > p.size() && name.starts_with(p); }) ||
+           std::any_of(pastedAfter.begin(), pastedAfter.end(), [&](std::string_view p) { return name.size() > p.size() && name.ends_with(p); });
+  };
+
   std::vector<uint32_t> reached(inputs.size(), UINT32_MAX); // (the source file whose later includes got there last)
   std::set<std::pair<uint32_t, std::string>> notMarked;     // (Own::as of a file's)
   std::vector<char> marked(inputs.size());
@@ -382,7 +479,7 @@ void markOwnNames(const std::vector<ConvertInput>& inputs, const SymbolTable& sy
     }
     auto isOwn = [&](const Own& o)
     {
-      if (o.kind != Own::Internal && mayDeclare.count(o.names[0]))
+      if (o.kind != Own::Internal && (mayDeclare.count(o.names[0]) || (o.decl->kind == NodeKind::VariableDecl && mayBePasted(symbols.name(o.names[0])))))
         return false;
       if (o.kind == Own::External ? declared.count(o.key) : !o.as.empty() && declaredStatic.count(o.as))
         return false;

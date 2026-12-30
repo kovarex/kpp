@@ -9,7 +9,7 @@ namespace lib {
 private i32 made = 0;
 
 implicit lib::gpu::Shader::Shader(i32 k) : kind(k) { ++made; }
-i32 lib::gpu::Shader::twice() const { return 2 * kind; }
+i32 lib::gpu::Shader::twice() const { return 2 * this->kind; }
 
 private lib::gpu::Shader *one()
 {
