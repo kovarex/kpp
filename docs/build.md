@@ -416,7 +416,8 @@ compiler/src/Project/ and projectlib/Project.kpp; tests/project.ps1 in run_tests
   error is the one said.
   Nothing is linked or run. An I/O call in build() is an error naming it: `build.kpp:4: a call to puts, a C function,
   which has no body to run at compile time`. The result is kept, keyed by build.kpp, projectlib, the settings and kpp
-  itself.
+  itself. One kpp at a time describes a project (it holds `build\kpp\describe.lock`); another that starts meanwhile
+  waits for the description.
 - **projectlib** (`projectlib/Project.kpp`). Lists are `Vector<String>`, paths join with `+`
   (`project.cInclude(project.setting("ROOT", "C:/x") + "/include")`), and executables and C libraries are Deques, so
   the reference `executable()` returns stays valid. Settings are methods: `game.linkAfterBuild("{exe}",

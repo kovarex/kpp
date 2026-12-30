@@ -23,7 +23,7 @@ before it made again (after the session's edits and commits, so such a query com
 copy's folder.
 The standard library's folder is written <std> in the answers, the copy's folder <project>; the copy is a git checkout
 on the branch query-tests as far as an answer tells (a .git/HEAD of its own). kpp --mcp is started beside the copy, with
---project naming it.
+--project naming it. Last, two dozen queries start at once in a project that is not described yet (started_together).
     python compiler/tests/query/run_query.py [--kpp path/to/kpp] [--update]
 --update writes queries.expected and mcp.expected from this run (read the difference before committing).
 """
@@ -200,6 +200,28 @@ def stamp_session(kpp, work, env, no_server, std):
     return "\n\n" + "\n".join(out).rstrip("\n")
 
 
+def started_together(kpp, work, env):
+    """Queries started at once in a project that no kpp described yet, every second one with another --set, so that each
+    has to describe it: a line for each that fails or answers with the other's setting. (Until 2026-12-30 they wrote and
+    read build/kpp/settings.kpp, describe.txt and describe.key at the same time.)"""
+    project = os.path.join(work, "together")
+    shutil.rmtree(project, ignore_errors=True)
+    for path, text in (("build.kpp", "void build(Project& project)\n{\n  project.executable(\"shop\", {project.setting(\"root\", \"\")});\n}\n"),
+                       ("one/Shop.kpp", "i32 main() { return 1; }\n"), ("two/Shop.kpp", "i32 main() { return 2; }\n")):
+        os.makedirs(os.path.dirname(os.path.join(project, path)), exist_ok=True)
+        with open(os.path.join(project, path), "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+
+    def one(i):
+        root = ("one", "two")[i % 2]
+        done = subprocess.run([kpp, "query", "--set", "root=" + root, "--no-server", "find", "main"], cwd=project, env=env,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600)
+        answer = done.stdout.decode("utf-8", "replace").strip()
+        return "" if done.returncode == 0 and root + "/Shop.kpp" in answer else f"--set root={root}: exit {done.returncode}: {answer}"
+    with concurrent.futures.ThreadPoolExecutor(max_workers=24) as pool:
+        return [failure for failure in pool.map(one, range(24)) if failure]
+
+
 def server_logs(temp):
     """The compile servers' logs in temp (TMP), each as its lines: shown when an answer through them differs (a server that
     crashed wrote its stack there)."""
@@ -326,8 +348,14 @@ def main():
     alone = run_session(kpp, lines, work, env, True, std) + stamp_session(kpp, work, env, True, std)
     alone_seconds = time.monotonic() - started
     mcp_alone, mcp_alone_log = run_mcp(kpp, work, env, True, std)
+    together = started_together(kpp, work, env)
     shutil.rmtree(temp, ignore_errors=True)
     failed = served_failed = False
+    if together:
+        failed = True
+        print(f"FAIL {len(together)} of 24 queries started at once in a project not described yet:")
+        for failure in together:
+            print("  " + failure.replace("\n", "\n    "))
     for file, runs in (("queries.expected", (("through the compile server", served, []), ("with --no-server", alone, []))),
                        ("mcp.expected", (("kpp --mcp through the compile server", mcp_served, mcp_served_log),
                                          ("kpp --mcp --no-server", mcp_alone, mcp_alone_log)))):
