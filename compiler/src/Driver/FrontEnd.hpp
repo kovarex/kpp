@@ -53,6 +53,10 @@
   void runResolve(Build& build);
 
 
+  // Whether anybody reads the resolve's statistics: the report, which --quiet leaves out, or KPP_DUMP_FILESTATS. (A compile server
+  // builds one set of arguments: it is the same for all its builds.)
+  bool statisticsRead();
+
   // The resolve's statistics, then codegen (or the conversion), and the build is done.
   void reportResolve(Build& build);
 

@@ -5172,6 +5172,7 @@ size_t GlobalScope::typeCount() const { return impl->types.size(); }
 size_t GlobalScope::typeCountWithoutUnknown(unsigned threads) const { return impl->types.sizeWithoutUnknown(threads); }
 
 void GlobalScope::recordDependencies(bool on) { recordingDependencies = on; }
+void GlobalScope::countStatistics(bool on) { countingStatistics = on; }
 
 bool GlobalScope::recordsDependencies() { return recordingDependencies; }
 

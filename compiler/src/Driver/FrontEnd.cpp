@@ -514,6 +514,7 @@ void runResolve(Build& build)
   // From the index on: an instance checked there (finishIndex) counts in the instances'
   // statistics, and a total made again from what each kept (step 4) must have it.
   GlobalScope::recordDependencies(servingBuild() || getenv("KPP_DEPENDENCY_STATS"));
+  GlobalScope::countStatistics(statisticsRead());
   auto start = Clock::now();
   constexpr size_t PIECE = 4096; // of the C headers' declarations (GlobalScope::indexImported)
   std::vector<std::pair<size_t, size_t>> pieces; // a file, and the first declaration of its piece
@@ -592,6 +593,11 @@ void runResolve(Build& build)
   reportResolve(build);
 }
 
+bool statisticsRead()
+{
+  return !quietOutput || getenv("KPP_DUMP_FILESTATS");
+}
+
 void reportResolve(Build& build)
 {
   std::vector<SourceFile>& files = build.files;
@@ -603,9 +609,12 @@ void reportResolve(Build& build)
   std::vector<ResolveStats>& stats = build.stats;
   double resolveTime = build.resolveTime;
   ResolveStats total;
-  for (const ResolveStats& s : stats)
-    total.add(s);
-  total.add(build.instanceStats); // the instances', each once whoever asked first (at the end of the resolve)
+  if (statisticsRead())
+  {
+    for (const ResolveStats& s : stats)
+      total.add(s);
+    total.add(build.instanceStats); // the instances', each once whoever asked first (at the end of the resolve)
+  }
   // KPP_DUMP_FILESTATS=path: each file's statistics and the instances', one line each, for finding
   // where two runs differ (tests/determinism.ps1 compares only the totals).
   if (const char* dumpPath = getenv("KPP_DUMP_FILESTATS"))
