@@ -7,6 +7,7 @@
 #include "resolver.hpp"
 #include "TypeTable.hpp"
 #include "Parallel.hpp"
+#include "Restore.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdio>
@@ -15,6 +16,7 @@
 #include <memory>
 #include <set>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace
 {
@@ -174,6 +176,19 @@ namespace
     // getName has passed `index == 0`), which an assert's failure holds only together with. Empty: always.
     std::string reached = {};
   };
+
+  // What debugValueErrors notes of the class that this thread is at: the definitions read (definitionRead).
+  thread_local std::vector<const FunctionDecl*>* bodiesRead = nullptr;
+
+  // The definition, as written, of a function whose body a rule reads, called with args; the function itself where it has none.
+  FunctionDecl* definitionRead(GlobalScope& global, FunctionDecl* f, const TemplateArgs& args)
+  {
+    Decl* defined = args.empty() ? global.definitionOf(f) : global.definitionOf(f, args);
+    auto* def = defined && defined->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(defined) : f;
+    if (bodiesRead)
+      bodiesRead->push_back(def);
+    return def;
+  }
 
   // Whether s is enclosed by one pair of parentheses, the first closing at the end.
   bool enclosed(const std::string& s)
@@ -1299,8 +1314,7 @@ namespace
         c.args.pairs.push_back({called->templateParams[i], deduced[i]});
       }
     }
-    Decl* defined = c.args.empty() ? v.global.definitionOf(called) : v.global.definitionOf(called, c.args);
-    c.def = defined && defined->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(defined) : called;
+    c.def = definitionRead(v.global, called, c.args);
     c.instance = c.args.empty() ? c.def : v.global.instanceBody(c.def, c.args, object);
     if (!c.instance)
       return fail(v, at, "a call of a function whose body is not here");
@@ -1643,8 +1657,7 @@ namespace
     std::vector<std::string> set;
     if (constructor)
     {
-      Decl* defined = classArgs.empty() ? v.global.definitionOf(constructor) : v.global.definitionOf(constructor, classArgs);
-      auto* def = defined && defined->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(defined) : constructor;
+      FunctionDecl* def = definitionRead(v.global, constructor, classArgs);
       FunctionDecl* instance = classArgs.empty() ? def : v.global.instanceBody(def, classArgs, cls);
       if (!instance)
         return fail(v, e, "a constructor whose body is not here");
@@ -2754,8 +2767,7 @@ namespace
       if (!f->params.empty() || !(f->flags & DF_Const) || (f->flags & DF_Static) || !f->templateParams.empty())
         return error(f->file, f, "debugValue, which the debugger shows " + d.name + " as, is a const member function without parameters");
       TemplateArgs args = global.classArgsOf(d.type);
-      Decl* body = args.empty() ? global.definitionOf(f) : global.definitionOf(f, args);
-      auto* def = body && body->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(body) : f;
+      FunctionDecl* def = definitionRead(global, f, args);
       FunctionDecl* instance = args.empty() || !def->body ? def : global.instanceBody(def, args, d.type);
       DebugValue v{global, symbols, def->file, instance, args, "", 0, d.type};
       v.asserts = std::make_shared<std::vector<std::pair<std::string, std::string>>>();
@@ -2976,8 +2988,7 @@ namespace
   bool iteratorStep(DebugValue& v, Node* at, FunctionDecl* f, const Ty* iterator, std::vector<std::string>& members, std::vector<std::string>* execs)
   {
     TemplateArgs args = v.global.classArgsOf(iterator);
-    Decl* defined = args.empty() ? v.global.definitionOf(f) : v.global.definitionOf(f, args);
-    auto* def = defined && defined->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(defined) : f;
+    FunctionDecl* def = definitionRead(v.global, f, args);
     FunctionDecl* instance = args.empty() ? def : v.global.instanceBody(def, args, iterator);
     if (!instance || !instance->body || instance->body->kind != NodeKind::BlockStmt)
       return fail(v, at, "an iterator's operator++ whose body is not here");
@@ -3086,8 +3097,7 @@ namespace
     if (!f->params.empty() || !(f->flags & DF_Const) || (f->flags & DF_Static) || !f->templateParams.empty())
       return error(f->file, f, "debugItems, which the debugger lists " + d.name + "'s children by, is a const member function without parameters");
     TemplateArgs args = global.classArgsOf(d.type);
-    Decl* body = args.empty() ? global.definitionOf(f) : global.definitionOf(f, args);
-    auto* def = body && body->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(body) : f;
+    FunctionDecl* def = definitionRead(global, f, args);
     FunctionDecl* instance = args.empty() || !def->body ? def : global.instanceBody(def, args, d.type);
     DebugValue v{global, symbols, def->file, instance, args, "", 0, d.type};
     v.asserts = std::make_shared<std::vector<std::pair<std::string, std::string>>>();
@@ -3759,18 +3769,23 @@ std::string makeNatvis(const std::vector<ParsedFile*>& files, GlobalScope& globa
 }
 
 std::vector<std::string> debugValueErrors(GlobalScope& global, const SymbolTable& symbols, const std::vector<DebugClass>& classes,
-                                          unsigned threads)
+                                          unsigned threads, std::unordered_set<const FunctionDecl*>& bodies)
 {
   // Each class's (its debugValue's, its debugItems'), then each error once.
   std::vector<std::array<std::string, 2>> found(classes.size());
+  std::vector<std::vector<const FunctionDecl*>> read(classes.size());
   parallelFor(classes.size(), threads, [&](size_t i)
   {
+    Restore<std::vector<const FunctionDecl*>*> noting(bodiesRead);
+    bodiesRead = &read[i];
     std::string rule;
     if (debugValueRule(global, symbols, classes[i], rule, found[i][0]))
       found[i][0].clear();
     if (itemsRule(global, symbols, classes[i], rule, found[i][1]))
       found[i][1].clear();
   });
+  for (const std::vector<const FunctionDecl*>& ofClass : read)
+    bodies.insert(ofClass.begin(), ofClass.end());
   std::vector<std::string> errors;
   for (std::array<std::string, 2>& two : found)
     for (std::string& error : two)

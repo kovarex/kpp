@@ -989,10 +989,18 @@ auto codegen::Emitter::homeDebugClasses() -> void
   sh.result.debugClasses = std::move(classes); // (a build from scratch's result; a compile server's rebuild takes them in rebuildLLVM)
 }
 
-auto codegen::Emitter::findDebugValueClasses() -> void
+auto codegen::Emitter::findDebugValueClasses() -> bool
 {
   // The complete layouts of the program's classes, the table's buckets gone through on the emitters at once: whether each class
-  // has a debugValue, and its name.
+  // has a debugValue, and its name. Those of the build before are the ones still while no declaration was indexed or taken out since
+  // and no layout made or dropped. (Until 2026-12-30 every build looked for them, 2 of the 130 ms that an edit of one function's body
+  // took in a program of 4,600 files. With KPP_CHECK_BARRIER, the specification's runs, it still does, and compares.)
+  const std::pair<uint64_t, uint64_t> now{global.indexVersion() + 1, sh.layoutsChanged};
+  const bool same = now == sh.debugValueClassesAt;
+  if (same && !sh.checkBarrier)
+    return true;
+  sh.debugValueClassesAt = now;
+  const std::vector<DebugClass> before = same ? sh.debugValueClasses : std::vector<DebugClass>();
   sh.debugValueClasses.clear();
   std::mutex found;
   onEmittersInChunks(sh.structs.bucket_count(), [&](Emitter& em, size_t bucket)
@@ -1024,6 +1032,8 @@ auto codegen::Emitter::findDebugValueClasses() -> void
   });
   std::sort(sh.debugValueClasses.begin(), sh.debugValueClasses.end(), [](const DebugClass& a, const DebugClass& b) { return a.name < b.name; });
   sh.result.debugValueClasses = sh.debugValueClasses; // (a build from scratch's result; rebuildLLVM takes them for a rebuild)
+  return !same || std::equal(before.begin(), before.end(), sh.debugValueClasses.begin(), sh.debugValueClasses.end(),
+                             [](const DebugClass& a, const DebugClass& b) { return a.type == b.type && a.name == b.name; });
 }
 
 auto codegen::Emitter::onEmittersInChunks(size_t count, const std::function<void(Emitter&, size_t)>& work, size_t chunk) -> void

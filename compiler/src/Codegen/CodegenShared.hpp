@@ -1248,6 +1248,13 @@ namespace codegen
     std::shared_ptr<const std::vector<DebugClass>> debugClasses; // those classes with their names (CodegenResult's), made with debugHomes
     std::atomic<bool> debugClassRetyped{false}; // a class's name leads to another type than when debugClasses was made
     std::vector<DebugClass> debugValueClasses;     // CodegenResult::debugValueClasses (Emitter::findDebugValueClasses)
+    std::pair<uint64_t, uint64_t> debugValueClassesAt{0, 0}; // GlobalScope::indexVersion() + 1 and layoutsChanged when they were found
+    std::atomic<uint64_t> layoutsChanged{0}; // one more for each class layout that structs gets or loses
+    void takeOutLayout(const Ty* key)
+    {
+      this->structs.erase(key);
+      ++this->layoutsChanged;
+    }
     // Work after the emission on every emitter of the build at once, each on a thread of its own
     // (the caller's thread runs the first): homeDebugClasses' levels. Set by the session that made
     // the emitters, which outlive the build with this state; unset, the caller does the work alone.

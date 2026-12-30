@@ -34,6 +34,13 @@
   struct ImportToolchain; // (CImport.hpp, after this)
   struct EarlyImport;     // (likewise)
 
+  // The program's global definitions of main and wmain.
+  struct EntryPoints
+  {
+    bool main = false, takesArguments = false; // (main's)
+    bool wide = false;
+  };
+
   // Everything one build made, from the files read to the resolved program. A compile server keeps
   // it for the next request: a request that changes only function bodies is built from it, the
   // changed bodies checked again and nothing else (docs/compile-speed.md, "What an edit builds again").
@@ -154,6 +161,17 @@
     // And the lambdas of the initializers that it replaced, a variable's or a data member's default: each one's closure, and the
     // function that what its body declares belongs to (LambdaExpr::ownFunction).
     std::vector<const Decl*> replacedLambdas;
+    // What a build knows of the program's declarations that an edit of functions' bodies alone leaves as it is (incrementalBuild), asked
+    // once (runCodegen; until 2026-12-30 at every build, 4 of the 130 ms that such an edit took in a program of 4,600 files). The program's
+    // entry points; and the classes whose debugValue and debugItems were all found right (debugValueErrors), with the functions whose
+    // bodies that read, which an edit may still replace.
+    std::optional<EntryPoints> entries;
+    struct DebugValues
+    {
+      bool right = false;
+      std::vector<const Ty*> classes;
+      std::unordered_set<const FunctionDecl*> bodies;
+    } debugValues;
     CodegenSessionPtr codegen;
     // The session a codegen in full replaced: freed once the build has answered its client
     // (incrementalBuild), not on the build's own time (about 1 s on the game).

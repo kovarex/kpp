@@ -179,7 +179,8 @@
     void homeDebugClasses();
     // The classes laid out (Shared::structs) whose definition has a member function debugValue, with
     // their debugger names, sorted by name: Shared::debugValueClasses and the build's result. Every build.
-    void findDebugValueClasses();
+    // False: with KPP_CHECK_BARRIER, where those kept from the build before are not what this one would find.
+    bool findDebugValueClasses();
     // work(emitter, i) for each i below count, in chunks of so many on every emitter at once (Shared::onEmitters; on this one when
     // there is one chunk): each item is written by its own work alone. The first failed chunk's exception is thrown here.
     void onEmittersInChunks(size_t count, const std::function<void(Emitter&, size_t)>& work, size_t chunk = 256);

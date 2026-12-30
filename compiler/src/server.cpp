@@ -1798,7 +1798,10 @@ bool leftAsKept(const std::string& path)
   if (!kept.valid)
     return false;
   auto place = kept.places.find(std::filesystem::absolute(path).lexically_normal().string());
-  return place != kept.places.end() && stampOf(kept.left[place->second]) == kept.stamps[place->second];
+  if (place == kept.places.end())
+    return false;
+  const std::string& stamp = kept.stamps[place->second];
+  return stamp != "missing" && stampOf(kept.left[place->second]) == stamp; // (one that was gone already when the build ended is not left)
 }
 
 void buildDone(int exitCode)

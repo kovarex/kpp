@@ -553,6 +553,8 @@ auto codegen::Emitter::buildAndPublish(const Ty* key, const Ty* classTy, Node* a
     first = inserted.inserted;
     published = &inserted.position->second;
     structsByType.emplace(classTy, published);
+    if (first)
+      ++sh.layoutsChanged;
     if (first && !typeLine.empty())
       ++result.structs;
     if (first && sh.rebuilding && sh.fullDebugInfo)

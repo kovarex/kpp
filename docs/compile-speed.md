@@ -707,7 +707,9 @@ is read only where its bits meet those of what changed. These answers are the fi
 names that its text uses are one block that begins with their hashes, so that the question who names one of a few
 functions reads little of the others. Folding (design.md 37) reads the texts made since the last build and keeps count
 of the texts that take each name's address. What the assembly of a module asks of a name (its home, its declare line)
-is asked for every name beforehand where most modules are assembled, and name by name where few are.
+is asked for every name beforehand where most modules are assembled, and name by name where few are. What a build asks
+of every declaration or layout of the program, for its entry points and for the classes with a `debugValue` and
+whether each is right, stands from one build to the next while only bodies change, and none that a `debugValue` ran.
 
 Within a changed module, a debug build in pieces assembles again only the pieces whose inputs changed: each piece has
 a hash of what it is assembled from (its definitions, by name alone the instances folding left out of it, its owned

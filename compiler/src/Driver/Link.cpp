@@ -340,33 +340,31 @@ std::string ltoLinkFlags(const Options& options)
   return flags.empty() ? flags : flags.substr(1);
 }
 
-// The program's global definition of main or wmain (`name`), or null.
-static const FunctionDecl* entryDefinition(const std::vector<std::unique_ptr<ParsedFile>>& parsed, const SymbolTable& symbols, std::string_view name)
+EntryPoints entryPoints(const std::vector<std::unique_ptr<ParsedFile>>& parsed, const SymbolTable& symbols)
 {
+  EntryPoints entries;
   for (const auto& file : parsed)
     for (Decl* d : file->decls)
       if (d->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(d)->body)
       {
         const QualifiedName& q = static_cast<FunctionDecl*>(d)->name;
-        if (q.parts.size() == 1 && q.parts[0].special == 0 && q.parts[0].symbol != UINT32_MAX && symbols.name(q.parts[0].symbol) == name)
-          return static_cast<FunctionDecl*>(d);
+        if (q.parts.size() != 1 || q.parts[0].special != 0 || q.parts[0].symbol == UINT32_MAX)
+          continue;
+        const std::string_view name = symbols.name(q.parts[0].symbol);
+        if (name == "main" && !entries.main)
+        {
+          entries.main = true;
+          entries.takesArguments = !static_cast<FunctionDecl*>(d)->params.empty();
+        }
+        else if (name == "wmain")
+          entries.wide = true;
       }
-  return nullptr;
+  return entries;
 }
 
-bool definesWideEntryOnly(const std::vector<std::unique_ptr<ParsedFile>>& parsed, const SymbolTable& symbols)
-{
-  return !entryDefinition(parsed, symbols, "main") && entryDefinition(parsed, symbols, "wmain");
-}
+bool definesWideEntryOnly(const EntryPoints& entries) { return !entries.main && entries.wide; }
 
-bool wideEntry(const std::vector<std::unique_ptr<ParsedFile>>& parsed, const SymbolTable& symbols, const Target& target)
-{
-  if (!target.windows())
-    return false;
-  if (const FunctionDecl* main = entryDefinition(parsed, symbols, "main"))
-    return !main->params.empty();
-  return entryDefinition(parsed, symbols, "wmain") != nullptr;
-}
+bool wideEntry(const EntryPoints& entries, const Target& target) { return target.windows() && (entries.main ? entries.takesArguments : entries.wide); }
 
 std::vector<std::string> splitFlags(const std::string& text)
 {

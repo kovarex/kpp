@@ -6,8 +6,10 @@
 // is checked against the library's classes as they are, and one whose member is gone is left out
 // with a problem (tests\natvis.ps1 fails on any).
 #include <string>
+#include <unordered_set>
 #include <vector>
 
+struct FunctionDecl;
 struct ParsedFile;
 class GlobalScope;
 class SymbolTable;
@@ -22,6 +24,7 @@ std::string makeNatvis(const std::vector<ParsedFile*>& files, GlobalScope& globa
                        std::vector<std::string>& problems);
 // The errors of the debugValue() of the program's classes (CodegenResult::debugValueClasses, every
 // build's): each one the debugger cannot compute, FILE:LINE:COLUMN: error: ..., in the classes' order.
-// The classes are gone through on `threads` threads.
+// The classes are gone through on `threads` threads. bodies gets the functions whose bodies it read, as written: while no other
+// thing of the program changes than other functions' bodies, the answer is the same.
 std::vector<std::string> debugValueErrors(GlobalScope& global, const SymbolTable& symbols, const std::vector<DebugClass>& classes,
-                                          unsigned threads);
+                                          unsigned threads, std::unordered_set<const FunctionDecl*>& bodies);
