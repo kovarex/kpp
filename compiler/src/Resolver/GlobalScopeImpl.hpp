@@ -356,6 +356,9 @@ inline std::atomic<InstanceAskers*> instanceAskers[256];
 // of a single thread's resolve).
 inline bool recordingDependencies = false;
 
+// Whether the instances' statistics are counted (GlobalScope::countStatistics).
+inline bool countingStatistics = true;
+
 // The list this thread's lookups are recorded into (null: none).
 inline thread_local DependencyList* recordingInto = nullptr;
 

@@ -4452,7 +4452,7 @@ bool incrementalBuild(Build& kept, Build& now, std::vector<size_t>& keptAt, doub
     // not every function of the file: an edit of one test of the game's TestInserter.kpp (2,872 lines, 100 tests) walks one.
     // The file's statistics stay the older walk's, which only the report prints: a quiet server (an editor's, a query's; a
     // server builds one set of arguments) prints none, and one that prints them walks the file whole.
-    if (round == 1 && quietOutput && !getenv("KPP_DUMP_FILESTATS"))
+    if (round == 1 && !statisticsRead())
       for (const ChangedFile& c : changed)
       {
         if (wholeFiles.count(c.index))
