@@ -621,7 +621,9 @@ reads drops it, and codegen makes it anew.
 
 An edit of a few names does not open every unit's list, of which a large program has hundreds of thousands. Each list
 has 32 bits beside it, one for each name or declaration in it, hashed, and the search for the readers of a change
-opens only the lists whose bits meet the change's, on all of the server's threads.
+opens only the lists whose bits meet the change's, on all of the server's threads. The instances are listed by the
+file that their bodies are copied from as well: which of them hold an edited body, take their tokens' new places or
+are checked again is asked of a changed file's alone.
 
 ### Codegen's kept session
 
