@@ -324,7 +324,8 @@ namespace projects
     return uses;
   }
 
-  static void describeUsesAhead(const fs::path& project, const Request& request, std::vector<std::pair<fs::path, const std::vector<Use>*>> level);
+  static void describeUsesAhead(const fs::path& project, const Request& request, std::vector<std::pair<fs::path, const std::vector<Use>*>> level,
+                                std::map<std::string, Description>& descriptions);
 
   // build.kpp's description, every cell (describeArguments). Kept in build\kpp\describe.txt with a key
   // of everything it depends on, so that a build after no change of them compiles nothing. False,
@@ -373,7 +374,11 @@ namespace projects
     std::vector<Use> named;
     std::thread beside;
     if (cache.empty() && !(named = usesNamed(buildKpp)).empty())
-      beside = std::thread([&] { describeUsesAhead(root, request, {{root, &named}}); });
+      beside = std::thread([&]
+      {
+        std::map<std::string, Description> made; // (their caches are what is wanted: resolveUses reads them)
+        describeUsesAhead(root, request, {{root, &named}}, made);
+      });
     bool made = host::readUntilDone(command, quietly ? said : fs::path(), text) == 0 && text.find("configuration ") != std::string::npos;
     if (beside.joinable())
       beside.join();
@@ -393,7 +398,8 @@ namespace projects
     return writeText(described, text, what.c_str()) && writeText(directory / "describe.key", keyText, what.c_str());
   }
 
-  bool describe(const fs::path& root, const Request& request, Description& out, const fs::path& cache)
+  // With quietly, a description that has an error is only false, with nothing said (freshDescription): describeUsesAhead's, on threads.
+  bool describe(const fs::path& root, const Request& request, Description& out, const fs::path& cache, bool quietly, unsigned threads)
   {
     fs::path directory = descriptionCache(root, cache);
     std::error_code ec;
@@ -403,18 +409,22 @@ namespace projects
       for (const std::string& minimum : literalMinimums(readText(root / "build.kpp")))
         if (!kppNewEnough(minimum, (root / "build.kpp").string(), "this project"))
           return false;
-    if (!freshDescription(root, request, cache, false))
+    if (!freshDescription(root, request, cache, quietly, threads))
       return false;
     fs::path described = directory / "describe.txt";
     out = parse(readText(described));
     std::string file = (root / "build.kpp").string();
     if (cache.empty() && !kppNewEnough(out.minimumKpp, file, "this project"))
       return false;
+    if (quietly && !out.errors.empty())
+      return false;
     for (const std::string& error : out.errors)
       fprintf(stderr, "%s: error: %s\n", file.c_str(), error.c_str());
     for (const std::string& target : targetNames(out))
       if (findConfiguration(out, target))
       {
+        if (quietly)
+          return false;
         fprintf(stderr, "%s: error: %s is a target and a configuration; `kpp %s` would not say which\n", file.c_str(),
                 target.c_str(), target.c_str());
         out.errors.push_back(target);
@@ -424,6 +434,8 @@ namespace projects
       if (l.name.empty() || isdigit((unsigned char)l.name[0]) ||
           !std::all_of(l.name.begin(), l.name.end(), [](char c) { return isalnum((unsigned char)c) || c == '_'; }))
       {
+        if (quietly)
+          return false;
         fprintf(stderr, "%s: error: the library \"%s\" needs a name that is an identifier: its users write %s::NAME\n",
                 file.c_str(), l.name.c_str(), l.name.c_str());
         out.errors.push_back(l.name);
@@ -436,6 +448,8 @@ namespace projects
         for (const std::string& r : *list)
           if (!isInside(root, rooted(root, r)))
           {
+            if (quietly)
+              return false;
             fprintf(stderr, "%s: error: the library %s's root %s is outside its directory %s: a library's roots and test roots are inside it\n",
                     file.c_str(), l.name.c_str(), r.c_str(), fs::absolute(root, ec).lexically_normal().string().c_str());
             out.errors.push_back(r);
@@ -445,6 +459,8 @@ namespace projects
       for (const std::string& c : l.cIncludes)
         if (!isInside(root, rooted(root, entryPath(c))))
         {
+          if (quietly)
+            return false;
           fprintf(stderr, "%s: error: the library %s's C include directory %s is outside its directory %s: a library's C include "
                           "directories are inside it\n",
                   file.c_str(), l.name.c_str(), entryPath(c).c_str(), fs::absolute(root, ec).lexically_normal().string().c_str());
@@ -464,6 +480,8 @@ namespace projects
         int values = compileOptionValues(a);
         if (!allowedKppOption(a))
         {
+          if (quietly)
+            return false;
           fprintf(stderr, "%s: error: %s: build.kpp may give kpp its own options that change no program it runs and no file it "
                           "writes, and \"%s\" is not one (docs/design.md, \"What build.kpp can run\")%s\n",
                   file.c_str(), c->name.c_str(), a.c_str(),
@@ -479,6 +497,8 @@ namespace projects
           !prefix.empty() && (isdigit((unsigned char)prefix[0]) ||
                               !std::all_of(prefix.begin(), prefix.end(), [](unsigned char ch) { return isalnum(ch) || ch == '_'; })))
       {
+        if (quietly)
+          return false;
         fprintf(stderr, "%s: error: %s: sanitizeCallbacks(\"%s\"): the prefix of the functions' names is an identifier (letters, digits "
                         "and _, no digit first)\n",
                 file.c_str(), c->name.c_str(), prefix.c_str());
@@ -493,6 +513,8 @@ namespace projects
             at = end + 1;
             if (!flag.empty() && !allowedClangFlag(flag))
             {
+              if (quietly)
+                return false;
               fprintf(stderr, "%s: error: %s: the clang flag \"%s\" is not one build.kpp may give: optimization, definitions, warnings, "
                               "debug information, -f and -m code generation flags (not -fplugin=, -fpass-plugin= or -mllvm), the standard "
                               "(docs/design.md, \"What build.kpp can run\")\n",
@@ -512,6 +534,8 @@ namespace projects
         std::string name = s.find(' ') == std::string::npos ? s : s.substr(s.find(' ') + 1);
         if (!isSystemLibraryName(name))
         {
+          if (quietly)
+            return false;
           fprintf(stderr, "%s: error: the system library \"%s\" is not a library's name (letters, digits, _ . + -, not starting with -, "
                           "optionally after one :), which the linker would take as a path or an option\n",
                   file.c_str(), name.c_str());
@@ -541,6 +565,8 @@ namespace projects
           const fs::path& path = files[f];
           const std::vector<ConfigDeclaration>& declared = found[f].declared;
           const std::vector<ConfigError>& errors = found[f].errors;
+          if (quietly && !errors.empty())
+            return false;
           for (const ConfigError& e : errors)
           {
             fprintf(stderr, "%s: error: %s\n", sourceLocation(path.string(), e.line, e.column).c_str(), e.message.c_str());
@@ -554,6 +580,8 @@ namespace projects
             {
               if (same->defaultValue != d.value || same->required != d.required || same->declaredType != d.type)
               {
+                if (quietly)
+                  return false;
                 fprintf(stderr, "%s: error: config::%s::%s is declared again, differently, at %s\n", at.c_str(), l.name.c_str(),
                         d.name.c_str(), same->declaredAt.c_str());
                 out.errors.push_back(d.name);
@@ -562,6 +590,8 @@ namespace projects
             }
             if (same != l.options.end())
             {
+              if (quietly)
+                return false;
               fprintf(stderr, "%s: error: config::%s::%s is declared here and by build.kpp's option(\"%s\"): one declaration per name\n",
                       at.c_str(), l.name.c_str(), d.name.c_str(), d.name.c_str());
               out.errors.push_back(d.name);
@@ -670,6 +700,9 @@ namespace projects
     return true;
   }
 
+  // (a key of Registry::descriptions)
+  static std::string descriptionKey(const fs::path& directory, const fs::path& cache) { return directory.string() + "\n" + cache.string(); }
+
   // The libraries uses names (by's build.kpp says use()), each found at its path, or else in the
   // project's libraries/NAME, or else next to by when by is in a directory named libraries (the
   // libraries of one libraries/ directory use each other), or else among kpp's own (defaultLibraries:
@@ -730,7 +763,7 @@ namespace projects
       // C:\Program Files\kpp, are read-only; one name is one directory, as checked above), made once in a
       // resolution, its minimum kpp checked once (Registry::descriptions).
       fs::path cache = project / "build" / "kpp" / "uses" / use.name;
-      auto [described, fresh] = registry.descriptions.try_emplace(directory.string() + "\n" + cache.string());
+      auto [described, fresh] = registry.descriptions.try_emplace(descriptionKey(directory, cache));
       if (fresh)
       {
         bool newEnough = true;
@@ -976,20 +1009,22 @@ namespace projects
 
   // The descriptions of the libraries that uses reach, made at once before resolveUses asks for each in turn, each in
   // a kpp process of its own (the game's 14 took 0.51 s one after another), the machine's threads shared out among
-  // them. A level at a time, given the first (each user's directory with its uses): the libraries it uses, then those
+  // them, and put into descriptions, where resolveUses looks (Registry::descriptions): where all are made already, to
+  // look at each (its key, its sources' config:: declarations) is a millisecond too, 14 of the 130 that a small edit of
+  // the game took until 2026-12-30. A level at a time, given the first (each user's directory with its uses): the libraries it uses, then those
   // they use. Only where resolveUses looks first (a use's local() path, the project's libraries/NAME, a
   // sibling in a libraries directory, kpp's own); a library of the registry, one whose build.kpp asks for a later
   // kpp, and a description that fails or says anything are left to resolveUses, which describes them as before and
   // says what they say. A guess that resolveUses does not take costs time, never an answer: a description is
   // kept with the key of all it depends on.
-  static void describeUsesAhead(const fs::path& project, const Request& request, std::vector<std::pair<fs::path, const std::vector<Use>*>> level)
+  static void describeUsesAhead(const fs::path& project, const Request& request, std::vector<std::pair<fs::path, const std::vector<Use>*>> level,
+                                std::map<std::string, Description>& descriptions)
   {
     Request serverless = request; // (as resolveUses describes them)
     serverless.server = false;
     std::error_code ec;
     auto hasBuild = [&](const fs::path& directory) { return fs::is_regular_file(directory / "build.kpp", ec); };
     std::set<std::string> seen;
-    std::vector<std::unique_ptr<Description>> kept; // (the uses of the next level point into them)
     while (!level.empty())
     {
       std::vector<std::pair<fs::path, std::string>> jobs; // (a library's directory, its name)
@@ -1016,6 +1051,8 @@ namespace projects
             jobs.push_back({directory, use.name});
         }
       std::vector<uint8_t> made(jobs.size(), 0);
+      std::vector<Description> described(jobs.size());
+      auto cacheOf = [&](const std::string& name) { return project / "build" / "kpp" / "uses" / name; };
       // (a small build.kpp's description gains nothing from more threads than two: the game's 14 at once took 0.20 s with
       // the machine's 32 each, 0.13 s with two)
       const unsigned machine = std::max(1u, std::thread::hardware_concurrency()), threads = std::max(2u, machine / std::max(1u, unsigned(jobs.size())));
@@ -1023,7 +1060,13 @@ namespace projects
       auto worker = [&]
       {
         for (size_t i = next.fetch_add(1); i < jobs.size(); i = next.fetch_add(1))
-          made[i] = freshDescription(jobs[i].first, serverless, project / "build" / "kpp" / "uses" / jobs[i].second, true, threads);
+          try
+          {
+            made[i] = describe(jobs[i].first, serverless, described[i], cacheOf(jobs[i].second), true, threads);
+          }
+          catch (const std::exception&) // (a directory that cannot be read: resolveUses' own look says it)
+          {
+          }
       };
       std::vector<std::thread> others;
       for (size_t t = 1; t < std::min<size_t>(jobs.size(), machine); ++t)
@@ -1035,9 +1078,10 @@ namespace projects
       for (size_t i = 0; i < jobs.size(); ++i)
         if (made[i])
         {
-          fs::path described = project / "build" / "kpp" / "uses" / jobs[i].second / "describe.txt";
-          kept.push_back(std::make_unique<Description>(parse(readText(described))));
-          for (const KppLibrary& l : kept.back()->libraries)
+          // (the uses of the next level point into them)
+          const std::string key = descriptionKey(jobs[i].first, cacheOf(jobs[i].second));
+          const Description& kept = descriptions.insert_or_assign(key, std::move(described[i])).first->second;
+          for (const KppLibrary& l : kept.libraries)
             level.push_back({jobs[i].first, &l.uses});
         }
     }
@@ -1053,12 +1097,12 @@ namespace projects
       users.push_back({root, &p.uses});
     for (const KppLibrary& l : d.libraries)
       users.push_back({root, &l.uses});
-    describeUsesAhead(root, request, users);
     // The registry's libraries (Registry.cpp): a use() that needs a later release of a library chosen earlier
     // starts the resolution again, with that minimum (minimal version selection), until nothing changes.
     Registry registry(root, request);
     if (!registry.load())
       return false;
+    describeUsesAhead(root, request, users, registry.descriptions);
     std::vector<std::vector<Found>> founds;
     std::vector<std::string> allUsed;
     for (int pass = 1;; ++pass)
@@ -1067,12 +1111,25 @@ namespace projects
       founds.clear();
       allUsed.clear();
       bool resolved = true;
+      // (most cells use what another does, the game's 50 all: they were resolved one by one until 2026-12-30, 6 ms of every build)
+      struct Resolved
+      {
+        const std::vector<Use>* uses;
+        std::vector<Found> found;
+        std::vector<ProjectLibrary> libraries;
+      };
+      std::vector<Resolved> distinct;
       for (Program& p : d.programs)
       {
-        std::vector<Found> found;
-        p.kppLibraries.clear();
-        if (!(resolved = resolveUses(root, root, p.uses, request, registry, found, p.kppLibraries)))
-          break;
+        auto same = std::find_if(distinct.begin(), distinct.end(), [&](const Resolved& r) { return *r.uses == p.uses; });
+        if (same == distinct.end())
+        {
+          same = distinct.insert(distinct.end(), Resolved{&p.uses, {}, {}});
+          if (!(resolved = resolveUses(root, root, p.uses, request, registry, same->found, same->libraries)))
+            break;
+        }
+        std::vector<Found> found = same->found;
+        p.kppLibraries = same->libraries;
         for (const Found& f : found)
           if (std::find(allUsed.begin(), allUsed.end(), f.name) == allUsed.end())
             allUsed.push_back(f.name);

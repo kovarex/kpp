@@ -20,6 +20,7 @@
 #include <unordered_map>
 #include <cstdio>
 #include <cstring>
+#include <exception>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -41,6 +42,7 @@ namespace projects
     std::string name, minimum, path;
     std::vector<std::string> configs; // its options' values given here (use(...).config): NAME=VALUE
     std::vector<std::string> platforms; // use(NAME, Platform)'s: the platforms whose builds use it; none, every one
+    bool operator==(const Use&) const = default;
   };
 
   // An option a kpp library declares (Project.kpp's LibraryOption).
@@ -396,7 +398,7 @@ namespace projects
   fs::path descriptionCache(const fs::path& root, const fs::path& cache);
   // (threads: the kpp's -j, its default without)
   std::vector<std::string> describeArguments(const fs::path& root, const Request& request, const fs::path& cache = {}, unsigned threads = 0);
-  bool describe(const fs::path& root, const Request& request, Description& out, const fs::path& cache = {});
+  bool describe(const fs::path& root, const Request& request, Description& out, const fs::path& cache = {}, bool quietly = false, unsigned threads = 0);
   bool writeText(const fs::path& path, const std::string& text, const char* what);
   fs::path rooted(const fs::path& root, const std::string& path);
   bool isInside(const fs::path& directory, const fs::path& path);
