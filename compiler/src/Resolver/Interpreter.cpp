@@ -5756,7 +5756,13 @@ auto GlobalScope::Impl::constBinaryChain(BinaryExpr* e, const TypeContext& ctx, 
     if (!failed && chooses(node, value, op))
       failed = !(node = constDecidedOperator(node, ctx));
     if (failed)
+    {
+      // (After an operand that is no constant only a static_assert's others are evaluated: a class's size that one of them needs defers it
+      // to the code generator's layouts, `sizeof(grid) == 18 && sizeof(TileID) == 2`, layoutNeeded.)
+      if (!exactLayoutOnly || layoutNeeded)
+        return std::nullopt;
       node = chain[i];
+    }
     // A class's own operator&& or operator||, which takes both operands, and its operator,.
     bool own = node->call == OperatorCall::Function;
     // Short-circuit: `true || <unknown>` is true, `false && <unknown>` is false.
@@ -5802,9 +5808,6 @@ auto GlobalScope::Impl::constBinaryChain(BinaryExpr* e, const TypeContext& ctx, 
     // A function's parameter for the left operand is made before the right one is evaluated.
     if (Expr* operands[2] = {node->lhs, node->rhs}; !failed && calls(node) && constOrderTells(Span<Expr*>{operands, 2}))
       failed = !constMakeParameter(constOperatorParameter(node, false, depth), *value, left.place, left.category, ctx, depth);
-    // After an operand that is no constant the others are still evaluated: a class's size
-    // one of them needs defers a static_assert to the code generator's layouts
-    // (`sizeof(grid) == 18 && sizeof(TileID) == 2`, layoutNeeded).
     std::optional<ConstPlace> rightPlace;
     ConstOperand right;
     const bool scalar = given(node, node->rhs);
