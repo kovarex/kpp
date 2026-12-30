@@ -3284,7 +3284,7 @@ static void joinFiles(Build& kept, const Build& now, const std::vector<FilePlace
     }
 }
 
-bool incrementalBuild(Build& kept, Build& now, const std::vector<size_t>& keptAt, double collectTime, bool headersSame, bool& keptChanged,
+bool incrementalBuild(Build& kept, Build& now, std::vector<size_t>& keptAt, double collectTime, bool headersSame, bool& keptChanged,
                       bool& textBroken)
 {
   using Clock = std::chrono::steady_clock;
@@ -3468,6 +3468,12 @@ bool incrementalBuild(Build& kept, Build& now, const std::vector<size_t>& keptAt
   keptChanged = true;
   kept.global->beginEdit();
   empty.kept = nullptr;
+  // The files that joined stay in the kept build's lists from here on, also when this build ends below and is one from scratch, which
+  // takes the texts it did not read from there. (Until 2026-12-30 by their places before: each file after one that joined had the text
+  // of the file before it, "'Block' is declared here and at block.kpp".)
+  for (size_t k = 0; k < places.size(); ++k)
+    if (places[k].now < ownNow)
+      keptAt[places[k].now] = k;
   for (size_t k = 0; k < places.size(); ++k)
     if (places[k].kept == noFile)
       kept.global->indexFile(*kept.parsed[k]);

@@ -607,8 +607,8 @@ int compile(int argc, char** argv)
   // (takeKeptTexts): an incremental one takes none, and the game's are 48 MB in 4,600 files.
   const Build* last = servingBuild() && !replayDisabled() && options.convertDir.empty() && !options.packages && keptBuild ? keptBuild.get() : nullptr;
   // Each file's place in the kept build's list, size_t(-1) for one that joined the program since: that one and the ones that left it
-  // move those after them.
-  const std::vector<size_t> keptAt = last ? placesIn(paths, last->files, last->stamps.size()) : std::vector<size_t>(paths.size(), size_t(-1));
+  // move those after them. (incrementalBuild moves them with the files that it puts into that list.)
+  std::vector<size_t> keptAt = last ? placesIn(paths, last->files, last->stamps.size()) : std::vector<size_t>(paths.size(), size_t(-1));
   // The kept build beside a build of a text with errors that it cannot follow (below), and its lastImportStamps.
   std::unique_ptr<Build> beforeError;
   std::string beforeErrorImports;

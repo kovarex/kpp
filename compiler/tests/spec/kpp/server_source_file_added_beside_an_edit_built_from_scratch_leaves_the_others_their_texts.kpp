@@ -1,0 +1,139 @@
+// spec: A source file added, renamed or taken out in one edit with another that a compile server builds from scratch, found so only after the server put the new file into the list of the kept program's files: each file that the edit left alone has its own text in that build. Until 2026-12-30 each one after the added file had the text of the one before it ("'Block' is declared here and at block.kpp"), which the server did not read again and took from the kept program by the place it had before the addition
+//--- step: the first build, of files written long before it
+i32 main()
+{
+  std::println(alignof(Block), " ", poolSize(), " ", total());
+  return 0;
+}
+// stamps: old
+// expect: 8 32 3
+//--- file: block.kpp
+struct alignas(layout::ALIGN) Block
+{
+  i32 x = 0;
+};
+//--- file: layout.kpp
+namespace layout
+{
+  constexpr i32 ALIGN = 8;
+}
+//--- file: pool.kpp
+struct Pool
+{
+  Block blocks[4];
+};
+i32 poolSize() { return i32(sizeof(Pool)); }
+//--- file: total.kpp
+i32 total() { return 3; }
+//--- step: a file added before the others, and the constant that a class's layout read edited
+i32 main()
+{
+  std::println(alignof(Block), " ", poolSize(), " ", total(), " ", added());
+  return 0;
+}
+// stamps: old
+// log: not incremental: a class's layout read a changed constant
+// expect: 16 64 3 1
+//--- file: added.kpp
+i32 added() { return 1; }
+//--- file: block.kpp
+struct alignas(layout::ALIGN) Block
+{
+  i32 x = 0;
+};
+//--- file: layout.kpp
+namespace layout
+{
+  constexpr i32 ALIGN = 16;
+}
+//--- file: pool.kpp
+struct Pool
+{
+  Block blocks[4];
+};
+i32 poolSize() { return i32(sizeof(Pool)); }
+//--- file: total.kpp
+i32 total() { return 3; }
+//--- step: the file renamed to a place between the others, with the constant edited again
+i32 main()
+{
+  std::println(alignof(Block), " ", poolSize(), " ", total(), " ", added());
+  return 0;
+}
+// stamps: old
+// log: not incremental: a class's layout read a changed constant
+// expect: 32 128 3 1
+//--- file: block.kpp
+struct alignas(layout::ALIGN) Block
+{
+  i32 x = 0;
+};
+//--- file: joined.kpp
+i32 added() { return 1; }
+//--- file: layout.kpp
+namespace layout
+{
+  constexpr i32 ALIGN = 32;
+}
+//--- file: pool.kpp
+struct Pool
+{
+  Block blocks[4];
+};
+i32 poolSize() { return i32(sizeof(Pool)); }
+//--- file: total.kpp
+i32 total() { return 3; }
+//--- step: the file taken out, with the constant edited again
+i32 main()
+{
+  std::println(alignof(Block), " ", poolSize(), " ", total());
+  return 0;
+}
+// stamps: old
+// log: not incremental: a class's layout read a changed constant
+// expect: 8 32 3
+//--- file: block.kpp
+struct alignas(layout::ALIGN) Block
+{
+  i32 x = 0;
+};
+//--- file: layout.kpp
+namespace layout
+{
+  constexpr i32 ALIGN = 8;
+}
+//--- file: pool.kpp
+struct Pool
+{
+  Block blocks[4];
+};
+i32 poolSize() { return i32(sizeof(Pool)); }
+//--- file: total.kpp
+i32 total() { return 3; }
+//--- step: a function of a file that no edit touched edited: it is followed from its own text
+i32 main()
+{
+  std::println(alignof(Block), " ", poolSize(), " ", total());
+  return 0;
+}
+// stamps: old
+// log: incremental:
+// expect: 8 32 4
+//--- file: block.kpp
+struct alignas(layout::ALIGN) Block
+{
+  i32 x = 0;
+};
+//--- file: layout.kpp
+namespace layout
+{
+  constexpr i32 ALIGN = 8;
+}
+//--- file: pool.kpp
+struct Pool
+{
+  Block blocks[4];
+};
+i32 poolSize() { return i32(sizeof(Pool)); }
+//--- file: total.kpp
+i32 total() { return 4; }

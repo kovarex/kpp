@@ -94,7 +94,10 @@ leaves that one unchanged). `// stamps: kept` in a step: each of those files it 
 write time it had (the step before wrote it, and the step keeps its size), so its stamp is the one the
 last build listed, as a write in the same tick of the file system's clock as the last one leaves it; the
 step before writes them ahead of the clock, so that its build finds them written just before it listed
-them, however late its compile server started.
+them, however late its compile server started. `// stamps: old` in a step: each of those files it writes
+gets a write time an hour ago (a later step's a later one), so that the next build takes the text of one
+left alone from the kept program, as it does an untouched source's: a server reads a file again that was
+written in the 3 seconds before its last listing, which without it is every one of them.
 `// steps: incremental` in the header: every step after the first must be built from the program the
 server kept, front end and codegen alike; a line of the server's log saying otherwise ("not
 incremental: ...", "codegen in full: ...", "rebuildLLVM declined ...") fails the step, however right its
@@ -755,14 +758,16 @@ def run_steps(path, info, work, options, result):
                 logged += [e.strip() for e in re.findall(r"^//\s*log in debug builds:(.*)$", body, flags=re.M)]
             # `// stamps: kept`: the step's files keep the stamps the last build listed (below)
             stamps_kept = re.search(r"^//\s*stamps:\s*kept\s*$", body, flags=re.M) is not None
+            # `// stamps: old`: they were written long before the listing, so the next build does not read those left alone (below)
+            stamps_old = re.search(r"^//\s*stamps:\s*old\s*$", body, flags=re.M) is not None
             # (the next step's too: the files this one writes are then written ahead of the clock, below)
             following = re.split(r"^//--- file:", parts[i + 3], flags=re.M)[0] if i + 3 < len(parts) else ""
             kept_next = re.search(r"^//\s*stamps:\s*kept\s*$", following, flags=re.M) is not None
-            if stamps_kept and not has_files:
-                result["status"] = "FAIL"; result["note"] = f"{step}: `// stamps: kept` is for a step's `//--- file:` files"; return result
+            if (stamps_kept or stamps_old) and not has_files:
+                result["status"] = "FAIL"; result["note"] = f"{step}: `// stamps:` is for a step's `//--- file:` files"; return result
             if has_files:
                 # (its expectations written as empty lines: a step that edits only a file leaves this one as it was; the
-                # `// stamps: kept` line no part of it, so that the file is as the step before wrote it)
+                # `// stamps:` line no part of it, so that the file is as the step before wrote it)
                 body = re.sub(r"^//\s*stamps:.*\n?", "", body, flags=re.M)
                 body = re.sub(r"^//\s*(expect|error|log|log in debug builds):.*$", "", body, flags=re.M)
             with open(source, "w", encoding="utf-8", newline="\n") as f:
@@ -801,6 +806,9 @@ def run_steps(path, info, work, options, result):
                             # listing as a write just before it, however late the listing comes.
                             ahead = time.time_ns() + 300 * 10**9
                             os.utime(target, ns=(ahead, ahead))
+                        elif stamps_old:
+                            old = time.time_ns() - 3600 * 10**9 + i * 10**9 # (another than the step before gave it)
+                            os.utime(target, ns=(old, old))
                         written.add(name)
                 last_written = written
             started = time.time()

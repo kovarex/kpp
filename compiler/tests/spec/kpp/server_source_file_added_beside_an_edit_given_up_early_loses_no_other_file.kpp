@@ -1,0 +1,75 @@
+// spec: A source file added in one edit with another that a compile server builds from scratch, found so when the server had put the new file into the list of the kept program's files but not yet its text: the program has each of its files. Until 2026-12-30 each file after the added one had the text of the one before it, so that the text of the last one before the edited file was in no file and the program was built without it, with no message
+//--- step: the first build, of files written long before it
+i32 main()
+{
+  std::println(sides(), " ", count);
+  return 0;
+}
+// stamps: old
+// expect: three 2
+//--- file: count.kpp
+i32 count = 0;
+//--- file: registered.kpp
+struct Registered
+{
+  Registered() { ++count; }
+};
+//--- file: registered_one.kpp
+Registered one;
+//--- file: registered_two.kpp
+Registered two;
+//--- file: shape.kpp
+class Shape
+{
+public:
+  virtual const char* sides() const = 0;
+};
+class Triangle : public Shape
+{
+public:
+  const char* sides() const override { return "three"; }
+};
+class Square : public Shape
+{
+public:
+  const char* sides() const override { return "four"; }
+};
+const char* sides() { return Triangle().sides(); }
+//--- step: a file added before the others, and the override of a pure function taken out
+i32 main()
+{
+  std::println(sides(), " ", count);
+  return 0;
+}
+// stamps: old
+// log: not incremental:
+// expect: three 2
+//--- file: added.kpp
+i32 added() { return 1; }
+//--- file: count.kpp
+i32 count = 0;
+//--- file: registered.kpp
+struct Registered
+{
+  Registered() { ++count; }
+};
+//--- file: registered_one.kpp
+Registered one;
+//--- file: registered_two.kpp
+Registered two;
+//--- file: shape.kpp
+class Shape
+{
+public:
+  virtual const char* sides() const = 0;
+};
+class Triangle : public Shape
+{
+public:
+  const char* sides() const override { return "three"; }
+};
+class Square : public Shape
+{
+public:
+};
+const char* sides() { return Triangle().sides(); }

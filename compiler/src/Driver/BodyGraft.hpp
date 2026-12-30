@@ -290,6 +290,7 @@
   // file's new text, a brace never closed, kept it from being followed, and the kept build is as it was).
   // headersSame: the C import's headers are as the kept build read them (lastImportStamps). now: the request's build, whose files are
   // read (those of its textsKept are the kept build's, not compared again) and, where a file joined the program or left it, named
-  // (Build::lambdaTags, packages). keptAt: each of the program's files' place in the kept build's list, size_t(-1) for one that joined.
-  bool incrementalBuild(Build& kept, Build& now, const std::vector<size_t>& keptAt, double collectTime, bool headersSame, bool& keptChanged,
+  // (Build::lambdaTags, packages). keptAt: each of the program's files' place in the kept build's list, size_t(-1) for one that joined;
+  // once the kept build is changed, their places in it as it is then, with the ones that joined.
+  bool incrementalBuild(Build& kept, Build& now, std::vector<size_t>& keptAt, double collectTime, bool headersSame, bool& keptChanged,
                         bool& textBroken);
