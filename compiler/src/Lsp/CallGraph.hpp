@@ -196,8 +196,9 @@ struct CallGraph
   {
     struct Instances
     {
-      std::vector<Instance> list;
-      std::once_flag ordered; // (instancesOf puts them in order when they are first asked)
+      std::vector<Instance> list; // as the resolver gives them, and never changed: other threads read it at any time
+      std::once_flag ordered;
+      std::vector<const Instance*> inOrder; // the same by their arguments, made when they are first asked (instancesOf)
     };
     std::unordered_map<Decl*, Instances> instances; // by the template's or the class template's member's declaration
     // A class template's instances that have a function of their own.
@@ -318,28 +319,26 @@ struct CallGraph
   }
 
   // A template's instances, by their arguments as printed: the resolver's table has them in the order of addresses, which
-  // no answer shows.
-  const std::vector<Instance>& instancesOf(Decl* function)
+  // no answer shows. (Until 2026-12-30 the list itself was put in order here, while findStores and specializedUses read it
+  // on other threads: `kpp query callers NAME --runs` crashed at times, or could miss a call through a stored function.)
+  const std::vector<const Instance*>& instancesOf(Decl* function)
   {
-    static const std::vector<Instance> none;
+    static const std::vector<const Instance*> none;
     auto found = this->shared->instances.find(function);
     if (found == this->shared->instances.end())
       return none;
-    std::vector<Instance>& list = found->second.list;
+    const std::vector<Instance>& list = found->second.list;
+    std::vector<const Instance*>& inOrder = found->second.inOrder;
     std::call_once(found->second.ordered, [&]
     {
-      if (list.size() > 1)
-      {
-        std::vector<std::pair<std::string, Instance>> named;
-        for (Instance& i : list)
-          named.push_back({this->argumentsText(i), std::move(i)});
-        std::stable_sort(named.begin(), named.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-        list.clear();
-        for (auto& [text, i] : named)
-          list.push_back(std::move(i));
-      }
+      std::vector<std::pair<std::string, const Instance*>> named;
+      for (const Instance& i : list)
+        named.push_back({list.size() > 1 ? this->argumentsText(i) : std::string(), &i});
+      std::stable_sort(named.begin(), named.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+      for (const auto& [text, i] : named)
+        inOrder.push_back(i);
     });
-    return list;
+    return inOrder;
   }
 
   // `T = Inserter, N = 3`: an instance's arguments, its class's too.
@@ -773,8 +772,8 @@ struct CallGraph
     if (only)
       return {only};
     std::vector<const FunctionDecl*> out;
-    for (const Instance& i : this->instancesOf(function))
-      out.push_back(i.body);
+    for (const Instance* i : this->instancesOf(function))
+      out.push_back(i->body);
     if (out.empty())
       if (FunctionDecl* defined = this->bodyOf(function))
         out.push_back(defined);
@@ -793,9 +792,9 @@ struct CallGraph
 
   const Instance* instanceOf(Decl* function, const FunctionDecl* code)
   {
-    for (const Instance& i : this->instancesOf(function))
-      if (i.body == code)
-        return &i;
+    for (const Instance* i : this->instancesOf(function))
+      if (i->body == code)
+        return i;
     return nullptr;
   }
 
@@ -2607,11 +2606,11 @@ struct CallGraph
     // given: the template's arguments by its parameters' order, null where they are not known.
     std::vector<const FunctionDecl*> instancesFor(Decl* callee, const std::vector<const Ty*>& given, const Ty* object, bool onThis)
     {
-      const std::vector<Instance>& list = this->g.instancesOf(callee);
+      const std::vector<const Instance*>& list = this->g.instancesOf(callee);
       if (list.empty())
         return {nullptr};
       if (list.size() == 1)
-        return {list[0].body};
+        return {list[0]->body};
       std::vector<const FunctionDecl*> out;
       const Ty* wanted = onThis ? this->thisType : object;
       auto plain = [&](const Ty* t)
@@ -2637,31 +2636,33 @@ struct CallGraph
         }
       Span<Decl*> params = callee->templateParams;
       if (FunctionDecl* defined = params.empty() ? nullptr : this->g.bodyOf(callee))
-        params = defined->templateParams.size() == params.size() && !list.empty() &&
-                     std::any_of(list[0].args.pairs.begin(), list[0].args.pairs.end(), [&](const auto& p) { return p.first == defined->templateParams[0]; })
-                   ? defined->templateParams
-                   : params;
-      bool byArguments = std::any_of(given.begin(), given.end(), [](const Ty* t) { return t != nullptr; });
-      auto ofClass = [&](const Instance& i)
       {
-        const Ty* of = plain(i.thisType);
+        const auto& pairs = list[0]->args.pairs;
+        if (defined->templateParams.size() == params.size() &&
+            std::any_of(pairs.begin(), pairs.end(), [&](const auto& p) { return p.first == defined->templateParams[0]; }))
+          params = defined->templateParams;
+      }
+      bool byArguments = std::any_of(given.begin(), given.end(), [](const Ty* t) { return t != nullptr; });
+      auto ofClass = [&](const Instance* i)
+      {
+        const Ty* of = plain(i->thisType);
         return cls && (of == cls || std::find(others.begin(), others.end(), of) != others.end());
       };
       bool byClass = std::any_of(list.begin(), list.end(), ofClass);
       if (!byArguments && !byClass)
         return {nullptr};
-      for (const Instance& i : list)
+      for (const Instance* i : list)
       {
         if (byClass && !ofClass(i))
           continue;
         bool fits = true;
         if (byArguments)
           for (size_t k = 0; k < params.size() && k < given.size(); ++k)
-            for (const auto& [param, type] : i.args.pairs)
+            for (const auto& [param, type] : i->args.pairs)
               if (given[k] && param == params[k] && type != given[k])
                 fits = false;
         if (fits)
-          out.push_back(i.body);
+          out.push_back(i->body);
       }
       if (out.empty() || out.size() == list.size())
         return {nullptr};

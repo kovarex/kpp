@@ -769,13 +769,13 @@ struct CallQueries
         roots.push_back(unit);
         continue;
       }
-      const std::vector<CallGraph::Instance>& instances = graph.instancesOf(unit.function);
+      const std::vector<const CallGraph::Instance*>& instances = graph.instancesOf(unit.function);
       size_t before = roots.size();
-      for (const CallGraph::Instance& i : instances)
+      for (const CallGraph::Instance* i : instances)
       {
         bool fits = true;
         for (const auto& [param, type] : this->rules.instantiation)
-          fits = fits && std::any_of(i.args.pairs.begin(), i.args.pairs.end(), [&](const auto& pair)
+          fits = fits && std::any_of(i->args.pairs.begin(), i->args.pairs.end(), [&](const auto& pair)
           {
             if (graph.nameOf(pair.first) != param)
               return false;
@@ -787,7 +787,7 @@ struct CallQueries
           });
         if (fits)
         {
-          unit.code = i.body;
+          unit.code = i->body;
           roots.push_back(unit);
         }
       }
@@ -800,7 +800,7 @@ struct CallQueries
         for (size_t k = 0; k < instances.size() && k < 30; ++k)
         {
           std::string line;
-          for (const auto& pair : instances[k].args.pairs)
+          for (const auto& pair : instances[k]->args.pairs)
             line += (line.empty() ? "" : ", ") + graph.nameOf(pair.first) + " = " + this->q.typeText(pair.second);
           error += "\n  " + line;
         }
