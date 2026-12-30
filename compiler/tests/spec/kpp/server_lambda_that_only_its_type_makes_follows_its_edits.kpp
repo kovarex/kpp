@@ -1,0 +1,804 @@
+// spec: a lambda that code calls and whose closure no code makes, in an alias of its type (`using Less = decltype([](Item a, Item b) { ... });`, in a namespace, a class, a function, a template's instance), a base's or a data member's, follows an edit of a function that it calls, of its own body, of a layout that it uses and lines added above it, whatever calls it: an object of its type, a template's instance, a container, a std::Function, a pointer to function. Each build writes what a build from scratch writes.
+// found 2026-12-30: an edit of weigh() left the call operators as they were, SILENT: the first line stayed `2 2 3 1 102 202` in the second step. An edit of a lambda alone did so too where a template's instance called it.
+// steps: incremental
+//--- step: 1 as written
+i32 main()
+{
+  std::println("", direct(1), " ", given(1), " ", first(3, 5), " ", lowest(), " ", inClass(1), " ", based(1));
+  std::println("", held(1), " ", pointed(1), " ", local(1), " ", instanced(1), " ", generic(1));
+  return 0;
+}
+// expect: 2 2 3 1 102 202
+// expect: 2 2 302 604 604
+//--- file: calls.kpp
+template <typename C> i32 use(i32 n) { return C()(n); }
+
+template <typename C> i32 pick(i32 a, i32 b)
+{
+  return C()(Item{a}, Item{b}) ? a : b;
+}
+
+i32 direct(i32 n) { return Rule()(n); }
+i32 given(i32 n) { return use<Rule>(n); }
+i32 first(i32 a, i32 b) { return pick<Less>(a, b); }
+
+i32 lowest()
+{
+  Box box;
+  for (i32 i : {3, 1, 2})
+    box.items.insert(i);
+  return *box.items.begin();
+}
+
+i32 inClass(i32 n) { return use<Shop::Rule>(n); }
+i32 based(i32 n) { return Row().give(n); }
+
+i32 held(i32 n)
+{
+  std::Function<i32(i32)> f = Rule();
+  return f(n);
+}
+
+i32 pointed(i32 n)
+{
+  i32 (*f)(i32) = Rule();
+  return f(n);
+}
+
+i32 local(i32 n)
+{
+  using Own = decltype([](i32 v) { return weigh(v) + 300; });
+  return Own()(n);
+}
+
+template <typename T> i32 inner(T n)
+{
+  using Own = decltype([](T v) { return weigh(v) + i32(sizeof(T)); });
+  return Own()(n);
+}
+
+i32 instanced(i32 n) { return inner(n) * 100 + inner(i16(n)); }
+i32 generic(i32 n) { return Any()(n) * 100 + Any()(i16(n)); }
+//--- file: rules.kpp
+struct Item
+{
+  i32 v = 0;
+};
+
+using Rule = decltype([](i32 v) { return weigh(v); });
+using Less = decltype([](Item a, Item b) { return weigh(a.v) < weigh(b.v); });
+using Any = decltype([](auto v) { return weigh(v) + i32(sizeof(v)); });
+
+struct Shop
+{
+  using Rule = decltype([](i32 v) { return weigh(v) + 100; });
+};
+
+template <typename C> struct By
+{
+  i32 give(i32 n) { return C()(n); }
+};
+
+struct Row : By<decltype([](i32 v) { return weigh(v) + 200; })>
+{
+};
+
+struct Box
+{
+  std::Set<i32, decltype([](i32 a, i32 b) { return weigh(a) < weigh(b); })> items;
+};
+//--- file: weigh.kpp
+constexpr i32 weigh(i32 v) { return v + 1; }
+//--- step: 2 what they call edited
+i32 main()
+{
+  std::println("", direct(1), " ", given(1), " ", first(3, 5), " ", lowest(), " ", inClass(1), " ", based(1));
+  std::println("", held(1), " ", pointed(1), " ", local(1), " ", instanced(1), " ", generic(1));
+  return 0;
+}
+// expect: -1 -1 5 3 99 199
+// expect: -1 -1 299 301 301
+//--- file: calls.kpp
+template <typename C> i32 use(i32 n) { return C()(n); }
+
+template <typename C> i32 pick(i32 a, i32 b)
+{
+  return C()(Item{a}, Item{b}) ? a : b;
+}
+
+i32 direct(i32 n) { return Rule()(n); }
+i32 given(i32 n) { return use<Rule>(n); }
+i32 first(i32 a, i32 b) { return pick<Less>(a, b); }
+
+i32 lowest()
+{
+  Box box;
+  for (i32 i : {3, 1, 2})
+    box.items.insert(i);
+  return *box.items.begin();
+}
+
+i32 inClass(i32 n) { return use<Shop::Rule>(n); }
+i32 based(i32 n) { return Row().give(n); }
+
+i32 held(i32 n)
+{
+  std::Function<i32(i32)> f = Rule();
+  return f(n);
+}
+
+i32 pointed(i32 n)
+{
+  i32 (*f)(i32) = Rule();
+  return f(n);
+}
+
+i32 local(i32 n)
+{
+  using Own = decltype([](i32 v) { return weigh(v) + 300; });
+  return Own()(n);
+}
+
+template <typename T> i32 inner(T n)
+{
+  using Own = decltype([](T v) { return weigh(v) + i32(sizeof(T)); });
+  return Own()(n);
+}
+
+i32 instanced(i32 n) { return inner(n) * 100 + inner(i16(n)); }
+i32 generic(i32 n) { return Any()(n) * 100 + Any()(i16(n)); }
+//--- file: rules.kpp
+struct Item
+{
+  i32 v = 0;
+};
+
+using Rule = decltype([](i32 v) { return weigh(v); });
+using Less = decltype([](Item a, Item b) { return weigh(a.v) < weigh(b.v); });
+using Any = decltype([](auto v) { return weigh(v) + i32(sizeof(v)); });
+
+struct Shop
+{
+  using Rule = decltype([](i32 v) { return weigh(v) + 100; });
+};
+
+template <typename C> struct By
+{
+  i32 give(i32 n) { return C()(n); }
+};
+
+struct Row : By<decltype([](i32 v) { return weigh(v) + 200; })>
+{
+};
+
+struct Box
+{
+  std::Set<i32, decltype([](i32 a, i32 b) { return weigh(a) < weigh(b); })> items;
+};
+//--- file: weigh.kpp
+constexpr i32 weigh(i32 v) { return -v; }
+//--- step: 3 the lambdas edited
+i32 main()
+{
+  std::println("", direct(1), " ", given(1), " ", first(3, 5), " ", lowest(), " ", inClass(1), " ", based(1));
+  std::println("", held(1), " ", pointed(1), " ", local(1), " ", instanced(1), " ", generic(1));
+  return 0;
+}
+// expect: -7 -7 3 1 93 193
+// expect: -7 -7 299 301 -707
+//--- file: calls.kpp
+template <typename C> i32 use(i32 n) { return C()(n); }
+
+template <typename C> i32 pick(i32 a, i32 b)
+{
+  return C()(Item{a}, Item{b}) ? a : b;
+}
+
+i32 direct(i32 n) { return Rule()(n); }
+i32 given(i32 n) { return use<Rule>(n); }
+i32 first(i32 a, i32 b) { return pick<Less>(a, b); }
+
+i32 lowest()
+{
+  Box box;
+  for (i32 i : {3, 1, 2})
+    box.items.insert(i);
+  return *box.items.begin();
+}
+
+i32 inClass(i32 n) { return use<Shop::Rule>(n); }
+i32 based(i32 n) { return Row().give(n); }
+
+i32 held(i32 n)
+{
+  std::Function<i32(i32)> f = Rule();
+  return f(n);
+}
+
+i32 pointed(i32 n)
+{
+  i32 (*f)(i32) = Rule();
+  return f(n);
+}
+
+i32 local(i32 n)
+{
+  using Own = decltype([](i32 v) { return weigh(v) + 300; });
+  return Own()(n);
+}
+
+template <typename T> i32 inner(T n)
+{
+  using Own = decltype([](T v) { return weigh(v) + i32(sizeof(T)); });
+  return Own()(n);
+}
+
+i32 instanced(i32 n) { return inner(n) * 100 + inner(i16(n)); }
+i32 generic(i32 n) { return Any()(n) * 100 + Any()(i16(n)); }
+//--- file: rules.kpp
+struct Item
+{
+  i32 v = 0;
+};
+
+using Rule = decltype([](i32 v) { return weigh(v) * 7; });
+using Less = decltype([](Item a, Item b) { return weigh(b.v) < weigh(a.v); });
+using Any = decltype([](auto v) { return weigh(v) * 7; });
+
+struct Shop
+{
+  using Rule = decltype([](i32 v) { return weigh(v) * 7 + 100; });
+};
+
+template <typename C> struct By
+{
+  i32 give(i32 n) { return C()(n); }
+};
+
+struct Row : By<decltype([](i32 v) { return weigh(v) * 7 + 200; })>
+{
+};
+
+struct Box
+{
+  std::Set<i32, decltype([](i32 a, i32 b) { return weigh(b) < weigh(a); })> items;
+};
+//--- file: weigh.kpp
+constexpr i32 weigh(i32 v) { return -v; }
+//--- step: 4 what they call edited again
+i32 main()
+{
+  std::println("", direct(1), " ", given(1), " ", first(3, 5), " ", lowest(), " ", inClass(1), " ", based(1));
+  std::println("", held(1), " ", pointed(1), " ", local(1), " ", instanced(1), " ", generic(1));
+  return 0;
+}
+// expect: 21 21 5 3 121 221
+// expect: 21 21 303 705 2121
+//--- file: calls.kpp
+template <typename C> i32 use(i32 n) { return C()(n); }
+
+template <typename C> i32 pick(i32 a, i32 b)
+{
+  return C()(Item{a}, Item{b}) ? a : b;
+}
+
+i32 direct(i32 n) { return Rule()(n); }
+i32 given(i32 n) { return use<Rule>(n); }
+i32 first(i32 a, i32 b) { return pick<Less>(a, b); }
+
+i32 lowest()
+{
+  Box box;
+  for (i32 i : {3, 1, 2})
+    box.items.insert(i);
+  return *box.items.begin();
+}
+
+i32 inClass(i32 n) { return use<Shop::Rule>(n); }
+i32 based(i32 n) { return Row().give(n); }
+
+i32 held(i32 n)
+{
+  std::Function<i32(i32)> f = Rule();
+  return f(n);
+}
+
+i32 pointed(i32 n)
+{
+  i32 (*f)(i32) = Rule();
+  return f(n);
+}
+
+i32 local(i32 n)
+{
+  using Own = decltype([](i32 v) { return weigh(v) + 300; });
+  return Own()(n);
+}
+
+template <typename T> i32 inner(T n)
+{
+  using Own = decltype([](T v) { return weigh(v) + i32(sizeof(T)); });
+  return Own()(n);
+}
+
+i32 instanced(i32 n) { return inner(n) * 100 + inner(i16(n)); }
+i32 generic(i32 n) { return Any()(n) * 100 + Any()(i16(n)); }
+//--- file: rules.kpp
+struct Item
+{
+  i32 v = 0;
+};
+
+using Rule = decltype([](i32 v) { return weigh(v) * 7; });
+using Less = decltype([](Item a, Item b) { return weigh(b.v) < weigh(a.v); });
+using Any = decltype([](auto v) { return weigh(v) * 7; });
+
+struct Shop
+{
+  using Rule = decltype([](i32 v) { return weigh(v) * 7 + 100; });
+};
+
+template <typename C> struct By
+{
+  i32 give(i32 n) { return C()(n); }
+};
+
+struct Row : By<decltype([](i32 v) { return weigh(v) * 7 + 200; })>
+{
+};
+
+struct Box
+{
+  std::Set<i32, decltype([](i32 a, i32 b) { return weigh(b) < weigh(a); })> items;
+};
+//--- file: weigh.kpp
+constexpr i32 weigh(i32 v) { return v + 2; }
+//--- step: 5 lines added above them
+i32 main()
+{
+  std::println("", direct(1), " ", given(1), " ", first(3, 5), " ", lowest(), " ", inClass(1), " ", based(1));
+  std::println("", held(1), " ", pointed(1), " ", local(1), " ", instanced(1), " ", generic(1));
+  return 0;
+}
+// expect: 21 21 5 3 121 221
+// expect: 21 21 303 705 2121
+//--- file: calls.kpp
+template <typename C> i32 use(i32 n) { return C()(n); }
+
+template <typename C> i32 pick(i32 a, i32 b)
+{
+  return C()(Item{a}, Item{b}) ? a : b;
+}
+
+i32 direct(i32 n) { return Rule()(n); }
+i32 given(i32 n) { return use<Rule>(n); }
+i32 first(i32 a, i32 b) { return pick<Less>(a, b); }
+
+i32 lowest()
+{
+  Box box;
+  for (i32 i : {3, 1, 2})
+    box.items.insert(i);
+  return *box.items.begin();
+}
+
+i32 inClass(i32 n) { return use<Shop::Rule>(n); }
+i32 based(i32 n) { return Row().give(n); }
+
+i32 held(i32 n)
+{
+  std::Function<i32(i32)> f = Rule();
+  return f(n);
+}
+
+i32 pointed(i32 n)
+{
+  i32 (*f)(i32) = Rule();
+  return f(n);
+}
+
+i32 local(i32 n)
+{
+  using Own = decltype([](i32 v) { return weigh(v) + 300; });
+  return Own()(n);
+}
+
+template <typename T> i32 inner(T n)
+{
+  using Own = decltype([](T v) { return weigh(v) + i32(sizeof(T)); });
+  return Own()(n);
+}
+
+i32 instanced(i32 n) { return inner(n) * 100 + inner(i16(n)); }
+i32 generic(i32 n) { return Any()(n) * 100 + Any()(i16(n)); }
+//--- file: rules.kpp
+i32 more(i32 n) { return n * 2 + 3 * 4 + 5 * 77 - 8 * 9; }
+
+struct Item
+{
+  i32 v = 0;
+};
+
+using Rule = decltype([](i32 v) { return weigh(v) * 7; });
+using Less = decltype([](Item a, Item b) { return weigh(b.v) < weigh(a.v); });
+using Any = decltype([](auto v) { return weigh(v) * 7; });
+
+struct Shop
+{
+  using Rule = decltype([](i32 v) { return weigh(v) * 7 + 100; });
+};
+
+template <typename C> struct By
+{
+  i32 give(i32 n) { return C()(n); }
+};
+
+struct Row : By<decltype([](i32 v) { return weigh(v) * 7 + 200; })>
+{
+};
+
+struct Box
+{
+  std::Set<i32, decltype([](i32 a, i32 b) { return weigh(b) < weigh(a); })> items;
+};
+//--- file: weigh.kpp
+constexpr i32 weigh(i32 v) { return v + 2; }
+//--- step: 6 what they call edited, their places in the text others
+i32 main()
+{
+  std::println("", direct(1), " ", given(1), " ", first(3, 5), " ", lowest(), " ", inClass(1), " ", based(1));
+  std::println("", held(1), " ", pointed(1), " ", local(1), " ", instanced(1), " ", generic(1));
+  return 0;
+}
+// expect: 28 28 5 3 128 228
+// expect: 28 28 304 806 2828
+//--- file: calls.kpp
+template <typename C> i32 use(i32 n) { return C()(n); }
+
+template <typename C> i32 pick(i32 a, i32 b)
+{
+  return C()(Item{a}, Item{b}) ? a : b;
+}
+
+i32 direct(i32 n) { return Rule()(n); }
+i32 given(i32 n) { return use<Rule>(n); }
+i32 first(i32 a, i32 b) { return pick<Less>(a, b); }
+
+i32 lowest()
+{
+  Box box;
+  for (i32 i : {3, 1, 2})
+    box.items.insert(i);
+  return *box.items.begin();
+}
+
+i32 inClass(i32 n) { return use<Shop::Rule>(n); }
+i32 based(i32 n) { return Row().give(n); }
+
+i32 held(i32 n)
+{
+  std::Function<i32(i32)> f = Rule();
+  return f(n);
+}
+
+i32 pointed(i32 n)
+{
+  i32 (*f)(i32) = Rule();
+  return f(n);
+}
+
+i32 local(i32 n)
+{
+  using Own = decltype([](i32 v) { return weigh(v) + 300; });
+  return Own()(n);
+}
+
+template <typename T> i32 inner(T n)
+{
+  using Own = decltype([](T v) { return weigh(v) + i32(sizeof(T)); });
+  return Own()(n);
+}
+
+i32 instanced(i32 n) { return inner(n) * 100 + inner(i16(n)); }
+i32 generic(i32 n) { return Any()(n) * 100 + Any()(i16(n)); }
+//--- file: rules.kpp
+i32 more(i32 n) { return n * 2 + 3 * 4 + 5 * 77 - 8 * 9; }
+
+struct Item
+{
+  i32 v = 0;
+};
+
+using Rule = decltype([](i32 v) { return weigh(v) * 7; });
+using Less = decltype([](Item a, Item b) { return weigh(b.v) < weigh(a.v); });
+using Any = decltype([](auto v) { return weigh(v) * 7; });
+
+struct Shop
+{
+  using Rule = decltype([](i32 v) { return weigh(v) * 7 + 100; });
+};
+
+template <typename C> struct By
+{
+  i32 give(i32 n) { return C()(n); }
+};
+
+struct Row : By<decltype([](i32 v) { return weigh(v) * 7 + 200; })>
+{
+};
+
+struct Box
+{
+  std::Set<i32, decltype([](i32 a, i32 b) { return weigh(b) < weigh(a); })> items;
+};
+//--- file: weigh.kpp
+constexpr i32 weigh(i32 v) { return v + 3; }
+//--- step: 7 a layout that they use
+i32 main()
+{
+  std::println("", direct(1), " ", given(1), " ", first(3, 5), " ", lowest(), " ", inClass(1), " ", based(1));
+  std::println("", held(1), " ", pointed(1), " ", local(1), " ", instanced(1), " ", generic(1));
+  return 0;
+}
+// expect: 8 8 5 3 128 228
+// expect: 8 8 304 806 2828
+//--- file: calls.kpp
+template <typename C> i32 use(i32 n) { return C()(n); }
+
+template <typename C> i32 pick(i32 a, i32 b)
+{
+  return C()(Item{a}, Item{b}) ? a : b;
+}
+
+i32 direct(i32 n) { return Rule()(n); }
+i32 given(i32 n) { return use<Rule>(n); }
+i32 first(i32 a, i32 b) { return pick<Less>(a, b); }
+
+i32 lowest()
+{
+  Box box;
+  for (i32 i : {3, 1, 2})
+    box.items.insert(i);
+  return *box.items.begin();
+}
+
+i32 inClass(i32 n) { return use<Shop::Rule>(n); }
+i32 based(i32 n) { return Row().give(n); }
+
+i32 held(i32 n)
+{
+  std::Function<i32(i32)> f = Rule();
+  return f(n);
+}
+
+i32 pointed(i32 n)
+{
+  i32 (*f)(i32) = Rule();
+  return f(n);
+}
+
+i32 local(i32 n)
+{
+  using Own = decltype([](i32 v) { return weigh(v) + 300; });
+  return Own()(n);
+}
+
+template <typename T> i32 inner(T n)
+{
+  using Own = decltype([](T v) { return weigh(v) + i32(sizeof(T)); });
+  return Own()(n);
+}
+
+i32 instanced(i32 n) { return inner(n) * 100 + inner(i16(n)); }
+i32 generic(i32 n) { return Any()(n) * 100 + Any()(i16(n)); }
+//--- file: rules.kpp
+i32 more(i32 n) { return n * 2 + 3 * 4 + 5 * 77 - 8 * 9; }
+
+struct Item
+{
+  i32 v = 0;
+};
+
+using Rule = decltype([](i32 v) { return weigh(v) + i32(sizeof(Item)); });
+using Less = decltype([](Item a, Item b) { return weigh(b.v) < weigh(a.v); });
+using Any = decltype([](auto v) { return weigh(v) * 7; });
+
+struct Shop
+{
+  using Rule = decltype([](i32 v) { return weigh(v) * 7 + 100; });
+};
+
+template <typename C> struct By
+{
+  i32 give(i32 n) { return C()(n); }
+};
+
+struct Row : By<decltype([](i32 v) { return weigh(v) * 7 + 200; })>
+{
+};
+
+struct Box
+{
+  std::Set<i32, decltype([](i32 a, i32 b) { return weigh(b) < weigh(a); })> items;
+};
+//--- file: weigh.kpp
+constexpr i32 weigh(i32 v) { return v + 3; }
+//--- step: 8 that layout edited
+i32 main()
+{
+  std::println("", direct(1), " ", given(1), " ", first(3, 5), " ", lowest(), " ", inClass(1), " ", based(1));
+  std::println("", held(1), " ", pointed(1), " ", local(1), " ", instanced(1), " ", generic(1));
+  return 0;
+}
+// expect: 20 20 5 3 128 228
+// expect: 20 20 304 806 2828
+//--- file: calls.kpp
+template <typename C> i32 use(i32 n) { return C()(n); }
+
+template <typename C> i32 pick(i32 a, i32 b)
+{
+  return C()(Item{a}, Item{b}) ? a : b;
+}
+
+i32 direct(i32 n) { return Rule()(n); }
+i32 given(i32 n) { return use<Rule>(n); }
+i32 first(i32 a, i32 b) { return pick<Less>(a, b); }
+
+i32 lowest()
+{
+  Box box;
+  for (i32 i : {3, 1, 2})
+    box.items.insert(i);
+  return *box.items.begin();
+}
+
+i32 inClass(i32 n) { return use<Shop::Rule>(n); }
+i32 based(i32 n) { return Row().give(n); }
+
+i32 held(i32 n)
+{
+  std::Function<i32(i32)> f = Rule();
+  return f(n);
+}
+
+i32 pointed(i32 n)
+{
+  i32 (*f)(i32) = Rule();
+  return f(n);
+}
+
+i32 local(i32 n)
+{
+  using Own = decltype([](i32 v) { return weigh(v) + 300; });
+  return Own()(n);
+}
+
+template <typename T> i32 inner(T n)
+{
+  using Own = decltype([](T v) { return weigh(v) + i32(sizeof(T)); });
+  return Own()(n);
+}
+
+i32 instanced(i32 n) { return inner(n) * 100 + inner(i16(n)); }
+i32 generic(i32 n) { return Any()(n) * 100 + Any()(i16(n)); }
+//--- file: rules.kpp
+i32 more(i32 n) { return n * 2 + 3 * 4 + 5 * 77 - 8 * 9; }
+
+struct Item
+{
+  i64 more = 0;
+  i32 v = 0;
+};
+
+using Rule = decltype([](i32 v) { return weigh(v) + i32(sizeof(Item)); });
+using Less = decltype([](Item a, Item b) { return weigh(b.v) < weigh(a.v); });
+using Any = decltype([](auto v) { return weigh(v) * 7; });
+
+struct Shop
+{
+  using Rule = decltype([](i32 v) { return weigh(v) * 7 + 100; });
+};
+
+template <typename C> struct By
+{
+  i32 give(i32 n) { return C()(n); }
+};
+
+struct Row : By<decltype([](i32 v) { return weigh(v) * 7 + 200; })>
+{
+};
+
+struct Box
+{
+  std::Set<i32, decltype([](i32 a, i32 b) { return weigh(b) < weigh(a); })> items;
+};
+//--- file: weigh.kpp
+constexpr i32 weigh(i32 v) { return v + 3; }
+//--- step: 9 back as written
+i32 main()
+{
+  std::println("", direct(1), " ", given(1), " ", first(3, 5), " ", lowest(), " ", inClass(1), " ", based(1));
+  std::println("", held(1), " ", pointed(1), " ", local(1), " ", instanced(1), " ", generic(1));
+  return 0;
+}
+// expect: 2 2 3 1 102 202
+// expect: 2 2 302 604 604
+//--- file: calls.kpp
+template <typename C> i32 use(i32 n) { return C()(n); }
+
+template <typename C> i32 pick(i32 a, i32 b)
+{
+  return C()(Item{a}, Item{b}) ? a : b;
+}
+
+i32 direct(i32 n) { return Rule()(n); }
+i32 given(i32 n) { return use<Rule>(n); }
+i32 first(i32 a, i32 b) { return pick<Less>(a, b); }
+
+i32 lowest()
+{
+  Box box;
+  for (i32 i : {3, 1, 2})
+    box.items.insert(i);
+  return *box.items.begin();
+}
+
+i32 inClass(i32 n) { return use<Shop::Rule>(n); }
+i32 based(i32 n) { return Row().give(n); }
+
+i32 held(i32 n)
+{
+  std::Function<i32(i32)> f = Rule();
+  return f(n);
+}
+
+i32 pointed(i32 n)
+{
+  i32 (*f)(i32) = Rule();
+  return f(n);
+}
+
+i32 local(i32 n)
+{
+  using Own = decltype([](i32 v) { return weigh(v) + 300; });
+  return Own()(n);
+}
+
+template <typename T> i32 inner(T n)
+{
+  using Own = decltype([](T v) { return weigh(v) + i32(sizeof(T)); });
+  return Own()(n);
+}
+
+i32 instanced(i32 n) { return inner(n) * 100 + inner(i16(n)); }
+i32 generic(i32 n) { return Any()(n) * 100 + Any()(i16(n)); }
+//--- file: rules.kpp
+struct Item
+{
+  i32 v = 0;
+};
+
+using Rule = decltype([](i32 v) { return weigh(v); });
+using Less = decltype([](Item a, Item b) { return weigh(a.v) < weigh(b.v); });
+using Any = decltype([](auto v) { return weigh(v) + i32(sizeof(v)); });
+
+struct Shop
+{
+  using Rule = decltype([](i32 v) { return weigh(v) + 100; });
+};
+
+template <typename C> struct By
+{
+  i32 give(i32 n) { return C()(n); }
+};
+
+struct Row : By<decltype([](i32 v) { return weigh(v) + 200; })>
+{
+};
+
+struct Box
+{
+  std::Set<i32, decltype([](i32 a, i32 b) { return weigh(a) < weigh(b); })> items;
+};
+//--- file: weigh.kpp
+constexpr i32 weigh(i32 v) { return v + 1; }
