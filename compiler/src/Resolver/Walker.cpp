@@ -3712,6 +3712,7 @@ auto GlobalScope::Impl::Walker::checkMemberBody(Walker& sub, FunctionDecl* f, co
   RecordInto into(&inst->deps); // what typing the instance reads is its own
   FunctionDecl* copy = impl.copyInstance(f, sub.scope, merged);
   inst->body = copy;
+  impl.noteCopied(inst);
   // Walked by a walker of its own, as sub would walk it, so that its statistics are its own: a
   // compile server checks an instance again when its template's body changes (step 4).
   // A member defined out of its class in another file (`template <typename T> i32 Box<T>::count() { ... }`) is walked
@@ -4330,6 +4331,7 @@ auto GlobalScope::Impl::Walker::runFunctionInstance(Impl::InstanceRecord* inst, 
   InstanceCopier::Variables originals;
   FunctionDecl* copy = impl.copyInstance(t.def, t.bodyScope, t.full, typesKept, &originals);
   inst->body = copy;
+  impl.noteCopied(inst);
   inst->rootFile = t.rootFile;
   inst->rootToken = t.rootToken;
   const Ty* deduced = nullptr;
