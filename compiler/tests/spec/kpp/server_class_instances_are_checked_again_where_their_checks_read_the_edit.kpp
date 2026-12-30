@@ -1,0 +1,241 @@
+// spec: a compile server's edit that is more than a function's body has those instances of class templates checked again whose checks read what it changes: a function put in that no static_assert calls has none checked; a nearer overload of the function that Row's static_assert calls has Row<Item> checked and not Cell<Item>, and makes the assert fail as a build from scratch does, and another one makes it hold again; a data member put into Item has the asserts of both asked again, that on its size too, which the layouts decide (docs/compile-speed.md, "What an edit builds again")
+// factorio: none; until 2026-12-30 every such edit had all class instances of the program checked again, 36,670 in one of 4,600 files
+//--- step: the program
+struct Item
+{
+  static constexpr i32 ONE = 1;
+  i32 n = 1;
+};
+
+constexpr i32 weighed(i64 n) { return i32(n) + 3; }
+
+template<typename T>
+struct Row
+{
+  static_assert(weighed(T::ONE) == 4, "a Row's items weigh 4");
+
+  T value;
+};
+
+template<typename T>
+struct Cell
+{
+  static_assert(sizeof(T) <= 8, "a Cell holds at most 8 bytes");
+
+  T value;
+};
+
+i32 main()
+{
+  Row<Item> row;
+  Cell<Item> cell;
+  std::println("", row.value.n, " ", cell.value.n);
+  return 0;
+}
+// expect: 1 1
+//--- step: a function that no check reads is put in
+struct Item
+{
+  static constexpr i32 ONE = 1;
+  i32 n = 1;
+};
+
+constexpr i32 weighed(i64 n) { return i32(n) + 3; }
+i32 twice(i32 n) { return 2 * n; }
+
+template<typename T>
+struct Row
+{
+  static_assert(weighed(T::ONE) == 4, "a Row's items weigh 4");
+
+  T value;
+};
+
+template<typename T>
+struct Cell
+{
+  static_assert(sizeof(T) <= 8, "a Cell holds at most 8 bytes");
+
+  T value;
+};
+
+i32 main()
+{
+  Row<Item> row;
+  Cell<Item> cell;
+  std::println("", row.value.n, " ", cell.value.n, " ", twice(4));
+  return 0;
+}
+// expect: 1 1 8
+// log: checks: 0 class instance(s) checked
+//--- step: a nearer overload of what Row's check calls
+struct Item
+{
+  static constexpr i32 ONE = 1;
+  i32 n = 1;
+};
+
+constexpr i32 weighed(i64 n) { return i32(n) + 3; }
+constexpr i32 weighed(i32 n) { return n + 4; }
+
+template<typename T>
+struct Row
+{
+  static_assert(weighed(T::ONE) == 4, "a Row's items weigh 4");
+
+  T value;
+};
+
+template<typename T>
+struct Cell
+{
+  static_assert(sizeof(T) <= 8, "a Cell holds at most 8 bytes");
+
+  T value;
+};
+
+i32 main()
+{
+  Row<Item> row;
+  Cell<Item> cell;
+  std::println("", row.value.n, " ", cell.value.n);
+  return 0;
+}
+// error: .kpp:13: error: static assertion failed: "a Row's items weigh 4" (5 == 4) (in Row<Item>)
+// log: checks: 1 class instance(s) checked
+//--- step: that overload gives the right weight
+struct Item
+{
+  static constexpr i32 ONE = 1;
+  i32 n = 1;
+};
+
+constexpr i32 weighed(i64 n) { return i32(n) + 3; }
+constexpr i32 weighed(i32 n) { return n * 4; }
+
+template<typename T>
+struct Row
+{
+  static_assert(weighed(T::ONE) == 4, "a Row's items weigh 4");
+
+  T value;
+};
+
+template<typename T>
+struct Cell
+{
+  static_assert(sizeof(T) <= 8, "a Cell holds at most 8 bytes");
+
+  T value;
+};
+
+i32 main()
+{
+  Row<Item> row;
+  Cell<Item> cell;
+  std::println("", row.value.n, " ", cell.value.n);
+  return 0;
+}
+// expect: 1 1
+// log: checks: 1 class instance(s) checked
+//--- step: it is taken out
+struct Item
+{
+  static constexpr i32 ONE = 1;
+  i32 n = 1;
+};
+
+constexpr i32 weighed(i64 n) { return i32(n) + 3; }
+
+template<typename T>
+struct Row
+{
+  static_assert(weighed(T::ONE) == 4, "a Row's items weigh 4");
+
+  T value;
+};
+
+template<typename T>
+struct Cell
+{
+  static_assert(sizeof(T) <= 8, "a Cell holds at most 8 bytes");
+
+  T value;
+};
+
+i32 main()
+{
+  Row<Item> row;
+  Cell<Item> cell;
+  std::println("", row.value.n, " ", cell.value.n);
+  return 0;
+}
+// expect: 1 1
+// log: checks: 1 class instance(s) checked
+//--- step: a data member makes the item larger than a Cell holds
+struct Item
+{
+  static constexpr i32 ONE = 1;
+  i32 n = 1;
+  i64 more = 2;
+};
+
+constexpr i32 weighed(i64 n) { return i32(n) + 3; }
+
+template<typename T>
+struct Row
+{
+  static_assert(weighed(T::ONE) == 4, "a Row's items weigh 4");
+
+  T value;
+};
+
+template<typename T>
+struct Cell
+{
+  static_assert(sizeof(T) <= 8, "a Cell holds at most 8 bytes");
+
+  T value;
+};
+
+i32 main()
+{
+  Row<Item> row;
+  Cell<Item> cell;
+  std::println("", row.value.n, " ", cell.value.n);
+  return 0;
+}
+// error: .kpp:21: error: static assertion failed: "a Cell holds at most 8 bytes" (16 <= 8) (in Cell<Item>)
+//--- step: and is taken out
+struct Item
+{
+  static constexpr i32 ONE = 1;
+  i32 n = 1;
+};
+
+constexpr i32 weighed(i64 n) { return i32(n) + 3; }
+
+template<typename T>
+struct Row
+{
+  static_assert(weighed(T::ONE) == 4, "a Row's items weigh 4");
+
+  T value;
+};
+
+template<typename T>
+struct Cell
+{
+  static_assert(sizeof(T) <= 8, "a Cell holds at most 8 bytes");
+
+  T value;
+};
+
+i32 main()
+{
+  Row<Item> row;
+  Cell<Item> cell;
+  std::println("", row.value.n, " ", cell.value.n);
+  return 0;
+}
+// expect: 1 1
