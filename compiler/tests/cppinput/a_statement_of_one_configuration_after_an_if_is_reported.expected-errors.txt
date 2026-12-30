@@ -1,0 +1,3 @@
+the configurations differ in the statement of an if, an else, a loop or a switch without braces (debug `total += 1;`, release ``)
+the configurations differ in the statement of an if, an else, a loop or a switch without braces (debug `{`, release `{`)
+the configurations differ where no statement or declaration stands (debug `total += 1; total += 2`, release `total += 3; total += 4`)

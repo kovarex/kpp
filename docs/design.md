@@ -2171,6 +2171,11 @@ name-checked, so it may name what only the other configuration declares.
   comments that differ keep their conditions. A macro's use as a statement is `if constexpr (config::debug) { debug; }
   else { release; }`; one that is nothing in both, as the statement of an `if`, an `else` or a loop, is `{}`. A
   difference anywhere else is reported, never chosen silently.
+- A group that is the statement of an `if`, an `else` or a loop without braces is chosen in braces, `if (n > 0) { if
+  constexpr (config::debug) a(); if constexpr (!config::debug) b(); }`, so that every choice is the `if`'s: each text's
+  first statement is in them, and what a text has after it follows the closing brace. Where one text alone has a
+  statement there (the other's `if` has the one after the group), and in a `switch` without braces, the difference is
+  reported.
 - A group whose debug text is its release text with asserts (`(lua_assert(c), (e))` in debug and `(e)` in release) is
   written as the debug one: kpp's assert is the configuration's own (nothing, its expression unchecked, where
   config::debug is false).
@@ -2244,10 +2249,11 @@ outside an #if group cannot be merged, so a name spelled per platform is one spe
   statement or declaration around it, which each platform then has whole: `if constexpr (config::platform ==
   Platform::Windows) { ... }` and `... Linux) { ... }` blocks, or a `when` declaration for each (a constructor, an
   enum, a variable). So is a group whose text closes a bracket of the code before it, or leaves one open, on either
-  platform: `...; } else {` is widened to the whole if statement, `do {` to its `} while (...);`. A text whose brackets
-  still have no end in it is an error. The statement's other groups are inside it with their marks, and the
-  configurations' merge after it merges them there. The platform merge writes each group's marks back as they stood, so
-  that the configurations' merge after it cuts each configuration's text alike.
+  platform: `...; } else {` is widened to the whole if statement, `do {` to its `} while (...);`. So is the statement
+  of an `if`, an `else` or a loop without braces that one platform alone has: the whole `if` is each platform's. A
+  text whose brackets still have no end in it is an error. The statement's other groups are inside it with their
+  marks, and the configurations' merge after it merges them there. The platform merge writes each group's marks back
+  as they stood, so that the configurations' merge after it cuts each configuration's text alike.
 - The forward declarations a converted file keeps at its top (a class no file of the platform defines) are all
   platforms' together, one platform's own `when` that platform.
 - A file of one platform's build alone, or whose code is all in #if groups the other platforms leave out, is that
@@ -2256,7 +2262,8 @@ outside an #if group cannot be merged, so a name spelled per platform is one spe
   clang's predefines as C) and merged by config::platform, each C macro's use marked as a C++ file's are. Their own
   differences are source edits. Texts that differ in comments alone are Windows'. A port's merged text is checked
   against each platform's own conversion (tools/ports/check-merge.py): with its choices made for the platform, each file
-  is the platform's own, token by token, and any other is an error.
+  is the platform's own, token by token, braces around the one statement of an `if`, an `else` or a loop aside, and any
+  other is an error.
 - The POSIX and Apple headers a platform's code includes are imports by their paths, that platform's alone; a header
   only another platform's #if branch includes is no file of this one; each platform's build leaves out the other's
   files.

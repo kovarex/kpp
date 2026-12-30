@@ -1,0 +1,3 @@
+# Defined by some of the conversions alone (tools/ports's predefines files): the others answer its #if without them.
+__FreeBSD__
+__linux__

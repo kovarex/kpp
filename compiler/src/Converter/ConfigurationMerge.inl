@@ -504,6 +504,23 @@ namespace
     return last != 0 && !strchr(";{}:", last) && statementAfter(before);
   }
 
+  // Whether a text ends with a switch's condition, whose body has to follow.
+  bool switchWanted(std::string_view before)
+  {
+    if (lastCodeChar(before) != ')' || !statementWanted(before))
+      return false;
+    size_t open = before.find_last_of(')');
+    for (int depth = 0;; --open)
+    {
+      depth += before[open] == ')';
+      depth -= before[open] == '(';
+      if (depth == 0 || open == 0)
+        break;
+    }
+    size_t end = open == 0 ? std::string_view::npos : before.find_last_not_of(" \t\r\n", open - 1);
+    return end != std::string_view::npos && end >= 5 && before.substr(end - 5, 6) == "switch" && (end == 5 || !isIdentChar(before[end - 6]));
+  }
+
   // Whether an item's text before a `{` outside brackets sets a value there, so that the braces are a list's or a lambda's
   // and the item ends with its `;` alone: Blender's readfile.cc, `static const Array<std::string, INDEX_ID_MAX>
   // id_alloc_names = [] { ... }();` in an `#ifndef NDEBUG`, which was cut at the lambda's `}` until 2026-12-24
@@ -1010,6 +1027,140 @@ namespace
     return false;
   }
 
+  std::string conditionalGroup(const std::string& debug, const std::string& release, std::string_view before, const std::string& where,
+                               MergeReport& report, const MergeDimension& dimension);
+
+  // A text's first statement and the rest of it: groupItems' first item with code, and the `else` (and a `do`'s `while`)
+  // after it, which are items of their own there.
+  std::pair<std::string, std::string> firstStatement(const std::string& text)
+  {
+    std::string first, rest;
+    bool found = false;
+    for (const std::string& item : groupItems(text))
+    {
+      std::string_view code = codeStart(item);
+      auto starts = [](std::string_view c, std::string_view word)
+      { return c.substr(0, word.size()) == word && (c.size() == word.size() || !isIdentChar(c[word.size()])); };
+      if (!found || (rest.empty() && (code.empty() || starts(code, "else") || (starts(codeStart(first), "do") && starts(code, "while")))))
+        first += item;
+      else
+        rest += item;
+      found = found || !code.empty();
+    }
+    return {first, rest};
+  }
+
+  // Whether a text is more than one statement, so that the first alone is the statement of an if before it.
+  bool severalStatements(const std::string& text) { return lastCodeChar(firstStatement(text).second) != 0; }
+
+  // A platform merge's `{ if constexpr (C) { ... } ... }` (statementGroup's), every C of the platforms of condition: what is
+  // in its braces, for the next platform's merge; any other text as it is.
+  std::string withoutMergedBraces(const std::string& text, const char* condition)
+  {
+    std::string_view code = codeStart(text);
+    size_t end = code.find_last_not_of(" \t\r\n");
+    if (code.empty() || code[0] != '{' || code[end] != '}' || severalStatements(text))
+      return text;
+    size_t start = code.find('\n');
+    if (start == std::string_view::npos || start > end)
+      return text;
+    std::string inside(code.substr(start + 1, end - start - 1));
+    inside.resize(inside.find_last_not_of(" \t") + 1);
+    size_t blocks = 0;
+    for (const std::string& item : groupItems(inside))
+    {
+      std::string_view c, b;
+      if (lastCodeChar(item) == 0)
+        continue;
+      if (!platformBlock(codeStart(item), condition, c, b))
+        return text;
+      ++blocks;
+    }
+    return blocks > 0 ? inside : text;
+  }
+
+  // A text's lines two spaces further in, those that start in a raw string literal as they are.
+  std::string furtherIn(const std::string& text)
+  {
+    std::string out;
+    size_t read = 0, literal = 0; // (the scan's place, and where the last literal before it ends)
+    for (size_t start = 0; start < text.size();)
+    {
+      size_t e = text.find('\n', start);
+      if (e == std::string::npos)
+        e = text.size();
+      std::string line = text.substr(start, e - start);
+      if (start < literal)
+        out += line + "\n"; // (a raw string's: the line starts in its text)
+      else
+        out += (line.find_first_not_of(" \t\r") == std::string::npos ? std::string() : "  " + line) + "\n";
+      for (; read < e; ++read)
+        if (size_t comment = commentEnd(text, read); comment != std::string::npos)
+          read = comment - 1;
+        else if (size_t quoted = quotedEnd(text, read); quoted != std::string::npos)
+        {
+          literal = quoted;
+          read = quoted - 1;
+        }
+      start = e + 1;
+    }
+    return out;
+  }
+
+  // A group that is the statement of an if, an else or a loop without braces: each configuration's first statement is that
+  // statement, chosen in braces, as the choice is several statements (`if constexpr (config::platform ==
+  // Platform::Windows) { ... }` and `... Linux) { ... }`), of which the if would have the first alone. What a text has
+  // after its first statement stands after the if. A configuration without a statement there has the one after the group as
+  // the if's, which no choice here can say: a problem, reported; so is a switch's body.
+  std::string statementGroup(const std::string& debug, const std::string& release, std::string_view before, const std::string& where,
+                             MergeReport& report, const MergeDimension& dimension)
+  {
+    auto [debugFirst, debugRest] = firstStatement(debug);
+    auto [releaseFirst, releaseRest] = firstStatement(release);
+    if (lastCodeChar(debugFirst) == 0 || lastCodeChar(releaseFirst) == 0 || switchWanted(before))
+    {
+      report.problems.push_back(where + ": the configurations differ in the statement of an if, an else, a loop or a switch without braces (" +
+                                dimension.onName + " `" + firstLine(debug) + "`, " + dimension.offName + " `" + firstLine(release) + "`)");
+      return debug;
+    }
+    if (&dimension == &platformDimension)
+    {
+      debugFirst = withoutMergedBraces(debugFirst, dimension.on);
+      releaseFirst = withoutMergedBraces(releaseFirst, dimension.off);
+    }
+    // (the braces where the if's line starts, when the statement is further in)
+    auto indentAt = [](std::string_view text, size_t at)
+    {
+      size_t line = text.rfind('\n', at);
+      line = line == std::string_view::npos ? 0 : line + 1;
+      while (text.compare(line, 6, "/*kpp:") == 0) // (a group's mark before it, no line of its own)
+        line = std::min(text.find("*/", line), text.size() - 2) + 2;
+      size_t code = text.find_first_not_of(" \t", line);
+      return std::string(text.substr(line, std::min(code, text.size()) - line));
+    };
+    size_t headEnd = before.find_last_not_of(" \t\r\n");
+    size_t lineEnd = before.find('\n', headEnd);
+    std::string indent = indentAt(debugFirst, debugFirst.find_first_not_of(" \t\r\n"));
+    if (std::string head = indentAt(before, headEnd); head.size() < indent.size())
+      indent = head;
+    else
+    {
+      debugFirst = furtherIn(debugFirst);
+      releaseFirst = furtherIn(releaseFirst);
+    }
+    std::string out = (lineEnd == std::string_view::npos ? "" : indent) + "{\n" +
+                      conditionalGroup(debugFirst, releaseFirst, "{", where, report, dimension);
+    if (out.back() != '\n')
+      out += '\n';
+    out += indent + "}\n";
+    if (lastCodeChar(debugRest) == 0 && lastCodeChar(releaseRest) == 0)
+      return out + (blankText(debugRest) ? releaseRest : debugRest);
+    for (std::string* rest : {&debugRest, &releaseRest})
+      if (!rest->empty() && !isspace((unsigned char)rest->front()))
+        *rest = indent + *rest; // (`a(); b();` on one line)
+    return out + conditionalGroup(debugRest, releaseRest, ";", where, report, dimension);
+  }
+
   // A group whose configurations' texts differ, where declarations and statements stand (after `;`,
   // `{`, `}` or the `:` of an access specifier or label), each text whole ones (ending with `;` or
   // `}`), in a block, a class or a namespace (design.md 19):
@@ -1019,6 +1170,7 @@ namespace
   // - one declaration in each that differs only in its initializer is one, choosing:
   //   `constexpr i32 ROW_STEP = config::debug ? 4 : 2;`;
   // - the other items, statements, are `if constexpr (config::debug) { ... }` blocks, in order.
+  // The statement of an if, an else or a loop without braces is chosen in braces: statementGroup.
   // Anywhere else (an initializer list, a parameter list, an expression) is a problem, reported.
   std::string conditionalGroup(const std::string& debug, const std::string& release, std::string_view before, const std::string& where,
                                MergeReport& report, const MergeDimension& dimension)
@@ -1034,6 +1186,8 @@ namespace
                                 firstLine(debug) + "`, " + dimension.offName + " `" + firstLine(release) + "`)");
       return debug;
     }
+    if (statementWanted(before))
+      return statementGroup(debug, release, before, where, report, dimension);
     ++report.conditional;
     const std::string& sample = blankText(debug) ? release : debug;
     size_t first = sample.find_first_not_of(" \t\r\n");
@@ -1042,29 +1196,7 @@ namespace
     std::string indent = sample.substr(lineStart, first - lineStart);
     auto block = [&](const std::string& text)
     {
-      std::string out = indent + "{\n";
-      size_t read = 0, literal = 0; // (the scan's place, and where the last literal before it ends)
-      for (size_t start = 0; start < text.size();)
-      {
-        size_t e = text.find('\n', start);
-        if (e == std::string::npos)
-          e = text.size();
-        std::string line = text.substr(start, e - start);
-        if (start < literal)
-          out += line + "\n"; // (a raw string's: the line starts in its text)
-        else
-          out += (line.find_first_not_of(" \t\r") == std::string::npos ? std::string() : "  " + line) + "\n";
-        for (; read < e; ++read)
-          if (size_t comment = commentEnd(text, read); comment != std::string::npos)
-            read = comment - 1;
-          else if (size_t quoted = quotedEnd(text, read); quoted != std::string::npos)
-          {
-            literal = quoted;
-            read = quoted - 1;
-          }
-        start = e + 1;
-      }
-      return out + indent + "}\n";
+      return indent + "{\n" + furtherIn(text) + indent + "}\n";
     };
     std::vector<std::string> debugItems = groupItems(debug), releaseItems = groupItems(release);
     auto onlyCode = [&](const std::vector<std::string>& items)
@@ -1569,7 +1701,7 @@ namespace
     }
   }
 
-  void widenToStatements(std::vector<MarkedPart>& w, std::vector<MarkedPart>& l)
+  void widenToStatements(std::vector<MarkedPart>& w, std::vector<MarkedPart>& l, std::string_view before)
   {
     if (w.size() != l.size())
       return;
@@ -1622,12 +1754,17 @@ namespace
       bool elseLink = codeStart(blankText(wt) ? lt : wt).substr(0, 4) == "else";
       // (nor is a text whose brackets do not close in it: UDPSocket's `while (true) {` and its first
       // statements, select's on Windows and poll's on Linux, the loop's rest after the group)
-      if (statementAfter(prefix) && whole(wt) && whole(lt) && !handler(wt) && !handler(lt) && balanced(wt) && balanced(lt) && !caseLabel &&
-          (!elseLink || mergingVariants))
+      // (nor is the statement of an if, an else or a loop without braces that one platform alone has: the statement after
+      // the group is the other's; nor a switch's body; nor a macro's several statements there, whose first alone is the if's)
+      std::string context = std::string(before) + std::string(prefix);
+      bool wanted = statementWanted(context);
+      bool wholeIf = wanted && ((lastCodeChar(wt) == 0) != (lastCodeChar(lt) == 0) || switchWanted(context));
+      if (statementAfter(prefix) && !wholeIf && whole(wt) && whole(lt) && !handler(wt) && !handler(lt) && balanced(wt) &&
+          balanced(lt) && !caseLabel && (!elseLink || mergingVariants))
         continue;
       if (inLine && onlyLiterals(wt) && onlyLiterals(lt))
         continue;
-      if (inLine && statementAfter(prefix) && i + 1 < w.size() && w[i + 1].group.empty() &&
+      if (inLine && statementAfter(prefix) && !(wanted && (severalStatements(wt) || severalStatements(lt))) && i + 1 < w.size() && w[i + 1].group.empty() &&
           w[i + 1].text.find_first_not_of(" \t") != std::string::npos && w[i + 1].text[w[i + 1].text.find_first_not_of(" \t")] == ';')
         continue;
       // Scan the code (comments, strings and characters left out) with a stack of the open brackets,
@@ -1867,9 +2004,10 @@ namespace
   // differ is a problem, reported.
   // dimension: what the first two texts are chosen by (config::debug, or config::platform for
   // --convert-merge-platform, which keeps the groups' marks: keepMarks).
+  // before: the text before the parts, for a group within a group: whether the statement of an if has to follow it.
   bool mergeParts(const std::vector<MarkedPart>& debug, const std::vector<MarkedPart>& release, const std::vector<MarkedPart>* final, std::string& out,
                   const std::string& file, MergeReport& report, const MergeDimension& firstDimension = debugDimension, bool keepMarks = false,
-                  bool widened = false)
+                  bool widened = false, std::string_view before = {})
   {
     // (the platforms' groups widened to their statements first, at each level: widenToStatements; a
     // statement one side has widened already, the other's alike first: alignWidened)
@@ -1879,13 +2017,14 @@ namespace
       alignWidened(w, l);
       if (w.size() != l.size())
         return false;
-      widenToStatements(w, l);
-      return mergeParts(w, l, nullptr, out, file, report, firstDimension, keepMarks, true);
+      widenToStatements(w, l, std::string(before) + out);
+      return mergeParts(w, l, nullptr, out, file, report, firstDimension, keepMarks, true, before);
     }
     if (debug.size() != release.size() || (final && final->size() != debug.size()))
       return false;
-    MergeReport before = report;
+    MergeReport reportBefore = report;
     std::string merged;
+    auto textBefore = [&] { return std::string(before) + out + merged; };
     size_t skipSemicolon = std::string::npos; // the next text part's `;`, which a statement's group took
     for (size_t i = 0; i < debug.size(); ++i)
     {
@@ -1898,7 +2037,7 @@ namespace
       bool same = d.group == r.group && (!f || f->group == d.group) && (!d.group.empty() || (sameText && (!f || f->text == d.text)));
       if (!same)
       {
-        report = before;
+        report = reportBefore;
         return false;
       }
       if (d.group.empty())
@@ -1919,14 +2058,16 @@ namespace
         merged += keepMarks ? markedLike(d, same) : same;
         continue;
       }
-      if (!wholeStatements && mergeParts(d.parts, r.parts, f ? &f->parts : nullptr, inner, file, report, firstDimension, keepMarks))
+      bool nested = std::any_of(d.parts.begin(), d.parts.end(), [](const MarkedPart& part) { return !part.group.empty(); });
+      if (!wholeStatements && mergeParts(d.parts, r.parts, f ? &f->parts : nullptr, inner, file, report, firstDimension, keepMarks, false,
+                                         nested ? textBefore() : std::string()))
       {
         // (a use of a statement macro that is nothing in every configuration, ThorVG's `if (ret) TVGERR(...);`, whose `;`
         // the conversion left after its marks: `{}` where it is an if's, an else's or a loop's statement, as the conversion
         // of one configuration writes it; kpp refuses `if (ret) ;`)
         const MarkedPart* next = i + 1 < debug.size() && debug[i + 1].group.empty() ? &debug[i + 1] : nullptr;
         size_t semicolon = next && !keepMarks && blankText(inner) ? next->text.find_first_not_of(" \t") : std::string::npos;
-        if (semicolon != std::string::npos && next->text[semicolon] == ';' && statementWanted(out + merged))
+        if (semicolon != std::string::npos && next->text[semicolon] == ';' && statementWanted(textBefore()))
         {
           inner = "{}";
           skipSemicolon = semicolon;
@@ -1954,8 +2095,8 @@ namespace
           if (dt != rt)
           {
             std::string debugAndRelease;
-            if (!mergeParts(d.parts, r.parts, nullptr, debugAndRelease, file, report))
-              debugAndRelease = conditionalGroup(dt, rt, out + merged, file + " (#if group " + d.group + ")", report, debugDimension);
+            if (!mergeParts(d.parts, r.parts, nullptr, debugAndRelease, file, report, debugDimension, false, false, textBefore()))
+              debugAndRelease = conditionalGroup(dt, rt, textBefore(), file + " (#if group " + d.group + ")", report, debugDimension);
             off = debugAndRelease;
             ++report.allThree;
           }
@@ -2032,7 +2173,8 @@ namespace
         }
         const MarkedPart* next = i + 1 < debug.size() && debug[i + 1].group.empty() ? &debug[i + 1] : nullptr;
         size_t semicolon = next ? next->text.find_first_not_of(" \t") : std::string::npos;
-        if (inLine && semicolon != std::string::npos && next->text[semicolon] == ';' && statementAfter(out + merged))
+        if (inLine && semicolon != std::string::npos && next->text[semicolon] == ';' && statementAfter(textBefore()) &&
+            !(statementWanted(textBefore()) && (severalStatements(on) || severalStatements(off))))
         {
           auto statement = [](const std::string& text) { return blankText(text) ? std::string() : " " + text + ";"; };
           std::string chosen = blankText(on) ? "if constexpr (" + std::string(dimension->off) + ") {" + statement(off) + " }"
@@ -2044,7 +2186,7 @@ namespace
         }
         else
         {
-          std::string chosen = conditionalGroup(on, off, out + merged, file + " (#if group " + d.group + ")", report, *dimension);
+          std::string chosen = conditionalGroup(on, off, textBefore(), file + " (#if group " + d.group + ")", report, *dimension);
           merged += keepMarks ? markedLike(d, chosen) : chosen;
         }
       }

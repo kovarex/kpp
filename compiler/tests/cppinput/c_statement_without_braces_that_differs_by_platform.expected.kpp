@@ -1,0 +1,164 @@
+/* An if, an else or a loop without braces whose statement is an #if group that differs by platform: the merge of the
+   platforms' conversions chooses it in braces, as its choice is several `if constexpr` statements, of which the if would
+   have the first alone (the second ran whether the condition held or not). A second statement of the group is after the if,
+   and where one platform has no statement in the group the if's is the one after it. */
+private int total = 0;
+
+private void add(int n) { total += n; }
+
+private void inAnIf(int n)
+{
+  if (n > 0)
+  {
+    if constexpr (config::platform == Platform::Windows)
+      add(1);
+    if constexpr (config::platform == Platform::Linux || config::platform == Platform::FreeBSD)
+      add(n > 0);
+  }
+}
+
+private void inAnElse(int n)
+{
+  if (n > 0)
+    add(10);
+  else
+  {
+    if constexpr (config::platform == Platform::Windows)
+      add(20);
+    if constexpr (config::platform == Platform::Linux)
+      add(18 + 2);
+    if constexpr (config::platform == Platform::FreeBSD)
+      add(19 + 1);
+  }
+}
+
+private void inLoops(int n)
+{
+  int i;
+  for (i = 0; i < n; ++i)
+  {
+    if constexpr (config::platform == Platform::Windows)
+      add(100);
+    if constexpr (config::platform == Platform::Linux || config::platform == Platform::FreeBSD)
+      add(50 + 50);
+  }
+  while (n > 0)
+  {
+    if constexpr (config::platform == Platform::Windows)
+      n -= 1;
+    if constexpr (config::platform == Platform::Linux || config::platform == Platform::FreeBSD)
+      --n;
+  }
+  do
+  {
+    if constexpr (config::platform == Platform::Windows)
+      add(1000);
+    if constexpr (config::platform == Platform::Linux || config::platform == Platform::FreeBSD)
+      add(500 + 500);
+  }
+  while (total < 0);
+}
+
+private void inAnIfThatAnElseFollows(int n)
+{
+  if (n > 0)
+  {
+    if constexpr (config::platform == Platform::Windows)
+      add(1);
+    if constexpr (config::platform == Platform::Linux || config::platform == Platform::FreeBSD)
+    {
+      if (n > 5) add(1); else add(2 - 1);
+    }
+  }
+  else
+    add(3);
+}
+
+private void inAGroupOfAnother(int n)
+{
+  if (n > 0)
+  {
+    if constexpr (config::platform == Platform::Windows)
+      add(7);
+    if constexpr (config::platform == Platform::Linux || config::platform == Platform::FreeBSD)
+      add(6 + 1);
+  }
+}
+
+private void inBraces(int n)
+{
+  if (n > 0)
+  {
+    if constexpr (config::platform == Platform::Windows)
+    {
+      {
+        add(1);
+        add(2);
+      }
+    }
+    if constexpr (config::platform == Platform::Linux || config::platform == Platform::FreeBSD)
+    {
+      {
+        add(3);
+      }
+    }
+  }
+}
+
+private void withAStatementAfterIt(int n)
+{
+  if (n > 0)
+  {
+    if constexpr (config::platform == Platform::Windows)
+      add(1);
+    if constexpr (config::platform == Platform::Linux || config::platform == Platform::FreeBSD)
+      add(3 - 2);
+  }
+  if constexpr (config::platform == Platform::Windows)
+    add(2);
+  if constexpr (config::platform == Platform::Linux || config::platform == Platform::FreeBSD)
+    add(1 + 1);
+}
+
+private void ofOnePlatform(int n)
+{
+  if constexpr (config::platform == Platform::Windows)
+  {
+    if (n > 0)
+      add(4);
+      add(5);
+  }
+  if constexpr (config::platform == Platform::Linux || config::platform == Platform::FreeBSD)
+  {
+    if (n > 0)
+      add(5);
+  }
+  if constexpr (config::platform == Platform::Windows)
+    add(n > 0 ? -4 : -5);
+}
+
+private int sumOf(void (*function)(int), int n)
+{
+  total = 0;
+  function(n);
+  return total;
+}
+
+int main(void)
+{
+  if (sumOf(inAnIf, 0) != 0 || sumOf(inAnIf, 1) != 1)
+    return 1;
+  if (sumOf(inAnElse, 0) != 20 || sumOf(inAnElse, 1) != 10)
+    return 2;
+  if (sumOf(inLoops, 0) != 1000 || sumOf(inLoops, 3) != 1300)
+    return 3;
+  if (sumOf(inAnIfThatAnElseFollows, 0) != 3 || sumOf(inAnIfThatAnElseFollows, 1) != 1)
+    return 4;
+  if (sumOf(inAGroupOfAnother, 0) != 0 || sumOf(inAGroupOfAnother, 1) != 7)
+    return 5;
+  if (sumOf(withAStatementAfterIt, 0) != 2 || sumOf(withAStatementAfterIt, 1) != 3)
+    return 6;
+  if (sumOf(inBraces, 0) != 0 || sumOf(inBraces, 1) != 3)
+    return 7;
+  return sumOf(ofOnePlatform, 0) == 0 && sumOf(ofOnePlatform, 1) == 5 ? 0 : 8;
+}

@@ -2,7 +2,8 @@
 --convert-merge, against one of the platforms' own conversion: with the choices of both made for the platform
 (`if constexpr (config::platform == Platform::Linux) { ... }`, `when (...)` before a declaration, `(COND ? a : b)`, a
 file's `requires COND;`), each file must be the same, token by token, comments and empty statements left out, and an
-empty statement of an if, an else or a loop the same as `;` and as `{}`, which the merge writes for it. A merge that
+empty statement of an if, an else or a loop the same as `;` and as `{}`, which the merge writes for it, and any other
+statement of theirs the same with braces around it and without, which the merge writes around a choice. A merge that
 gives a platform another platform's code is an error here; its text alone may compile, and run wrongly.
 
     python tools/ports/check-merge.py MERGED OWN PLATFORM [ARCHITECTURE]
@@ -50,7 +51,10 @@ class Text:
 
 
 class Choices:
-    """A file's tokens with its choices made for the constants' values: made is the numbers of those that stay."""
+    """A file's tokens with its choices made for the constants' values: made is the numbers of those that stay, OPEN and
+    CLOSE braces around a choice that is an if's, an else's or a loop's statement."""
+
+    OPEN, CLOSE = -1, -2
 
     def __init__(self, text, constants):
         self.t = text.tokens
@@ -131,6 +135,20 @@ class Choices:
             self.make(*((i + 1, end - 1) if self.t[i] == '{' else (i, end)))
         return end
 
+    def is_statement_of_another(self, i):
+        """Whether the statement at i is an if's, an else's or a loop's, whose choice was not made (its head stays)."""
+        if not self.made or self.made[-1] != i - 1:
+            return False
+        if self.t[i - 1] != ')':
+            return self.t[i - 1] in ('else', 'do')
+        k, nested = i - 1, 0
+        while k > 0:
+            nested += (self.t[k] == ')') - (self.t[k] == '(')
+            if nested == 0:
+                return self.t[k - 1] in ('if', 'constexpr', 'for', 'while', 'switch')
+            k -= 1
+        return False
+
     def make(self, i, end):
         while i < end:
             if self.t[i] == 'when' and self.at(i + 1) == '(':
@@ -146,9 +164,15 @@ class Choices:
                 close = self.closing(i + 2)
                 value = self.condition(i + 3, close)
                 if value is not None:
+                    # (an if's statement is this choice alone, a `{}` where nothing is chosen, and never what follows it)
+                    braces = self.is_statement_of_another(i)
+                    if braces:
+                        self.made.append(self.OPEN)
                     i = self.branch(close + 1, value)
                     if self.at(i) == 'else':
                         i = self.branch(i + 1, not value)
+                    if braces:
+                        self.made.append(self.CLOSE)
                     continue
             if ''.join(self.t[i:i + 3]) in self.constants:
                 question = next((k for k in range(i, end) if self.t[k] in ('?', ';', '{', '}')), end)
@@ -177,6 +201,47 @@ class Choices:
         return after + 1 if filled else after
 
 
+class Statements(Choices):
+    """The ends of the statements of tokens whose choices are made."""
+
+    def __init__(self, tokens):
+        self.t = tokens
+
+
+def with_braces(tokens):
+    """The (token, line) pairs with braces around each statement of an if, an else or a loop that has none, and one pair
+    around a block alone in the braces of one."""
+    words = [t for t, _ in tokens]
+    statements = Statements(words)
+    opened, closed, doubled = set(), {}, set()
+    heads = []  # for each open parenthesis, whether a statement follows its end
+    for k, word in enumerate(words):
+        starts = word in ('else', 'do')
+        if word == '(':
+            heads.append(k > 0 and words[k - 1] in ('if', 'constexpr', 'for', 'while', 'switch'))
+        elif word == ')' and heads:
+            starts = heads.pop()
+        if starts and k + 1 < len(words) and words[k + 1] not in ('{', ';'):
+            opened.add(k + 1)
+            end = statements.statement_end(k + 1)
+            closed[end] = closed.get(end, 0) + 1
+        elif starts and k + 1 < len(words) and words[k + 1] == '{':
+            inner, end = k + 2, statements.closing(k + 1)
+            while words[inner] == '{' and statements.closing(inner) == end - 1:
+                doubled |= {inner, end - 1}
+                inner, end = inner + 1, end - 1
+    out = []
+    for k in range(len(tokens) + 1):
+        if k in closed:
+            out += [('}', tokens[k - 1][1])] * closed[k]
+        if k < len(tokens):
+            if k in opened:
+                out.append(('{', tokens[k][1]))
+            if k not in doubled:
+                out.append(tokens[k])
+    return out
+
+
 def without_empty_statements(tokens):
     """The (token, line) pairs without each `;` that ends no statement (a macro written out as nothing leaves one), and
     with `;` for each `{}` that is all of an if's, an else's or a loop's statement: where a conversion has
@@ -203,8 +268,18 @@ def chosen(path, constants):
     """The (token, line) pairs of a file with its choices made."""
     text = Text(path)
     try:
-        return without_empty_statements((text.tokens[k], text.lines[k]) for k in Choices(text, constants).made)
+        tokens = []
+        for k in Choices(text, constants).made:
+            brace = {Choices.OPEN: '{', Choices.CLOSE: '}'}.get(k)
+            tokens.append((brace, tokens[-1][1]) if brace else (text.tokens[k], text.lines[k]))
+        kept = without_empty_statements(tokens)
+        try:
+            return without_empty_statements(with_braces(kept))
+        except Unreadable as e:
+            raise Unreadable('line %d of %s: %s' % (kept[e.args[1]][1], path, e.args[0])) from None
     except Unreadable as e:
+        if len(e.args) == 1:
+            raise
         raise Unreadable('line %d of %s: %s' % (text.lines[e.args[1]], path, e.args[0])) from None
 
 

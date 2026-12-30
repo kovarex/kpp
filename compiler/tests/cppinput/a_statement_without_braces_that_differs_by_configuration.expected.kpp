@@ -1,0 +1,50 @@
+// An if, an else or a loop without braces whose statement is an #if group that differs by configuration: the merge of the
+// configurations' conversions chooses it in braces, as its choice is several statements, of which the if would have the
+// first alone.
+i32 total = 0;
+
+void add(i32 n) { total += n; }
+
+void inAnIf(i32 n)
+{
+  if (n > 0)
+  {
+    if constexpr (config::debug)
+      add(1);
+    if constexpr (!config::debug)
+      add(n > 0 ? 1 : 0);
+  }
+  else
+  {
+    if constexpr (config::debug)
+      add(2);
+    if constexpr (!config::debug)
+      add(1 + 1);
+  }
+}
+
+void inALoop(i32 n)
+{
+  for (i32 i = 0; i < n; ++i)
+  {
+    if constexpr (config::debug)
+      add(10);
+    if constexpr (!config::debug)
+      add(5 + 5);
+  }
+}
+
+i32 main()
+{
+  inAnIf(0);
+  if (total != 2)
+    return 1;
+  inAnIf(1);
+  if (total != 3)
+    return 2;
+  inALoop(0);
+  if (total != 3)
+    return 3;
+  inALoop(2);
+  return total == 23 ? 0 : 4;
+}
