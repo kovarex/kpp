@@ -663,15 +663,16 @@ as a build from scratch checks them: a layout may have changed, and a walk done 
 class instances' own (an assert in a class template's body on its argument's size) are met again first, by the
 instances there are now, none made of a class, an enumeration or a closure that an edit took out (a class made again
 under its name, an edited body's old closure, whose name the new one has). Two instances that print alike
-(`Box<one::Local>`, one in each of two instances of a function template `one`) are told apart by their arguments. An
-edit that changes nothing an instance's check reads (a body's, one that only drops the instances its old closures
-made) checks only the instances made since; the server's log says how many a build checked ("checks: N class
-instance(s) checked"). An error that the check of an instance finds is the instance's, and is looked for again after
-each edit until there is none. No walk records which instances it looks into by a name alone (`typename
-Box<i32>::Type`), so whether an edit took the last use of one away is known only of those that a walk asks for, itself
-or through other instances: when any other fails its check (nothing made it, or only the check of another did), the
-program is made from scratch, which decides it. A concept and a using-declaration have no code: one whose walk read a
-changed name or an edited function's name changes nothing in codegen. A declaration without a body whose walk read a
+(`Box<one::Local>`, one in each of two instances of a function template `one`) are told apart by their arguments. What
+the checks of the instances read is recorded, by the class and up to 32 of its instances: an edit has those checked
+again whose checks read something it changes, or asked for an instance that it took out, beside the instances made
+since; the server's log says how many a build checked ("checks: N class instance(s) checked"). An error that the check
+of an instance finds is the instance's, and is looked for again after each edit until there is none. No walk records
+which instances it looks into by a name alone (`typename Box<i32>::Type`), so whether an edit took the last use of one
+away is known only of those that a walk asks for, itself or through other instances: when any other fails its check
+(nothing made it, or only the check of another did), the program is made from scratch, which decides it. A concept and
+a using-declaration have no code: one whose walk read a changed name or an edited function's name changes nothing in
+codegen. A declaration without a body whose walk read a
 changed name (a member function's reads its bases' members) has its definition emitted again, and none when it is
 never defined. Its default arguments are held by the callers that leave them out: a literal, or an enumerator whose
 enumeration's values up to it are literals, is compared once the walks are done, and when its walk decided what it

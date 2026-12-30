@@ -25363,7 +25363,7 @@ auto GlobalScope::Impl::writtenThroughArguments(Decl* c) -> std::vector<WrittenP
   {
     add(e, e->underlying, around, TypePlace{TypePlace::Type, "an enumeration's underlying type is a number's"});
     own.enumeratorValuesOf = e->ownScope;
-    for (Decl* enumerator : e->enumerators) // (a scoped one's are made where one of them is used)
+    for (Decl* enumerator : enumeratorsRead(e)) // (a scoped one's are made where one of them is used)
       if (enumerator->kind == NodeKind::EnumeratorDecl && !e->isClass)
         add(e, static_cast<EnumeratorDecl*>(enumerator)->value, e->ownScope ? e->ownScope : around, any);
     own.enumeratorValuesOf = nullptr;

@@ -410,6 +410,8 @@
   static bool madeOf(const Ty* t, const std::unordered_set<const Decl*>& decls, int depth = 0);
   // Whether t names one of the types that nothing in the program makes, itself or in its arguments (Impl::writtenTypes).
   bool madeAsWritten(const Ty* t, int depth = 0);
+  // Whether t is made of a closure, or of a class or an enumeration that a function declares.
+  static bool madeOfLocal(const Ty* t, int depth = 0);
   // The instances in an order that no thread decides, and the error of one that looks into the next, that into the one after,
   // without an end (GlobalScope::checkInstanceStaticAsserts).
   std::vector<const Ty*> shortestNamesFirst(const std::vector<const Ty*>& instances);
