@@ -4830,7 +4830,8 @@ it does not hold, and a candidate whose signature writes it drops out. The class
   hides no base's class there.
 - Names that two using-directives reach at one level go by the same rule ([namespace.udir] 6): functions are one
   overload set, names of one type or one namespace are one name, others are ambiguous, before a `::` too. That is an
-  error in a requirement as elsewhere, as a name that no namespace declares is. A definition outside its class or
+  error in a requirement as elsewhere, as a name that no namespace declares is, and in a call by a type's name,
+  `Range()`, a function of one namespace beside a class of the other among them. A definition outside its class or
   namespace, `i32 Dial::turn() { ... }`, and a friend function whose `Dial` is two classes there is of neither: an error.
 - Where no parameter of a template decides the class, the error stands in the template, one that nothing instantiates
   and a concept too; where one does, it is that of each instance that the program uses.
