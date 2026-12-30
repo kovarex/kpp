@@ -1741,16 +1741,7 @@ std::vector<const void*> GlobalScope::countingUses(std::vector<const FunctionDec
     for (const auto& [f, found] : *table)
       if (!f->instanceMark && !declaredInCopy(f) && reached.erase(f) && impl->usedCopies.contains(f))
         functions.push_back(f);
-  std::unordered_map<const void*, std::vector<const void*>> usersOf;
-  for (const auto& [read, check] : impl->initializerChecks)
-    usersOf[check].push_back(read);
-  {
-    const Impl::ConstRuns::Whole ran(impl->constRuns);
-    for (const Impl::ConstRuns::Shard& shard : impl->constRuns.shards)
-      for (const auto& [in, copies] : shard.in)
-        for (const void* copy : copies)
-          usersOf[copy].push_back(in);
-  }
+  const std::unordered_map<const void*, std::vector<const void*>>& usersOf = impl->askWhatRan(reached).by;
   std::vector<const void*> out, pending(reached.begin(), reached.end());
   while (!pending.empty())
   {
@@ -1778,6 +1769,60 @@ std::unordered_map<const void*, const void*> GlobalScope::olderCopies(const std:
       if (auto it = older.find(first); it != older.end() && copy != it->second)
         older.emplace(copy, it->second);
   return older;
+}
+
+// Each step finds what ran the copies asked about, and the next one asks about those that were not yet: one or two steps, most times.
+void GlobalScope::Impl::askWhatRanThese(std::unordered_set<const void*> asked) const
+{
+  const ConstRuns::Whole whole(constRuns);
+  size_t walks = 0;
+  for (const ConstRuns::Shard& shard : constRuns.shards)
+    walks += shard.in.size();
+  const unsigned threads = unsigned(std::min<size_t>(std::max(1u, std::thread::hardware_concurrency()), walks / 1024 + 1));
+  while (!asked.empty())
+  {
+    for (const void* copy : asked)
+      runsAsked.by.try_emplace(copy);
+    std::vector<std::vector<std::pair<const void*, const void*>>> found(constRuns.shards.size() + 1); // (what ran, and the copy)
+    parallelFor(constRuns.shards.size(), threads, [&](size_t i)
+    {
+      for (const auto& [in, ran] : constRuns.shards[i].in)
+        for (const void* copy : ran.copies)
+          if (asked.count(copy))
+            found[i].push_back({in, copy});
+    });
+    for (const auto& [read, check] : initializerChecks)
+      if (asked.count(check))
+        found.back().push_back({read, check});
+    asked.clear();
+    for (const std::vector<std::pair<const void*, const void*>>& part : found)
+      for (auto [by, copy] : part)
+      {
+        runsAsked.by[copy].push_back(by);
+        if (!runsAsked.by.count(by))
+          asked.insert(by);
+      }
+  }
+  // Those that code generation used or that plain code's constants ran count, and what a constant of one that counts ran.
+  std::unordered_map<const void*, std::vector<const void*>> ran;
+  std::vector<const void*> counting;
+  for (const auto& [copy, by] : runsAsked.by)
+  {
+    for (const void* user : by)
+      ran[user].push_back(copy);
+    const ConstRuns::Shard& shard = constRuns.of(copy);
+    if (auto plain = shard.plain.find(copy); usedCopies.contains(copy) || (plain != shard.plain.end() && !plain->second.empty()))
+      counting.push_back(copy);
+  }
+  runsAsked.counting.clear();
+  while (!counting.empty())
+  {
+    const void* copy = counting.back();
+    counting.pop_back();
+    if (runsAsked.counting.insert(copy).second)
+      if (auto it = ran.find(copy); it != ran.end())
+        counting.insert(counting.end(), it->second.begin(), it->second.end());
+  }
 }
 
 void GlobalScope::Impl::noteCounted()
@@ -1834,7 +1879,7 @@ void GlobalScope::countUses() noexcept
     for (const void* copy : impl->wrongCopies())
       if (!impl->usedCopies.contains(copy))
       {
-        impl->countedByConstant();
+        impl->askWhatRan(std::initializer_list<const void*>{copy});
         return;
       }
   }
@@ -4654,7 +4699,11 @@ bool GlobalScope::Impl::checkReadInitializers()
     std::vector<InitializerRead*> uncounted;
     {
       std::lock_guard lock(checkerErrorsMutex);
-      const std::unordered_set<const void*>& counted = countedByConstant();
+      std::vector<const void*> again;
+      for (const InitializerRead* read : reads)
+        if (read->again)
+          again.push_back(read);
+      const std::unordered_set<const void*>& counted = askWhatRan(again).counting;
       auto gone = std::stable_partition(reads.begin(), reads.end(),
                                         [&](const InitializerRead* read) { return !read->again || counted.count(read) || usedCopies.contains(read); });
       uncounted.assign(gone, reads.end());

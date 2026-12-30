@@ -359,11 +359,44 @@
   // 70 to 120 s of processor time in its instances with 32 threads, and 43 s with 16.
   struct ConstRuns
   {
+    // The copies that the evaluations of one walk ran, each once: a few most times, looked for one by one; in a set as well where there
+    // are more.
+    struct Ran
+    {
+      static constexpr size_t few = 16;
+      std::vector<const void*> copies;
+      std::unordered_set<const void*> many;
+
+      bool insert(const void* copy) // (true: it was not there)
+      {
+        if (many.empty() ? std::find(copies.begin(), copies.end(), copy) != copies.end() : many.count(copy) != 0)
+          return false;
+        copies.push_back(copy);
+        if (!many.empty())
+          many.insert(copy);
+        else if (copies.size() > few)
+          many.insert(copies.begin(), copies.end());
+        return true;
+      }
+      // Each copy that has another in its place now (moveConstRuns).
+      void replace(const std::unordered_map<const void*, const void*>& by)
+      {
+        if (std::none_of(copies.begin(), copies.end(), [&](const void* copy) { return by.count(copy) != 0; }))
+          return;
+        const std::vector<const void*> before = std::exchange(copies, {});
+        many.clear();
+        for (const void* copy : before)
+        {
+          auto now = by.find(copy);
+          insert(now == by.end() ? copy : now->second);
+        }
+      }
+    };
     struct alignas(64) Shard
     {
       std::mutex mutex;
-      std::unordered_map<const void*, std::vector<const void*>> plain;    // by the copy, the units
-      std::unordered_map<const void*, std::unordered_set<const void*>> in; // by what the walk's errors belong to, the copies
+      std::unordered_map<const void*, std::vector<const void*>> plain; // by the copy, the units
+      std::unordered_map<const void*, Ran> in;                         // by what the walk's errors belong to, the copies
     };
     std::array<Shard, 256> shards;
     std::atomic<uint64_t> number{nextCacheOwner()}; // (another one when anything is taken out of them: NotedLately)
@@ -454,17 +487,7 @@
       }
     for (ConstRuns::Shard& shard : constRuns.shards)
       for (auto& [in, ran] : shard.in)
-      {
-        std::vector<const void*> old;
-        for (const void* copy : ran)
-          if (copies.count(copy))
-            old.push_back(copy);
-        for (const void* before : old)
-        {
-          ran.erase(before);
-          ran.insert(copies.at(before));
-        }
-      }
+        ran.replace(copies);
     constRuns.changed();
     constCountedStale = true;
   }
@@ -518,8 +541,19 @@
     for (const auto& [first, walk] : firsts)
       ran.emplace(first, walk);
   }
-  // The copies those count (countedByConstant), computed again once they or what code generation emitted changed.
-  mutable std::unordered_set<const void*> constCounted;
+  // What is wrong in a copy of an instance's code counts where code generation used the copy (usedCopies), and where a constant that
+  // counts ran it or read the initializer it is the check of: one of plain code, or of code that counts so itself. That is asked from the
+  // copies with something wrong, which are few, back to what ran them, and what that ran, and the answers are kept until the runs or the
+  // uses change. (Until 2026-12-30 it was worked out from the other end, from all that counts to all that its constants ran, and what code
+  // generation has to use for it to count (GlobalScope::countingUses) from a map of all runs, twice in a build: 25 of the 130 ms that an
+  // edit of one function's body took in a program of 4,600 files.)
+  struct RunsAsked
+  {
+    // Each copy asked about, and each that led to one: what ran it, or read the initializer that it is the check of.
+    std::unordered_map<const void*, std::vector<const void*>> by;
+    std::unordered_set<const void*> counting; // those of them that count
+  };
+  mutable RunsAsked runsAsked;
   // (an emitter's add sets it without checkerErrorsMutex: an atomic, stored only when it was not set yet)
   mutable std::atomic<bool> constCountedStale{true};
   void constCountedChanged()
@@ -527,58 +561,34 @@
     if (!constCountedStale.load(std::memory_order_relaxed))
       constCountedStale.store(true);
   }
-  const std::unordered_set<const void*>& countedByConstant() const
+  // Asks about these copies, and about all that may be asked about next, unless the answers are there: those that have something wrong and
+  // that code generation did not use (used). (under checkerErrorsMutex)
+  template<typename Copies>
+  const RunsAsked& askWhatRan(const Copies& copies) const
   {
-    if (constCountedStale)
-      try
-      {
-        constCountedStale = false;
-        countByConstant();
-      }
-      catch (...)
-      {
-        constCountedStale = true; // (no memory: not all of them)
-        throw;
-      }
-    return constCounted;
-  }
-  void countByConstant() const
-  {
-    constCounted.clear();
-    const ConstRuns::Whole whole(constRuns);
-    std::vector<const void*> counting; // (what counts: the copies its walks' evaluations ran count too)
-    auto count = [&](const void* copy)
+    if (!constCountedStale && std::all_of(std::begin(copies), std::end(copies), [&](const void* copy) { return runsAsked.by.count(copy) != 0; }))
+      return runsAsked;
+    try
     {
-      if (!constCounted.insert(copy).second)
-        return;
-      counting.push_back(copy);
-      if (auto check = initializerChecks.find(copy); check != initializerChecks.end() && constCounted.insert(check->second).second)
-        counting.push_back(check->second); // (an initializer read: what its check found, and what that ran)
-    };
-    for (const auto& [read, check] : initializerChecks)
-      if (usedCopies.contains(read))
-        count(read);
-    for (const ConstRuns::Shard& shard : constRuns.shards)
-      for (const auto& [copy, units] : shard.plain)
-        if (!units.empty())
-          count(copy);
-    // Those of the walks whose code counts: an emitted function's, an emitted lambda's, a used default argument's (each
-    // looked up in the set by its address: a copy of the set took 0.11 s of the game's debug build, on one thread at the end
-    // of code generation).
-    for (const ConstRuns::Shard& shard : constRuns.shards)
-      for (const auto& [in, ran] : shard.in)
-        if (usedCopies.contains(in))
-          counting.push_back(in);
-    while (!counting.empty())
-    {
-      const void* in = counting.back();
-      counting.pop_back();
-      const ConstRuns::Shard& shard = constRuns.of(in);
-      if (auto it = shard.in.find(in); it != shard.in.end())
-        for (const void* copy : it->second)
-          count(copy);
+      if (constCountedStale.exchange(false))
+        runsAsked = {};
+      std::unordered_set<const void*> asked = wrongCopies();
+      for (const LayoutAssert& a : layoutAsserts)
+        if (a.inFunction)
+          asked.insert(a.inFunction);
+      std::erase_if(asked, [&](const void* copy) { return usedCopies.contains(copy); });
+      asked.insert(std::begin(copies), std::end(copies));
+      std::erase_if(asked, [&](const void* copy) { return runsAsked.by.count(copy) != 0; });
+      askWhatRanThese(std::move(asked));
     }
+    catch (...)
+    {
+      constCountedStale = true; // (no memory: not all of them)
+      throw;
+    }
+    return runsAsked;
   }
+  void askWhatRanThese(std::unordered_set<const void*> asked) const;
   // (under checkerErrorsMutex) The copies of the instances' code with an error or a warning, whether it counts or not.
   std::unordered_set<const void*> wrongCopies() const
   {
@@ -611,7 +621,10 @@
   std::unordered_map<const Ty*, std::pair<int64_t, int64_t>> frontLayouts;                     // size, alignment
   std::map<std::pair<const Ty*, const Decl*>, int64_t> frontOffsets;                          // a data member's offset
   // Whether what is wrong in a copy of an instance's code counts: code generation used it, or a constant that counts did.
-  bool used(const void* copy) const { return codeGenerated && (usedCopies.contains(copy) || countedByConstant().count(copy)); }
+  bool used(const void* copy) const
+  {
+    return codeGenerated && (usedCopies.contains(copy) || askWhatRan(std::initializer_list<const void*>{copy}).counting.count(copy));
+  }
   std::atomic<size_t> scopes{1};
   // Draft types: created during Phase 2 for unresolved type names, stored separately from the
   // scope tree so Phase 2 lookups remain lock-free. Keyed by (scope*, symbol).
