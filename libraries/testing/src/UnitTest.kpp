@@ -1,0 +1,70 @@
+// What a test asks GoogleTest about itself: `UnitTest::GetInstance()->current_test_info()->name()`.
+
+// A test by GoogleTest's names. Its suite's ends at the first `_` of the test's name in kpp, Suite_Name, as GoogleTest wants
+// none in a suite's name. A parameterized test, Suite_Name.Cases.Prefix/0, is Name/0 of Prefix/Suite, and a typed one,
+// Suite_Name.Types.0, Name of Suite/0.
+class TestInfo
+{
+  std::String fullName; // (in kpp)
+  std::String suite;
+  std::String test;
+
+public:
+  TestInfo(std::StringView fullName) : fullName(fullName)
+  {
+    std::StringView name = fullName, kind, which;
+    if (usize file = name.find(" > "); file != std::StringView::npos) // (`tests/Queue.kpp > Queue_StartsEmpty`)
+      name = name.substr(file + 3);
+    if (usize dot = name.find('.'); dot != std::StringView::npos)
+    {
+      kind = name.substr(dot + 1);
+      name = name.substr(0, dot);
+      if (usize next = kind.find('.'); next != std::StringView::npos)
+      {
+        which = kind.substr(next + 1);
+        kind = kind.substr(0, next);
+      }
+    }
+    const usize end = std::min(name.find('_'), name.size());
+    this.suite = std::String(name.substr(0, end));
+    this.test = std::String(name.substr(std::min(end + 1, name.size())));
+    if (kind == "Types")
+      this.suite << "/" << which;
+    else if (kind == "Cases")
+    {
+      const usize slash = which.rfind('/');
+      if (slash != std::StringView::npos)
+        this.suite = std::toString(which.substr(0, slash), "/", this.suite);
+      this.test << "/" << which.substr(slash == std::StringView::npos ? 0 : slash + 1);
+    }
+  }
+
+  const char* test_suite_name() const { return this.suite.c_str(); }
+  const char* test_case_name() const { return this.suite.c_str(); } // (its name until GoogleTest 1.10)
+  const char* name() const { return this.test.c_str(); }
+  std::StringView nameInKpp() const { return this.fullName; }
+};
+
+class UnitTest
+{
+public:
+  static UnitTest* GetInstance()
+  {
+    static UnitTest instance;
+    return &instance;
+  }
+
+  // The running test, null outside one. It stands until another test's is asked for.
+  test const TestInfo* current_test_info() const;
+};
+
+test const TestInfo* UnitTest::current_test_info() const
+{
+  static std::Optional<TestInfo> current;
+  const std::StringView running = currentTestName();
+  if (running.empty())
+    return nullptr;
+  if (!current || current->nameInKpp() != running)
+    current.emplace(running);
+  return &*current;
+}

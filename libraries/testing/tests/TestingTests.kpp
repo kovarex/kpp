@@ -121,3 +121,76 @@ test resultWithItsMessage
   check(std::StringView(failed.failure_message()) == "row 3");
   check(AssertionSuccess());
 }
+
+struct Streamed
+{
+  i32 value;
+};
+
+std::OutStream& operator<<(std::OutStream& out, const Streamed& streamed) { return out << "<" << streamed.value << ">"; }
+
+test resultWithWhatAStreamWrites
+{
+  AssertionResult result = AssertionFailure() << Streamed{4} << ' ' << true << ' ' << static_cast<const char*>(nullptr) << ' ' << 0.5
+    << ' ' << 0.1;
+  check(std::StringView(result.failure_message()) == "<4> true (null) 0.5 0.10000000000000001");
+}
+
+test failuresSoFar
+{
+  check(!Test::HasFailure());
+  bool any = false, fatal = true, nonfatal = false;
+  check(!runCaptured([&]
+  {
+    check(1 == 2);
+    any = Test::HasFailure();
+    fatal = Test::HasFatalFailure();
+    nonfatal = Test::HasNonfatalFailure();
+  }));
+  check(any && !fatal && nonfatal);
+  check(!runCaptured([&]
+  {
+    try
+    {
+      require(1 == 2);
+    }
+    catch (const TestEnded&)
+    {
+      any = Test::HasFailure();
+      fatal = Test::HasFatalFailure();
+      nonfatal = Test::HasNonfatalFailure();
+      throw;
+    }
+  }));
+  check(any && fatal && !nonfatal);
+  check(!Test::HasFailure());
+}
+
+suite Names
+{
+  test OfSuite_Of_Test
+  {
+    const TestInfo* info = UnitTest::GetInstance()->current_test_info();
+    require(info != nullptr);
+    check(std::StringView(info->test_suite_name()) == "Names");
+  }
+}
+
+test OfSuite_Of_Test
+{
+  const TestInfo* info = UnitTest::GetInstance()->current_test_info();
+  require(info != nullptr);
+  check(std::StringView(info->test_suite_name()) == "OfSuite");
+  check(std::StringView(info->name()) == "Of_Test");
+}
+
+test namesOfGeneratedTests
+{
+  TestInfo value("Square_Positive.Cases.Few/1"), plain("Square_Positive.Cases.1"), type("Square_Positive.Types.0");
+  check(std::StringView(value.test_suite_name()) == "Few/Square");
+  check(std::StringView(value.name()) == "Positive/1");
+  check(std::StringView(plain.test_suite_name()) == "Square");
+  check(std::StringView(plain.name()) == "Positive/1");
+  check(std::StringView(type.test_case_name()) == "Square/0");
+  check(std::StringView(type.name()) == "Positive");
+}

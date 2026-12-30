@@ -8,10 +8,27 @@ public:
   AssertionResult(bool passed) : passed(passed) {}
   operator bool() const { return this.passed; }
 
+  // Written as a stream writes it (std::toString what no stream takes), but a bool as a word, a null pointer as (null) and a
+  // number with a fraction by the 17 digits that tell it from every other.
   template<typename T>
   AssertionResult& operator<<(const T& part)
   {
-    this.message << std::toString(part);
+    std::OutStringStream stream;
+    stream.precision(17);
+    if constexpr (std::isSame<T, bool>)
+      stream << (part ? "true" : "false");
+    else if constexpr (std::isPointer<T>)
+    {
+      if (part)
+        stream << part;
+      else
+        stream << "(null)";
+    }
+    else if constexpr (requires(std::OutStringStream & out) { out << part; })
+      stream << part;
+    else
+      stream << std::toString(part);
+    this.message << stream.str();
     return this;
   }
 

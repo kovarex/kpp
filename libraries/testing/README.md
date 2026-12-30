@@ -27,7 +27,7 @@ test QueueTest_StartsWithOne : testing::Running<QueueTest>  // TEST_F(QueueTest,
 
 | | |
 |---|---|
-| `class Test` | a fixture's base: `SetUp()` and `TearDown()`, virtual, and the static `SetUpTestSuite()` and `TearDownTestSuite()` (`SetUpTestCase()` and `TearDownTestCase()` until GoogleTest 1.10), which a fixture may declare |
+| `class Test` | a fixture's base: `SetUp()` and `TearDown()`, virtual, and the static `SetUpTestSuite()` and `TearDownTestSuite()` (`SetUpTestCase()` and `TearDownTestCase()` until GoogleTest 1.10), which a fixture may declare; `HasFailure()`, `HasFatalFailure()` and `HasNonfatalFailure()` say whether a check of the running test has failed by now |
 | `class Running<Fixture>` | the fixture around one test: a test is `test Name : testing::Running<Fixture>`, and its body a member function of the fixture, as `TEST_F`'s is |
 | `bool isNear(left, right, error)` | `EXPECT_NEAR`: at most `error` apart |
 | `bool isFloatEqual(left, right)`, `bool isDoubleEqual(left, right)` | `EXPECT_FLOAT_EQ`, `EXPECT_DOUBLE_EQ`: at most four representable numbers apart |
@@ -36,6 +36,7 @@ test QueueTest_StartsWithOne : testing::Running<QueueTest>  // TEST_F(QueueTest,
 | `class AssertionResult`, `AssertionSuccess()`, `AssertionFailure()` | what a function that checks for a test returns: whether it passed, and a message streamed into it |
 | `String PrintToString(value)` | a value as text, for a message: `{ 1, 2 }` for a list, `"text"` in quotes, an object that no stream takes as its bytes |
 | `bool isEqualIgnoringCase(left, right)` | `EXPECT_STRCASEEQ`: two C strings alike but for the case of ASCII's letters |
+| `UnitTest::GetInstance()->current_test_info()` | the running test as a `TestInfo` with GoogleTest's names, `test_suite_name()` and `name()`; the suite's name ends at the first `_` of the test's |
 
 A fixture's functions run in GoogleTest's order: `SetUpTestSuite()` before the first test of the
 fixture, the constructor, `SetUp()`, the test, `TearDown()`, the destructor, and

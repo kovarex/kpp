@@ -10,6 +10,11 @@ public:
   // (their names until GoogleTest 1.10, which a fixture may define instead)
   static void SetUpTestCase() {}
   static void TearDownTestCase() {}
+  // Whether a check of the running test has failed by now: any, one that ended the test (a require, which TearDown() finds),
+  // one that did not.
+  test static bool HasFailure();
+  test static bool HasFatalFailure();
+  test static bool HasNonfatalFailure();
   // (Running's calls: a fixture may override the two as private)
   void runSetUp() { this.SetUp(); }
   void runTearDown() { this.TearDown(); }
@@ -18,3 +23,21 @@ protected:
   virtual void SetUp() {}
   virtual void TearDown() {}
 };
+
+test bool Test::HasFailure() { return !__kppTestState().failures.empty(); }
+
+test bool Test::HasFatalFailure()
+{
+  for (const auto& failure : __kppTestState().failures)
+    if (std::StringView(failure.kind) != "check")
+      return true;
+  return false;
+}
+
+test bool Test::HasNonfatalFailure()
+{
+  for (const auto& failure : __kppTestState().failures)
+    if (std::StringView(failure.kind) == "check")
+      return true;
+  return false;
+}
