@@ -1683,6 +1683,18 @@ static std::vector<std::string> unreachedOnDemand(Shared& sh, unsigned threads, 
   return unreached;
 }
 
+// The hash of an owner's name (Shared::Definition::owner, Shared::OwnedEntry::owner), NameHash's, kept in hash once taken (hashed; an empty
+// name, one not known yet, is hashed again).
+static size_t ownerHash(const std::string& owner, size_t& hash, bool& hashed)
+{
+  if (!hashed)
+  {
+    hash = size_t(NameHash::hash(owner.data(), owner.size()));
+    hashed = !owner.empty();
+  }
+  return hash;
+}
+
 // The same asked from the other end, by a kept session's build that took a naming away from a few functions made on demand
 // (candidates, each defined) or a use from a few layouts (asked, as above; spelled: every type that leads to one of them): who
 // names them, who names those, until a text of no function made on demand does. What none leads to is unreached, and what its
@@ -1763,15 +1775,18 @@ static bool unreachedFrom(Shared& sh, unsigned threads, const NameKeySet& candid
     else if (by != named)
       nodes[by].names.push_back(named);
   };
-  // The names of some nodes, each found by its length first: most names of a text are of another one, and are not read. (A layout's are
-  // its tables': the lines `@name = ...` of their text.)
+  // The names of some nodes, each found by its length first, or by the hash that a definition keeps of it: most names of a text are of
+  // another one, and are not read. (A layout's are its tables': the lines `@name = ...` of their text.)
   struct Index
   {
+    explicit Index(size_t nodes) : like(nodes * 4) {}
     NameViewKeyMap<uint32_t> names;
+    NameFilter like;
     uint64_t lengths[64] = {};
     void add(std::string_view name, uint32_t node)
     {
       names.emplace(name, node);
+      like.add(name);
       const size_t length = std::min<size_t>(name.size(), 4095);
       lengths[length / 64] |= uint64_t(1) << (length % 64);
     }
@@ -1829,7 +1844,7 @@ static bool unreachedFrom(Shared& sh, unsigned threads, const NameKeySet& candid
       std::vector<std::pair<uint32_t, const Shared::Definition*>> definitions;
       std::vector<std::pair<uint32_t, const Shared::OwnedEntry*>> statics;
     };
-    Index index;
+    Index index(these.size());
     std::unordered_map<const Ty*, uint32_t> layouts;
     uint64_t layoutBits = 0;
     for (uint32_t n : these)
@@ -1853,13 +1868,14 @@ static bool unreachedFrom(Shared& sh, unsigned threads, const NameKeySet& candid
       {
         for (const Shared::Definition& d : sh.definitions[k])
         {
-          const uint32_t own = index.find(d.owner);
+          const uint32_t own = index.like.mayHold(uint32_t(ownerHash(d.owner, d.asked.ownerHash, d.asked.ownerHashed))) ? index.find(d.owner) : none;
           if (own != none)
             into.definitions.push_back({own, &d});
-          for (auto [at, length] : d.names)
-            if (index.wants(length))
-              if (uint32_t named = index.find(std::string_view(d.text).substr(at, length)); named != none && named != own)
-                into.namers.push_back({named, &d.owner});
+          d.names.eachLike(index.like, [&](size_t at, size_t length)
+          {
+            if (uint32_t named = index.find(std::string_view(d.text).substr(at, length)); named != none && named != own)
+              into.namers.push_back({named, &d.owner});
+          });
           if (d.layoutBits & layoutBits)
             for (const Ty* used : d.layouts)
               if (auto it = layouts.find(used); it != layouts.end())
@@ -1899,7 +1915,7 @@ static bool unreachedFrom(Shared& sh, unsigned threads, const NameKeySet& candid
   // The texts of no function made on demand, as unreachedOnDemand reads them.
   auto askOthers = [&](const std::vector<uint32_t>& these)
   {
-    Index index;
+    Index index(these.size());
     bool layouts = false;
     for (uint32_t n : these)
     {
@@ -4344,27 +4360,17 @@ namespace
       auto inserted = names.insert(name);
       if (inserted.second)
       {
-        const size_t hash = std::hash<std::string>()(name);
+        const size_t hash = size_t(NameHash::hash(name.data(), name.size()));
         hashes.insert(hash);
         bits |= uint64_t(1) << (hash & 63);
       }
       return inserted;
     }
     size_t count(const std::string& name) const { return names.count(name); }
-    // Whether it holds name, whose hash is kept in hash once taken (hashed; an empty name, one not known yet, is hashed again).
-    bool holds(const std::string& name, size_t& hash, bool& hashed) const
-    {
-      if (names.empty())
-        return false;
-      if (!hashed)
-      {
-        hash = std::hash<std::string>()(name);
-        hashed = !name.empty();
-      }
-      return (bits >> (hash & 63) & 1) != 0 && hashes.count(hash) != 0 && names.count(name) != 0;
-    }
-    bool holdsOwnerOf(const Shared::Definition& d) const { return holds(d.owner, d.asked.ownerHash, d.asked.ownerHashed); }
-    bool holdsOwnerOf(const Shared::OwnedEntry& o) const { return holds(o.owner, o.ownerHash, o.ownerHashed); }
+    // Whether it holds name, whose hash is hash.
+    bool holds(const std::string& name, size_t hash) const { return (bits >> (hash & 63) & 1) != 0 && hashes.count(hash) != 0 && names.count(name) != 0; }
+    bool holdsOwnerOf(const Shared::Definition& d) const { return !names.empty() && holds(d.owner, ownerHash(d.owner, d.asked.ownerHash, d.asked.ownerHashed)); }
+    bool holdsOwnerOf(const Shared::OwnedEntry& o) const { return !names.empty() && holds(o.owner, ownerHash(o.owner, o.ownerHash, o.ownerHashed)); }
 
     NameKeySet names;
     std::unordered_set<size_t> hashes;
@@ -6075,18 +6081,17 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   auto definitionsNaming = [&](const std::vector<std::string>& functions) // (their places by module)
   {
     NameViewKeySet names;
-    uint64_t lengths = 0; // (a bit for each one's length, modulo 64: few of the names a definition holds are looked for)
+    NameFilter like(functions.size());
     for (const std::string& name : functions)
     {
       names.insert(name);
-      lengths |= uint64_t(1) << (name.size() & 63);
+      like.add(name);
     }
     return definitionsWhere([&](const Shared::Definition& d)
     {
-      return std::any_of(d.names.begin(), d.names.end(), [&](const std::pair<uint32_t, uint32_t>& name)
-      {
-        return (lengths >> (name.second & 63) & 1) != 0 && names.count(std::string_view(d.text).substr(name.first, name.second)) != 0;
-      });
+      bool found = false;
+      d.names.eachLike(like, [&](size_t at, size_t length) { found = found || names.count(std::string_view(d.text).substr(at, length)) != 0; });
+      return found;
     });
   };
   HashedNames placedIn;
@@ -8144,6 +8149,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   auto textsNaming = [&](const std::vector<std::string>& asked, bool withDeclarations = true, bool ownApart = true)
   {
     NameViewKeyMap<uint32_t> index;
+    NameFilter like(asked.size());
     size_t shortest = SIZE_MAX, longest = 0;
     bool types = false;
     NameKeyMap<uint32_t> ownFunctions; // (of the constants asked about: each one's number)
@@ -8153,6 +8159,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         for (std::string& function : functionsOf(name))
           ownFunctions.emplace(std::move(function), uint32_t(index.size()));
       index.emplace(name, uint32_t(index.size()));
+      like.add(name);
       shortest = std::min(shortest, name.size());
       longest = std::max(longest, name.size());
       types = types || name.starts_with("%");
@@ -8216,9 +8223,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
         {
           const char by = d.name.empty() && d.owner.empty() ? NamedByShared : NamedByModule;
           own = ownOf(d.owner);
-          for (auto [at, length] : d.names)
-            if (length >= shortest && length <= longest)
-              look(std::string_view(d.text).substr(at, length), by);
+          d.names.eachLike(like, [&](size_t at, size_t length) { look(std::string_view(d.text).substr(at, length), by); });
           if (types)
             for (auto [at, length] : d.types)
               if (length >= shortest && length <= longest)
@@ -8462,12 +8467,14 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       // Each one's own definition in its home module, among those the build keeps (a helper is homed once its build is
       // assembled): its own name there is no use of it.
       NameViewKeyMap<uint32_t> index;
+      NameFilter like(list.size());
       std::unordered_map<const Shared::Definition*, uint32_t> ownDefinition;
       size_t shortest = SIZE_MAX, longest = 0;
       for (const std::string& name : list)
       {
         uint32_t j = uint32_t(index.size());
         index.emplace(name, j);
+        like.add(name);
         shortest = std::min(shortest, name.size());
         longest = std::max(longest, name.size());
         unsigned home = sh.definedIn.find(name)->second;
@@ -8526,8 +8533,10 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
           for (const Shared::Definition& d : sh.definitions[k])
           {
             auto own = d.name.empty() ? ownDefinition.find(&d) : ownDefinition.end();
-            for (auto [at, length] : d.names)
+            d.names.eachLike(like, [&](size_t at, size_t length)
+            {
               look(namedBy[t], std::string_view(d.text).substr(at, length), own == ownDefinition.end() ? UINT32_MAX : own->second);
+            });
           }
           for (const Shared::OwnedEntry& o : sh.ownedEntries[k])
             scan(namedBy[t], o.text);
@@ -8750,7 +8759,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
           {
             for (const Shared::Definition& d : sh.definitions[k])
               if (unreachedBeside.count(d.owner) && !going.count(d.owner) &&
-                  (std::any_of(d.names.begin(), d.names.end(), [&](const auto& name) { return going.count(std::string_view(d.text).substr(name.first, name.second)) != 0; }) ||
+                  (std::any_of(d.names.begin(), d.names.end(), [&](NameList::Name name) { return going.count(std::string_view(d.text).substr(name.at, name.length)) != 0; }) ||
                    std::any_of(d.inlined.begin(), d.inlined.end(), [&](const void* copy) { return wrong.count(copy) != 0; }) ||
                    (!goingLayouts.empty() && std::any_of(d.layouts.begin(), d.layouts.end(), [&](const Ty* t) { return goingLayouts.count(layoutKey(t)) != 0; }))))
                 found[k].push_back(d.owner);
