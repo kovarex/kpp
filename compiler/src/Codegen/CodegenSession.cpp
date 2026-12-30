@@ -2343,16 +2343,26 @@ static std::optional<PieceSources> prepareAssembly(Shared& sh, unsigned threads,
     onThreads(std::max(1u, threads), ask);
     names.facts = std::move(facts);
   }
-  const std::string_view shared = sh.shared.text;
-  irNamesIn(shared, [&](size_t at, size_t length)
+  // (the shared definitions' names, in parts on the threads: on this one alone they were 3 of the 130 ms that an edit of one function's body
+  // took in a program of 4,600 files, until 2026-12-30)
+  std::vector<std::string_view> parts;
+  cutIntoParts(sh.shared.text, 64 * 1024, parts);
+  std::vector<std::vector<HeadNames::Use>> uses(parts.size());
+  forEachOnThreads(std::max(1u, threads), parts.size(), [&](size_t p)
   {
-    HeadNames::Use use;
-    use.name = shared.substr(at, length);
-    use.number = names.numberOf(sh, use.name);
-    use.homed = use.number != HeadNames::none && !names.facts.empty() ? names.facts[use.number].homed : names.homedOf(sh, use.name);
-    use.foldedAddress = (at + length >= shared.size() || shared[at + length] != '(') && sh.folded.count(use.name);
-    names.sharedUses.push_back(use);
+    const std::string_view shared = parts[p];
+    irNamesIn(shared, [&](size_t at, size_t length)
+    {
+      HeadNames::Use use;
+      use.name = shared.substr(at, length);
+      use.number = names.numberOf(sh, use.name);
+      use.homed = use.number != HeadNames::none && !names.facts.empty() ? names.facts[use.number].homed : names.homedOf(sh, use.name);
+      use.foldedAddress = (at + length >= shared.size() || shared[at + length] != '(') && sh.folded.count(use.name);
+      uses[p].push_back(use);
+    });
   });
+  for (const std::vector<HeadNames::Use>& used : uses)
+    names.sharedUses.insert(names.sharedUses.end(), used.begin(), used.end());
   for (std::string_view name : sh.namedByShared)
     names.namedByShared.push_back({name, names.numberOf(sh, name)});
   for (const std::string& name : sh.sharedReferences)
