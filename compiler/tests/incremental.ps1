@@ -326,10 +326,10 @@ $byName = @($ours | Where-Object { $_ -match 'codegen in full: .* read an edited
 if ($byName.Count -ne 0) { "FAIL incremental: $($byName.Count) body edits generated the program in full for a global that read the edited name: $($byName[0])"; $failed++ }
 else { "ok   incremental body edits not in full for a global that read only a free function's name" }
 $dropped = @($ours | Where-Object { $_ -match 'made by codegen dropped' })
-# (and positions.kpp's edits that walk it again, makeHelper's instance for viaHelper's closure among what codegen made: the
-# helperBase and viaHelper edits and back, through the executable's server; three of them through the other)
-if ($dropped.Count -ne 9) { "FAIL incremental: $($dropped.Count) builds dropped instances codegen made, 9 expected (Step::operator+ through each server, positions.kpp's helperBase and viaHelper edits)"; $failed++ }
-else { "ok   incremental instances codegen made dropped and made anew (9)" }
+# (none for positions.kpp's edits: what codegen asks of positionsTotal's initializer as a constant ends at its first operand,
+# which is none, so no copy of viaHelper or of Spot's constructor is made for it)
+if ($dropped.Count -ne 2) { "FAIL incremental: $($dropped.Count) builds dropped instances codegen made, 2 expected (Step::operator+ through each server)"; $failed++ }
+else { "ok   incremental instances codegen made dropped and made anew (2)" }
 # (12: the signature edits, the overload added and removed and unitDepth's return type edit (read by an
 # auto local), through each of two servers; the overload steps change what an instance,
 # viaScale<double>, calls: it is checked again, not built from scratch)
