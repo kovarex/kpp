@@ -289,6 +289,13 @@
   // f's template parameters takes its argument before f's type is formed, unless the call writes template arguments (written):
   // f's type is formed with those first ([temp.deduct] 2).
   bool convertsLast(const FunctionDecl* f, const Ty* declared, const Ty* arg, const Ty* param, bool written);
+  // Whether one of the first count parameters of function template f whose type names none of f's own refuses its argument by a conversion
+  // that makes no instance: f is no candidate then, whatever its default template arguments and its constraints say ([temp.deduct] 5).
+  // They are not asked, as a condition in them may ask as much as the call does: `slot << value` those of every template that writes to an
+  // archive, though a slot is no archive, and those ask for `slot << value` again. An answer that such a circle cuts is kept by nobody, so
+  // each candidate of each call computed it anew.
+  bool refusesBeforeDefaults(const FunctionDecl* f, const Ty* ft, const std::vector<const Ty*>& argTypes, size_t count,
+                             const std::vector<bool>* nullConstants, bool userDefined);
   // How an argument's conversions to a parameter of each of two candidates compare ([over.ics.rank]), of the ranks that
   // conversionRank gives them, or 6 for one that C's `...` or a Text takes: -1 the one to paramA is the better, 1 the one to
   // paramB, 0 neither. A parameter's type is null where it is not known, and its rank alone tells then. null: the argument is a
