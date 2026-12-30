@@ -809,6 +809,8 @@
     // Impl::ofTwoBases).
     void reportOfTwoBases(const Lookup& l, const QualifiedName& name, uint32_t token);
     std::string baseText(const Ty* base); // a base in such a message, as code writes it
+    // The bases of class of that have a member of the name: the nearest ones that are more than one, or the one that has it.
+    std::vector<const Ty*> basesThatHave(const Ty* of, uint32_t symbol);
     void reportInjectedAmbiguity(const Lookup& l, uint32_t symbol, uint32_t token);
     // A member of a class template's scope that two bases reach as two of its instances (Lookup::twiceIn): an error.
     bool reportTwoInstances(const Lookup& l, const QualifiedName* name, uint32_t symbol, uint32_t token, const Ty* self);
@@ -1263,6 +1265,10 @@
     bool usingPackQualifiersIn(const UsingNameDecl* u, const Ty* owner, std::vector<const Ty*>& out);
 
     MemberResult memberOf(const Ty* objectTy, uint32_t symbol, const QualifiedName* name, uint32_t token, bool countMissing = true);
+    // memberOf in class t for a name that the code does not write, an operator's or the begin and the end of a range, which it asks for at
+    // the token `at`: a member that two bases have is said there. One that a false `when` leaves out is none, and what uses it says so.
+    MemberResult memberAsked(const Ty* t, uint32_t symbol, uint32_t at);
+    uint32_t askedAt = 0; // (memberAsked's `at`, while it looks)
     // memberOf in class t for no code that names the member, which says what is wrong with the lookup: nothing for no known class.
     static MemberResult memberNamed(Impl& impl, const Ty* t, uint32_t symbol, bool* ambiguous = nullptr);
     // Whether a and b, the members of one name that memberOf found in the classes aClass and bClass, are one: one static member, constant or

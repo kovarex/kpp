@@ -4506,10 +4506,18 @@ auto GlobalScope::Impl::Walker::classOfTwoBases(const Lookup& l, const Qualified
 {
   if (name.qualified())
     return qualifierClass(name, token);
+  // (an enumeration's scope, `using enum`: of the class that finds the enumerator there)
+  const auto reaches = [&](Scope* cls, const Ty* self, Scope* in)
+  {
+    if (in->kind == ScopeKind::Class)
+      return impl.instantiationOfBase(self, cls, in, 0) != nullptr;
+    const Lookup there = impl.instanceMember(self, name.last().symbol, 0);
+    return there.foundIn == in || there.ambiguousIn == in;
+  };
   for (Scope* s = scope; s; s = s->parent)
     if (s->kind == ScopeKind::Class && s->owner && s->owner->kind == NodeKind::ClassDecl)
       if (const Ty* self = ofThisInstance(impl.selfType(s->owner)); self && self->kind == TyKind::Class && !types.isDependent(self) &&
-          impl.instantiationOfBase(self, s, l.foundIn, 0) && impl.instantiationOfBase(self, s, l.ambiguousIn, 0))
+          reaches(s, self, l.foundIn) && reaches(s, self, l.ambiguousIn))
         return self;
   return nullptr;
 }
@@ -4585,6 +4593,7 @@ auto GlobalScope::Impl::Walker::reportTwoInstances(const Lookup& l, const Qualif
   countRefusal(message);
   if (asks)
     return true;
+  token = token ? token : askedAt;
   if (activeSubst)
     reportInInstance(token, message);
   else
@@ -4597,6 +4606,27 @@ auto GlobalScope::Impl::Walker::baseText(const Ty* base) -> std::string
   const Ty* named = impl.primaryInstance(base, 0); // (a specialization's: `Chain<0, 1>`)
   const std::string written = kppSpelling(named);
   return written.empty() ? types.toString(named, &impl.symbols) : written;
+}
+
+auto GlobalScope::Impl::Walker::basesThatHave(const Ty* of, uint32_t symbol) -> std::vector<const Ty*>
+{
+  std::vector<const Ty*> have;
+  for (int depth = 0; depth <= Impl::maxNestedLevels; ++depth)
+  {
+    Scope* const cls = of ? impl.classScopeOf(of) : nullptr;
+    std::vector<const Ty*> nearer;
+    if (cls)
+      for (const Ty* b : impl.directBaseInstances(of, cls, 0))
+        if (b && b->kind == TyKind::Class && impl.instanceMember(types.unqualified(b), symbol, 0).found != Found::No)
+          nearer.push_back(types.unqualified(b));
+    if (nearer.empty())
+      break;
+    have = std::move(nearer);
+    if (have.size() > 1)
+      break;
+    of = have[0];
+  }
+  return have;
 }
 
 auto GlobalScope::Impl::Walker::reportBaseAmbiguity(const Lookup& l, uint32_t symbol, uint32_t token, const Ty* of) -> void
@@ -4619,11 +4649,15 @@ auto GlobalScope::Impl::Walker::reportBaseAmbiguity(const Lookup& l, uint32_t sy
       return std::string(impl.symbols.name(static_cast<ClassDecl*>(s->owner)->name.last().symbol));
     return std::string("?");
   };
+  // (an enumerator that a base names by `using enum` is found in the enumeration's scope, which is no base's)
+  if (l.foundIn->kind != ScopeKind::Class || l.ambiguousIn->kind != ScopeKind::Class)
+    if (const std::vector<const Ty*> have = basesThatHave(of, symbol); have.size() > 1)
+      return reportTwoBases(symbol, token, baseText(have[0]), baseText(have[1]), of);
   const std::vector<const Ty*> found = basesOf(l.foundIn);
   if (l.foundIn == l.ambiguousIn && found.size() < 2) // (`struct Two : First, Second`, each with a base Root)
   {
     if (symbol != UINT32_MAX && !replayingRequirements && (of || !inGenericTemplate()))
-      reportName(token, "the member " + impl.memberText(symbol) + " is ambiguous: two bases have a base " + className(l.foundIn, found) + ", each its own");
+      reportName(token ? token : askedAt, "the member " + impl.memberText(symbol) + " is ambiguous: two bases have a base " + className(l.foundIn, found) + ", each its own");
     return;
   }
   reportTwoBases(symbol, token, className(l.foundIn, found),
@@ -4633,7 +4667,7 @@ auto GlobalScope::Impl::Walker::reportBaseAmbiguity(const Lookup& l, uint32_t sy
 auto GlobalScope::Impl::Walker::reportTwoBases(uint32_t symbol, uint32_t token, const std::string& one, const std::string& other, const Ty* of) -> void
 {
   if (symbol != UINT32_MAX && !replayingRequirements && (of || !inGenericTemplate())) // (a requirement about it is one not met)
-    reportName(token, "the member " + impl.memberText(symbol) + " is ambiguous: both bases " + one + " and " + other + " have one");
+    reportName(token ? token : askedAt, "the member " + impl.memberText(symbol) + " is ambiguous: both bases " + one + " and " + other + " have one");
 }
 
 auto GlobalScope::Impl::Walker::resolveTypeName(NamedType* t, const TypePlace& place) -> void
@@ -7361,7 +7395,7 @@ auto GlobalScope::Impl::Walker::safeNavigationOptional(const Ty* value, const Ex
   if (value->kind == TyKind::Class)
   {
     // A pointer of a class: its default is the empty one (and an Optional stays one Optional).
-    MemberResult arrow = memberOf(value, impl.opSymbols[uint32_t(P::Arrow)], nullptr, 0, false);
+    MemberResult arrow = memberAsked(value, impl.opSymbols[uint32_t(P::Arrow)], at->token);
     const FunctionDecl* toBool =
       arrow.decl ? impl.chooseConversion(types.unqualified(value), types.boolType(), GlobalScope::ConversionKind::Named, true, nullptr, nullptr) : nullptr;
     if (toBool && toBool->templateParams.empty())
@@ -7428,12 +7462,12 @@ auto GlobalScope::Impl::Walker::objectThisError(Expr* e) -> void
       fail(token, message);
     return true;
   };
-  auto classHas = [&](P op)
+  auto classHas = [&](P op, const Expr* at)
   {
     if (!thisType || thisType->kind != TyKind::Pointer || !thisType->inner)
       return true; // (no class: what `this` is there says so already)
     const Ty* cls = types.unqualified(thisType->inner);
-    return cls->kind != TyKind::Class || memberOf(cls, impl.opSymbols[uint32_t(op)], nullptr, 0, false).decl != nullptr;
+    return cls->kind != TyKind::Class || memberAsked(cls, impl.opSymbols[uint32_t(op)], at->token).decl != nullptr;
   };
   auto isNull = [&](const Expr* x)
   {
@@ -7454,7 +7488,7 @@ auto GlobalScope::Impl::Walker::objectThisError(Expr* e) -> void
         return;
       if (isObjectThis(u) && thisType && thisType->kind != TyKind::Pointer)
         fail(u->token, "`this` of an enum's method defined outside the enum is not supported with --this-reference yet");
-      else if (isObjectThis(u->operand) && !classHas(P::Star))
+      else if (isObjectThis(u->operand) && !classHas(P::Star, u))
       {
         fail(u->token, "this is a reference (the object): write `this`, not `*this`");
         repair(u->operand); // (`this`)
@@ -7469,7 +7503,7 @@ auto GlobalScope::Impl::Walker::objectThisError(Expr* e) -> void
         m = static_cast<MemberExpr*>(c->callee); // (`this->f()`: a member call walks its callee's object itself, not the MemberExpr)
       if (m && P(m->op) == P::Arrow && repeated(m->base, m->base->token, "this is a reference (the object): write `this.`, not `this->`"))
         return;
-      if (m && P(m->op) == P::Arrow && isObjectThis(m->base) && !classHas(P::Arrow))
+      if (m && P(m->op) == P::Arrow && isObjectThis(m->base) && !classHas(P::Arrow, m))
       {
         fail(m->base->token, "this is a reference (the object): write `this.`, not `this->`");
         repair(m->base); // (`->` on the pointer, which the walk types as it did)
@@ -8378,7 +8412,7 @@ auto GlobalScope::Impl::Walker::objectForArrow(const Ty* t, const MemberExpr* m,
     return t->inner;
   if (t->kind == TyKind::Class)
   {
-    MemberResult arrow = memberOf(t, impl.opSymbols[uint32_t(P::Arrow)], nullptr, 0, false);
+    MemberResult arrow = memberAsked(t, impl.opSymbols[uint32_t(P::Arrow)], m->token);
     if (arrow.overloads && (arrow.overloads->size() > 1 || arrow.instances))
     {
       // `const T* operator->() const` and `T* operator->()`: the one the object's constness picks.
@@ -8859,6 +8893,12 @@ auto GlobalScope::Impl::Walker::memberNamed(Impl& impl, const Ty* t, uint32_t sy
   if (ambiguous)
     *ambiguous = w.probeErrors != 0;
   return found;
+}
+
+auto GlobalScope::Impl::Walker::memberAsked(const Ty* t, uint32_t symbol, uint32_t at) -> MemberResult
+{
+  const Restore outer(askedAt, std::exchange(askedAt, at));
+  return memberOf(t, symbol, nullptr, 0, false);
 }
 
 auto GlobalScope::Impl::Walker::oneMember(Impl& impl, const MemberResult& a, const Ty* aClass, const MemberResult& b, const Ty* bClass) -> bool
@@ -18095,7 +18135,7 @@ auto GlobalScope::Impl::Walker::callResultOfValue(const Ty* t, CallExpr* c, cons
 auto GlobalScope::Impl::Walker::reversedSubscript(Expr* e, const Ty* t) -> bool
 {
   const Ty* b = types.stripRef(t);
-  if (b->kind == TyKind::Class && (typedUnionOf(b) || memberOf(b, impl.opSymbols[uint32_t(P::LBracket)], nullptr, 0, false).decl))
+  if (b->kind == TyKind::Class && (typedUnionOf(b) || memberAsked(b, impl.opSymbols[uint32_t(P::LBracket)], e->token).decl))
     return false;
   return subscriptIndexType(subscriptIndexOf(e, t)); // (`oi[arr]`, through its conversion to an integer)
 }
@@ -22146,8 +22186,8 @@ auto GlobalScope::Impl::Walker::recordRangeFunctions(RangeForStmt* f, const Ty* 
   if (!t || !t->isKnown() || t->kind != TyKind::Class || types.isDependent(t))
     return;
   // C++ [stmt.ranged]: the class's members when it has both a begin and an end, else the free functions found for the range.
-  MemberResult begin = memberOf(range, impl.symBegin, nullptr, 0, false);
-  MemberResult end = memberOf(range, impl.symEnd, nullptr, 0, false);
+  MemberResult begin = memberAsked(range, impl.symBegin, f->range->token);
+  MemberResult end = memberAsked(range, impl.symEnd, f->range->token);
   if (begin.decl && end.decl)
   {
     if (begin.decl->kind != NodeKind::FunctionDecl || end.decl->kind != NodeKind::FunctionDecl)
@@ -23216,8 +23256,9 @@ auto GlobalScope::Impl::Walker::elementTypeOf(const Ty* range, Expr* rangeExpr) 
   {
     if (types.isDependent(t))
       return types.unknown();
-    MemberResult begin = memberOf(t, impl.symBegin, nullptr, 0, false);
-    const bool members = begin.decl && memberOf(t, impl.symEnd, nullptr, 0, false).decl; // (recordRangeFunctions)
+    const uint32_t at = rangeExpr ? rangeExpr->token : 0;
+    MemberResult begin = memberAsked(t, impl.symBegin, at);
+    const bool members = begin.decl && memberAsked(t, impl.symEnd, at).decl; // (recordRangeFunctions)
     const Ty* iterator = nullptr;
     if (members && begin.decl->kind == NodeKind::FunctionDecl)
     {

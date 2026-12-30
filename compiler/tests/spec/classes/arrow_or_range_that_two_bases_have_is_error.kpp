@@ -1,0 +1,93 @@
+// spec: an operator `->` and the begin and the end of a range that two bases of a class have are ambiguous where the code uses them ([class.member.lookup] 6), at each use: `->`, `?->` and a range-for, with an element type written or `auto`, of a class, of an instance whose bases its arguments are, of a class with two instances of one template for bases, and in a template's code for each instance; one that the class declares itself or names by a using-declaration is not
+// factorio: none; until 2026-12-30 these errors stood at the first line of the file, one for all uses
+// error: arrow_or_range_that_two_bases_have_is_error.kpp:54: error: the member operator-> is ambiguous: both bases Left and Right have one
+// error: arrow_or_range_that_two_bases_have_is_error.kpp:58: error: the member operator-> is ambiguous: both bases Left and Right have one
+// error: arrow_or_range_that_two_bases_have_is_error.kpp:60: error: the member operator-> is ambiguous: both bases Has<i8> and Has<i16> have one
+// error: arrow_or_range_that_two_bases_have_is_error.kpp:61: error: the member operator-> is ambiguous: both bases Left and Right have one
+// error: arrow_or_range_that_two_bases_have_is_error.kpp:65: error: the member begin is ambiguous: both bases Left and Right have one
+// error: arrow_or_range_that_two_bases_have_is_error.kpp:65: error: the member end is ambiguous: both bases Left and Right have one
+// error: arrow_or_range_that_two_bases_have_is_error.kpp:67: error: the member begin is ambiguous: both bases Left and Right have one
+// error: arrow_or_range_that_two_bases_have_is_error.kpp:67: error: the member end is ambiguous: both bases Left and Right have one
+// error: arrow_or_range_that_two_bases_have_is_error.kpp:74: error: the member begin is ambiguous: both bases Has<i8> and Has<i16> have one
+// error: arrow_or_range_that_two_bases_have_is_error.kpp:74: error: the member end is ambiguous: both bases Has<i8> and Has<i16> have one
+// error: arrow_or_range_that_two_bases_have_is_error.kpp:79: error: the member operator-> is ambiguous: both bases Left and Right have one (in T = Both)
+// error: arrow_or_range_that_two_bases_have_is_error.kpp:83: error: the member begin is ambiguous: both bases Left and Right have one (in T = Both)
+// error: arrow_or_range_that_two_bases_have_is_error.kpp:83: error: the member end is ambiguous: both bases Left and Right have one (in T = Both)
+struct Item { i32 count = 5; };
+struct Left
+{
+  Item item;
+  i32 values[2] = {1, 2};
+  const Item* operator->() const { return &this.item; }
+  const i32* begin() const { return this.values; }
+  const i32* end() const { return this.values + 2; }
+};
+struct Right
+{
+  Item item;
+  i32 values[2] = {3, 4};
+  const Item* operator->() const { return &this.item; }
+  const i32* begin() const { return this.values; }
+  const i32* end() const { return this.values + 2; }
+};
+
+struct Both : Left, Right {};
+struct Checked : Left, Right { operator bool() const { return true; } };
+template<typename... Bases> struct Join : Bases... {};
+using Joined = Join<Left, Right>;
+template<typename T> struct Has
+{
+  T own = 0;
+  Item item;
+  const Item* operator->() const { return &this.item; }
+  const Item* begin() const { return &this.item; }
+  const Item* end() const { return &this.item + 1; }
+};
+struct Two : Has<i8>, Has<i16> {};
+struct Own : Left, Right
+{
+  using Left::operator->;
+  using Right::begin;
+  using Right::end;
+};
+
+i32 arrow(const Both& both) { return both->count; }
+i32 arrow(const Joined& both)
+{
+  return 1 +
+    both->count;
+}
+i32 arrow(const Two& two) { return two->count; }
+i32 safeArrow(const Checked& both) { return both?->count ?: 0; }
+i32 range(const Both& both)
+{
+  i32 sum = 0;
+  for (i32 value : both)
+    sum += value;
+  for (auto value : both)
+    sum += value;
+  return sum;
+}
+i32 range(const Two& two)
+{
+  i32 sum = 0;
+  for (const Item& item : two)
+    sum += item.count;
+  return sum;
+}
+
+template<typename T> i32 arrowOf(const T& t) { return t->count; }
+template<typename T> i32 rangeOf(const T& t)
+{
+  i32 sum = 0;
+  for (auto value : t)
+    sum += value;
+  return sum;
+}
+
+i32 main()
+{
+  Own own;
+  Both both;
+  return arrow(both) + arrow(Joined()) + arrow(Two()) + safeArrow(Checked()) + range(both) + range(Two()) + arrowOf(both) + rangeOf(both) + arrowOf(own) + rangeOf(own);
+}

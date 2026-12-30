@@ -1,0 +1,53 @@
+// spec: an enumerator that two bases of a class name by `using enum`, of an enumeration each, is ambiguous as any other member is ([class.member.lookup] 6), and the error names the two bases: `Both::Blue`, `both.Blue`, `This::Blue` and `Blue` in the class's own code, `Below::Blue` of a class derived from it, and `T::Blue` of a template's parameter; one of an enumeration that both name and one that the class's own `using enum` names is not
+// factorio: none; until 2026-12-30 the error named the bases `?`
+// error: enumerator_that_two_bases_name_by_using_enum_is_error.kpp:29: error: the member Blue is ambiguous: both bases Left and Right have one
+// error: enumerator_that_two_bases_name_by_using_enum_is_error.kpp:30: error: the member Blue is ambiguous: both bases Left and Right have one
+// error: enumerator_that_two_bases_name_by_using_enum_is_error.kpp:43: error: the member Blue is ambiguous: both bases Left and Right have one
+// error: enumerator_that_two_bases_name_by_using_enum_is_error.kpp:44: error: the member Blue is ambiguous: both bases Left and Right have one
+// error: enumerator_that_two_bases_name_by_using_enum_is_error.kpp:45: error: the member Blue is ambiguous: both bases Left and Middle have one
+// error: enumerator_that_two_bases_name_by_using_enum_is_error.kpp:46: error: the member Blue is ambiguous: both bases Left and Right have one
+// error: enumerator_that_two_bases_name_by_using_enum_is_error.kpp:47: error: the member Blue is ambiguous: both bases Left and Right have one (in T = Both)
+enum class Shared { Green = 4 };
+
+struct Left
+{
+  enum class Color { Blue = 1 };
+  using enum Color;
+  using enum Shared;
+};
+
+struct Right
+{
+  enum class Color { Blue = 2 };
+  using enum Color;
+  using enum Shared;
+};
+struct Middle : Right {};
+
+struct Both : Left, Right
+{
+  static i32 byThis() { return i32(This::Blue); }
+  static i32 alone() { return i32(Blue); }
+  static i32 shared() { return i32(This::Green) + i32(Green); }
+};
+struct Below : Both {};
+struct Far : Left, Middle {};
+
+struct Own : Left, Right
+{
+  enum class Color { Blue = 3 };
+  using enum Color;
+  static i32 alone() { return i32(Blue) + i32(This::Blue); }
+};
+
+i32 qualified() { return i32(Both::Blue); }
+i32 below() { return i32(Below::Blue); }
+i32 far() { return i32(Far::Blue); }
+i32 object(const Both& both) { return i32(both.Blue); }
+template<typename T> i32 parameter() { return i32(T::Blue); }
+i32 right() { return i32(Both::Green) + i32(Own::Blue) + parameter<Own>() + Both::shared() + Own::alone(); }
+
+i32 main()
+{
+  return Both::byThis() + Both::alone() + qualified() + below() + far() + object(Both()) + parameter<Both>() + right();
+}
