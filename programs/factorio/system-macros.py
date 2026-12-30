@@ -57,6 +57,8 @@ parser.add_argument("--factorio", required=True, help="Factorio's source (its li
 parser.add_argument("--flags", required=True, help="the flags.txt of the library's objects in a release build of the game")
 parser.add_argument("--clang", help="the clang to run (default: the one flags.txt names)")
 parser.add_argument("--arm64", action="store_true", help="Linux arm64 (aarch64)")
+parser.add_argument("--import-define", action="append", default=[], metavar="NAME[=VALUE]",
+                    help="a macro the program gives kpp's C import (`extern \"C\" define NAME;`), which reads the headers with it")
 parser.add_argument("--config", help="the library's config directory (default: c-libraries/NAME beside this script)")
 parser.add_argument("--out", help="the file written (default: the config's system-macros-PLATFORM.txt)")
 args = parser.parse_args()
@@ -233,6 +235,7 @@ importFlags = ([] if cl else [f for f in flags if f.startswith(("--target=", "--
 importFlags += ["-I" + f[2:] if f.startswith("/I") else f for f in flags if f.startswith(("-I", "/I"))]
 if args.platform == "linux":
     importFlags.append("-D_GNU_SOURCE")
+importFlags += ["-D" + d for d in args.import_define]
 
 
 def run(text, more, view="release"):

@@ -180,14 +180,18 @@ class Choices:
 def without_empty_statements(tokens):
     """The (token, line) pairs without each `;` that ends no statement (a macro written out as nothing leaves one), and
     with `;` for each `{}` that is all of an if's, an else's or a loop's statement: where a conversion has
-    `if (n < 0) ;`, the merge writes `if (n < 0) {}`."""
+    `if (n < 0) ;` or `if (n < 0) { ; }`, the merge writes `if (n < 0) {}`."""
     tokens, out, k = list(tokens), [], 0
     heads = []  # for each open parenthesis, whether a statement follows its end
     statement = False  # whether an if's, an else's or a loop's statement starts at k
     while k < len(tokens):
         word, line = tokens[k]
-        if statement and word == '{' and k + 1 < len(tokens) and tokens[k + 1][0] == '}':
-            word, k = ';', k + 1
+        if statement and word == '{':
+            end = k + 1
+            while end < len(tokens) and tokens[end][0] == ';':
+                end += 1
+            if end < len(tokens) and tokens[end][0] == '}':
+                word, k = ';', end
         if word != ';' or out and out[-1][0] not in (';', '{', '}'):
             out.append((word, line))
         statement = word in ('else', 'do')
