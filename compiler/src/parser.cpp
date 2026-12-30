@@ -4143,8 +4143,9 @@ namespace
       // UnitTest++'s `SUITE(Name) { ... }` in the C++ tests the converter reads: the namespace
       // SuiteName it expands to, its declarations parsed as any namespace's (so that the
       // converter's typed rules reach the tests, and `SuiteName::x` resolves), not skipped as
-      // the macro invocation below.
-      if (scope == Scope::Namespace && atIdent(kwSuite) && at(P::LParen, 1) && atIdent(2) && at(P::RParen, 3) && at(P::LBrace, 4))
+      // the macro invocation below. (In kpp both are macros' uses, errors.)
+      if (!isKpp() && scope == Scope::Namespace && atIdent(kwSuite) && at(P::LParen, 1) && atIdent(2) && at(P::RParen, 3) &&
+          at(P::LBrace, 4))
       {
         uint32_t start = pos;
         NamespaceDecl* ns = decl<NamespaceDecl>(start);
@@ -4175,7 +4176,7 @@ namespace
       // converter writes the test out by text, as before). A fixture's test is the member
       // `void Run()` of the class FixtureNameHelper derived from the fixture, whose members it
       // uses; a TEST (the empty NullFixture's) the function `void TestBody_Name()`.
-      if (scope == Scope::Namespace && atMacroName() && at(P::LParen, 1) &&
+      if (!isKpp() && scope == Scope::Namespace && atMacroName() && at(P::LParen, 1) &&
           (spelling(0) == "TEST" || spelling(0) == "TEST_FIXTURE" || spelling(0) == "TEST_PARAMETRISED_FIXTURE"))
       {
         uint32_t save = pos;

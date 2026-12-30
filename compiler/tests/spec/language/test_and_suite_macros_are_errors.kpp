@@ -1,0 +1,26 @@
+// spec: kpp has no macros (design.md 7), so a test or a suite as C++ test frameworks write them, `SUITE(Name) { ... }`, `TEST(Name) { ... }`, `TEST_F(Fixture, Name) { ... }`, `TEST_CASE("name") { ... }`, is an error in kpp source, whose tests are `suite Name { }` and `test Name { }` (design.md 8.7); the parser reads them in the C++ it converts
+// error: test_and_suite_macros_are_errors.kpp:9: error: kpp has no macros (design.md 7): a call is no declaration (at 'SUITE')
+// error: test_and_suite_macros_are_errors.kpp:17: error: kpp has no macros (design.md 7): a call is no declaration (at 'TEST')
+// error: test_and_suite_macros_are_errors.kpp:18: error: kpp has no macros (design.md 7): a call is no declaration (at 'TEST_FIXTURE')
+// error: test_and_suite_macros_are_errors.kpp:19: error: kpp has no macros (design.md 7): a call is no declaration (at 'TEST_F')
+// error: test_and_suite_macros_are_errors.kpp:20: error: kpp has no macros (design.md 7): a call is no declaration (at 'TEST_CASE')
+// found by Blender's unit tests (2026-12-30): the first three were compiled as functions that nothing runs, without a word
+struct Fixture { i32 value = 0; };
+SUITE(Belts)
+{
+  TEST(Empty)
+  {
+    release_assert(false);
+  }
+}
+namespace Tests { i32 count = 0; }
+TEST(Empty) { release_assert(false); }
+TEST_FIXTURE(Fixture, Starts) { release_assert(this.value == 1); }
+TEST_F(Fixture, Starts) { release_assert(false); }
+TEST_CASE("empty") { release_assert(false); }
+
+i32 main()
+{
+  std::println("no test ran");
+  return 0;
+}
