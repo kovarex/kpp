@@ -610,6 +610,7 @@ namespace codegen
     CodegenResult& result;
     unsigned moduleCount = 1;
     bool debug = true; // config::debug: asserts are compiled in
+    bool optimize = false; // --optimize: the modules are optimized, whatever config::debug is
     SharedText decls;  // struct types, globals, string constants, declares
     SharedText body;   // function definitions (single module), or unused when split
     SharedText shared; // definitions every module carries (linkonce_odr): enum str(), the assert handler

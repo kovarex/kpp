@@ -170,14 +170,33 @@ auto codegen::Emitter::storeZero(const Ty* t, const std::string& addr, Node* at)
   std::string ty = llType(t, at);
   if (ty[0] == '%' || ty[0] == '[' || ty.compare(0, 2, "<{") == 0)
   {
-    if (declaredNames.claim("@llvm.memset.p0.i64"))
-      decls += "declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)\n";
-    append(fn, "  call void @llvm.memset.p0.i64(ptr ", addr, ", i8 0, i64 ptrtoint (ptr getelementptr (", ty, ", ptr null, i32 1) to i64), i1 false)\n");
+    zeroBytes(addr, sizeOf(t, at));
     if (holdsDataMemberPointer(t, at))
       storeNullMemberPointers(t, addr, at);
     return;
   }
   fn += "  store " + ty + " zeroinitializer, ptr " + addr + alignedAccess(addr, t, at) + "\n";
+}
+
+auto codegen::Emitter::zeroBytes(const std::string& addr, uint64_t size) -> void
+{
+  // (align 1: what addr is aligned to is not known here, and x86-64 and arm64 store to any address as fast)
+  if (!sh.optimize && size <= 32)
+  {
+    uint64_t at = 0;
+    for (uint64_t piece = 8; piece; piece /= 2)
+      for (; size - at >= piece; at += piece)
+      {
+        std::string to = at ? newTemp() : addr;
+        if (at)
+          append(fn, "  ", to, " = getelementptr inbounds i8, ptr ", addr, ", i64 ", decimal(at), "\n");
+        append(fn, "  store i", decimal(piece * 8), " 0, ptr ", to, ", align 1\n");
+      }
+    return;
+  }
+  if (declaredNames.claim("@llvm.memset.p0.i64"))
+    decls += "declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)\n";
+  append(fn, "  call void @llvm.memset.p0.i64(ptr ", addr, ", i8 0, i64 ", decimal(size), ", i1 false)\n");
 }
 
 auto codegen::Emitter::isDataMemberPointer(const Ty* t) -> bool
@@ -281,7 +300,7 @@ auto codegen::Emitter::copyBytes(const std::string& dst, const std::string& src,
   {
     if (declaredNames.claim("@llvm.memcpy.p0.p0.i64"))
       decls += "declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)\n";
-    append(fn, "  call void @llvm.memcpy.p0.p0.i64(ptr ", dst, ", ptr ", src, ", i64 ptrtoint (ptr getelementptr (", ty, ", ptr null, i32 1) to i64), i1 false)\n");
+    append(fn, "  call void @llvm.memcpy.p0.p0.i64(ptr ", dst, ", ptr ", src, ", i64 ", decimal(sizeOf(t, at)), ", i1 false)\n");
     return;
   }
   std::string v = newTemp();
