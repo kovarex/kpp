@@ -531,6 +531,9 @@ auto GlobalScope::Impl::checkFriendName(Decl* m, ClassDecl* c, const Ty* instanc
   const TypeContext ctx = friendContext(m, c, s, params), written = friendContext(m, c, none, own);
   std::vector<Scope*> context;
   accessContext(c, context);
+  // (a function of one of two classes befriends neither's; of a class's name the walk of its declaration says it)
+  if (f && !instance && reportTwoQualifiers(m, *name, ctx.scope, params))
+    return;
   for (size_t p = 0; p < name->parts.size(); ++p)
   {
     const Ty* through = nullptr; // (the class that the member is named in)

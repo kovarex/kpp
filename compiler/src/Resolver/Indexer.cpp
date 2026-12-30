@@ -81,12 +81,32 @@ auto GlobalScope::Impl::partialSpecializationMembers(Decl* d, const QualifiedNam
   return members && members != cls ? members : nullptr;
 }
 
+auto GlobalScope::Impl::qualifiedByTwo(const Lookup& l, const QualifiedName& name, Scope* context, const LocalStack& locals) -> bool
+{
+  return (l.ambiguousWith || l.twiceIn || l.twoAt != UINT32_MAX) && lookupQualified(name, context, &locals, 0).twoAt != UINT32_MAX;
+}
+
+auto GlobalScope::Impl::reportTwoQualifiers(const Decl* d, const QualifiedName& name, Scope* context, const LocalStack& locals) -> bool
+{
+  const Lookup l = lookupQualified(name, context, &locals, 0);
+  if (l.twoAt == UINT32_MAX || !d->file)
+    return false;
+  ResolveStats scratch;
+  Walker w(*this, scratch, locals, *d->file->tokens, d->file->text);
+  w.file = d->file;
+  w.scope = context;
+  w.reportAmbiguousName(l, name, d->token);
+  return true;
+}
+
 auto GlobalScope::Impl::reportNoOwner(const Decl* d, const QualifiedName& name, Scope* context) -> void
 {
   // (the first part of the qualifier that names nothing, as `n::Missing` of `void n::Missing::Inner::f() {...}`)
   QualifiedName qualifier = name;
   std::string written = name.global ? "::" : "";
   const LocalStack params(d);
+  if (reportTwoQualifiers(d, name, context, params))
+    return;
   Lookup l;
   Scope* in = name.global ? &root : nullptr;
   for (uint32_t parts = 1; parts < name.parts.size(); ++parts)
@@ -146,6 +166,11 @@ auto GlobalScope::Impl::attachOutOfLine(std::vector<FunctionDecl*>& attached, st
       l.scope = &root; // (`void ::f() {...}`: namesTheGlobal)
     else
       l = lookupQualified(qualifier, context, &params, 0);
+    if (qualifiedByTwo(l, f->name, context, params)) // (neither's member; until 2026-12-29 one's, silently)
+    {
+      ownerless.emplace_back(f, context);
+      continue;
+    }
     bool tied = false;
     if (!l.scope || l.scope->kind == ScopeKind::Class)
     {
