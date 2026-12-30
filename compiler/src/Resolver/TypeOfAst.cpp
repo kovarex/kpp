@@ -5768,28 +5768,24 @@ auto GlobalScope::Impl::invocable(const Ty* f, const std::vector<const Ty*>& arg
     {
       if (result)
         *result = c->inner;
-      size_t required = 0;
-      for (Decl* p : l->params)
-        required += !static_cast<ParamDecl*>(p)->defaultValue;
+      const Span<Decl*> params = closureCall(c)->each;
       if (constrainedCall && !constraintsHold(&constrainedCall->decl, {}))
         return false;
-      return accepts(c->args, false, 0, l->params.size() == c->args.size() ? required : SIZE_MAX);
+      return accepts(c->args, false, 0, params.size() == c->args.size() ? requiredCount(params) : SIZE_MAX);
     }
     // A generic lambda: its `auto` parameters deduce from the arguments, each of them (`[](auto x, auto y = 3)` takes no one alone).
     Subst deduced;
     const Span<const Ty*> patterns = closureCall(c)->signature->args;
-    if (!deducesCall(l->templateParams, l->params, patterns, args, deduced))
+    const Span<Decl*> params = closureCall(c)->each;
+    if (!deducesCall(l->templateParams, params, patterns, args, deduced))
       return false;
     for (Decl* p : l->templateParams)
       if (auto* tp = static_cast<TemplateParamDecl*>(p); !tp->isPack && !tp->defaultArg && !deduced.find(p))
         return false;
-    size_t required = 0;
-    for (Decl* p : l->params)
-      required += !static_cast<ParamDecl*>(p)->isPack && !static_cast<ParamDecl*>(p)->defaultValue;
     const std::optional<Subst> own = closureTemplateArgs(c, deduced);
     const Ty* made = own ? parametersFor(&closureCall(c)->decl, l->templateParams, patterns, *own) : parametersUnder(l->templateParams, patterns, deduced);
     const bool formed = !mentionsUnknown(made); // (one that does not: said by constraintsHold)
-    if (const std::optional<bool> taken = formed ? accepts(made->args, false, 0, required) : true; !taken || !*taken)
+    if (const std::optional<bool> taken = formed ? accepts(made->args, false, 0, requiredCount(params)) : true; !taken || !*taken)
       return taken;
     if (own && constrainedCall && !constraintsHold(&constrainedCall->decl, *own))
       return false;

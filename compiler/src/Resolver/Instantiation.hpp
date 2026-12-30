@@ -576,6 +576,10 @@
   static bool deducesClassArgs(const Lookup& l, const NamePart& last);
   // Whether a function's parameters can take this many arguments (defaults, a pack and C's `...` counted).
   static bool takesArgumentCount(const FunctionDecl* f, size_t count);
+  static bool takesArgumentCount(Span<Decl*> params, bool variadic, size_t count);
+  // How many arguments a call gives at least: one for each parameter up to the last that has no default, a pack's none. Behind a
+  // default stand those of an expanded pack: `[](i32 n = 1, Ts... rest)` for a Ts of one type takes two ([over.match.viable] 2.3).
+  static size_t requiredCount(Span<Decl*> params);
   // Whether C's `...` takes the arguments from `first` on: a list is given to none ([over.ics.list] 11).
   static bool ellipsisTakes(const std::vector<const Ty*>& argTypes, size_t first);
 

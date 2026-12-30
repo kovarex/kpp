@@ -1588,6 +1588,9 @@ public:
   // generic lambda's around it, that made the closure's type (one in an expansion's pattern: as lambdaInstance gives them),
   // classType the type of the class around it, or null. False when that is not known.
   bool closurePlace(const Ty* lambdaTy, TemplateArgs& args, const Ty*& classType);
+  // How many of the types of a closure's call operator, slots in all, each parameter of l is, its lambda or the copy of it whose code has the
+  // arguments args: one, or the elements of its pack. Empty where that is not known. Thread-safe.
+  std::vector<size_t> parameterCounts(const LambdaExpr* l, size_t slots, const TemplateArgs& args);
   // Retypes such a copy for args, as retypeFor retypes a function's (packElement alike).
   void retypeLambdaFor(const Ty* lambdaTy, LambdaExpr* body, const TemplateArgs& args, bool packElement = false);
   // A copy of init, v's initializer for args (instanceInitializer's, or v's own), no one else has, typed for args: for an

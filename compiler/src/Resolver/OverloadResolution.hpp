@@ -1050,6 +1050,14 @@
   // The closure call operator f is (closureCall), or null: a call of it calls the lambda
   // (genericLambdaCall, codegen's callClosure), never a function of that name.
   ClosureCall* closureCallOf(const FunctionDecl* f);
+  // The parameters of a closure's call operator, one for each of its type's: the lambda's own, but for `Ts... xs` of the pack of a template
+  // around it, which is as many as that pack has elements, none of them a pack ([temp.inst]: the instance declares that many).
+  Span<Decl*> closureParameters(const Ty* lambdaTy, LambdaExpr* l);
+  // What the arguments of a call of f are given to: f's parameters, or those of the closure whose call operator it is.
+  Span<Decl*> calledParams(const FunctionDecl* f);
+  // How many of the types of a closure's call operator, slots in all, each parameter of l is, its lambda or the copy of it whose code has the
+  // arguments s: one, or the elements of its pack (`[](Ts... xs, auto... rest)`). Empty where that is not known.
+  std::vector<size_t> parameterCounts(const LambdaExpr* l, size_t slots, const Subst* s);
   static bool maybeClosureCall(const Decl* d)
   {
     return d && d->kind == NodeKind::FunctionDecl && d->parent && d->parent->kind == NodeKind::ClassDecl && static_cast<const ClassDecl*>(d->parent)->isClosure &&

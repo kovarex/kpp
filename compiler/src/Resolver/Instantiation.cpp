@@ -3072,17 +3072,26 @@ auto GlobalScope::Impl::deducesClassArgs(Type* written, Scope* scope, const Loca
 
 auto GlobalScope::Impl::takesArgumentCount(const FunctionDecl* f, size_t count) -> bool
 {
-  size_t required = 0;
-  bool pack = false;
-  for (Decl* p : f->params)
-  {
-    auto* pd = static_cast<ParamDecl*>(p);
-    if (pd->isPack)
-      pack = true;
-    else if (!pd->defaultValue)
-      ++required;
-  }
-  return count >= required && (pack || (f->flags & DF_Variadic) || count <= f->params.size());
+  return takesArgumentCount(f->params, (f->flags & DF_Variadic) != 0, count);
+}
+
+auto GlobalScope::Impl::takesArgumentCount(Span<Decl*> params, bool variadic, size_t count) -> bool
+{
+  const bool pack = std::any_of(params.begin(), params.end(), [](const Decl* p) { return static_cast<const ParamDecl*>(p)->isPack; });
+  return count >= requiredCount(params) && (pack || variadic || count <= params.size());
+}
+
+auto GlobalScope::Impl::requiredCount(Span<Decl*> params) -> size_t
+{
+  size_t required = 0, plain = 0; // (plain: the parameters so far that are no pack)
+  for (const Decl* p : params)
+    if (const auto* pd = static_cast<const ParamDecl*>(p); !pd->isPack)
+    {
+      ++plain;
+      if (!pd->defaultValue)
+        required = plain;
+    }
+  return required;
 }
 
 auto GlobalScope::Impl::ellipsisTakes(const std::vector<const Ty*>& argTypes, size_t first) -> bool
@@ -9100,12 +9109,12 @@ auto GlobalScope::Impl::deduceCall(FunctionDecl* f, const Ty* fnTy, const std::v
 {
   std::vector<const Ty*> made;
   if (fnTy && fnTy->kind == TyKind::Function)
-    deduceParams(f->templateParams, f->params, patternsUnder(out, f->templateParams, fnTy->args, made), argTypes, out);
+    deduceParams(f->templateParams, calledParams(f), patternsUnder(out, f->templateParams, fnTy->args, made), argTypes, out);
 }
 
 auto GlobalScope::Impl::deducesCall(FunctionDecl* f, const Ty* fnTy, const std::vector<const Ty*>& argTypes, Subst& out, DeductionFailure* failure) -> bool
 {
-  return !fnTy || fnTy->kind != TyKind::Function || deducesCall(f->templateParams, f->params, fnTy->args, argTypes, out, failure);
+  return !fnTy || fnTy->kind != TyKind::Function || deducesCall(f->templateParams, calledParams(f), fnTy->args, argTypes, out, failure);
 }
 
 auto GlobalScope::Impl::deducesCall(Span<Decl*> own, Span<Decl*> params, Span<const Ty*> patterns, const std::vector<const Ty*>& argTypes, Subst& out,

@@ -6027,11 +6027,12 @@ auto GlobalScope::Impl::requiresHolds(FunctionDecl* f, const Subst& deduced) -> 
 auto GlobalScope::Impl::orderingParam(FunctionDecl* f, const Ty* ft, size_t i, bool& fromPack) -> const Ty*
 {
   fromPack = false;
-  size_t n = std::min<size_t>(f->params.size(), ft->args.size());
+  const Span<Decl*> params = calledParams(f);
+  size_t n = std::min<size_t>(params.size(), ft->args.size());
   for (size_t k = 0; k < n; ++k)
-    if (static_cast<ParamDecl*>(f->params[k])->isPack)
+    if (static_cast<ParamDecl*>(params[k])->isPack)
     {
-      if (k + 1 != f->params.size())
+      if (k + 1 != params.size())
         return nullptr;
       if (i >= k)
       {
@@ -6196,10 +6197,11 @@ auto GlobalScope::Impl::moreSpecialized(FunctionDecl* a, const Subst* ofA, const
   Subst fromA, fromB; // b's parameters deduced from a's types, a's from b's
   bool aAtLeast = true, bAtLeast = true;
   // (as it is written: nothing of an object's)
-  auto written = [](FunctionDecl* f, const OperandConversion* object, size_t i) -> Node*
+  auto written = [&](FunctionDecl* f, const OperandConversion* object, size_t i) -> Node*
   {
-    const size_t at = std::min<size_t>(i - (object ? 1 : 0), f->params.size() - 1);
-    return object && i == 0 ? nullptr : static_cast<ParamDecl*>(f->params[at])->type;
+    const Span<Decl*> params = calledParams(f);
+    const size_t at = std::min<size_t>(i - (object ? 1 : 0), params.size() - 1);
+    return object && i == 0 ? nullptr : static_cast<ParamDecl*>(params[at])->type;
   };
   for (size_t i = 0; i < count; ++i)
   {
@@ -6227,8 +6229,9 @@ auto GlobalScope::Impl::moreSpecialized(FunctionDecl* a, const Subst* ofA, const
   {
     // [temp.func.order]/5: b's trailing pack has no parameter of a's to match (it takes no argument here).
     bool aPack = false, bPack = false;
-    bool aHasPack = !a->params.empty() && static_cast<ParamDecl*>(a->params[a->params.size() - 1])->isPack;
-    bool bHasPack = !b->params.empty() && static_cast<ParamDecl*>(b->params[b->params.size() - 1])->isPack;
+    const auto endsInPack = [&](Span<Decl*> params) { return !params.empty() && static_cast<ParamDecl*>(params[params.size() - 1])->isPack; };
+    bool aHasPack = endsInPack(calledParams(a));
+    bool bHasPack = endsInPack(calledParams(b));
     return !aHasPack && bHasPack && !parameter(a, at, aObject, b, bt, count, aPack) &&
            parameter(b, bt, bObject, a, at, count, bPack) && bPack;
   }
@@ -6417,6 +6420,7 @@ auto GlobalScope::Impl::closureCall(const Ty* lambdaTy) -> ClosureCall*
   c.name.opToken = uint32_t(P::LParen);
   f.name.parts = Span<NamePart>{&c.name, 1};
   c.closure = lambdaTy;
+  c.each = closureParameters(lambdaTy, l);
   std::vector<const Ty*> patterns;
   for (const Ty* p : lambdaTy->args)
     patterns.push_back(asPattern(p));
@@ -6424,6 +6428,108 @@ auto GlobalScope::Impl::closureCall(const Ty* lambdaTy) -> ClosureCall*
   c.entries.push_back(Entry{&f, nullptr});
   closureCallsByDecl[&f] = &c;
   return &c;
+}
+
+auto GlobalScope::Impl::closureParameters(const Ty* lambdaTy, LambdaExpr* l) -> Span<Decl*>
+{
+  // The pack that a parameter's pattern names by itself: one of the lambda's own, whose elements each call gives, or, null, one of the
+  // code around it, which count then tells the elements of where around binds it.
+  const auto packOf = [&](const ParamDecl* p, const Subst* around, std::optional<size_t>* count) -> Decl*
+  {
+    Decl* own = nullptr;
+    forEachPatternName(p->type, [&](Node* n)
+    {
+      const QualifiedName& name = n->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(n)->name : static_cast<NamedType*>(n)->name;
+      if (own || name.empty() || name.global || name.typeQualifier)
+        return;
+      const auto names = [&](Decl* d)
+      {
+        auto* param = d && d->kind == NodeKind::TemplateParamDecl ? static_cast<TemplateParamDecl*>(d) : nullptr;
+        return param && param->isPack && param->name == name.parts[0].symbol;
+      };
+      for (Decl* d : l->templateParams)
+        own = names(d) ? d : own;
+      for (size_t i = around && count ? around->pairs.size() : 0; i-- > 0 && !*count;)
+        if (const Subst::Pair& q = around->pairs[i]; names(q.param) && q.type && q.type->kind == TyKind::Pack)
+          *count = q.type->args.size();
+    });
+    return own;
+  };
+  const Span<const Ty*> made = lambdaTy->args;
+  size_t others = 0; // (those of the code around the lambda)
+  for (Decl* d : l->params)
+    others += static_cast<ParamDecl*>(d)->isPack && !packOf(static_cast<ParamDecl*>(d), nullptr, nullptr);
+  if (others == 0 || made.size() + others < l->params.size())
+    return l->params;
+  const std::optional<Subst> around = others > 1 ? lambdaInstanceSubst(lambdaTy) : std::nullopt;
+  std::vector<Decl*> each;
+  bool same = true;
+  for (Decl* d : l->params)
+  {
+    auto* p = static_cast<ParamDecl*>(d);
+    const bool ofOthers = p->isPack && !packOf(p, nullptr, nullptr);
+    std::optional<size_t> count = 1;
+    if (ofOthers)
+    {
+      count = others == 1 ? std::optional<size_t>(made.size() + 1 - l->params.size()) : std::nullopt;
+      if (!count)
+        packOf(p, around ? &*around : nullptr, &count);
+      if (!count)
+        return l->params;
+      same = same && *count == 1;
+    }
+    for (size_t k = 0; k < *count; ++k)
+    {
+      if (each.size() == made.size())
+        return l->params;
+      if (!ofOthers || standsForAny(made[each.size()])) // (in the template's own walk the pack is open)
+      {
+        each.push_back(d);
+        continue;
+      }
+      auto* one = instanceArena().make<ParamDecl>();
+      one->kind = NodeKind::ParamDecl;
+      one->token = p->token;
+      one->file = p->file;
+      one->parent = p->parent;
+      one->flags = p->flags;
+      one->type = p->type;
+      one->name = p->name;
+      each.push_back(one);
+      same = false;
+    }
+  }
+  if (same || each.size() != made.size())
+    return l->params;
+  return Span<Decl*>{instanceArena().array(each.data(), each.size()), uint32_t(each.size())};
+}
+
+auto GlobalScope::Impl::parameterCounts(const LambdaExpr* l, size_t slots, const Subst* s) -> std::vector<size_t>
+{
+  std::vector<size_t> counts(l->params.size(), 1);
+  size_t packs = 0;
+  for (Decl* d : l->params)
+    packs += d->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(d)->isPack;
+  size_t sum = 0;
+  for (size_t i = 0; i < counts.size(); ++i)
+  {
+    if (l->params[i]->kind == NodeKind::ParamDecl && static_cast<ParamDecl*>(l->params[i])->isPack)
+    {
+      // (one alone is what the others leave)
+      const Ty* t = packs > 1 ? declaredTypeOf(l->params[i], s, 0) : nullptr;
+      if (packs > 1 ? !t || t->kind != TyKind::Pack : slots + 1 < counts.size())
+        return {};
+      counts[i] = t ? t->args.size() : slots + 1 - counts.size();
+    }
+    sum += counts[i];
+  }
+  return sum == slots ? counts : std::vector<size_t>{};
+}
+
+auto GlobalScope::Impl::calledParams(const FunctionDecl* f) -> Span<Decl*>
+{
+  const ClosureCall* c = closureCallOf(f);
+  return c ? c->each : f->params;
 }
 
 auto GlobalScope::Impl::closureCallOf(const FunctionDecl* f) -> ClosureCall*
@@ -7395,9 +7501,13 @@ auto GlobalScope::Impl::classPackArity(Span<Decl*> params, const Ty* ft, size_t&
     (static_cast<ParamDecl*>(p)->isPack ? packs : plain) += 1;
   if (packs == 0 || ft->args.size() < plain)
     return false;
+  std::vector<Decl*> open;
   for (const Ty* t : ft->args)
-    if (!t || t->kind == TyKind::Pack || packParamOf(t))
+  {
+    packParamsIn(t, open);
+    if (!t || t->kind == TyKind::Pack || !open.empty())
       return false; // (an element that is a pack of another template's: as many as that one has)
+  }
   most = ft->args.size();
   // The parameters at the end that have a default may be left out: those after the last pack with elements (an empty pack
   // is no parameter; several packs, some of them empty: those after the last pack, which takes fewer than C++ allows).
@@ -7431,18 +7541,19 @@ auto GlobalScope::Impl::candidateRejection(FunctionDecl* f, const std::vector<co
   bool plain = f->templateParams.empty();
   if (plain && f->isTemplate)
     return {}; // (an explicit specialization's: its template is the candidate)
-  if (size_t least = 0, most = 0; classPackArity(f->params, declaredTypeOf(f, classSubst, 0), least, most) && (argTypes.size() < least || argTypes.size() > most))
+  const Span<Decl*> params = calledParams(f);
+  if (size_t least = 0, most = 0; classPackArity(params, declaredTypeOf(f, classSubst, 0), least, most) && (argTypes.size() < least || argTypes.size() > most))
     return "it takes " + (least == most ? std::to_string(most) : std::to_string(least) + " to " + std::to_string(most)) +
            (most == 1 ? " argument" : " arguments") + ", its parameter pack the elements its class's arguments give";
   // A function parameter pack last (`template<typename... A> make(A&&... a)`, a union enum class's creator) takes the
   // arguments from its position on.
   size_t required = 0, packAt = SIZE_MAX, packBefore = SIZE_MAX;
-  for (size_t i = 0; i < f->params.size(); ++i)
+  for (size_t i = 0; i < params.size(); ++i)
   {
-    auto* p = static_cast<ParamDecl*>(f->params[i]);
+    auto* p = static_cast<ParamDecl*>(params[i]);
     if (p->isPack)
     {
-      if (i + 1 != f->params.size())
+      if (i + 1 != params.size())
       {
         if (packBefore != SIZE_MAX)
           return {};
@@ -7469,12 +7580,12 @@ auto GlobalScope::Impl::candidateRejection(FunctionDecl* f, const std::vector<co
     if (!typed || typed->kind != TyKind::Function || typed->variadic || mentionsUnknown(typed) || dependsOn(typed, f->templateParams))
       return {};
     size_t defaults = 0;
-    for (size_t i = f->params.size(); i-- > packBefore + 1;)
-      defaults += static_cast<ParamDecl*>(f->params[i])->defaultValue ? 1 : 0;
+    for (size_t i = params.size(); i-- > packBefore + 1;)
+      defaults += static_cast<ParamDecl*>(params[i])->defaultValue ? 1 : 0;
     size_t most = typed->args.size(), least = most - std::min(defaults, most);
     if (argTypes.size() >= least && argTypes.size() <= most)
       return {};
-    const size_t elements = most + 1 - std::min(f->params.size(), most + 1);
+    const size_t elements = most + 1 - std::min(params.size(), most + 1);
     return "a pack before other parameters is given only the elements written for it ([temp.deduct.type] 5.7), here " +
            (elements == 0 ? std::string("none") : std::to_string(elements)) + ", so it takes " +
            (least == most ? std::to_string(most) : std::to_string(least) + " to " + std::to_string(most)) + (most == 1 ? " argument" : " arguments");
@@ -7484,9 +7595,9 @@ auto GlobalScope::Impl::candidateRejection(FunctionDecl* f, const std::vector<co
     if (argTypes.size() < required)
       return {}; // (not said here yet)
   }
-  else if (argTypes.size() < required || argTypes.size() > f->params.size())
-    return required == f->params.size() ? "it takes " + std::to_string(required) + (required == 1 ? " argument" : " arguments")
-                                         : "it takes " + std::to_string(required) + " to " + std::to_string(f->params.size()) + " arguments";
+  else if (argTypes.size() < required || argTypes.size() > params.size())
+    return required == params.size() ? "it takes " + std::to_string(required) + (required == 1 ? " argument" : " arguments")
+                                     : "it takes " + std::to_string(required) + " to " + std::to_string(params.size()) + " arguments";
   const Ty* ft = declaredTypeOf(f, classSubst, 0);
   if (!ft || ft->kind != TyKind::Function)
     return {};
@@ -8048,23 +8159,18 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
     const Subst* classSubst = candidateSubsts && index < candidateSubsts->size() && (*candidateSubsts)[index] ? (*candidateSubsts)[index] : sharedSubst;
     if (isFunctionSpecialization(f))
       continue; // `template<> ForceID parse<ForceID>(...)`: its template is the candidate
-    size_t required = 0, total = f->params.size();
-    bool variadic = (f->flags & DF_Variadic) != 0;
-    for (Decl* p : f->params)
-    {
-      auto* param = static_cast<ParamDecl*>(p);
-      if (param->isPack)
-        variadic = true;
-      else if (!param->defaultValue)
-        ++required;
-    }
+    const Span<Decl*> params = calledParams(f);
+    size_t required = requiredCount(params), total = params.size();
+    const bool variadic = (f->flags & DF_Variadic) != 0 ||
+                          std::any_of(params.begin(), params.end(), [](const Decl* p) { return static_cast<const ParamDecl*>(p)->isPack; });
     // A Text parameter (design.md 14), the last, takes the remaining arguments, however many.
     size_t textAt = SIZE_MAX;
-    if (!variadic && total > 0 && argTypes.size() + 1 >= required && namesTextLast(f) && !static_cast<ParamDecl*>(f->params[total - 1])->defaultValue)
+    if (!variadic && total > 0 && !static_cast<ParamDecl*>(params[total - 1])->defaultValue && namesTextLast(f))
     {
-      textAt = textParameterOf(declaredTypeOf(f, classSubst, 0));
+      const size_t others = requiredCount(Span<Decl*>{params.data, uint32_t(total - 1)}); // (`void log(Level level = Level::Info, Text text)`)
+      textAt = argTypes.size() >= others ? textParameterOf(declaredTypeOf(f, classSubst, 0)) : SIZE_MAX;
       if (textAt != SIZE_MAX)
-        --required;
+        required = others;
     }
     if (argTypes.size() < required || (!variadic && textAt == SIZE_MAX && argTypes.size() > total))
       continue;
@@ -8093,7 +8199,7 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
     // i32> g(1, 2)`) and one past them was dropped, silently, and OpenTTD's `Command<Commands::OpenCloseAirport>::Post(
     // window_number)` was ambiguous between Post(StationID) and Post(StringID, StationID).
     if (variadic && argsConcrete && !argPack)
-      if (size_t least = 0, most = 0; !(f->flags & DF_Variadic) && classPackArity(f->params, ft, least, most) && (argTypes.size() < least || argTypes.size() > most))
+      if (size_t least = 0, most = 0; !(f->flags & DF_Variadic) && classPackArity(params, ft, least, most) && (argTypes.size() < least || argTypes.size() > most))
         continue;
     Subst deduced = classSubst ? *classSubst : Subst{};
     if (bindExplicit && !(*bindExplicit)(f, deduced))
@@ -8132,10 +8238,10 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
     // So does one at the end whose pattern does not name its packs (`decltype(Ts())... values`): deduceParams does not count it.
     const Ty* expanded = nullptr;
     bool packBeforeLast = false, packUnnamed = false;
-    for (size_t p = 0; p + 1 < f->params.size(); ++p)
-      packBeforeLast = packBeforeLast || static_cast<ParamDecl*>(f->params[p])->isPack;
-    if (!f->templateParams.empty() && ft && ft->kind == TyKind::Function && ft->args.size() == f->params.size() && !f->params.empty() &&
-        static_cast<ParamDecl*>(f->params[f->params.size() - 1])->isPack)
+    for (size_t p = 0; p + 1 < params.size(); ++p)
+      packBeforeLast = packBeforeLast || static_cast<ParamDecl*>(params[p])->isPack;
+    if (!f->templateParams.empty() && ft && ft->kind == TyKind::Function && ft->args.size() == params.size() && !params.empty() &&
+        static_cast<ParamDecl*>(params[params.size() - 1])->isPack)
     {
       std::vector<Decl*> packs;
       packParamsIn(ft->args[ft->args.size() - 1], packs);
@@ -8152,8 +8258,8 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
     if (expanded)
     {
       size_t defaults = 0; // (the parameters after the last pack that have a default)
-      for (size_t p = f->params.size(); p-- > 0 && !static_cast<ParamDecl*>(f->params[p])->isPack;)
-        defaults += static_cast<ParamDecl*>(f->params[p])->defaultValue ? 1 : 0;
+      for (size_t p = params.size(); p-- > 0 && !static_cast<ParamDecl*>(params[p])->isPack;)
+        defaults += static_cast<ParamDecl*>(params[p])->defaultValue ? 1 : 0;
       if (argTypes.size() > expanded->args.size() || argTypes.size() + defaults < expanded->args.size())
         continue;
     }
@@ -8224,8 +8330,8 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
         continue;
       }
       bool expandedPack = expanded != nullptr;
-      if (!expanded && !f->templateParams.empty() && i < f->params.size() && f->params[i] && f->params[i]->kind == NodeKind::ParamDecl &&
-          static_cast<ParamDecl*>(f->params[i])->isPack && !packParamOf(pt))
+      if (!expanded && !f->templateParams.empty() && i < params.size() && params[i] && params[i]->kind == NodeKind::ParamDecl &&
+          static_cast<ParamDecl*>(params[i])->isPack && !packParamOf(pt))
         if (const Ty* typed = declaredTypeOf(f, &deduced, 0); typed && typed->kind == TyKind::Function && typed->args.size() >= i &&
                                                                 !typed->variadic)
         {

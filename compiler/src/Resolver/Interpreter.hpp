@@ -2294,9 +2294,9 @@
   const Ty* constParameterType(ParamDecl* p, const TypeContext& fctx, int depth);
   bool constBindParameter(ParamDecl* p, const Ty* type, size_t i, const std::vector<ConstValue>& args, Expr* defaultValue, const TypeContext& fctx, int depth,
                           const std::vector<std::optional<ConstPlace>>* places, const std::vector<uint8_t>* categories, std::vector<ConstBinding>& env);
-  // Binds a parameter pack to the arguments from the ith on, each to its element's type (packTy's): an object taken by value as
+  // Binds a parameter pack to count arguments from the ith on, each to its element's type (packTy's): an object taken by value as
   // a parameter of its own is, copied or moved, and the callee's to destroy.
-  bool constBindPack(ParamDecl* p, const Ty* packTy, size_t i, const std::vector<ConstValue>& args, const TypeContext& fctx, int depth,
+  bool constBindPack(ParamDecl* p, const Ty* packTy, size_t i, size_t count, const std::vector<ConstValue>& args, const TypeContext& fctx, int depth,
                      const std::vector<std::optional<ConstPlace>>* places, const std::vector<uint8_t>* categories, std::vector<ConstBinding>& env);
   // Binds a lambda's parameter, as a function's is where it is a reference or an object taken by value.
   bool constBindLambdaParameter(ParamDecl* p, const Ty* type, size_t i, const std::vector<ConstValue>& args, const std::vector<std::optional<ConstPlace>>& places,

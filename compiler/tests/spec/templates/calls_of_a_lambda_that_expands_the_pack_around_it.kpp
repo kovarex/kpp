@@ -1,0 +1,53 @@
+// spec: a lambda whose parameters expand the pack of the template around it has in each instance a parameter for every element ([temp.variadic] 4), none for an empty pack: a requirement, std::isInvocable, a class that derives from the closure and a signature count and match a call's arguments by them, also before and after a pack of the lambda's own, whose place alone tells what is deduced ([temp.deduct.type] 5.7)
+// factorio: none; until 2026-12-29 such a call held for a wrong number of arguments and failed for the right one, silently: 352 of 2,880 questions got another answer than clang's and g++'s
+
+template<typename... Ts> struct List {};
+template<typename T> struct Box { T t = T(); };
+template<typename T, typename U> struct Both { T t = T(); };
+
+template<typename F> struct Of : F { using F::operator(); };
+
+template<typename F, typename... As> auto called(F f, i32, As... as) -> decltype(f(as...), true) { return true; }
+template<typename F, typename... As> bool called(F, i64, As...) { return false; }
+
+template<typename F, typename... As> void ask(F f, As... as)
+{
+  const bool required = requires { f(as...); };
+  const bool invocable = std::isInvocable<F, As...>;
+  const bool derived = requires (Of<F> o) { o(as...); };
+  std::print(" ", i32(required), i32(invocable), i32(derived), i32(called(f, 0, as...)));
+}
+
+template<typename... Ts, typename... As> void each(List<Ts...>, As... as)
+{
+  ask([](Ts...) { return 1; }, as...);
+  ask([]<typename U>(U, Ts...) { return 1; }, as...);
+  ask([]<typename U>(Ts..., U) { return 1; }, as...);
+  ask([](Ts..., i32 = 5) { return 1; }, as...);
+  ask([](i32 = 5, Ts...) { return 1; }, as...);
+  ask([](Ts..., i32, Ts...) { return 1; }, as...);
+  ask([](Box<Ts>...) { return 1; }, as...);
+  ask([]<typename... Us>(Ts..., Both<Us, i8>...) { return 1; }, as...);
+  ask([](Ts..., auto...) { return 1; }, as...);
+  ask([](auto..., Ts...) { return 1; }, as...);
+  std::println();
+}
+
+template<typename T> void packs(T pack)
+{
+  each(pack);
+  each(pack, i8(1));
+  each(pack, 1);
+  each(pack, i8(1), 2);
+  each(pack, i8(1), i8(2), 3);
+  each(pack, Box<i8>());
+  each(pack, i8(1), Both<i32, i8>());
+}
+
+i32 main()
+{
+  packs(List<>());
+  packs(List<i8>());
+  packs(List<i8, i8>());
+  return 0;
+}

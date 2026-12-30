@@ -15085,12 +15085,10 @@ auto GlobalScope::Impl::Walker::checkArgumentCount(const Span<Decl*>* params, co
       return false;
   }
   else if (params)
-    for (Decl* p : *params)
-    {
-      auto* pd = static_cast<ParamDecl*>(p);
-      ++total;
-      required += !pd->defaultValue;
-    }
+  {
+    total = params->size();
+    required = Impl::requiredCount(*params);
+  }
   else if (fnTy && fnTy->kind == TyKind::Function)
   {
     for (const Ty* a : fnTy->args)
@@ -15105,7 +15103,7 @@ auto GlobalScope::Impl::Walker::checkArgumentCount(const Span<Decl*>* params, co
   if (total > 0 && fnTy && fnTy->kind == TyKind::Function && impl.textParameterOf(fnTy) == total - 1)
   {
     variadic = true;
-    required = std::min(required, total - 1);
+    required = params && params->size() == total ? Impl::requiredCount(Span<Decl*>{params->data, uint32_t(total - 1)}) : std::min(required, total - 1);
   }
   size_t given = args.size();
   bool tooMany = given > total && !variadic;
@@ -17897,6 +17895,7 @@ auto GlobalScope::Impl::Walker::genericLambdaCall(const Ty* t, CallExpr* c, cons
   std::vector<const Ty*> argTypes = argTypesOf(c->args, &from);
   Subst deduced;
   const Span<const Ty*> parameters = impl.closureCall(t)->signature->args;
+  const Span<Decl*> params = impl.closureCall(t)->each;
   std::vector<const Ty*> patterns(parameters.begin(), parameters.end());
   if (written && written->hasTemplateArgs)
   {
@@ -17918,14 +17917,15 @@ auto GlobalScope::Impl::Walker::genericLambdaCall(const Ty* t, CallExpr* c, cons
     }
   }
   if (Impl::DeductionFailure failure;
-      !impl.deducesCall(l->templateParams, l->params, Span<const Ty*>{patterns.data(), uint32_t(patterns.size())}, argTypes, deduced, &failure))
+      !impl.deducesCall(l->templateParams, params, Span<const Ty*>{patterns.data(), uint32_t(patterns.size())}, argTypes, deduced, &failure))
   {
     reportNotTakenByLambda(t, argTypes, failure.why, c);
     return unknown(Why::Overload);
   }
   // (`[](i32 x, auto... rest)` given nothing: x has no argument, though the pack may be empty. A body's call is the code generator's error.)
-  if ((probing || substituting) && !impl.takesArgumentCount(&impl.closureCall(t)->decl, argTypes.size()) &&
-      std::none_of(argTypes.begin(), argTypes.end(), [](const Ty* a) { return a && (a->kind == TyKind::Pack || Impl::standsForAny(a)); }))
+  const bool counted = (probing || substituting) &&
+                       std::none_of(argTypes.begin(), argTypes.end(), [](const Ty* a) { return a && (a->kind == TyKind::Pack || Impl::standsForAny(a)); });
+  if (counted && !Impl::takesArgumentCount(params, t->variadic, argTypes.size()))
     return unknown(Why::Overload);
   std::optional<Subst> arguments = impl.closureTemplateArgs(t, deduced);
   if (!arguments)
@@ -17933,13 +17933,18 @@ auto GlobalScope::Impl::Walker::genericLambdaCall(const Ty* t, CallExpr* c, cons
   const Subst& own = *arguments; // in parameter order: the instantiation's key
   if (!closureConstraintsHold(t, own, argTypes, c))
     return unknown(Why::Overload);
-  if (!c->args.empty())
+  const bool ownPack = std::any_of(params.begin(), params.end(), [](Decl* p) { return static_cast<ParamDecl*>(p)->isPack; });
+  if (!c->args.empty() || (counted && ownPack))
   {
     const Ty* typed = impl.parametersFor(&impl.closureCall(t)->decl, l->templateParams, Span<const Ty*>{patterns.data(), uint32_t(patterns.size())}, own, t->variadic);
+    // (`[](auto... first, i32 last) {}(1, 2)`: first is given nothing, [temp.deduct.type] 5.7, and the call has an argument too many)
+    if (size_t least = 0, most = 0; counted && ownPack && impl.classPackArity(params, typed, least, most) && (argTypes.size() < least || argTypes.size() > most))
+      return unknown(Why::Overload);
     // (`[](auto x, i32 n) {}(1, bare)`; `[](auto x) {}(n)` of a NoCopy n: x a NoCopy, copied by its deleted constructor)
     if ((probing || substituting) && !argumentsConvert(typed->args, argTypes, from))
       return unknown(Why::Overload);
-    checkValueArguments(callee, {l->params, typed}, c);
+    if (!c->args.empty())
+      checkValueArguments(callee, {params, typed}, c);
   }
   recordTemplateArgs(c, l->templateParams, own);
   // The instantiation's own copy of the body, typed once (null while the lambda calls itself
@@ -17968,7 +17973,7 @@ auto GlobalScope::Impl::Walker::callResultOfValue(const Ty* t, CallExpr* c, cons
   // tag's fallback was chosen instead, silently (spec templates/call_of_a_function_value_given_a_pack_in_a_signature).
   // A body's call is the code generator's error, as before. A literal 0 still reaches a pointer. And an argument of a class
   // a parameter takes by value must be copied or moved by a constructor C++ lets the call use (argumentsRefusedInCall).
-  auto takesArguments = [&](Span<const Ty*> params, bool variadic, LambdaExpr* l)
+  auto takesArguments = [&](Span<const Ty*> params, bool variadic, LambdaExpr* l, Span<Decl*> each = {})
   {
     if (!c || (!probing && !substituting))
       return true;
@@ -17982,14 +17987,10 @@ auto GlobalScope::Impl::Walker::callResultOfValue(const Ty* t, CallExpr* c, cons
     size_t total = params.size(), required = total;
     for (const Ty* p : params)
       countKnown = countKnown && p && p->kind != TyKind::Pack;
-    if (l && l->params.size() == total)
+    if (l && each.size() == total)
     {
-      required = 0;
-      for (Decl* p : l->params)
-      {
-        countKnown = countKnown && !static_cast<ParamDecl*>(p)->isPack;
-        required += !static_cast<ParamDecl*>(p)->defaultValue;
-      }
+      countKnown = countKnown && std::none_of(each.begin(), each.end(), [](Decl* p) { return static_cast<ParamDecl*>(p)->isPack; });
+      required = Impl::requiredCount(each);
     }
     if (countKnown && total > 0 && !types.isDependent(params[total - 1]) && impl.isText(params[total - 1]))
     {
@@ -18011,11 +18012,12 @@ auto GlobalScope::Impl::Walker::callResultOfValue(const Ty* t, CallExpr* c, cons
     LambdaExpr* l = Impl::lambdaOf(t);
     if (c && l && l->isMutable && t->isConst) // (until 2026-12-22 the body changed the copies of a const object, silently)
       reportCheck(c->token, "the call operator of a mutable lambda is not const, and the object it is called on is const");
+    const Span<Decl*> each = c && l ? impl.closureCall(types.unqualified(t))->each : Span<Decl*>{};
     if (c && Impl::isGenericLambda(t))
-      return l && !takesArguments(t->args, t->variadic, l) ? unknown(Why::Overload) : genericLambdaCall(t, c, written, calleeName());
+      return l && !takesArguments(t->args, t->variadic, l, each) ? unknown(Why::Overload) : genericLambdaCall(t, c, written, calleeName());
     if (c && l)
-      checkValueArguments(calleeName(), {l->params, types.function(t->inner ? t->inner : types.unknown(), t->args, t->variadic)}, c); // `lambda(d)` with `[](Base&& x)`
-    if (!takesArguments(t->args, t->variadic, l) || (c && l && l->requiresClause && !closureConstraintsHold(t, {}, argTypesOf(c->args), c)))
+      checkValueArguments(calleeName(), {each, types.function(t->inner ? t->inner : types.unknown(), t->args, t->variadic)}, c); // `lambda(d)` with `[](Base&& x)`
+    if (!takesArguments(t->args, t->variadic, l, each) || (c && l && l->requiresClause && !closureConstraintsHold(t, {}, argTypesOf(c->args), c)))
       return unknown(Why::Overload);
     return t->inner ? t->inner : unknown(Why::AutoReturn);
   }
@@ -22630,8 +22632,8 @@ auto GlobalScope::Impl::Walker::callArgumentsThrow(FunctionDecl* f, const Ty* si
   }
   // The default arguments of those left out ([expr.call] 4 evaluates them where the call is).
   if (f)
-    for (size_t i = given; i < f->params.size(); ++i)
-      if (auto* p = static_cast<ParamDecl*>(f->params[i]); p->defaultValue)
+    for (const Span<Decl*> params = impl.calledParams(f); given < params.size(); ++given)
+      if (auto* p = static_cast<ParamDecl*>(params[given]); p->defaultValue)
         any = defaultArgumentThrows(f, p, subst, unsupported) || any;
   return any;
 }
