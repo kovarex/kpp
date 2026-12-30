@@ -300,7 +300,7 @@ void GlobalScope::finishIndex(unsigned threads)
       QualifiedName qualifier = name;
       qualifier.parts.count -= 1;
       Lookup l = impl->lookupQualified(qualifier, context, &ofDefinition, 0);
-      if (!l.scope)
+      if (!l.scope || impl->qualifiedByTwo(l, name, context, ofDefinition))
       {
         impl->deferredQualified.push_back({d, context});
         continue;
@@ -394,6 +394,8 @@ void GlobalScope::finishIndex(unsigned threads)
       continue;
     const LocalStack ofDefinition(d);
     const QualifiedName& name = d->kind == NodeKind::ClassDecl ? static_cast<ClassDecl*>(d)->name : static_cast<EnumDecl*>(d)->name;
+    if (impl->reportTwoQualifiers(d, name, context, ofDefinition))
+      continue;
     std::string written = name.global ? "::" : "";
     for (uint32_t k = 0; k < name.parts.size(); ++k)
       written += (k ? "::" : "") + std::string(name.parts[k].symbol != UINT32_MAX ? impl->symbols.name(name.parts[k].symbol) : "");
@@ -495,6 +497,11 @@ void GlobalScope::finishIndex(unsigned threads)
       l.scope = &impl->root; // (`const auto ::limit = 7;`: namesTheGlobal)
     else
       l = impl->lookupQualified(qualifier, context, &params, 0);
+    if (impl->qualifiedByTwo(l, v->name, context, params)) // (neither's member; until 2026-12-29 one's, silently)
+    {
+      ownerlessVariables.emplace_back(v, context);
+      continue;
+    }
     // `int Flag<true>::counter = 100;`, `template<class T> int Box<T*>::made = 20;`: the specialisation's member, or that of a
     // class nested in it, never the primary's (its initializer reads that one's members too: declContextFor, the walk)
     if (!l.scope || l.scope->kind == ScopeKind::Class)
