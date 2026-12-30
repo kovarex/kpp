@@ -1138,25 +1138,25 @@ static std::shared_ptr<const RequestStep> requestStep(const Request& r)
 // Once everything that was asked for is emitted: the call operators that code calls and whose closures no code made
 // (Emitter::emitUnmadeCallOperator), the lambdas of `using F = decltype([](i32 n) { ... });` where F's objects are made by F() alone. Not
 // while there is an error, which may have kept the code that makes them from it, but where the program is built in spite of its
-// errors (--stub-missing). Whether there were any: what they ask for is next.
-static bool emitUnmadeOperators(Shared& sh, std::vector<std::unique_ptr<Emitter>>& emitters)
+// errors (--stub-missing). How many there were: what they ask for is next.
+static size_t emitUnmadeOperators(Shared& sh, std::vector<std::unique_ptr<Emitter>>& emitters)
 {
   const auto failed = [](const std::unique_ptr<Emitter>& em) { return !em->errors.empty() || em->hiddenErrors; };
   if (!sh.stubMissing && std::any_of(emitters.begin(), emitters.end(), failed))
-    return false;
+    return 0;
   std::vector<const Ty*> unmade;
   for (const auto& [name, closure] : sh.closureCalls)
     if (!sh.definedIn.count(name))
       unmade.push_back(closure);
-  bool emitted = false;
+  size_t emitted = 0;
   for (const Ty* closure : unmade)
     try
     {
-      emitted = emitters[0]->emitUnmadeCallOperator(closure) || emitted;
+      emitted += emitters[0]->emitUnmadeCallOperator(closure);
     }
     catch (Emitter::Unsupported&)
     {
-      emitted = true; // (its error says why)
+      ++emitted; // (its error says why)
     }
   return emitted;
 }
@@ -3154,9 +3154,11 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
       failed.insert(em->failedStartups.begin(), em->failedStartups.end());
       errors = errors || !em->errors.empty() || em->hiddenErrors;
     }
+    std::map<std::string, const Ty*> open; // (those that an error leaves without one, which a compile server's next build asks about again)
     for (auto& [name, lambda] : sh.closureCalls)
       if (!sh.definedIn.count(name))
       {
+        open.emplace(name, lambda);
         std::string writer;
         if (auto recorded = sh.closureWriters.find(lambda); recorded != sh.closureWriters.end())
           writer = recorded->second.writtenIn;
@@ -3167,6 +3169,8 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
         e.error(lambda->decl, "the call operator of a lambda written in " + (writer.empty() ? std::string("a function never emitted") : writer) +
                                   " is used, but it was never emitted (" + name + ")");
       }
+    if (keep)
+      sh.closureCalls = std::move(open);
   }
   // The errors, in the same order in every run.
   for (auto& em : emitters)
@@ -4428,6 +4432,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   sh.laidOutNow.clear();
   sh.closureOfOther.clear();
   sh.objectsOfOthers.clear();
+  std::erase_if(sh.closureCalls, [&](const auto& call) { return sh.definedIn.count(call.first) != 0; }); // (settled: generateLLVM's)
   const std::map<std::string, Instantiation> takenOver = std::exchange(session.takenOver, {}); // (among unreached: dropped, and made of these)
   ++sh.debugGeneration; // (--debug-info's types are made again as this build names them)
   sh.debugGlobalsRemade.clear();
@@ -5598,10 +5603,10 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   // code names now: a new body's are new declarations, whose functions and instances are made by their first use.
   std::unordered_set<const Decl*> goneBodies(replaced.begin(), replaced.end());
   goneBodies.insert(removed.begin(), removed.end());
-  // (and the lambdas written in no function that the edit replaced, in the initializer of a variable or in a data member's default, or
-  // took out with their variable, their data member or the function whose default argument they are: their closures, and the functions
-  // that what their bodies declare belongs to, LambdaExpr::ownFunction; spec
-  // kpp/server_lambda_that_is_a_default_edited_is_incremental)
+  // (and the lambdas written in no function that the edit replaced, in the initializer of a variable, a data member's default or an
+  // alias's type, or took out with what they are written in, a variable, a data member, a signature, a default argument: their closures,
+  // and the functions that what their bodies declare belongs to, LambdaExpr::ownFunction; specs
+  // kpp/server_lambda_that_is_a_default_edited_is_incremental, kpp/server_lambda_that_only_its_type_makes_follows_its_edits)
   bool lambdasGo = false;
   auto lambdaGoes = [&](const Decl* own) { lambdasGo = (own && goneBodies.insert(own).second) || lambdasGo; };
   auto lambdasOf = [&](Node* n)
@@ -5674,6 +5679,10 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
   };
   GoneDecls goneDeclIn;
   auto goneDecl = [&](const Decl* d) { return goneDeclOf(d, goneDeclIn); };
+  // (and those in a body replaced whose call operators that function's emission did not make, Shared::OwnOperator::unmade: the new body's
+  // has its own, mostly of the same name)
+  for (const auto& [closure, own] : sh.ownCallOperators)
+    lambdasGo = lambdasGo || (own.unmade && goneDecl(closure->decl));
   // An instance made for the closure of a lambda whose writer is emitted again with a new body (`applyTo<closure>`):
   // the old lambda's, which no one calls now; dropped, not emitted again (the new lambda's instance is
   // made by its first use). Not a writer emitted again with the body it had (sameClosures).
@@ -7766,6 +7775,7 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
       }
     }
   }
+  std::erase_if(sh.closureCalls, [&](const auto& call) { return goneLambda(call.second) || oldClosure(call.second); });
   // Level by level as the build emitted them: the functions of depth d with the first uses those of
   // depth d - 1 asked for, after all of those (a closure's call operator goes to the function that
   // uses it first, as the build decided it level by level).
@@ -7808,7 +7818,12 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
           e.checkLayoutAssert(a);
           checked = true;
         }
-      if (!checked)
+      // And the call operators that code emitted now calls and no code's emission made, as in a build from scratch. Until 2026-12-30 the
+      // first call of an `F()(n)`, F = decltype([](i32 n) { ... }), put in by an edit did not build ("clang rejected module"; spec
+      // kpp/server_first_call_of_a_lambda_that_only_its_type_makes).
+      const size_t unmade = checked ? 0 : emitUnmadeOperators(sh, emitters);
+      out.emittedAgain += unmade;
+      if (!checked && !unmade)
         break;
       collectNextLevel(emitters, level);
       continue;
@@ -7932,11 +7947,12 @@ static CodegenResult rebuildModules(CodegenSession& session, const std::vector<F
     if (depth == 0)
       for (const Ty* t : ownOperators)
       {
-        std::vector<std::pair<Decl*, const Ty*>> instance = sh.ownCallOperators.at(t);
+        const Shared::OwnOperator own = sh.ownCallOperators.at(t);
         bool emitted = false;
         try
         {
-          emitted = emitters[0]->emitOwnCallOperator(t, instance, emitters[0]->lambdaOf(t));
+          emitted = own.unmade ? emitters[0]->emitUnmadeCallOperator(t)
+                               : emitters[0]->emitOwnCallOperator(t, own.instance, emitters[0]->lambdaOf(t));
         }
         catch (Emitter::Unsupported&)
         {

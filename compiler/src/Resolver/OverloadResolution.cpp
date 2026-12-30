@@ -5050,6 +5050,8 @@ auto GlobalScope::Impl::walkInSignature(Node* written, const TypeContext& ctx, N
   Expr* const typed = e ? copier.expression(e) : nullptr;
   copy = e ? static_cast<Node*>(typed) : copier.typeAlone(static_cast<Type*>(written));
   indexCopy(copier, copy, ctx.scope, ctx.subst); // (the classes its lambdas declare)
+  if (copier.holdsLambda)
+    noteSignatureLambdas(written, copy);
   ResolveStats scratch;
   Walker probe(*this, scratch, localsOf(ctx), *tokens, text);
   probe.file = f ? f->file : nullptr;
