@@ -606,6 +606,9 @@ int compile(int argc, char** argv)
   // (--verify-incremental's build from scratch reads every file.) Such a text is copied for a build in full alone
   // (takeKeptTexts): an incremental one takes none, and the game's are 48 MB in 4,600 files.
   const Build* last = servingBuild() && !replayDisabled() && options.convertDir.empty() && !options.packages && keptBuild ? keptBuild.get() : nullptr;
+  std::optional<LoopThreads::Scope> loopThreadsKept; // (from here on, for the loops of a build after an edit: Parallel.hpp)
+  if (last)
+    loopThreadsKept.emplace(loopThreads);
   // Each file's place in the kept build's list, size_t(-1) for one that joined the program since: that one and the ones that left it
   // move those after them.
   const std::vector<size_t> keptAt = last ? placesIn(paths, last->files, last->stamps.size()) : std::vector<size_t>(paths.size(), size_t(-1));
