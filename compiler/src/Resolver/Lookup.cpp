@@ -2328,6 +2328,12 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
       via = viaFound ? sameNameTogether(via, one, depth) : one;
       viaFound = true;
     }
+    // Converting C++, which compiles, what the level itself declares is what C++ finds: a directive that brings another entity of
+    // the name is a source file's that C++ does not read here, as the conversion reads all of them at once. (Functions are one
+    // overload set, C++ taking all of them where it reads the directive.)
+    if (ownFound && viaFound && converting)
+      if (const Decl* entity = throughUsing(own.decl, depth); entity && entity->kind != NodeKind::FunctionDecl)
+        return withListed(s, own);
     if (ownFound && viaFound)
       return withListed(s, sameNameTogether(own, via, depth));
     if (ownFound)

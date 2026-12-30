@@ -1,0 +1,8 @@
+namespace units
+{
+  struct Length { i32 millimetres; };
+}
+using Length = units::Length;
+
+i32 rounded(Length l) { return (l.millimetres + 500) / 1000; }
+i32 rounded(f64 metres) { return i32(metres + 0.5); }

@@ -1,0 +1,11 @@
+namespace physics
+{
+  struct Length { f64 metres; };
+}
+private using namespace physics;
+
+i32 physics::run()
+{
+  physics::Length length{2.5};
+  return i32(length.metres * 2);
+}
