@@ -1820,6 +1820,10 @@
   bool rechecking = false; // an instance checked again counts as the resolve's (step 4)
   void addInstanceStats(const ResolveStats& s, const void* owner = nullptr)
   {
+    // (Until 2026-12-30 a quiet compile server, whose report nobody sees, kept each one's too, and added them all up after an edit that
+    // typed an instance anew.)
+    if (!countingStatistics)
+      return;
     // (the copy a compile server keeps is made before the lock: copying the statistics' maps under
     // it made a server's resolve 3 times as long at 32 threads, the instance checks waiting in line)
     std::unique_ptr<ResolveStats> kept = recordingDependencies ? std::make_unique<ResolveStats>(s) : nullptr;

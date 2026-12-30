@@ -711,6 +711,9 @@ public:
   // Whether the resolve records them (before resolveAll; a compile server's builds do).
   static void recordDependencies(bool on);
   static bool recordsDependencies();
+  // Whether what the walks count is read by anybody (statisticsRead): each instance's walk adds its statistics to the total then, and a
+  // compile server keeps them (before the index, as recordDependencies).
+  static void countStatistics(bool on);
 
   // What the walks and checks that a compile server's edit does again decided anew of what others have, who read no change themselves:
   // the type that a declaration's walk gives it (`auto limit = count();`), an answer the evaluator got from a body as its walk had
