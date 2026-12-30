@@ -158,8 +158,8 @@
     // The functions whose bodies this build replaced (changedBodies holds their readers too, emitted again with the bodies they
     // had): their lambdas' closures are new types, what was made for the old ones goes (rebuildLLVM).
     std::vector<FunctionDecl*> replacedBodies;
-    // And the lambdas of the initializers that it replaced, a variable's or a data member's default: each one's closure, and the
-    // function that what its body declares belongs to (LambdaExpr::ownFunction).
+    // And the lambdas written in no function that it replaced or took out, in an initializer, a type or a signature
+    // (remapKeptFile): each one's closure, and the function that what its body declares belongs to (LambdaExpr::ownFunction).
     std::vector<const Decl*> replacedLambdas;
     // What a build knows of the program's declarations that an edit of functions' bodies alone leaves as it is (incrementalBuild), asked
     // once (runCodegen; until 2026-12-30 at every build, 4 of the 130 ms that such an edit took in a program of 4,600 files). The program's
