@@ -817,7 +817,7 @@ std::string writtenText(Node* root, const std::function<void(const QualifiedName
       {
         auto* u = static_cast<UnaryExpr*>(n);
         number(u->op);
-        number((u->isKeyword ? 1u : 0u) + (u->postfix ? 2u : 0u));
+        number((u->isKeyword ? 1u : 0u) + (u->postfix ? 2u : 0u) + (u->ofOffsetof ? 4u : 0u));
         break;
       }
       case NodeKind::BinaryExpr: number(static_cast<BinaryExpr*>(n)->op); number(static_cast<BinaryExpr*>(n)->isKeyword ? 1 : 0); break;

@@ -2621,6 +2621,12 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
     // the built-in address where the class has none, whose result is a pointer to it. A class only
     // declared has no member: its object's address is the built-in one, as C++ takes an incomplete
     // class's ([expr.unary.op] 6; Unreal's `&SavePackageData->SavePackageContext`).
+    if (u->ofOffsetof)
+    {
+      Restore offsetofRestore(offsetofMember);
+      offsetofMember = u->operand;
+      return {lvalue(u->operand), u->ty};
+    }
     const Ty* ot = u->operand->ty ? types.stripRef(u->operand->ty) : nullptr;
     if (ot && isClass(ot))
     {

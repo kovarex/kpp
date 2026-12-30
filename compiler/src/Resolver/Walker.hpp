@@ -2725,6 +2725,10 @@
 
     const Ty* typeOfUnaryOperator(UnaryExpr* u, OperatorCall& call, FunctionDecl*& callee, bool& member);
 
+    // The `&` of an offsetof (u->ofOffsetof): an error where its path leaves the object, through a reference, a pointer's
+    // subscript or a class's operator[]: what is there has no offset in it.
+    void checkOffsetofPath(const UnaryExpr* u);
+
     // Why C++ has no built-in operator op for operands of the types l and r (r null: a unary operator; ++ and -- prefix or
     // postfix alike), in an error's words, or empty where it has one ([over.built], [expr.unary.op] to [expr.ass]): `-p`
     // of a pointer, `f % 2` and `f << 1` of a floating f, `nullptr < nullptr`, `b <=> 1` of a bool b, `p += 1.5`. Empty

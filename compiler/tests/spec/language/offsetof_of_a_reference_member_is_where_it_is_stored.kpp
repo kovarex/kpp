@@ -1,0 +1,72 @@
+// spec: offsetof of a member that is a reference is the offset of the reference itself, where the object stores it, in running code as in a constant: of a class, of a member's member, of a base, of an array's element whose index is no constant, of a reference to an array and in a template; a class's own operator& has no part in it
+// found: offsetof(Holder, reference) in running code read the reference at that offset of address 0 and crashed (movq 0x100, %r11), while the constant was right
+class Holder
+{
+public:
+  i64 first = 1;
+  i32 value = 7;
+  i32& reference = this.value;
+  i32 last = 3;
+};
+
+class Derived : public Holder
+{
+public:
+  i32 own = 2;
+};
+
+class Outer
+{
+public:
+  i64 before = 0;
+  Holder inner;
+  Holder several[3];
+};
+
+class Whole
+{
+public:
+  i32 numbers[3];
+  i32 (&all)[3] = this.numbers;
+};
+
+class Addressed
+{
+public:
+  i32* pointer = nullptr;
+
+  i32 operator&() { return *this.pointer; }
+};
+
+class HoldsAddressed
+{
+public:
+  i64 first = 1;
+  Addressed addressed;
+};
+
+static_assert(offsetof(Holder, reference) == 16);
+static_assert(offsetof(Outer, inner.reference) == 24);
+static_assert(offsetof(Derived, reference) == 16);
+static_assert(offsetof(HoldsAddressed, addressed) == 8);
+
+template <typename T>
+usize referenceIn()
+{
+  return offsetof(T, reference);
+}
+
+usize referenceOf(i32 index) { return offsetof(Outer, several[index].reference); }
+
+i32 main()
+{
+  std::println(offsetof(Holder, last), " ", offsetof(Holder, reference));
+  std::println(offsetof(Outer, inner.reference), " ", offsetof(Derived, reference), " ", referenceIn<Derived>());
+  std::println(referenceOf(2) - referenceOf(0) == 2 * sizeof(Holder));
+  std::println(offsetof(Whole, all), " ", offsetof(HoldsAddressed, addressed));
+  Holder holder;
+  i32 other = 9;
+  *(i32**)((char*)&holder + offsetof(Holder, reference)) = &other;
+  std::println(holder.reference);
+  return 0;
+}

@@ -11304,6 +11304,7 @@ namespace
       address->op = uint32_t(P::Amp);
       address->isKeyword = false;
       address->postfix = false;
+      address->ofOffsetof = true;
       address->operand = path;
       BuiltinType* size = node<BuiltinType>(start);
       size->keyword = Kw::int_;

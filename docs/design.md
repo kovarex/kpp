@@ -850,6 +850,10 @@ re2, a vendor's SDK) gets a thin C interface or a port.
   of its own, its alignment counts, and its elements are the union's storage from its start and what follows the
   union; sizeof of a `[0]` one is 0 and a range-for over it takes no element. Alone in a union it is an error (C++
   makes that union one of no size, where every kpp object has one), and so is a member length that is no constant.
+- **offsetof of a reference.** `offsetof(T, member)` of a member that is a reference is the offset of the reference itself,
+  where the object stores it, in running code as in a constant. A path that goes through a reference, a pointer's
+  subscript or a class's `operator[]` (`offsetof(T, reference.x)`) leaves the object and is an error. A class's own
+  `operator&` has no part in offsetof.
 - **Zero-length arrays.** `T[0]` (the extension clang and g++ take) is a type of its own, neither `T[]` nor any
   `T[N]`: `isSame<T[0], T[]>` is false, a partial specialization or overload for `T[]` does not take it while one for
   `T[0]` does, and `T[N]` deduces no N from it. Its traits are clang's builtins' (which libc++'s std traits are): an

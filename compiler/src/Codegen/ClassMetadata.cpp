@@ -3409,7 +3409,7 @@ auto codegen::Emitter::memberObject(const Ty* classTy, Decl* d, const std::strin
   const Ty* ft = fieldTypeIn(classTy, d, e);
   if (!ft)
     ft = d->kind == NodeKind::VariableDecl ? declType(d) : nullptr;
-  if (ft && ft->isReference())
+  if (ft && ft->isReference() && e != offsetofMember)
   {
     std::string referenced = newTemp();
     fn += "  " + referenced + " = load ptr, ptr " + addr + alignedAccess(addr, types.pointer(types.voidType()), e) + "\n";

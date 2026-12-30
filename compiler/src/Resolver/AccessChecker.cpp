@@ -3253,7 +3253,7 @@ auto GlobalScope::Impl::constMemberOffset(Expr* e, const TypeContext& ctx, int d
     Scope* in = field->parent && field->parent->kind == NodeKind::ClassDecl ? field->parent->ownScope : nullptr;
     Subst s = memberSubst(current, in, depth + 1); // a base's member: that base's arguments
     const Ty* ft = declaredTypeOf(field, s.empty() ? nullptr : &s, depth + 1);
-    if (!ft || !ft->isKnown())
+    if (!ft || !ft->isKnown() || (i > 0 && ft->isReference())) // (what a reference refers to has no offset in the T)
       return std::nullopt;
     current = types.unqualified(types.stripRef(ft));
   }

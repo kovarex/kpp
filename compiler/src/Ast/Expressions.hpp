@@ -70,7 +70,9 @@ struct MemberExpr : Expr { Expr* base; QualifiedName member; P op; uint8_t objec
 // rewrittenReversed: given the operands the other way round (`id != n` as `!(n == id)`, `m < two` as `0 < (two <=> m)`,
 // `O1 == P0` as `P0 == O1`).
 enum class OperatorCall : uint8_t { Undecided, Builtin, Function, Rewritten };
-struct UnaryExpr : Expr { Expr* operand; uint32_t op; bool isKeyword : 1; bool postfix : 1; bool implicitThis : 1 = false; OperatorCall call = OperatorCall::Undecided; bool calleeMember = false; FunctionDecl* callee = nullptr; };
+// ofOffsetof: the `&` of what the parser reads offsetof(T, member) as: the place of the member itself, one that is a
+// reference too (where it is stored, not what it refers to), and never a class's own operator&.
+struct UnaryExpr : Expr { Expr* operand; uint32_t op; bool isKeyword : 1; bool postfix : 1; bool implicitThis : 1 = false; bool ofOffsetof : 1 = false; OperatorCall call = OperatorCall::Undecided; bool calleeMember = false; FunctionDecl* callee = nullptr; };
 // called: `(o.*p)(args)`, `(q->*p)(args)`, a .* or ->* that is a call's callee, the one use C++ allows the access of a
 // member function ([expr.mptr.oper] 6; the parser's).
 struct BinaryExpr : Expr { Expr* lhs; Expr* rhs; uint32_t op; bool isKeyword; OperatorCall call = OperatorCall::Undecided; bool calleeMember : 1 = false; bool called : 1 = false; bool rewrittenReversed : 1 = false; FunctionDecl* callee = nullptr; };

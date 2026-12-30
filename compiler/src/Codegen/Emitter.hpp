@@ -277,6 +277,7 @@ namespace codegen
     // The last scalar assignment emitted and the place it stored to: an assignment used as an
     // lvalue (`int& r = (a[i++] = v);`) is that place, its left operand not evaluated again.
     const BinaryExpr* assignedAt = nullptr;
+    const Expr* offsetofMember = nullptr; // the member offsetof names, whose place is its own if it is a reference (memberObject)
     std::string assignedPlace;
     const FoldExpr* foldAssignedAt = nullptr; // the fold of assignments just emitted and the object it gives (lvalue)
     std::string foldAssignedPlace;

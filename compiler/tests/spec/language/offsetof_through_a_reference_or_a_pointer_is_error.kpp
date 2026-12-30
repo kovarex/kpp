@@ -1,0 +1,45 @@
+// spec: an offsetof whose path leaves the object is an error: through a member that is a reference, through a pointer's subscript, through a class's operator[]; in running code, in a constant and in a template's instance
+// found: offsetof(Holder, reference.y) read the reference at its offset from address 0 and crashed, and as a constant was the reference's offset plus y's, silently; items[2] of a pointer or a Vector crashed too
+// error: offsetof_through_a_reference_or_a_pointer_is_error.kpp:30: error: offsetof through a reference (Point&): what it gives is not in the object, so it has no offset there
+// error: offsetof_through_a_reference_or_a_pointer_is_error.kpp:35: error: offsetof through a reference (Point&): what it gives is not in the object, so it has no offset there
+// error: offsetof_through_a_reference_or_a_pointer_is_error.kpp:40: error: offsetof through a reference (Point&): what it gives is not in the object, so it has no offset there
+// error: offsetof_through_a_reference_or_a_pointer_is_error.kpp:41: error: offsetof through a pointer (int32*): what it gives is not in the object, so it has no offset there
+// error: offsetof_through_a_reference_or_a_pointer_is_error.kpp:42: error: offsetof through a class's operator[] (std::Vector<int32>): what it gives is not in the object, so it has no offset there
+// error: offsetof_through_a_reference_or_a_pointer_is_error.kpp:43: error: offsetof through a reference (int32[3]&): what it gives is not in the object, so it has no offset there
+class Point
+{
+public:
+  i32 x = 0;
+  i32 y = 0;
+};
+
+class Holder
+{
+public:
+  Point value;
+  Point& reference = this.value;
+  i32* items = nullptr;
+  std::Vector<i32> list;
+  i32 numbers[3];
+  i32 (&all)[3] = this.numbers;
+};
+
+template <typename T>
+usize throughReference()
+{
+  return offsetof(T, reference.y);
+}
+
+usize inTemplate() { return throughReference<Holder>(); }
+
+constexpr usize CONSTANT = offsetof(Holder, reference.y);
+
+i32 main()
+{
+  std::println(CONSTANT, " ", inTemplate());
+  std::println(offsetof(Holder, reference.y));
+  std::println(offsetof(Holder, items[2]));
+  std::println(offsetof(Holder, list[2]));
+  std::println(offsetof(Holder, all[1]));
+  return 0;
+}

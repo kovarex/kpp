@@ -20987,6 +20987,33 @@ auto GlobalScope::Impl::Walker::typeOfUnary(UnaryExpr* u) -> const Ty*
   return t;
 }
 
+auto GlobalScope::Impl::Walker::checkOffsetofPath(const UnaryExpr* u) -> void
+{
+  for (const Expr* step = u->operand; step;)
+  {
+    const bool index = step->kind == NodeKind::IndexExpr;
+    if (!index && step->kind != NodeKind::MemberExpr)
+      return;
+    const Expr* base = index ? static_cast<const IndexExpr*>(step)->base : static_cast<const MemberExpr*>(step)->base;
+    if (!base || base->kind == NodeKind::CastExpr) // (the T at address 0)
+      return;
+    const Ty* t = base->ty;
+    const Ty* object = t && t->isKnown() ? types.unqualified(types.stripRef(t)) : nullptr;
+    const char* outside = !object                                    ? nullptr
+                          : t->isReference() && base->kind == NodeKind::MemberExpr ? "a reference" // (an array's element is typed as one)
+                          : index && object->kind == TyKind::Pointer ? "a pointer"
+                          : index && object->kind == TyKind::Class   ? "a class's operator[]"
+                                                                     : nullptr;
+    if (outside)
+    {
+      reportTextError(u->token, "offsetof through " + std::string(outside) + " (" + types.toString(t, &symbols) +
+                                  "): what it gives is not in the object, so it has no offset there");
+      return;
+    }
+    step = base;
+  }
+}
+
 auto GlobalScope::Impl::Walker::typeOfUnaryOperator(UnaryExpr* u, OperatorCall& call, FunctionDecl*& callee, bool& member) -> const Ty*
 {
   PatternScope pattern(*this, !u->isKeyword && P(u->op) == P::Ellipsis && u->postfix);
@@ -21033,6 +21060,8 @@ auto GlobalScope::Impl::Walker::typeOfUnaryOperator(UnaryExpr* u, OperatorCall& 
           d && d->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(d)->bitfield && !(d->flags & DF_Static) && !static_cast<VariableDecl*>(d)->name.empty())
         reportTextError(u->token, "the address of the bit-field " + std::string(symbols.name(static_cast<VariableDecl*>(d)->name.last().symbol)) +
                                       ": a bit-field has no address of its own, nor an offset offsetof gives (C++ refuses both, [expr.unary.op] 3)");
+    if (u->ofOffsetof)
+      checkOffsetofPath(u);
   }
   if (op == P::Ellipsis)
     return t;
@@ -21103,7 +21132,7 @@ auto GlobalScope::Impl::Walker::typeOfUnaryOperator(UnaryExpr* u, OperatorCall& 
     // gives T**), the built-in address only where the class has none.
     if (op == P::Amp)
     {
-      if (!types.isDependent(s))
+      if (!types.isDependent(s) && !u->ofOffsetof)
         if (const Ty* r = overloadedOperator(op, t, nullptr, u->token, 1, false, argumentType(u->operand, t, types)))
         {
           call = operatorCall;
