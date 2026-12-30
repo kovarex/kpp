@@ -1,0 +1,97 @@
+// spec: a friend that a class defines is another function than the class's own one of its name and parameters, a static one or an operator whose object the parameters do not show ([class.friend] 6)
+// found 2026-12-30: beside the friend's cure for Lyra; in a class template and for templates both calls ran the one that was emitted first, silently; in a plain class it was an error
+i32 count = 0;
+i32 next() { return ++count; }
+
+// (a loop and a global counter: nothing here is computed by the compiler)
+template <typename T> struct Box
+{
+  T v = 1;
+  static i32 weigh(const Box& b)
+  {
+    i32 sum = 0;
+    for (i32 i = 0; i < b.v; ++i)
+      sum += next();
+    return sum * 10;
+  }
+  friend i32 weigh(const Box& b)
+  {
+    i32 sum = 0;
+    for (i32 i = 0; i < b.v; ++i)
+      sum += next();
+    return sum;
+  }
+  static i32 seen(const Box& b)
+  {
+    static i32 calls = 0;
+    for (i32 i = 0; i < b.v; ++i)
+      calls += next() * 0 + 1;
+    return calls;
+  }
+  friend i32 seen(const Box& b)
+  {
+    static i32 calls = 100;
+    for (i32 i = 0; i < b.v; ++i)
+      calls += next() * 0 + 1;
+    return calls;
+  }
+};
+
+template <typename T> struct Vec
+{
+  T x = 0;
+  Vec operator-(const Vec& other)
+  {
+    Vec r;
+    for (i32 i = 0; i < 3; ++i)
+      r.x += this.x - other.x + next() * 0;
+    return r;
+  }
+  friend Vec operator-(const Vec& a)
+  {
+    Vec r;
+    for (i32 i = 0; i < 3; ++i)
+      r.x -= a.x + next() * 0;
+    return r;
+  }
+};
+
+struct Plain
+{
+  i32 v = 4;
+  static i32 weigh(const Plain& p) { return p.v * 10 + next() * 0; }
+  friend i32 weigh(const Plain& p) { return p.v + next() * 0; }
+  template <typename T> static i32 add(const Plain& p, T by)
+  {
+    i32 sum = 0;
+    for (i32 i = 0; i < p.v; ++i)
+      sum += next() * 0 + i32(by);
+    return sum * 10;
+  }
+  template <typename T> friend i32 add(const Plain& p, T by)
+  {
+    i32 sum = 0;
+    for (i32 i = 0; i < p.v; ++i)
+      sum += next() * 0 + i32(by);
+    return sum;
+  }
+};
+
+i32 main()
+{
+  Box<i64> b;
+  b.v = next() + 2;
+  const i32 first = weigh(b), second = Box<i64>::weigh(b);
+  std::println("", first, " ", second);
+  const i32 a1 = seen(b), a2 = Box<i64>::seen(b), a3 = seen(b), a4 = Box<i64>::seen(b);
+  std::println("", a1, " ", a2, " ", a3, " ", a4);
+  Vec<i64> x, y;
+  x.x = next() * 0 + 7;
+  y.x = next() * 0 + 2;
+  const Vec<i64> d = x - y, n = -x;
+  std::println("", d.x, " ", n.x);
+  Plain p;
+  std::println("", weigh(p), " ", Plain::weigh(p), " ", p.weigh(p));
+  std::println("", add(p, 2), " ", Plain::add(p, 2));
+  return 0;
+}

@@ -223,7 +223,11 @@ auto codegen::Emitter::computeFunctionName(FunctionDecl* f, const TemplateArgs& 
   // (a literal operator's name, `operator""_km`, has quotes, which an LLVM name escapes)
   for (size_t at = 0; (at = q.find('"', at)) != std::string::npos; at += 3)
     q.replace(at, 1, "\\22");
-  return "@\"" + q + "(" + params + ")" + qualifiersOf(f) + "\"";
+  // A friend that its class defines is none of its members: one of them may have its name and its parameters, a static function or one whose
+  // object the parameters do not show, as `Vec operator-(const Vec& other)` beside `friend Vec operator-(const Vec& a)`. (Until 2026-12-30 both
+  // had one symbol: in a class template both calls ran the one that was emitted first, silently.)
+  const bool hiddenFriend = (f->flags & DF_Friend) && (f->flags & DF_Static) && !debuggerNamesNow;
+  return "@\"" + q + "(" + params + ")" + qualifiersOf(f) + (hiddenFriend ? " friend" : "") + "\"";
 }
 
 auto codegen::Emitter::signatureMark(FunctionDecl* f) -> const std::string&

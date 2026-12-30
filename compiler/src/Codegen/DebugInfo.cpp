@@ -1340,8 +1340,8 @@ auto codegen::foldedDebugName(std::string_view irName) -> std::string
     name.remove_prefix(1);
   if (name.size() >= 2 && name.front() == '"' && name.back() == '"')
     name = name.substr(1, name.size() - 2);
-  // Its parameters left out, and a member's qualifiers after them (computeFunctionName's order).
-  for (std::string_view qualifier : {" &&", " &", " volatile", " const"})
+  // Its parameters left out, and a member's qualifiers and a friend's mark after them (computeFunctionName's order).
+  for (std::string_view qualifier : {" friend", " &&", " &", " volatile", " const"})
     if (name.ends_with(qualifier))
       name.remove_suffix(qualifier.size());
   if (name.ends_with(')'))
