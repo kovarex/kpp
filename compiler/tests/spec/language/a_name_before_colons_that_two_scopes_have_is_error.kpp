@@ -1,0 +1,192 @@
+// spec: a name before `::` that two using-directives, a directive and the scope's own names, or two bases of a class have as two scopes is ambiguous, whether both of them have the name after it or one alone, as a qualified name's last one is ([basic.lookup.qual] 1, [namespace.udir] 6, [class.member.lookup] 6): of a variable, a type, a template and a constant, in a template's code, in a definition outside its class, in a using-directive, a using-declaration, a namespace's alias and a friend declaration; aliases of two types are two names, those of two instances of one template too
+// found 2026-12-29: the shape is a large converted program's (`variables::` where another file has a namespace of the name inside one that the function's second using-directive names); kpp looked the rest of the name up in one of the two: of 895 programs of such shapes that a table wrote it took 640 that clang and g++ refuse, without a word
+// error: a_name_before_colons_that_two_scopes_have_is_error.kpp:71: error: 'knobs' is ambiguous: the one declared at
+// error: a_name_before_colons_that_two_scopes_have_is_error.kpp:72: error: 'knobs' is ambiguous: the one declared at
+// error: a_name_before_colons_that_two_scopes_have_is_error.kpp:73: error: 'knobs' is ambiguous: the one declared at
+// error: a_name_before_colons_that_two_scopes_have_is_error.kpp:74: error: 'Dial' is ambiguous: the one declared at
+// error: a_name_before_colons_that_two_scopes_have_is_error.kpp:75: error: 'Gear' is ambiguous: the one declared at
+// error: a_name_before_colons_that_two_scopes_have_is_error.kpp:76: error: 'Kind' is ambiguous: the one declared at
+// error: a_name_before_colons_that_two_scopes_have_is_error.kpp:77: error: 'Row' is ambiguous: the one declared at
+// error: a_name_before_colons_that_two_scopes_have_is_error.kpp:85: error: 'Dial' is ambiguous: the one declared at
+// error: a_name_before_colons_that_two_scopes_have_is_error.kpp:86: error: 'Gear' is ambiguous: the one declared at
+// error: a_name_before_colons_that_two_scopes_have_is_error.kpp:87: error: 'Dial' is ambiguous: the one declared at
+// error: a_name_before_colons_that_two_scopes_have_is_error.kpp:96: error: 'Dial' is ambiguous: the one declared at
+// error: a_name_before_colons_that_two_scopes_have_is_error.kpp:102: error: 'app::knobs' is ambiguous: the one declared at
+// error: a_name_before_colons_that_two_scopes_have_is_error.kpp:110: error: 'knobs' is ambiguous: the one declared at
+// error: a_name_before_colons_that_two_scopes_have_is_error.kpp:113: error: 'knobs' is ambiguous: the one declared at
+// error: a_name_before_colons_that_two_scopes_have_is_error.kpp:116: error: 'knobs' is ambiguous: the one declared at
+// error: a_name_before_colons_that_two_scopes_have_is_error.kpp:135: error: the member In is ambiguous: both bases First and Second have one
+// error: a_name_before_colons_that_two_scopes_have_is_error.kpp:145: error: the member In is ambiguous: both bases Side<i8> and Side<i16> have one
+// error: a_name_before_colons_that_two_scopes_have_is_error.kpp:149: error: the member In is ambiguous: both bases Side<i32> and Side<i64> have one (in T = int32)
+// error: a_name_before_colons_that_two_scopes_have_is_error.kpp:153: error: the member In is ambiguous: both bases First and Second have one
+// error: a_name_before_colons_that_two_scopes_have_is_error.kpp:154: error: the member State is ambiguous: both bases First and Second have one
+// error: a_name_before_colons_that_two_scopes_have_is_error.kpp:155: error: the member Row is ambiguous: both bases First and Second have one
+// error: a_name_before_colons_that_two_scopes_have_is_error.kpp:156: error: the member In is ambiguous: both bases Side<i8> and Side<i16> have one
+// error: a_name_before_colons_that_two_scopes_have_is_error.kpp:157: error: the member State is ambiguous: both bases Side<i8> and Side<i16> have one
+// error: a_name_before_colons_that_two_scopes_have_is_error.kpp:158: error: the member Row is ambiguous: both bases Side<i8> and Side<i16> have one
+// error: a_name_before_colons_that_two_scopes_have_is_error.kpp:174: error: 'teeth' is ambiguous: the one declared at
+// error: a_name_before_colons_that_two_scopes_have_is_error.kpp:179: error: 'knobs' is ambiguous: the one declared at
+// error: a_name_before_colons_that_two_scopes_have_is_error.kpp:180: error: 'Dial' is ambiguous: the one declared at
+// error: a_name_before_colons_that_two_scopes_have_is_error.kpp:181: error: 'Dial' is ambiguous: the one declared at
+// error: a_name_before_colons_that_two_scopes_have_is_error.kpp:182: error: 'Gear' is ambiguous: the one declared at
+// error: a_name_before_colons_that_two_scopes_have_is_error.kpp:185: error: 'Dial' is ambiguous: the one declared at
+template <i32 N> struct Num { static constexpr i32 value = N; };
+template <typename T> struct Cells { static constexpr i32 SIZE = sizeof(T); };
+
+namespace sound
+{
+  namespace knobs
+  {
+    i32 volume = 1;
+    struct Level { i32 v = 1; };
+    template <typename T> struct Cell { T v = {}; };
+    i32 later();
+  }
+  struct Dial { static constexpr i32 LIMIT = 10; static i32 turn(); static i32 turns; };
+  template <typename T> struct Gear { static constexpr i32 TEETH = sizeof(T); struct Wheel { static constexpr i32 SPOKES = 6; }; static i32 turn(); };
+  enum class Kind : u8 { Soft, Loud };
+  using Row = Cells<i8>;
+}
+namespace front
+{
+  namespace knobs
+  {
+    i32 volume = 2;
+  }
+  struct Dial { static constexpr i32 LIMIT = 20; static i32 turn(); static i32 turns; };
+  template <typename T> struct Gear { static constexpr i32 TEETH = 2 * sizeof(T); struct Wheel { static constexpr i32 SPOKES = 7; }; static i32 turn(); };
+  enum class Kind : u8 { Loud, Soft };
+  using Row = Cells<i16>;
+}
+namespace app
+{
+  using namespace sound;
+  using namespace front;
+}
+
+i32 inFunction()
+{
+  using namespace sound;
+  using namespace front;
+  i32 sum = knobs::volume;
+  knobs::Level level;
+  knobs::Cell<i8> cell;
+  sum += Dial::LIMIT;
+  sum += Num<Gear<i8>::TEETH>::value;
+  sum += i32(Kind::Soft);
+  sum += Row::SIZE;
+  return sum + level.v + cell.v;
+}
+
+i32 behindClass()
+{
+  using namespace sound;
+  using namespace front;
+  i32 sum = Dial::turn();
+  sum += Gear<i32>::Wheel::SPOKES;
+  sum += i32(requires { Dial::turn(); });
+  return sum;
+}
+
+template <typename T> i32 inTemplate()
+{
+  using namespace sound;
+  {
+    using namespace front;
+    return Dial::LIMIT + i32(sizeof(T));
+  }
+}
+
+i32 throughNamespace()
+{
+  return app::knobs::volume;
+}
+
+i32 declarations()
+{
+  using namespace sound;
+  using namespace front;
+  {
+    using namespace knobs;
+  }
+  {
+    using knobs::volume;
+  }
+  {
+    namespace dials = knobs;
+  }
+  return 0;
+}
+
+struct First
+{
+  struct In { static constexpr i32 V = 1; };
+  enum class State { On = 1 };
+  using Row = Cells<i8>;
+};
+struct Second
+{
+  struct In { static constexpr i32 V = 2; };
+  enum class State { On = 2 };
+  using Row = Cells<i16>;
+};
+struct Both : First, Second
+{
+  i32 bare() const { return In::V; }
+};
+template <typename T> struct Side
+{
+  struct In { static constexpr i32 V = sizeof(T); };
+  enum class State { On = sizeof(T) };
+  using Row = Cells<T>;
+};
+struct Sides : Side<i8>, Side<i16>
+{
+  i32 bare() const { return In::V; }
+};
+template <typename T> struct Mixed : Side<T>, Side<i64>
+{
+  i32 own() const { return This::In::V; }
+};
+i32 ofBases()
+{
+  i32 sum = Both::In::V;
+  sum += i32(Both::State::On);
+  sum += Both::Row::SIZE;
+  sum += Num<Sides::In::V>::value;
+  sum += i32(Sides::State::On);
+  sum += Sides::Row::SIZE;
+  return sum;
+}
+i32 ofInstance()
+{
+  return Mixed<i32>().own();
+}
+
+namespace teeth { constexpr i32 COUNT = 9; }
+namespace gear
+{
+  namespace teeth { constexpr i32 COUNT = 8; }
+}
+using namespace gear;
+i32 besideItsOwn()
+{
+  return teeth::COUNT;
+}
+
+using namespace sound;
+using namespace front;
+i32 knobs::later() { return 3; }
+i32 Dial::turn() { return 3; }
+i32 Dial::turns = 3;
+template <typename T> i32 Gear<T>::turn() { return 3; }
+class Safe
+{
+  friend i32 Dial::turn();
+  i32 held = 5;
+};
+
+i32 main()
+{
+  return inFunction() + behindClass() + inTemplate<i8>() + throughNamespace() + declarations() + ofBases() + ofInstance() + besideItsOwn();
+}
