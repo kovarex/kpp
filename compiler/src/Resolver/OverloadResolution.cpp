@@ -2738,6 +2738,12 @@ auto GlobalScope::Impl::listTargetsOrder(const Ty* list, const Ty* paramA, const
   return countA != countB ? (countA < countB ? -1 : 1) : a->count ? -1 : 1;
 }
 
+// Whether t is an instance that nothing has looked into yet.
+static bool isUnseenInstance(const Ty* t)
+{
+  return (t->kind == TyKind::Class || t->kind == TyKind::Enum) && !t->args.empty() && !t->isBraceList() && !TypeTable::isLookedInto(t);
+}
+
 auto GlobalScope::Impl::mayInstantiate(const Ty* arg, const Ty* param) -> bool
 {
   if (!arg || !param)
@@ -2759,14 +2765,9 @@ auto GlobalScope::Impl::mayInstantiate(const Ty* arg, const Ty* param) -> bool
     from = types.unqualified(pointed(from));
     to = types.unqualified(pointed(to));
   }
-  const auto unseen = [](const Ty* t)
-  {
-    const bool instance = (t->kind == TyKind::Class || t->kind == TyKind::Enum) && !t->args.empty() && !t->isBraceList();
-    return instance && !TypeTable::isLookedInto(t);
-  };
   if (from == to)
     return false;
-  if (unseen(from) || unseen(to))
+  if (isUnseenInstance(from) || isUnseenInstance(to))
     return true;
   if (pointers || (from->kind == TyKind::Class && !from->isBraceList() && classOrClosure(to) && isBaseClass(to, from)))
     return false;
@@ -2781,6 +2782,31 @@ auto GlobalScope::Impl::convertsLast(const FunctionDecl* f, const Ty* declared, 
   if (constrained(f))
     return true;
   return !f->templateParams.empty() && (written || !declared || dependsOn(declared, f->templateParams));
+}
+
+auto GlobalScope::Impl::refusesBeforeDefaults(const FunctionDecl* f, const Ty* ft, const std::vector<const Ty*>& argTypes, size_t count,
+                                              const std::vector<bool>* nullConstants, bool userDefined) -> bool
+{
+  count = std::min({count, argTypes.size(), size_t(ft->args.size()), size_t(f->params.size())});
+  for (size_t i = 0; i < count && !static_cast<const ParamDecl*>(f->params[i])->isPack; ++i)
+  {
+    const Ty *arg = argTypes[i], *param = ft->args[i];
+    if (!arg || !param || !arg->isKnown() || types.isDependent(arg) || types.isDependent(param) || mentionsUnknown(param) ||
+        (nullConstants && i < nullConstants->size() && (*nullConstants)[i])) // (a literal 0 may be a pointer)
+      continue;
+    if (!mayInstantiate(arg, param))
+    {
+      if (conversionRank(arg, param, 0, userDefined) >= NotViable)
+        return true;
+      continue;
+    }
+    // A reference that binds no temporary takes an object of another class through a conversion function alone.
+    const Ty *from = types.unqualified(types.stripRef(arg)), *to = types.unqualified(types.stripRef(param));
+    if (param->isReference() && !bindsTemporary(param) && from->kind == TyKind::Class && !from->isBraceList() && !isUnseenInstance(from) &&
+        !isUnseenInstance(to) && !hasConversionOperator(from))
+      return true;
+  }
+  return false;
 }
 
 auto GlobalScope::Impl::conversionRank(const Ty* arg, const Ty* param, int depth, bool userDefined) -> int
@@ -8245,6 +8271,8 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
     {
       if (!deducesCall(f, ft, argTypes, deduced))
         continue; // `f(1, 2.5)` of `f(T, T)`: T deduced as int and as double, no candidate
+      if (refusesBeforeDefaults(f, ft, argTypes, textAt, nullConstants, userDefined))
+        continue;
       FormingNote inDefault;
       if (!fillDefaultTemplateArgs(f, deduced, &inDefault))
         continue; // a default template argument that is no type: not a candidate

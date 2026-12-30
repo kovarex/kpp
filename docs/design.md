@@ -123,7 +123,10 @@ Clang's model, one file at a time with every name declared before its use, canno
     [over.match.viable]): its constraints, its type as it is written (the result, the parameters, a trailing result),
     and last the arguments' conversions that look into a class. `template<typename C> EnableIf<isText<C>, Value<C>>
     find(const Value<C>&, const typename Value<C>::Key&)` is out of `find<bool>(value, "name")` by its result, so
-    nothing looks into Value<bool>, whose declarations may be wrong for a bool.
+    nothing looks into Value<bool>, whose declarations may be wrong for a bool. Before all of them, and before its default
+    template arguments, come the arguments of the parameters whose types name none of the template's, as clang asks them,
+    where their conversion looks into no class: `template<typename T, EnableIf<writes<Slot, T>, i32> = 0> void
+    operator<<(Archive&, T&)` is out of `slot << value` by the slot, and nothing asks for writes<Slot, T>.
   - A constructor template converts a value, or takes the elements of a list, only where its type forms for them. A
     deduction guide, and a constructor that deduces its class's arguments, takes a call's arguments only so too.
   - One that has a type, but that the compiler cannot evaluate, tells nothing. It is an error where the choice depends
