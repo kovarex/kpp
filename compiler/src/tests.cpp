@@ -165,6 +165,8 @@ struct __KppTestState
   std::String note;    // in place of the values: requireThrows' "nothing was thrown"
   bool hasMessage = false;
   std::String message; // a check's message arguments, or fail's
+  void (*suiteEnd)() = nullptr; // __kppAtTestsEnd's
+  bool assertsAbort = false;    // __kppAssertsAbort's
 };
 
 __KppTestState& __kppTestState()
@@ -834,6 +836,40 @@ void __kppRunWhole(const __KppTest* test)
   __kppGuarded([&whole]() { testRun(whole); }, "the test");
 }
 
+// The library testing's: what this process runs after its last test, before testsTeardown, while the program's static
+// variables still live (the last fixture's TearDownTestSuite()).
+void __kppAtTestsEnd(void (*suiteEnd)())
+{
+  __kppTestState().suiteEnd = suiteEnd;
+}
+
+// The library testing's, in the copy of the process that a death test's body runs in: from now on a failing assert ends
+// the process, as it does outside a test, its text on stderr.
+void __kppAssertsAbort()
+{
+  __kppTestState().assertsAbort = true;
+}
+
+// After the process's last test: true when nothing failed in what __kppAtTestsEnd was given.
+bool __kppEndTests()
+{
+  __KppTestState& state = __kppTestState();
+  bool passed = true;
+  if (state.suiteEnd)
+  {
+    // (a failure is reported at the last test, whose fixture ends, and on stdout: a worker's first process awaits no
+    // test's output any more)
+    state.failures.clear();
+    state.working = false;
+    state.running = true;
+    __kppGuarded(state.suiteEnd, "the end of the last test's fixture");
+    state.running = false;
+    passed = state.failures.empty();
+  }
+  testsTeardown();
+  return passed;
+}
+
 // The running test's full name, empty outside a test (design.md 8.7).
 std::StringView currentTestName()
 {
@@ -914,6 +950,11 @@ bool runTest(std::StringView name, std::CallerLocation here = caller)
 // A failing assert: the program's testAssertFailed if it has one (the game's throws, and its tests check that).
 template<typename T = void> void testAssertFailed(const char* file, int line, int column, const char* text)
 {
+  if (__kppTestState().assertsAbort)
+  {
+    fprintf(stderr, "%s:%d:%d: assertion failed: %s\n", file, line, column, text);
+    abort();
+  }
   if (!__kppTestState().running)
   {
     std::println(std::StringView(file), ":", line, ":", column, ": assertion failed: ", std::StringView(text));
@@ -1248,8 +1289,7 @@ int __kppWork(const std::Vector<const __KppTest*>& selected, i64 from, u64 slowS
         __kppSend('T', std::String(kpp_coverage_take())); // (the job's tests' places: the first process adds them up)
     __kppSend('E', std::String());
   }
-  testsTeardown();
-  return 0;
+  return __kppEndTests() ? 0 : 1;
 }
 
 // --jobs: what became of a test of the selection.
@@ -2396,8 +2436,7 @@ int __kppInteractive(int argc, char** argv, const std::Vector<const char*>& skip
     if constexpr (config::coverage)
       kpp_coverage_write(coverage ? coverage : kpp_coverage_default_path());
   }
-  testsTeardown();
-  return 0;
+  return __kppEndTests() ? 0 : 1;
 }
 
 int main(int argc, char** argv)
@@ -2910,7 +2949,7 @@ int main(int argc, char** argv)
     }
   }
   __kppWriteDurations(cachePath, measured, cached);
-  testsTeardown();
+  const bool ended = __kppEndTests();
   writeReport(std::toString("{\"summary\":{\"tests\":", run + notRun, ",\"failed\":", failed, ",\"notRun\":", notRun, ",\"seconds\":",
                             double(__kppNanoseconds() - runStarted) / 1000000000.0, "}}\n"));
   if (reportFile)
@@ -2946,7 +2985,7 @@ int main(int argc, char** argv)
   if constexpr (config::coverage)
     if (!kpp_coverage_write(coverage ? coverage : kpp_coverage_default_path()))
       return 2;
-  return !jobsRan ? 2 : failed ? 1 : 0;
+  return !jobsRan ? 2 : failed || !ended ? 1 : 0;
 }
 )kpp";
 }

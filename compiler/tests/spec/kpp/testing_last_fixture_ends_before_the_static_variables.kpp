@@ -1,0 +1,30 @@
+// spec: the library testing runs the last fixture's TearDownTestSuite() after the last test and before testsTeardown, while the program's static variables live, those first used in a test's body too
+// kpp: --library-root testing {here}/../../../../libraries/testing/src
+// test: --jobs 0
+// exit: 0
+std::Vector<std::String>& fromSetUp()
+{
+  static std::Vector<std::String> list;
+  return list;
+}
+
+std::Vector<i32>& fromBody()
+{
+  static std::Vector<i32> list;
+  return list;
+}
+
+class Fixture : public testing::Test
+{
+public:
+  static void SetUpTestSuite() { fromSetUp().push_back("one"); }
+  static void TearDownTestSuite() { std::println("fixture ends: ", fromSetUp().size(), " ", fromBody().size()); }
+};
+
+test first : testing::Running<Fixture>
+{
+  fromBody().push_back(2);
+  check(fromSetUp().size() == 1);
+}
+
+void testsTeardown() { std::println("tests end"); }

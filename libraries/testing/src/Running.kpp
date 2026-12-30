@@ -47,6 +47,7 @@ private:
     isSetUp = true;
     suite.fixture = &isSetUp;
     suite.tearDown = &This::leaveSuite;
+    __kppAtTestsEnd([] { currentSuite().end(); });
     return true;
   }
 
@@ -73,14 +74,12 @@ public:
 };
 
 // The fixture whose SetUpTestSuite() has run in this process: its TearDownTestSuite() runs before the next fixture's
-// first test, and before the process ends after the last one.
+// first test, and after the process's last test.
 class CurrentSuite
 {
 public:
   const bool* fixture = nullptr; // (its suiteIsSetUp)
   void (*tearDown)() = nullptr;
-
-  ~CurrentSuite() { this.end(); }
 
   void end()
   {

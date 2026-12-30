@@ -15,7 +15,7 @@ bool ends(const F& body, const Ended& ended, const Text& text)
     posix::dup2(errors[1], 2);
     if constexpr (config::platform == Platform::Linux)
       posix::prctl(4, u64(0), u64(0), u64(0), u64(0)); // (PR_SET_DUMPABLE: no core dump of an end that is expected)
-    currentSuite().tearDown = nullptr;
+    __kppAssertsAbort();
     const char* what = "went on";
     try
     {

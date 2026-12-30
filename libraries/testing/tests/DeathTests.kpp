@@ -23,6 +23,22 @@ test howAProcessEnds
   check(dies([] { leave(1, "one two"); }, HasSubstr("two")));
 }
 
+test aFailingAssertEndsTheCopy
+{
+  check(ends([] { release_assert(false, "text"); }, KilledBySignal(6), "assertion failed: false: text\n$"));
+  check(dies([]
+  {
+    try
+    {
+      release_assert(false);
+    }
+    catch (...)
+    {
+    }
+  }, ""), "no handler of the body's sees it");
+  check(!runCaptured([] { release_assert(false); }), "the test's own process goes on ending a test by an exception");
+}
+
 test whatIsNoSuchEnd
 {
   check(!dies([] {}, ""));

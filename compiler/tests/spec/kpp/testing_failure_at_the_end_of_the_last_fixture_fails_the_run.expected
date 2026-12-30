@@ -1,0 +1,3 @@
+testing_failure_at_the_end_of_the_last_fixture_fails_the_run.kpp:9:37: assertion failed: This::left == 0
+tests end
+1 test, 0 failed

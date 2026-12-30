@@ -1705,7 +1705,8 @@ suite DragBuildingBelt depends DragBuilding, TransportBelt
   `TYPED_TEST` is a suite whose `generate` adds a test for each value or type, and its body a member function of a test
   class derived from the fixture; `EXPECT_THAT` is `check(testing::matches(value, matcher))`, a `MATCHER` a class and a
   function (a source file's `private`), `EXPECT_DEATH` and `EXPECT_EXIT` `check(testing::dies(...))` and
-  `check(testing::ends(...))`. `TYPED_TEST_P` and GoogleMock's mocks stay macros, compile errors.
+  `check(testing::ends(...))`: in the copy of the process that runs such a body a failing assert writes its text to
+  stderr and aborts, instead of throwing. `TYPED_TEST_P` and GoogleMock's mocks stay macros, compile errors.
 
 ### 9. Exceptions and RTTI
 - kpp has exceptions, with C++'s `throw`/`try`/`catch` semantics, implemented on LLVM's unwinding: Windows SEH on

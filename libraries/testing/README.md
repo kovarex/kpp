@@ -39,8 +39,8 @@ test QueueTest_StartsWithOne : testing::Running<QueueTest>  // TEST_F(QueueTest,
 
 A fixture's functions run in GoogleTest's order: `SetUpTestSuite()` before the first test of the
 fixture, the constructor, `SetUp()`, the test, `TearDown()`, the destructor, and
-`TearDownTestSuite()` before the first test of another fixture and at the process's end. After a
-`SetUp()` that failed or skipped the test the body does not run, and `TearDown()` does.
+`TearDownTestSuite()` before the first test of another fixture and after the process's last test, where a failure
+fails the run. After a `SetUp()` that failed or skipped the test the body does not run, and `TearDown()` does.
 
 A process that comes to a fixture again after another one's tests runs its `SetUpTestSuite()` again,
 unless the fixture has no `TearDownTestSuite()`: then what the first call made is still there.
@@ -87,7 +87,9 @@ GoogleTest's `UninstantiatedParameterizedTestSuite` does; `Instances<Fixture> na
 
 `check(dies(body, text))` is `EXPECT_DEATH`, `check(ends(body, ended, text))` `EXPECT_EXIT`, with
 `ExitedWithCode(code)` or `KilledBySignal(signal)`: `body` runs in a copy of the process (`fork`), which is to end as
-asked and to have written `text`, a regular expression, to its standard error. The copy leaves no crash record.
+asked and to have written `text`, a regular expression, to its standard error. The copy leaves no crash record. An
+`assert` that fails in it writes its text there and aborts, as outside a test, unless the program has a
+`testAssertFailed` of its own.
 
 ## What differs from GoogleTest
 

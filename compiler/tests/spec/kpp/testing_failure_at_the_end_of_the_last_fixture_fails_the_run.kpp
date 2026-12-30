@@ -1,0 +1,14 @@
+// spec: an assert that fails in the last fixture's TearDownTestSuite() (the library testing) fails the run, whose testsTeardown still runs
+// kpp: --library-root testing {here}/../../../../libraries/testing/src
+// test: --jobs 0
+// exit: 1
+class Fixture : public testing::Test
+{
+public:
+  static i32 left = 0;
+  static void TearDownTestSuite() { release_assert(This::left == 0); }
+};
+
+test first : testing::Running<Fixture> { This::left = 3; }
+
+void testsTeardown() { std::println("tests end"); }
