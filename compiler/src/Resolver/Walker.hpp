@@ -251,13 +251,43 @@
     // counts go into this walk's `stats` once all are done. No other walk queues any: its `stats` ends with it.
     bool queuesBodies = false;
 
-    // The type of an explicit conversion of operand to t (a cast) while probing or substituting: unknown, and an error
-    // counted, when the operand is a class with no conversion operator to t (explicit ones count), t otherwise. (A number's, an
-    // enumeration's and a pointer's: checkClassToScalar.)
-    const Ty* probedCast(const Ty* t, const Ty* operand);
+    // While probing or substituting, whether C++ forms an expression of operands of these types (ExpressionForms.cpp); in a
+    // body the checker's and the code generator's errors say what it does not. True, or not refused, where a type is not known.
+    // Explicit: the C-style cast `(T)e` and its functional form `T(e)` ([expr.cast] 4).
+    enum class ProbedCast : uint8_t { Static, Reinterpret, Const, Dynamic, Explicit };
+    // from: the operand's type with its value category (argumentType's). at: the expression that makes the object
+    // (constructionRefused).
+    bool castForms(ProbedCast form, Expr* operand, const Ty* from, const Ty* to, const Node* at = nullptr);
+    bool castRefused(ProbedCast form, Expr* operand, const Ty* from, const Ty* to, const Node* at = nullptr);
+    // `T(args)`, or `new T(args)` (at is the NewExpr), no list: T() of a reference, T(a, b) of a scalar, a class none of whose
+    // constructors takes them.
+    bool constructionRefused(const Ty* t, Span<Expr*> args, const Node* at = nullptr);
+    // `delete e` of an e of this type: no pointer to an object, nor a class that converts to one, or an object whose
+    // destructor is deleted. (Of access the checks of what an expression uses tell: notesAccess.)
+    bool deletionRefused(const Ty* operand);
+    // A condition, an operand of `!`, `&&` and `||`, of no class (whose conversion checkClassToScalar judges): a value that no
+    // direct-initialization makes a bool of.
+    bool conditionRefused(const Ty* t);
+    // `x = {v}`, x an object of type object, a reference to it as lhs has it: a scalar's `x = T{v}`, a class's operator= given
+    // the list ([expr.ass] 9).
+    bool listAssignmentRefused(const Ty* object, const Ty* lhs, BraceInitExpr* list, uint32_t token);
+    // `x.~T()` of an object that has no destructor to call here: void, an array, a function, a class whose destructor is deleted
+    // ([expr.prim.id.dtor], [class.dtor]).
+    bool destructionRefused(const Ty* object);
+    // `throw e` of a value no exception object is made of: void, an abstract class, one that e does not copy or move ([except.throw] 3, 5).
+    bool throwRefused(Expr* operand, const Ty* t);
+    // `x.*p`, `x->*p` of an x that is no object of p's class or of one derived from it ([expr.mptr.oper] 2-5).
+    bool memberPointerRefused(BinaryExpr* b, const Ty* pointer);
+    // Whether t has a destructor that is not deleted.
+    bool reachesDestructor(const Ty* t);
+    // Whether what is from (what a pointer points to, or a reference refers to) as a to drops a const or a volatile, at any
+    // of the levels of pointers both have ([expr.const.cast] 8).
+    bool losesQualifiers(const Ty* from, const Ty* to);
     // Set on the walker that types a declaration's expression under a substitution (a decltype in a
     // signature, as deduction types it again): what does not form there is a substitution failure.
     bool substituting = false;
+    // The expression is a class's or an alias template's, not a function's (walkInSignature).
+    bool classCode = false;
     // t, or no type when one of the operands given was typed as none, while probing or substituting:
     // an expression whose operand does not form does not form ([temp.deduct] 8: `decltype(T::value, 1)`,
     // `sizeof(T::value)`, `(void)t.size()` for an int). Until 2026-11-10 the comma, the casts, sizeof,
@@ -283,6 +313,17 @@
     // [expr.alignof] 1): of a class that the program only declares, of void, of a function, of arrays of those, and sizeof
     // of an array without a length. Not of a t that the parameters of an enclosing template decide.
     bool hasNoSize(const Ty* t, bool alignment);
+    // The type of no kind that one of a call's arguments, or an element of its braces, was typed as while probing or
+    // substituting; null for none. The name of several functions, or a member function's not called, has none until the call
+    // chooses by it, and is left to that. (Until 2026-12-22 `requires { use(t.nothere); }` held for every type.)
+    const Ty* unformedArgument(Span<Expr*> args);
+    // Whether a cast to `to` chooses one of the functions that an expression names (namesFunctionsWithoutTarget; [over.over] 1).
+    bool castChooses(Expr* functions, const Ty* to);
+    // Whether one of a fold's operators, over elements of these types and its initial value, does not form while probing or
+    // substituting: each as the binary operator of two such operands ([temp.variadic] 10).
+    bool foldRefused(FoldExpr* f, const Ty* elements, bool right, const Ty* initType);
+    // t where it is no known type, or the first such of a pack's elements; null for none.
+    static const Ty* unformedType(const Ty* t);
 
     int forConstexprDepth = 0; // for constexpr bodies this walk is inside (typed with the variable unbound)
     int plainElementWalks = 0; // bound to one element of a for constexpr in a function that is no template: no instance to wait for
@@ -430,6 +471,7 @@
     // instance that nothing calls is never instantiated in C++: Array<const char, N>::fill).
     // because, codegenSays, alone: CheckerError's.
     void reportInInstance(uint32_t token, std::string message, Node* because = nullptr, bool codegenSays = false, bool alone = false);
+    bool saysInInstance() const; // (whether it says anything here)
     // Where an instance's copy a constant evaluation of the checker runs for this walk counts (ranInChecker), as an error
     // reported here would (reportInInstance): plain code's (plain, counting), with what an instance's walk's errors belong to
     // (in: its function, a generic lambda's copy for a call, its parameter for a default argument), or nowhere (neither: an
@@ -709,6 +751,9 @@
     // --- template instantiation: check bodies once per (template, arguments) ---
 
     static bool argsConcrete(TypeTable& types, const Ty* t);
+
+    // Whether d is a type: a class, an enum, an alias, an imported typedef, a type parameter.
+    static bool declaresType(const Decl* d);
 
     // Runs `body` as a sub-check with the given substitution, scope and this-type, in the
     // context of the template's own file. Expression statistics are merged into ours.
@@ -1683,6 +1728,8 @@
     // Whether d is the only function of its name there (overloads: the entries found with it)
     // and no template.
     bool onlyPlainCandidate(Decl* d, const std::vector<Entry>* overloads);
+    // Template arguments written for a name of functions, or of a variable, none of which is a template: an error ([temp.names]).
+    bool argumentsForNoTemplate(const NamePart& name, Decl* d, const std::vector<Entry>* overloads, uint32_t token);
     bool leftToInstances(Decl* d, const std::vector<Entry>* overloads, const std::vector<const Ty*>& argTypes);
 
     // Whether a type is known to its last part: no template parameter's, nothing unknown inside.
@@ -1710,6 +1757,9 @@
     // T's f a member template it inherits: LuaBinder's luaDebugChildren). Nor is a non-static
     // member function an object's member names without calling it (`requires(T t) { t.f; }`).
     bool namesFunctionsWithoutTarget(Expr* e);
+    // The same of an operand that is given no type to choose by (a comma's, sizeof's, decltype's), in a requirement or a
+    // substitution: no valid expression ([over.over] 1), as checkFunctionNamesBound has it in a body.
+    bool functionsWithoutTarget(Expr* e) { return (probing || substituting) && e && namesFunctionsWithoutTarget(e); }
 
     // The names of several functions, or of a function template without its template arguments, that the walk met outside a
     // call (`&f`, `f`): such a name is one function where a target type chooses it ([over.over] 1: a variable's, a
@@ -1994,6 +2044,8 @@
     // `Strict s = {5};`, `return {5};`: copy-list-initialisation whose chosen constructor is explicit
     // ([over.match.list]).
     void checkExplicitListCopy(BraceInitExpr* b, const Ty* to, int depth = 0);
+    // The explicit constructor that list b, its elements typed, takes for an object of type to; null for none.
+    FunctionDecl* explicitListConstructor(const Ty* to, BraceInitExpr* b);
     // A variable's initializer init (v's, or a copy of a class template's default member initializer an instance uses) checked
     // against the type it initializes, declared (initTy: init's type, as the walk gave it): walkDecl's checks of it.
     void checkInitialization(VariableDecl* v, Expr* init, const Ty* initTy, const Ty* declared);

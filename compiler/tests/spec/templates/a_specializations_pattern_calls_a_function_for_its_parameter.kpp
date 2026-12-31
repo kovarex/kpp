@@ -1,0 +1,18 @@
+// spec: the pattern of a partial specialization of a variable template or a class template calls a constexpr function template for the specialization's own parameter, `kind<T, typename On<isSmall<T>()>::type>`, and matches where the type it names exists ([temp.spec.partial.match])
+template<bool B> struct On { };
+template<> struct On<true> { using type = void; };
+template<typename T> constexpr bool isSmall() { return sizeof(T) < 4; }
+template<typename T> constexpr bool isSmaller(i32 than) { return sizeof(T) < usize(than); }
+
+template<typename T, typename = void> constexpr i32 kind = 1;
+template<typename T> constexpr i32 kind<T, typename On<isSmall<T>()>::type> = 2;
+template<typename T, typename = void> struct Kind { static constexpr i32 n = 1; };
+template<typename T> struct Kind<T, typename On<isSmall<T>()>::type> { static constexpr i32 n = 2; };
+template<typename T, typename = void> constexpr i32 between = 1;
+template<typename T> constexpr i32 between<T, typename On<isSmaller<T>(8) && !isSmall<T>()>::type> = 2;
+
+i32 main()
+{
+  std::println(kind<i8>, kind<i64>, " ", Kind<i8>::n, Kind<i64>::n, " ", between<i8>, between<i32>, between<i64>);
+  return 0;
+}

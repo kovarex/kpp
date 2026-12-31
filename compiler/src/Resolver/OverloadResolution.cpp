@@ -5052,7 +5052,12 @@ auto GlobalScope::Impl::walkInSignature(Node* written, const TypeContext& ctx, N
   indexCopy(copier, copy, ctx.scope, ctx.subst); // (the classes its lambdas declare)
   ResolveStats scratch;
   Walker probe(*this, scratch, localsOf(ctx), *tokens, text);
-  probe.file = f ? f->file : nullptr;
+  // (in a substitution the file of a class's or an alias template's own code too, without which some of the walk's checks,
+  // each of which makes the expression not well formed there, look at nothing; without arguments, as a specialization's
+  // pattern is typed, its errors would be the program's: "'T' is not declared")
+  const ParsedFile* around = substituting && ctx.subst && ctx.locals ? ctx.locals->writtenIn : nullptr;
+  probe.file = f ? f->file : around && around->tokens == tokens ? around : nullptr;
+  probe.classCode = !f;
   probe.scope = ctx.scope;
   probe.activeSubst = ctx.subst;
   probe.substituting = substituting;
@@ -5142,7 +5147,7 @@ auto GlobalScope::Impl::walkInSignature(Node* written, const TypeContext& ctx, N
   // A call or an operator that two functions take equally well, anywhere in it (`decltype(Two::f(x), 1)`): no valid
   // expression, the substitution failed (Walker::reportAmbiguousCall; until 2026-12-14 the call's error, where C++ takes
   // the next overload).
-  refused = substituting && probe.probeErrors > 0;
+  refused = substituting && (probe.probeErrors > 0 || (ofDecltype && probe.functionsWithoutTarget(typed)));
   return t;
 }
 
@@ -8322,8 +8327,9 @@ auto GlobalScope::Impl::chooseAmong(const std::vector<FunctionDecl*>& candidates
       {
         // The C ellipsis (`f(...)`, `printf(const char*, ...)`): an ellipsis conversion, worse than
         // any standard or user-defined one ([over.ics.rank] 2), so `f(FromInt)` beats `f(...)`
-        // given an int, and none for a list ([over.ics.list] 11); a pack's element not known yet stays a conversion.
-        if ((f->flags & DF_Variadic) && argTypes[i] && argTypes[i]->isBraceList())
+        // given an int, and none for a list ([over.ics.list] 11) or for void, which has no value ([expr.call] 11); a pack's
+        // element not known yet stays a conversion.
+        if ((f->flags & DF_Variadic) && argTypes[i] && (argTypes[i]->isBraceList() || argTypes[i]->kind == TyKind::Void))
           ok = false;
         c.ranks.push_back((f->flags & DF_Variadic) ? 6 : 3);
         c.params.push_back(nullptr);
