@@ -1,0 +1,43 @@
+// spec: a defaulted operator<=> orders a part that has an == and a < but no <=> by its ==, and by its < only where the two are not equal ([class.spaceship] 2)
+// factorio: none; until 2026-12-25 the < of each part was called too
+class Part // no <=>: a defaulted one asks its == and then its <
+{
+public:
+  Part(const char* name, i32 n) : name(name), n(n) {}
+
+  bool operator==(const Part& other) const
+  {
+    std::println(this.name, " ==");
+    return this.n == other.n;
+  }
+  bool operator<(const Part& other) const
+  {
+    std::println(this.name, " <");
+    return this.n < other.n;
+  }
+
+  const char* name = nullptr;
+  i32 n = 0;
+};
+
+class Whole
+{
+public:
+  Whole(i32 first, i32 second, i32 last) : parts{Part("first", first), Part("second", second)}, last("last", last) {}
+
+  bool operator==(const Whole&) const = default;
+  std::strong_ordering operator<=>(const Whole&) const = default;
+
+  Part parts[2];
+  Part last;
+};
+
+i32 main()
+{
+  const Whole whole(1, 2, 3);
+  std::println(whole < Whole(1, 2, 3));
+  std::println(whole < Whole(1, 3, 3));
+  std::println(whole > Whole(1, 2, 2));
+  std::println((whole <=> Whole(2, 2, 3)) < 0);
+  return 0;
+}

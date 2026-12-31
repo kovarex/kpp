@@ -1857,9 +1857,10 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
           return p->target->decl && p->target->decl->kind == NodeKind::FunctionDecl ? p : constReadTarget(*p, depth + 1); // `(*f)(5)`: the function
         return p ? constDeref(*p) : std::nullopt;
       }
-      if (op && *op == P::Amp && !u->postfix)
+      const bool address = op && *op == P::Amp && !u->postfix;
+      if (address && u->call != OperatorCall::Function)
         return constAddressOf(u->operand, ctx, depth + 1); // of a global, a function, a member; no local's
-      if (!op || u->postfix || (*op != P::Bang && *op != P::Minus && *op != P::Plus && *op != P::Tilde))
+      if (!op || u->postfix || (*op != P::Bang && *op != P::Minus && *op != P::Plus && *op != P::Tilde && !address))
         return std::nullopt;
       std::optional<ConstPlace> place;
       const std::optional<std::optional<ConstValue>> placed = constPlacedOperand(u->operand, ctx, depth, place);
@@ -1884,9 +1885,11 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
           return std::nullopt;
         // (the operand where it is, a prvalue a temporary of the full expression)
         const ConstOperand object = constOperandOf(u->operand, *v, ctx, depth, placed.has_value(), place);
-        if (v->type)
+        if (v->type && u->call != OperatorCall::Builtin)
           if (std::optional<std::optional<ConstValue>> called = constUnaryOperator(u, *op, *v, object, ctx, depth))
-            return *called; // `-vector`
+            return *called; // `-vector`, `&handle` by its class's operator&
+        if (address)
+          return std::nullopt;
         if (*op == P::Bang)
         {
           std::optional<bool> t = constTruth(constOperandObject(*v, &object, u->operand), depth + 1); // `!optional`, by its conversion to bool
@@ -4817,8 +4820,7 @@ auto GlobalScope::Impl::constMembersNamed(const Ty* t, uint32_t symbol, int dept
   return out;
 }
 
-auto GlobalScope::Impl::constFreeFunction(uint32_t symbol, const std::vector<const Ty*>& argTypes, const TypeContext& ctx, bool templates, Subst* classArgs,
-                                          std::vector<FunctionDecl*>* tiedOut) -> FunctionDecl*
+auto GlobalScope::Impl::constFreeFunction(uint32_t symbol, const std::vector<const Ty*>& argTypes, const TypeContext& ctx, bool templates, Subst* classArgs) -> FunctionDecl*
 {
   // The arguments' classes' friend functions are candidates too; those of a class template's instance ranked under its
   // arguments, as the walk ranks them (Walker's friend lookup: the call's class arguments), and classArgs gets them when
@@ -4844,12 +4846,7 @@ auto GlobalScope::Impl::constFreeFunction(uint32_t symbol, const std::vector<con
     else if (look.decl && look.decl->kind == NodeKind::FunctionDecl && (templates || look.decl->templateParams.empty()))
       candidates.push_back(static_cast<FunctionDecl*>(look.decl));
     bool ambiguous = false;
-    std::vector<FunctionDecl*> tied;
-    FunctionDecl* f = candidates.empty() ? nullptr
-                                         : chooseAmong(candidates, argTypes, friendArgs.empty() ? nullptr : &friendArgs, nullptr, ambiguous, nullptr, nullptr,
-                                                       tiedOut ? &tied : nullptr);
-    if (f && ambiguous && tiedOut)
-      *tiedOut = std::move(tied);
+    FunctionDecl* f = candidates.empty() ? nullptr : chooseAmong(candidates, argTypes, friendArgs.empty() ? nullptr : &friendArgs, nullptr, ambiguous);
     return f && !ambiguous ? f : nullptr;
   };
   auto ofFriends = [&](FunctionDecl* f) -> bool
@@ -5561,39 +5558,176 @@ auto GlobalScope::Impl::constObjectOf(Expr* e, const ConstValue& v, const std::o
   return lvalue ? types.lref(object) : types.rref(object);
 }
 
-auto GlobalScope::Impl::constComparedAs(FunctionDecl* f, const Subst& subst, ConstValue& a, ConstValue& b, int depth) -> bool
+auto GlobalScope::Impl::constComparedAs(FunctionDecl* f, const Subst& subst, ConstObject& a, ConstObject& b, int depth) -> bool
 {
   const Ty* cls = f->parent && f->parent->kind == NodeKind::ClassDecl ? substitute(selfType(f->parent), subst) : nullptr;
   if (!cls || !cls->isKnown() || types.isDependent(cls))
     return false;
-  for (ConstValue* v : {&a, &b})
+  for (ConstObject* o : {&a, &b})
   {
-    std::optional<ConstValue> taken = constConvertTo(*v, types.lref(cls), depth + 1);
+    const Ty* own = constObjectClass(o->value);
+    if (own == cls)
+      continue;
+    if (const std::optional<ConstPath> path = own && own->kind == TyKind::Class && isBaseClass(cls, own) ? constSelfPart(f, &subst, own) : std::nullopt)
+    {
+      std::optional<ConstValue> part = constSliced(o->value, *path);
+      if (!part || !part->isObject())
+        return false;
+      o->value = std::move(*part);
+      if (o->at)
+      {
+        for (const size_t step : *path)
+          o->at->path.push_back(step);
+        o->at->type = cls;
+        o->at->bits = 0;
+      }
+      continue;
+    }
+    std::optional<ConstValue> taken = constConvertTo(o->value, types.lref(cls), depth + 1);
     if (!taken || !taken->isObject())
       return false;
-    *v = *taken;
+    *o = ConstObject{std::move(*taken), 1, std::nullopt};
   }
   return true;
 }
 
-auto GlobalScope::Impl::constMemberwiseEqual(const ConstValue& l, const ConstValue& r, const TypeContext& ctx, int depth) -> std::optional<bool>
+auto GlobalScope::Impl::constComparedPart(const ConstObject& o, size_t i, const Ty* t) -> ConstObject
 {
-  if (!l.isObject() || !r.isObject() || l.parts->size() != r.parts->size() || depth > maxNestedLevels)
-    return std::nullopt;
-  for (size_t i = 0; i < l.parts->size(); ++i)
+  ConstObject part{constPartAt(o.value, i), 1, o.at};
+  if (part.at)
   {
-    const ConstValue lp = constPartAt(l, i), rp = constPartAt(r, i);
-    std::optional<bool> b;
-    if (lp.isObject() && lp.type && types.unqualified(lp.type)->kind == TyKind::Array)
-      b = constMemberwiseEqual(lp, rp, ctx, depth + 1); // (its elements in order; until 2026-12-22 no constant)
-    else if (std::optional<ConstValue> same = constBinaryValues(P::EqEq, lp, rp, ctx, depth + 1))
-      b = constTruth(*same, depth + 1);
-    if (!b)
-      return std::nullopt;
-    if (!*b)
-      return false;
+    part.at->path.push_back(i);
+    part.at->type = t;
+    part.at->bits = 0;
+  }
+  return part;
+}
+
+template<class Each>
+auto GlobalScope::Impl::constForComparedParts(const ConstObject& l, const ConstObject& r, bool changeable, int depth, const Each& each) -> bool
+{
+  const Ty* cls = constObjectClass(l.value);
+  const ConstClassLayout* layout = cls && cls == constObjectClass(r.value) && depth <= maxNestedLevels ? constLayoutOf(cls, depth) : nullptr;
+  const size_t bases = layout ? layout->bases.size() : 0;
+  if (!layout || l.value.parts->size() != bases + layout->fields.size() || r.value.parts->size() != l.value.parts->size())
+    return false;
+  for (size_t i = 0; i < l.value.parts->size(); ++i)
+  {
+    const VariableDecl* const field = i < bases ? nullptr : layout->fields[i - bases];
+    if (field && field->name.empty())
+      continue; // (an unnamed bit field: padding)
+    const Ty* t = i < bases ? layout->bases[i] : layout->fieldTypes[i - bases];
+    if (!each(constComparedPart(l, i, t), constComparedPart(r, i, t), t, layout->decl, changeable || (field && (field->flags & DF_Mutable))))
+      break;
   }
   return true;
+}
+
+auto GlobalScope::Impl::constMemberwiseEqual(const ConstObject& l, const ConstObject& r, bool changeable, const TypeContext& ctx, int depth) -> std::optional<bool>
+{
+  std::optional<bool> equal = true;
+  const bool compared = constForComparedParts(l, r, changeable, depth, [&](const ConstObject& x, const ConstObject& y, const Ty* t, ClassDecl* of, bool changes)
+  {
+    equal = constPartsEqual(x, y, t, of, changes, ctx, depth + 1);
+    return equal && *equal;
+  });
+  return compared ? equal : std::nullopt;
+}
+
+auto GlobalScope::Impl::constPartsEqual(const ConstObject& x, const ConstObject& y, const Ty* t, ClassDecl* of, bool changeable, const TypeContext& ctx, int depth)
+  -> std::optional<bool>
+{
+  if (depth > maxNestedLevels)
+    return std::nullopt;
+  if (const Ty* array = types.unqualified(t); array->kind == TyKind::Array)
+  {
+    if (!x.value.isObject() || !y.value.isObject() || x.value.parts->size() != y.value.parts->size() || !array->inner)
+      return std::nullopt;
+    std::optional<bool> equal = true;
+    for (size_t i = 0; i < x.value.parts->size() && equal && *equal; ++i)
+      equal = constPartsEqual(constComparedPart(x, i, array->inner), constComparedPart(y, i, array->inner), array->inner, of, changeable && !t->isConst, ctx, depth + 1);
+    return equal;
+  }
+  using By = GlobalScope::PartComparison::By;
+  const Walker::PartComparison c = Walker::partComparison(*this, P::EqEq, t, of, changeable);
+  std::optional<ConstValue> same;
+  switch (c.by)
+  {
+    case By::BuiltIn:
+      same = constBinaryValues(P::EqEq, x.value, y.value, ctx, depth + 1);
+      break;
+    case By::Parts:
+      return constMemberwiseEqual(x, y, false, ctx, depth + 1);
+    case By::Function:
+      if (constDefaulted(c.function))
+      {
+        ConstObject a = x, b = y;
+        return constComparedAs(c.function, c.subst, a, b, depth) ? constMemberwiseEqual(a, b, comparesCopies(c.function, c.subst), ctx, depth + 1) : std::nullopt;
+      }
+      [[fallthrough]];
+    case By::Converted:
+      same = constPartsCompared(P::EqEq, x, y, c, c.subst, ctx, depth);
+      break;
+    case By::Alternatives: case By::Separately: case By::Ambiguous: case By::Nothing: break;
+  }
+  return same ? constTruth(*same, depth + 1) : std::nullopt;
+}
+
+auto GlobalScope::Impl::constPartsCompared(P op, const ConstObject& x, const ConstObject& y, const GlobalScope::PartComparison& c, Subst args, const TypeContext& ctx, int depth)
+  -> std::optional<ConstValue>
+{
+  FunctionDecl* const f = c.function;
+  if (!f)
+  {
+    auto converted = [&](ConstObject o)
+    {
+      o.type = c.operand;
+      return constScalarFrom(o, types.unqualified(types.stripRef(c.converted)), depth + 1);
+    };
+    const std::optional<ConstValue> a = c.converted ? converted(x) : std::nullopt;
+    const std::optional<ConstValue> b = a ? converted(y) : std::nullopt;
+    return b ? constBinaryValues(op, *a, *b, ctx, depth + 1) : std::nullopt;
+  }
+  if (!f->templateParams.empty())
+  {
+    const std::vector<const Ty*> given(c.member ? 1 : 2, c.operand);
+    deduceCall(f, declaredTypeOf(f, args.empty() ? nullptr : &args, 0), given, args);
+    if (!fillDefaultTemplateArgs(f, args))
+      return std::nullopt;
+  }
+  const bool constant = types.stripRef(c.operand)->isConst;
+  auto placed = [&](const ConstObject& o)
+  {
+    std::optional<ConstPlace> at = o.at;
+    if (at)
+    {
+      at->readOnly = at->readOnly || constant;
+      at->mutablePart = !constant;
+    }
+    return at;
+  };
+  const std::optional<ConstPlace> first = placed(x);
+  std::vector<std::optional<ConstPlace>> places{placed(y)};
+  std::vector<uint8_t> categories{1};
+  ConstOperand given{std::nullopt, 0};
+  std::optional<ConstValue> value;
+  if (c.member)
+  {
+    if (!constRunsOnUnknown(f, args.empty() ? nullptr : &args) || constChangesCopy(f, 1, first))
+      return std::nullopt;
+    std::optional<ConstValue> self = x.value;
+    value = constCallOperator(f, args, {y.value}, &self, depth + 1, first ? &*first : nullptr, &places, &categories, &given);
+  }
+  else
+  {
+    places.insert(places.begin(), first);
+    categories.push_back(1);
+    value = constCallOperator(f, args, {x.value, y.value}, nullptr, depth + 1, nullptr, &places, &categories, &given);
+  }
+  if (!value || op == P::Spaceship)
+    return value;
+  const std::optional<bool> holds = constTruth(constOperandObject(*value, &given), depth + 1);
+  return holds ? std::optional<ConstValue>(ConstValue::integer(*holds, types.boolType())) : std::nullopt;
 }
 
 auto GlobalScope::Impl::constScalarOrder(const ConstValue& l, const ConstValue& r) -> std::optional<int>
@@ -5605,43 +5739,75 @@ auto GlobalScope::Impl::constScalarOrder(const ConstValue& l, const ConstValue& 
   return less->i ? -1 : greater->i ? 1 : equal->i ? 0 : 2; // (neither: a NaN, unordered)
 }
 
-auto GlobalScope::Impl::constMemberwiseOrder(const ConstValue& l, const ConstValue& r, const TypeContext& ctx, int depth) -> std::optional<int>
+auto GlobalScope::Impl::constMemberwiseOrder(const ConstObject& l, const ConstObject& r, FunctionDecl* by, const Subst& classArgs, const TypeContext& ctx, int depth)
+  -> std::optional<int>
+{
+  std::optional<int> order = 0;
+  const bool compared = constForComparedParts(l, r, comparesCopies(by, classArgs), depth, [&](const ConstObject& x, const ConstObject& y, const Ty* t, ClassDecl* of, bool changes)
+  {
+    order = constPartsOrder(x, y, t, of, changes, by, classArgs, ctx, depth + 1);
+    return order && *order == 0;
+  });
+  return compared ? order : std::nullopt;
+}
+
+auto GlobalScope::Impl::constPartsOrder(const ConstObject& x, const ConstObject& y, const Ty* t, ClassDecl* of, bool changeable, FunctionDecl* by, const Subst& classArgs,
+                                        const TypeContext& ctx, int depth) -> std::optional<int>
 {
   if (depth > maxNestedLevels)
     return std::nullopt;
-  if (l.isScalar() && r.isScalar())
-    return constScalarOrder(l, r);
-  if (!l.isObject())
-    return std::nullopt;
-  ConstValue a = l, b = r; // (what the defaulted <=> takes, below)
-  if (l.type && types.unqualified(l.type)->kind == TyKind::Class)
+  if (const Ty* array = types.unqualified(t); array->kind == TyKind::Array)
   {
-    Subst subst;
-    FunctionDecl* spaceship = constClassOperator(l.type, P::Spaceship, {r.type}, subst, depth);
-    if (Subst freeArgs; constFreeBeatingInherited(P::Spaceship, spaceship, subst, {l.type, r.type}, ctx, freeArgs))
+    if (!x.value.isObject() || !y.value.isObject() || x.value.parts->size() != y.value.parts->size() || !array->inner)
       return std::nullopt;
-    if (!spaceship)
+    std::optional<int> order = 0;
+    for (size_t i = 0; i < x.value.parts->size() && order && *order == 0; ++i)
+      order = constPartsOrder(constComparedPart(x, i, array->inner), constComparedPart(y, i, array->inner), array->inner, of, changeable && !t->isConst, by, classArgs, ctx,
+                              depth + 1);
+    return order;
+  }
+  using By = GlobalScope::PartComparison::By;
+  const Walker::PartComparison c = Walker::partComparison(*this, P::Spaceship, t, of, changeable);
+  std::optional<ConstValue> ordering;
+  switch (c.by)
+  {
+    case By::BuiltIn:
+      return x.value.isScalar() && y.value.isScalar() ? constScalarOrder(x.value, y.value) : std::nullopt;
+    case By::Function:
+      if (constDefaulted(c.function))
+      {
+        ConstObject a = x, b = y;
+        return constComparedAs(c.function, c.subst, a, b, depth) ? constMemberwiseOrder(a, b, c.function, c.subst, ctx, depth + 1) : std::nullopt;
+      }
+      [[fallthrough]];
+    case By::Converted:
+      ordering = constPartsCompared(P::Spaceship, x, y, c, c.subst, ctx, depth);
+      break;
+    case By::Separately:
     {
-      // No <=> of its own: C++'s synthesized three-way comparison, equal by ==, else less by <.
-      std::optional<ConstValue> equal = constBinaryValues(P::EqEq, l, r, ctx, depth + 1);
-      std::optional<ConstValue> less = equal ? constBinaryValues(P::Less, l, r, ctx, depth + 1) : std::nullopt;
-      std::optional<bool> e = equal ? constTruth(*equal, depth + 1) : std::nullopt, s = less ? constTruth(*less, depth + 1) : std::nullopt;
-      if (!e || !s)
-        return std::nullopt;
-      return *e ? 0 : *s ? -1 : 1;
+      // C++'s synthesized three-way comparison ([class.spaceship] 2): equal by ==, else less by <, else greater, which a partial
+      // ordering asks < too.
+      const std::optional<bool> equal = constPartsEqual(x, y, t, of, changeable, ctx, depth + 1);
+      if (!equal || *equal)
+        return equal ? std::optional<int>(0) : std::nullopt;
+      const Walker::PartComparison l = Walker::partComparison(*this, P::Less, t, of, changeable);
+      auto less = [&](const ConstObject& a, const ConstObject& b)
+      {
+        const std::optional<ConstValue> compared = constPartsCompared(P::Less, a, b, l, l.subst, ctx, depth);
+        return compared ? constTruth(*compared, depth + 1) : std::nullopt;
+      };
+      const std::optional<bool> holds = less(x, y);
+      if (!holds || *holds || !ordersPartially(by, classArgs))
+        return holds ? std::optional<int>(*holds ? -1 : 1) : std::nullopt;
+      const std::optional<bool> greater = less(y, x);
+      return greater ? std::optional<int>(*greater ? 1 : 2) : std::nullopt;
     }
-    if (!constDefaulted(spaceship) || !constComparedAs(spaceship, subst, a, b, depth))
-      return std::nullopt;
+    case By::Alternatives: case By::Parts: case By::Ambiguous: case By::Nothing: break;
   }
-  if (!b.isObject() || a.parts->size() != b.parts->size())
+  // The number in the library's ordering that a written <=> gave.
+  if (!ordering || !ordering->isObject() || constObjectClass(*ordering) != orderingType() || ordering->parts->size() != 1 || !(*ordering->parts)[0].isScalar())
     return std::nullopt;
-  for (size_t i = 0; i < a.parts->size(); ++i)
-  {
-    std::optional<int> o = constMemberwiseOrder(constPartAt(a, i), constPartAt(b, i), ctx, depth + 1);
-    if (!o || *o != 0)
-      return o;
-  }
-  return 0;
+  return int((*ordering->parts)[0].i);
 }
 
 auto GlobalScope::Impl::constWrittenResult(FunctionDecl* f, const TypeContext& ctx, int depth) -> const Ty*
@@ -5885,7 +6051,7 @@ auto GlobalScope::Impl::constBinaryValues(P op, const ConstValue& l, const Const
   if (!objects && (l.isPointer() || r.isPointer()))
     return constPointerArith(op, l, r);
   // An enumeration operand of the node's operator (`P1 + P2` with an operator+(Plain, Plain)): the
-  // operator function the checker chose for it (Walker::enumOperator) as codegen calls it, the
+  // operator function the checker chose for it (Walker::overloadedOperator) as codegen calls it, the
   // built-in operator only where it chose that (language/enum_operand_calls_user_defined_operator).
   auto enumeration = [this](const ConstValue& v) { return v.type && types.unqualified(types.stripRef(v.type))->kind == TyKind::Enum; };
   bool enums = node && !l.isObject() && !r.isObject() && (enumeration(l) || enumeration(r)) && (own || found || !logical);
@@ -5893,10 +6059,10 @@ auto GlobalScope::Impl::constBinaryValues(P op, const ConstValue& l, const Const
     if (std::optional<std::optional<ConstValue>> called = constUndecidedEnumOperator(op, {l, r}, ctx, depth))
       return *called; // (an enumeration's operator function, where no walk decided this one: `Flags<A | B>`)
   // (what a defaulted comparison reads: an operand as it is after both, `one == bump(one)`)
-  auto now = [&](const ConstValue& v) -> ConstValue {
+  auto compared = [&](const ConstValue& v) -> ConstObject {
     const ConstOperand* of = &v == &l ? lo : &v == &r ? ro : nullptr;
     std::optional<ConstValue> read = of && of->place && of->place->changed ? constRead(*of->place) : std::nullopt;
-    return read ? *read : v;
+    return ConstObject{read ? *read : v, 1, of ? of->place : std::nullopt};
   };
   // A kpp enum's own member operator the checker chose (`Dir operator+(const Dir&) const`), run on the left value, as
   // codegen calls it; one that is not const (`a += b`) writes the value it left where the left operand is.
@@ -5909,7 +6075,7 @@ auto GlobalScope::Impl::constBinaryValues(P op, const ConstValue& l, const Const
     return constEnumMethod(node->callee, self, {r}, depth + 1, lo ? lo : &unknown, &places, &categories, result);
   }
   // `O1 == P0` through `operator==(Plain, Other)`, its operands reversed, `a != b` as `!(a == b)`, `P0 < O1` as `(P0 <=> O1) <
-  // 0` and `O1 <=> P0` as `0 <=> (P0 <=> O1)`: the operator the checker chose (Walker::enumComparison), given them in the order
+  // 0` and `O1 <=> P0` as `0 <=> (P0 <=> O1)`: the operator the checker chose (Walker::overloadedOperator), given them in the order
   // it takes them, as codegen calls it (until 2026-12-13 the built-in operator).
   if (enums && (op == P::EqEq || op == P::NotEq || op == P::Less || op == P::Greater || op == P::LessEq || op == P::GreaterEq || op == P::Spaceship) &&
       node->call == OperatorCall::Rewritten && node->callee)
@@ -6076,13 +6242,16 @@ auto GlobalScope::Impl::constBinaryValues(P op, const ConstValue& l, const Const
         {
           if (o == P::EqEq || o == P::NotEq)
           {
-            ConstValue x = now(a), y = now(b);
-            std::optional<bool> same = constComparedAs(f, subst, x, y, depth) ? constMemberwiseEqual(x, y, ctx, depth + 1) : std::nullopt;
+            ConstObject x = compared(a), y = compared(b);
+            std::optional<bool> same = constComparedAs(f, subst, x, y, depth) ? constMemberwiseEqual(x, y, comparesCopies(f, subst), ctx, depth + 1) : std::nullopt;
             return same ? std::optional<ConstValue>(boolean(o == P::EqEq ? *same : !*same)) : std::optional<ConstValue>();
           }
           // A defaulted <=> as a value: the member-by-member order as the library's ordering, made by its constructor as
           // codegen makes it (orderingObject). Until 2026-12-15 no constant: `constexpr bool less = (a <=> b) < 0;`.
-          std::optional<int> order = o == P::Spaceship ? constMemberwiseOrder(now(a), now(b), ctx, depth + 1) : std::nullopt;
+          ConstObject x = compared(a), y = compared(b);
+          std::optional<int> order = o == P::Spaceship && constComparedAs(f, subst, x, y, depth)
+                                       ? constMemberwiseOrder(x, y, f, subst, ctx, depth + 1)
+                                       : std::nullopt;
           const Ty* ordering = orderingType();
           if (!order || !ordering || ordering->kind != TyKind::Class)
             return std::optional<ConstValue>();
@@ -6157,7 +6326,12 @@ auto GlobalScope::Impl::constBinaryValues(P op, const ConstValue& l, const Const
   // of no class (`3 < level`).
   auto defaultedOrder = [&]() -> std::optional<int> {
     const bool turned = firstOrder == 1 || !classObject(l);
-    std::optional<int> order = turned ? constMemberwiseOrder(now(r), now(l), ctx, depth + 1) : constMemberwiseOrder(now(l), now(r), ctx, depth + 1);
+    ConstObject x = compared(turned ? r : l), y = compared(turned ? l : r);
+    Subst subst, freeArgs;
+    FunctionDecl* f = classObject(x.value) ? constClassOperator(x.value.type, P::Spaceship, {y.value.type}, subst, depth) : nullptr;
+    if (!constDefaulted(f) || constFreeBeatingInherited(P::Spaceship, f, subst, {x.value.type, y.value.type}, ctx, freeArgs) || !constComparedAs(f, subst, x, y, depth))
+      return std::nullopt;
+    std::optional<int> order = constMemberwiseOrder(x, y, f, subst, ctx, depth + 1);
     return order && turned && *order != 2 ? std::optional<int>(-*order) : order;
   };
   if (relation && node && node->call == OperatorCall::Rewritten && !verifyInterpreterDecisions())
@@ -6306,8 +6480,8 @@ auto GlobalScope::Impl::constBinaryValues(P op, const ConstValue& l, const Const
         const bool implied = constDefaulted(order);
         if (implied || (b.isObject() && b.type && types.unqualified(b.type) == types.unqualified(a.type) && hasImplicitEquality(a.type))) // design.md 31
         {
-          ConstValue x = now(a), y = now(b);
-          std::optional<bool> same = !implied || constComparedAs(order, subst, x, y, depth) ? constMemberwiseEqual(x, y, ctx, depth + 1) : std::nullopt;
+          ConstObject x = compared(a), y = compared(b);
+          std::optional<bool> same = !implied || constComparedAs(order, subst, x, y, depth) ? constMemberwiseEqual(x, y, false, ctx, depth + 1) : std::nullopt;
           return same ? std::optional<ConstValue>(boolean(op == P::EqEq ? *same : !*same)) : std::nullopt;
         }
       }
@@ -14440,7 +14614,8 @@ auto GlobalScope::Impl::constMayRunCode(const Expr* x) -> bool
   return t && (t->kind == TyKind::Class || t->kind == TyKind::Lambda || !t->isKnown() || types.isDependent(t));
 }
 
-auto GlobalScope::Impl::constArrowOf(Expr* e, const ConstValue& v, const TypeContext& ctx, int depth, std::optional<ConstPlace> place) -> std::optional<ConstValue>
+auto GlobalScope::Impl::constArrowOf(Expr* e, const ConstValue& v, const TypeContext& ctx, int depth, std::optional<ConstPlace> place, const Ty*& object)
+  -> std::optional<ConstValue>
 {
   if (!v.isObject() || !v.type || v.type->isBraceList() || types.unqualified(types.stripRef(v.type))->kind != TyKind::Class)
     return std::nullopt;
@@ -14449,9 +14624,11 @@ auto GlobalScope::Impl::constArrowOf(Expr* e, const ConstValue& v, const TypeCon
   if (!place)
     place = e ? constOperandOf(e, v, ctx, depth).place : constReferredPlace(v, depth);
   Subst subst;
-  FunctionDecl* arrow = constClassOperator(v.type, P::Arrow, {}, subst, depth, false, constObjectOf(e, v, place));
+  FunctionDecl* arrow = e || object ? constClassOperator(v.type, P::Arrow, {}, subst, depth, false, e ? constObjectOf(e, v, place) : object) : nullptr;
   if (!arrow || !constDefinition(arrow) || constChangesCopy(arrow, category, place))
     return std::nullopt;
+  const Ty* ft = settledFunctionType(arrow, subst.empty() ? nullptr : &subst);
+  object = ft && ft->kind == TyKind::Function && ft->inner && ft->inner->isKnown() ? objectGiven(ft->inner) : nullptr;
   if (!place)
     place = constMaterialize(v, v.type);
   std::optional<ConstValue> self = place ? constRead(*place) : std::optional<ConstValue>(v);
@@ -14460,8 +14637,9 @@ auto GlobalScope::Impl::constArrowOf(Expr* e, const ConstValue& v, const TypeCon
 
 auto GlobalScope::Impl::constArrowPointer(Expr* e, std::optional<ConstValue> v, const TypeContext& ctx, int depth, const std::optional<ConstPlace>& place) -> std::optional<ConstValue>
 {
+  const Ty* object = nullptr;
   for (int hops = 0; v && v->isObject() && hops < 16; ++hops)
-    v = constArrowOf(hops ? nullptr : e, *v, ctx, depth, hops ? std::nullopt : place); // (a class an operator-> gives: its own operator-> run on it in turn)
+    v = constArrowOf(hops ? nullptr : e, *v, ctx, depth, hops ? std::nullopt : place, object); // (a class an operator-> gives: its own operator-> run on it in turn)
   if (!v || !(v->isAddress() || v->isPointer()) || !v->type || types.unqualified(v->type)->kind != TyKind::Pointer)
     return std::nullopt;
   return v;
@@ -15864,9 +16042,15 @@ auto GlobalScope::Impl::constSubscriptConverts(IndexExpr* x, int depth) -> bool
     return false;
   if (x->indexFirst)
     return true;
-  Scope* s = !x->callee && x->ty && x->ty->isKnown() ? classScopeOf(t) : nullptr;
-  Lookup l;
-  return s && !lookupInScope(s, opSymbols[uint32_t(P::LBracket)], l, depth + 1);
+  if (x->callee || !x->ty || !x->ty->isKnown() || !classScopeOf(t))
+    return false;
+  // (an operator[] that takes no such index or no such object is none)
+  MemberFunctions members = constMembersNamed(t, opSymbols[uint32_t(P::LBracket)], depth, true);
+  const Ty* const object = objectGiven(constOperandGivenType(x->base));
+  const Ty* const index = x->args.size() == 1 ? constOperandGivenType(x->args[0]) : nullptr;
+  bool ambiguous = false;
+  FunctionDecl* f = object && index ? chooseMember(members, {index}, object, ambiguous) : nullptr;
+  return members.functions.empty() || (object && index && !ambiguous && (!f || !takesObject(f, object)));
 }
 
 auto GlobalScope::Impl::constIndex(IndexExpr* x, const TypeContext& ctx, int depth) -> std::optional<ConstValue>
@@ -17199,7 +17383,7 @@ auto GlobalScope::Impl::constAssign(BinaryExpr* b, const TypeContext& ctx, int d
   if (target && target->kind == TyKind::Enum && op != P::Assign && b->call == OperatorCall::Function && b->callee)
   {
     // `flags |= other` with an operator|=(Flags&, Flags) declared: that function, as the checker
-    // chose it (Walker::enumOperator) and codegen calls it, given the left operand where it is
+    // chose it (Walker::overloadedOperator) and codegen calls it, given the left operand where it is
     // (language/enum_operand_calls_user_defined_operator); a template's under the arguments the operands deduce
     // (`zoom += 2` of OpenTTD's `template <typename E, enable_if_t<...> = true> E& operator+=(E&, int)`, which the
     // checker chooses since 2026-12-01: language/enum_operand_calls_operator_template).
@@ -17340,7 +17524,7 @@ auto GlobalScope::Impl::constEnumUnary(UnaryExpr* u, P op, const TypeContext& ct
   if (!f)
     return std::nullopt; // the built-in operator
   // `!flags`, `~flags`, `++d`, `d++`: the operator function declared for the enumeration that the
-  // checker chose (Walker::enumUnaryOperator, design.md 24), as codegen calls it, its operand where it
+  // checker chose (Walker::overloadedOperator, design.md 24), as codegen calls it, its operand where it
   // is for a reference parameter; postfix given 0 too (language/enum_operand_calls_user_defined_operator). A
   // template's under the arguments the operand deduces (OpenTTD's `++zoom` of `template <typename E, enable_if_t<...> =
   // true> E& operator++(E&)`; until 2026-12-01 the built-in increment: language/enum_operand_calls_operator_template).
@@ -17385,155 +17569,29 @@ auto GlobalScope::Impl::constUndecidedEnumOperator(P op, const std::vector<Const
   }
   if (!anyEnum)
     return std::nullopt;
-  if (operands.size() == 2 && (op == P::EqEq || op == P::NotEq || op == P::Less || op == P::Greater || op == P::LessEq || op == P::GreaterEq ||
-                               op == P::Spaceship))
-    return constUndecidedEnumComparison(op, operands[0], operands[1], operandTypes[0], operandTypes[1], ctx, depth);
-  uint32_t symbol = opSymbols[uint32_t(op)];
-  // A kpp enum's own member operator, of the left operand's enumeration (`Dir operator-() const`, `Dir operator+(const Dir&)
-  // const`), its object that value.
-  const Ty* first = operandTypes[0];
-  if (Scope* own = first->kind == TyKind::Enum && first->decl ? first->decl->ownScope : nullptr)
-  {
-    Lookup members;
-    if (lookupInScope(own, symbol, members, depth + 1) && members.foundIn == own)
-    {
-      std::vector<FunctionDecl*> candidates;
-      auto take = [&](Decl* d) {
-        if (d && d->kind == NodeKind::FunctionDecl && !(d->flags & DF_Static) && d->templateParams.empty())
-          candidates.push_back(static_cast<FunctionDecl*>(d));
-      };
-      if (members.overloads)
-        for (const Entry& e : *members.overloads)
-          take(e.decl);
-      else
-        take(members.decl);
-      std::vector<const Ty*> argTypes(operandTypes.begin() + 1, operandTypes.end());
-      bool ambiguous = false;
-      FunctionDecl* f = candidates.empty() ? nullptr : chooseAmong(candidates, argTypes, nullptr, first, ambiguous);
-      if (f && !ambiguous)
-      {
-        ConstValue self = operands[0];
-        const ConstOperand object{std::nullopt, 1}; // (where it is is not known: not run where it may change it)
-        return std::optional<std::optional<ConstValue>>(constEnumMethod(f, self, std::vector<ConstValue>(operands.begin() + 1, operands.end()), depth + 1, &object));
-      }
-    }
-  }
-  // A free one that takes the enumeration as it is (not through a conversion to some class), a template's under the
-  // arguments the operands deduce, as enumOperator chooses it.
-  FunctionDecl* f = constFreeFunction(symbol, operandTypes, ctx, true);
-  Subst fnArgs;
-  if (!f || enumOperatorCall(f, op, operandTypes) != EnumOperatorCall::Function || !constEnumOperatorArgs(f, operandTypes, fnArgs))
+  const Walker::UndecidedOperator chosen = Walker::undecidedOperator(*this, op, operandTypes, ctx);
+  if (chosen.ambiguous)
+    return std::optional<std::optional<ConstValue>>(std::in_place, std::nullopt);
+  if (!chosen.callee)
     return std::nullopt; // the built-in operator
-  return std::optional<std::optional<ConstValue>>(constCallOn(f, fnArgs, operands, nullptr, depth + 1));
-}
-
-auto GlobalScope::Impl::constUndecidedEnumComparison(P op, const ConstValue& l, const ConstValue& r, const Ty* lt, const Ty* rt, const TypeContext& ctx,
-                                                     int depth) -> std::optional<std::optional<ConstValue>>
-{
-  const std::optional<std::optional<ConstValue>> noConstant(std::in_place, std::nullopt);
-  auto value = [](std::optional<ConstValue> v) { return std::optional<std::optional<ConstValue>>(std::move(v)); };
-  bool equality = op == P::EqEq || op == P::NotEq;
-  P written = op == P::NotEq ? P::EqEq : op;    // (the operator whose functions take the operands as written)
-  P turned = equality ? P::EqEq : P::Spaceship; // (and whose functions take them reversed)
-  // The operators of which that take first and second, as the walk finds them (Walker::operatorFunction): the first
-  // operand's kpp enum's own member operator, unless a free one takes them strictly better, else the free one, or the free
-  // ones tied where none is better. False where a member and a free one take them equally well, or two members do (C++'s
-  // ambiguity, which the walk says where it reaches the comparison).
-  struct Found
+  std::vector<ConstValue> given = operands;
+  if (chosen.reversed)
   {
-    std::vector<FunctionDecl*> functions;
-    Subst classArgs;
-    bool member = false;
-  };
-  auto lookup = [&](P which, const Ty* first, const Ty* second, Found& found) -> bool
-  {
-    uint32_t symbol = opSymbols[uint32_t(which)];
-    FunctionDecl* own = nullptr;
-    Lookup members;
-    if (Scope* scope = first->kind == TyKind::Enum && first->decl ? first->decl->ownScope : nullptr;
-        scope && lookupInScope(scope, symbol, members, depth + 1) && members.foundIn == scope)
-    {
-      std::vector<FunctionDecl*> candidates;
-      auto take = [&](Decl* d)
-      {
-        if (d && d->kind == NodeKind::FunctionDecl && !(d->flags & DF_Static) && d->templateParams.empty())
-          candidates.push_back(static_cast<FunctionDecl*>(d));
-      };
-      if (members.overloads)
-        for (const Entry& e : *members.overloads)
-          take(e.decl);
-      else
-        take(members.decl);
-      bool ambiguous = false;
-      own = candidates.empty() ? nullptr : chooseAmong(candidates, {second}, nullptr, first, ambiguous);
-      if (ambiguous)
-        return false;
-    }
-    Subst classArgs;
-    std::vector<FunctionDecl*> tied;
-    FunctionDecl* free = constFreeFunction(symbol, {first, second}, ctx, true, &classArgs, &tied);
-    if (own)
-    {
-      const int better = free ? compareFreeWithMember(free, classArgs, own, Subst{}, first, second) : -1;
-      if (better == 0 || (!free && !tied.empty()))
-        return false;
-      if (better != 1)
-      {
-        found.functions = {own};
-        found.member = true;
-        return true;
-      }
-    }
-    found.functions = free ? std::vector<FunctionDecl*>{free} : std::move(tied);
-    found.classArgs = classArgs;
-    return true;
-  };
-  Found forward;
-  if (!lookup(written, lt, rt, forward))
-    return noConstant;
-  if (forward.member)
-  {
-    // (a kpp enum's own member operator that takes the operands as written: called, as the walk calls it)
-    ConstValue self = l;
-    std::optional<ConstValue> result = constEnumMethod(forward.functions[0], self, {r}, depth + 1);
-    if (!result || op != P::NotEq)
-      return value(std::move(result));
-    return value(constRewrittenComparison(op, *result, false, ctx, depth));
+    std::reverse(given.begin(), given.end());
+    std::reverse(operandTypes.begin(), operandTypes.end());
   }
-  std::vector<EnumComparisonCandidate> candidates;
-  addEnumComparisonCandidates(candidates, written, forward.functions, forward.classArgs, false, false, false, lt, rt);
-  if (!equality && op != P::Spaceship)
-  {
-    Found threeWay;
-    if (!lookup(P::Spaceship, lt, rt, threeWay))
-      return noConstant;
-    addEnumComparisonCandidates(candidates, P::Spaceship, threeWay.functions, threeWay.classArgs, threeWay.member, false, true, lt, rt);
-  }
-  Found back;
-  if (!lookup(turned, rt, lt, back))
-    return noConstant;
-  addEnumComparisonCandidates(candidates, turned, back.functions, back.classArgs, back.member, true, !equality, lt, rt);
-  if (candidates.empty())
-    return std::nullopt; // the built-in operator
-  std::optional<size_t> chosen = chooseEnumComparison(op, candidates, lt, rt, nullptr);
-  if (!chosen)
-    return noConstant;
-  const EnumComparisonCandidate& c = candidates[*chosen];
-  if (!c.f)
-    return std::nullopt; // the built-in operator
-  const ConstValue& a = c.reversed ? r : l;
-  const ConstValue& b = c.reversed ? l : r;
   std::optional<ConstValue> result;
-  if (c.member)
+  if (chosen.member)
   {
-    ConstValue self = a;
-    result = constEnumMethod(c.f, self, {b}, depth + 1);
+    ConstValue self = given.front();
+    const ConstOperand object{std::nullopt, 1}; // (where it is is not known: not run where it may change it)
+    result = constEnumMethod(chosen.callee, self, std::vector<ConstValue>(given.begin() + 1, given.end()), depth + 1, &object);
   }
-  else
-    result = constCallOn(c.f, c.args, {a, b}, nullptr, depth + 1);
-  if (!result || (op != P::NotEq && !c.reversed && !c.threeWay))
-    return value(std::move(result));
-  return value(constRewrittenComparison(op, *result, c.reversed, ctx, depth));
+  else if (Subst args; constEnumOperatorArgs(chosen.callee, operandTypes, args))
+    result = constCallOn(chosen.callee, args, given, nullptr, depth + 1);
+  if (result && chosen.rewritten)
+    result = constRewrittenComparison(op, *result, chosen.reversed, ctx, depth);
+  return std::optional<std::optional<ConstValue>>(std::move(result));
 }
 
 auto GlobalScope::Impl::constRewrittenComparison(P op, const ConstValue& result, bool reversed, const TypeContext& ctx, int depth) -> std::optional<ConstValue>

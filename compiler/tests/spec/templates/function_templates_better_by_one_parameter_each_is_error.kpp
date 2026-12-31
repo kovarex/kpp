@@ -1,0 +1,35 @@
+// spec: of two function templates that take the arguments equally well neither is more specialized where each is by another parameter ([temp.deduct.partial] 9): `first(const O&, const T&)` and `first(const Out&, T&)` of a const i64, in either order of the parameters (g++ 13 says so of all three, clang 19 of `last` alone)
+// factorio: none; until 2026-12-25 `first` and `moved` called the second, without a word
+// error: function_templates_better_by_one_parameter_each_is_error.kpp:31: error: the call of first with (const Out&, const int64&) is ambiguous between int32(const O&, const T&) (
+// error: function_templates_better_by_one_parameter_each_is_error.kpp:32: error: the call of last with (const int64&, const Out&) is ambiguous between int32(T&, const Out&) (
+// error: function_templates_better_by_one_parameter_each_is_error.kpp:33: error: the call of moved with (const Out&, const int64&) is ambiguous between int32(const O&, const T&) (
+struct Out
+{
+  i32 id = 0;
+};
+
+// (the second is made for an Out, the first takes its other argument as what it is not to change)
+template<typename O, typename T>
+i32 first(const O&, const T&) { return 1; }
+
+template<typename T>
+i32 first(const Out&, T&) { return 2; }
+
+// (the same two the other way round)
+template<typename T, typename O>
+i32 last(const T&, const O&) { return 1; }
+
+template<typename T>
+i32 last(T&, const Out&) { return 2; }
+
+template<typename O, typename T>
+i32 moved(const O&, const T&) { return 1; }
+
+template<typename T>
+i32 moved(const Out&, T&&) { return 2; }
+
+i32 one() { const Out out; const i64 number = 3; return first(out, number); }
+i32 two() { const Out out; const i64 number = 3; return last(number, out); }
+i32 three() { const Out out; const i64 number = 3; return moved(out, number); }
+
+i32 main() { return one() + two() + three(); }

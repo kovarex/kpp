@@ -404,23 +404,23 @@ public:
     return this.unitCount < other.unitCount ? -1 : this.unitCount > other.unitCount ? 1 : 0;
   }
 
-  bool operator==(const WString& other) const
+  // A WString compares with a WString (or an object of a class derived from WString) as it is, as a String does with a
+  // String: a WStringView, which converts to one, by WStringView's operators.
+  template<typename S>
+  bool operator==(const S& other) const requires(isBaseOf<WString, S>)
   {
-    return this.unitCount == other.unitCount &&
-           (this.unitCount == 0 || memcmp(this.chars, other.chars, (usize)this.unitCount * sizeof(wchar_t)) == 0);
+    return this.unitCount == other.size() && (this.unitCount == 0 || memcmp(this.chars, other.data(), (usize)this.unitCount * sizeof(wchar_t)) == 0);
   }
 
   bool operator==(const wchar_t* text) const { return this == WString(text); }
-  bool operator<(const WString& other) const { return this.compare(other) < 0; }
-  bool operator>(const WString& other) const { return this.compare(other) > 0; }
-  bool operator<=(const WString& other) const { return this.compare(other) <= 0; }
-  bool operator>=(const WString& other) const { return this.compare(other) >= 0; }
 
-  strong_ordering operator<=>(const WString& other) const
+  template<typename S>
+  strong_ordering operator<=>(const S& other) const requires(isBaseOf<WString, S>)
   {
-    i32 c = this.compare(other);
-    return c < 0 ? strong_ordering::less : c > 0 ? strong_ordering::greater : strong_ordering::equal;
+    return strong_ordering(String::signOf(this.compare(other)));
   }
+
+  strong_ordering operator<=>(const wchar_t* text) const { return this <=> WString(text); }
 };
 
 WString operator+(const wchar_t* left, const WString& right)

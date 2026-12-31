@@ -312,8 +312,13 @@
     // at src: the other operand of a copy, move, assignment or comparison).
     Value defaultedOperation(FunctionDecl* f, const Ty* t, const std::string& thisArg, const std::string& src, Node* at);
 
-    // a == b for the objects at those addresses, base by base and member by member.
-    Value memberwiseEqual(const std::string& a, const std::string& b, const Ty* t, Node* at);
+    // a == b for the objects at those addresses, base by base and member by member, up to the first that differs. changeable: they
+    // are the copies of a defaulted comparison that takes its objects by value, no const objects.
+    Value memberwiseEqual(const std::string& a, const std::string& b, const Ty* t, bool changeable, Node* at);
+    // Whether the == of two parts of type t of an object of class of only loads and compares: no function called, no loop.
+    bool comparedInPlace(const Ty* t, ClassDecl* of, bool changeable, Node* at);
+    // Of two objects of class t at a and b what c's defaulted comparison compares: of one that t inherits the base's parts alone.
+    std::pair<std::string, std::string> comparedObjects(const GlobalScope::PartComparison& c, const std::string& a, const std::string& b, const Ty* t, Node* at);
     // The named bit fields of the storage unit whose first field is `first` (it alone stands for
     // the unit in StructInfo::fieldDecls; unitMembers), in declaration order, with their places and
     // declared types: what a defaulted comparison compares there one by one, as C++ compares
@@ -326,21 +331,20 @@
     };
     std::vector<UnitField> bitfieldsOfUnit(const Ty* t, Decl* first, Node* at);
 
-    // a == b of two parts of objects (members, elements) at those addresses.
-    Value partsEqual(const std::string& a, const std::string& b, const Ty* t, Node* at);
+    // a == b of two parts (bases, members, elements, values of an alternative) of objects of class of at those addresses, two const
+    // ones unless changeable, by what GlobalScope::partComparison chooses.
+    Value partsEqual(const std::string& a, const std::string& b, const Ty* t, ClassDecl* of, bool changeable, Node* at);
 
     // a == b of two arrays at those addresses, element by element (the first that differs decides).
-    Value arraysEqual(const std::string& a, const std::string& b, const Ty* t, Node* at);
+    Value arraysEqual(const std::string& a, const std::string& b, const Ty* t, ClassDecl* of, bool changeable, Node* at);
 
-    // `x OP y` of the objects at a and b, emitted as that expression would be: the class's operator,
-    // a free one, or a built-in one through a conversion (a Direction's to its Enum).
-    Value comparedAt(P op, const std::string& a, const std::string& b, const Ty* t, Node* at);
-    // The same of objects of two types, ta at a and tb at b, each named as an lvalue of its type, a const one with asConst
-    // (the comparedAt above: both of t, const; a range-for's `__begin != __end`: neither, iteratorLoop).
-    Value comparedAt(P op, const std::string& a, const Ty* ta, const std::string& b, const Ty* tb, bool asConst, Node* at);
-
-    // a == b for class objects: the class's own operator== unless it is defaulted, else memberwise.
-    Value objectsEqual(const std::string& a, const std::string& b, const Ty* t, Node* at);
+    // `x OP y` of the parts at a and b, emitted as that expression would be: c's function called, or the built-in operator on
+    // what they convert to (a Direction's to its Enum).
+    Value comparedAt(P op, const std::string& a, const std::string& b, const Ty* t, const GlobalScope::PartComparison& c, bool changeable, Node* at);
+    // The same of objects of two types, ta at a and tb at b, each named as an lvalue of its type, a const one with asConst; by
+    // chosen (a member) where it is not null, else by the operator that is found here (a range-for's `__begin != __end`, iteratorLoop).
+    Value comparedAt(P op, const std::string& a, const Ty* ta, const std::string& b, const Ty* tb, bool asConst, Node* at, FunctionDecl* chosen = nullptr,
+                     bool member = false);
 
     // A brace list as a value of a type that is no class (`x = {}`, `return {};`, an argument `{}`):
     // empty, the type's zero (value initialization); one value, that value converted; an SSE vector's,

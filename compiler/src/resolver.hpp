@@ -1783,6 +1783,37 @@ public:
   // Whether struct t has the implicit operator== of a struct that declares none (design.md 31): no pointer or
   // reference among its bases and members, each comparing by an ==.
   bool hasImplicitEquality(const Ty* t);
+  // What compares two parts of type t (an array's elements) of class of, bases or members, in its defaulted == or <=>, or the
+  // values of its alternatives where it is a typed union (design.md 8.5): the call of op, ==, <=> or <, on two const lvalues
+  // ([class.compare.default] 1), or on two others where changeable (mutable members, or a comparison that takes its objects by
+  // value). The checker, the constants and code generation all ask this.
+  struct PartComparison
+  {
+    enum class By
+    {
+      BuiltIn,      // the built-in operator of a scalar
+      Function,     // an operator function
+      Alternatives, // the values of a typed union's alternatives
+      Parts,        // the parts of a struct with its implicit == (design.md 31)
+      Separately,   // == and then <: there is no <=> ([class.spaceship] 4)
+      Converted,    // the built-in operator on what t converts to
+      Ambiguous,    // two operator functions, neither better than the other
+      Nothing,
+    } by = By::BuiltIn;
+    const Ty* type = nullptr;         // t or its element, without cv-qualifiers
+    const Ty* operand = nullptr;      // what the operator is given two of: a reference to it, to a const one unless changeable
+    FunctionDecl* function = nullptr; // (Function)
+    const Ty* in = nullptr;           // the class whose member or hidden friend function is, t or a base of it
+    bool member = false;
+    bool implied = false; // the == that function, a defaulted <=>, implies
+    const Ty* converted = nullptr; // (Converted)
+  };
+  PartComparison partComparison(uint32_t op, const Ty* t, ClassDecl* of, bool changeable = false);
+  // Whether the defaulted comparison f of class in takes its objects by value: it compares two copies, no const objects.
+  bool comparesCopies(FunctionDecl* f, const Ty* in);
+  // Whether two parts that only == and < order may be unordered in the defaulted <=> f of class in, `a < b` and `b < a` both false:
+  // where it gives a std::partial_ordering. Null: the order of a typed union's values, which may be.
+  bool ordersPartially(FunctionDecl* f, const Ty* in);
   // The class a friend function defined in a class (a hidden friend) was found through for these
   // argument types (an instance of a class template: its arguments are the function's); null for
   // any other function, or when two instances of its class are among the arguments.
@@ -1822,6 +1853,9 @@ public:
   // The pointer that `*object` of a class with no operator* goes through: what the class's one conversion function to no
   // class gives, else as a built-in subscript of the object has it (subscriptPointerOf, of an object as it takes it).
   const Ty* dereferencedPointerOf(const Ty* object);
+  // Whether the implicit object parameter of f, a member function, binds object, an lvalue as T&, an rvalue as T&&, one whose
+  // value category is not known as T ([over.match.funcs] 4, 5). A static member takes any.
+  bool takesObject(const FunctionDecl* f, const Ty* object) const;
   // What a class object a built-in subscript takes converts to (`scoped[i]` of a class with no operator[], Recast's
   // rcScopedDelete): the pointer to an object its one implicit conversion operator gives, chosen for the object as
   // C++ chooses among the candidates `T& operator[](T*, std::ptrdiff_t)` ([over.match.oper] 3.3, [over.built] 14).

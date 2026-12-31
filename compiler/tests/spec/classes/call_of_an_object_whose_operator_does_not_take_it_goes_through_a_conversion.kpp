@@ -1,0 +1,45 @@
+// spec: `made()(1)`, `std::move(named)(1)` and `fixed(1)` of a class whose operator() is qualified `&`, or not const, call the function that its conversion gives, and requirements of them hold ([over.call.object] 2)
+// factorio: none; until 2026-12-25 `made()(1)` ran the operator, without a word, and `fixed(1)` was refused
+extern "C" int printf(const char* format, ...);
+
+using Fn = i32 (*)(i32);
+i32 seven(i32 n) { return 7 + n; }
+
+class Named // its operator() is for lvalues
+{
+public:
+  implicit operator Fn() const { return seven; }
+  i32 operator()(i32 n) & { return 100 + n; }
+};
+
+class Changed // and this one for objects that are not const
+{
+public:
+  implicit operator Fn() const { return seven; }
+  i32 operator()(i32 n) { return 100 + n; }
+};
+
+class Neither // no conversion beside the operator
+{
+public:
+  i32 operator()(i32 n) & { return 100 + n; }
+};
+
+template<typename T> concept Called = requires(T&& t) { static_cast<T&&>(t)(1); };
+
+template<typename T>
+i32 through(T&& t) { return static_cast<T&&>(t)(1); }
+
+i32 main()
+{
+  Named named;
+  Changed changed;
+  const Changed fixed;
+  printf("%d %d %d %d %d %d\n", named(1), Named()(1), std::move(named)(1), changed(1), Changed()(1), fixed(1));
+  printf("%d %d %d %d %d %d\n", through(named), through(Named()), through(std::move(named)), through(changed),
+      through(Changed()), through(fixed));
+  printf("%d%d%d%d%d%d %d%d%d\n", Called<Named&>, Called<Named>, Called<const Named&>, Called<Changed&>, Called<Changed>,
+      Called<const Changed&>, Called<Neither&>,
+         Called<Neither>, Called<const Neither&>);
+  return 0;
+}

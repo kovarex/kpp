@@ -1,0 +1,49 @@
+// spec: design.md 8.4: a kpp enum's own `operator<=>(Level) const` orders two of its values: `<`, `>`, `<=` and `>=`, in a template, in a constant and as a template's argument, a class's defaulted operator<=> with such a member, std::sort and std::max; a `<` of its own goes before it
+// factorio: none; until 2026-12-25 the four relations compared the numbers, without a word
+enum class Level : u8
+{
+  { Low, Middle, High }
+
+  std::strong_ordering operator<=>(Level other) const { return u8(other) <=> u8(this); } // (from the highest down)
+};
+
+enum class Side : u8
+{
+  { Left, Right }
+
+  bool operator<(Side other) const { return u8(this) != u8(other); } // (goes before the <=>)
+  std::strong_ordering operator<=>(Side other) const { return u8(other) <=> u8(this); }
+};
+
+template<Level A, Level B>
+struct Sorted
+{
+  static constexpr bool IN_ORDER = A < B;
+};
+
+struct Leveled
+{
+  std::strong_ordering operator<=>(const Leveled&) const = default;
+
+  Level level = Level::Low;
+};
+
+template<typename T>
+bool less(const T& a, const T& b) { return a < b; }
+
+constexpr bool LESS = Level::Low < Level::High;
+
+i32 main()
+{
+  const Level low = Level::Low;
+  Level high = Level::High;
+  std::println(low < high, " ", low > high, " ", low <= low, " ", low >= high, " ", (low <=> high) < 0, " ", LESS, " ",
+               Sorted<Level::High, Level::Low>::IN_ORDER);
+  std::println(less(low, high), " ", less(high, low), " ", Leveled{low} < Leveled{high}, " ", Leveled{high} < Leveled{low});
+  std::Vector<Level> levels = {Level::Middle, Level::Low, Level::High};
+  std::sort(levels.begin(), levels.end());
+  std::println(levels[0], " ", levels[1], " ", levels[2], " ", std::max(low, high));
+  std::println(Side::Left < Side::Right, " ", Side::Right < Side::Left, " ", Side::Left > Side::Right, " ",
+               Side::Left <= Side::Right);
+  return 0;
+}

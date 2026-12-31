@@ -1,0 +1,42 @@
+// spec: `*kind` and `&kind` of an enumeration's value call its operator* and its operator&, free ones and a kpp enum's own, in a template and in a constant too; `&fixed` of a const one that no operator& takes is its address ([over.match.oper] 3)
+// factorio: none; until 2026-12-25 `*kind` was the code generator's error, "codegen does not support * on something that is not a pointer yet", and `&kind` was the value's address, without a word
+enum class Kind : u8 { First, Second };
+
+struct Slot
+{
+  i32 value = 0;
+};
+
+Slot slots[2];
+
+constexpr i32 operator*(Kind kind) { return 10 + u8(kind); }
+
+Slot& operator&(Kind& kind) { return slots[u8(kind)]; }
+
+enum class Own : u8
+{
+  { One, Two }
+
+  i32 operator*() const { return 100 + u8(this); }
+  i32 operator&() const { return 200 + u8(this); }
+};
+
+template<typename T>
+i32 dereferenced(T value) { return *value; }
+
+constexpr i32 FREE = *Kind::Second;
+constexpr i32 MEMBER = *Own::Two;
+
+i32 main()
+{
+  Kind kind = Kind::Second;
+  std::println(*kind, " ", *Kind::First, " ", dereferenced(kind), " ", FREE);
+  Own own = Own::Two;
+  std::println(*own, " ", &own, " ", dereferenced(own), " ", MEMBER);
+  (&kind).value = 5;
+  std::println(slots[0].value, " ", slots[1].value, " ", (&kind).value);
+  const Kind fixed = Kind::First;
+  const Kind* place = &fixed; // (the operator& takes no const one)
+  std::println(*place == fixed, " ", **place);
+  return 0;
+}

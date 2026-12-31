@@ -1,0 +1,68 @@
+// spec: where a class's operator takes no const object the built-in one takes it by the class's conversions, and `&fixed`, `(fixed, b)`, `!fixed` are the built-in ones, in a template and in a constant too ([over.match.oper] 3.3, 9)
+// factorio: none; until 2026-12-25 each was refused: "the member function operator+ is not const, and its object is a const Changed"
+extern "C" int printf(const char* format, ...);
+
+class Changed // its operators are for objects that are not const
+{
+public:
+  constexpr implicit operator i32() const { return this.n; }
+  constexpr i32 operator+(i32) { return 100; }
+  constexpr i32 operator-() { return 101; }
+  constexpr i32 operator~() { return 102; }
+  constexpr i32 operator!() { return 103; }
+  constexpr bool operator==(i32) { return false; }
+  constexpr bool operator<(i32) { return false; }
+  constexpr i32 operator&&(bool) { return 104; }
+  constexpr i32 operator||(bool) { return 105; }
+  constexpr i32 operator,(i32) { return 106; }
+  constexpr i32 operator<<(i32) { return 107; }
+  constexpr i32 operator&() { return 108; }
+
+  i32 n = 5;
+};
+
+class Pointing // and so are these, of a class that converts to a pointer
+{
+public:
+  constexpr implicit operator const i32*() const { return Pointing::VALUES; }
+  constexpr i32 operator*() { return 109; }
+  constexpr i32 operator+(i32) { return 110; }
+  constexpr i32 operator[](i32) { return 111; }
+
+  static constexpr i32 VALUES[] = {7, 8, 9};
+};
+
+constexpr i32 ofFixed()
+{
+  const Changed fixed;
+  return (fixed + 1) + (-fixed) * 10 + (~fixed) * 100 + i32(!fixed) * 1000 + i32(fixed == 5) * 10000 + i32(fixed < 6) * 100000 +
+         i32(fixed && true) * 1000000 + i32(fixed || false) * 2000000 + (fixed, 7) + (fixed << 1) + (&fixed)->n;
+}
+
+constexpr i32 ofPointing()
+{
+  const Pointing fixed;
+  return *fixed * 100 + *(fixed + 1) * 10 + fixed[2];
+}
+
+template<typename T>
+void print(T& t)
+{
+  printf("%d %d %d %d %d %d %d %d %d %d\n", t + 1, -t, ~t, i32(!t), i32(t == 5), i32(t < 6), i32(t && true), i32(t || false),
+      (t, 7), t << 1);
+}
+
+i32 main()
+{
+  constexpr i32 number = ofFixed();
+  constexpr i32 pointed = ofPointing();
+  printf("%d %d\n", number, pointed);
+  printf("%d %d\n", ofFixed(), ofPointing());
+  Changed changed;
+  const Changed fixed;
+  Pointing pointing;
+  print(changed);
+  print(fixed);
+  printf("%d %d %d %d %d\n", &changed, *pointing, pointing + 1, pointing[2], (&fixed)->n);
+  return 0;
+}

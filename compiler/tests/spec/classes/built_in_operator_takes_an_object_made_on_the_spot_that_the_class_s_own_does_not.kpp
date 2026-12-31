@@ -1,0 +1,68 @@
+// spec: where a class's operator takes no object that is made on the spot or moved, for it is qualified `&`, the built-in one takes it by the class's conversions: `made() + 1` adds the numbers, `*made()`, `made() + 1` and `made()[2]` of a class that converts to a pointer are the pointer's, and `(made(), 7)` is 7, in a template and in a constant too ([over.match.oper] 3.3, 9)
+// factorio: none; until 2026-12-25 the class's operators ran, 100 101 102 103 0 0 104 105 106 107 for 6 -5 -6 0 1 1 1 1 7 10, in a constant too, without a word
+extern "C" int printf(const char* format, ...);
+
+class Named // its operators are for lvalues
+{
+public:
+  constexpr implicit operator i32() const { return this.n; }
+  constexpr i32 operator+(i32) & { return 100; }
+  constexpr i32 operator-() & { return 101; }
+  constexpr i32 operator~() & { return 102; }
+  constexpr i32 operator!() & { return 103; }
+  constexpr bool operator==(i32) & { return false; }
+  constexpr bool operator<(i32) & { return false; }
+  constexpr i32 operator&&(bool) & { return 104; }
+  constexpr i32 operator||(bool) & { return 105; }
+  constexpr i32 operator,(i32) & { return 106; }
+  constexpr i32 operator<<(i32) & { return 107; }
+
+  i32 n = 5;
+};
+
+class Pointing // and so are these, of a class that converts to a pointer
+{
+public:
+  constexpr implicit operator const i32*() const { return Pointing::VALUES; }
+  constexpr i32 operator*() & { return 108; }
+  constexpr i32 operator+(i32) & { return 109; }
+  constexpr i32 operator[](i32) & { return 110; }
+
+  static constexpr i32 VALUES[] = {7, 8, 9};
+};
+
+constexpr Named made() { return Named(); }
+
+constexpr i32 ofMade()
+{
+  return (made() + 1) + (-made()) * 10 + (~made()) * 100 + i32(!made()) * 1000 + i32(made() == 5) * 10000 +
+         i32(made() < 6) * 100000 + i32(made() && true) * 1000000 + i32(made() || false) * 2000000 + (made(), 7) +
+         (made() << 1);
+}
+
+constexpr i32 ofPointing() { return *Pointing() * 100 + *(Pointing() + 1) * 10 + Pointing()[2]; }
+
+template<typename T>
+void print(T&& t)
+{
+  printf("%d %d %d %d %d %d %d %d %d %d\n", static_cast<T&&>(t) + 1, -static_cast<T&&>(t), ~static_cast<T&&>(t),
+      i32(!static_cast<T&&>(t)),
+         i32(static_cast<T&&>(t) == 5), i32(static_cast<T&&>(t) < 6), i32(static_cast<T&&>(t) && true),
+             i32(static_cast<T&&>(t) || false),
+         (static_cast<T&&>(t), 7), static_cast<T&&>(t) << 1);
+}
+
+i32 main()
+{
+  constexpr i32 number = ofMade();
+  constexpr i32 pointed = ofPointing();
+  printf("%d %d\n", number, pointed);
+  printf("%d %d\n", ofMade(), ofPointing());
+  Named named;
+  Pointing pointing;
+  print(named);
+  print(made());
+  print(std::move(named));
+  printf("%d %d %d\n", *pointing, pointing + 1, pointing[2]);
+  return 0;
+}

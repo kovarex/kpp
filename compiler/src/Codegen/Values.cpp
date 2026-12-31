@@ -70,9 +70,11 @@ auto codegen::Emitter::dereferencedPointer(const Value& object, Node* at) -> std
 
 auto codegen::Emitter::subscriptPointer(const Value& object, IndexExpr* i, Node* at) -> std::optional<Value>
 {
-  // (`2[scoped]`: no member candidate where the left operand is no class, [over.match.oper] 3.1)
-  if (!i->indexFirst && findMemberFunction(object.ty, operatorName(P::LBracket), argTypesOf(i->args), conversionObject(object), at, nullptr, true))
-    return std::nullopt;
+  // (`2[scoped]`: no member candidate where the left operand is no class, [over.match.oper] 3.1; nor one that does not take the object)
+  if (!i->indexFirst)
+    if (FunctionDecl* f = findMemberFunction(object.ty, operatorName(P::LBracket), argTypesOf(i->args), conversionObject(object), at, nullptr, true);
+        f && (i->callee || global.takesObject(f, conversionObject(object))))
+      return std::nullopt;
   const Ty* pointer = global.subscriptPointerOf(conversionObject(object));
   if (!pointer)
   {
@@ -1727,7 +1729,7 @@ auto codegen::Emitter::lvalueOf(Expr* e) -> std::string
       {
         // (a free operator*'s result: what the reference it returns refers to, or a temporary of its value. Until 2026-12-22
         // `take(*g)`, `*g += 2` and `&*g` were "G has no operator*", which only a value's `*g` called.)
-        if (freeDereference(u))
+        if (freeDereference(u) || enumerationOperator(u))
         {
           Value v;
           if (std::optional<std::string> place = operatorPlace(e, v))

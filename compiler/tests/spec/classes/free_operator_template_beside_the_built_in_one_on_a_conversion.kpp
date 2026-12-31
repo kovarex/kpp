@@ -1,0 +1,26 @@
+// spec: a free operator template that takes an object of a class as it is and the number beside it goes before the built-in operator on the object's conversion to a number, ranked by the parameters that its deduced arguments give it, as an operator that is no template is ([over.match.oper] 3): `cell == 3`, `cell < 3` and `cell + 3`
+// factorio: none
+struct Cell
+{
+  i32 value = 4;
+
+  implicit operator i32() const { return this.value; }
+};
+
+template<typename T>
+bool operator==(Cell, const T&) { return true; }
+
+template<typename T>
+bool operator<(const Cell&, T) { return true; }
+
+template<typename T>
+i32 operator+(const Cell&, const T& amount) { return 100 + i32(amount); }
+
+i32 main()
+{
+  Cell cell;
+  const i32 three = 3;
+  static_assert(requires { cell == three; });
+  std::println(cell == three, " ", cell != three, " ", cell < three, " ", cell + three, " ", cell - three);
+  return 0;
+}

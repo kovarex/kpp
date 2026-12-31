@@ -1,0 +1,81 @@
+// spec: a requirement of `a == b`, `a != b`, `a < b` or `a <=> b` holds for a class with defaulted comparisons, one derived from it and a typed union only where every part, or alternative, has what the comparison asks of it: an ==, and for an ordering a <=> or both an == and a <
+// factorio: none; until 2026-12-25 `a < b` and `a <=> b` held for parts without an ordering, and `a == b` for a typed union with an alternative that has no ==
+class Bare // no operators
+{
+public:
+  i32 n = 0;
+};
+
+class Equal
+{
+public:
+  bool operator==(const Equal&) const = default;
+
+  i32 n = 0;
+};
+
+class Less // no ==: what a defaulted <=> is made of needs both
+{
+public:
+  bool operator<(const Less& other) const { return this.n < other.n; }
+
+  i32 n = 0;
+};
+
+class Ordered
+{
+public:
+  bool operator==(const Ordered& other) const { return this.n == other.n; }
+  bool operator<(const Ordered& other) const { return this.n < other.n; }
+
+  i32 n = 0;
+};
+
+template<typename Part>
+class Whole
+{
+public:
+  bool operator==(const Whole&) const = default;
+  std::strong_ordering operator<=>(const Whole&) const = default;
+
+  Part parts[2];
+};
+
+template<typename Part>
+class Derived : public Whole<Part>
+{
+public:
+  std::strong_ordering operator<=>(const Derived&) const = default;
+};
+
+template<typename Part>
+union enum class Held : u8
+{
+  { {One, Part}, {Two, i32} }
+};
+
+template<typename T>
+u32 answers()
+{
+  u32 answers = 0;
+  for (bool answer : {requires (const T& a, const T& b) { a == b; }, requires (const T& a, const T& b) { a != b; },
+      requires (const T& a, const T& b) { a < b; },
+                      requires (const T& a, const T& b) { a <=> b; }})
+    answers = answers * 10 + (answer ? 1 : 2);
+  return answers;
+}
+
+template<typename Part>
+void show()
+{
+  std::println(answers<Whole<Part>>(), " ", answers<Derived<Part>>(), " ", answers<Held<Part>>());
+}
+
+i32 main()
+{
+  show<Bare>();
+  show<Equal>();
+  show<Less>();
+  show<Ordered>();
+  return 0;
+}

@@ -339,6 +339,8 @@
   // candidates are of these too ([over.built]), and a class that gives the one by one conversion function and the other by another,
   // a template's, is taken as neither. (clang's candidates: the volatile ones where an operand is of no class.)
   void addQualifiedPointers(std::vector<const Ty*>& pointers, bool volatileToo);
+  // GlobalScope::takesObject says what it does.
+  bool takesObject(const FunctionDecl* f, const Ty* object) const;
   // GlobalScope::subscriptPointerOf says what it does; for `*object` where dereferenced.
   const Ty* subscriptPointerOf(const Ty* object, bool* ambiguousOut, bool dereferenced = false);
   // A class object as chooseConversion takes it, from the type an argument presents to overload
@@ -463,6 +465,18 @@
   // arguments, for the error that says why)
   const Ty* surrogateFunction(const Ty* object, const std::vector<const Ty*>& args, bool& ambiguous, FunctionDecl** chosen = nullptr, const Ty** only = nullptr);
 
+  // A function that an operator on one operand or two may call ([over.match.oper] 3): a member of the first operand's class, or a
+  // free one, a friend among them; classArgs: the arguments of its class (null: none). A comparison's rewritten candidates (3.4)
+  // are the `==` for `a != b`, the `<=>` for `a < b`, and each with the operands turned round, `b == a`.
+  struct OperatorCandidate
+  {
+    FunctionDecl* function = nullptr;
+    const Subst* classArgs = nullptr;
+    bool member = false;
+    bool rewritten = false;
+    bool reversed = false;
+  };
+
   struct Candidate
   {
     FunctionDecl* f;
@@ -472,11 +486,12 @@
     std::vector<const Ty*> params; // per rank: the parameter's type (null for a variadic tail)
     bool emptyText = false; // its Text parameter takes no pieces (design.md 14)
     bool zeroAsPointer = false; // it takes a literal 0 as a pointer, which kpp's own sources never do (design.md, "The core language")
-    // A conversion function beside constructors (chooseConstructor): its one parameter is its implicit object parameter, which
-    // without a ref-qualifier binds an object that ends as it does any other (plainObject, [over.ics.rank] 3.2.3), and of two
+    // A conversion function beside constructors (chooseConstructor): its one parameter is its implicit object parameter, and of two
     // the better result decides before their being templates does ([over.match.best] 2.2), then moreConstrainedConversion.
     const ConversionFunction* conversion = nullptr;
-    bool plainObject = false;
+    // The argument that is the object of a function without a ref-qualifier, which binds one that ends as it does any other
+    // ([over.ics.rank] 3.2.3): of a member among an operator's candidates (chooseOperator), of a conversion function.
+    size_t plainObject = SIZE_MAX;
     int resultRank = 0;
     const Subst* subst = nullptr; // the class arguments it is typed with (chooseAmong's candidateSubsts)
     size_t index = 0;             // its place among the candidates
@@ -875,6 +890,9 @@
   // of each, as below): their template parameters taken position by position, a's associated constraints subsume b's and not
   // the other way. false when either's cannot be normalized, or their template parameter counts differ.
   bool moreConstrained(FunctionDecl* a, FunctionDecl* b, const Subst* ofA, const Subst* ofB);
+  int orderByConstraints(FunctionDecl* a, FunctionDecl* b, const Subst* ofA, const Subst* ofB); // (-1: a is, 1: b, 0: neither)
+  // b's template parameters as a's, which are as many: each the one at its place.
+  Subst sameByPlaces(const FunctionDecl* a, const FunctionDecl* b);
 
   // Whether two templates' parameters are equivalent, each with the one at its place ([temp.over.link] 6): of one kind, a pack
   // or not, constants of one type, templates that have equivalent parameters. ofA, ofB: the arguments of the class of each.
@@ -941,14 +959,20 @@
   // (`reverse(T&)` over `reverse(T&&)`), then the more qualified one (`begin(const C&)` over
   // `begin(C&)`); equal otherwise, a template with no trailing pack beats one whose pack takes
   // no argument (`emplace(it, key)` over `emplace(it, key, values...)`).
-  bool moreSpecialized(FunctionDecl* a, FunctionDecl* b, size_t count, const Subst* ofA, const Subst* ofB)
+  bool moreSpecialized(FunctionDecl* a, FunctionDecl* b, size_t count, const Subst* ofA, const Subst* ofB);
+  // A parameter as partial ordering compares it.
+  struct OrderingParam
   {
-    return moreSpecialized(a, ofA, nullptr, b, ofB, nullptr, count);
-  }
-  // The same of two of which one may be a member: aObject, bObject: its implicit object parameter, which stands before its others
-  // ([temp.func.order] 3), for count operands.
-  bool moreSpecialized(FunctionDecl* a, const Subst* ofA, const OperandConversion* aObject, FunctionDecl* b, const Subst* ofB,
-                       const OperandConversion* bObject, size_t count);
+    const Ty* type = nullptr;
+    bool fromPack = false;   // of a trailing pack
+    Node* written = nullptr; // its type as the declaration has it, null for the object of a member
+  };
+  // The parameter of f, whose type is ft, that a call's argument i binds (orderingParam), its type null where there is none.
+  OrderingParam orderingParameter(FunctionDecl* f, const Ty* ft, size_t i);
+  // The step of moreSpecialized over all the parameters of two templates: whether a is at least as specialised as b, and b as a.
+  // ofA, ofB: their classes' arguments.
+  std::pair<bool, bool> atLeastAsSpecialized(FunctionDecl* a, const Subst* ofA, const std::vector<OrderingParam>& paramsOfA, FunctionDecl* b,
+                                             const Subst* ofB, const std::vector<OrderingParam>& paramsOfB);
 
   // Whether t names one of params, a template's parameters, that deduction binds (not one the first
   // `given` pairs of s, the class's and the explicit arguments, already bound; not under `T::x`).
@@ -1168,18 +1192,25 @@
   // call ambiguous when they tie. chosenIndex gets the index of the candidate chosen. afterDeduction, when given, is asked
   // of a function template, by its index, once the arguments have deduced its parameters: false leaves it out. beside, when
   // given, adds candidates that no declaration among them gives, or removes some, before they are compared. userDefined
-  // false: no argument converts by a constructor or a conversion function ([over.best.ics] 4).
-  FunctionDecl* chooseAmong(const std::vector<FunctionDecl*>& candidates, const std::vector<const Ty*>& argTypes, const Subst* classSubst, const Ty* objectTy, bool& ambiguous, const std::function<bool(FunctionDecl*, Subst&)>* bindExplicit = nullptr, const std::vector<bool>* nullConstants = nullptr, std::vector<FunctionDecl*>* tiedOut = nullptr, const std::vector<const Ty*>* bitFieldPromotions = nullptr, const std::vector<const Subst*>* candidateSubsts = nullptr, size_t* chosenIndex = nullptr, const std::function<bool(size_t, Subst&)>* afterDeduction = nullptr, const std::function<void(std::vector<Candidate>&)>* beside = nullptr, bool userDefined = true);
+  // false: no argument converts by a constructor or a conversion function ([over.best.ics] 4). operators, when given, says how
+  // each candidate takes the arguments, an operator's operands (chooseOperator); tiedIndices gets the places of the tied ones.
+  FunctionDecl* chooseAmong(const std::vector<FunctionDecl*>& candidates, const std::vector<const Ty*>& argTypes, const Subst* classSubst, const Ty* objectTy, bool& ambiguous, const std::function<bool(FunctionDecl*, Subst&)>* bindExplicit = nullptr, const std::vector<bool>* nullConstants = nullptr, std::vector<FunctionDecl*>* tiedOut = nullptr, const std::vector<const Ty*>* bitFieldPromotions = nullptr, const std::vector<const Subst*>* candidateSubsts = nullptr, size_t* chosenIndex = nullptr, const std::function<bool(size_t, Subst&)>* afterDeduction = nullptr, const std::function<void(std::vector<Candidate>&)>* beside = nullptr, bool userDefined = true, const std::vector<OperatorCandidate>* operators = nullptr, std::vector<size_t>* tiedIndices = nullptr);
+  // Which of an operator's candidates that take every operand equally well is called ([over.match.best] 2.5 to 2.9): -1 a, 1 b,
+  // 0 neither. A function before a template's, of two templates the more specialised or more constrained one, a member's
+  // object its first parameter and a reversed one's parameters turned round ([temp.func.order] 3, 6), the operator as it is
+  // written before one that a comparison is rewritten with, and that one before it with the operands turned round.
+  int orderOperators(const Candidate& a, const Candidate& b, const std::vector<OperatorCandidate>& operators, size_t arity);
+  // The one of candidates that operator op on operands calls, by its place among them: each operand an argument, a member's first
+  // one its object ([over.match.oper] 3), ranked as the candidates of any call are (chooseAmong). SIZE_MAX where none takes them,
+  // and where the operands are of no class, one of an enumeration, and the built-in operator is called (besideBuiltin). tied:
+  // where none is better than each of the others, those that no other is better than, the one given back among them;
+  // builtinTied: the built-in operator is one of them.
+  size_t chooseOperator(const std::vector<OperatorCandidate>& candidates, P op, const std::vector<const Ty*>& operands, std::vector<size_t>& tied,
+                        bool& builtinTied);
 
-  // C++ ranks a class's member operator and the free ones together ([over.match.oper]); the checker
-  // (Walker::operatorFunction) and the interpreter's own lookup rank them so: the member, unless a
-  // free one takes the operands strictly better (classes/operator_member_and_free_ranked_together).
-  // The object lhs bound to member operator f's implicit object parameter: a reference to lhs's class, which declares f or brings
-  // it in by a using-declaration, or to a base of it that does (a conversion), as const and volatile as f is.
+  // The object lhs bound to member operator f's implicit object parameter: a reference to lhs's class (or kpp enum), which declares
+  // f or brings it in by a using-declaration, or to a base of it that does (a conversion), as const and volatile as f is.
   OperandConversion objectConversion(FunctionDecl* f, const Ty* lhs);
-  // How operator f, a member of the class subst instantiates or a free one, takes lhs and rhs (null: a unary one's), its own
-  // template's parameters deduced from them; empty where it does not take them or its type is not known.
-  OperandConversions operandConversions(FunctionDecl* f, const Subst& subst, bool member, const Ty* lhs, const Ty* rhs);
   // How class def's implicit copy or move assignment compares with f, the operator= def declares that lookup chose for the
   // right operand rhs, a list's type too (self: the left operand's class; subst: the arguments f is read under), as overload
   // resolution ranks the two ([class.copy.assign] 1, 2, 4; [over.match.best]): 1 the implicit one is called, taking rhs as it
@@ -1195,58 +1226,33 @@
   // using-declaration in def brings in (BoolConfigItem's `using StorageConfigItem<bool>::operator=;`). Any other base's is
   // hidden by def's implicit assignment.
   static bool callableAssignment(ClassDecl* def, FunctionDecl* f);
-  // Whether free operator free (freeSubst: its class's arguments, a friend's) takes lhs and rhs (null: a unary operator)
-  // better than member operator member.
+  // Whether free operator free (freeSubst: its class's arguments, a friend's) is called on lhs and rhs rather than member
+  // operator member (compareFreeWithMember). rhs null: a unary operator.
   bool freeOperatorBeatsMember(FunctionDecl* free, const Subst& freeSubst, FunctionDecl* member, const Subst& memberSubst, const Ty* lhs,
                                const Ty* rhs);
-  // How the two compare ([over.match.best] 2): 1 the free one is the better, by an operand's conversion and no worse by the
-  // other's, or taking both as well where the member is a template's specialization and it is none, or a more specialized one's;
-  // -1 the member, by the same rules, or where the free one's type is not known; 0 neither: ambiguous.
+  // How free operator free and member operator member compare on lhs and rhs, as chooseOperator ranks the two: 1 the free one
+  // is called, -1 the member, 0 neither (ambiguous), 2 where neither takes them.
   int compareFreeWithMember(FunctionDecl* free, const Subst& freeSubst, FunctionDecl* member, const Subst& memberSubst, const Ty* lhs,
                             const Ty* rhs);
 
-  // How C++ takes the free operator f for operator op on operands of no class, an enumeration among them (`lhs op rhs`,
-  // `op operand`, a postfix `operand op`'s operand and int; [over.match.oper] 3). f is a candidate only where it takes an
-  // enumeration operand as its type, a parameter of that type or a reference to it (3.2), not where it takes them only
-  // through conversions (to some class: `operator==(const Key&, const Key&)` beside a Key built from a float); then the
-  // built-in operators are candidates beside it (3.3, builtinEnumOperator): f is called where it takes the operands
-  // better than the best of them (`a + b` of two Color with `operator+(Color, int)`: its Color exact, where the built-in
-  // `+` promotes both), the built-in operator where that one takes them better, or equally and f is a template's
-  // specialization (`template<class E> bool operator==(E, E)` beside the built-in `bool operator==(Color, Color)`, no
-  // template, [over.match.best] 2.4); equal, a function of the built-in operator's parameter types replaces it (3.3.4).
-  // Neither better is C++'s ambiguity. Where the built-in operators are not told (a pointer operand, an explicit type's
-  // own arithmetic, design.md 33), f is called where it takes every enumeration operand as its type. A template's
-  // parameters are deduced from the operands (with classArgs, a friend's class's arguments), into *deduced (OpenTTD's
-  // `template <typename E, enable_if_t<is_enum_sequential_v<E>, bool> = true> E operator+(E, int)`).
-  enum class EnumOperatorCall { NotCandidate, BuiltIn, Function, Ambiguous };
-  EnumOperatorCall enumOperatorCall(FunctionDecl* f, P op, const std::vector<const Ty*>& operands, const Subst* classArgs = nullptr,
-                                    Subst* deduced = nullptr);
   // How the best of the built-in operators op ([over.built]) takes operands of no class, an enumeration among them
-  // (enumOperatorCall): an unscoped enumeration promoted for the arithmetic, bitwise and shift operators, two of one enumeration
+  // (besideBuiltin): an unscoped enumeration promoted for the arithmetic, bitwise and shift operators, two of one enumeration
   // exact for a comparison (`bool operator==(T, T)`), each converted to bool for ! && and ||. Empty where none takes them (a
   // scoped enumeration's arithmetic, ++ and --, a compound assignment to an enumeration, an operand converted to no promoted
   // arithmetic type); nullopt where they are not told here (a pointer operand, an explicit type's own operators).
   std::optional<OperandConversions> builtinEnumOperator(P op, const std::vector<const Ty*>& operands);
-  // A candidate of a comparison of operands of no class, an enumeration among them (chooseEnumComparison).
-  struct EnumComparisonCandidate
-  {
-    FunctionDecl* f = nullptr; // (null: the built-in operator)
-    Subst args;               // (a template's arguments, as the operands deduce them; a member's class's)
-    bool member = false;      // a kpp enum's own member operator, its object the first operand it takes
-    bool reversed = false;    // given the operands the other way round
-    bool rewritten = false;   // a rewritten candidate as [over.match.best] 2.8 ranks it
-    bool threeWay = false;    // a relation's operator<=>: `(a <=> b) < 0`
-    OperandConversions taken; // (in the order the operands are written)
-  };
-  // Adds to candidates the operator functions found of which (the comparison's own operator, or the operator== or
-  // operator<=> a rewritten candidate calls) that take lhs and rhs, the other way round where reversed: a free one where it
-  // takes an enumeration operand as its type (enumOperatorCall), each ranked for the operands as written.
-  void addEnumComparisonCandidates(std::vector<EnumComparisonCandidate>& candidates, P which, const std::vector<FunctionDecl*>& found,
-                                   const Subst& classArgs, bool member, bool reversed, bool threeWay, const Ty* lhs, const Ty* rhs);
-  // The choice of the comparison `lhs op rhs` among candidates (not empty) and the built-in operator, which this adds to them
-  // where it is one ([over.match.oper] 3.4, its definition says more): the index of the one better than each other one, or
-  // nullopt where none is, C++'s ambiguity (*unbeaten: the indexes of those no other beats). Walker::enumComparison chooses
-  // so, and the interpreter where no walk decided the comparison (constUndecidedEnumComparison).
-  std::optional<size_t> chooseEnumComparison(P op, std::vector<EnumComparisonCandidate>& candidates, const Ty* lhs, const Ty* rhs,
-                                             std::vector<size_t>* unbeaten);
+  // What a candidate for an operator on such operands is beside the built-in one, whose conversions builtin has ([over.match.oper] 3):
+  // - None at all where it takes no enumeration operand as its type, by value or by reference, but through conversions alone (3.2:
+  //   to a class, `operator==(const Key&, const Key&)` beside a Key built from a number); where the built-in operators are not
+  //   told, only one that takes each enumeration operand so is a candidate.
+  // - Better or worse by the operands' conversions: `a + b` of two Color calls `operator+(Color, i32)`, its Color exact where
+  //   the built-in `+` promotes both. Alike in them, the built-in operator goes before a template's specialization
+  //   (`operator==(E, E)`, [over.match.best] 2.4) and before a function that a comparison is rewritten with (2.8).
+  // - In its place, whatever else is a candidate: a function, no template, of the built-in operator's own parameter types, a
+  //   relation's operator<=> among them, as clang has it (3.3.4; g++ keeps the built-in `<` beside `operator<=>(Plain, Plain)`),
+  //   and an operator of the enumeration's own (design.md 8.4) that takes the operands as they are written.
+  // - Any other is ambiguous with it: `operator==(const Color&, const Color&)`, one better for one operand and worse for the other.
+  enum class BesideBuiltin { NoCandidate, Worse, Alike, Better, InItsPlace };
+  BesideBuiltin besideBuiltin(const Candidate& c, const OperatorCandidate& as, const std::optional<OperandConversions>& builtin,
+                              const std::vector<const Ty*>& operands);
 

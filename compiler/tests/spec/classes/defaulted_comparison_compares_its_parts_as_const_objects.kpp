@@ -1,0 +1,81 @@
+// spec: a defaulted comparison compares the parts of its two const objects as const ones, a base, a data member and an array's elements, by the operators for const objects; a mutable member, and the parts of copies that a defaulted comparison takes by value, by those for others
+// factorio: none; until 2026-12-25 the program ran the operators that are not const on the parts of const objects, without a word (1110001 for 10010111), and none of the three was a constant
+class Part // its operators for const objects compare n, the others only say that they ran
+{
+public:
+  constexpr Part(i32 n) : n(n) {}
+
+  constexpr bool operator==(const Part& other) const { return this.n == other.n; }
+  constexpr bool operator==(const Part&)
+  {
+    this.changed = true;
+    return false;
+  }
+  constexpr std::strong_ordering operator<=>(const Part& other) const { return this.n <=> other.n; }
+  constexpr std::strong_ordering operator<=>(const Part&)
+  {
+    this.changed = true;
+    return std::strong_ordering::less;
+  }
+
+  i32 n = 0;
+  bool changed = false;
+};
+
+class Whole : public Part
+{
+public:
+  constexpr Whole(i32 n) : Part(n), part(n), parts{Part(n), Part(n)} {}
+
+  bool operator==(const Whole&) const = default;
+  std::strong_ordering operator<=>(const Whole&) const = default;
+
+  Part part;
+  Part parts[2];
+};
+
+class Changing // a mutable member is no const object, in a const one neither
+{
+public:
+  constexpr Changing(i32 n) : part(n) {}
+
+  bool operator==(const Changing&) const = default;
+  std::strong_ordering operator<=>(const Changing&) const = default;
+
+  mutable Part part;
+};
+
+class Copied // compares two copies
+{
+public:
+  constexpr Copied(i32 n) : part(n) {}
+
+  friend bool operator==(Copied, Copied) = default;
+  friend std::strong_ordering operator<=>(Copied, Copied) = default;
+
+  Part part;
+};
+
+template<typename T>
+constexpr u32 compared()
+{
+  T one(1), same(1), two(2);
+  const T fixed(1);
+  u32 answers = 0;
+  for (bool answer : {one == same, one != same, one < same, one < two, one > two, fixed == one, one == fixed, fixed < two})
+    answers = answers * 10 + (answer ? 1 : 0);
+  return answers;
+}
+
+constexpr u32 WHOLE = compared<Whole>();
+constexpr u32 CHANGING = compared<Changing>();
+constexpr u32 COPIED = compared<Copied>();
+
+i32 main()
+{
+  std::println(WHOLE, " ", CHANGING, " ", COPIED);
+  std::println(compared<Whole>(), " ", compared<Changing>(), " ", compared<Copied>());
+  const Changing changing(1);
+  std::println(changing == changing, " ", changing.part.changed);
+  return 0;
+}

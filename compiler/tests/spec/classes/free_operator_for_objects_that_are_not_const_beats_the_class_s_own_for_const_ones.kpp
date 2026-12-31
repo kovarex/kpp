@@ -1,0 +1,42 @@
+// spec: a free operator that takes two objects that are not const as that is called before the class's own for const ones, by `==`, `!=`, the relations and `+`, in a constant and in the program; where one of the operands is const, or made there, the class's own ([over.match.oper] 3, [over.ics.rank] 3.2.6)
+// factorio: none; until 2026-12-25 each called the class's own, without a word
+class Mixed
+{
+public:
+  constexpr Mixed(i32 n) : n(n) {}
+
+  constexpr bool operator==(const Mixed& other) const { return this.n == other.n; }
+  constexpr std::strong_ordering operator<=>(const Mixed& other) const { return this.n <=> other.n; }
+  constexpr i32 operator+(const Mixed&) const { return 1; }
+
+  i32 n = 0;
+};
+
+constexpr bool operator==(Mixed& a, Mixed& b) { return a.n != b.n; }
+
+constexpr std::strong_ordering operator<=>(Mixed& a, Mixed& b) { return b.n <=> a.n; }
+
+constexpr i32 operator+(Mixed&, Mixed&) { return 2; }
+
+constexpr u32 compared()
+{
+  Mixed a(1), b(2);
+  const Mixed fixed(2);
+  u32 answers = 0;
+  for (bool answer : {a == b, a != b, a < b, a > b, a == fixed, a != fixed, a < fixed, fixed != a, fixed < a,
+      Mixed(1) != Mixed(2), Mixed(1) < Mixed(2)})
+    answers = answers * 2 + (answer ? 1 : 0);
+  return answers * 1000 + (a + b) * 100 + (a + fixed) * 10 + (fixed + b);
+}
+
+constexpr u32 COMPARED = compared();
+
+i32 main()
+{
+  std::println(COMPARED, " ", compared());
+  Mixed a(1), b(2);
+  std::println(a == b, " ", a != b, " ", a < b, " ", a > b, " ", a + b);
+  if (a != b)
+    std::println("unequal");
+  return 0;
+}

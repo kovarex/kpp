@@ -1,0 +1,843 @@
+// spec: a compile server's builds after edits that put free operators in another file beside the ones that expressions, templates, constants, defaulted comparisons and a typed union call: each calls what it calls in a build from scratch, one that is now ambiguous is an error, and all is as before once they are taken out
+// factorio: none; until 2026-12-25 the first build failed: a constant of a class whose defaulted operator<=> compares a member by a free operator<=> was none
+// steps: any
+//--- step: the operators of the classes and one of Keys
+i32 main()
+{
+  std::println(shifted(), " ", compared(), " ", ordered(), " ", ranked(), " ", held(), " ", inTemplate(Out(), Box<i32>()));
+  std::println(SHIFTED, " ", COMPARED, " ", ORDERED, " ", RANKED);
+  return 0;
+}
+// expect: 11 1110 110 110 10 1
+// expect: 11 1110 110 110
+//--- file: use.kpp
+struct Ranked // (its == and <=> are the enumeration's)
+{
+  std::strong_ordering operator<=>(const Ranked&) const = default;
+
+  Rank rank = Rank::Low;
+};
+
+struct Paired // (its == is Key's)
+{
+  bool operator==(const Paired&) const = default;
+  std::strong_ordering operator<=>(const Paired&) const = default;
+
+  Key key;
+};
+
+union enum class Held : u8
+{
+  { {Ranking, Rank}, {Number, i32} }
+};
+
+i32 shifted()
+{
+  Out out;
+  return (out << Box<i32>()) * 10 + (out << 1);
+}
+
+i32 compared()
+{
+  const Key key(1);
+  return i32(key == Other(1)) * 1000 + i32(Other(1) == key) * 100 + i32(key != Other(2)) * 10 +
+         i32(Paired(key) == Paired(Key(2)));
+}
+
+i32 ordered()
+{
+  return i32(Paired(Key(1)) < Paired(Key(2))) * 100 + i32(Key(1) < Key(2)) * 10 + i32(Key(1) >= Key(2));
+}
+
+i32 ranked()
+{
+  return i32(Ranked(Rank::Low) < Ranked(Rank::High)) * 100 + i32(Rank::Low < Rank::High) * 10 +
+         i32(Ranked(Rank::Low) == Ranked(Rank::Middle));
+}
+
+i32 held()
+{
+  return i32(Held::Ranking(Rank::Low) < Held::Ranking(Rank::High)) * 10 +
+         i32(Held::Ranking(Rank::Low) == Held::Ranking(Rank::Middle));
+}
+
+template<typename A, typename B>
+i32 inTemplate(A a, const B& b) { return (a << b) + i32(a == b); }
+
+constexpr i32 SHIFTED = shifted();
+constexpr i32 COMPARED = compared();
+constexpr i32 ORDERED = ordered();
+constexpr i32 RANKED = ranked();
+//--- file: operators.kpp
+template<typename T>
+struct Box
+{
+  T value{};
+};
+
+struct Out
+{
+  template<typename T>
+  i32 operator<<(const T&) { return 1; }
+
+  template<typename T>
+  bool operator==(const T&) const { return false; }
+};
+
+struct Other
+{
+  i32 n = 0;
+};
+
+struct Key
+{
+  bool operator==(const Other& other) const { return this.n == other.n; }
+
+  i32 n = 0;
+};
+
+bool operator==(const Key& a, const Key& b) { return a.n == b.n; }
+
+std::strong_ordering operator<=>(const Key& a, const Key& b) { return a.n <=> b.n; }
+
+enum class Rank : u8 { Low, Middle, High };
+//--- step: free ones made for a Box, in another file than what uses them
+i32 main()
+{
+  std::println(shifted(), " ", compared(), " ", ordered(), " ", ranked(), " ", held(), " ", inTemplate(Out(), Box<i32>()));
+  std::println(SHIFTED, " ", COMPARED, " ", ORDERED, " ", RANKED);
+  return 0;
+}
+// expect: 21 1110 110 110 10 3
+// expect: 21 1110 110 110
+//--- file: use.kpp
+struct Ranked // (its == and <=> are the enumeration's)
+{
+  std::strong_ordering operator<=>(const Ranked&) const = default;
+
+  Rank rank = Rank::Low;
+};
+
+struct Paired // (its == is Key's)
+{
+  bool operator==(const Paired&) const = default;
+  std::strong_ordering operator<=>(const Paired&) const = default;
+
+  Key key;
+};
+
+union enum class Held : u8
+{
+  { {Ranking, Rank}, {Number, i32} }
+};
+
+i32 shifted()
+{
+  Out out;
+  return (out << Box<i32>()) * 10 + (out << 1);
+}
+
+i32 compared()
+{
+  const Key key(1);
+  return i32(key == Other(1)) * 1000 + i32(Other(1) == key) * 100 + i32(key != Other(2)) * 10 +
+         i32(Paired(key) == Paired(Key(2)));
+}
+
+i32 ordered()
+{
+  return i32(Paired(Key(1)) < Paired(Key(2))) * 100 + i32(Key(1) < Key(2)) * 10 + i32(Key(1) >= Key(2));
+}
+
+i32 ranked()
+{
+  return i32(Ranked(Rank::Low) < Ranked(Rank::High)) * 100 + i32(Rank::Low < Rank::High) * 10 +
+         i32(Ranked(Rank::Low) == Ranked(Rank::Middle));
+}
+
+i32 held()
+{
+  return i32(Held::Ranking(Rank::Low) < Held::Ranking(Rank::High)) * 10 +
+         i32(Held::Ranking(Rank::Low) == Held::Ranking(Rank::Middle));
+}
+
+template<typename A, typename B>
+i32 inTemplate(A a, const B& b) { return (a << b) + i32(a == b); }
+
+constexpr i32 SHIFTED = shifted();
+constexpr i32 COMPARED = compared();
+constexpr i32 ORDERED = ordered();
+constexpr i32 RANKED = ranked();
+//--- file: operators.kpp
+template<typename T>
+struct Box
+{
+  T value{};
+};
+
+struct Out
+{
+  template<typename T>
+  i32 operator<<(const T&) { return 1; }
+
+  template<typename T>
+  bool operator==(const T&) const { return false; }
+};
+
+struct Other
+{
+  i32 n = 0;
+};
+
+struct Key
+{
+  bool operator==(const Other& other) const { return this.n == other.n; }
+
+  i32 n = 0;
+};
+
+bool operator==(const Key& a, const Key& b) { return a.n == b.n; }
+
+std::strong_ordering operator<=>(const Key& a, const Key& b) { return a.n <=> b.n; }
+
+enum class Rank : u8 { Low, Middle, High };
+
+template<typename T>
+i32 operator<<(Out&, const Box<T>&) { return 2; }
+
+template<typename T>
+bool operator==(const Box<T>&, const Out&) { return true; }
+//--- step: one for what is written the other way round, and a < beside the <=>
+i32 main()
+{
+  std::println(shifted(), " ", compared(), " ", ordered(), " ", ranked(), " ", held(), " ", inTemplate(Out(), Box<i32>()));
+  std::println(SHIFTED, " ", COMPARED, " ", ORDERED, " ", RANKED);
+  return 0;
+}
+// expect: 21 1010 100 110 10 3
+// expect: 21 1010 100 110
+//--- file: use.kpp
+struct Ranked // (its == and <=> are the enumeration's)
+{
+  std::strong_ordering operator<=>(const Ranked&) const = default;
+
+  Rank rank = Rank::Low;
+};
+
+struct Paired // (its == is Key's)
+{
+  bool operator==(const Paired&) const = default;
+  std::strong_ordering operator<=>(const Paired&) const = default;
+
+  Key key;
+};
+
+union enum class Held : u8
+{
+  { {Ranking, Rank}, {Number, i32} }
+};
+
+i32 shifted()
+{
+  Out out;
+  return (out << Box<i32>()) * 10 + (out << 1);
+}
+
+i32 compared()
+{
+  const Key key(1);
+  return i32(key == Other(1)) * 1000 + i32(Other(1) == key) * 100 + i32(key != Other(2)) * 10 +
+         i32(Paired(key) == Paired(Key(2)));
+}
+
+i32 ordered()
+{
+  return i32(Paired(Key(1)) < Paired(Key(2))) * 100 + i32(Key(1) < Key(2)) * 10 + i32(Key(1) >= Key(2));
+}
+
+i32 ranked()
+{
+  return i32(Ranked(Rank::Low) < Ranked(Rank::High)) * 100 + i32(Rank::Low < Rank::High) * 10 +
+         i32(Ranked(Rank::Low) == Ranked(Rank::Middle));
+}
+
+i32 held()
+{
+  return i32(Held::Ranking(Rank::Low) < Held::Ranking(Rank::High)) * 10 +
+         i32(Held::Ranking(Rank::Low) == Held::Ranking(Rank::Middle));
+}
+
+template<typename A, typename B>
+i32 inTemplate(A a, const B& b) { return (a << b) + i32(a == b); }
+
+constexpr i32 SHIFTED = shifted();
+constexpr i32 COMPARED = compared();
+constexpr i32 ORDERED = ordered();
+constexpr i32 RANKED = ranked();
+//--- file: operators.kpp
+template<typename T>
+struct Box
+{
+  T value{};
+};
+
+struct Out
+{
+  template<typename T>
+  i32 operator<<(const T&) { return 1; }
+
+  template<typename T>
+  bool operator==(const T&) const { return false; }
+};
+
+struct Other
+{
+  i32 n = 0;
+};
+
+struct Key
+{
+  bool operator==(const Other& other) const { return this.n == other.n; }
+
+  i32 n = 0;
+};
+
+bool operator==(const Key& a, const Key& b) { return a.n == b.n; }
+
+std::strong_ordering operator<=>(const Key& a, const Key& b) { return a.n <=> b.n; }
+
+enum class Rank : u8 { Low, Middle, High };
+
+template<typename T>
+i32 operator<<(Out&, const Box<T>&) { return 2; }
+
+template<typename T>
+bool operator==(const Box<T>&, const Out&) { return true; }
+
+bool operator==(const Other& other, const Key& key) { return other.n != key.n; }
+
+bool operator<(const Key& a, const Key& b) { return a.n > b.n; }
+//--- step: the enumeration's own
+i32 main()
+{
+  std::println(shifted(), " ", compared(), " ", ordered(), " ", ranked(), " ", held(), " ", inTemplate(Out(), Box<i32>()));
+  std::println(SHIFTED, " ", COMPARED, " ", ORDERED, " ", RANKED);
+  return 0;
+}
+// expect: 21 1010 100 1 1 3
+// expect: 21 1010 100 1
+//--- file: use.kpp
+struct Ranked // (its == and <=> are the enumeration's)
+{
+  std::strong_ordering operator<=>(const Ranked&) const = default;
+
+  Rank rank = Rank::Low;
+};
+
+struct Paired // (its == is Key's)
+{
+  bool operator==(const Paired&) const = default;
+  std::strong_ordering operator<=>(const Paired&) const = default;
+
+  Key key;
+};
+
+union enum class Held : u8
+{
+  { {Ranking, Rank}, {Number, i32} }
+};
+
+i32 shifted()
+{
+  Out out;
+  return (out << Box<i32>()) * 10 + (out << 1);
+}
+
+i32 compared()
+{
+  const Key key(1);
+  return i32(key == Other(1)) * 1000 + i32(Other(1) == key) * 100 + i32(key != Other(2)) * 10 +
+         i32(Paired(key) == Paired(Key(2)));
+}
+
+i32 ordered()
+{
+  return i32(Paired(Key(1)) < Paired(Key(2))) * 100 + i32(Key(1) < Key(2)) * 10 + i32(Key(1) >= Key(2));
+}
+
+i32 ranked()
+{
+  return i32(Ranked(Rank::Low) < Ranked(Rank::High)) * 100 + i32(Rank::Low < Rank::High) * 10 +
+         i32(Ranked(Rank::Low) == Ranked(Rank::Middle));
+}
+
+i32 held()
+{
+  return i32(Held::Ranking(Rank::Low) < Held::Ranking(Rank::High)) * 10 +
+         i32(Held::Ranking(Rank::Low) == Held::Ranking(Rank::Middle));
+}
+
+template<typename A, typename B>
+i32 inTemplate(A a, const B& b) { return (a << b) + i32(a == b); }
+
+constexpr i32 SHIFTED = shifted();
+constexpr i32 COMPARED = compared();
+constexpr i32 ORDERED = ordered();
+constexpr i32 RANKED = ranked();
+//--- file: operators.kpp
+template<typename T>
+struct Box
+{
+  T value{};
+};
+
+struct Out
+{
+  template<typename T>
+  i32 operator<<(const T&) { return 1; }
+
+  template<typename T>
+  bool operator==(const T&) const { return false; }
+};
+
+struct Other
+{
+  i32 n = 0;
+};
+
+struct Key
+{
+  bool operator==(const Other& other) const { return this.n == other.n; }
+
+  i32 n = 0;
+};
+
+bool operator==(const Key& a, const Key& b) { return a.n == b.n; }
+
+std::strong_ordering operator<=>(const Key& a, const Key& b) { return a.n <=> b.n; }
+
+enum class Rank : u8 { Low, Middle, High };
+
+template<typename T>
+i32 operator<<(Out&, const Box<T>&) { return 2; }
+
+template<typename T>
+bool operator==(const Box<T>&, const Out&) { return true; }
+
+bool operator==(const Other& other, const Key& key) { return other.n != key.n; }
+
+bool operator<(const Key& a, const Key& b) { return a.n > b.n; }
+
+bool operator==(Rank a, Rank b) { return u8(a) / 2 == u8(b) / 2; }
+
+std::strong_ordering operator<=>(Rank a, Rank b) { return u8(b) / 2 <=> u8(a) / 2; }
+//--- step: the enumeration's own alone
+i32 main()
+{
+  std::println(shifted(), " ", compared(), " ", ordered(), " ", ranked(), " ", held(), " ", inTemplate(Out(), Box<i32>()));
+  std::println(SHIFTED, " ", COMPARED, " ", ORDERED, " ", RANKED);
+  return 0;
+}
+// expect: 11 1110 110 1 1 1
+// expect: 11 1110 110 1
+//--- file: use.kpp
+struct Ranked // (its == and <=> are the enumeration's)
+{
+  std::strong_ordering operator<=>(const Ranked&) const = default;
+
+  Rank rank = Rank::Low;
+};
+
+struct Paired // (its == is Key's)
+{
+  bool operator==(const Paired&) const = default;
+  std::strong_ordering operator<=>(const Paired&) const = default;
+
+  Key key;
+};
+
+union enum class Held : u8
+{
+  { {Ranking, Rank}, {Number, i32} }
+};
+
+i32 shifted()
+{
+  Out out;
+  return (out << Box<i32>()) * 10 + (out << 1);
+}
+
+i32 compared()
+{
+  const Key key(1);
+  return i32(key == Other(1)) * 1000 + i32(Other(1) == key) * 100 + i32(key != Other(2)) * 10 +
+         i32(Paired(key) == Paired(Key(2)));
+}
+
+i32 ordered()
+{
+  return i32(Paired(Key(1)) < Paired(Key(2))) * 100 + i32(Key(1) < Key(2)) * 10 + i32(Key(1) >= Key(2));
+}
+
+i32 ranked()
+{
+  return i32(Ranked(Rank::Low) < Ranked(Rank::High)) * 100 + i32(Rank::Low < Rank::High) * 10 +
+         i32(Ranked(Rank::Low) == Ranked(Rank::Middle));
+}
+
+i32 held()
+{
+  return i32(Held::Ranking(Rank::Low) < Held::Ranking(Rank::High)) * 10 +
+         i32(Held::Ranking(Rank::Low) == Held::Ranking(Rank::Middle));
+}
+
+template<typename A, typename B>
+i32 inTemplate(A a, const B& b) { return (a << b) + i32(a == b); }
+
+constexpr i32 SHIFTED = shifted();
+constexpr i32 COMPARED = compared();
+constexpr i32 ORDERED = ordered();
+constexpr i32 RANKED = ranked();
+//--- file: operators.kpp
+template<typename T>
+struct Box
+{
+  T value{};
+};
+
+struct Out
+{
+  template<typename T>
+  i32 operator<<(const T&) { return 1; }
+
+  template<typename T>
+  bool operator==(const T&) const { return false; }
+};
+
+struct Other
+{
+  i32 n = 0;
+};
+
+struct Key
+{
+  bool operator==(const Other& other) const { return this.n == other.n; }
+
+  i32 n = 0;
+};
+
+bool operator==(const Key& a, const Key& b) { return a.n == b.n; }
+
+std::strong_ordering operator<=>(const Key& a, const Key& b) { return a.n <=> b.n; }
+
+enum class Rank : u8 { Low, Middle, High };
+
+bool operator==(Rank a, Rank b) { return u8(a) / 2 == u8(b) / 2; }
+
+std::strong_ordering operator<=>(Rank a, Rank b) { return u8(b) / 2 <=> u8(a) / 2; }
+//--- step: ones that no use takes
+i32 main()
+{
+  std::println(shifted(), " ", compared(), " ", ordered(), " ", ranked(), " ", held(), " ", inTemplate(Out(), Box<i32>()));
+  std::println(SHIFTED, " ", COMPARED, " ", ORDERED, " ", RANKED);
+  return 0;
+}
+// expect: 11 1110 110 110 10 1
+// expect: 11 1110 110 110
+//--- file: use.kpp
+struct Ranked // (its == and <=> are the enumeration's)
+{
+  std::strong_ordering operator<=>(const Ranked&) const = default;
+
+  Rank rank = Rank::Low;
+};
+
+struct Paired // (its == is Key's)
+{
+  bool operator==(const Paired&) const = default;
+  std::strong_ordering operator<=>(const Paired&) const = default;
+
+  Key key;
+};
+
+union enum class Held : u8
+{
+  { {Ranking, Rank}, {Number, i32} }
+};
+
+i32 shifted()
+{
+  Out out;
+  return (out << Box<i32>()) * 10 + (out << 1);
+}
+
+i32 compared()
+{
+  const Key key(1);
+  return i32(key == Other(1)) * 1000 + i32(Other(1) == key) * 100 + i32(key != Other(2)) * 10 +
+         i32(Paired(key) == Paired(Key(2)));
+}
+
+i32 ordered()
+{
+  return i32(Paired(Key(1)) < Paired(Key(2))) * 100 + i32(Key(1) < Key(2)) * 10 + i32(Key(1) >= Key(2));
+}
+
+i32 ranked()
+{
+  return i32(Ranked(Rank::Low) < Ranked(Rank::High)) * 100 + i32(Rank::Low < Rank::High) * 10 +
+         i32(Ranked(Rank::Low) == Ranked(Rank::Middle));
+}
+
+i32 held()
+{
+  return i32(Held::Ranking(Rank::Low) < Held::Ranking(Rank::High)) * 10 +
+         i32(Held::Ranking(Rank::Low) == Held::Ranking(Rank::Middle));
+}
+
+template<typename A, typename B>
+i32 inTemplate(A a, const B& b) { return (a << b) + i32(a == b); }
+
+constexpr i32 SHIFTED = shifted();
+constexpr i32 COMPARED = compared();
+constexpr i32 ORDERED = ordered();
+constexpr i32 RANKED = ranked();
+//--- file: operators.kpp
+template<typename T>
+struct Box
+{
+  T value{};
+};
+
+struct Out
+{
+  template<typename T>
+  i32 operator<<(const T&) { return 1; }
+
+  template<typename T>
+  bool operator==(const T&) const { return false; }
+};
+
+struct Other
+{
+  i32 n = 0;
+};
+
+struct Key
+{
+  bool operator==(const Other& other) const { return this.n == other.n; }
+
+  i32 n = 0;
+};
+
+bool operator==(const Key& a, const Key& b) { return a.n == b.n; }
+
+std::strong_ordering operator<=>(const Key& a, const Key& b) { return a.n <=> b.n; }
+
+enum class Rank : u8 { Low, Middle, High };
+
+bool operator==(Rank, i32) { return true; }
+//--- step: one that takes all that the class's own does as well
+i32 main()
+{
+  std::println(shifted(), " ", compared(), " ", ordered(), " ", ranked(), " ", held(), " ", inTemplate(Out(), Box<i32>()));
+  std::println(SHIFTED, " ", COMPARED, " ", ORDERED, " ", RANKED);
+  return 0;
+}
+// error: use.kpp:24: error: the operator << on Out and Box<int32> is ambiguous: the class's member operator<< and a free one take the operands equally well
+// error: use.kpp:24: error: the operator << on Out and int32 is ambiguous: the class's member operator<< and a free one take the operands equally well
+// error: use.kpp:52: error: the operator << on Out and Box<int32> is ambiguous: the class's member operator<< and a free one take the operands equally well (in A = Out, B = Box<int32>)
+//--- file: use.kpp
+struct Ranked // (its == and <=> are the enumeration's)
+{
+  std::strong_ordering operator<=>(const Ranked&) const = default;
+
+  Rank rank = Rank::Low;
+};
+
+struct Paired // (its == is Key's)
+{
+  bool operator==(const Paired&) const = default;
+  std::strong_ordering operator<=>(const Paired&) const = default;
+
+  Key key;
+};
+
+union enum class Held : u8
+{
+  { {Ranking, Rank}, {Number, i32} }
+};
+
+i32 shifted()
+{
+  Out out;
+  return (out << Box<i32>()) * 10 + (out << 1);
+}
+
+i32 compared()
+{
+  const Key key(1);
+  return i32(key == Other(1)) * 1000 + i32(Other(1) == key) * 100 + i32(key != Other(2)) * 10 +
+         i32(Paired(key) == Paired(Key(2)));
+}
+
+i32 ordered()
+{
+  return i32(Paired(Key(1)) < Paired(Key(2))) * 100 + i32(Key(1) < Key(2)) * 10 + i32(Key(1) >= Key(2));
+}
+
+i32 ranked()
+{
+  return i32(Ranked(Rank::Low) < Ranked(Rank::High)) * 100 + i32(Rank::Low < Rank::High) * 10 +
+         i32(Ranked(Rank::Low) == Ranked(Rank::Middle));
+}
+
+i32 held()
+{
+  return i32(Held::Ranking(Rank::Low) < Held::Ranking(Rank::High)) * 10 +
+         i32(Held::Ranking(Rank::Low) == Held::Ranking(Rank::Middle));
+}
+
+template<typename A, typename B>
+i32 inTemplate(A a, const B& b) { return (a << b) + i32(a == b); }
+
+constexpr i32 SHIFTED = shifted();
+constexpr i32 COMPARED = compared();
+constexpr i32 ORDERED = ordered();
+constexpr i32 RANKED = ranked();
+//--- file: operators.kpp
+template<typename T>
+struct Box
+{
+  T value{};
+};
+
+struct Out
+{
+  template<typename T>
+  i32 operator<<(const T&) { return 1; }
+
+  template<typename T>
+  bool operator==(const T&) const { return false; }
+};
+
+struct Other
+{
+  i32 n = 0;
+};
+
+struct Key
+{
+  bool operator==(const Other& other) const { return this.n == other.n; }
+
+  i32 n = 0;
+};
+
+bool operator==(const Key& a, const Key& b) { return a.n == b.n; }
+
+std::strong_ordering operator<=>(const Key& a, const Key& b) { return a.n <=> b.n; }
+
+enum class Rank : u8 { Low, Middle, High };
+
+template<typename T>
+i32 operator<<(Out&, const T&) { return 5; }
+//--- step: the first ones again
+i32 main()
+{
+  std::println(shifted(), " ", compared(), " ", ordered(), " ", ranked(), " ", held(), " ", inTemplate(Out(), Box<i32>()));
+  std::println(SHIFTED, " ", COMPARED, " ", ORDERED, " ", RANKED);
+  return 0;
+}
+// expect: 11 1110 110 110 10 1
+// expect: 11 1110 110 110
+//--- file: use.kpp
+struct Ranked // (its == and <=> are the enumeration's)
+{
+  std::strong_ordering operator<=>(const Ranked&) const = default;
+
+  Rank rank = Rank::Low;
+};
+
+struct Paired // (its == is Key's)
+{
+  bool operator==(const Paired&) const = default;
+  std::strong_ordering operator<=>(const Paired&) const = default;
+
+  Key key;
+};
+
+union enum class Held : u8
+{
+  { {Ranking, Rank}, {Number, i32} }
+};
+
+i32 shifted()
+{
+  Out out;
+  return (out << Box<i32>()) * 10 + (out << 1);
+}
+
+i32 compared()
+{
+  const Key key(1);
+  return i32(key == Other(1)) * 1000 + i32(Other(1) == key) * 100 + i32(key != Other(2)) * 10 +
+         i32(Paired(key) == Paired(Key(2)));
+}
+
+i32 ordered()
+{
+  return i32(Paired(Key(1)) < Paired(Key(2))) * 100 + i32(Key(1) < Key(2)) * 10 + i32(Key(1) >= Key(2));
+}
+
+i32 ranked()
+{
+  return i32(Ranked(Rank::Low) < Ranked(Rank::High)) * 100 + i32(Rank::Low < Rank::High) * 10 +
+         i32(Ranked(Rank::Low) == Ranked(Rank::Middle));
+}
+
+i32 held()
+{
+  return i32(Held::Ranking(Rank::Low) < Held::Ranking(Rank::High)) * 10 +
+         i32(Held::Ranking(Rank::Low) == Held::Ranking(Rank::Middle));
+}
+
+template<typename A, typename B>
+i32 inTemplate(A a, const B& b) { return (a << b) + i32(a == b); }
+
+constexpr i32 SHIFTED = shifted();
+constexpr i32 COMPARED = compared();
+constexpr i32 ORDERED = ordered();
+constexpr i32 RANKED = ranked();
+//--- file: operators.kpp
+template<typename T>
+struct Box
+{
+  T value{};
+};
+
+struct Out
+{
+  template<typename T>
+  i32 operator<<(const T&) { return 1; }
+
+  template<typename T>
+  bool operator==(const T&) const { return false; }
+};
+
+struct Other
+{
+  i32 n = 0;
+};
+
+struct Key
+{
+  bool operator==(const Other& other) const { return this.n == other.n; }
+
+  i32 n = 0;
+};
+
+bool operator==(const Key& a, const Key& b) { return a.n == b.n; }
+
+std::strong_ordering operator<=>(const Key& a, const Key& b) { return a.n <=> b.n; }
+
+enum class Rank : u8 { Low, Middle, High };

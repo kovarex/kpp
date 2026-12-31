@@ -1,0 +1,29 @@
+// spec: std::Atomic, a volatile one and std::AtomicRef of a number, an enumeration or a pointer have no operator== of their own, as in C++: `a == b`, `a == 3`, `4 == a` and `mode == Mode::Busy` compare the values that they convert to with the built-in operator, two atomics of which one is volatile too; those of a class compare by its ==
+// factorio: none; Blender's JackDevice compares two atomic counters, ambiguous with a member operator== for the value: each atomic is the better object of its own
+struct Pair
+{
+  i32 first = 0;
+  i32 second = 0;
+};
+
+enum class Mode : u8 { Idle, Busy };
+
+i32 main()
+{
+  std::Atomic<i32> a = 3;
+  std::Atomic<i32> b = 3;
+  volatile std::Atomic<i32> c = 3;
+  std::println(a == b, " ", a != b, " ", c == b, " ", b == c, " ", a == 3, " ", 4 == a, " ", a < 4, " ", c == 3);
+  std::Atomic<Mode> mode = Mode::Busy;
+  std::Atomic<i32*> pointer = nullptr;
+  std::Atomic<f64> ratio = 1.5;
+  i32 raw = 3;
+  std::AtomicRef<i32> ref(raw);
+  std::println(mode == Mode::Busy, " ", mode != Mode::Busy, " ", pointer == nullptr, " ", ratio == 1.5, " ", ref == 3, " ", ref == a);
+  std::Atomic<Pair> pair = Pair{1, 2};
+  std::Atomic<Pair> same = Pair{1, 2};
+  Pair other(1, 3);
+  std::AtomicRef<Pair> pairRef(other);
+  std::println(pair == Pair{1, 2}, " ", pair != Pair{1, 2}, " ", Pair{2, 2} == pair, " ", pair == same, " ", pairRef == Pair{1, 3});
+  return 0;
+}

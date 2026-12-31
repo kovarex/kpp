@@ -2923,8 +2923,7 @@ auto GlobalScope::Impl::Walker::checkRefQualifiedCall(FunctionDecl* f, const Ty*
   bool rvalueOnly = f->refQualifier == FunctionDecl::RefQualifier::RValue;
   if (rvalueOnly ? objectTy->kind != TyKind::LRef : objectTy->kind != TyKind::RRef || ((f->flags & DF_Const) && !(f->flags & DF_Volatile)))
     return;
-  uint32_t symbol = impl.functionSymbol(f->name);
-  reportCheck(token, "the member function " + std::string(symbol == UINT32_MAX ? "?" : impl.symbols.name(symbol)) + " is declared " +
+  reportCheck(token, "the member function " + impl.namePartText(f->name.last()) + " is declared " +
                        (rvalueOnly ? "&& (for an rvalue object), and its object is an lvalue" : "& (for an lvalue object), and its object is an rvalue"));
 }
 
@@ -8469,6 +8468,7 @@ auto GlobalScope::Impl::Walker::namedConversion(CallExpr* call, const Ty* object
 
 auto GlobalScope::Impl::Walker::objectForArrow(const Ty* t, const MemberExpr* m, int depth) -> const Ty*
 {
+  const Ty* const given = t;
   t = types.stripRef(t);
   if (!t)
     return t;
@@ -8482,6 +8482,8 @@ auto GlobalScope::Impl::Walker::objectForArrow(const Ty* t, const MemberExpr* m,
   if (t->kind == TyKind::Class)
   {
     MemberResult arrow = memberAsked(t, impl.opSymbols[uint32_t(P::Arrow)], m->token);
+    // The object with its value category: the operand's, then of what each operator-> gives.
+    const Ty* const object = depth == 0 ? objectOperand(m->base, t) : impl.objectGiven(given);
     if (arrow.overloads && (arrow.overloads->size() > 1 || arrow.instances))
     {
       // `const T* operator->() const` and `T* operator->()`: the one the object's constness picks.
@@ -8490,10 +8492,9 @@ auto GlobalScope::Impl::Walker::objectForArrow(const Ty* t, const MemberExpr* m,
         if (entry.decl && entry.decl->kind == NodeKind::FunctionDecl && static_cast<FunctionDecl*>(entry.decl)->params.empty() &&
             (!pick || ((entry.decl->flags & DF_Const) != 0) == t->isConst))
           pick = entry.decl;
-      // (`&` beside `&&`: the object's value category chooses, as for any operator; the next `->`'s object is a call's result)
-      if (std::vector<const Ty*> none; depth == 0 || arrow.instances)
-        if (bool ambiguous; FunctionDecl* chosen = pickMember(arrow, none, depth == 0 ? objectOperand(m->base, t) : t, ambiguous))
-          pick = chosen;
+      // (`&` beside `&&`: the object's value category chooses, as for any operator)
+      if (bool ambiguous; FunctionDecl* chosen = pickMember(arrow, {}, object, ambiguous))
+        pick = chosen;
       if (pick)
       {
         arrow.decl = pick;
@@ -8505,6 +8506,8 @@ auto GlobalScope::Impl::Walker::objectForArrow(const Ty* t, const MemberExpr* m,
       if (reportRuledOut(f, &arrow.subst, m->token, "called"))
         return types.unknown();
       noteCalled(m, f, t);
+      checkConstObjectCall(f, object, m->token);
+      checkRefQualifiedCall(f, object, m->token);
     }
     // `auto operator->() { return this->idIterator.operator->(); }`: what the body returns.
     if (arrow.decl && arrow.decl->kind == NodeKind::FunctionDecl &&
@@ -9927,7 +9930,7 @@ auto GlobalScope::Impl::Walker::sayOperatorTie(const OperatorTie& tie) -> void
   if (!tie.found)
     return;
   if (!tie.memberAndFree)
-    return reportAmbiguousOperator(tie.token, tie.op, tie.operands, tie.tied, tie.hasClassSubst ? &tie.classSubst : nullptr);
+    return reportAmbiguousOperator(tie.token, tie.op, tie.operands, tie.tied, tie.hasClassSubst ? &tie.classSubst : nullptr, tie.builtin);
   if (probing || substituting)
   {
     // (a requirement's probe or a substitution: no valid expression, as reportAmbiguousOperator says; operands of a type
@@ -16258,9 +16261,9 @@ auto GlobalScope::Impl::Walker::checkPrivateOperatorBypassed(FunctionDecl* f) ->
     }
     else if (ls->kind == TyKind::Enum || (rs && rs->kind == TyKind::Enum))
     {
-      FunctionDecl* chosen = nullptr;
-      bool isMember = false;
-      const Ty* t = arity == 1 || postfix ? enumUnaryOperator(op, postfix, l, f->token, &chosen, &isMember) : enumOperator(op, l, r, f->token, &chosen, &isMember);
+      const Ty* t = overloadedOperator(op, l, arity == 1 ? nullptr : postfix ? types.intType() : r, f->token, arity, false);
+      const bool rewritten = operatorCall == OperatorCall::Rewritten;
+      FunctionDecl* const chosen = rewritten ? rewrittenChosen : operatorChosen;
       const Ty* explicitType = explicitTypeOf(types, ls);
       if (explicitType && static_cast<EnumDecl*>(explicitType->decl)->enumerators.size())
         explicitType = nullptr;
@@ -16272,7 +16275,7 @@ auto GlobalScope::Impl::Walker::checkPrivateOperatorBypassed(FunctionDecl* f) ->
       if (t && chosen)
       {
         if (!ownFunction(chosen))
-          what = named(chosen, isMember), function = true;
+          what = named(chosen, rewritten ? rewrittenMember : operatorIsMember) + (rewritten && rewrittenReversed ? ", its operands reversed" : ""), function = true;
       }
       else if (explicitArithmetic || (comparison && explicitType && explicitTypeOf(types, rs) == explicitType))
         what = "the explicit type's built-in " + spelling + " (design.md 33)";
@@ -18227,12 +18230,22 @@ auto GlobalScope::Impl::Walker::callResultOfValue(const Ty* t, CallExpr* c, cons
       if (leftToInstances(r.decl, r.overloads, argTypes))
         return unknown(Why::None);
       std::vector<FunctionDecl*> tied;
-      if (FunctionDecl* f = pickMember(r, argTypes, c ? objectOperand(c->callee, t) : t, ambiguous, &tied))
+      const Ty* const object = objectOperand(c->callee, t);
+      if (FunctionDecl* f = pickMember(r, argTypes, object, ambiguous, &tied))
       {
+        // (one that does not take the object is no candidate: the function that a conversion gives, as where the class has none)
+        const Ty* through = ambiguous || impl.takesObject(f, object) ? nullptr : surrogateCall();
+        if (through)
+        {
+          recordObjectOperator(c->callOperator, nullptr);
+          return through;
+        }
         if (!ambiguous)
+        {
           checkConstObjectCall(f, t, c->token);
-        if (c)
-          recordObjectOperator(c->callOperator, ambiguous ? nullptr : f);
+          checkRefQualifiedCall(f, object, c->token);
+        }
+        recordObjectOperator(c->callOperator, ambiguous ? nullptr : f);
         // A closure base's call operator (`using Ts::operator()...;`, the overload-set idiom): the
         // lambda's call, as on the closure itself. Two that take the arguments alike (`[](int)
         // {...}` twice) are an ambiguous call, as in C++, never the first one's; and so are two of a
@@ -18282,9 +18295,8 @@ auto GlobalScope::Impl::Walker::callResultOfValue(const Ty* t, CallExpr* c, cons
         NamePart callOperator;
         callOperator.special = 2;
         callOperator.opToken = uint32_t(P::LParen);
-        const Ty* category = objectOperand(c->callee, t);
         if (!checkConstObjectOverloads(r.decl, r.overloads, argTypes, &r.subst, t, &callOperator, c->args, c->token))
-          reportNoMatchingMember(r.decl, r.overloads, t, impl.opSymbols[uint32_t(P::LParen)], argTypes, c->args, &r.subst, category, &callOperator, c->token);
+          reportNoMatchingMember(r.decl, r.overloads, t, impl.opSymbols[uint32_t(P::LParen)], argTypes, c->args, &r.subst, object, &callOperator, c->token);
         if (!reportDeductionConflict(r.decl, r.overloads, argTypes, callOperator, &r.subst, t, c->token))
           reportTemplatesRejected(r.decl, r.overloads, argTypes, c->args, callOperator, &r.subst, t, c->token);
       }
@@ -18448,251 +18460,299 @@ auto GlobalScope::Impl::Walker::checkCalledAssignment(const Ty* target, const Ty
   checkAssignmentOf(target, impl.assignedObjectAs(target, given), nullptr, c->token);
 }
 
-auto GlobalScope::Impl::Walker::operatorFunction(P op, const Ty* lhs, const Ty* rhs, uint32_t token, size_t arity, Subst& subst, bool& isMember, const Ty* object,
-                                                 OperatorTie* tie) -> FunctionDecl*
+auto GlobalScope::Impl::Walker::hasMemberOperators(const Ty* t) -> bool
 {
-  FunctionDecl* constViolation = nullptr; // the class's own operator, non-const, on a const lhs
-  Subst violationSubst;
-  FunctionDecl* member = nullptr; // the class's own operator that takes the operands
-  Subst memberSubst;
-  std::vector<FunctionDecl*> memberTied; // the class's own operators that take them equally well, member among them
-  uint32_t symbol = impl.opSymbols[uint32_t(op)];
+  if (!t || (t->kind != TyKind::Enum && t->kind != TyKind::Class))
+    return false;
+  if (t->kind == TyKind::Class)
+    return true;
+  const EnumDecl* e = t->decl && t->decl->kind == NodeKind::EnumDecl ? static_cast<const EnumDecl*>(t->decl) : nullptr;
+  return e && (e->isKpp || e->isExplicitType);
+}
+
+auto GlobalScope::Impl::Walker::assignmentFunction(const Ty* lhs, const Ty* rhs, uint32_t token, Subst& subst, bool& isMember) -> FunctionDecl*
+{
   const Ty* l = types.stripRef(lhs);
   isMember = false;
-  // A class's own operators, and a kpp enum's (design.md 8.4: its methods are a class's; thread B, 2026-11-12: `a + b`
-  // with `Dir operator+(const Dir&) const` in the enum was typed int32, and codegen refused "+ on a value of an enum class").
-  bool enumMembers = l && l->kind == TyKind::Enum && l->decl && l->decl->kind == NodeKind::EnumDecl &&
-                     (static_cast<EnumDecl*>(l->decl)->isKpp || static_cast<EnumDecl*>(l->decl)->isExplicitType); // (`class X : explicit T`)
-  if (l && (l->kind == TyKind::Class || enumMembers))
+  if (!hasMemberOperators(l))
+    return nullptr;
+  MemberResult r = memberOf(l, impl.opSymbols[uint32_t(P::Assign)], nullptr, token, false);
+  if (!r.decl || r.decl->kind != NodeKind::FunctionDecl)
+    return nullptr;
+  bool ambiguous;
+  std::vector<FunctionDecl*> tied;
+  FunctionDecl* f = pickMember(r, {rhs}, lhs->kind == TyKind::Class ? types.rref(lhs) : lhs, ambiguous, &tied); // (a prvalue: for `&` beside `&&`)
+  // A class that declares no operator= of its own has its implicit copy or move assignment, which hides every base's operator=
+  // (C++ [class.copy.assign]; a using-declaration brings one in: BoolConfigItem's `using StorageConfigItem<bool>::operator=;`).
+  // Not the base's, which would leave the class's own members as they were (classes/implicit_assignment_hides_base_operator).
+  if (f && l->kind == TyKind::Class)
   {
-    MemberResult r = memberOf(l, symbol, nullptr, token, false);
-    if (r.decl && r.decl->kind == NodeKind::FunctionDecl)
+    ClassDecl* def = impl.classDefinition(l);
+    if (f->parent && !callableAssignment(def, f))
+      return nullptr;
+    const int order = impl.compareImplicitAssignment(def, l, f, r.subst, rhs);
+    if (order == 0)
+      reportCheck(token, "the assignment to " + types.toString(types.unqualified(l), &symbols) + " is ambiguous: its operator= at " +
+                           impl.locationOf(f->file, f->token) + " and its implicit assignment take the right operand by a conversion each ([over.ics.rank] 3)");
+    else if (order > 0)
+      return nullptr;
+  }
+  if (!f)
+    return nullptr;
+  if (dropsObjectQualifier(f, lhs))
+  {
+    if (probing)
+      return nullptr; // (no operator takes a const object by a non-const member; `requires(const T& t, U u) { t = u; }` was met by T::operator=(U))
+    checkConstObjectCall(f, lhs, token);
+  }
+  else
+    reportAmbiguousOperator(token, P::Assign, {lhs, rhs}, tied, &r.subst);
+  subst = r.subst;
+  isMember = true;
+  return f;
+}
+
+auto GlobalScope::Impl::Walker::addOperators(OperatorSet& set, P op, const std::vector<const Ty*>& operands, uint32_t token, bool rewritten, bool turnedRound) -> void
+{
+  const uint32_t symbol = impl.opSymbols[uint32_t(op)];
+  auto keep = [&](Subst&& args) -> const Subst*
+  {
+    if (args.empty())
+      return nullptr;
+    set.classArgs.push_back(std::move(args));
+    return &set.classArgs.back();
+  };
+  // (one class's arguments are one Subst for all the candidates: a function beside itself turned round is known by it)
+  auto add = [&](FunctionDecl* f, const Subst* classArgs, bool member, bool isRewritten, bool reversed)
+  {
+    auto same = [&](const Subst& other)
     {
-      bool ambiguous;
-      std::vector<const Ty*> argTypes;
-      if (arity == 2)
-        argTypes.push_back(rhs);
-      std::vector<FunctionDecl*> tied;
-      FunctionDecl* f = pickMember(r, argTypes, object ? object : lhs, ambiguous, &tied);
-      // `a = b` of a class that declares no operator= of its own: its implicit copy or move
-      // assignment, which hides every base's operator= (C++ [class.copy.assign]; a using-declaration
-      // brings one in: BoolConfigItem's `using StorageConfigItem<bool>::operator=;`). Not the base's, which would leave the class's own members as they
-      // were (classes/implicit_assignment_hides_base_operator).
-      if (f && op == P::Assign && !enumMembers && f->parent && !callableAssignment(impl.classDefinition(l), f))
-        f = nullptr;
-      if (const int order = f && op == P::Assign && !enumMembers && arity == 2 ? impl.compareImplicitAssignment(impl.classDefinition(l), l, f, r.subst, rhs) : -1;
-          order >= 0)
-      {
-        if (order == 0)
-          reportCheck(token, "the assignment to " + types.toString(types.unqualified(l), &symbols) + " is ambiguous: its operator= at " +
-                               impl.locationOf(f->file, f->token) + " and its implicit assignment take the right operand by a conversion each ([over.ics.rank] 3)");
-        else
-          f = nullptr;
-      }
-      if (f)
-      {
-        if (!dropsObjectQualifier(f, lhs))
+      return std::equal(other.pairs.begin(), other.pairs.end(), classArgs->pairs.begin(), classArgs->pairs.end(),
+                        [](const Subst::Pair& a, const Subst::Pair& b) { return a.param == b.param && a.type == b.type; });
+    };
+    if (classArgs)
+      for (const OperatorCandidate& c : set.candidates)
+        if (c.classArgs && same(*c.classArgs))
         {
-          member = f;
-          memberSubst = r.subst;
-          memberTied = std::move(tied);
+          classArgs = c.classArgs;
+          break;
         }
-        else
-        {
-          constViolation = f;
-          violationSubst = r.subst;
-        }
+    set.candidates.push_back({f, classArgs, member, isRewritten, reversed});
+  };
+  // A class's own operators (two instances' of one class template that a using-declaration brings in: each with its own
+  // arguments), and a kpp enum's, whose methods are a class's (design.md 8.4).
+  auto addMembers = [&](const Ty* object, bool reversed)
+  {
+    if (!object || !hasMemberOperators(types.stripRef(object)))
+      return;
+    MemberFunctions found = functionsOf(memberOf(types.stripRef(object), symbol, nullptr, token, false));
+    const Subst* shared = keep(std::move(found.shared));
+    EntrySubsts& each = set.instances.emplace_back();
+    each.build(&found.instances, shared);
+    for (size_t i = 0; i < found.functions.size(); ++i)
+      if (FunctionDecl* f = found.functions[i]; !(f->flags & DF_Static))
+        add(f, i < each.perEntry.size() && each.perEntry[i] ? each.perEntry[i] : shared, true, rewritten || reversed, reversed);
+  };
+  addMembers(operands[0], false);
+  if (turnedRound)
+    addMembers(operands[1], true);
+  if (op == P::LBracket || op == P::Arrow)
+    return; // (these have no free ones)
+  // An enumeration that the arguments of a template decide, `!Trait<U>::Value` in a template's own walk, is none that is declared
+  // outside of it: beside no operand of a class only an operator that names it itself takes it. (Each two of all the operators
+  // would be compared, as the conversions of an operand not known rule none out: 690 of `operator!` in Unreal.)
+  const auto operandOf = [&](TyKind kind, bool open)
+  {
+    return std::any_of(operands.begin(), operands.end(), [&](const Ty* t)
+    {
+      const Ty* o = t ? types.stripRef(t) : nullptr;
+      return o && o->kind == kind && (!open || types.isDependent(o));
+    });
+  };
+  const bool ofOpenEnum = operandOf(TyKind::Enum, true) && !operandOf(TyKind::Class, false);
+  const auto namesOpenEnum = [&](FunctionDecl* f)
+  {
+    const Ty* const ft = f->templateParams.empty() ? impl.declaredTypeOf(f, nullptr, 0) : nullptr;
+    if (!ft || ft->kind != TyKind::Function || ft->args.size() != operands.size())
+      return false;
+    const auto takes = [&](size_t operand, size_t parameter)
+    {
+      const Ty* const o = types.unqualified(types.stripRef(operands[operand]));
+      return o->kind != TyKind::Enum || types.unqualified(types.stripRef(ft->args[parameter])) == o;
+    };
+    const size_t last = operands.size() - 1;
+    return (takes(0, 0) && takes(last, last)) || (turnedRound && takes(0, last) && takes(last, 0));
+  };
+  auto addFree = [&](Decl* d, const Subst* classArgs)
+  {
+    if (!d || d->kind != NodeKind::FunctionDecl)
+      return;
+    if (ofOpenEnum && !(d->flags & DF_Friend) && !namesOpenEnum(static_cast<FunctionDecl*>(d)))
+      return;
+    add(static_cast<FunctionDecl*>(d), classArgs, false, rewritten, false);
+    if (turnedRound)
+      add(static_cast<FunctionDecl*>(d), classArgs, false, true, true);
+  };
+  FreeCandidates found = impl.freeCandidates(symbol, operands, scope, &locals);
+  for (const Entry& e : found.all)
+    addFree(e.decl, nullptr);
+  // The friends of the operands' classes, two instances' of one class template each with its own arguments (InstanceArgs).
+  Subst friendArgs;
+  InstanceArgs instances;
+  const Lookup friends = impl.hiddenFriendLookup(symbol, operands, friendArgs, nullptr, &instances);
+  if (!friends.decl)
+    return;
+  const Subst* shared = keep(std::move(friendArgs));
+  EntrySubsts& each = set.instances.emplace_back();
+  each.build(&instances, shared);
+  const std::vector<Entry> one{Entry{friends.decl, nullptr}};
+  const std::vector<Entry>& entries = friends.overloads ? *friends.overloads : one;
+  for (size_t i = 0; i < entries.size(); ++i)
+    if (instances.empty() ? found.seen.insert(entries[i].decl).second : !found.seen.count(entries[i].decl))
+      addFree(entries[i].decl, i < each.perEntry.size() && each.perEntry[i] ? each.perEntry[i] : shared);
+}
+
+auto GlobalScope::Impl::Walker::calledOperator(const OperatorSet& set, P op, const std::vector<const Ty*>& operands, uint32_t token, OperatorTie* tie)
+  -> const OperatorCandidate*
+{
+  Impl::MembersThroughBases bases(Impl::membersThroughBases && !probing && !substituting);
+  std::vector<size_t> tied;
+  bool builtinTied = false;
+  const size_t chosen = impl.chooseOperator(set.candidates, op, operands, tied, builtinTied);
+  if (chosen == SIZE_MAX)
+    return nullptr;
+  const OperatorCandidate& c = set.candidates[chosen];
+  // (the operator that c is a function of, and the operands as it takes them)
+  const P of = c.rewritten ? rewrittenWith(op) : op;
+  std::vector<const Ty*> taken = operands;
+  if (c.reversed)
+    std::reverse(taken.begin(), taken.end());
+  // Against the built-in operator on the operands' conversions (a member: memberOperatorAgainstBuiltin).
+  if (!c.member)
+    switch (impl.freeOperatorAgainstBuiltin(c.function, c.classArgs, of, taken))
+    {
+      case 0:
+        return nullptr;
+      case -1:
+      {
+        const std::string spelling(punctuatorSpelling(of));
+        reportHere(token, "the operator " + spelling + " on " + types.toString(types.unqualified(types.stripRef(taken[0])), &symbols) +
+                            (taken.size() == 2 ? " and " + types.toString(types.unqualified(types.stripRef(taken[1])), &symbols) : std::string()) +
+                            " is ambiguous: the free operator" + spelling + " at " + impl.locationOf(c.function->file, c.function->token) +
+                            " takes an operand by a user-defined conversion, as the built-in operator does by a conversion operator");
+        break;
       }
     }
+  if (tied.empty())
+    return &c;
+  OperatorTie own;
+  OperatorTie& kept = tie ? *tie : own;
+  kept.found = true;
+  kept.token = token;
+  // (said of the operator that they are functions of, with the operands as they take them, where all of them take them so)
+  auto all = [&](auto holds) { return std::all_of(tied.begin(), tied.end(), [&](size_t i) { return holds(set.candidates[i]); }); };
+  kept.op = all([](const OperatorCandidate& t) { return t.rewritten; }) ? rewrittenWith(op) : op;
+  kept.operands = all([](const OperatorCandidate& t) { return t.reversed; }) ? taken : operands;
+  kept.builtin = builtinTied;
+  kept.memberAndFree = tied.size() == 2 && !builtinTied && set.candidates[tied[0]].member != set.candidates[tied[1]].member &&
+                       all([&](const OperatorCandidate& t) { return !t.reversed && t.rewritten == c.rewritten; });
+  for (size_t i : tied)
+  {
+    kept.tied.push_back(set.candidates[i].function);
+    if (const Subst* args = set.candidates[i].classArgs)
+      for (const Subst::Pair& p : args->pairs)
+        if (!kept.classSubst.find(p.param))
+          kept.classSubst.pairs.push_back(p);
   }
-  // Free function: look in the namespaces of both operand classes and enums and the current
-  // scope; members are not candidates here (a class's own operator== hides no free one). The
-  // operands' classes' friend operators are candidates beside them, with their classes'
-  // arguments in out. quiet: a member operator takes the operands too, and the free one is only
-  // ranked against it: no built-in operator is a candidate then, and nothing is reported.
-  std::vector<const Ty*> argTypes{lhs};
+  kept.hasClassSubst = !kept.classSubst.empty();
+  if (!tie)
+    sayOperatorTie(own);
+  return &c;
+}
+
+auto GlobalScope::Impl::Walker::builtinTakes(P op, const Ty* lhs, const Ty* rhs) -> bool
+{
+  // (what is made a bool, each operand by itself: checkClassToScalar)
+  auto condition = [&](const Ty* t)
+  {
+    const Ty* const o = t ? types.unqualified(types.stripRef(t)) : nullptr;
+    return !o || o->kind != TyKind::Class || !o->isKnown() || types.isDependent(o) || Impl::mentionsUnknown(o) ||
+           impl.chooseConversion(impl.conversionObject(t), types.boolType(), GlobalScope::ConversionKind::ToType, true, nullptr, nullptr);
+  };
+  switch (op)
+  {
+    case P::Comma: return true;
+    case P::AndAnd: case P::OrOr: case P::Bang: return condition(lhs) && condition(rhs);
+    case P::PlusPlus: case P::MinusMinus: return false;
+    case P::Amp: if (!rhs) return true; break;
+    case P::Star: if (!rhs && impl.subscriptPointerOf(impl.conversionObject(lhs), nullptr)) return true; break;
+    default: if (isAssignmentOp(op)) return false; break;
+  }
+  const Ty* l = nullptr;
+  const Ty* r = nullptr;
+  bool ambiguous = false;
+  return (builtinOperand(lhs) && (!rhs || builtinOperand(rhs))) ||
+         impl.builtinOperands(op, impl.conversionObject(lhs), rhs ? impl.conversionObject(rhs) : nullptr, &l, &r, &ambiguous) || ambiguous;
+}
+
+auto GlobalScope::Impl::Walker::operatorOfNoConst(P op, const Ty* lhs, const Ty* rhs, uint32_t token, size_t arity, Subst& subst) -> FunctionDecl*
+{
+  const Ty* l = types.stripRef(lhs);
+  if (!hasMemberOperators(l) || !(l->isConst || l->isVolatile) || builtinTakes(op, lhs, arity == 2 ? rhs : nullptr))
+    return nullptr;
+  MemberResult r = memberOf(l, impl.opSymbols[uint32_t(op)], nullptr, token, false);
+  if (!r.decl || r.decl->kind != NodeKind::FunctionDecl)
+    return nullptr;
+  bool ambiguous;
+  std::vector<const Ty*> argTypes;
   if (arity == 2)
     argTypes.push_back(rhs);
-  std::vector<FunctionDecl*> freeTied; // the free operators that take the operands equally well, the one found among them
-  // Two or more of the operators that take the operands, tied: said, or kept in *tie for the caller to say once it has
-  // ranked a comparison's rewritten candidates beside them (overloadedOperator).
-  auto tiedOperators = [&](std::vector<FunctionDecl*>& candidates, const Subst* classSubst, bool memberAndFree = false)
-  {
-    if (!memberAndFree && candidates.size() < 2)
-      return;
-    OperatorTie own;
-    OperatorTie& kept = tie ? *tie : own;
-    kept.found = true;
-    kept.memberAndFree = memberAndFree;
-    kept.token = token;
-    kept.op = op;
-    kept.operands = argTypes;
-    kept.tied = std::move(candidates);
-    kept.hasClassSubst = classSubst != nullptr;
-    if (classSubst)
-      kept.classSubst = *classSubst;
-    if (!tie)
-      sayOperatorTie(own);
-  };
-  auto findFree = [&](bool quiet, Subst& out) -> FunctionDecl*
-  {
-    Subst friendArgs;
-    std::string conflict;
-    InstanceArgs friendInstances; // (the friends of two instances of one class template: each with its own arguments)
-    Lookup friends = impl.hiddenFriendLookup(symbol, argTypes, friendArgs, &conflict, &friendInstances);
-    if (!conflict.empty() && !quiet)
-      reportHere(token, conflict);
-    InstanceArgs allInstances; // (friendInstances as entries of `all`, below)
-    allInstances.substs = friendInstances.substs;
-    allInstances.classes = friendInstances.classes;
-    auto pick = [&](const Lookup& look) -> FunctionDecl*
-    {
-      bool ambiguous;
-      std::vector<FunctionDecl*> tied;
-      EntrySubsts entrySubsts;
-      FunctionDecl* f = pickOverload(look.decl, look.overloads, argTypes, friendArgs.empty() ? nullptr : &friendArgs, nullptr, ambiguous, nullptr, {}, &tied,
-                                     entrySubsts.build(allInstances.empty() ? nullptr : &allInstances, &friendArgs));
-      if (!f)
-        return nullptr;
-      // (codegen finds the instance of a friend again by the operands: GlobalScope::hiddenFriendClass ranks the instances
-      // declaring it as this does)
-      const Subst* classArgs = entrySubsts.chosen ? entrySubsts.chosen : friendArgs.empty() ? nullptr : &friendArgs;
-      // Against the built-in operator on the operands' conversions (no member operator here).
-      if (!quiet)
-        switch (impl.freeOperatorAgainstBuiltin(f, (f->flags & DF_Friend) ? classArgs : nullptr, op, argTypes))
-        {
-          case 0:
-            return nullptr;
-          case -1:
-            reportHere(token, "the operator " + std::string(punctuatorSpelling(op)) + " on " + types.toString(types.unqualified(l), &symbols) +
-                                  (arity == 2 ? " and " + types.toString(types.unqualified(types.stripRef(rhs)), &symbols) : std::string()) +
-                                  " is ambiguous: the free operator" +
-                                  std::string(punctuatorSpelling(op)) + " at " + impl.locationOf(f->file, f->token) +
-                                  " takes an operand by a user-defined conversion, as the built-in operator does by a conversion operator");
-            break;
-        }
-      if ((f->flags & DF_Friend) && classArgs)
-        out = *classArgs;
-      freeTied = std::move(tied);
-      return f;
-    };
-    // Every place's operators ranked together, as C++ ranks argument-dependent lookup's and ordinary lookup's
-    // ([over.match.oper] 3), and the operands' classes' friends. The first place with a viable one won: `left / Path(right)` with
-    // left a filesystem::path took filesystem's operator/(const path&, const path&), a path, over Filesystem's
-    // operator/(const path&, const Path&), which takes the operands exactly and gives the Path C++ gives
-    // (language/operator_from_every_associated_namespace).
-    FreeCandidates found = impl.freeCandidates(symbol, argTypes, scope, &locals);
-    std::vector<Entry>& all = found.all;
-    // An enumeration that the arguments of a template decide, `!Trait<U>::Value` in a template's own walk, is none that is declared
-    // outside of it: beside no operand of a class only an operator that names it itself takes it (enumOperatorCall). Until 2026-12-29
-    // each two of all the operators were compared, as the conversions of an operand not known rule none out: 690 of `operator!` in
-    // Unreal, 476,000 pairs, in every instance of a class that writes such an operand in a member template's declaration.
-    const auto operandOf = [&](TyKind kind, bool open)
-    {
-      return std::any_of(argTypes.begin(), argTypes.end(), [&](const Ty* t)
-      {
-        const Ty* o = t ? types.stripRef(t) : nullptr;
-        return o && o->kind == kind && (!open || types.isDependent(o));
-      });
-    };
-    if (operandOf(TyKind::Enum, true) && !operandOf(TyKind::Class, false))
-      std::erase_if(all, [&](const Entry& e)
-      {
-        auto* f = e.decl && e.decl->kind == NodeKind::FunctionDecl ? static_cast<FunctionDecl*>(e.decl) : nullptr;
-        return f && !(f->flags & DF_Friend) && (!f->templateParams.empty() || impl.enumOperatorCall(f, op, argTypes) == EnumOperatorCall::NotCandidate);
-      });
-    allInstances.entry.resize(all.size(), -1); // (none of them a friend)
-    if (friends.decl && !friendInstances.empty())
-    {
-      // (each instance's friends, one declaration as often as the instances have it)
-      for (size_t i = 0; i < friends.overloads->size(); ++i)
-        if (const Entry& e = (*friends.overloads)[i]; e.decl && e.decl->kind == NodeKind::FunctionDecl && !found.seen.count(e.decl))
-        {
-          all.push_back(e);
-          allInstances.entry.push_back(i < friendInstances.entry.size() ? friendInstances.entry[i] : -1);
-        }
-    }
-    else if (friends.decl)
-    {
-      found.add(friends);
-      allInstances.entry.resize(all.size(), -1);
-    }
-    if (!all.empty())
-    {
-      Lookup merged;
-      merged.found = Found::Global;
-      merged.decl = all[0].decl;
-      merged.overloads = &all;
-      if (FunctionDecl* f = pick(merged))
-        return f;
-    }
+  FunctionDecl* f = pickMember(r, argTypes, lhs, ambiguous);
+  if (!f || !dropsObjectQualifier(f, lhs))
     return nullptr;
-  };
-  if (member)
+  subst = r.subst;
+  return f;
+}
+
+auto GlobalScope::Impl::Walker::operatorFunction(P op, const Ty* lhs, const Ty* rhs, uint32_t token, size_t arity, Subst& subst, bool& isMember,
+                                                 OperatorTie* tie) -> FunctionDecl*
+{
+  isMember = false;
+  if (op == P::Assign)
+    return assignmentFunction(lhs, rhs, token, subst, isMember);
+  std::vector<const Ty*> operands{lhs};
+  if (arity == 2)
+    operands.push_back(rhs);
+  OperatorSet set;
+  addOperators(set, op, operands, token, false, false);
+  if (const OperatorCandidate* c = calledOperator(set, op, operands, token, tie))
   {
-    // C++ ranks the class's own operator and the free ones together ([over.match.oper]): a free one
-    // that takes the operands strictly better is called (`A{1} + 1.5` with A::operator+(int) beside
-    // operator+(const A&, double): the free one, where the member was, silently another function
-    // than C++'s; classes/operator_member_and_free_ranked_together). (An assignment, a subscript and an arrow have no free ones.)
-    Subst freeSubst;
-    if (FunctionDecl* free = op == P::Assign || op == P::LBracket || op == P::Arrow ? nullptr : findFree(true, freeSubst))
-    {
-      const int better = impl.compareFreeWithMember(free, freeSubst, member, memberSubst, lhs, rhs);
-      if (better == 1)
-      {
-        subst = freeSubst;
-        tiedOperators(freeTied, freeSubst.pairs.empty() ? nullptr : &freeSubst);
-        return free;
-      }
-      // Neither takes the operands better: ambiguous, as in C++ (`m + 1` with M::operator+(long)
-      // beside operator+(const M&, unsigned); the member was taken). A requirement's probe of it is not met (sayOperatorTie;
-      // until 2026-12-14 it was, the member taken).
-      if (better == 0)
-      {
-        std::vector<FunctionDecl*> both{member, free};
-        tiedOperators(both, nullptr, true);
-        memberTied.clear(); // (said once)
-      }
-    }
-    subst = memberSubst;
-    isMember = true;
-    // (the class's own operators, two or more tied: `m << size` with operator<<(i32) and operator<<(i64))
-    tiedOperators(memberTied, &memberSubst);
-    return member;
+    subst = c->classArgs ? *c->classArgs : Subst{};
+    isMember = c->member;
+    return c->function;
   }
-  if (FunctionDecl* free = findFree(false, subst))
-  {
-    // (free ones tied: `std::cerr << size` of a usize with operator<<(StderrStream&, i32), (.., i64) and (.., u32))
-    tiedOperators(freeTied, subst.pairs.empty() ? nullptr : &subst);
-    return free;
-  }
-  // (A requirement's probe: none, as no operator takes a const object by a non-const member; `requires(const T& t, U u)
-  // { t = u; }` was met by T::operator=(U).)
-  if (constViolation && !probing && tie && tie->keepsNotConst)
-  {
-    tie->notConst = constViolation;
-    tie->notConstSubst = violationSubst;
+  if (probing || (tie && tie->ignoresNoConst))
     return nullptr;
-  }
-  if (constViolation && !probing)
+  FunctionDecl* refused = operatorOfNoConst(op, lhs, rhs, token, arity, subst);
+  if (refused)
   {
-    // (no other operator takes it: the error, and the operator for the walk to go on with)
-    checkConstObjectCall(constViolation, lhs, token);
-    subst = violationSubst;
+    // (no other operator takes the operands: the error, and the operator for the walk to go on with)
+    checkConstObjectCall(refused, lhs, token);
     isMember = true;
-    return constViolation;
   }
-  return nullptr;
+  return refused;
 }
 
 auto GlobalScope::Impl::Walker::threeWayDefaulted(const Ty* lhs, const Ty* rhs, uint32_t token, FunctionDecl** function, bool* member) -> bool
 {
   Subst subst;
   bool isMember;
-  // (a tie among the class's operator<=>s is not said: `==` calls none of them, a defaulted one only through the == it
-  // implies, which is one function; classes/equality_ignores_tied_three_way_operators)
+  // (a tie among the class's operator<=>s is not said, nor that a const object has none but one that is not const: `==`
+  // calls none of them, a defaulted one only through the == it implies, which is one function;
+  // classes/equality_ignores_tied_three_way_operators)
   OperatorTie ignored;
-  FunctionDecl* f = operatorFunction(P::Spaceship, lhs, rhs, token, 2, subst, isMember, nullptr, &ignored);
+  ignored.ignoresNoConst = true;
+  FunctionDecl* f = operatorFunction(P::Spaceship, lhs, rhs, token, 2, subst, isMember, &ignored);
   if (!f || !defaultedWhereDeclared(f))
     return false; // (one defaulted after its declaration implies no ==, as in C++: [class.compare.default] 5)
   if (function)
@@ -18716,9 +18776,10 @@ auto GlobalScope::Impl::Walker::implicitEquality(const Ty* lhs, const Ty* rhs, u
   }
   FunctionDecl* threeWay = nullptr;
   bool threeWayMember = false;
-  if (!threeWayDefaulted(cls, cls, token, &threeWay, &threeWayMember))
+  const Ty* const compared = types.lref(types.qualified(cls, true, false));
+  if (!threeWayDefaulted(compared, compared, token, &threeWay, &threeWayMember))
     return false;
-  if (impl.conversionRank(rhs, types.lref(types.qualified(cls, true, false))) >= Impl::NotViable)
+  if (impl.conversionRank(rhs, compared) >= Impl::NotViable)
     return false;
   if (function)
     *function = threeWay;
@@ -18727,7 +18788,7 @@ auto GlobalScope::Impl::Walker::implicitEquality(const Ty* lhs, const Ty* rhs, u
   return true;
 }
 
-auto GlobalScope::Impl::Walker::deletedComparison(P op, const Ty* cls, uint32_t token, int level, const std::string& prefix) -> std::string
+auto GlobalScope::Impl::Walker::deletedComparison(P op, const Ty* cls, FunctionDecl* by, uint32_t token, int level, const std::string& prefix) -> std::string
 {
   cls = cls ? types.unqualified(types.stripRef(cls)) : nullptr;
   ClassDecl* def = cls && cls->kind == TyKind::Class && cls->isKnown() && !types.isDependent(cls) && !Impl::mentionsUnknown(cls) && !Impl::lambdaOf(cls)
@@ -18735,11 +18796,16 @@ auto GlobalScope::Impl::Walker::deletedComparison(P op, const Ty* cls, uint32_t 
                      : nullptr;
   if (!def || level > 8 || (def->attributes & ATTR_Draft))
     return {};
-  // How a part of type t compares by operator by: nothing when C++ compares it, else why not.
-  std::function<std::string(const Ty*, const std::string&, bool, P)> compares = [&](const Ty* t, const std::string& name, bool base, P by) -> std::string
+  const bool copies = by && impl.comparesCopies(by, impl.substFor(cls));
+  // How part p, called name, compares by operator with: nothing when C++ compares it, else why not.
+  std::function<std::string(const ComparedPart&, const std::string&, P)> compares = [&](const ComparedPart& p, const std::string& name, P with) -> std::string
   {
-    const PartComparison c = partComparison(by, t, token);
-    t = c.type;
+    const PartComparison c = partComparison(impl, with, p.type, def, copies || p.changeable);
+    const Ty* const t = c.type;
+    auto lacks = [&](P what)
+    {
+      return "its " + name + (p.declared ? ", a " + types.toString(t, &impl.symbols) + "," : std::string()) + " has no operator" + std::string(punctuatorSpelling(what));
+    };
     switch (c.by)
     {
       case PartComparison::By::BuiltIn: case PartComparison::By::Parts: return {};
@@ -18747,17 +18813,19 @@ auto GlobalScope::Impl::Walker::deletedComparison(P op, const Ty* cls, uint32_t 
       {
         const std::string closed = c.function->flags & DF_Delete ? std::string("a deleted") : c.member ? impl.closedPartOperator(c.function, t, cls) : std::string();
         if (!closed.empty())
-          return "its " + name + " has " + closed + " operator" + std::string(punctuatorSpelling(c.implied ? P::Spaceship : by));
-        const Ty* operand = types.lref(types.qualified(t, true, false));
-        const Ty* of = c.function->flags & DF_Default ? operatorClass(c.function, c.member, operand, operand) : nullptr;
-        return of ? deletedComparison(by, of, token, level + 1, name) : std::string();
+          return "its " + name + " has " + closed + " operator" + std::string(punctuatorSpelling(c.implied ? P::Spaceship : with));
+        return c.in && (c.function->flags & DF_Default) ? deletedComparison(with, c.in, c.function, token, level + 1, name) : std::string();
       }
-      case PartComparison::By::Alternatives: return deletedComparison(by, t, token, level + 1, name);
+      case PartComparison::By::Alternatives: return deletedComparison(with, t, nullptr, token, level + 1, name);
       case PartComparison::By::Separately:
-      {
-        const std::string why = compares(t, name, base, P::EqEq);
-        return why.empty() || why.ends_with(" has no operator==") ? compares(t, name, base, P::Less) : why;
-      }
+        for (P each : {P::EqEq, P::Less})
+        {
+          if (partComparison(impl, each, p.type, def, copies || p.changeable).by == PartComparison::By::Nothing)
+            return lacks(P::Spaceship);
+          if (const std::string why = compares(p, name, each); !why.empty())
+            return why;
+        }
+        return {};
       case PartComparison::By::Converted:
       {
         std::vector<Impl::NamingClasses::Unnamed> used;
@@ -18767,11 +18835,11 @@ auto GlobalScope::Impl::Walker::deletedComparison(P op, const Ty* cls, uint32_t 
             return "its " + name + " has " + closed + " conversion function to " + types.toString(types.unqualified(c.converted), &impl.symbols);
         return {};
       }
+      case PartComparison::By::Ambiguous:
+        return "two operator" + std::string(punctuatorSpelling(with)) + " take its " + name + " equally well";
       case PartComparison::By::Nothing: break;
     }
-    if (by != P::EqEq || def->isTypedUnion)
-      return {}; // (said by code generation)
-    return "its " + name + (base ? std::string() : ", a " + types.toString(t, &impl.symbols) + ",") + " has no operator==";
+    return lacks(with);
   };
   std::vector<ComparedPart> parts;
   comparedParts(cls, def, parts);
@@ -18784,7 +18852,7 @@ auto GlobalScope::Impl::Walker::deletedComparison(P op, const Ty* cls, uint32_t 
                                           : "member " + std::string(symbols.name(static_cast<const VariableDecl*>(p.declared)->name.last().symbol)));
     if (p.declared && !tag && p.type->isReference())
       return "its " + name + " is a reference";
-    if (std::string why = compares(p.type, name, !p.declared, op); !why.empty())
+    if (std::string why = compares(p, name, op); !why.empty())
       return why;
   }
   return {};
@@ -18799,7 +18867,7 @@ auto GlobalScope::Impl::Walker::comparedParts(const Ty* cls, ClassDecl* def, std
   {
     const Ty* t = impl.declaredTypeOf(v, sp, 0);
     if (t && t->isKnown() && !types.isDependent(t) && !Impl::mentionsUnknown(t))
-      parts.push_back({t, declared});
+      parts.push_back({t, declared, (v->flags & DF_Mutable) != 0});
     else
       known = false;
   };
@@ -18836,42 +18904,74 @@ auto GlobalScope::Impl::Walker::operatorClass(FunctionDecl* f, bool member, cons
   return impl.hiddenFriendClass(f, given);
 }
 
-auto GlobalScope::Impl::Walker::partComparison(P by, const Ty* t, uint32_t token) -> PartComparison
+auto GlobalScope::Impl::Walker::partComparison(Impl& impl, P op, const Ty* t, ClassDecl* of, bool changeable) -> PartComparison
 {
   using By = PartComparison::By;
+  TypeTable& types = impl.types;
   PartComparison c;
-  t = types.unqualified(t);
-  while (t->kind == TyKind::Array && t->inner)
-    t = types.unqualified(t->inner);
-  c.type = t;
-  if (t->kind != TyKind::Class)
-    return c;
-  const Ty* operand = types.lref(types.qualified(t, true, false));
+  for (;;)
   {
-    Quiet quiet(*this);
-    c.function = operatorFunction(by, operand, operand, token, 2, c.subst, c.member);
-    if (!c.function && by == P::EqEq)
-      c.implied = threeWayDefaulted(operand, operand, token, &c.function, &c.member); // (the == its defaulted <=> implies, of that one's access)
+    changeable = changeable && !t->isConst;
+    t = types.unqualified(t);
+    if (t->kind != TyKind::Array || !t->inner)
+      break;
+    t = t->inner;
   }
+  c.type = t;
+  if ((t->kind != TyKind::Class && t->kind != TyKind::Enum) || !of || !of->file || !of->file->tokens)
+    return c;
+  ResolveStats scratch;
+  Walker w(impl, scratch, LocalStack(of), *of->file->tokens, of->file->text);
+  w.file = of->file;
+  w.scope = of->ownScope ? of->ownScope : impl.lexicalScopeOf(of);
+  w.probing = true; // (what is wrong with the comparison is said where it is used: deletedComparison)
+  const Ty* const operand = c.operand = types.lref(changeable ? t : types.qualified(t, true, false));
+  if (t->kind == TyKind::Enum)
+  {
+    if (w.overloadedOperator(op, operand, operand, of->token, 2, false) && w.operatorCall == OperatorCall::Function)
+    {
+      c.by = w.probeErrors ? By::Ambiguous : By::Function;
+      c.function = w.operatorChosen;
+      c.member = w.operatorIsMember;
+    }
+    return c;
+  }
+  OperatorTie tie;
+  c.function = w.operatorFunction(op, operand, operand, of->token, 2, c.subst, c.member, &tie);
+  if (tie.found)
+  {
+    c.by = By::Ambiguous;
+    return c;
+  }
+  if (!c.function && op == P::EqEq)
+    c.implied = w.threeWayDefaulted(operand, operand, of->token, &c.function, &c.member); // (of that <=>'s access)
+  if (c.function)
+    c.in = w.operatorClass(c.function, c.member, operand, operand);
   // The built-in operator on the operands' conversions (a class converting to bool).
   auto converted = [&]
   {
     const Ty* other = nullptr;
-    c.converted = builtinOperand(operand);
+    c.converted = w.builtinOperand(operand);
     if (!c.converted)
-      impl.builtinOperands(by, impl.conversionObject(operand), impl.conversionObject(operand), &c.converted, &other, nullptr);
+      impl.builtinOperands(op, impl.conversionObject(operand), impl.conversionObject(operand), &c.converted, &other, nullptr);
     return c.converted != nullptr;
   };
-  c.by = c.function                                          ? By::Function
-         : typedUnionOf(t)                                   ? By::Alternatives // (their values, design.md 8.5)
-         : by == P::EqEq && impl.hasImplicitEquality(t)      ? By::Parts // a struct's implicit == (design.md 31)
-         : by == P::Spaceship                                ? By::Separately // (where the defaulted <=> declares its order's type)
-         : converted()                                       ? By::Converted
-                                                             : By::Nothing;
+  // (an alternative written as an anonymous struct, `{Close, struct { Browsing browsing; }}`, can declare no == of its own)
+  auto anonymous = [&]
+  {
+    const auto* def = t->decl && t->decl->kind == NodeKind::ClassDecl ? static_cast<const ClassDecl*>(t->decl) : nullptr;
+    return def && !def->name.empty() && !alternativeStructShown(def, impl.symbols.name(def->name.last().symbol)).empty();
+  };
+  c.by = c.function                                                       ? By::Function
+         : typedUnionOf(t)                                                ? By::Alternatives
+         : op == P::EqEq && (impl.hasImplicitEquality(t) || anonymous())  ? By::Parts
+         : converted()                                                    ? By::Converted
+         : op == P::Spaceship                                             ? By::Separately
+                                                                          : By::Nothing;
   return c;
 }
 
-auto GlobalScope::Impl::Walker::comparisonThrows(P op, const Ty* cls, uint32_t token, std::string& unsupported, int level) -> bool
+auto GlobalScope::Impl::Walker::comparisonThrows(P op, const Ty* cls, FunctionDecl* by, uint32_t token, std::string& unsupported, int level) -> bool
 {
   cls = cls ? types.unqualified(types.stripRef(cls)) : nullptr;
   ClassDecl* def = cls && cls->kind == TyKind::Class ? impl.classDefinition(cls) : nullptr;
@@ -18881,97 +18981,39 @@ auto GlobalScope::Impl::Walker::comparisonThrows(P op, const Ty* cls, uint32_t t
     unsupported = "a comparison of a class not known here";
     return false;
   }
-  std::function<bool(const Ty*, P)> throws = [&](const Ty* t, P by) -> bool
+  const bool copies = by && impl.comparesCopies(by, impl.substFor(cls));
+  std::function<bool(const ComparedPart&, P)> throws = [&](const ComparedPart& p, P with) -> bool
   {
-    const PartComparison c = partComparison(by, t, token);
-    const Ty* operand = types.lref(types.qualified(c.type, true, false));
+    const PartComparison c = partComparison(impl, with, p.type, def, copies || p.changeable);
+    const Ty* const operand = c.operand;
     switch (c.by)
     {
       case PartComparison::By::BuiltIn: return false;
       case PartComparison::By::Function:
       {
         if (c.implied && !(c.function->flags & DF_Noexcept)) // (the == that a defaulted <=> implies: as its own parts' ==)
-          return comparisonThrows(P::EqEq, operatorClass(c.function, c.member, operand, operand), token, unsupported, level + 1);
+          return comparisonThrows(P::EqEq, c.in, c.function, token, unsupported, level + 1);
         const Subst* sp = c.subst.pairs.empty() ? nullptr : &c.subst;
         const bool any = c.function->templateParams.empty() &&
                          parametersThrow(c.function, sp, std::vector<const Ty*>(c.member ? 1 : 2, operand), unsupported, level + 1);
         return functionThrows(c.function, sp, unsupported) || any;
       }
-      case PartComparison::By::Alternatives: case PartComparison::By::Parts: return comparisonThrows(by, c.type, token, unsupported, level + 1);
+      case PartComparison::By::Alternatives: case PartComparison::By::Parts: return comparisonThrows(with, c.type, nullptr, token, unsupported, level + 1);
       case PartComparison::By::Separately:
       {
-        const bool equality = throws(t, P::EqEq);
-        return throws(t, P::Less) || equality;
+        const bool equality = throws(p, P::EqEq);
+        return throws(p, P::Less) || equality;
       }
       case PartComparison::By::Converted: return givenThrows(operand, c.converted, false, unsupported, level + 1);
-      case PartComparison::By::Nothing: break;
+      case PartComparison::By::Ambiguous: case PartComparison::By::Nothing: break;
     }
     unsupported = "a comparison of a class that has none here";
     return false;
   };
   bool any = false;
   for (const ComparedPart& p : parts)
-    any = throws(p.type, op) || any;
+    any = throws(p, op) || any;
   return any;
-}
-
-auto GlobalScope::Impl::Walker::rewrittenBeats(P op, FunctionDecl* f, const Subst& subst, bool member, const Ty* lhs, const Ty* rhs, uint32_t token,
-                                              Subst* chosenArgs) -> bool
-{
-  const OperandConversions mine = impl.operandConversions(f, subst, member, lhs, rhs);
-  if (mine.empty())
-    return false;
-  bool mineTemplate = !f->templateParams.empty();
-  // (theirs takes the operands in the candidate's own order: the reversed one takes rhs first. Two user-defined conversions
-  // of an operand compare as C++ compares them, conversionOrder: `r == s` of a RefNull whose `operator Str()`
-  // Str's own operator== binds to its `const Str&` and a Str calls that member reversed, which takes s as its object, over
-  // operator==(Ref, Ref), whose constructors convert both. Until 2026-12-15 the Ref taken by value ranked above the
-  // `const Str&`, and operator==(Ref, Ref) was called: classes/operator_conversions_by_two_functions_are_alike.)
-  auto beats = [&](FunctionDecl* g, const OperandConversions& theirs, bool reversed) {
-    if (!g || g == f || theirs.empty())
-      return false;
-    const int l = impl.compareOperand(lhs, theirs[reversed ? 1 : 0], mine[0]);
-    const int r = impl.compareOperand(rhs, theirs[reversed ? 0 : 1], mine[1]);
-    if (l <= 0 && r <= 0 && (l < 0 || r < 0))
-      return true;
-    return l == 0 && r == 0 && mineTemplate && g->templateParams.empty();
-  };
-  P with = op == P::EqEq || op == P::NotEq ? P::EqEq : P::Spaceship;
-  // (the winner, for a requirement's access check: rewrittenChosen)
-  auto wins = [&](FunctionDecl* g, const Subst& args, bool member, bool reversed)
-  {
-    rewrittenChosen = g;
-    rewrittenMember = member;
-    rewrittenReversed = reversed;
-    if (chosenArgs)
-      *chosenArgs = args;
-    return true;
-  };
-  // (each candidate's tie among the operators that take the operands is said only if it is called)
-  if (op != P::EqEq && op != P::Spaceship) // (`a == b`'s forward candidate is f itself, and the forward <=> where op is <=>)
-  {
-    Subst forward;
-    bool forwardMember = false;
-    OperatorTie forwardTie;
-    forwardTie.keepsNotConst = true;
-    if (FunctionDecl* g = operatorFunction(with, lhs, rhs, token, 2, forward, forwardMember, nullptr, &forwardTie))
-      if (beats(g, impl.operandConversions(g, forward, forwardMember, lhs, rhs), false))
-      {
-        sayOperatorTie(forwardTie);
-        return wins(g, forward, forwardMember, false);
-      }
-  }
-  Subst reversed;
-  bool reversedMember = false;
-  OperatorTie reversedTie;
-  reversedTie.keepsNotConst = true;
-  if (FunctionDecl* g = operatorFunction(with, rhs, lhs, token, 2, reversed, reversedMember, nullptr, &reversedTie))
-    if (beats(g, impl.operandConversions(g, reversed, reversedMember, rhs, lhs), true))
-    {
-      sayOperatorTie(reversedTie);
-      return wins(g, reversed, reversedMember, true);
-    }
-  return false;
 }
 
 auto GlobalScope::Impl::Walker::overloadedOperator(P op, const Ty* lhs, const Ty* rhs, uint32_t token, size_t arity, bool countFailure, const Ty* lhsOperand,
@@ -18982,44 +19024,64 @@ auto GlobalScope::Impl::Walker::overloadedOperator(P op, const Ty* lhs, const Ty
   bool isMember;
   Span<Expr*> none;
   // The left operand as an argument (an lvalue a reference): a free `Stream& operator<<(Stream&,
-  // const char*)` binds the stream lvalue.
+  // const char*)` binds the stream lvalue, and `a != b` calls a free operator==(P&, P&).
+  const Ty* const left = lhsOperand ? lhsOperand : lhs;
   operatorChosen = nullptr;
   operatorCall = OperatorCall::Undecided;
   rewrittenChosen = nullptr;
   rewrittenMember = false;
   rewrittenReversed = false;
-  // A left operand no reference is a prvalue (an lvalue came as T&, an xvalue as T&&): a member's object, for `&` beside `&&`.
-  const Ty* prvalue = lhsOperand && lhsOperand->kind == TyKind::Class ? types.rref(lhsOperand) : nullptr;
-  bool comparison = arity == 2 && (op == P::Less || op == P::Greater || op == P::LessEq || op == P::GreaterEq || op == P::EqEq || op == P::NotEq ||
-                                    op == P::Spaceship);
-  // (a comparison's tie among the operators that take the operands, said once its rewritten candidates are ranked:
-  // `id == n` with Id's operator==s tied on n's conversions calls Number's reversed, and nothing is ambiguous)
-  OperatorTie tie;
-  tie.keepsNotConst = comparison;
-  if (FunctionDecl* f = operatorFunction(op, lhsOperand ? lhsOperand : lhs, rhs, token, arity, subst, isMember, prvalue, comparison ? &tie : nullptr))
+  const bool comparison = arity == 2 && (op == P::Less || op == P::Greater || op == P::LessEq || op == P::GreaterEq || op == P::EqEq || op == P::NotEq ||
+                                          op == P::Spaceship);
+  // The function that a comparison is rewritten with, null for a struct's implicit ==: kept for a requirement's access check and
+  // for the node, which code generation and the evaluator read.
+  auto rewritten = [&](FunctionDecl* g, bool member, bool reversed)
   {
-    // `one < 1.5` with a member operator<(const Box&), which converts 1.5 by a constructor, and an
-    // operator<=> template taking it as it is: the rewritten `(one <=> 1.5) < 0`, a better match
-    // (classes/rewritten_three_way_beats_operator_needing_a_conversion; it compared 1 with 1);
-    // `w != x` with an operator!= template beside an operator== taking x as well: `!(w == x)`.
-    // `a <=> b` with A's operator<=>(const A&), which takes b by B's conversion, and B's operator<=>(const A&), which takes
-    // both as they are: the reversed `0 <=> (b <=> a)`, of that call's type turned, as below where nothing takes them as
-    // written. Until 2026-12-15 the forward one wherever there was one, silently (and code generation refused the reversed
-    // one of two classes): classes/three_way_comparison_ranks_the_reversed_candidate.
-    Subst rewrittenArgs;
-    if (comparison && rewrittenBeats(op, f, subst, isMember, lhsOperand ? lhsOperand : lhs, rhs, token, &rewrittenArgs))
+    operatorCall = OperatorCall::Rewritten;
+    rewrittenChosen = g;
+    rewrittenMember = g && member;
+    rewrittenReversed = reversed;
+    return types.boolType();
+  };
+  std::vector<const Ty*> given{left};
+  if (arity == 2)
+    given.push_back(rhs);
+  OperatorSet set;
+  FunctionDecl* f = nullptr;
+  if (op == P::Assign && arity == 2)
+    f = assignmentFunction(left, rhs, token, subst, isMember);
+  else
+  {
+    // A comparison's candidates are those that it is rewritten with too, all of them ranked in one ([over.match.oper] 3.4,
+    // [over.match.best]): `a != b` is `!(a == b)` or `!(b == a)`, `a < b` also `(a <=> b) < 0` or `0 < (b <=> a)`. So `minimum <
+    // scale` calls scale's operator<=>(const f64&), and `id == n` Number's operator== with the operands turned round, which
+    // takes both as they are, though two of Id's take n by a conversion each.
+    const P with = comparison ? rewrittenWith(op) : op;
+    if (with != op)
+      addOperators(set, op, given, token, false, false);
+    addOperators(set, with, given, token, with != op, comparison);
+    if (const OperatorCandidate* c = calledOperator(set, op, given, token))
     {
-      operatorCall = OperatorCall::Rewritten;
-      if (op != P::Spaceship)
-        return types.boolType();
-      std::vector<const Ty*> operands;
-      if (!rewrittenMember)
-        operands.push_back(rhs);
-      operands.push_back(lhsOperand ? lhsOperand : lhs);
-      return turnedOrderType(
-        returnTypeOfCall(rewrittenChosen, rewrittenMember || !rewrittenArgs.empty() ? &rewrittenArgs : nullptr, none, nullptr, nullptr, &operands));
+      f = c->function;
+      isMember = c->member;
+      subst = c->classArgs ? *c->classArgs : Subst{};
+      if (c->rewritten)
+      {
+        const Ty* truth = rewritten(f, isMember, c->reversed);
+        if (op != P::Spaceship)
+          return truth;
+        // `minimum <=> scale`: `0 <=> (scale <=> minimum)`, of that call's type, or the library's strong_ordering where the
+        // call gives a number (turnedOrderType).
+        std::vector<const Ty*> operands;
+        if (!isMember)
+          operands.push_back(rhs);
+        operands.push_back(left);
+        return turnedOrderType(returnTypeOfCall(f, isMember || !subst.empty() ? &subst : nullptr, none, nullptr, nullptr, &operands));
+      }
     }
-    sayOperatorTie(tie);
+  }
+  if (f)
+  {
     // A member that takes the right operand by a user-defined conversion against the built-in
     // operator through the left one's conversion operator: neither is better, as C++ ranks them
     // (B's `float32x4 < __m128`, which clang rejects; kpp took the member).
@@ -19037,7 +19099,7 @@ auto GlobalScope::Impl::Walker::overloadedOperator(P op, const Ty* lhs, const Ty
     {
       std::vector<std::pair<const Ty*, const Expr*>> taken; // (each parameter's operand, and the right one's expression)
       if (!isMember)
-        taken.push_back({lhsOperand ? lhsOperand : lhs, nullptr});
+        taken.push_back({left, nullptr});
       if (arity == 2)
         taken.push_back({rhs, rhsValue});
       for (size_t i = 0; i < taken.size() && i < f->params.size(); ++i)
@@ -19047,119 +19109,43 @@ auto GlobalScope::Impl::Walker::overloadedOperator(P op, const Ty* lhs, const Ty
     // The operands a template deduces from: a member's object is not one of them.
     std::vector<const Ty*> operands;
     if (!isMember)
-      operands.push_back(lhsOperand ? lhsOperand : lhs);
+      operands.push_back(left);
     if (arity == 2)
       operands.push_back(rhs);
     return returnTypeOfCall(f, isMember || !subst.empty() ? &subst : nullptr, none, nullptr, nullptr, &operands);
   }
-  if (arity == 2)
+  // The == that a class or a struct has without declaring one: a defaulted operator<=> gives it ([class.compare.default] 4), and
+  // a struct has its own (design.md 31).
+  const Ty* const r = arity == 2 ? types.stripRef(rhs) : nullptr;
+  const bool ofClass = (l && l->kind == TyKind::Class) || (r && r->kind == TyKind::Class);
+  if (ofClass && (op == P::EqEq || op == P::NotEq))
   {
-    // The comparisons C++ rewrites when the class defines no operator for them: `a != b` is
-    // `!(a == b)`, `a < b` and the other orderings are `(a <=> b) < 0`, and a defaulted
-    // operator<=> gives `==` too. The function each calls through is kept, for a requirement's access check
-    // (rewrittenChosen; null for a struct's implicit ==).
-    auto rewritten = [&](FunctionDecl* g, bool member, bool reversed)
-    {
-      operatorCall = OperatorCall::Rewritten;
-      rewrittenChosen = g;
-      rewrittenMember = g && member;
-      rewrittenReversed = reversed;
-      return types.boolType();
-    };
     FunctionDecl* g = nullptr;
-    bool gMember = false;
-    OperatorTie forwardTie; // (the forward rewritten candidate's, of `a == b` for `a != b` and of `a <=> b` for `a < b`)
-    forwardTie.keepsNotConst = true;
-    switch (op)
-    {
-      case P::NotEq:
-      {
-        // `id != n`: the forward `!(id == n)` ranked against the reversed `!(n == id)`, as C++ ranks them ([over.match.oper]
-        // 3.4, [over.match.best]): Number's operator==, which takes both operands as they are, over Id's two, which take n
-        // by its conversions and tie. Until 2026-12-03 the forward one wherever there was one (Id's first, silently, then the
-        // error for the tie; classes/reversed_equality_beats_operators_tied_by_conversions). Codegen and the interpreter
-        // read which on the node (BinaryExpr::rewrittenReversed).
-        if ((g = operatorFunction(P::EqEq, lhs, rhs, token, 2, subst, isMember, nullptr, &forwardTie)))
-        {
-          if (rewrittenBeats(P::EqEq, g, subst, isMember, lhs, rhs, token))
-            return rewritten(rewrittenChosen, rewrittenMember, true);
-          sayOperatorTie(forwardTie);
-          return rewritten(g, isMember, false);
-        }
-        if (threeWayDefaulted(lhs, rhs, token, &g, &gMember))
-          return rewritten(g, gMember, false);
-        if ((g = operatorFunction(P::EqEq, rhs, lhs, token, 2, subst, isMember)))
-          return rewritten(g, isMember, true); // `3 != id` through Id::operator==(int): the operands reversed
-        if (implicitEquality(lhs, rhs, token, &g, &gMember))
-          return rewritten(g, gMember, false);
-        if (implicitEquality(rhs, lhs, token, &g, &gMember))
-          return rewritten(g, gMember, true);
-        break;
-      }
-      case P::EqEq:
-        if (threeWayDefaulted(lhs, rhs, token, &g, &gMember))
-          return rewritten(g, gMember, false);
-        if ((g = operatorFunction(P::EqEq, rhs, lhs, token, 2, subst, isMember)))
-          return rewritten(g, isMember, true);
-        if (implicitEquality(lhs, rhs, token, &g, &gMember))
-          return rewritten(g, gMember, false);
-        if (implicitEquality(rhs, lhs, token, &g, &gMember))
-          return rewritten(g, gMember, true);
-        break;
-      case P::Less: case P::Greater: case P::LessEq: case P::GreaterEq:
-      {
-        // `minimum < scale` through scale's operator<=>(const double&) too: C++20's reversed
-        // candidate, `0 < (scale <=> minimum)`; and where both take the operands, the better one, as for `!=` above
-        // (`m < two` with Meters' operator<=>(const Meters&), taking two by its conversion, and Length's
-        // operator<=>(const Meters&): `0 < (two <=> m)`; classes/reversed_comparison_beats_forward_one_needing_a_conversion).
-        if ((g = operatorFunction(P::Spaceship, lhs, rhs, token, 2, subst, isMember, nullptr, &forwardTie)))
-        {
-          if (rewrittenBeats(P::Spaceship, g, subst, isMember, lhs, rhs, token))
-            return rewritten(rewrittenChosen, rewrittenMember, true);
-          sayOperatorTie(forwardTie);
-          return rewritten(g, isMember, false);
-        }
-        if ((g = operatorFunction(P::Spaceship, rhs, lhs, token, 2, subst, isMember)))
-          return rewritten(g, isMember, true);
-        break;
-      }
-      case P::Spaceship:
-      {
-        // `minimum <=> scale`: the reversed `0 <=> (scale <=> minimum)`, of that call's type, or the library's
-        // strong_ordering where the call gives a number (turnedOrderType).
-        Subst reversed;
-        if (FunctionDecl* f = operatorFunction(P::Spaceship, rhs, lhs, token, 2, reversed, isMember))
-        {
-          std::vector<const Ty*> operands;
-          if (!isMember)
-            operands.push_back(rhs);
-          operands.push_back(lhs);
-          operatorCall = OperatorCall::Rewritten;
-          const Ty* type = returnTypeOfCall(f, isMember || !reversed.empty() ? &reversed : nullptr, none, nullptr, nullptr, &operands);
-          rewrittenChosen = f;
-          rewrittenMember = isMember;
-          rewrittenReversed = true;
-          return turnedOrderType(type);
-        }
-        break;
-      }
-      default:
-        break;
-    }
-    // A const left operand whose class's operator is not const, and nothing else takes the operands: the error, and the
-    // operator for the walk to go on with.
-    if (const OperatorTie& refused = tie.notConst ? tie : forwardTie; refused.notConst)
-    {
-      checkConstObjectCall(refused.notConst, lhs, token);
-      if (&refused == &forwardTie)
-        return rewritten(refused.notConst, true, false);
-      operatorChosen = refused.notConst;
-      operatorIsMember = true;
-      operatorCall = OperatorCall::Function;
-      std::vector<const Ty*> operands{rhs};
-      return returnTypeOfCall(refused.notConst, &refused.notConstSubst, none, nullptr, nullptr, &operands);
-    }
+    bool ofClass = false;
+    if (threeWayDefaulted(left, rhs, token, &g, &ofClass) || implicitEquality(left, rhs, token, &g, &ofClass))
+      return rewritten(g, ofClass, false);
+    if (implicitEquality(rhs, left, token, &g, &ofClass))
+      return rewritten(g, ofClass, true);
   }
+  // A const left operand whose class's operator is not const, and nothing else takes the operands: the error, and the
+  // operator for the walk to go on with.
+  if (!probing && op != P::Assign)
+    for (const P tried : {op, comparison ? rewrittenWith(op) : op})
+      if (FunctionDecl* refused = operatorOfNoConst(tried, left, rhs, token, arity, subst))
+      {
+        checkConstObjectCall(refused, left, token);
+        if (tried != op)
+          return rewritten(refused, true, false);
+        operatorChosen = refused;
+        operatorIsMember = true;
+        operatorCall = OperatorCall::Function;
+        std::vector<const Ty*> operands;
+        if (arity == 2)
+          operands.push_back(rhs);
+        return returnTypeOfCall(refused, &subst, none, nullptr, nullptr, &operands);
+      }
+  if (!ofClass)
+    return nullptr; // (an enumeration's built-in operator, or none)
   // Operators every class has or that always yield bool.
   switch (op)
   {
@@ -19772,131 +19758,23 @@ auto GlobalScope::Impl::Walker::checkTestComparison(const AssertStmt* a) -> void
   missingComparison.clear();
 }
 
-// The function C++ calls for an enumeration's operator (enumOperator, enumUnaryOperator: no operand a class), of f, the
-// free operator the lookup's overload resolution picks, and those tied with it: the ones that take an enumeration operand
-// as its type are the candidates, beside the built-in operator ([over.match.oper] 3, Impl::enumOperatorCall). Null for
-// the built-in operator; two candidates that it does not beat, or one that it neither beats nor loses to, are C++'s
-// ambiguity, said. Operators that take the enumerations only through conversions (to some class) are no candidates,
-// however many of them tie (until 2026-12-13 two such tied were "ambiguous": Blender's compositor compared two
-// eNodeSocketDatatype beside the operator==s of two classes built from a float;
-// language/enum_operands_beside_class_operators_tied_are_compared_built_in). args: the function's template's arguments.
-auto GlobalScope::Impl::Walker::calledEnumOperator(FunctionDecl* f, const OperatorTie& tie, P op, const std::vector<const Ty*>& operands, uint32_t token,
-                                                   const Subst& subst, Subst& args) -> FunctionDecl*
+auto GlobalScope::Impl::Walker::undecidedOperator(Impl& impl, P op, const std::vector<const Ty*>& operands, const TypeContext& ctx) -> UndecidedOperator
 {
-  std::vector<FunctionDecl*> found;
-  if (tie.found && !tie.memberAndFree)
-    found = tie.tied;
-  else if (f)
-    found.push_back(f);
-  size_t candidates = 0;
-  size_t beaten = 0;
-  FunctionDecl* called = nullptr;
-  bool equal = false;
-  for (FunctionDecl* g : found)
-  {
-    Subst gArgs;
-    EnumOperatorCall call = impl.enumOperatorCall(g, op, operands, subst.empty() ? nullptr : &subst, &gArgs);
-    if (call == EnumOperatorCall::NotCandidate)
-      continue;
-    ++candidates;
-    if (call == EnumOperatorCall::BuiltIn)
-    {
-      ++beaten;
-      continue;
-    }
-    called = g;
-    equal = call == EnumOperatorCall::Ambiguous;
-    args = std::move(gArgs);
-  }
-  if (beaten == candidates)
-    return nullptr;
-  if (candidates > 1)
-  {
-    sayOperatorTie(tie);
-    return nullptr;
-  }
-  if (equal)
-  {
-    reportAmbiguousOperator(token, op, operands, {called}, args.empty() ? nullptr : &args, true);
-    return nullptr;
-  }
-  return called;
-}
-
-auto GlobalScope::Impl::Walker::enumUnaryOperator(P op, bool postfix, const Ty* operand, uint32_t token, FunctionDecl** chosen, bool* member) -> const Ty*
-{
-  // Postfix `d++` is `operator++(d, 0)` ([over.oper.incr]): the candidates taking (E&, int).
-  bool step = op == P::PlusPlus || op == P::MinusMinus;
-  bool twoOperands = step && postfix;
-  Subst subst;
-  bool isMember;
-  OperatorTie tie;
-  FunctionDecl* f = operatorFunction(op, operand, twoOperands ? types.intType() : nullptr, token, twoOperands ? 2 : 1, subst, isMember, nullptr, &tie);
-  if (member)
-    *member = false;
-  if (isMember)
-    sayOperatorTie(tie);
-  if (f && isMember && member)
-  {
-    // (a kpp enum's own member operator, `Dir operator-() const`: the operand its object)
-    *member = true;
-    if (chosen)
-      *chosen = f;
-    Span<Expr*> none;
-    std::vector<const Ty*> operands;
-    if (twoOperands)
-      operands.push_back(types.intType());
-    return returnTypeOfCall(f, &subst, none, nullptr, nullptr, &operands);
-  }
-  if (!f || isMember)
-    return nullptr;
-  // One that takes the enumeration as it is (not through a conversion to some class), better than the built-in operator;
-  // a template's for the arguments the operands deduce (OpenTTD's `++zoom` of `template <typename E, enable_if_t<...> =
-  // true> E& operator++(E&)`).
-  std::vector<const Ty*> operands{operand};
-  if (twoOperands)
-    operands.push_back(types.intType());
-  Subst args;
-  f = calledEnumOperator(f, tie, op, operands, token, subst, args);
-  if (!f)
-    return nullptr;
-  if (chosen)
-    *chosen = f;
-  Span<Expr*> none;
-  return returnTypeOfCall(f, args.empty() ? nullptr : &args, none, nullptr, nullptr, &operands);
-}
-
-auto GlobalScope::Impl::Walker::enumOperator(P op, const Ty* lhs, const Ty* rhs, uint32_t token, FunctionDecl** chosen, bool* member) -> const Ty*
-{
-  Subst subst;
-  bool isMember;
-  OperatorTie tie;
-  FunctionDecl* f = operatorFunction(op, lhs, rhs, token, 2, subst, isMember, nullptr, &tie);
-  if (member)
-    *member = false;
-  if (isMember)
-    sayOperatorTie(tie);
-  if (f && isMember && member)
-  {
-    // (a kpp enum's own member operator: its object the left operand, the right one its argument)
-    *member = true;
-    if (chosen)
-      *chosen = f;
-    Span<Expr*> none;
-    std::vector<const Ty*> operands{rhs};
-    return returnTypeOfCall(f, &subst, none, nullptr, nullptr, &operands);
-  }
-  if (!f || isMember || !lhs || !rhs)
-    return nullptr;
-  std::vector<const Ty*> operands{lhs, rhs};
-  Subst args;
-  f = calledEnumOperator(f, tie, op, operands, token, subst, args);
-  if (!f)
-    return nullptr;
-  if (chosen)
-    *chosen = f;
-  Span<Expr*> none;
-  return returnTypeOfCall(f, args.empty() ? nullptr : &args, none, nullptr, nullptr, &operands);
+  UndecidedOperator c;
+  if (!ctx.tokens)
+    return c;
+  ResolveStats scratch;
+  Walker w(impl, scratch, impl.localsOf(ctx), *ctx.tokens, ctx.text);
+  w.scope = ctx.scope;
+  w.probing = true;
+  if (!w.overloadedOperator(op, operands[0], operands.size() == 2 ? operands[1] : nullptr, 0, operands.size(), false))
+    return c;
+  c.rewritten = w.operatorCall == OperatorCall::Rewritten;
+  c.callee = c.rewritten ? w.rewrittenChosen : w.operatorChosen;
+  c.member = c.rewritten ? w.rewrittenMember : w.operatorIsMember;
+  c.reversed = c.rewritten && w.rewrittenReversed;
+  c.ambiguous = w.probeErrors != 0;
+  return c;
 }
 
 auto GlobalScope::Impl::Walker::turnedOrderType(const Ty* type) -> const Ty*
@@ -19906,107 +19784,6 @@ auto GlobalScope::Impl::Walker::turnedOrderType(const Ty* type) -> const Ty*
     return type;
   const Ty* ordering = impl.orderingType();
   return ordering ? ordering : type;
-}
-
-// A comparison of operands of no class, an enumeration among them: the operators that take the operands as written (operator==s
-// for `a != b`), for a relation the operator<=>s that take them so, and the operator==s (for a relation the operator<=>s) that
-// take them reversed, each found as operatorFunction finds them (the one overload resolution among them picks, and those tied
-// with it), ranked beside the built-in operator by Impl::chooseEnumComparison, whose definition has the rule. A kpp enum's own
-// member operator that takes the operands as written is called, as enumOperator calls it.
-auto GlobalScope::Impl::Walker::enumComparison(P op, const Ty* lhs, const Ty* rhs, uint32_t token, OperatorCall& call, FunctionDecl*& callee,
-                                               bool& member) -> const Ty*
-{
-  if (!lhs || !rhs)
-    return nullptr;
-  bool equality = op == P::EqEq || op == P::NotEq;
-  Span<Expr*> none;
-  // The one called, given the operands as it takes them: the written operator's that takes them as written is its call, any
-  // other a rewritten comparison ([over.match.oper] 9) of bool, or for `a <=> b` the reversed `0 <=> (b <=> a)`, of the type
-  // its operator<=> gives.
-  auto called = [&](const EnumComparisonCandidate& c) -> const Ty*
-  {
-    callee = c.f;
-    member = c.member;
-    std::vector<const Ty*> operands;
-    if (!c.member)
-      operands.push_back(c.reversed ? rhs : lhs);
-    operands.push_back(c.reversed ? lhs : rhs);
-    const Ty* type = returnTypeOfCall(c.f, c.member || !c.args.empty() ? &c.args : nullptr, none, nullptr, nullptr, &operands);
-    if (op != P::NotEq && !c.reversed && !c.threeWay)
-    {
-      call = OperatorCall::Function;
-      return type;
-    }
-    call = OperatorCall::Rewritten;
-    rewrittenChosen = c.f;
-    rewrittenMember = c.member;
-    rewrittenReversed = c.reversed;
-    return op == P::Spaceship ? turnedOrderType(type) : types.boolType();
-  };
-  P written = op == P::NotEq ? P::EqEq : op;    // (the operator whose functions take the operands as written)
-  P turned = equality ? P::EqEq : P::Spaceship; // (and whose functions take them reversed)
-  Subst subst;
-  bool isMember = false;
-  OperatorTie tie;
-  FunctionDecl* f = operatorFunction(written, lhs, rhs, token, 2, subst, isMember, nullptr, &tie);
-  if (isMember)
-  {
-    sayOperatorTie(tie);
-    if (!f)
-      return nullptr;
-    EnumComparisonCandidate own;
-    own.f = f;
-    own.args = subst;
-    own.member = true;
-    return called(own);
-  }
-  std::vector<EnumComparisonCandidate> candidates;
-  // (the one overload resolution picks and those tied with it: the built-in operator may beat some of them)
-  auto add = [&](P which, FunctionDecl* found, const OperatorTie& tied, const Subst& classArgs, bool isMember, bool reversed, bool threeWay)
-  {
-    std::vector<FunctionDecl*> list;
-    if (!isMember && tied.found && !tied.memberAndFree)
-      list = tied.tied;
-    else if (found)
-      list.push_back(found);
-    impl.addEnumComparisonCandidates(candidates, which, list, classArgs, isMember, reversed, threeWay, lhs, rhs);
-  };
-  add(written, f, tie, subst, false, false, false);
-  if (!equality && op != P::Spaceship)
-  {
-    Subst forwardSubst;
-    bool forwardMember = false;
-    OperatorTie forwardTie;
-    FunctionDecl* g = operatorFunction(P::Spaceship, lhs, rhs, token, 2, forwardSubst, forwardMember, nullptr, &forwardTie);
-    add(P::Spaceship, g, forwardTie, forwardSubst, forwardMember, false, true);
-  }
-  Subst reversedSubst;
-  bool reversedMember = false;
-  OperatorTie reversedTie;
-  FunctionDecl* g = operatorFunction(turned, rhs, lhs, token, 2, reversedSubst, reversedMember, nullptr, &reversedTie);
-  add(turned, g, reversedTie, reversedSubst, reversedMember, true, !equality);
-  if (candidates.empty())
-    return nullptr;
-  std::vector<size_t> unbeaten;
-  if (std::optional<size_t> chosen = impl.chooseEnumComparison(op, candidates, lhs, rhs, &unbeaten))
-    return candidates[*chosen].f ? called(candidates[*chosen]) : nullptr;
-  // None better than each other one: C++'s ambiguity, said with the ones no other beats.
-  std::vector<FunctionDecl*> tied;
-  const Subst* tiedArgs = nullptr;
-  bool builtinTied = false;
-  for (size_t i : unbeaten)
-  {
-    const EnumComparisonCandidate& c = candidates[i];
-    if (!c.f)
-      builtinTied = true;
-    else if (std::find(tied.begin(), tied.end(), c.f) == tied.end())
-    {
-      tied.push_back(c.f);
-      tiedArgs = &c.args;
-    }
-  }
-  reportAmbiguousOperator(token, op, {lhs, rhs}, tied, tied.size() == 1 && !tiedArgs->empty() ? tiedArgs : nullptr, builtinTied);
-  return nullptr;
 }
 
 auto GlobalScope::Impl::Walker::unparenthesized(Expr* e) -> Expr*
@@ -20194,22 +19971,14 @@ auto GlobalScope::Impl::Walker::typeOfBinaryOperator(BinaryExpr* b, OperatorCall
     const Ty* ls = types.stripRef(l), *rs = types.stripRef(r);
     if (!ls || !rs || !ls->isKnown() || !rs->isKnown() || types.isDependent(ls) || types.isDependent(rs))
       return r;
-    if (ls->kind == TyKind::Class || rs->kind == TyKind::Class)
-    {
+    auto overloads = [](const Ty* s) { return s->kind == TyKind::Class || s->kind == TyKind::Enum; };
+    if ((overloads(ls) || overloads(rs)) && ls->kind != TyKind::Void && rs->kind != TyKind::Void)
       if (const Ty* t = overloadedOperator(op, l, argumentType(b->rhs, r, types), b->token, 2, false, argumentType(b->lhs, l, types));
           t && operatorCall == OperatorCall::Function && operatorChosen)
       {
         call = operatorCall;
         callee = operatorChosen;
         member = operatorIsMember;
-        return t;
-      }
-    }
-    else if ((ls->kind == TyKind::Enum || rs->kind == TyKind::Enum) && ls->kind != TyKind::Void && rs->kind != TyKind::Void)
-      if (bool isMember = false; const Ty* t = enumOperator(op, argumentType(b->lhs, l, types), argumentType(b->rhs, r, types), b->token, &callee, &isMember))
-      {
-        call = OperatorCall::Function;
-        member = isMember;
         return t;
       }
     return r;
@@ -20318,7 +20087,7 @@ auto GlobalScope::Impl::Walker::typeOfBinaryOperator(BinaryExpr* b, OperatorCall
         const Ty* of = operatorClass(comparing, operatorCall == OperatorCall::Rewritten ? rewrittenMember : operatorIsMember, reversed ? right : left,
                                      reversed ? left : right);
         const bool equality = op == P::EqEq || op == P::NotEq;
-        if (std::string why = of ? deletedComparison(equality ? P::EqEq : P::Spaceship, of, b->token) : std::string(); !why.empty())
+        if (std::string why = of ? deletedComparison(equality ? P::EqEq : P::Spaceship, of, comparing, b->token) : std::string(); !why.empty())
         {
           std::string message = types.toString(object, &impl.symbols) + (equality ? " is compared by " : " is ordered by ") +
                                 (of == object ? std::string("its defaulted ") : "the defaulted ") + (equality ? "operator==" : "operator<=>") +
@@ -20374,7 +20143,7 @@ auto GlobalScope::Impl::Walker::typeOfBinaryOperator(BinaryExpr* b, OperatorCall
       switch (op)
       {
         case P::EqEq: case P::NotEq: case P::Less: case P::Greater: case P::LessEq: case P::GreaterEq: case P::Spaceship:
-          if (const std::string why = deletedComparison(op == P::EqEq || op == P::NotEq ? P::EqEq : P::Spaceship, ls, b->token); !why.empty())
+          if (const std::string why = deletedComparison(op == P::EqEq || op == P::NotEq ? P::EqEq : P::Spaceship, ls, nullptr, b->token); !why.empty())
           {
             const std::string message = types.toString(types.unqualified(ls), &impl.symbols) + " compares by its alternatives' values, but " + why + " (design.md 8.5)";
             if (probing)
@@ -20465,20 +20234,13 @@ auto GlobalScope::Impl::Walker::typeOfBinaryOperator(BinaryExpr* b, OperatorCall
     return ls->kind == TyKind::Param ? ls : rs;
   if ((ls->kind == TyKind::DependentMember || rs->kind == TyKind::DependentMember) && !isAssignmentOp(op))
     return types.param(nullptr); // (`std::declval<T&>() + 1`: a class's operator may give any type)
-  if ((ls->kind == TyKind::Enum || rs->kind == TyKind::Enum) && (op == P::EqEq || op == P::NotEq || op == P::Less || op == P::Greater ||
-                                                                 op == P::LessEq || op == P::GreaterEq || op == P::Spaceship))
-  {
-    if (bool isMember = false; const Ty* user = enumComparison(op, argumentType(b->lhs, l, types), argumentType(b->rhs, r, types), b->token, call, callee, isMember))
+  if ((ls->kind == TyKind::Enum || rs->kind == TyKind::Enum) && op != P::Assign)
+    if (const Ty* user = overloadedOperator(op, argumentType(b->lhs, l, types), argumentType(b->rhs, r, types), b->token, 2, false))
     {
-      member = isMember;
-      return user;
-    }
-  }
-  else if ((ls->kind == TyKind::Enum || rs->kind == TyKind::Enum) && op != P::Assign)
-    if (bool isMember = false; const Ty* user = enumOperator(op, argumentType(b->lhs, l, types), argumentType(b->rhs, r, types), b->token, &callee, &isMember))
-    {
-      call = OperatorCall::Function;
-      member = isMember;
+      const bool rewritten = operatorCall == OperatorCall::Rewritten;
+      call = operatorCall;
+      callee = rewritten ? rewrittenChosen : operatorChosen;
+      member = rewritten ? rewrittenMember : operatorIsMember;
       return user;
     }
   std::string refused = builtinOperatorRefused(op, ls, rs, b->lhs, b->rhs);
@@ -20589,7 +20351,7 @@ auto GlobalScope::Impl::Walker::listAssignment(BinaryExpr* b, const Ty* left, Op
   const Ty* lhs = argumentType(b->lhs, left, types);
   Subst subst;
   bool isMember = false;
-  FunctionDecl* f = chooses ? operatorFunction(op, lhs, given, b->token, 2, subst, isMember, lhs->kind == TyKind::Class ? types.rref(lhs) : nullptr) : nullptr;
+  FunctionDecl* f = chooses ? operatorFunction(op, lhs, given, b->token, 2, subst, isMember) : nullptr;
   if (!f && (op != P::Assign || (chooses && impl.specialMembersOf(def, cls).copyAssignDeclared)))
     return nullptr; // (code generation says that nothing takes it)
   // What the list initializes: the function's parameter, or the implicit assignment's.
@@ -21323,13 +21085,18 @@ auto GlobalScope::Impl::Walker::typeOfUnaryOperator(UnaryExpr* u, OperatorCall& 
   }
   if (s->kind == TyKind::Param)
     return op == P::Bang ? types.boolType() : op == P::Amp ? types.pointer(s) : s;
-  if (s->kind == TyKind::Enum && op != P::Amp && op != P::Star)
-    if (bool isMember = false; const Ty* r = enumUnaryOperator(op, u->postfix, argumentType(u->operand, t, types), u->token, &callee, &isMember))
+  if (s->kind == TyKind::Enum)
+  {
+    // (a postfix one is `operator++(d, 0)`, [over.inc])
+    const bool postfix = u->postfix && (op == P::PlusPlus || op == P::MinusMinus);
+    if (const Ty* r = overloadedOperator(op, argumentType(u->operand, t, types), postfix ? types.intType() : nullptr, u->token, postfix ? 2 : 1, false))
     {
-      call = OperatorCall::Function;
-      member = isMember;
+      call = operatorCall;
+      callee = operatorChosen;
+      member = operatorIsMember;
       return r;
     }
+  }
   if (s->kind == TyKind::Class)
   {
     // `&x` of a class with its own unary operator& is that operator's result (CComPtr<T>'s
@@ -23108,7 +22875,7 @@ auto GlobalScope::Impl::Walker::canThrow(Expr* e, std::string& unsupported) -> b
         const bool l = canThrow(b->lhs, unsupported), r = canThrow(b->rhs, unsupported);
         const Ty* object = first->ty ? types.unqualified(types.stripRef(first->ty)) : nullptr;
         const Ty* declaring = b->callee && object ? operatorClass(b->callee, b->calleeMember, given(first), given(second)) : object;
-        return comparisonThrows(equality ? P::EqEq : P::Spaceship, declaring, b->token, unsupported) || l || r;
+        return comparisonThrows(equality ? P::EqEq : P::Spaceship, declaring, b->callee, b->token, unsupported) || l || r;
       }
       if (!b->isKeyword && P(b->op) == P::Comma)
       {
@@ -23166,8 +22933,9 @@ auto GlobalScope::Impl::Walker::canThrow(Expr* e, std::string& unsupported) -> b
       }
       MemberResult r = t ? memberOf(t, impl.opSymbols[uint32_t(P::LBracket)], nullptr, x->token, false) : MemberResult{};
       bool ambiguous = false;
-      FunctionDecl* f = r.decl ? pickMember(r, argTypesOf(x->args), objectOperand(x->base, x->base->ty), ambiguous) : nullptr;
-      if (!f || ambiguous)
+      const Ty* const object = objectOperand(x->base, x->base->ty);
+      FunctionDecl* f = r.decl ? pickMember(r, argTypesOf(x->args), object, ambiguous) : nullptr;
+      if (!f || ambiguous || !impl.takesObject(f, object))
       {
         unsupported = "an index of a class";
         return false;
@@ -23343,8 +23111,9 @@ auto GlobalScope::Impl::Walker::canThrow(Expr* e, std::string& unsupported) -> b
       {
         MemberResult r = memberOf(through, impl.opSymbols[uint32_t(P::LParen)], nullptr, c->token, false);
         bool ambiguous = false;
-        FunctionDecl* f = r.decl ? pickMember(r, argTypesOf(c->args), objectOperand(c->callee, c->callee->ty), ambiguous) : nullptr;
-        if (!f || ambiguous)
+        const Ty* const object = objectOperand(c->callee, c->callee->ty);
+        FunctionDecl* f = r.decl ? pickMember(r, argTypesOf(c->args), object, ambiguous) : nullptr;
+        if (!f || ambiguous || !impl.takesObject(f, object))
         {
           unsupported = "a call of an object";
           return false;
@@ -25821,7 +25590,7 @@ auto GlobalScope::Impl::defaultedNothrow(FunctionDecl* f, const Subst* subst) ->
   w.file = def->file;
   w.scope = def->ownScope ? def->ownScope : lexicalScopeOf(def);
   std::string unsupported;
-  const bool throws = w.comparisonThrows(op, t, f->token, unsupported);
+  const bool throws = w.comparisonThrows(op, t, f, f->token, unsupported);
   return unsupported.empty() ? std::optional<bool>(!throws) : std::nullopt;
 }
 
@@ -27622,6 +27391,8 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         if (types.isDependent(b))
           return record(e, types.unknown());
         MemberResult r = memberOf(b, impl.opSymbols[uint32_t(P::LBracket)], nullptr, i->token, false);
+        const auto convertedPointer = [&](bool* ambiguousOut)
+        { return impl.subscriptPointerOf(impl.conversionObject(argumentType(i->base, base, types)), ambiguousOut); };
         if (r.decl && r.decl->kind == NodeKind::FunctionDecl)
         {
           bool ambiguous;
@@ -27629,13 +27400,22 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
           std::vector<const Ty*> indexTypes = argTypesOf(i->args);
           if (leftToInstances(r.decl, r.overloads, indexTypes))
             return record(e, unknown(Why::None));
-          if (FunctionDecl* f = pickMember(r, indexTypes, objectOperand(i->base, b), ambiguous, &tied))
+          const Ty* const object = objectOperand(i->base, b);
+          if (FunctionDecl* f = pickMember(r, indexTypes, object, ambiguous, &tied))
           {
+            // (one that does not take the object is no candidate: the built-in subscript below, as where the class has none)
+            const bool built = !ambiguous && !impl.takesObject(f, object) && i->args.size() == 1 && subscriptIndexType(subscriptIndexOf(i->args[0], firstIndex));
+            if (const Ty* pointer = built ? convertedPointer(nullptr) : nullptr)
+            {
+              recordObjectOperator(i->callee, nullptr);
+              return record(e, types.lref(pointer->inner));
+            }
             // (two or more tied: `v[size]` of a u64 with operator[](i32) and operator[](i64))
             std::vector<const Ty*> operands{b};
             operands.insert(operands.end(), indexTypes.begin(), indexTypes.end());
             reportAmbiguousOperator(i->token, P::LBracket, operands, tied, &r.subst);
             checkConstObjectCall(f, base, i->token); // (`o[0]` of a const or volatile o by a member without the qualifier)
+            checkRefQualifiedCall(f, object, i->token);
             recordObjectOperator(i->callee, ambiguous ? nullptr : f);
             if (const Ty* failed = unformedArgument(i->args))
               return record(e, failed);
@@ -27678,14 +27458,14 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         else if (const Ty* pointer = nullptr; i->args.size() == 1 && !subscriptIndexType(subscriptIndexOf(i->args[0], firstIndex)))
         {
           if (!r.decl)
-            pointer = impl.subscriptPointerOf(impl.conversionObject(argumentType(i->base, base, types)), nullptr);
+            pointer = convertedPointer(nullptr);
           if (pointer && checkSubscriptIndex(i->args[0], firstIndex, false, i->token))
             return record(e, types.unknown()); // (an index of a type that is not known)
         }
         else if (i->args.size() == 1)
         {
           bool ambiguous = false;
-          pointer = impl.subscriptPointerOf(impl.conversionObject(argumentType(i->base, base, types)), &ambiguous);
+          pointer = convertedPointer(&ambiguous);
           if (pointer)
             return record(e, types.lref(pointer->inner));
           std::string shown = types.toString(types.unqualified(b), &symbols);

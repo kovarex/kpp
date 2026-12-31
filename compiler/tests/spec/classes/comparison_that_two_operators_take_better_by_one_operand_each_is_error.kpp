@@ -1,0 +1,81 @@
+// spec: a comparison is ambiguous where the operator as written takes one operand better and another one, turned round, the other: `left == right` of two classes whose `operator==` each takes its own object as one that is not const, `!=`, `<` through such operator<=>s, two friends of one class, and two classes' templates of the same parameters
+// factorio: none; until 2026-12-25 the one as written was called, without a word
+// error: comparison_that_two_operators_take_better_by_one_operand_each_is_error.kpp:39: error: the operator == on Left and Right is ambiguous between bool(const Left&) (
+// error: comparison_that_two_operators_take_better_by_one_operand_each_is_error.kpp:46: error: the operator == on Right and Left is ambiguous between bool(const Left&) (
+// error: comparison_that_two_operators_take_better_by_one_operand_each_is_error.kpp:53: error: the operator <=> on Left and Right is ambiguous between std::strong_ordering(const Left&) (
+// error: comparison_that_two_operators_take_better_by_one_operand_each_is_error.kpp:59: error: the operator == on Friends and Friends is ambiguous between bool(Friends&, const Friends&) (
+// error: comparison_that_two_operators_take_better_by_one_operand_each_is_error.kpp:78: error: the operator == on First and Second is ambiguous between bool(const T&) (
+class Left // neither operator is const: each takes its own object better than the other's
+{
+public:
+  bool operator==(const Right&) { return true; }
+  std::strong_ordering operator<=>(const Right&) { return std::strong_ordering::less; }
+
+  i32 n = 0;
+};
+
+class Right
+{
+public:
+  bool operator==(const Left&) { return false; }
+  std::strong_ordering operator<=>(const Left&) { return std::strong_ordering::less; }
+
+  i32 n = 0;
+};
+
+class Friends
+{
+public:
+  friend bool operator==(const Friends&, Friends&) { return true; }
+  friend bool operator==(Friends&, const Friends&) { return false; }
+
+  i32 n = 0;
+};
+
+bool equal()
+{
+  Left left;
+  Right right;
+  return left == right;
+}
+
+bool unequal()
+{
+  Left left;
+  Right right;
+  return right != left;
+}
+
+bool less()
+{
+  Left left;
+  Right right;
+  return left < right;
+}
+
+bool friends()
+{
+  Friends one, other;
+  return one != other;
+}
+
+struct First
+{
+  template<typename T>
+  bool operator==(const T&) { return true; }
+};
+
+struct Second
+{
+  template<typename T>
+  bool operator==(const T&) { return false; }
+};
+
+bool templates()
+{
+  First first;
+  Second second;
+  return first == second;
+}
+
+i32 main() { return i32(equal()) + i32(unequal()) + i32(less()) + i32(friends()) + i32(templates()); }

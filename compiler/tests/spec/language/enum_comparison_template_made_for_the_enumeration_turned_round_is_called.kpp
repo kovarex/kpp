@@ -1,0 +1,27 @@
+// spec: a comparison of an enumeration calls the operator template that is made for it with the operands turned round before one that takes any two: `kind == 5` is `5 == kind` where there are `operator==(T, U)` and `operator==(T, Kind)`, and `kind < 5` is `0 < (5 <=> kind)`, in a constant too ([over.match.best] 2.5 before 2.8)
+// factorio: none; until 2026-12-25 the one for any two was called, without a word
+enum class Kind : u8 { First, Second };
+
+template<typename T, typename U>
+constexpr bool operator==(T, U) { return false; }
+
+// (made for a Kind on the right: `kind == 5` is `5 == kind`)
+template<typename T>
+constexpr bool operator==(T, Kind) { return true; }
+
+template<typename T, typename U>
+constexpr std::strong_ordering operator<=>(T, U) { return 1 <=> 0; }
+
+template<typename T>
+constexpr std::strong_ordering operator<=>(T, Kind) { return 1 <=> 0; }
+
+constexpr bool EQUAL = Kind::First == 5;
+constexpr bool LESS = Kind::First < 5;
+
+i32 main()
+{
+  const Kind kind = Kind::Second;
+  std::println(kind == 5, " ", 5 == kind, " ", kind != 5, " ", EQUAL);
+  std::println(kind < 5, " ", 5 < kind, " ", kind > 5, " ", LESS);
+  return 0;
+}

@@ -1,0 +1,53 @@
+// spec: of an operator for const objects and one for others, the class's or free, `fixed == other` of a const object and one that is not const calls the second one with the operands turned round, `other == fixed`, which takes `other` as what it is; `!=`, the relations and `<=>` do so too, in a constant and in the program ([over.match.best] 2.8, [over.ics.rank] 3.2.6)
+// factorio: none; until 2026-12-25 each of them called the operator for two const objects, without a word: 953 for 1655
+class Member // what is not const compares with the next number
+{
+public:
+  constexpr Member(i32 n) : n(n) {}
+
+  constexpr bool operator==(const Member& other) { return this.n + 1 == other.n; }
+  constexpr bool operator==(const Member& other) const { return this.n == other.n; }
+  constexpr std::strong_ordering operator<=>(const Member& other) { return this.n + 1 <=> other.n; }
+  constexpr std::strong_ordering operator<=>(const Member& other) const { return this.n <=> other.n; }
+
+  i32 n = 0;
+};
+
+class Free
+{
+public:
+  constexpr Free(i32 n) : n(n) {}
+
+  i32 n = 0;
+};
+
+constexpr bool operator==(Free& a, const Free& b) { return a.n + 1 == b.n; }
+constexpr bool operator==(const Free& a, const Free& b) { return a.n == b.n; }
+
+constexpr std::strong_ordering operator<=>(Free& a, const Free& b) { return a.n + 1 <=> b.n; }
+constexpr std::strong_ordering operator<=>(const Free& a, const Free& b) { return a.n <=> b.n; }
+
+template<typename T>
+constexpr u32 compared()
+{
+  T one(1), two(2);
+  const T fixedOne(1), fixedTwo(2);
+  u32 answers = 0;
+  for (bool answer : {fixedTwo == one, one == fixedTwo, fixedTwo != one, fixedOne == one, fixedOne != one, fixedOne == fixedOne,
+      fixedOne < two, fixedTwo > one,
+                      fixedTwo <= one, (fixedTwo <=> one) == 0, (one <=> fixedTwo) == 0})
+    answers = answers * 2 + (answer ? 1 : 0);
+  return answers;
+}
+
+constexpr u32 OF_MEMBERS = compared<Member>();
+constexpr u32 OF_FREE = compared<Free>();
+
+i32 main()
+{
+  std::println(OF_MEMBERS, " ", OF_FREE, " ", compared<Member>(), " ", compared<Free>());
+  Member one(1);
+  const Member two(2);
+  std::println(one == two, " ", two == one, " ", one != two, " ", two != one, " ", two > one);
+  return 0;
+}

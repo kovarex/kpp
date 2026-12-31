@@ -1818,9 +1818,10 @@ auto codegen::Emitter::defaultedOperation(FunctionDecl* f, const Ty* t, const st
       memberwiseAssign(thisArg, src, t, at, given);
       return {thisArg, types.lref(t), false};
     }
+    const bool changeable = given == Given::Lvalue || given == Given::Ending; // (of the copies that it takes by value)
     if (op == P::EqEq || op == P::NotEq)
     {
-      Value eq = memberwiseEqual(thisArg, src, t, at);
+      Value eq = memberwiseEqual(thisArg, src, t, changeable, at);
       if (op == P::EqEq)
         return eq;
       std::string r = newTemp();
@@ -1831,16 +1832,17 @@ auto codegen::Emitter::defaultedOperation(FunctionDecl* f, const Ty* t, const st
     {
       // `operator<=>(const T&) const = default`: the order of the bases and members as the
       // value of `a <=> b` (inlined at a call; emitFunction moves it to the result slot).
-      return orderingObject(memberwiseOrder(thisArg, src, t, at), at);
+      return orderingObject(memberwiseOrder(thisArg, src, t, f, at), at);
     }
   }
   unsupported(at, "the defaulted function " + writtenName(f));
 }
 
-auto codegen::Emitter::memberwiseEqual(const std::string& a, const std::string& b, const Ty* t, Node* at) -> Value
+auto codegen::Emitter::memberwiseEqual(const std::string& a, const std::string& b, const Ty* t, bool changeable, Node* at) -> Value
 {
   const StructInfo& info = structFor(t, at);
-  std::string result = "true";
+  ClassDecl* const of = classDef(t->decl, at);
+  std::string result = "true", slot, done;
   auto combine = [&](const std::string& v)
   {
     if (result == "true")
@@ -1852,8 +1854,29 @@ auto codegen::Emitter::memberwiseEqual(const std::string& a, const std::string& 
     append(fn, "  ", r, " = and i1 ", result, ", ", v, "\n");
     result = r;
   };
+  // The first part that differs decides ([class.compare.default] 8): the code that compares part pt runs where those before it
+  // are equal alone. What only loads and compares is combined with them, without a branch.
+  auto part = [&](const std::string& pa, const std::string& pb, const Ty* pt, bool changes)
+  {
+    if (result != "true" && !comparedInPlace(pt, of, changes, at))
+    {
+      if (done.empty())
+      {
+        slot = "%equal" + std::to_string(temp++);
+        done = newLabel("equal.done");
+        append(allocas, "  ", slot, " = alloca i1\n");
+      }
+      std::string next = newLabel("equal.next");
+      append(fn, "  store i1 ", result, ", ptr ", slot, "\n");
+      append(fn, "  br i1 ", result, ", label %", next, ", label %", done, "\n");
+      blockTerminated = true;
+      startBlock(next);
+      result = "true";
+    }
+    combine(partsEqual(pa, pb, pt, of, changes, at).text);
+  };
   for (auto& [baseDef, index] : info.bases)
-    combine(objectsEqual(gep(info.name, a, index), gep(info.name, b, index), info.fieldTypes[index], at).text);
+    part(gep(info.name, a, index), gep(info.name, b, index), info.fieldTypes[index], changeable);
   for (Decl* d : info.fieldDecls)
   {
     uint32_t index = fieldIndexOf(info, d);
@@ -1865,9 +1888,42 @@ auto codegen::Emitter::memberwiseEqual(const std::string& a, const std::string& 
         combine(compare(P::EqEq, loadBitfield(fa, *bits, fieldTy, at), loadBitfield(fb, *bits, fieldTy, at), at).text);
       continue;
     }
-    combine(partsEqual(fa, fb, ft, at).text);
+    part(fa, fb, ft, changeable || (d->flags & DF_Mutable));
   }
-  return {result, types.boolType(), false};
+  if (done.empty())
+    return {result, types.boolType(), false};
+  append(fn, "  store i1 ", result, ", ptr ", slot, "\n");
+  emitBranch(done);
+  startBlock(done);
+  return load(slot, types.boolType(), at);
+}
+
+auto codegen::Emitter::comparedInPlace(const Ty* t, ClassDecl* of, bool changeable, Node* at) -> bool
+{
+  if (t->kind == TyKind::Array)
+    return false;
+  using By = GlobalScope::PartComparison::By;
+  const GlobalScope::PartComparison c = global.partComparison(uint32_t(P::EqEq), t, of, changeable);
+  if (c.by == By::Alternatives)
+    return typedUnionKeyed(typedUnionOf(t, at), t, false, at).has_value();
+  const Ty* parts = c.by == By::Parts ? c.type : c.by == By::Function && (c.function->flags & DF_Default) ? c.in : nullptr;
+  if (!parts)
+    return c.by == By::BuiltIn;
+  const StructInfo& info = structFor(parts, at);
+  ClassDecl* const def = classDef(parts->decl, at);
+  const bool copies = c.by == By::Function && global.comparesCopies(c.function, parts);
+  return std::all_of(info.bases.begin(), info.bases.end(), [&](auto& base) { return comparedInPlace(info.fieldTypes[base.second], def, copies, at); }) &&
+         std::all_of(info.fieldDecls.begin(), info.fieldDecls.end(),
+                     [&](Decl* d) { return comparedInPlace(info.fieldTypes[fieldIndexOf(info, d)], def, copies || (d->flags & DF_Mutable), at); });
+}
+
+auto codegen::Emitter::comparedObjects(const GlobalScope::PartComparison& c, const std::string& a, const std::string& b, const Ty* t, Node* at)
+  -> std::pair<std::string, std::string>
+{
+  std::string l = a, r = b;
+  if (canonicalClass(t, at) != canonicalClass(c.in, at) && !(baseAddress(t, c.in, a, l, at) && baseAddress(t, c.in, b, r, at)))
+    unsupported(at, "a defaulted comparison of a class that has its base twice");
+  return {l, r};
 }
 
 auto codegen::Emitter::bitfieldsOfUnit(const Ty* t, Decl* first, Node* at) -> std::vector<UnitField>
@@ -1890,16 +1946,38 @@ auto codegen::Emitter::bitfieldsOfUnit(const Ty* t, Decl* first, Node* at) -> st
   return out;
 }
 
-auto codegen::Emitter::partsEqual(const std::string& a, const std::string& b, const Ty* t, Node* at) -> Value
+auto codegen::Emitter::partsEqual(const std::string& a, const std::string& b, const Ty* t, ClassDecl* of, bool changeable, Node* at) -> Value
 {
-  if (isClass(t))
-    return objectsEqual(a, b, t, at);
   if (t->kind == TyKind::Array)
-    return arraysEqual(a, b, t, at);
-  return compare(P::EqEq, load(a, t, at), load(b, t, at), at);
+    return arraysEqual(a, b, t, of, changeable, at);
+  using By = GlobalScope::PartComparison::By;
+  const GlobalScope::PartComparison c = global.partComparison(uint32_t(P::EqEq), t, of, changeable);
+  switch (c.by)
+  {
+    case By::BuiltIn:
+      return compare(P::EqEq, load(a, t, at), load(b, t, at), at);
+    case By::Alternatives:
+      return typedUnionEqual(typedUnionOf(t, at), a, b, t, at); // the alternative held, then its values (design.md 8.5)
+    case By::Parts:
+      return memberwiseEqual(a, b, t, false, at);
+    case By::Function:
+      if (c.function->flags & DF_Default)
+      {
+        auto [l, r] = comparedObjects(c, a, b, t, at);
+        return memberwiseEqual(l, r, c.in, global.comparesCopies(c.function, c.in), at);
+      }
+      break;
+    case By::Ambiguous:
+      fail(at, "two operator== take a " + types.toString(t, &symbols) + " equally well");
+    case By::Converted: case By::Separately: case By::Nothing: break; // (Nothing: "has no operator==")
+  }
+  const size_t mark = statementTemps.size();
+  Value equal = convert(comparedAt(P::EqEq, a, b, t, c, changeable, at), types.boolType(), at, false, ConversionContext::Direct);
+  destroyTempsFrom(mark);
+  return equal;
 }
 
-auto codegen::Emitter::arraysEqual(const std::string& a, const std::string& b, const Ty* t, Node* at) -> Value
+auto codegen::Emitter::arraysEqual(const std::string& a, const std::string& b, const Ty* t, ClassDecl* of, bool changeable, Node* at) -> Value
 {
   if (!t->count || !t->inner)
     unsupported(at, "a defaulted comparison of an array member without its length");
@@ -1919,7 +1997,7 @@ auto codegen::Emitter::arraysEqual(const std::string& a, const std::string& b, c
   std::string ea = newTemp(), eb = newTemp();
   append(fn, "  ", ea, " = getelementptr inbounds ", arrayType, ", ptr ", a, ", i64 0, i64 ", i, "\n");
   append(fn, "  ", eb, " = getelementptr inbounds ", arrayType, ", ptr ", b, ", i64 0, i64 ", i, "\n");
-  Value same = partsEqual(ea, eb, t->inner, at);
+  Value same = partsEqual(ea, eb, t->inner, of, changeable && !t->isConst, at);
   append(fn, "  store i1 ", same.text, ", ptr ", slot, "\n");
   append(fn, "  br i1 ", same.text, ", label %", next, ", label %", done, "\n");
   blockTerminated = true;
@@ -1931,12 +2009,19 @@ auto codegen::Emitter::arraysEqual(const std::string& a, const std::string& b, c
   return load(slot, types.boolType(), at);
 }
 
-auto codegen::Emitter::comparedAt(P op, const std::string& a, const std::string& b, const Ty* t, Node* at) -> Value
+auto codegen::Emitter::comparedAt(P op, const std::string& a, const std::string& b, const Ty* t, const GlobalScope::PartComparison& c, bool changeable, Node* at) -> Value
 {
-  return comparedAt(op, a, t, b, t, true, at);
+  if (c.by != GlobalScope::PartComparison::By::Converted)
+    return comparedAt(op, a, t, b, t, !changeable, at, c.function, c.member);
+  // The built-in operator on what the two objects convert to: no operator of their class's takes them.
+  const Ty* object = changeable ? t : types.qualified(t, true, false);
+  const Value l = convert(Value{a, object, false, Value::Category::Lvalue}, c.converted, at, false, ConversionContext::Copy);
+  const Value r = convert(Value{b, object, false, Value::Category::Lvalue}, c.converted, at, false, ConversionContext::Copy);
+  return op == P::Spaceship ? orderingObject(orderOfScalars(l, r, at), at) : compare(op, l, r, at);
 }
 
-auto codegen::Emitter::comparedAt(P op, const std::string& a, const Ty* ta, const std::string& b, const Ty* tb, bool asConst, Node* at) -> Value
+auto codegen::Emitter::comparedAt(P op, const std::string& a, const Ty* ta, const std::string& b, const Ty* tb, bool asConst, Node* at, FunctionDecl* chosen,
+                                  bool member) -> Value
 {
   VariableDecl& va = comparedVariables.emplace_back();
   VariableDecl& vb = comparedVariables.emplace_back();
@@ -1963,6 +2048,14 @@ auto codegen::Emitter::comparedAt(P op, const std::string& a, const Ty* ta, cons
   cmp.op = uint32_t(op);
   cmp.isKeyword = false;
   cmp.ty = op == P::Spaceship ? orderingType() : types.boolType();
+  Restore restoreRecorded(choicesRecorded);
+  if (chosen)
+  {
+    cmp.call = OperatorCall::Function;
+    cmp.callee = chosen;
+    cmp.calleeMember = member;
+    choicesRecorded = true;
+  }
   locals[&va] = Local{a, ta, false};
   locals[&vb] = Local{b, tb, false};
   struct Forget
@@ -1978,63 +2071,6 @@ auto codegen::Emitter::comparedAt(P op, const std::string& a, const Ty* ta, cons
     Decl* y;
   } forget{locals, &va, &vb};
   return rvalue(&cmp);
-}
-
-auto codegen::Emitter::objectsEqual(const std::string& a, const std::string& b, const Ty* t, Node* at) -> Value
-{
-  const Ty* foundIn = nullptr;
-  std::vector<const Ty*> argTypes{types.lref(types.qualified(t, true, false))};
-  FunctionDecl* op = findMemberFunction(t, "operator==", argTypes, t, at, &foundIn);
-  if (freeOperatorBeats(op, foundIn, P::EqEq, argTypes[0], argTypes[0], at, false))
-    op = nullptr;
-  if (op && !(op->flags & DF_Default))
-  {
-    TemplateArgs args = global.classArgsOf(foundIn);
-    Signature s;
-    {
-      ArgsScope scope(*this, &args);
-      s = signatureOf(op);
-    }
-    std::string name = useFunction(op, args, foundIn);
-    std::string thisArg = a;
-    if (canonicalClass(t, at) != foundIn)
-      baseAddress(t, foundIn, a, thisArg, at);
-    std::string r = newTemp();
-    std::string other = argumentCopy(s.paramTys.size() > 1 ? s.paramTys.back() : nullptr, b, at); // (by value: a copy of its own)
-    emitCall(r + " = ", s.returnType + " " + name + "(ptr " + thisArg + ", ptr " + other + ")", callMayThrow(op, args, false));
-    if (s.returnType == "i1")
-      return {r, types.boolType(), false};
-    return convert(Value{r, types.intType(32), false}, types.boolType(), at);
-  }
-  if (!op)
-    if (const Ty* operand = types.lref(types.qualified(t, true, false)); global.findFreeOperator(uint32_t(P::EqEq), operand, operand, currentFunction))
-      return convert(comparedAt(P::EqEq, a, b, t, at), types.boolType(), at, false, ConversionContext::Direct); // SHA1Digest's `operator==(const SHA1Digest&, const SHA1Digest&)`
-  if (ClassDecl* u = typedUnionOf(t, at))
-    return typedUnionEqual(u, a, b, t, at); // the alternative held, then its values (design.md 8.5)
-  const Ty* orderIn = nullptr;
-  FunctionDecl* order = op ? nullptr : findMemberFunction(t, "operator<=>", argTypes, t, at, &orderIn, true);
-  // Its defaulted == (its own, or the one its defaulted <=> implies): one that t inherits compares the base's parts alone, as
-  // a call of it does (defaultedCall). Until 2026-12-22 the whole objects: a defaulted == of a class holding two of a class
-  // derived from the one that declares it told them unequal by the derived class's own members, silently.
-  if (op || (order && (order->flags & DF_Default)))
-  {
-    const Ty* of = op ? foundIn : orderIn;
-    std::string l = a, r = b;
-    if (of && canonicalClass(t, at) != of && !(baseAddress(t, of, a, l, at) && baseAddress(t, of, b, r, at)))
-      unsupported(at, "a defaulted comparison of a class that has its base twice");
-    return memberwiseEqual(l, r, of ? of : t, at);
-  }
-  // A union enum's alternative written as an anonymous struct (`{Close, struct { Browsing browsing; }}`), which can
-  // declare no == of its own, compares member-wise as a defaulted == would (design.md 8.5).
-  if (ClassDecl* def = classDef(t->decl, at); def && !def->name.empty() && !alternativeStructShown(def, symbols.name(def->name.last().symbol)).empty())
-    return memberwiseEqual(a, b, t, at);
-  // A struct that declares no == compares by its implicit one, member-wise (design.md 31).
-  if (global.hasImplicitEquality(t))
-    return memberwiseEqual(a, b, t, at);
-  // A class with no == compares as `a == b` does in C++: by the built-in == on its conversion (the game's
-  // TechnologyWithCount, by its operator bool, in ResearchCondition's defaulted ==), never member by member (the
-  // checker refuses a defaulted == over a class that has neither: Walker::deletedComparison).
-  return convert(comparedAt(P::EqEq, a, b, t, at), types.boolType(), at, false, ConversionContext::Direct);
 }
 
 auto codegen::Emitter::vectorFromList(Span<Expr*> values, const Ty* t, Node* at) -> Value

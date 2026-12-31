@@ -175,10 +175,13 @@
   std::string checkAccessUse(Decl* used, Node* at, Decl* d, FunctionDecl* fn, const std::vector<Scope*>& context, Scope* naming, const Ty* self = nullptr,
                              const Ty* namingType = nullptr, const Ty* object = nullptr);
 
+  // The object that a call gives, for a member called on it: of a T& an lvalue, of a T or a T&& an rvalue.
+  const Ty* objectGiven(const Ty* result);
+
   // The object `a->b` names b of, for the access checks: a pointer's pointee, or what a class's
   // operator-> gives, followed (`handle->forceID` with a Handle<Character> names Character's);
-  // null when not known (an operator-> returning auto).
-  const Ty* arrowObject(const Ty* t, int depth = 0);
+  // null when not known (an operator-> returning auto). object: a, an lvalue T& or an rvalue T&&.
+  const Ty* arrowObject(const Ty* object, int depth = 0);
 
   // The classes a walk's qualified names name members through, by node ([class.access.base] 5: the naming class, Derived of
   // `Derived::count()` with count a base's, `T` of `&T::count` with T a local alias or a template's parameter), which the

@@ -1,0 +1,79 @@
+// spec: a comparison calls the operator template that is made for its operands turned round before one that takes anything as they are written: `key == box` is `box == key` where there is an `operator==(const Box<T>&, const Key&)`, though `operator==(const Key&, const T&)` or the class's own `operator==(const T&) const` takes them as written ([over.match.best] 2.5 before 2.8; clang 19 does so, g++ 13 not everywhere)
+// factorio: none; until 2026-12-25 the one that takes the operands as written was called, without a word
+template<typename T>
+struct Box
+{
+  T value{};
+};
+
+struct Key
+{
+  i32 id = 0;
+};
+
+template<typename T>
+bool operator==(const Key&, const T&)
+{
+  std::println("any");
+  return false;
+}
+
+// (made for a Box: `key == box` is `box == key`)
+template<typename T>
+bool operator==(const Box<T>&, const Key&)
+{
+  std::println("a Box");
+  return true;
+}
+
+class Name
+{
+public:
+  template<typename T>
+  bool operator==(const T&) const
+  {
+    std::println("any, the class's");
+    return false;
+  }
+};
+
+template<typename T>
+bool operator==(const Box<T>&, const Name&)
+{
+  std::println("a Box");
+  return true;
+}
+
+class Low
+{
+public:
+  template<typename T>
+  std::strong_ordering operator<=>(const T&) const
+  {
+    std::println("any, the class's");
+    return 0 <=> 1;
+  }
+};
+
+template<typename T>
+std::strong_ordering operator<=>(const Box<T>&, const Low&)
+{
+  std::println("a Box");
+  return 1 <=> 0;
+}
+
+template<typename A, typename B>
+bool same(const A& a, const B& b) { return a == b; }
+
+i32 main()
+{
+  const Key key;
+  Box<i32> box;
+  std::println(key == box, " ", key != box, " ", box == key, " ", key == 1);
+  const Name name;
+  std::println(name == box, " ", name != box, " ", box == name, " ", name == 1);
+  const Low low;
+  std::println(low < box, " ", low > box, " ", box < low, " ", low < 1);
+  std::println(same(key, box), " ", same(name, box));
+  return 0;
+}

@@ -1,0 +1,7 @@
+Named& 1111111
+const Named& 0000000
+Named 0000000
+Changed& 1111111
+const Changed& 0000000
+Changed 1111111
+const Changed 0000000

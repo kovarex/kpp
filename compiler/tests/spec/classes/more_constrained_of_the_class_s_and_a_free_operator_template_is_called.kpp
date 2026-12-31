@@ -1,0 +1,52 @@
+// spec: of the class's operator template and a free one that take the same operands the more constrained is called, whichever it is: `out << 1` calls `template<Small T> operator<<(Out&, const T&)` before the class's `template<Any T> operator<<(const T&)` ([temp.func.order] 6)
+// factorio: none; until 2026-12-25 the class's own was called, without a word, also where only the free one is constrained
+template<typename T>
+concept Any = sizeof(T) > 0;
+
+template<typename T>
+concept Small = Any<T> && sizeof(T) <= 4;
+
+class Out
+{
+public:
+  template<Any T>
+  constexpr i32 operator<<(const T&) { return 1; }
+
+  template<Small T>
+  constexpr i32 operator>>(const T&) { return 2; }
+
+  template<typename T>
+  constexpr i32 operator-(const T&) const { return 3; }
+
+  template<Any T>
+  constexpr bool operator==(const T&) const { return false; }
+};
+
+template<Small T>
+constexpr i32 operator<<(Out&, const T&) { return 10; }
+
+template<Any T>
+constexpr i32 operator>>(Out&, const T&) { return 20; }
+
+template<typename T> requires (sizeof(T) <= 4)
+constexpr i32 operator-(const Out&, const T&) { return 30; }
+
+template<Small T>
+constexpr bool operator==(const Out&, const T&) { return true; }
+
+constexpr i32 used()
+{
+  Out out;
+  return (out << 1) * 1000 + (out << i64(1)) * 100 + (out >> 1) * 10 + (out >> i64(1));
+}
+
+constexpr i32 USED = used();
+
+i32 main()
+{
+  Out out;
+  const Out fixed;
+  std::println(USED, " ", used(), " ", out << 1, " ", out << i64(1), " ", out >> 1, " ", out >> i64(1));
+  std::println(fixed - 1, " ", fixed - i64(1), " ", fixed == 1, " ", fixed == i64(1), " ", out == 1, " ", fixed != 1);
+  return 0;
+}

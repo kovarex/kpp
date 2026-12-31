@@ -1,0 +1,75 @@
+// spec: a defaulted comparison compares a member of an enumeration type by the enumeration's own operators, functions or templates, as `a.level == b.level` does, and an ordering by its operator<=> or its operator<, in a constant and in the program
+// factorio: none; until 2026-12-25 it compared the numbers, without a word: 11010 11010 11010 for 100011 10100 11010
+enum class Level : u8 { Low, Middle, High, Top };
+
+constexpr bool operator==(Level a, Level b) { return u8(a) / 2 == u8(b) / 2; }
+
+constexpr std::strong_ordering operator<=>(Level a, Level b) { return u8(b) / 2 <=> u8(a) / 2; }
+
+enum class Kind : u8 { First, Second, Third };
+
+constexpr bool operator<(Kind a, Kind b) { return u8(a) > u8(b); }
+
+enum class Shape : u8 { Round, Square };
+
+template<typename T>
+requires std::isSame<T, Shape>
+constexpr bool operator==(const T& a, const T& b)
+{
+  return u8(a) != u8(b);
+}
+
+class Leveled
+{
+public:
+  constexpr Leveled(Level level) : level(level) {}
+
+  bool operator==(const Leveled&) const = default;
+  std::strong_ordering operator<=>(const Leveled&) const = default;
+
+  Level level = Level::Low;
+};
+
+class Sorted
+{
+public:
+  constexpr Sorted(Kind kind) : kinds{Kind::First, kind} {}
+
+  bool operator==(const Sorted&) const = default;
+  std::strong_ordering operator<=>(const Sorted&) const = default;
+
+  Kind kinds[2];
+};
+
+class Shaped
+{
+public:
+  constexpr Shaped(Shape shape) : shape(shape) {}
+
+  bool operator==(const Shaped&) const = default;
+
+  Shape shape = Shape::Round;
+};
+
+template<typename T>
+constexpr u32 compared(const T& a, const T& b)
+{
+  u32 answers = 0;
+  for (bool answer : {a == b, a != b, a < b, a > b, a <= b, (a <=> b) == 0})
+    answers = answers * 10 + (answer ? 1 : 0);
+  return answers;
+}
+
+constexpr u32 NEAR = compared(Leveled(Level::Low), Leveled(Level::Middle));
+constexpr u32 FAR = compared(Leveled(Level::Low), Leveled(Level::High));
+constexpr u32 KINDS = compared(Sorted(Kind::First), Sorted(Kind::Second));
+constexpr bool SHAPES = Shaped(Shape::Round) == Shaped(Shape::Round);
+
+i32 main()
+{
+  std::println(NEAR, " ", FAR, " ", KINDS, " ", SHAPES);
+  std::println(compared(Leveled(Level::Low), Leveled(Level::Middle)), " ", compared(Leveled(Level::Low), Leveled(Level::High)),
+               " ",
+               compared(Sorted(Kind::First), Sorted(Kind::Second)), " ", Shaped(Shape::Round) == Shaped(Shape::Round));
+  return 0;
+}

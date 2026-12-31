@@ -1,0 +1,50 @@
+// spec: design.md 8.5: two typed unions that hold the same alternative compare its values as that type's own operators do for const objects, an enumeration's own among them, also where every alternative is an enumeration or nothing
+// factorio: none; until 2026-12-25 an enumeration's values were compared by their numbers, without a word: 1101 1101 for 10001 1010
+enum class Level : u8 { Low, Middle, High, Top };
+
+constexpr bool operator==(Level a, Level b) { return u8(a) / 2 == u8(b) / 2; }
+
+constexpr std::strong_ordering operator<=>(Level a, Level b) { return u8(b) / 2 <=> u8(a) / 2; }
+
+class Part // its friends compare n turned round, no const object the other way
+{
+public:
+  Part(i32 n) : n(n) {}
+
+  friend bool operator==(const Part& a, const Part& b) { return a.n / 2 == b.n / 2; }
+  friend bool operator==(Part&, Part&) { return false; }
+  friend std::strong_ordering operator<=>(const Part& a, const Part& b) { return b.n / 2 <=> a.n / 2; }
+
+  i32 n = 0;
+};
+
+union enum class Held : u8
+{
+  { {Rank, Level}, {Number, Part}, {Nothing, void} }
+};
+
+union enum class Small : u8
+{
+  { {Rank, Level}, {Nothing, void} }
+};
+
+template<typename T>
+u32 compared(T a, T b)
+{
+  u32 answers = 0;
+  for (bool answer : {a == b, a != b, a < b, a > b, a <= b})
+    answers = answers * 10 + (answer ? 1 : 0);
+  return answers;
+}
+
+i32 main()
+{
+  std::println(compared(Held::Rank(Level::Low), Held::Rank(Level::Middle)), " ",
+               compared(Held::Rank(Level::Low), Held::Rank(Level::High)));
+  std::println(compared(Held::Number(Part(2)), Held::Number(Part(3))), " ",
+               compared(Held::Number(Part(2)), Held::Number(Part(4))));
+  std::println(compared(Held::Rank(Level::Top), Held::Number(Part(0))), " ", compared(Held::Nothing(), Held::Nothing()));
+  std::println(compared(Small::Rank(Level::Low), Small::Rank(Level::Middle)), " ",
+               compared(Small::Rank(Level::Low), Small::Rank(Level::High)));
+  return 0;
+}

@@ -191,8 +191,18 @@
     // the alternative held, in declaration order, then by the values of it.
     Value typedUnionOrder(ClassDecl* c, const std::string& a, const std::string& b, const Ty* t, Node* at);
 
-    // The bits of one integer t's == (order: and <=>) compares, 0 for a type compared otherwise (typedUnionKey).
-    unsigned plainKeyBits(const Ty* t, bool order, Node* at, int depth);
+    // The bits of one integer that the == (order: and <=>) of t, a part of class of, compares, 0 for a type compared otherwise
+    // (typedUnionKey).
+    unsigned plainKeyBits(const Ty* t, bool order, ClassDecl* of, Node* at, int depth);
+    // How a typed union is one integer (typedUnionKey), null where it is not.
+    struct UnionKey
+    {
+      unsigned width = 0;           // the bits of its widest alternative
+      size_t stored = 0;            // which that is
+      std::vector<size_t> voids;    // the alternatives without a value
+      std::vector<unsigned> widths; // each alternative's bits
+    };
+    std::optional<UnionKey> typedUnionKeyed(ClassDecl* c, const Ty* t, bool order, Node* at);
     // A typed union at obj as one i64 whose built-in == and <=> are those of the union, when its alternatives allow it.
     std::optional<Value> typedUnionKey(ClassDecl* c, const std::string& obj, const Ty* t, bool order, Node* at);
 

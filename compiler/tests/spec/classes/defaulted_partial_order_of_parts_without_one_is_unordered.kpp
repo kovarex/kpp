@@ -1,0 +1,78 @@
+// spec: a defaulted operator<=> that is declared to give std::partial_ordering, by name or through an alias, says of two parts with an == and a < but no <=> that are neither equal nor less than each other that they are unordered, a NaN's class for one; one that gives std::strong_ordering calls them greater ([class.spaceship] 2)
+// factorio: none; until 2026-12-25 they were greater in both, without a word
+class Measure // no <=>; a NaN is neither equal, less nor greater
+{
+public:
+  constexpr Measure(f64 value) : value(value) {}
+
+  constexpr bool operator==(const Measure& other) const { return this.value == other.value; }
+  constexpr bool operator<(const Measure& other) const { return this.value < other.value; }
+
+  f64 value = 0;
+};
+
+using Order = std::partial_ordering;
+
+class Partial
+{
+public:
+  constexpr Partial(f64 value) : measures{Measure(1), Measure(value)} {}
+
+  bool operator==(const Partial&) const = default;
+  std::partial_ordering operator<=>(const Partial&) const = default;
+
+  Measure measures[2];
+};
+
+template<typename T>
+class Named
+{
+public:
+  constexpr Named(f64 value) : value(value) {}
+
+  bool operator==(const Named&) const = default;
+  auto operator<=>(const Named&) const -> Order = default;
+
+  T value;
+};
+
+class Strong // what is neither equal nor less is greater
+{
+public:
+  constexpr Strong(f64 value) : measure(value) {}
+
+  bool operator==(const Strong&) const = default;
+  std::strong_ordering operator<=>(const Strong&) const = default;
+
+  Measure measure;
+};
+
+constexpr f64 NAN_VALUE = std::Limits<f64>::quiet_NaN();
+
+template<typename T>
+constexpr u32 compared(f64 left, f64 right)
+{
+  const T a(left), b(right);
+  u32 answers = 0;
+  for (bool answer : {a == b, a != b, a < b, a > b, a <= b, a >= b})
+    answers = answers * 10 + (answer ? 1 : 0);
+  return answers;
+}
+
+template<typename T>
+void show()
+{
+  constexpr u32 LESS = compared<T>(1, 2);
+  constexpr u32 GREATER = compared<T>(2, 1);
+  constexpr u32 UNORDERED = compared<T>(1, NAN_VALUE);
+  std::println(LESS, " ", GREATER, " ", UNORDERED);
+  std::println(compared<T>(1, 2), " ", compared<T>(2, 1), " ", compared<T>(1, NAN_VALUE));
+}
+
+i32 main()
+{
+  show<Partial>();
+  show<Named<Measure>>();
+  show<Strong>();
+  return 0;
+}

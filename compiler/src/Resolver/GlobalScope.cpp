@@ -2391,6 +2391,15 @@ FunctionDecl* GlobalScope::libraryFunction(std::string_view name)
 
 bool GlobalScope::hasImplicitEquality(const Ty* t) { return impl->hasImplicitEquality(t); }
 
+GlobalScope::PartComparison GlobalScope::partComparison(uint32_t op, const Ty* t, ClassDecl* of, bool changeable)
+{
+  return Impl::Walker::partComparison(*impl, P(op), t, of, changeable);
+}
+
+bool GlobalScope::comparesCopies(FunctionDecl* f, const Ty* in) { return impl->comparesCopies(f, impl->substFor(in)); }
+
+bool GlobalScope::ordersPartially(FunctionDecl* f, const Ty* in) { return impl->ordersPartially(f, f ? impl->substFor(in) : Subst{}); }
+
 bool GlobalScope::isLibraryClass(const Ty* t, std::string_view name)
 {
   return t && t->kind == TyKind::Class && t->decl && t->decl == impl->libraryDecl(name, NodeKind::ClassDecl);
@@ -2490,6 +2499,7 @@ FunctionDecl* GlobalScope::chooseMember(const Ty* t, const UsingNameDecl* named,
 }
 
 const Ty* GlobalScope::scalarConversionOf(const Ty* classType) { return impl->scalarConversionOf(classType); }
+bool GlobalScope::takesObject(const FunctionDecl* f, const Ty* object) const { return impl->takesObject(f, object); }
 const Ty* GlobalScope::subscriptPointerOf(const Ty* object, bool* ambiguousOut) { return impl->subscriptPointerOf(object, ambiguousOut); }
 const Ty* GlobalScope::dereferencedPointerOf(const Ty* object)
 {
@@ -2960,8 +2970,12 @@ std::vector<std::string> GlobalScope::topLevelClashes(unsigned threads)
 
 FunctionDecl* GlobalScope::enumOperator(uint32_t punctuator, const Ty* lhs, const Ty* rhs, Decl* context, uint32_t at)
 {
-  FunctionDecl* f = findFreeOperator(punctuator, lhs, rhs, context, at);
-  return lhs && rhs && impl->enumOperatorCall(f, P(punctuator), {lhs, rhs}) == Impl::EnumOperatorCall::Function ? f : nullptr;
+  FunctionDecl* f = lhs && rhs ? findFreeOperator(punctuator, lhs, rhs, context, at) : nullptr;
+  if (!f)
+    return nullptr;
+  std::vector<size_t> tied;
+  bool builtinTied = false;
+  return impl->chooseOperator({{f}}, P(punctuator), {lhs, rhs}, tied, builtinTied) == 0 && tied.empty() ? f : nullptr;
 }
 
 const Ty* GlobalScope::typeOfDecl(Decl* d) { return impl->declaredTypeOf(d, nullptr, 0); }

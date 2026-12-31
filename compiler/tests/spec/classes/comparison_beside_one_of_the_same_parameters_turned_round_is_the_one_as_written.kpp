@@ -1,0 +1,92 @@
+// spec: where a comparison's operator as it is written and one of the same parameters turned round take one operand better each, the one as written is called, as clang and g++ do with a warning: a class template's operator== that takes a base of the class, beside itself, and an operator< that does, beside the operator<=>, templates' and free ones too
+// factorio: none; a guard: ranked in one go without the rule, five of its nine comparisons were ambiguous (the game's IntSetting == IntSetting, and a class derived from std::String ordered by <)
+extern "C" int printf(const char* format, ...);
+
+class Setting
+{
+public:
+  i32 id = 1;
+
+  virtual bool operator==(const Setting& other) const { return this.id == other.id; }
+};
+
+template<typename Value>
+class ValueSetting : public Setting
+{
+public:
+  Value value = 5;
+
+  virtual bool operator==(const Setting& other) const override
+  {
+    printf("value ");
+    return super::operator==(other) && this.value == static_cast<const ValueSetting&>(other).value;
+  }
+};
+
+class IntSetting : public ValueSetting<i64> {};
+
+class Text
+{
+public:
+  i32 id = 1;
+
+  template<typename S>
+  bool operator<(const S& other) const requires(std::isBaseOf<Text, S>)
+  {
+    printf("less ");
+    return this.id < other.id;
+  }
+
+  template<typename S>
+  std::strong_ordering operator<=>(const S& other) const requires(std::isBaseOf<Text, S>)
+  {
+    printf("ordering ");
+    return this.id <=> other.id;
+  }
+};
+
+class OwnText : public Text {};
+
+class Item
+{
+public:
+  i32 id = 1;
+};
+
+class OwnItem : public Item {};
+
+bool operator<(const OwnItem& a, const Item& b)
+{
+  printf("less ");
+  return a.id < b.id;
+}
+
+std::strong_ordering operator<=>(const OwnItem& a, const Item& b)
+{
+  printf("ordering ");
+  return a.id <=> b.id;
+}
+
+i32 main()
+{
+  IntSetting a;
+  IntSetting b;
+  b.value = 6;
+  printf("%d ", a == a);
+  printf("%d ", a == b);
+  printf("%d\n", a != b);
+  OwnText text;
+  OwnText other;
+  Text plain;
+  other.id = 2;
+  printf("%d ", text < other);
+  printf("%d ", other > text);
+  printf("%d ", text < plain); // (by the `<=>` of a Text and an OwnText, turned round: each operand as it is)
+  printf("%d\n", plain < other);
+  OwnItem item;
+  OwnItem second;
+  second.id = 2;
+  printf("%d ", item < second);
+  printf("%d\n", item > second);
+  return 0;
+}

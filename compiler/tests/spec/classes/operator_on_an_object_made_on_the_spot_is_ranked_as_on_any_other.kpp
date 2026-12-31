@@ -1,0 +1,84 @@
+// spec: an operator's object that is made on the spot is what a member without a ref-qualifier takes, as well as any other ([over.match.funcs] 5): `Vec(raw) | b` calls the class's own operator|(Vec) before a free one that takes b by a conversion, and `made() == out` the free one for `Out&&` and `Out&` before the class's own for const objects; `made() << raw` is ambiguous where `T&&` takes raw better and a `&&` member the object
+// factorio: none; until 2026-12-25 `out == made()` called the class's own, without a word, and `made() == out` was refused as ambiguous
+extern "C" int printf(const char* format, ...);
+
+struct Raw
+{
+  i32 value = 0;
+};
+
+class Vec
+{
+public:
+  implicit Vec(Raw raw) : raw(raw) {}
+  implicit operator Raw() const { return this.raw; }
+
+  Vec operator|(Vec right)
+  {
+    printf("member ");
+    return Vec(Raw(this.raw.value | right.raw.value));
+  }
+
+  Raw raw;
+};
+
+Vec operator|(Vec left, Raw right)
+{
+  printf("free ");
+  return Vec(Raw(left.raw.value | right.value));
+}
+
+class Base
+{
+public:
+  i32 id = 0;
+};
+
+class Out : public Base
+{
+public:
+  bool operator==(Out) const
+  {
+    printf("member ");
+    return true;
+  }
+
+  template<typename T>
+  i32 operator<<(T&&) const { return 1; }
+
+  i32 operator<<(const Raw&) && { return 2; }
+};
+
+class Leaf : public Out {};
+
+bool operator==(Out&&, Out&)
+{
+  printf("free ");
+  return true;
+}
+
+Vec madeVec(i32 value) { return Vec(Raw(value)); }
+
+Leaf madeLeaf() { return Leaf(); }
+
+template<typename T, typename U>
+concept Shifts = requires(U& u) { T() << u; };
+
+i32 main()
+{
+  Vec a(Raw(1));
+  Vec b(Raw(2));
+  printf("%d ", (a | b).raw.value);
+  printf("%d ", (Vec(Raw(4)) | b).raw.value);
+  printf("%d ", (madeVec(8) | madeVec(16)).raw.value);
+  printf("%d\n", (madeVec(8) | Raw(16)).raw.value);
+  Out out;
+  Leaf leaf;
+  bool same = out == madeLeaf(); // (the free one, turned round, binds out as it is)
+  same = same && madeLeaf() == out;
+  same = same && out == leaf;
+  printf("%d\n", same);
+  // `Out&&` binds the object better than `const Out&` does, `T&&` the shifted one better than `const Raw&`
+  printf("%d %d %d\n", Shifts<Out, Raw>, Shifts<Leaf, Raw>, Shifts<Leaf, const Raw>);
+  return 0;
+}

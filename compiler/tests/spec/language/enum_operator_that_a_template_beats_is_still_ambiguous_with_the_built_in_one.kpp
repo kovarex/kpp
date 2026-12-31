@@ -1,0 +1,29 @@
+// spec: of two operator functions on enumeration operands the better one is called only where it is better than the built-in operator too, and the built-in one only where no function is as good as it: `a < b` with `operator<(Kind&, const Kind&)`, as good as the built-in `<`, and a template that is better than that one and no better than the built-in `<` is ambiguous ([over.match.best]), and a requirement of it does not hold
+// factorio: none; until 2026-12-25 the built-in operator was taken for two operands that are not const, without a word
+// error: enum_operator_that_a_template_beats_is_still_ambiguous_with_the_built_in_one.kpp:25: error: the operator < on Kind and Kind is ambiguous between bool(Kind&, const Kind&) (
+// error: enum_operator_that_a_template_beats_is_still_ambiguous_with_the_built_in_one.kpp:26: error: the operator == on Kind and Kind is ambiguous between bool(Kind&, const Kind&) (
+// error: enum_operator_that_a_template_beats_is_still_ambiguous_with_the_built_in_one.kpp:27: error: the operator < on Kind and Kind is ambiguous between bool(Kind&, const Kind&) (
+enum Kind : u8 { First, Second };
+
+// (as good as the built-in `<`)
+bool operator<(Kind&, const Kind&) { return false; }
+
+// (better than that one by its second operand, and no better than the built-in one, which goes before a template)
+template<typename T>
+bool operator<(T&, Kind&) { return true; }
+
+bool operator==(Kind&, const Kind&) { return false; }
+
+template<typename T>
+bool operator==(T&, Kind&) { return true; }
+
+template<typename T>
+concept Ordered = requires (T& a, T& b) { a < b; };
+
+static_assert(!Ordered<Kind> && Ordered<const Kind>);
+
+bool less(Kind a, Kind b) { return a < b; }
+bool equal(Kind a, Kind b) { return a == b; }
+bool lessThanFixed(Kind a, const Kind b) { return a < b; }
+
+i32 main() { return i32(less(First, Second)) + i32(equal(First, Second)) + i32(lessThanFixed(First, Second)); }

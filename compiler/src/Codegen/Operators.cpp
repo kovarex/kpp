@@ -1307,12 +1307,18 @@ auto codegen::Emitter::callValue(CallExpr* c, const std::string& sret) -> Value
     return callClosure(fnValue, c->args, sret, c);
   if (isClass(fnValue.ty))
   {
-    Value called = operatorCall(fnValue, "operator()", c->args, c, false, sret); // a functor: object(args)
-    if (called.ty)
-      return called;
-    // A conversion to a pointer or a reference to a function: `fn(4)`.
-    fnValue = withCheckedConst(fnValue, callee);
-    const Ty* through = global.surrogateFunction(conversionObject(fnValue), argTypesOf(c->args));
+    // A functor, `object(args)`; or a conversion to a pointer or a reference to a function, `fn(4)`, where no operator() takes
+    // the arguments and the object.
+    const std::vector<const Ty*> argTypes = argTypesOf(c->args);
+    const Ty* foundIn = nullptr;
+    FunctionDecl* f = findMemberFunction(fnValue.ty, "operator()", argTypes, conversionObject(fnValue), c, &foundIn, true);
+    const Value checked = withCheckedConst(fnValue, callee);
+    const Ty* through = f && (c->callOperator || global.takesObject(f, conversionObject(fnValue)))
+                            ? nullptr
+                            : global.surrogateFunction(conversionObject(checked), argTypes);
+    if (f && !through)
+      return memberCall(fnValue, f, foundIn, c->args, c, sret);
+    fnValue = checked;
     if (!through)
       missingOperator(c, fnValue.ty, "operator()");
     Value target = convert(fnValue, through, c);

@@ -1,0 +1,66 @@
+// spec: a relation of a class whose defaulted operator<=> has a part that is not ordered, a member, a base or a member's member, is an error that names the part, and so is a comparison of a typed union whose alternative has no such operator ([class.compare.default] 2, design.md 8.5)
+// factorio: none; until 2026-12-25 each was the code generator's error, "codegen does not support Equal has no operator< yet"
+// error: defaulted_comparison_of_a_part_without_an_ordering_is_error.kpp:55: error: Whole is ordered by its defaulted operator<=>, which C++ defines as deleted: its member parts, a Equal, has no operator<=> ([class.compare.default] 2)
+// error: defaulted_comparison_of_a_part_without_an_ordering_is_error.kpp:56: error: Derived is ordered by its defaulted operator<=>, which C++ defines as deleted: its base Equal has no operator<=> ([class.compare.default] 2)
+// error: defaulted_comparison_of_a_part_without_an_ordering_is_error.kpp:57: error: Around is ordered by its defaulted operator<=>, which C++ defines as deleted: its member whole's member parts, a Equal, has no operator<=> ([class.compare.default] 2)
+// error: defaulted_comparison_of_a_part_without_an_ordering_is_error.kpp:58: error: Held compares by its alternatives' values, but its alternative One, a Bare, has no operator== (design.md 8.5)
+// error: defaulted_comparison_of_a_part_without_an_ordering_is_error.kpp:59: error: Compared compares by its alternatives' values, but its alternative One, a Equal, has no operator<=> (design.md 8.5)
+class Bare
+{
+public:
+  i32 n = 0;
+};
+
+class Equal
+{
+public:
+  bool operator==(const Equal&) const = default;
+
+  i32 n = 0;
+};
+
+class Whole
+{
+public:
+  bool operator==(const Whole&) const = default;
+  std::strong_ordering operator<=>(const Whole&) const = default;
+
+  Equal parts[2];
+};
+
+class Derived : public Equal
+{
+public:
+  std::strong_ordering operator<=>(const Derived&) const = default;
+};
+
+class Around
+{
+public:
+  std::strong_ordering operator<=>(const Around&) const = default;
+
+  Whole whole;
+};
+
+union enum class Held : u8
+{
+  { {One, Bare}, {Two, Equal} }
+};
+
+union enum class Compared : u8
+{
+  { {One, Equal}, {Two, i32} }
+};
+
+bool ofMember(const Whole& a, const Whole& b) { return a < b; }
+bool ofBase(const Derived& a, const Derived& b) { return a >= b; }
+bool ofMemberOfMember(const Around& a, const Around& b) { return (a <=> b) < 0; }
+bool ofAlternative(const Held& a, const Held& b) { return a == b; }
+bool ofAlternativeInOrder(const Compared& a, const Compared& b) { return a > b; }
+
+i32 main()
+{
+  std::println(ofMember(Whole(), Whole()), ofBase(Derived(), Derived()), ofMemberOfMember(Around(), Around()));
+  std::println(ofAlternative(Held::One(Bare()), Held::One(Bare())), ofAlternativeInOrder(Compared::Two(1), Compared::Two(2)));
+  return 0;
+}

@@ -1,0 +1,16 @@
+first ==
+second ==
+last ==
+false
+first ==
+second ==
+second <
+true
+first ==
+second ==
+last ==
+last <
+true
+first ==
+first <
+true

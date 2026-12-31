@@ -1,0 +1,51 @@
+// spec: of a member without a ref-qualifier and one qualified `const &`, or `const &&`, an rvalue object prefers neither ([over.ics.rank] 3.2.3): the argument decides, `Held().at(raw)`, `Held()[raw]` and `Held()(raw)` call `at(Raw&) const &` and not the template `at(U&&) const`, in a constant too
+// factorio: none; until 2026-12-25 the template was called for the objects made on the spot and moved (122222 for 111112), without a word, and `Both().get(raw)` of `get(Raw&) const &` and `get(const Raw&) const` was refused as ambiguous
+extern "C" int printf(const char* format, ...);
+
+struct Raw { i32 v = 0; };
+
+class Held
+{
+public:
+  constexpr i32 at(Raw&) const & { return 1; }
+  template<typename U> constexpr i32 at(U&&) const { return 2; }
+  constexpr i32 operator[](Raw&) const & { return 1; }
+  template<typename U> constexpr i32 operator[](U&&) const { return 2; }
+  constexpr i32 operator()(Raw&) const & { return 1; }
+  template<typename U> constexpr i32 operator()(U&&) const { return 2; }
+};
+
+class Both
+{
+public:
+  constexpr i32 get(Raw&) const & { return 1; }
+  constexpr i32 get(const Raw&) const { return 2; }
+  constexpr i32 take(const Raw&) const & { return 1; }
+  constexpr i32 take(Raw&) const { return 2; }
+  constexpr i32 give(Raw&) const && { return 1; }
+  constexpr i32 give(const Raw&) const { return 2; }
+};
+
+constexpr i32 ofHeld()
+{
+  Held held;
+  Raw raw;
+  return held.at(raw) * 100000 + Held().at(raw) * 10000 + Held()[raw] * 1000 + Held()(raw) * 100 +
+         std::move(held).at(raw) * 10 + Held().at(Raw());
+}
+
+constexpr i32 ofBoth()
+{
+  Raw raw;
+  return Both().get(raw) * 100000 + Both().get(Raw()) * 10000 + Both().take(raw) * 1000 + Both().take(Raw()) * 100 +
+         Both().give(raw) * 10 + Both().give(Raw());
+}
+
+i32 main()
+{
+  constexpr i32 held = ofHeld();
+  constexpr i32 both = ofBoth();
+  printf("%d %d\n", held, both);
+  printf("%d %d\n", ofHeld(), ofBoth());
+  return 0;
+}

@@ -120,10 +120,20 @@
       return choicesRecorded && e->call == OperatorCall::Function ? e->callee : nullptr;
     }
 
+    // Whether the checker chose the built-in operator for e, on what an object of a class converts to, in such a body: no
+    // operator function takes the operands (one for lvalues given an rvalue, one that is not const given a const object).
+    template<class E>
+    bool recordedBuiltin(const E* e) const
+    {
+      return choicesRecorded && !verifyDecisions() && e->call == OperatorCall::Builtin;
+    }
+
     // The free operator*(const G&) that `*g` calls: the one the checker chose, or for a node it left undecided (a
     // range-for's element, which no walk typed) the one found here. Null for a class's own operator*, its conversion to a
     // pointer and the built-in one.
     FunctionDecl* freeDereference(UnaryExpr* u);
+    // The operator* or operator& that `*kind` or `&kind` of an enumeration's value calls, a free one or a kpp enum's own.
+    FunctionDecl* enumerationOperator(UnaryExpr* u);
 
     // The class that declares member f, objectTy's own class or one of its bases (as instantiated for
     // objectTy): where a member the checker chose is called. Null when none does. The arguments' types and the object choose

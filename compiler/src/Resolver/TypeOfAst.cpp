@@ -3758,6 +3758,36 @@ auto GlobalScope::Impl::declaredEquality(const Ty* t, int depth) -> FunctionDecl
   return found;
 }
 
+auto GlobalScope::Impl::comparesCopies(FunctionDecl* f, const Subst& classArgs) -> bool
+{
+  const Ty* fnTy = declaredTypeOf(f, classArgs.empty() ? nullptr : &classArgs, 0);
+  return fnTy && fnTy->kind == TyKind::Function && fnTy->args.size() == 1 && fnTy->args[0]->isKnown() && !fnTy->args[0]->isReference();
+}
+
+auto GlobalScope::Impl::ordersPartially(FunctionDecl* f, const Subst& classArgs) -> bool
+{
+  if (!f)
+    return true;
+  const Decl* const partial = libraryDecl("partial_ordering", NodeKind::UsingAliasDecl);
+  const Type* written = f->trailingReturn ? f->trailingReturn : f->returnType;
+  Decl* in = f;
+  for (int level = 0; partial && written && written->kind == NodeKind::NamedType && level < maxNestedLevels; ++level) // (through aliases)
+  {
+    const LocalStack code(in);
+    Decl* const named = lookupTypeName(static_cast<const NamedType*>(written), lexicalScopeOf(in), &code, 0, classArgs.empty() ? nullptr : &classArgs).decl;
+    if (named == partial)
+      return true;
+    if (named && named->kind == NodeKind::UsingAliasDecl)
+      written = static_cast<UsingAliasDecl*>(named)->type;
+    else if (named && named->kind == NodeKind::VariableDecl && (named->flags & DF_Typedef))
+      written = static_cast<VariableDecl*>(named)->type;
+    else
+      return false;
+    in = named;
+  }
+  return false;
+}
+
 auto GlobalScope::Impl::implicitEqualityOf(const Ty* t, int depth, const std::string& prefix) -> std::optional<std::string>
 {
   t = t ? types.unqualified(types.stripRef(t)) : nullptr;
@@ -6071,10 +6101,7 @@ auto GlobalScope::Impl::invocable(const Ty* f, const std::vector<const Ty*>& arg
                                                : types.qualified(closure->closure, callee->isConst, callee->isVolatile), args, result);
     // One that does not take the object, const or of the other value category, is no candidate ([over.match.funcs] 4, 5):
     // until 2026-12-22 a class's only one was, silently, `isInvocable<const Counter>` of an operator() that is not const true.
-    if (!(chosen->flags & DF_Static) &&
-        ((callee->isConst && !(chosen->flags & DF_Const)) || (callee->isVolatile && !(chosen->flags & DF_Volatile)) ||
-         (f->kind == TyKind::LRef ? chosen->refQualifier == FunctionDecl::RefQualifier::RValue
-                                  : chosen->refQualifier == FunctionDecl::RefQualifier::LValue && (!(chosen->flags & DF_Const) || (chosen->flags & DF_Volatile)))))
+    if (!takesObject(chosen, f->kind == TyKind::LRef ? f : types.rref(callee)))
       return throughConversion();
     // A private or protected one is no call from outside the class, where the trait asks ([meta.rel] 5), nor one of a base
     // that is not public: until 2026-12-01 isInvocable<Box, i32> of a private operator() was true. (A base's made public by

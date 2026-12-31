@@ -1,7 +1,7 @@
 // spec: a comparison of enumeration operands where the operator== that takes them as written takes one operand better and the reversed one the other is ambiguous, as C++ has it ([over.match.best] 2; clang: "use of overloaded operator '==' is ambiguous"): `a == b` of an A and a B beside `operator==(A, i32)` and `operator==(B, i32)`, each better than the built-in `==`, which promotes both; `a != b` alike. An error, never either one taken
 // found beside the enumerations' rewritten comparisons (2026-12-13): kpp called `operator==(A, i32)` for `a == b` and took the built-in `!=`, silently
 // error: enum_comparison_neither_forward_nor_reversed_better_is_ambiguous.kpp:15: error: the operator == on A and B is ambiguous between bool(A, int32) (
-// error: enum_comparison_neither_forward_nor_reversed_better_is_ambiguous.kpp:16: error: the operator != on A and B is ambiguous between bool(A, int32) (
+// error: enum_comparison_neither_forward_nor_reversed_better_is_ambiguous.kpp:16: error: the operator == on A and B is ambiguous between bool(A, int32) (
 enum A { A0, A1 };
 enum B { B0, B1 };
 

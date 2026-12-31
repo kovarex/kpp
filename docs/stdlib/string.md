@@ -155,8 +155,9 @@ Members, as String's of the same name but in units of wchar_t:
   `rfind(c, from)`, `find_first_of(set, from)`, `find_last_of(set)`, `find_last_of(c)`.
 - `substr(start, count)`: as String's. `a + b` for any two of WString, `const wchar_t*` (at least
   one WString) and wchar_t.
-- `compare(other)`, `==`, `!=` (also with a `const wchar_t*`), `<`, `>`, `<=`, `>=`: unit by unit,
-  a proper prefix before the longer string.
+- `compare(other)`, `==`, `!=`, `<`, `>`, `<=`, `>=`, `<=>`: unit by unit, a proper prefix before the longer string;
+  the operators with a `const wchar_t*` too, on either side. They take a WString (or an object of a class derived from
+  WString) as it is, as String's do: a WStringView is compared by WStringView's.
 - `hashOf(text)`, std::hash's: the same for a WStringView of the same units.
 
 `toWString(number)` (std::to_wstring) writes a number as String's toString does: i32, u32, long, unsigned long, i64,

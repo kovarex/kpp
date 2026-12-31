@@ -742,6 +742,12 @@
     std::optional<std::string> why = implicitEqualityOf(t);
     return why && why->empty();
   }
+  // Whether the defaulted comparison f takes its objects by value: it compares two copies, no const objects (classArgs: its class's).
+  bool comparesCopies(FunctionDecl* f, const Subst& classArgs);
+  // Whether two parts that only == and < order may be unordered in the defaulted <=> f, `a < b` and `b < a` both false: where f is
+  // declared to give std::partial_ordering ([class.spaceship] 2; kpp's orderings are one type, so its name alone tells). Null:
+  // a typed union's order of its alternatives' values, which may be.
+  bool ordersPartially(FunctionDecl* f, const Subst& classArgs);
   // Whether class def (or a base) declares an operator== (deleted ones too) or an implicit conversion operator.
   bool declaresEqualityOrConversion(const Ty* t, ClassDecl* def, int depth);
   // The operator== that class t declares, or else a base of it: the one that takes another object of its class, if there is one;

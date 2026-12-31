@@ -1,0 +1,58 @@
+// spec: `a->b`, `a[i]` and `a(x)` by an operator of the class that is not const take no const object, and by one qualified `&` none that is made on the spot, moved, or given so by another `operator->`: an error, as a call of such a member by its name is ([over.match.funcs] 4, 5)
+// factorio: none; until 2026-12-25 each of them ran the operator, without a word
+// error: operator_that_takes_no_such_object_is_error.kpp:45: error: the member function operator-> is declared & (for an lvalue object), and its object is an rvalue
+// error: operator_that_takes_no_such_object_is_error.kpp:46: error: the member function operator-> is declared & (for an lvalue object), and its object is an rvalue
+// error: operator_that_takes_no_such_object_is_error.kpp:47: error: the member function operator[] is declared & (for an lvalue object), and its object is an rvalue
+// error: operator_that_takes_no_such_object_is_error.kpp:48: error: the member function operator() is declared & (for an lvalue object), and its object is an rvalue
+// error: operator_that_takes_no_such_object_is_error.kpp:49: error: the member function operator-> is not const, and its object is a const Changed
+// error: operator_that_takes_no_such_object_is_error.kpp:50: error: the member function operator-> is declared & (for an lvalue object), and its object is an rvalue
+// error: operator_that_takes_no_such_object_is_error.kpp:51: error: the member function operator-> is not const, and its object is a const Changed
+struct Raw { i32 v = 0; };
+
+class Named
+{
+public:
+  Raw* operator->() & { return &this.raw; }
+  i32 operator[](i32 index) & { return this.raw.v + index; }
+  i32 operator()(i32 given) & { return this.raw.v + given; }
+
+  Raw raw;
+};
+
+class Changed
+{
+public:
+  Raw* operator->() { return &this.raw; }
+
+  Raw raw;
+};
+
+class GivesNamed
+{
+public:
+  Named operator->() { return Named(); }
+};
+
+class GivesChanged
+{
+public:
+  const Changed& operator->() { return this.changed; }
+
+  Changed changed;
+};
+
+Named made() { return Named(); }
+i32 arrowOfAnObjectMade() { return made()->v; }
+i32 arrowOfAnObjectMoved(Named& named) { return std::move(named)->v; }
+i32 subscriptOfAnObjectMade() { return made()[1]; }
+i32 callOfAnObjectMade() { return made()(1); }
+i32 arrowOfAConstObject(const Changed& changed) { return changed->v; }
+i32 arrowOfAnObjectThatAnotherMakes() { return GivesNamed()->v; }
+i32 arrowOfAConstObjectThatAnotherGives() { return GivesChanged()->v; }
+
+i32 main()
+{
+  Named named;
+  named->v = named[1] + named(2);
+  return arrowOfAnObjectMoved(named);
+}

@@ -1,0 +1,65 @@
+// spec: a program's own `operator==(const std::UniquePtr<T>&, const Widget*)`, a template for the classes derived from Widget, is called for them, either way round, and the library's comparison of a UniquePtr with a plain pointer for every other: a pointer to the class itself, other classes, a deleter with state
+// factorio: none; a guard: beside a comparison of the library's that is a member, one made for UniquePtr and one for the Widget are as good as each other (the game's Agui has such operators)
+class Widget
+{
+public:
+  i32 id = 0;
+};
+
+class Button : public Widget {};
+
+class Other {};
+
+struct CountedDelete
+{
+  i32* count = nullptr;
+
+  void operator()(Button* button) const
+  {
+    ++*this.count;
+    delete button;
+  }
+};
+
+i32 calls = 0;
+
+template<typename T>
+  requires(std::isBaseOf<Widget, T>)
+bool operator==(const std::UniquePtr<T>& a, const Widget* b)
+{
+  ++calls;
+  return a.get() == b;
+}
+
+template<typename T>
+bool holds(const std::Vector<std::UniquePtr<T>>& all, const T* one)
+{
+  for (const std::UniquePtr<T>& p : all)
+    if (p == one)
+      return true;
+  return false;
+}
+
+i32 main()
+{
+  std::UniquePtr<Button> button = std::makeUnique<Button>();
+  const Widget* widget = button.get();
+  Widget apart;
+  std::println(button == widget, " ", widget == button, " ", button != widget, " ", button == &apart, " ", calls);
+  // (a Button* is no Widget* as it is: the library's takes it better)
+  std::println(button == button.get(), " ", button.get() == button, " ", calls);
+  std::Vector<std::UniquePtr<Widget>> widgets;
+  widgets.push_back(std::makeUnique<Widget>());
+  std::println(holds(widgets, widgets[0].get()), " ", holds<Widget>(widgets, &apart), " ", calls);
+  std::Vector<std::UniquePtr<Other>> others;
+  others.push_back(std::makeUnique<Other>());
+  std::println(holds<Other>(others, others[0].get()), " ", others[0] == nullptr, " ", calls);
+  i32 deleted = 0;
+  {
+    std::UniquePtr<Button, CountedDelete> counted(new Button(), CountedDelete{&deleted});
+    const Widget* same = counted.get();
+    std::println(counted == same, " ", same == counted, " ", counted != widget, " ", calls);
+  }
+  std::println(deleted);
+  return 0;
+}

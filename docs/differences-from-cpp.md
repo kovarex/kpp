@@ -1209,7 +1209,9 @@ union enum class UpgradeID : u8
 
 - **C++:** `<=>` gives `strong_ordering`, `weak_ordering` or `partial_ordering`.
 - **kpp:** `strong_ordering` is the one type, and the other two names are the same type. An unordered
-  result, a NaN's, compares false with 0 every way, as in C++.
+  result, a NaN's, compares false with 0 every way, as in C++. The name that a defaulted `operator<=>` is declared
+  with still says what two parts with only `==` and `<` are that are neither equal nor less than each other:
+  unordered for `std::partial_ordering`, greater for the others, as in C++.
 - **See:** [design 4][d4]; spec `expressions/three_way_comparison_with_nan_is_unordered`.
 
 ### `!=` is always `!(a == b)` (built)

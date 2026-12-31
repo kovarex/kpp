@@ -738,7 +738,7 @@ public:
     return c != 0 ? c < 0 : length < otherLength;
   }
 
-  // Byte-wise as <: gives >, <= and >= with a String or a const char* (and `"x" < s` below).
+  // Byte-wise as <: gives >, <= and >= with a String, and each of the four with a const char* on either side.
   template<typename S>
   strong_ordering operator<=>(const S& other) const requires(isBaseOf<String, S>)
   {
@@ -1118,13 +1118,6 @@ private:
     this.adopt(block, newLength, newCapacity);
   }
 };
-
-// A const char* on the left of an ordering comparison with a String (`"b" < name`), byte-wise as
-// String's own.
-bool operator<(const char* left, const String& right) { return right.compare(left) > 0; }
-bool operator>(const char* left, const String& right) { return right.compare(left) < 0; }
-bool operator<=(const char* left, const String& right) { return right.compare(left) >= 0; }
-bool operator>=(const char* left, const String& right) { return right.compare(left) <= 0; }
 
 String operator+(const char* left, const String& right)
 {

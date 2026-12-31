@@ -1,0 +1,62 @@
+// spec: a class's own operator template and a free one, neither more specialized, are ambiguous: with the same operands, or each made for another operand (`operator/(const T&) const` of Out beside `template<typename O, typename T> operator/(const O&, const Box<T>&)`); `==`, `!=` and `1 == out` too, and a requirement of one does not hold
+// factorio: none; until 2026-12-25 the class's own was called, without a word, and the requirements held
+// error: operator_templates_as_good_as_each_other_is_error.kpp:55: error: the operator - on Out and int32 is ambiguous: the class's member operator- and a free one take the operands equally well
+// error: operator_templates_as_good_as_each_other_is_error.kpp:56: error: the operator * on Out and int32 is ambiguous: the class's member operator* and a free one take the operands equally well
+// error: operator_templates_as_good_as_each_other_is_error.kpp:57: error: the operator / on Out and Box<int32> is ambiguous: the class's member operator/ and a free one take the operands equally well
+// error: operator_templates_as_good_as_each_other_is_error.kpp:58: error: the operator == on Out and int32 is ambiguous: the class's member operator== and a free one take the operands equally well
+// error: operator_templates_as_good_as_each_other_is_error.kpp:59: error: the operator == on Out and int32 is ambiguous: the class's member operator== and a free one take the operands equally well
+// error: operator_templates_as_good_as_each_other_is_error.kpp:60: error: the operator == on Out and int32 is ambiguous between bool(const Out&, const T&) (
+template<typename T>
+struct Box
+{
+  T value{};
+};
+
+class Out
+{
+public:
+  template<typename T>
+  i32 operator-(const T&) const { return 1; }
+
+  template<typename T>
+  i32 operator*(T) const { return 2; }
+
+  template<typename T>
+  i32 operator/(const T&) const { return 3; }
+
+  template<typename T>
+  bool operator==(const T&) const { return true; }
+};
+
+template<typename T>
+i32 operator-(const Out&, const T&) { return 10; }
+
+template<typename T>
+i32 operator*(const Out&, T) { return 20; }
+
+// (made for a Box, but for any left operand: the class's own is the better for that one)
+template<typename O, typename T>
+i32 operator/(const O&, const Box<T>&) { return 30; }
+
+template<typename T>
+bool operator==(const Out&, const T&) { return false; }
+
+template<typename A, typename B>
+concept Subtracts = requires (const A& a, const B& b) { a - b; };
+
+template<typename A, typename B>
+concept Divides = requires (const A& a, const B& b) { a / b; };
+
+template<typename A, typename B>
+concept Compares = requires (const A& a, const B& b) { a == b; };
+
+static_assert(!Subtracts<Out, i32> && !Divides<Out, Box<i32>> && Divides<Out, i32> && !Compares<Out, i32>);
+
+i32 minus() { const Out out; return out - 1; }
+i32 times() { const Out out; return out * 1; }
+i32 divided() { const Out out; return out / Box<i32>{}; }
+bool equal() { const Out out; return out == 1; }
+bool unequal() { const Out out; return out != 1; }
+bool turned() { const Out out; return 1 == out; }
+
+i32 main() { return minus() + times() + divided() + i32(equal()) + i32(unequal()) + i32(turned()); }

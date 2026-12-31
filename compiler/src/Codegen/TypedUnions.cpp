@@ -935,52 +935,81 @@ auto codegen::Emitter::alternativeTags(ClassDecl* c) -> std::vector<int64_t>
   return tags;
 }
 
-auto codegen::Emitter::plainKeyBits(const Ty* t, bool order, Node* at, int depth) -> unsigned
+auto codegen::Emitter::plainKeyBits(const Ty* t, bool order, ClassDecl* of, Node* at, int depth) -> unsigned
 {
-  // The bits of t when its == (order: and its <=>) is the built-in comparison of one integer it holds, unsigned for an
-  // order: an integer or a character; an enumeration over one; a class (no typed union, no base, no virtual function)
-  // whose one data member is such and fills it, compared by a defaulted == and <=> (an implicit == too). 0: another.
+  // The bits of t, a part of class of, when its == (order: and its <=>) is the built-in comparison of one integer it holds,
+  // unsigned for an order: an integer or a character; an enumeration over one; a class (no typed union, no base, no virtual
+  // function) whose one data member is such and fills it, compared by a defaulted == and <=> (an implicit == too). 0: another.
   t = t ? types.unqualified(types.stripRef(t)) : nullptr;
   if (!t || depth > 8)
     return 0;
   if (t->kind == TyKind::Int || t->kind == TyKind::Char)
     return order && !t->isUnsigned ? 0 : t->bits;
+  if (t->kind != TyKind::Enum && (!isClass(t) || typedUnionOf(t, at)))
+    return 0;
+  using By = GlobalScope::PartComparison::By;
+  auto byItsValue = [&](P op)
+  {
+    const GlobalScope::PartComparison c = global.partComparison(uint32_t(op), t, of);
+    return c.by == By::BuiltIn || c.by == By::Parts || (c.by == By::Function && (c.function->flags & DF_Default));
+  };
+  if (!byItsValue(P::EqEq) || (order && !byItsValue(P::Spaceship)))
+    return 0;
   if (t->kind == TyKind::Enum)
   {
     const Ty* u = enumUnderlying(t);
-    return u ? plainKeyBits(u, order, at, depth + 1) : 0;
+    return u ? plainKeyBits(u, order, of, at, depth + 1) : 0;
   }
-  if (!isClass(t) || typedUnionOf(t, at))
-    return 0;
   ClassDecl* def = classDef(t->decl, at);
   if (!def || !def->bases.empty())
     return 0; // (a vtable pointer makes it larger than its member: the size test below)
-  std::vector<const Ty*> argTypes{types.lref(types.qualified(t, true, false))};
-  const Ty* foundIn = nullptr;
-  FunctionDecl* equal = findMemberFunction(t, "operator==", argTypes, t, at, &foundIn);
-  FunctionDecl* threeWay = findMemberFunction(t, "operator<=>", argTypes, t, at, &foundIn, true);
-  bool defaultedEqual = equal ? (equal->flags & DF_Default) != 0 : (threeWay && (threeWay->flags & DF_Default)) || global.hasImplicitEquality(t);
-  if (!defaultedEqual || (order && !(threeWay && (threeWay->flags & DF_Default))))
-    return 0;
-  if (!equal && global.findFreeOperator(uint32_t(P::EqEq), argTypes[0], argTypes[0], currentFunction))
-    return 0;
-  for (const char* other : {"operator<", "operator>", "operator<=", "operator>="})
-    if (findMemberFunction(t, other, argTypes, t, at, &foundIn))
-      return 0; // (an order of its own beside the defaulted <=>)
   TemplateArgs classArgs = global.classArgsOf(t);
   const Ty* only = nullptr;
   for (Decl* d : def->members)
   {
     if (d->kind != NodeKind::VariableDecl || (d->flags & (DF_Static | DF_Typedef)) || !whenMemberHolds(d, classArgs, t, at))
       continue;
-    if (only || static_cast<VariableDecl*>(d)->bitfield)
+    if (only || static_cast<VariableDecl*>(d)->bitfield || (d->flags & DF_Mutable))
       return 0;
     only = global.typeOfDeclIn(d, classArgs);
     if (!only || !only->isKnown())
       return 0;
   }
-  unsigned bits = only ? plainKeyBits(only, order, at, depth + 1) : 0;
+  unsigned bits = only ? plainKeyBits(only, order, def, at, depth + 1) : 0;
   return bits && sizeOf(t, at) * 8 == bits ? bits : 0;
+}
+
+auto codegen::Emitter::typedUnionKeyed(ClassDecl* c, const Ty* t, bool order, Node* at) -> std::optional<UnionKey>
+{
+  UnionKey key;
+  key.widths.resize(c->alternatives.size(), 0);
+  std::optional<size_t> stored;
+  for (size_t k = 0; k < c->alternatives.size(); ++k)
+  {
+    if (static_cast<VariableDecl*>(c->alternatives[k])->voidAlternative)
+    {
+      key.voids.push_back(k);
+      continue;
+    }
+    if (boxedAlternative(c, t, k, at))
+      return std::nullopt;
+    unsigned bits = plainKeyBits(alternativeType(c, t, k, at), order, c, at, 0);
+    if (!bits)
+      return std::nullopt;
+    key.widths[k] = bits;
+    if (bits > key.width)
+      key.width = bits, stored = k;
+  }
+  unsigned tagBits = 1;
+  while (tagBits < 63 && (uint64_t(1) << tagBits) <= c->alternatives.size() + 1)
+    ++tagBits;
+  if (!stored || !enumUnderlying(c->tagEnum) || key.width + tagBits > 64)
+    return std::nullopt;
+  for (int64_t tag : alternativeTags(c))
+    if (tag < 0 || uint64_t(tag) >= c->alternatives.size())
+      return std::nullopt; // (the tags are 0 .. N-1: valueless is N)
+  key.stored = *stored;
+  return key;
 }
 
 auto codegen::Emitter::typedUnionKey(ClassDecl* c, const std::string& obj, const Ty* t, bool order, Node* at) -> std::optional<Value>
@@ -990,41 +1019,17 @@ auto codegen::Emitter::typedUnionKey(ClassDecl* c, const std::string& obj, const
   // storage (little-endian: the low ones), a void alternative's value 0 and a
   // valueless union's key 0, so that == and <=> of two of them are one integer comparison, in the order the
   // alternative-then-value rule gives (design.md 8.5; kovarex, 2026-11-25, for the game's SignalIDBase).
-  unsigned width = 0;
-  std::optional<size_t> stored;
-  std::vector<size_t> voids;
-  std::vector<unsigned> widths(c->alternatives.size(), 0);
-  for (size_t k = 0; k < c->alternatives.size(); ++k)
-  {
-    if (static_cast<VariableDecl*>(c->alternatives[k])->voidAlternative)
-    {
-      voids.push_back(k);
-      continue;
-    }
-    if (boxedAlternative(c, t, k, at))
-      return std::nullopt;
-    unsigned bits = plainKeyBits(alternativeType(c, t, k, at), order, at, 0);
-    if (!bits)
-      return std::nullopt;
-    widths[k] = bits;
-    if (bits > width)
-      width = bits, stored = k;
-  }
-  const Ty* underlying = enumUnderlying(c->tagEnum);
-  unsigned tagBits = 1;
-  while (tagBits < 63 && (uint64_t(1) << tagBits) <= c->alternatives.size() + 1)
-    ++tagBits;
-  if (!stored || !underlying || width + tagBits > 64)
+  const std::optional<UnionKey> keyed = typedUnionKeyed(c, t, order, at);
+  if (!keyed)
     return std::nullopt;
-  std::vector<int64_t> tags = alternativeTags(c);
-  for (int64_t tag : tags)
-    if (tag < 0 || uint64_t(tag) >= c->alternatives.size())
-      return std::nullopt; // (the tags are 0 .. N-1: valueless is N)
+  const auto& [width, stored, voids, widths] = *keyed;
+  const Ty* underlying = enumUnderlying(c->tagEnum);
+  const std::vector<int64_t> tags = alternativeTags(c);
   Value tag = convert(Value{loadTag(c, t, obj, at), tagType(c), false}, underlying, at, true);
   std::string tagType64 = newTemp(), value = newTemp(), wide = newTemp(), shifted = newTemp(), key = newTemp(), held = newTemp(), plusOne = newTemp();
   std::string tagLL = llType(underlying, at);
   append(fn, "  ", tagType64, " = zext ", tagLL, " ", tag.text, " to i64\n");
-  fn += "  " + value + " = load i" + std::to_string(width) + ", ptr " + alternativeSlot(c, t, obj, *stored, at) + "\n";
+  fn += "  " + value + " = load i" + std::to_string(width) + ", ptr " + alternativeSlot(c, t, obj, stored, at) + "\n";
   append(fn, "  ", wide, " = zext i", decimal(width), " ", value, " to i64\n");
   std::string payload = wide;
   for (size_t k = 0; k < c->alternatives.size(); ++k)
@@ -1080,7 +1085,7 @@ auto codegen::Emitter::typedUnionEqual(ClassDecl* c, const std::string& a, const
   forEachHeldAlternative(c, ta, done, at, [&](size_t k) {
     if (static_cast<VariableDecl*>(c->alternatives[k])->voidAlternative)
       return; // (no value: the same void alternative is equal, design.md 8.5)
-    Value e = partsEqual(alternativeAddress(c, t, a, k, at), alternativeAddress(c, t, b, k, at), alternativeType(c, t, k, at), at);
+    Value e = partsEqual(alternativeAddress(c, t, a, k, at), alternativeAddress(c, t, b, k, at), alternativeType(c, t, k, at), c, false, at);
     append(fn, "  store i1 ", e.text, ", ptr ", slot, "\n");
   });
   startBlock(done);
@@ -1131,7 +1136,8 @@ auto codegen::Emitter::typedUnionOrder(ClassDecl* c, const std::string& a, const
   forEachHeldAlternative(c, ta, done, at, [&](size_t k) {
     if (static_cast<VariableDecl*>(c->alternatives[k])->voidAlternative)
       return; // (no value: the same void alternative is equivalent, design.md 8.5)
-    Value o = orderOfParts(alternativeAddress(c, t, a, k, at), alternativeAddress(c, t, b, k, at), alternativeType(c, t, k, at), at);
+    Value o = orderOfParts(alternativeAddress(c, t, a, k, at), alternativeAddress(c, t, b, k, at), alternativeType(c, t, k, at), c, false,
+                           global.ordersPartially(nullptr, t), at);
     append(fn, "  store i8 ", o.text, ", ptr ", slot, "\n");
   });
   startBlock(done);

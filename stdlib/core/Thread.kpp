@@ -1261,7 +1261,6 @@ struct Atomic
   T operator--(i32) requires (!isPointer<T>) { return this.fetchSub(1); }
   T operator+=(T delta) requires (!isPointer<T>) { return this.fetchAdd(delta) + delta; }
   T operator-=(T delta) requires (!isPointer<T>) { return this.fetchSub(delta) - delta; }
-  bool operator==(T other) const { return this.load() == other; }
 
   // Blocks while the value's bits are old's (std::atomic::wait); a notify after a store that
   // changed them wakes it. Waiters and notifiers meet at the lock and condition variable of
@@ -1351,7 +1350,8 @@ struct Atomic
     return v;
   }
 
-  bool operator==(T other) const volatile { return this.self().load() == other; }
+  // (a number, an enumeration and a pointer by the built-in == on what the atomics convert to, as in C++)
+  bool operator==(T other) const volatile requires isClass<T> { return this.self().load() == other; }
   void wait(T old) const volatile { this.self().wait(old); }
   void wait(T old, [[maybe_unused]] MemoryOrder order) const volatile { this.self().wait(old); }
   void notifyOne() volatile { std::atomicNotify(&this.self()); }
@@ -1451,7 +1451,7 @@ struct AtomicRef
     return this.atomic().compareExchange(expected, desired, success, failure);
   }
 
-  bool operator==(T other) const { return this.atomic().load() == other; }
+  bool operator==(T other) const requires isClass<T> { return this.atomic().load() == other; }
   void wait(T old) const { this.atomic().wait(old); }
   void wait(T old, MemoryOrder order) const { this.atomic().wait(old, order); }
   void notifyOne() const { this.atomic().notifyOne(); }

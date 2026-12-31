@@ -1,0 +1,31 @@
+// spec: `&object` in a constant calls the class's own operator&, as in the program: one that gives the next node of a list
+// factorio: none; until 2026-12-25 a constant took the object's address, without a word (1 for 2)
+extern "C" int printf(const char* format, ...);
+
+class Node
+{
+public:
+  constexpr Node(i32 n) : n(n) {}
+
+  constexpr const Node* operator&() const { return this.next; }
+  constexpr const Node* place() const { return &this; }
+
+  i32 n = 0;
+  const Node* next = nullptr;
+};
+
+constexpr i32 ofNext()
+{
+  Node last(2);
+  Node first(1);
+  first.next = last.place();
+  const Node* given = &first;
+  return given->n;
+}
+
+i32 main()
+{
+  constexpr i32 constant = ofNext();
+  printf("%d %d\n", constant, ofNext());
+  return 0;
+}

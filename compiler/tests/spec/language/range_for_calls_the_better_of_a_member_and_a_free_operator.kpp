@@ -1,0 +1,57 @@
+// spec: a range-for's `begin != end` and `*it` call a free operator that takes an iterator that is not const before the class's own for const ones ([stmt.ranged] 1), and so do `*it` and `==` elsewhere
+// factorio: none; until 2026-12-25 they called the class's own, without a word
+class Mixed // free operators take an iterator that is not const better than its members
+{
+public:
+  Mixed(i32* at) : at(at) {}
+
+  i32& operator*() const
+  {
+    std::println("member *");
+    return *this.at;
+  }
+  Mixed& operator++()
+  {
+    ++this.at;
+    return this;
+  }
+  bool operator==(const Mixed& other) const
+  {
+    std::println("member ==");
+    return this.at == other.at;
+  }
+
+  i32* at = nullptr;
+};
+
+i32& operator*(Mixed& at)
+{
+  std::println("free *");
+  return *at.at;
+}
+
+bool operator==(Mixed& a, Mixed& b)
+{
+  std::println("free ==");
+  return a.at == b.at;
+}
+
+class Two
+{
+public:
+  Mixed begin() { return Mixed(&this.items[0]); }
+  Mixed end() { return Mixed(&this.items[0] + 2); }
+
+  i32 items[3] = {1, 2, 3};
+};
+
+i32 main()
+{
+  Two two;
+  for (i32& item : two)
+    std::println(item);
+  const Mixed fixed(&two.items[0]);
+  Mixed other(&two.items[1]);
+  std::println(*fixed, " ", *other, " ", fixed == other, " ", other != other);
+  return 0;
+}

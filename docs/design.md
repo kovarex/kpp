@@ -1417,13 +1417,13 @@ still means no parameters, as in C. Codegen passes LLVM's empty struct; lambdas 
 functions do. No reference to void exists: a void argument fails the deduction of a `const T&` or `T&&` parameter, so
 a `template<class T> operator<<(const T&)` beside an `operator<<(Serialiser&, void)` leaves the void to the latter.
 
-*Comparisons* are std::variant's. `a == b` holds when both hold the same alternative and its values are equal (`!=`
-is its negation); `a < b`, `>`, `<=`, `>=` and `<=>` order by the alternative held, in declaration order, then by
-the values of it (their `<=>`, or their `==` and `<`, each of which the union may call: one private to an
-alternative's class is an error at the comparison). A union's own operator takes precedence; a class whose
-defaulted `==` or `<=>` has a typed union member compares it so. A union whose alternatives are each void or one
-integer compared by value (an integer, an enumeration over one, a class with no base whose one data member is such
-and fills it, compared by a defaulted `==` and, for an order, a defaulted `<=>` and unsigned), none kept on the heap,
+*Comparisons* are std::variant's. `a == b` holds when both hold the same alternative and its values are equal (`!=` is
+its negation); `a < b`, `>`, `<=`, `>=` and `<=>` order by the alternative held, in declaration order, then by the
+values of it (their `<=>`, or their `==` and `<`, each of which the union may call: one private to an alternative's
+class is an error at the comparison). A union's own operator takes precedence; a class whose defaulted `==` or `<=>`
+has a typed union member compares it so. A union whose alternatives are each void or one integer compared by value (an
+integer, an enumeration over one with no operators of its own, a class with no base whose one data member is such and
+fills it, compared by a defaulted `==` and, for an order, a defaulted `<=>` and unsigned), none kept on the heap,
 compares as one integer, `((tag + 1) << W) | value` with W the widest alternative's bits, a narrower one's value its
 own low bits of the storage, a void alternative's value 0 and a valueless union's key 0: the same answers, with no
 branch, so a hand-packed integer of a type and an index can be a union enum without a slower `<=>`.
@@ -1981,11 +1981,11 @@ a class with a part whose class has an `operator=(Part&)` alone is `operator=(X&
 
 **Smaller rules of C++**, each as clang and g++ have it:
 - `c ? throw x : a` is `a`, its value category too.
-- An object no call operator of which takes the arguments is called through a conversion to a pointer or a reference
-  to a function, chosen among its marked conversions by how each takes the object and by how its function takes every
-  argument, two alike being an error ([over.call.object] 2); std::isInvocable, std::InvokeResult and std::Function ask
-  the same. A call operator that takes the arguments is used first, where C++ can call the two ambiguous (`t(4)` with
-  `operator()(long)` and a conversion to `int (*)(int)`: kpp calls the operator).
+- An object no call operator of which takes it and the arguments is called through a conversion to a pointer or a
+  reference to a function, chosen among its marked conversions by how each takes the object and by how its function
+  takes every argument, two alike being an error ([over.call.object] 2); std::isInvocable, std::InvokeResult and
+  std::Function ask the same. A call operator that takes the arguments is used first, where C++ can call the two
+  ambiguous (`t(4)` with `operator()(long)` and a conversion to `int (*)(int)`: kpp calls the operator).
 - A lambda holds a copy as the variable's own type, const only where that is; the body of one that is not `mutable`
   sees it as const, and a lambda in it that captures it copies a const object. `[&w = e]` declares `auto& w = e`.
 - An array captured by copy is copied element by element.
@@ -4246,7 +4246,7 @@ Optional) would prefer an implicit `<=>` to them.
   nothing that compiles with a written `==` changes meaning.
 - Only two of one struct: no other type converts to it for its implicit `==` (a declared one takes conversions).
 - It is no function: `S::operator==` names nothing, and the checker (Walker::implicitEquality), the compile-time
-  interpreter and codegen (objectsEqual, memberwiseEqual) compare member-wise where they find none declared
+  interpreter and codegen (partsEqual, memberwiseEqual) compare member-wise where they find none declared
   (Impl::implicitEqualityOf decides, from declarations alone). A class's defaulted `==` over a struct member uses it.
 
 Go makes `==` automatic where every field compares, an error at the use otherwise; D, C# records and Kotlin data
@@ -4730,15 +4730,12 @@ is no candidate for `f(5)`. Two functions of which each takes one argument bette
 Constructors, the functions that an object converts to, class template argument deduction and operators compare so
 too.
 
-**An operator's member and free candidates are ranked together.** A class's member operators and the free ones compare
-by every operand ([over.match.oper]), the object too: a member takes it by a reference to its class, a const one where
-the member is const ([over.match.funcs] 4). The object of a member that a base declares is converted to that base, a
-conversion as any argument's ([over.best.ics] 6): `size * 0.5f` of a class with `friend Size operator*(const Size&,
-float)`, whose base has an operator*(float), calls the friend, and so do `size *= 2.0f`, `-size`, `size == other` and
-what the language compares by itself (a defaulted == of a class holding it, a range-for's `begin != end`). A member
-that a using-declaration brings in is the class's own. Where both take the operands alike, a function goes before a
-template's, and the more specialized of two templates' before the other. Otherwise they are ambiguous, and so are two
-of which each is better for one operand: an error.
+**An operator's object is an operand as the other is.** A member takes the object by a reference to its class, a const
+one where the member is const ([over.match.funcs] 4), and is compared with the free operators by that too. The object
+of a member that a base declares is converted to that base, a conversion as any argument's ([over.best.ics] 6): `size
+* 0.5f` of a class with `friend Size operator*(const Size&, float)`, whose base has an operator*(float), calls the
+friend, and so do `size *= 2.0f`, `-size`, `size == other` and what the language compares by itself (a defaulted == of
+a class holding it, a range-for's `begin != end`). A member that a using-declaration brings in is the class's own.
 
 **A using-declaration names the member of one base.** `struct Both : Small, Wide { using Wide::value; };` has Wide's
 `value`, though Small has one too, and so where the bases are two instances of one class template, `struct Both :
@@ -4787,34 +4784,71 @@ it does not hold, and a candidate whose signature writes it drops out. The class
   class of the object ([class.dtor] 13), and of two bases' that serve alike neither: an error. One whose requires
   clause does not hold is not among them.
 
-**A comparison's operators and its rewritten candidates are ranked together.** `a == b`, `a != b` and the relations
-rank the operators that take the operands as written beside the rewritten candidates, forward and reversed, as C++
-ranks them all ([over.match.oper] 3.4, [over.match.best]). A tie among the operators that take the operands is an
-error only where the comparison calls one of them: `id == n`, with Id's operator==(const Id&) and operator==(const
-usize&) both taking n by its conversions and Number's operator== taking both operands as they are, calls `n == id`. A
-`!=` or a relation with no operator!= or operator< declared ranks the forward operator== (operator<=>) against the
-reversed one, the forward one on a tie ([over.match.best] 2.9): `m != two` is `!(two == m)` where two's operator==
-takes the operands better. `==` and `!=` see no tie among a class's operator<=>s, which they call only where one is
-defaulted, through the == it implies. The checker records which way it takes the operands on the node, which codegen
-and the interpreter follow when they find the operator again.
+**An operator's candidates are ranked in one go.** The operators of the left operand's class, free functions and
+friends, and for a comparison the candidates it is rewritten with, forward and reversed, are ranked together, by the
+rules of every other call ([over.match.oper] 3, [over.match.best]): each operand's conversion, then a function before a
+template's specialization, the more specialized template and the more constrained one, then an operator that takes the
+operands as written before a rewritten one, and of two rewritten ones the forward one. A member's object is its first
+parameter ([temp.func.order] 3), and a reversed candidate's parameters are turned round.
+- `out << box` calls `operator<<(Out&, const Box<T>&)` before Out's own `operator<<(const T&)`; `fixed == other`, of a
+  const object and one that is not, is `other == fixed` where an operator== takes `other` as what it is; `id == n`, with
+  Id's operator==(const Id&) and operator==(const usize&) both taking n by its conversions and Number's operator==
+  taking both operands as they are, calls `n == id`.
+- Where none is better than every other one, two functions each better for another operand among them, the operator is
+  ambiguous: an error, and a requirement of it does not hold. But one as written goes before a reversed one of the same
+  parameters, itself or the operator<=> beside an operator<: `a == b` of two objects of a class whose operator== is not
+  const, or takes a base of the class (clang and g++ do so with a warning, clang not where a template's two
+  specializations differ).
+- Constraints decide nothing between a candidate as written and a reversed one ([temp.func.order] 6.2.1, which neither
+  clang nor g++ has).
+- `==` and `!=` see no tie among a class's operator<=>s, which they call only where one is defaulted, through the ==
+  it implies.
+- The checker records the function and which way it takes the operands on the node, or that the built-in operator takes
+  them; codegen and the interpreter do what it says.
 
-**An operator on enumerations calls the function C++ calls, beside the built-in operator.** On operands of no class,
-an enumeration among them, a free operator function is a candidate only where it takes an enumeration operand as its
-type (or a reference to it), never where it takes them only through conversions, however many such functions tie; a
-candidate is called where it takes the operands better than the built-in operator ([over.match.oper] 3, [over.built]):
-`a + b` of two Color calls `operator+(Color, i32)`, which takes a Color as it is where the built-in `+` promotes both,
-and `a == b` of two Color is the built-in comparison beside a template's `operator==(E, E)`, which takes them as well
-and is a template. A candidate that takes them as well as the built-in operator, no template and not of its parameter
-types, or better for one operand and worse for the other, is ambiguous with it: an error. A comparison ranks the
-operators that take the operands as written beside C++'s rewritten and reversed candidates and the built-in operator
-([over.match.oper] 3.4, [over.match.best]): `O1 == P0` of an Other and a Plain calls `operator==(Plain, Other)` with the
-operands reversed, `P0 < O1` beside `operator<=>(Plain, Other)` is `(P0 <=> O1) < 0`, `O1 < P0` is `0 < (P0 <=> O1)` and
-`O1 <=> P0` is `0 <=> (P0 <=> O1)`. On a tie a function goes before a template's specialization, then the built-in
-operator or the operator written before a rewritten one (a relation's operator<=>, a reversed one), then of two rewritten
-ones the one that takes the operands as written. The built-in operator is no candidate beside a function of its
-parameter types that takes the operands as written, a relation's operator<=> among them. `a != b` is `!(a == b)` with
-the operator `a == b` calls, the built-in one where that is it. A kpp enum's own member operator== and operator<=> are
-candidates both ways, as a class's are.
+**An operator that does not take the object is no candidate** ([over.match.funcs] 4, 5): one that is not const for a
+const object, one qualified `&` for an rvalue, which a value that a call gives, a moved object and a temporary are.
+- Where no other operator takes the operands the built-in one does by the class's conversions ([over.match.oper] 3.3):
+  `made() + 1` of a class with an `operator+(i32) &` and a conversion to i32 adds the numbers, `made()[1]` reads the
+  element of the pointer that the class converts to, `made()(1)` calls the function that a conversion gives
+  ([over.call.object] 2), and `&fixed` and `(fixed, b)` are the address and b ([over.match.oper] 9).
+- Otherwise the operator is an error, `fixed->x`, `made()[1]` and `made()(1)` too, and a requirement of it does not
+  hold.
+- Each `operator->` of a chain is chosen by the object that the one before it gives ([over.ref] 1): a reference's is an
+  lvalue, a value's or a `&&`'s an rvalue, and const where that is.
+- Of two members for an rvalue the one qualified `&&` goes before one qualified `const &`. One without a ref-qualifier
+  is as good as either ([over.ics.rank] 3.2.3): their constness decides, then the arguments, so that `made().at(raw)`
+  calls `at(Raw&) const &` before a template `at(T&&) const`.
+
+**Of two function templates neither is more specialized where each is by another parameter** ([temp.deduct.partial] 9),
+in every call: `f(const O&, const T&)` and `f(const Out&, T&)` given a const Out and a const i64 are ambiguous.
+
+**A defaulted comparison compares its parts by the operators that the parts' own comparison calls.** The bases, then
+the data members, an array's elements one by one, are compared as const objects are, a mutable member and the parts of
+a defaulted friend's copies as others; an enumeration by its own operators where it has some. The function is looked
+up from the class whose comparison it is, once for the checker, the interpreter and codegen (Walker::partComparison).
+- `==` stops at the first part that differs. The == that a defaulted operator<=> implies, a struct's implicit one (31)
+  and a typed union's (8.5) do too.
+- `<=>` takes a part's operator<=>, or its == and its < where it has no operator<=> ([class.spaceship] 2): the < is
+  asked only of parts that are not equal. What is neither equal nor less is greater, and where the operator is declared
+  to give std::partial_ordering, or orders a typed union's values, only if `b < a` says so, else unordered.
+- A part that has neither is an error where the class is compared, which names the part, and a requirement of that
+  comparison does not hold.
+
+**An operator on enumerations is ranked with the built-in one.** Where no operand is of a class and one is of an
+enumeration, a function is a candidate only where it takes an enumeration operand as its type, or a reference to it,
+never where it takes them only through conversions ([over.match.oper] 3). The functions are ranked as any operator's
+are, and the built-in operator is one candidate more ([over.built]): it is called where it is better than each of them,
+a function where it is better than every other one and than the built-in operator, and otherwise the operator is
+ambiguous: an error.
+- `a + b` of two Color calls `operator+(Color, i32)`, which takes a Color as it is where the built-in `+` promotes both.
+  `operator==(const Color&, const Color&)` takes them no better than the built-in `==`: ambiguous.
+- Where both take the operands alike the built-in operator goes before a template's specialization and before a
+  rewritten candidate, a reversed one or a relation's operator<=>. `O1 < P0` beside `operator<=>(Plain, Other)` is
+  `0 < (P0 <=> O1)`, whose operands the built-in `<` would promote.
+- A function of the built-in operator's own parameter types that takes the operands as written stands in its place, a
+  relation's operator<=> too, and so does a kpp enum's own member operator (8.4), which is ranked as a class's is.
+- `a != b` is `!(a == b)` with the choice that `a == b` makes, the built-in operator where that is it.
 
 ## Instantiations own their typed bodies
 

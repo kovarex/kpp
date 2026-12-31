@@ -1,0 +1,71 @@
+// spec: `left == right` of a const left operand whose class's own operators take no const object calls the right one's, turned round, and so do `!=`, the relations and `<=>`, in a constant too; `requires (A& a, B& b) { a == b; }` holds there, and not where two operators take one operand better each
+// factorio: none; until 2026-12-25 an ordering of them was refused: "the member function operator<=> is not const, and its object is a const Left"
+class Left // its operators take no const object
+{
+public:
+  constexpr Left(i32 n) : n(n) {}
+
+  constexpr bool operator==(const Right& other) { return this.n == other.n; }
+  constexpr std::strong_ordering operator<=>(const Right& other) { return this.n <=> other.n; }
+
+  i32 n = 0;
+};
+
+class Right // (its own compare with the next number)
+{
+public:
+  constexpr Right(i32 n) : n(n) {}
+
+  constexpr bool operator==(const Left& other) const { return this.n + 1 == other.n; }
+  constexpr std::strong_ordering operator<=>(const Left& other) const { return this.n + 1 <=> other.n; }
+
+  i32 n = 0;
+};
+
+class One // neither's operator takes a const object
+{
+public:
+  constexpr bool operator==(const Other&) { return true; }
+
+  i32 n = 0;
+};
+
+class Other
+{
+public:
+  constexpr bool operator==(const One&) { return false; }
+
+  i32 n = 0;
+};
+
+template<typename A, typename B>
+concept Comparable = requires (A& a, B& b) { a == b; };
+
+template<typename A, typename B>
+constexpr u32 compared()
+{
+  A a(2);
+  B b(1);
+  u32 answers = 0;
+  for (bool answer : {a == b, a != b, a < b, a > b, a <= b, (a <=> b) == 0, b == a, b < a, b > a})
+    answers = answers * 2 + (answer ? 1 : 0);
+  return answers;
+}
+
+constexpr u32 CHANGING = compared<Left, const Right>();
+constexpr u32 FIXED = compared<const Left, const Right>();
+constexpr u32 FIXED_LEFT = compared<const Left, Right>();
+
+i32 main()
+{
+  std::println(CHANGING, " ", FIXED, " ", FIXED_LEFT);
+  std::println(compared<Left, const Right>(), " ", compared<const Left, const Right>(), " ", compared<const Left, Right>());
+  One one;
+  const One fixedOne;
+  Other other;
+  const Other fixedOther;
+  std::println(fixedOne == other, " ", other == fixedOne, " ", one == fixedOther, " ", fixedOther == one, " ", fixedOne != other);
+  std::println(Comparable<const One, Other>, " ", Comparable<One, const Other>, " ", Comparable<const One, const Other>, " ",
+               Comparable<One, Other>);
+  return 0;
+}

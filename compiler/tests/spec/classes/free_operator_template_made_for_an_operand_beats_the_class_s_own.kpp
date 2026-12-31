@@ -1,0 +1,91 @@
+// spec: the class's own operator templates and the free ones are ranked together, the more specialized is called: `out << box` calls `operator<<(Out&, const Box<T>&)` before the class's `operator<<(const T&)`, and `out >> box` the class's `operator>>(const Box<T>&)` before `operator>>(Out&, const T&)`, in a template and in a constant too ([over.match.oper] 3, [over.match.best] 2.5, [temp.func.order] 3)
+// factorio: none; until 2026-12-25 the class's own was called for each, without a word
+template<typename T>
+struct Box
+{
+  T value{};
+};
+
+template<typename T>
+struct Pair
+{
+  T first{};
+  T second{};
+};
+
+class Out
+{
+public:
+  template<typename T>
+  constexpr i32 operator<<(const T&) { return 1; }
+
+  template<typename T>
+  constexpr i32 operator>>(const Box<T>&) { return 2; }
+
+  template<typename T>
+  constexpr i32 operator-(const T&) const { return 3; }
+
+  template<typename T>
+  constexpr i32 operator*(T) const { return 4; }
+
+  template<typename T>
+  constexpr i32 operator%(const T&) & { return 5; }
+
+  template<typename T>
+  constexpr i32 operator/(const Pair<T>&) const { return 6; }
+};
+
+// (each made for a Box, where the class's own takes anything)
+template<typename T>
+constexpr i32 operator<<(Out&, const Box<T>&) { return 10; }
+
+template<typename T>
+constexpr i32 operator-(const Out&, const Box<T>&) { return 30; }
+
+template<typename T>
+constexpr i32 operator*(const Out&, Box<T>) { return 40; }
+
+template<typename T>
+constexpr i32 operator%(Out&, const Box<Pair<T>>&) { return 50; }
+
+// (takes anything, where the class's own is made for a Box or a Pair)
+template<typename T>
+constexpr i32 operator>>(Out&, const T&) { return 20; }
+
+template<typename O, typename T>
+constexpr i32 operator/(const O&, const T&) { return 60; }
+
+template<typename O, typename T>
+constexpr i32 used(O& out, const T& operand)
+{
+  return (out << operand) * 100 + (out >> operand);
+}
+
+constexpr i32 inConstants()
+{
+  Out out;
+  const Box<i32> box;
+  const Pair<i32> pair;
+  return used(out, box) * 1000 + (out - box) * 10 + out / pair;
+}
+
+constexpr i32 CONSTANT = inConstants();
+
+i32 main()
+{
+  Out out;
+  const Out fixed;
+  Box<i32> box;
+  Pair<i32> pair;
+  Box<Pair<i64>> both;
+  std::println(out << box, " ", out << pair, " ", out << 1, " ", out << both);
+  std::println(out >> box, " ", out >> pair, " ", out >> 1);
+  std::println(fixed - box, " ", out - box, " ", Out{} - box, " ", fixed - pair);
+  std::println(fixed * box, " ", out * box, " ", out * 2);
+  std::println(out % box, " ", out % both);
+  std::println(fixed / pair, " ", out / pair, " ", fixed / box);
+  std::println(used(out, box), " ", used(out, pair), " ", CONSTANT, " ", inConstants());
+  auto shifted = [](auto& to, const auto& operand) { return to << operand; };
+  std::println(shifted(out, box), " ", shifted(out, 3));
+  return 0;
+}

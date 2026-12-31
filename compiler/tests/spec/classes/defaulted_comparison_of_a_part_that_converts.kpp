@@ -1,0 +1,72 @@
+// spec: a defaulted comparison compares a part without the operator by the number that it converts to: a class with no operators, one with an operator== of its own that is ordered as a number, one whose operator<=> takes no const object, in a constant as in the program
+// factorio: none; until 2026-12-25 the program called that operator<=> for a const part, and ordered the second by its operator== too, without a word (100100 10100 for 100011 11010 of the last), and none was a constant
+class Half // no operators of its own: compared as the number it converts to
+{
+public:
+  constexpr Half(i32 n) : n(n) {}
+
+  implicit constexpr operator i32() const { return this.n / 2; }
+
+  i32 n = 0;
+};
+
+class Same // an == of its own, ordered as a number
+{
+public:
+  constexpr Same(i32 n) : n(n) {}
+
+  implicit constexpr operator i32() const { return this.n / 2; }
+  constexpr bool operator==(const Same& other) const { return this.n == other.n; }
+
+  i32 n = 0;
+};
+
+class Changing // its <=> takes no const object, which a part is
+{
+public:
+  constexpr Changing(i32 n) : n(n) {}
+
+  implicit constexpr operator i32() const { return this.n / 2; }
+  constexpr std::strong_ordering operator<=>(const Changing& other) { return other.n <=> this.n; }
+
+  i32 n = 0;
+};
+
+template<typename Part>
+class Whole
+{
+public:
+  constexpr Whole(i32 n) : part(n), parts{Part(n), Part(n)} {}
+
+  bool operator==(const Whole&) const = default;
+  std::strong_ordering operator<=>(const Whole&) const = default;
+
+  Part part;
+  Part parts[2];
+};
+
+template<typename Part>
+constexpr u32 compared(i32 left, i32 right)
+{
+  const Whole<Part> a(left), b(right);
+  u32 answers = 0;
+  for (bool answer : {a == b, a != b, a < b, a > b, a <= b, (a <=> b) == 0})
+    answers = answers * 10 + (answer ? 1 : 0);
+  return answers;
+}
+
+template<typename Part>
+void show()
+{
+  constexpr u32 NEAR = compared<Part>(2, 3);
+  constexpr u32 FAR = compared<Part>(2, 4);
+  std::println(NEAR, " ", FAR, " ", compared<Part>(2, 3), " ", compared<Part>(2, 4));
+}
+
+i32 main()
+{
+  show<Half>();
+  show<Same>();
+  show<Changing>();
+  return 0;
+}

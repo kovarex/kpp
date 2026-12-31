@@ -1004,9 +1004,14 @@ auto GlobalScope::Impl::codeName(Decl* d) -> std::string
   return (f->parent != cls || cls->kind == NodeKind::EnumDecl) && !f->name.empty() ? accessName(cls) + "::" + accessName(d) : accessName(d);
 }
 
-auto GlobalScope::Impl::arrowObject(const Ty* t, int depth) -> const Ty*
+auto GlobalScope::Impl::objectGiven(const Ty* result) -> const Ty*
 {
-  t = t ? types.unqualified(types.stripRef(t)) : nullptr;
+  return !result || result->kind == TyKind::LRef ? result : types.rref(types.stripRef(result));
+}
+
+auto GlobalScope::Impl::arrowObject(const Ty* object, int depth) -> const Ty*
+{
+  const Ty* const t = object ? types.unqualified(types.stripRef(object)) : nullptr;
   if (!t || depth > maxArrowChain)
     return nullptr;
   if (t->kind == TyKind::Pointer)
@@ -1015,11 +1020,11 @@ auto GlobalScope::Impl::arrowObject(const Ty* t, int depth) -> const Ty*
   if (arrow.functions.empty())
     return nullptr;
   bool ambiguous = false;
-  FunctionDecl* f = arrow.functions.size() > 1 || !arrow.instances.empty() ? chooseMember(arrow, {}, types.lref(t), ambiguous) : nullptr;
+  FunctionDecl* f = arrow.functions.size() > 1 || !arrow.instances.empty() ? chooseMember(arrow, {}, object, ambiguous) : nullptr;
   const Ty* ft = settledFunctionType(f ? f : arrow.functions[0], arrow.shared.empty() ? nullptr : &arrow.shared);
   if (!ft || ft->kind != TyKind::Function || !ft->inner || !ft->inner->isKnown() || containsAuto(ft->inner))
     return nullptr;
-  return arrowObject(ft->inner, depth + 1);
+  return arrowObject(objectGiven(ft->inner), depth + 1);
 }
 
 auto GlobalScope::Impl::usedAt(Node* n, const NamingClasses& through, const Ty* self) -> NamedAt
@@ -1103,7 +1108,7 @@ auto GlobalScope::Impl::usedAt(Node* n, const NamingClasses& through, const Ty* 
   if (const Ty* object = m->resolved && m->base && m->base->ty && m->base->ty->isKnown() ? types.stripRef(m->base->ty) : nullptr)
   {
     if (m->op == P::Arrow)
-      object = arrowObject(object);
+      object = arrowObject(isLvalueExpression(m->base) || m->base->ty->kind == TyKind::LRef ? types.lref(object) : types.rref(object));
     throughObject(object ? types.unqualified(types.stripRef(object)) : nullptr);
   }
   if (m->member.qualified()) // `o.Base::x`

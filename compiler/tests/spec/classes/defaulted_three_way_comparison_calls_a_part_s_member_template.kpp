@@ -1,0 +1,38 @@
+// spec: a defaulted operator<=> calls a part's operator<=> that is a member template, a base's, a member's and an array's elements', in a constant and in the program, not the part's <
+// factorio: none; until 2026-12-25 it called the <, without a word
+class Part
+{
+public:
+  constexpr Part(i32 n) : n(n) {}
+
+  bool operator==(const Part&) const = default;
+  constexpr bool operator<(const Part& other) const { return this.n > other.n; } // (the other way round)
+  template<typename T>
+  constexpr std::strong_ordering operator<=>(const T& other) const
+  {
+    return this.n <=> other.n;
+  }
+
+  i32 n = 0;
+};
+
+class Whole : public Part
+{
+public:
+  constexpr Whole(i32 base, i32 n) : Part(base), parts{Part(n), Part(0)} {}
+
+  bool operator==(const Whole&) const = default;
+  std::strong_ordering operator<=>(const Whole&) const = default;
+
+  Part parts[2];
+};
+
+constexpr bool LESS = Whole(1, 2) < Whole(1, 3);
+constexpr bool MORE = Whole(1, 2) > Whole(0, 3);
+
+i32 main()
+{
+  std::println(LESS, " ", MORE);
+  std::println(Whole(1, 2) < Whole(1, 3), " ", Whole(1, 2) > Whole(0, 3), " ", (Whole(1, 2) <=> Whole(1, 2)) == 0);
+  return 0;
+}

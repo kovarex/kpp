@@ -1,0 +1,25 @@
+// spec: an `operator!=` on an enumeration's values that gives another type than bool is called, a free one and a kpp enum's own, in a template and in a constant too; only one that gives a bool is no operator to declare (design.md 4)
+// factorio: none; until 2026-12-25 it was never called, without a word: `!(a == b)` was
+enum class Kind : u8 { First, Second };
+
+i32 operator!=(Kind a, Kind b) { return u8(a) * 10 + u8(b) + 1; } // (one that gives a bool is an error: `a != b` is `!(a == b)`)
+
+enum class Own : u8
+{
+  { One, Two }
+
+  i32 operator!=(Own other) const { return 100 + u8(this) * 10 + u8(other); }
+};
+
+template<typename T>
+auto unequal(T a, T b) { return a != b; }
+
+constexpr i32 UNEQUAL = Kind::Second != Kind::First;
+
+i32 main()
+{
+  const Kind first = Kind::First, second = Kind::Second;
+  std::println(first != second, " ", second != first, " ", first == second, " ", unequal(second, second), " ", UNEQUAL);
+  std::println(Own::One != Own::Two, " ", Own::Two != Own::Two, " ", Own::One == Own::Two, " ", unequal(Own::Two, Own::One));
+  return 0;
+}

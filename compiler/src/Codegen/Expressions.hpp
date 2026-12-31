@@ -258,18 +258,16 @@
     // The i8 inside the value of `a <=> b`.
     Value orderOf(Value ordering, Node* at);
 
-    // `a <=> b` of two objects at those addresses: the class's operator<=> (memberwise when
-    // defaulted); the order as an i8.
-    Value orderOfObjects(const std::string& a, const std::string& b, const Ty* t, Node* at);
+    // The order (i8) of two objects of class t by its defaulted <=> by, base by base and member by member: the first that differs
+    // decides.
+    Value memberwiseOrder(const std::string& a, const std::string& b, const Ty* t, FunctionDecl* by, Node* at);
 
-    // The order of two objects base by base and member by member: the first that differs decides.
-    Value memberwiseOrder(const std::string& a, const std::string& b, const Ty* t, Node* at);
-
-    // The order (i8) of two parts of objects (members, elements) at those addresses.
-    Value orderOfParts(const std::string& a, const std::string& b, const Ty* t, Node* at);
+    // The order (i8) of two parts (bases, members, elements, values of an alternative) of objects of class of at those addresses,
+    // two const ones unless changeable, by what GlobalScope::partComparison chooses. partial: GlobalScope::ordersPartially.
+    Value orderOfParts(const std::string& a, const std::string& b, const Ty* t, ClassDecl* of, bool changeable, bool partial, Node* at);
 
     // The order of two arrays at those addresses element by element: the first that differs decides.
-    Value orderOfArrays(const std::string& a, const std::string& b, const Ty* t, Node* at);
+    Value orderOfArrays(const std::string& a, const std::string& b, const Ty* t, ClassDecl* of, bool changeable, bool partial, Node* at);
 
     // The comparisons C++ rewrites when the class defines no operator for them: `a != b` as
     // `!(a == b)`, `a < b` and the other orderings as `(a <=> b) < 0`, and `==` of a class whose
@@ -285,8 +283,7 @@
 
     // Whether a free operator takes the operands (second null for a unary one) better than the member found in foundIn: C++
     // ranks them together, and an inherited member's object is a conversion to its base (GlobalScope::freeOperatorBeatsMember).
-    // written: the operator stands in the code at `at`; else it is a defaulted comparison's of a class's parts.
-    bool freeOperatorBeats(FunctionDecl* member, const Ty* foundIn, P op, const Ty* first, const Ty* second, Node* at, bool written = true);
+    bool freeOperatorBeats(FunctionDecl* member, const Ty* foundIn, P op, const Ty* first, const Ty* second, Node* at);
 
     // The address `object.*member` / `pointer->*member` denotes: the object plus the offset.
     std::string memberPointerAddress(BinaryExpr* b);

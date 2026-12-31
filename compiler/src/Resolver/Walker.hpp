@@ -1364,39 +1364,26 @@
     // ambiguous operator. Until 2026-11-30 the first one declared was called, silently: `std::cerr << size` of a
     // usize, with StderrStream's operator<< for i32, i64 and u32, printed its low 32 bits as an i32
     // (expressions/free_operator_overloads_tied_by_integer_conversions_is_ambiguous).
-    // builtin: the built-in operator is one of them (an enumeration's operator, calledEnumOperator). In a requirement's
+    // builtin: the built-in operator is one of them (an enumeration's operator, Impl::besideBuiltin). In a requirement's
     // probe or a substitution: counted in probeErrors, the expression no valid one.
     void reportAmbiguousOperator(uint32_t token, P op, const std::vector<const Ty*>& operands, const std::vector<FunctionDecl*>& tied, const Subst* classSubst,
                                  bool builtin = false);
-    // A tie operatorFunction found among the operators that take the operands (two or more of a class's own, or of the
-    // free ones, that take them equally well; or a class's member and a free one, neither better), kept instead of said
-    // while overloadedOperator ranks a comparison's rewritten candidates beside them ([over.match.oper] 3.4): said only of
-    // the candidate the comparison calls (sayOperatorTie). `id == n`, with Id's operator==(const Id&) and operator==(const
-    // usize&) tied on n's conversions, calls Number's operator== reversed, which takes both as they are, and nothing is
-    // ambiguous; until 2026-12-03 the tie was said first, OpenTTD's 17 `PoolID == WindowNumber`
-    // (classes/reversed_equality_beats_operators_tied_by_conversions).
+    // The operators that take the operands equally well, none better than the others: said (sayOperatorTie), or kept for a
+    // caller that calls none of them (threeWayDefaulted, partComparison).
     struct OperatorTie
     {
       bool found = false;
-      bool memberAndFree = false;
+      bool memberAndFree = false; // (one of the class and a free one)
+      bool builtin = false;       // (and the built-in operator: an enumeration's)
       uint32_t token = 0;
       P op = P::Count;
       std::vector<const Ty*> operands;
       std::vector<FunctionDecl*> tied;
       Subst classSubst;
       bool hasClassSubst = false;
-      // The class's own operator that takes the operands but not its object, which is const: no candidate in C++. A
-      // comparison (keepsNotConst) tries its other candidates first, `const end; it != end` the reversed `end == it` among
-      // them, and says it only where none takes the operands.
-      bool keepsNotConst = false;
-      FunctionDecl* notConst = nullptr;
-      Subst notConstSubst;
+      bool ignoresNoConst = false; // the caller's: nothing is said of an operator that takes the operands but not a const object
     };
     void sayOperatorTie(const OperatorTie& tie);
-    // The operator function C++ calls for an enumeration's operator (enumOperator, enumUnaryOperator), of f and the
-    // operators tied with it, beside the built-in operator: null for the built-in one. Its definition says more.
-    FunctionDecl* calledEnumOperator(FunctionDecl* f, const OperatorTie& tie, P op, const std::vector<const Ty*>& operands, uint32_t token,
-                                     const Subst& subst, Subst& args);
     // A call that own, a function private to the file it is written in (design.md 15), takes and global takes better.
     void reportPrivateTakenOver(uint32_t token, const NamePart& name, const std::vector<const Ty*>& argTypes, FunctionDecl* own, FunctionDecl* global,
                                 const Subst* classSubst);
@@ -2460,16 +2447,40 @@
 
     const Ty* arithmetic(const Ty* a, const Ty* b);
 
-    // Overloaded operator lookup: member of the left operand's class, then free functions in
-    // the class's namespace and the current scope chain.
-    // The function `lhs op rhs` (or `op lhs`) calls: the class's member operator, or a free one
-    // from the namespaces of both operand classes or the current scope, ranked together as C++
-    // does ([over.match.oper]): the member, unless a free one takes the operands strictly better.
-    // For a member, subst is the substitution of its class and isMember is set. tie: where a tie among the operators
-    // that take the operands is kept instead of said (OperatorTie), for a comparison whose rewritten candidates are
-    // ranked beside them.
-    FunctionDecl* operatorFunction(P op, const Ty* lhs, const Ty* rhs, uint32_t token, size_t arity, Subst& subst, bool& isMember, const Ty* object = nullptr,
-                                   OperatorTie* tie = nullptr);
+    // The functions that an operator on these operands may call ([over.match.oper] 3): the members of the first one's class, or
+    // of its kpp enum, and the free ones that the code here, the namespaces and the friends of the operands' classes have
+    // (Impl::freeCandidates, hiddenFriendLookup). An operand is given as an argument is: an lvalue as T&, an xvalue as T&&, a
+    // prvalue as T.
+    struct OperatorSet
+    {
+      std::vector<OperatorCandidate> candidates;
+      std::deque<Subst> classArgs;       // what the candidates' classArgs point to: the arguments of their classes
+      std::deque<EntrySubsts> instances; // (and those of several instances of one class template)
+    };
+    // Adds those of op. rewritten: a comparison's that op is no spelling of (`==` for `a != b`); turnedRound: the ones that take
+    // the operands turned round too.
+    void addOperators(OperatorSet& set, P op, const std::vector<const Ty*>& operands, uint32_t token, bool rewritten, bool turnedRound);
+    // The one of set that `lhs op rhs` (or `op lhs`) calls, all of them ranked together (Impl::chooseOperator), null for none or
+    // where the built-in operator is called. Two that take the operands equally well are said, or kept in tie.
+    const OperatorCandidate* calledOperator(const OperatorSet& set, P op, const std::vector<const Ty*>& operands, uint32_t token, OperatorTie* tie = nullptr);
+    // The operator== that a comparison by == or != is rewritten with, the operator<=> of any other ([over.match.oper] 3.4).
+    static P rewrittenWith(P comparison) { return comparison == P::EqEq || comparison == P::NotEq ? P::EqEq : P::Spaceship; }
+    // The function of op itself, no rewritten one, that takes the operands; for a member, subst is the substitution of its class
+    // and isMember is set. tie: where two that take them equally well are kept instead of said.
+    FunctionDecl* operatorFunction(P op, const Ty* lhs, const Ty* rhs, uint32_t token, size_t arity, Subst& subst, bool& isMember, OperatorTie* tie = nullptr);
+    // The operator= of lhs's class that `lhs = rhs` calls, null where that is its implicit one, or where it has none.
+    FunctionDecl* assignmentFunction(const Ty* lhs, const Ty* rhs, uint32_t token, Subst& subst, bool& isMember);
+    // Whether an operator on an object of type t may be a member of it: a class's, a kpp enum's (design.md 8.4) and a `class X :
+    // explicit T`'s.
+    static bool hasMemberOperators(const Ty* t);
+    // The member operator of lhs's class that takes the operands but not lhs, which is const: no candidate in C++, but what the
+    // error says where nothing else takes them.
+    FunctionDecl* operatorOfNoConst(P op, const Ty* lhs, const Ty* rhs, uint32_t token, size_t arity, Subst& subst);
+
+    // Whether the built-in operator takes an object of a class, none of whose operator functions does ([over.match.oper] 3.3,
+    // 9): `&a` and `a, b` as it is, `!a`, `a && b` and `a || b` by its conversion to bool, another through its conversions. rhs
+    // null: a unary one.
+    bool builtinTakes(P op, const Ty* lhs, const Ty* rhs);
 
     // Whether `lhs <=> rhs` is a defaulted operator<=>, which gives the class `==` as well; that operator<=> in *function
     // (and whether a member in *member) when it is.
@@ -2485,11 +2496,11 @@
     // Why C++ defines the defaulted operator op, == or <=>, that compares two objects of class cls (its own `= default`, or the ==
     // that a defaulted operator<=> implies) as deleted ([class.compare.default] 2, [class.eq] 2), or nothing: a reference
     // member, or a base or member whose type has no usable `==` (no operator== of its own or a free one, no defaulted
-    // one that C++ keeps, no built-in == on a conversion: a union, a class that declares no ==), or an operator that is not open
-    // to cls. (A base or member without a <=> is code generation's error.) Of a typed union, whose operators compare the
-    // alternatives' values, why one of those may not be called. level 0 is the
-    // compared class; above it, prefix names the member whose class is compared by its own defaulted ==.
-    std::string deletedComparison(P op, const Ty* cls, uint32_t token, int level = 0, const std::string& prefix = {});
+    // one that C++ keeps, no built-in == on a conversion: a union, a class that declares no ==), or for <=> neither that nor both
+    // == and <, or an operator that is not open to cls. Of a typed union, whose operators compare the alternatives' values, why
+    // one of those can't be. by: the defaulted function, whose parameters tell whether it compares copies (null: a typed union's
+    // comparison). level 0 is the compared class; above it, prefix names the member whose class is compared by its own.
+    std::string deletedComparison(P op, const Ty* cls, FunctionDecl* by, uint32_t token, int level = 0, const std::string& prefix = {});
 
     // What a defaulted comparison of two objects of class cls (def) compares, in its order: the bases and the members, or the
     // values of a typed union's alternatives. False where a part's type is not known here.
@@ -2497,6 +2508,7 @@
     {
       const Ty* type = nullptr;
       const Decl* declared = nullptr; // the member, the alternative's tag (null: a base)
+      bool changeable = false;        // a mutable member: compared as no const object
     };
     bool comparedParts(const Ty* cls, ClassDecl* def, std::vector<ComparedPart>& parts);
     // The class whose operator function f is, chosen for operands of these types (second null: a unary one): a member's the
@@ -2504,37 +2516,17 @@
     // whose function the operands choose. Null for any other function.
     const Ty* operatorClass(FunctionDecl* f, bool member, const Ty* first, const Ty* second);
 
-    // What compares such a part, of type t (an array's elements), by the operator by, == or <=> (or <): the built-in operator of
-    // a scalar, an operator function (under subst; implied: the == that its defaulted <=>, function, implies), the values of a
-    // typed union's alternatives or the parts of a struct with its implicit == (ByParts), == and then < where there is no <=>
-    // (Separately), the built-in operator on what t converts to (Converted, to converted), or nothing.
-    struct PartComparison
+    // What compares such a part, of type t, by op: GlobalScope::partComparison, with the arguments of the class whose function it
+    // is. Asked as the code of class of asks, whoever compares its objects.
+    struct PartComparison : GlobalScope::PartComparison
     {
-      enum class By { BuiltIn, Function, Alternatives, Parts, Separately, Converted, Nothing } by = By::BuiltIn;
-      const Ty* type = nullptr; // t or its element, without cv-qualifiers
-      FunctionDecl* function = nullptr;
       Subst subst;
-      bool member = false;
-      bool implied = false;
-      const Ty* converted = nullptr;
     };
-    PartComparison partComparison(P by, const Ty* t, uint32_t token);
+    static PartComparison partComparison(Impl& impl, P op, const Ty* t, ClassDecl* of, bool changeable = false);
 
-    // Whether the defaulted comparison op, == or <=>, of two objects of class cls may throw: as what compares its parts may
-    // ([except.spec] 11).
-    bool comparisonThrows(P op, const Ty* cls, uint32_t token, std::string& unsupported, int level = 0);
-
-    // Whether `lhs op rhs`, a comparison, is a rewritten candidate over operator f, which the lookup
-    // found: `(lhs <=> rhs) op 0` or the reversed `0 op (rhs <=> lhs)` for a relational operator,
-    // `!(lhs == rhs)` or `!(rhs == lhs)` for `!=`, `rhs == lhs` for `==`. One wins where it takes
-    // the operands strictly better than f ([over.match.best] 2.1), or as well where f is a template's
-    // specialization and it is not (2.4, before the non-rewritten candidate's tie-breaker, 2.8). op ==
-    // (or <=>): f is the forward operator== (operator<=>) itself, a rewritten candidate of `!=` (of a
-    // relation) where no operator!= (operator<) is declared, and the reversed one is ranked against it
-    // (2.9: on a tie the forward one). The winner's tie among operators taking the operands is said, and its arguments
-    // (a member's class's, a template's) kept in chosenArgs.
-    bool rewrittenBeats(P op, FunctionDecl* f, const Subst& subst, bool member, const Ty* lhs, const Ty* rhs, uint32_t token,
-                        Subst* chosenArgs = nullptr);
+    // Whether the defaulted comparison op, == or <=>, of two objects of class cls (by the defaulted function by, null for a
+    // struct's implicit == and a typed union's) may throw: as what compares its parts may ([except.spec] 11).
+    bool comparisonThrows(P op, const Ty* cls, FunctionDecl* by, uint32_t token, std::string& unsupported, int level = 0);
 
     // The type of `lhs op rhs` (or `op lhs`) through an operator function, or for what every class
     // has; null when there is none (counted as unknown here only when countFailure). lhsOperand:
@@ -2657,29 +2649,23 @@
     // comparison takes; le or re a number literal is a null pointer constant (`p == 0`) and compares.
     bool pointerAgainstNumber(const Ty* lc, Expr* le, const Ty* rc, Expr* re);
 
-    // A user-defined operator on an enumeration operand (`Flags operator|(Flags, Flags)`) beats the
-    // built-in one, which a scoped enum does not even have. A free non-template function whose
-    // parameters take the enum operands as they are (not through a conversion to some class), or a kpp
-    // enum's own member operator (`Dir operator+(const Dir&) const`, design.md 8.4): member says which.
-    const Ty* enumOperator(P op, const Ty* lhs, const Ty* rhs, uint32_t token, FunctionDecl** chosen = nullptr, bool* member = nullptr);
-    // A comparison (`==`, `!=`, `<`, `>`, `<=`, `>=`, `<=>`) of operands of no class, an enumeration among them: the operator C++
-    // calls, of the ones that take the operands as written, C++20's rewritten ones (a relation's operator<=>s) and reversed ones,
-    // and the built-in operator, ranked together ([over.match.oper] 3.4); `a != b` is `!(a == b)` with the choice `a == b` makes
-    // (Impl::chooseEnumComparison has the rule). Null for the built-in operator (or after an ambiguity, said); else the
-    // comparison's type, with call Function (the written operator's function, taking the operands as written) or Rewritten (`a !=
-    // b`, a relation through an operator<=>, or the operands reversed: rewrittenChosen, rewrittenMember, rewrittenReversed),
-    // callee and member the operator called.
-    const Ty* enumComparison(P op, const Ty* lhs, const Ty* rhs, uint32_t token, OperatorCall& call, FunctionDecl*& callee, bool& member);
+    // What op on operands of no class, one of an enumeration, calls in the code of ctx, which no walk has decided (a template
+    // argument in a declaration): its function, null for the built-in operator, and how it takes them, as overloadedOperator
+    // chooses it.
+    struct UndecidedOperator
+    {
+      FunctionDecl* callee = nullptr;
+      bool member = false;
+      bool rewritten = false; // (a comparison's, by a function of another operator or with its operands turned round)
+      bool reversed = false;
+      bool ambiguous = false;
+    };
+    static UndecidedOperator undecidedOperator(Impl& impl, P op, const std::vector<const Ty*>& operands, const TypeContext& ctx);
     // The type of a reversed `a <=> b`, `0 <=> (b <=> a)`, whose operator<=> gives type: that type where it is a class (an
     // ordering), the library's strong_ordering where it is a number, as the built-in `0 <=> n` gives ([expr.spaceship]; until
     // 2026-12-13 the number's type, of the order negated and cut to a byte:
     // classes/three_way_operator_giving_a_number_rewrites_relations).
     const Ty* turnedOrderType(const Ty* type);
-    // The same for a unary operator on an enumeration operand (`!flags`, `~flags`, `-p`, `++d`;
-    // postfix `d++` the `operator++(E&, int)`), which C++ calls where it is declared and kpp took
-    // as the built-in operator (language/enum_operand_calls_user_defined_operator).
-    const Ty* enumUnaryOperator(P op, bool postfix, const Ty* operand, uint32_t token, FunctionDecl** chosen = nullptr, bool* member = nullptr);
-
     // Two rules of design.md 14 on text. A string literal plus or minus an integer is C++'s pointer
     // arithmetic, never text: an error (`&"abc"[1]` writes the pointer). A `<<` chain into a String
     // mixed with `&`, `|` or `^` without parentheses binds as `(out << a) & b`: an error. A pointer plus
@@ -2708,7 +2694,7 @@
           call = OperatorCall::Builtin;
       }
       e->call = call;
-      // (a rewritten comparison's operator== or operator<=> where the walk gives it: an enumeration's, Walker::enumComparison)
+      // (a rewritten comparison's: its operator== or operator<=>)
       bool recorded = call == OperatorCall::Function || call == OperatorCall::Rewritten;
       e->callee = recorded ? callee : nullptr;
       e->calleeMember = recorded && member;

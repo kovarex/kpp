@@ -1,0 +1,59 @@
+// spec: a requirement of `a->b`, `a[i]`, `a(x)`, `a + b`, `-a`, `*a` or `a += b` holds for the objects that the class's operator takes: not for a const one where it is not const, nor for an rvalue where it is qualified `&`
+// factorio: none; until 2026-12-25 all seven held for an rvalue of a class whose operators are for lvalues, and `a->b` for a const object of either class, without a word
+extern "C" int printf(const char* format, ...);
+
+struct Raw { i32 v = 0; };
+
+class Named // its operators are for lvalues
+{
+public:
+  Raw* operator->() & { return &this.raw; }
+  i32 operator[](i32 index) & { return this.raw.v + index; }
+  i32 operator()(i32 given) & { return this.raw.v + given; }
+  i32 operator+(i32 given) & { return this.raw.v + given; }
+  i32 operator-() & { return -this.raw.v; }
+  i32 operator*() & { return this.raw.v; }
+  i32 operator+=(i32 given) & { return this.raw.v + given; }
+
+  Raw raw;
+};
+
+class Changed // and these for objects that are not const
+{
+public:
+  Raw* operator->() { return &this.raw; }
+  i32 operator[](i32 index) { return this.raw.v + index; }
+  i32 operator()(i32 given) { return this.raw.v + given; }
+  i32 operator+(i32 given) { return this.raw.v + given; }
+  i32 operator-() { return -this.raw.v; }
+  i32 operator*() { return this.raw.v; }
+  i32 operator+=(i32 given) { return this.raw.v + given; }
+
+  Raw raw;
+};
+
+template<typename T> concept Arrow = requires(T&& t) { static_cast<T&&>(t)->v; };
+template<typename T> concept Subscript = requires(T&& t) { static_cast<T&&>(t)[1]; };
+template<typename T> concept Call = requires(T&& t) { static_cast<T&&>(t)(1); };
+template<typename T> concept Plus = requires(T&& t) { static_cast<T&&>(t) + 1; };
+template<typename T> concept Minus = requires(T&& t) { -static_cast<T&&>(t); };
+template<typename T> concept Star = requires(T&& t) { *static_cast<T&&>(t); };
+template<typename T> concept PlusAssign = requires(T&& t) { static_cast<T&&>(t) += 1; };
+
+template<typename T>
+void print(const char* name)
+{
+  printf("%s %d%d%d%d%d%d%d\n", name, Arrow<T>, Subscript<T>, Call<T>, Plus<T>, Minus<T>, Star<T>, PlusAssign<T>);
+}
+
+i32 main()
+{
+  print<Named&>("Named&");
+  print<const Named&>("const Named&");
+  print<Named>("Named");
+  print<Changed&>("Changed&");
+  print<const Changed&>("const Changed&");
+  print<Changed>("Changed");
+  print<const Changed>("const Changed");
+  return 0;
+}

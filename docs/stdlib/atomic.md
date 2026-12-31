@@ -42,7 +42,7 @@ Members:
   order C++ gives an operation none of (a load's release or acq_rel, a store's acquire, consume or
   acq_rel, a failure's release or acq_rel) is sequentially consistent. `wait` is sequentially
   consistent whatever its order.
-- `== value`, `!= value`: comparisons of the loaded value.
+- `== value`, `!= value`, on either side, and of two Atomics: comparisons of the loaded values.
 - `is_lock_free()`: true.
 - `wait(old)`: blocks while the value's bytes equal old's; returns at once when they differ.
   `notifyOne()` / `notify_one`, `notifyAll()` / `notify_all`: wake the threads waiting on this

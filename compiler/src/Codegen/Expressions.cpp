@@ -27,9 +27,18 @@ auto codegen::Emitter::arrowOperand(Value p, Node* at) -> Value
   for (int depth = 0; depth < maxArrowChain && isClass(p.ty); ++depth)
   {
     const Ty* foundIn = nullptr;
-    if (!findMemberFunction(p.ty, "operator->", {}, conversionObject(p), at, &foundIn, true))
+    FunctionDecl* arrow = findMemberFunction(p.ty, "operator->", {}, conversionObject(p), at, &foundIn, true);
+    if (!arrow)
       break;
-    p = callRvalue(operatorCall(p, "operator->", {}, at, true), at);
+    Value given = memberCall(p, arrow, foundIn, {}, at);
+    const Ty* const result = given.ty;
+    p = callRvalue(given, at);
+    // (an object that it gives, whose own operator-> is next: const, an lvalue or an rvalue as this one's result is)
+    if (const Ty* object = result ? types.stripRef(result) : nullptr; object && isClass(p.ty))
+    {
+      p.ty = types.qualified(p.ty, p.ty->isConst || object->isConst, p.ty->isVolatile || object->isVolatile);
+      p.category = result->kind == TyKind::LRef ? Value::Category::Lvalue : Value::Category::Rvalue;
+    }
   }
   return p;
 }
@@ -172,6 +181,12 @@ auto codegen::Emitter::freeDereference(UnaryExpr* u) -> FunctionDecl*
   if (member && !freeOperatorBeats(member, in, P::Star, object, nullptr, u))
     return nullptr;
   return freeOperator(P::Star, object, nullptr, u);
+}
+
+auto codegen::Emitter::enumerationOperator(UnaryExpr* u) -> FunctionDecl*
+{
+  const Ty* t = u->operand->ty && u->operand->ty->isKnown() ? types.unqualified(types.stripRef(u->operand->ty)) : nullptr;
+  return t && t->kind == TyKind::Enum ? recordedOperator(u) : nullptr;
 }
 
 auto codegen::Emitter::operatorPlace(Expr* e, Value& value) -> std::optional<std::string>
@@ -2594,6 +2609,12 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
     bool known = function.ty && function.ty->kind == TyKind::Pointer && function.ty->inner && function.ty->inner->kind == TyKind::Function && !types.isDependent(function.ty);
     return {function.text, known ? function.ty : u->ty};
   }
+  if (op == P::Amp || op == P::Star)
+    if (FunctionDecl* chosen = enumerationOperator(u))
+    {
+      Expr* operand = u->operand;
+      return callChosenOperator(u, chosen, u->calleeMember, Span<Expr*>{&operand, 1});
+    }
   if (op == P::Amp)
   {
     // `&x` of a class with its own operator& (CComPtr's): the call, as the resolver typed it;
@@ -2605,7 +2626,7 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
     {
       const Ty* cls = types.unqualified(ot);
       const Ty* foundIn = nullptr;
-      if (!declaredOnly(cls) && findMemberFunction(cls, operatorName(P::Amp), {}, cls, u, &foundIn, true))
+      if (!recordedBuiltin(u) && !declaredOnly(cls) && findMemberFunction(cls, operatorName(P::Amp), {}, cls, u, &foundIn, true))
         return operatorRvalue(operatorCall(rvalue(u->operand), operatorName(P::Amp), {}, u, true, operatorResult(u)), u);
       const Ty* rt = u->ty ? types.stripRef(u->ty) : nullptr;
       if (!rt || rt->kind != TyKind::Pointer || !rt->inner || types.unqualified(rt->inner) != cls)
@@ -2626,7 +2647,7 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
       // No operator* of its own: the class's conversion to a pointer, dereferenced
       // (`*this->undoFiller` through UndoItemFiller's `operator UndoItem*()`).
       const Ty* foundIn = nullptr;
-      if (!findMemberFunction(p.ty, operatorName(P::Star), {}, p.ty, u, &foundIn, true))
+      if (recordedBuiltin(u) || !findMemberFunction(p.ty, operatorName(P::Star), {}, p.ty, u, &foundIn, true))
         if (std::optional<Value> pointer = dereferencedPointer(p, u))
           p = *pointer;
       if (isClass(p.ty))
@@ -2700,7 +2721,7 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
       return operatorRvalue(operatorCall(o, opName, {}, u, true, operatorResult(u)), u);
     }
     // `++direction`, `direction++` with an operator function declared for the enumeration: the one
-    // the checker chose (Walker::enumUnaryOperator), never the built-in increment, which C++ does
+    // the checker chose (Walker::overloadedOperator), never the built-in increment, which C++ does
     // not even have for an enumeration (language/enum_operand_calls_user_defined_operator).
     if (ot && (ot->kind == TyKind::Enum || freeOnClass))
     {
@@ -2795,7 +2816,8 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
   }
   // A free `Coin operator-(const Coin&)`, a class's friend operator among them, when the class
   // has no member operator: called with the operand as written.
-  bool operatorLooked = false, noOperator = false; // (the class's member and free operators, looked up here)
+  // (the class's member and free operators: whether they are looked up here or were by the checker, and that none is called)
+  bool operatorLooked = recordedBuiltin(u), noOperator = operatorLooked;
   // The operator function the checker chose (design.md 24); KPP_VERIFY_DECISIONS keeps codegen's
   // own choice below, to compare.
   if (FunctionDecl* chosen = verifyDecisions() ? nullptr : recordedOperator(u))
@@ -2803,7 +2825,8 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
     Expr* operand = u->operand;
     return callChosenOperator(u, chosen, u->calleeMember, Span<Expr*>{&operand, 1});
   }
-  if (const Ty* ct = u->operand->ty && u->operand->ty->isKnown() ? types.unqualified(types.stripRef(u->operand->ty)) : nullptr; ct && isClass(ct))
+  if (const Ty* ct = !operatorLooked && u->operand->ty && u->operand->ty->isKnown() ? types.unqualified(types.stripRef(u->operand->ty)) : nullptr;
+      ct && isClass(ct))
   {
     const Ty* in = nullptr;
     const Ty* operand = argumentType(u->operand, u->operand->ty, types);
@@ -2836,7 +2859,7 @@ auto codegen::Emitter::unary(UnaryExpr* u) -> Value
       et && et->kind == TyKind::Enum && verifyDecisions())
   {
     // KPP_VERIFY_DECISIONS: codegen's own choice for an enumeration operand (`!flags`), compared
-    // with the checker's (Walker::enumUnaryOperator).
+    // with the checker's (Walker::overloadedOperator).
     FunctionDecl* f = freeOperator(op, argumentType(u->operand, u->operand->ty, types), nullptr, u);
     verifyOperatorCall(u, f ? OperatorCall::Function : OperatorCall::Builtin, f, false);
     if (f)
@@ -3147,7 +3170,8 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
   // operands evaluated (C++ [over.match.oper]): NamedBool's `guiCheck || GuiCheck::fromBool(x)`.
   // The built-in, short-circuit one is for operands no such function takes.
   FunctionDecl* chosen = verifyDecisions() ? nullptr : recordedOperator(b); // (design.md 24; below)
-  if ((op == P::AndAnd || op == P::OrOr) && !chosen && !userLogicalOperator(b, op) && !userEnumLogicalOperator(b, op))
+  const bool builtin = recordedBuiltin(b);
+  if ((op == P::AndAnd || op == P::OrOr) && !chosen && (builtin || (!userLogicalOperator(b, op) && !userEnumLogicalOperator(b, op))))
   {
     verifyOperatorCall(b, OperatorCall::Builtin);
     return logical(op == P::AndAnd, b->lhs, b->rhs, b);
@@ -3242,9 +3266,8 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
     return callChosenOperator(b, chosen, b->calleeMember, Span<Expr*>{operands, 2});
   }
   // `O1 == P0` through `operator==(Plain, Other)`, its operands reversed, `a != b` as `!(a == b)`, `P0 < O1` as `(P0 <=> O1)
-  // < 0` and `O1 <=> P0` as `0 <=> (P0 <=> O1)`: the operator that the checker chose (Walker::overloadedOperator,
-  // enumComparison), given the operands in the order it takes them. The == that a defaulted <=> implies is no function:
-  // rewrittenComparison.
+  // < 0` and `O1 <=> P0` as `0 <=> (P0 <=> O1)`: the operator that the checker chose (Walker::overloadedOperator),
+  // given the operands in the order it takes them. The == that a defaulted <=> implies is no function: rewrittenComparison.
   const bool equality = op == P::EqEq || op == P::NotEq;
   if ((equality || op == P::Less || op == P::Greater || op == P::LessEq || op == P::GreaterEq || op == P::Spaceship) &&
       b->call == OperatorCall::Rewritten && b->callee && (choicesRecorded || (!isClass(lt) && !isClass(rt))) &&
@@ -3275,7 +3298,7 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
   }
   // `a | b` on an enum with its own `Flags operator|(Flags, Flags)`: the user's function, as the
   // resolver typed it (a scoped enum has no built-in one).
-  if (op != P::Assign && !isClass(lt) && !isClass(rt) && ((lt && lt->kind == TyKind::Enum) || (rt && rt->kind == TyKind::Enum)) &&
+  if (op != P::Assign && !builtin && !isClass(lt) && !isClass(rt) && ((lt && lt->kind == TyKind::Enum) || (rt && rt->kind == TyKind::Enum)) &&
       lt && lt->isKnown() && rt && rt->isKnown())
     if (FunctionDecl* f = global.enumOperator(uint32_t(op), argumentType(b->lhs, b->lhs->ty, types), argumentType(b->rhs, b->rhs->ty, types),
                                               currentFunction, usingsAround(currentFunction) ? b->token : UINT32_MAX))
@@ -3297,7 +3320,7 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
       return findMemberFunction(types.unqualified(lt), operatorName(which), argTypesOf(one), types.unqualified(lt), b, &foundIn, true) ||
              freeOperator(which, argumentType(b->lhs, b->lhs->ty, types), argumentType(b->rhs, b->rhs->ty, types), b);
     };
-    if (!own(op) && !(equality ? own(P::EqEq) : own(P::Spaceship)))
+    if (builtin || (!own(op) && !(equality ? own(P::EqEq) : own(P::Spaceship))))
     {
       Value l = rvalue(b->lhs), r = rvalue(b->rhs);
       if (equality)
@@ -3341,7 +3364,7 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
     return global.builtinOperands(uint32_t(op), lt, object(b->rhs), nullptr, &taken) ? taken : nullptr;
   };
   const Ty* assigned = assignedAs();
-  if (assigned && freeOperator(op, argumentType(b->lhs, b->lhs->ty, types), argumentType(b->rhs, b->rhs->ty, types), b))
+  if (assigned && !builtin && freeOperator(op, argumentType(b->lhs, b->lhs->ty, types), argumentType(b->rhs, b->rhs->ty, types), b))
     assigned = nullptr;
   if ((isClass(lt) || isClass(rt)) && !assigned)
   {
@@ -3351,9 +3374,8 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
     const Ty* foundIn = nullptr;
     // `a = move(b)` of a class declaring no operator=: its implicit one (memberwise, below), not
     // a base's, which it hides. Also where the checker chose it beside the class's own (`a = {b}` with an `operator=(V)`).
-    bool implicitAssignment = op == P::Assign && isClass(lt) &&
-                              (!declaresAssignment(types.unqualified(lt), b) || (choicesRecorded && !verifyDecisions() && b->call == OperatorCall::Builtin));
-    FunctionDecl* member = isClass(lt) && !implicitAssignment ? findMemberFunction(types.unqualified(lt), name, argTypesOf(one), types.unqualified(lt), b, &foundIn, true) : nullptr;
+    bool implicitAssignment = op == P::Assign && isClass(lt) && (builtin || !declaresAssignment(types.unqualified(lt), b));
+    FunctionDecl* member = isClass(lt) && !implicitAssignment && !builtin ? findMemberFunction(types.unqualified(lt), name, argTypesOf(one), types.unqualified(lt), b, &foundIn, true) : nullptr;
     // An operator= found in a base, with the class's own operator= taking none of these operands
     // (Optional's `operator=(const T&)` beside its implicit copy assignment): the class's implicit
     // one, which hides the base's (C++ [class.copy.assign]), unless a using-declaration brought it.
@@ -3396,7 +3418,7 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
     }
     // A free `operator+(const char*, const String&)` and the like, templates among them
     // (`template<class B, class E> bool operator!=(const Opt<B, E>&, const Opt<B, E>&)`).
-    if (!rewrittenRelation && leftGiven && rightGiven)
+    if (!rewrittenRelation && !builtin && leftGiven && rightGiven)
       if (FunctionDecl* f = freeOperator(op, leftGiven, rightGiven, b))
       {
         verifyOperatorCall(b, OperatorCall::Function, f, false);
@@ -3411,7 +3433,7 @@ auto codegen::Emitter::binary(BinaryExpr* b) -> Value
         Expr* args[2] = {b->lhs, b->rhs};
         return operatorRvalue(callFunction(f, fnArgs, classTy, "", operatorResult(b), Span<Expr*>{args, 2}, b), b);
       }
-    if (std::optional<Value> rewritten = rewrittenComparison(b, op, lt, rt))
+    if (std::optional<Value> rewritten = builtin ? std::nullopt : rewrittenComparison(b, op, lt, rt))
       return *rewritten;
     // No operator function: C++'s built-in operator on the operands' conversions to a scalar
     // (`area < smallBlueprintAreaSize` with a Const<float>), as the resolver typed it.
@@ -3587,69 +3609,14 @@ auto codegen::Emitter::orderOf(Value ordering, Node* at) -> Value
   const Ty* t = types.stripRef(ordering.ty);
   if (isClass(t))
     return load(gep(structFor(t, at).name, ordering.text, 0), types.intType(8), at);
-  return convert(ordering, types.intType(8), at);
+  return orderOfScalars(ordering, Value{"0", types.intType()}, at);
 }
 
-auto codegen::Emitter::orderOfObjects(const std::string& a, const std::string& b, const Ty* t, Node* at) -> Value
-{
-  const Ty* foundIn = nullptr;
-  std::vector<const Ty*> argTypes{types.lref(types.qualified(t, true, false))};
-  FunctionDecl* op = findMemberFunction(t, "operator<=>", argTypes, t, at, &foundIn);
-  if (freeOperatorBeats(op, foundIn, P::Spaceship, argTypes[0], argTypes[0], at, false))
-    op = nullptr;
-  if (ClassDecl* u = typedUnionOf(t, at); u && (!op || (op->flags & DF_Default)))
-    return typedUnionOrder(u, a, b, t, at); // the alternative held, then its values (design.md 8.5)
-  if (!op)
-  {
-    const Ty* operand = types.lref(types.qualified(t, true, false));
-    if (global.findFreeOperator(uint32_t(P::Spaceship), operand, operand, currentFunction))
-      return orderOf(comparedAt(P::Spaceship, a, b, t, at), at);
-    // C++'s synthesized three-way comparison (what a defaulted <=> declaring its order type does
-    // with a member that has no <=>): equal by ==, else less by <, else greater; a Direction
-    // compares by its conversion to its Enum.
-    Value equal = convert(comparedAt(P::EqEq, a, b, t, at), types.boolType(), at, false, ConversionContext::Direct);
-    Value less = convert(comparedAt(P::Less, a, b, t, at), types.boolType(), at, false, ConversionContext::Direct);
-    std::string ordered = newTemp(), order = newTemp();
-    append(fn, "  ", ordered, " = select i1 ", less.text, ", i8 -1, i8 1\n");
-    append(fn, "  ", order, " = select i1 ", equal.text, ", i8 0, i8 ", ordered, "\n");
-    return {order, types.intType(8)};
-  }
-  if (op->flags & DF_Default) // (one that t inherits: the base's parts alone, as objectsEqual's)
-  {
-    std::string l = a, r = b;
-    if (foundIn && canonicalClass(t, at) != foundIn && !(baseAddress(t, foundIn, a, l, at) && baseAddress(t, foundIn, b, r, at)))
-      unsupported(at, "a defaulted comparison of a class that has its base twice");
-    return memberwiseOrder(l, r, foundIn ? foundIn : t, at);
-  }
-  TemplateArgs args = global.classArgsOf(foundIn);
-  Signature s;
-  {
-    ArgsScope scope(*this, &args);
-    s = signatureOf(op);
-  }
-  std::string name = useFunction(op, args, foundIn);
-  std::string thisArg = a;
-  if (canonicalClass(t, at) != foundIn)
-    baseAddress(t, foundIn, a, thisArg, at);
-  if (s.returnType == "void")
-  {
-    const Ty* ot = orderingType();
-    if (!ot)
-      unsupported(at, "operator<=> returning an object without the library's strong_ordering");
-    std::string tmp = newObjectSlot(ot, at); // the result object: this, sret, other
-    std::string other = argumentCopy(s.paramTys.size() > 2 ? s.paramTys.back() : nullptr, b, at); // (by value: a copy of its own)
-    emitCall("", "void " + name + "(ptr " + thisArg + ", ptr " + tmp + ", ptr " + other + ")", callMayThrow(op, args, false));
-    return orderOf(Value{tmp, ot, true}, at);
-  }
-  std::string r = newTemp();
-  std::string other = argumentCopy(s.paramTys.size() > 1 ? s.paramTys.back() : nullptr, b, at);
-  emitCall(r + " = ", s.returnType + " " + name + "(ptr " + thisArg + ", ptr " + other + ")", callMayThrow(op, args, false));
-  return convert(Value{r, types.intType(32), false}, types.intType(8), at);
-}
-
-auto codegen::Emitter::memberwiseOrder(const std::string& a, const std::string& b, const Ty* t, Node* at) -> Value
+auto codegen::Emitter::memberwiseOrder(const std::string& a, const std::string& b, const Ty* t, FunctionDecl* by, Node* at) -> Value
 {
   const StructInfo& info = structFor(t, at);
+  ClassDecl* const of = classDef(t->decl, at);
+  const bool changeable = global.comparesCopies(by, t), partial = global.ordersPartially(by, t);
   std::string slot = "%order" + std::to_string(temp++);
   append(allocas, "  ", slot, " = alloca i8\n");
   append(fn, "  store i8 0, ptr ", slot, "\n");
@@ -3664,7 +3631,7 @@ auto codegen::Emitter::memberwiseOrder(const std::string& a, const std::string& 
     startBlock(next);
   };
   for (auto& [baseDef, index] : info.bases)
-    part(orderOfObjects(gep(info.name, a, index), gep(info.name, b, index), info.fieldTypes[index], at));
+    part(orderOfParts(gep(info.name, a, index), gep(info.name, b, index), info.fieldTypes[index], of, changeable, partial, at));
   for (Decl* d : info.fieldDecls)
   {
     uint32_t index = fieldIndexOf(info, d);
@@ -3677,23 +3644,77 @@ auto codegen::Emitter::memberwiseOrder(const std::string& a, const std::string& 
         part(orderOfScalars(loadBitfield(fa, *bits, fieldTy, at), loadBitfield(fb, *bits, fieldTy, at), at));
       continue;
     }
-    part(orderOfParts(fa, fb, ft, at));
+    part(orderOfParts(fa, fb, ft, of, changeable || (d->flags & DF_Mutable), partial, at));
   }
   emitBranch(done);
   startBlock(done);
   return load(slot, types.intType(8), at);
 }
 
-auto codegen::Emitter::orderOfParts(const std::string& a, const std::string& b, const Ty* t, Node* at) -> Value
+auto codegen::Emitter::orderOfParts(const std::string& a, const std::string& b, const Ty* t, ClassDecl* of, bool changeable, bool partial, Node* at) -> Value
 {
-  if (isClass(t))
-    return orderOfObjects(a, b, t, at);
   if (t->kind == TyKind::Array)
-    return orderOfArrays(a, b, t, at);
-  return orderOfScalars(load(a, t, at), load(b, t, at), at);
+    return orderOfArrays(a, b, t, of, changeable, partial, at);
+  using By = GlobalScope::PartComparison::By;
+  const GlobalScope::PartComparison c = global.partComparison(uint32_t(P::Spaceship), t, of, changeable);
+  const size_t mark = statementTemps.size();
+  switch (c.by)
+  {
+    case By::BuiltIn:
+      return orderOfScalars(load(a, t, at), load(b, t, at), at);
+    case By::Alternatives:
+      return typedUnionOrder(typedUnionOf(t, at), a, b, t, at); // the alternative held, then its values (design.md 8.5)
+    case By::Function:
+      if (c.function->flags & DF_Default)
+      {
+        auto [l, r] = comparedObjects(c, a, b, t, at);
+        return memberwiseOrder(l, r, c.in, c.function, at);
+      }
+      break;
+    case By::Separately:
+    {
+      // C++'s synthesized three-way comparison (what a defaulted <=> declaring its order type does with a member that has no
+      // <=>, [class.spaceship] 2): `x == y ? equal : x < y ? less : greater`, of a partial ordering `y < x ? greater : unordered`.
+      std::string slot = "%order" + std::to_string(temp++), differ = newLabel("order.differ"), done = newLabel("order.done");
+      append(allocas, "  ", slot, " = alloca i8\n");
+      append(fn, "  store i8 0, ptr ", slot, "\n");
+      Value equal = partsEqual(a, b, t, of, changeable, at);
+      append(fn, "  br i1 ", equal.text, ", label %", done, ", label %", differ, "\n");
+      blockTerminated = true;
+      startBlock(differ);
+      const GlobalScope::PartComparison lesser = global.partComparison(uint32_t(P::Less), t, of, changeable);
+      auto ordered = [&](const std::string& x, const std::string& y, const char* isLess, const char* isNot)
+      {
+        Value less = convert(comparedAt(P::Less, x, y, t, lesser, changeable, at), types.boolType(), at, false, ConversionContext::Direct);
+        destroyTempsFrom(mark);
+        std::string order = newTemp();
+        append(fn, "  ", order, " = select i1 ", less.text, ", i8 ", isLess, ", i8 ", isNot, "\n");
+        append(fn, "  store i8 ", order, ", ptr ", slot, "\n");
+        return less;
+      };
+      Value less = ordered(a, b, "-1", "1");
+      if (partial)
+      {
+        std::string turned = newLabel("order.turned");
+        append(fn, "  br i1 ", less.text, ", label %", done, ", label %", turned, "\n");
+        blockTerminated = true;
+        startBlock(turned);
+        ordered(b, a, "1", "2");
+      }
+      emitBranch(done);
+      startBlock(done);
+      return load(slot, types.intType(8), at);
+    }
+    case By::Ambiguous:
+      fail(at, "two operator<=> take a " + types.toString(t, &symbols) + " equally well");
+    case By::Converted: case By::Parts: case By::Nothing: break;
+  }
+  Value order = orderOf(comparedAt(P::Spaceship, a, b, t, c, changeable, at), at);
+  destroyTempsFrom(mark);
+  return order;
 }
 
-auto codegen::Emitter::orderOfArrays(const std::string& a, const std::string& b, const Ty* t, Node* at) -> Value
+auto codegen::Emitter::orderOfArrays(const std::string& a, const std::string& b, const Ty* t, ClassDecl* of, bool changeable, bool partial, Node* at) -> Value
 {
   if (!t->count || !t->inner)
     unsupported(at, "a defaulted comparison of an array member without its length");
@@ -3713,7 +3734,7 @@ auto codegen::Emitter::orderOfArrays(const std::string& a, const std::string& b,
   std::string ea = newTemp(), eb = newTemp();
   append(fn, "  ", ea, " = getelementptr inbounds ", arrayType, ", ptr ", a, ", i64 0, i64 ", i, "\n");
   append(fn, "  ", eb, " = getelementptr inbounds ", arrayType, ", ptr ", b, ", i64 0, i64 ", i, "\n");
-  Value order = orderOfParts(ea, eb, t->inner, at);
+  Value order = orderOfParts(ea, eb, t->inner, of, changeable && !t->isConst, partial, at);
   std::string differs = newTemp();
   append(fn, "  store i8 ", order.text, ", ptr ", slot, "\n");
   append(fn, "  ", differs, " = icmp ne i8 ", order.text, ", 0\n");
@@ -3753,9 +3774,9 @@ auto codegen::Emitter::freeOperator(P op, const Ty* first, const Ty* second, con
   return global.findFreeOperator(uint32_t(op), first, second, currentFunction, usingsAround(currentFunction) ? at->token : UINT32_MAX);
 }
 
-auto codegen::Emitter::freeOperatorBeats(FunctionDecl* member, const Ty* foundIn, P op, const Ty* first, const Ty* second, Node* at, bool written) -> bool
+auto codegen::Emitter::freeOperatorBeats(FunctionDecl* member, const Ty* foundIn, P op, const Ty* first, const Ty* second, Node* at) -> bool
 {
-  FunctionDecl* f = !member || !foundIn ? nullptr : written ? freeOperator(op, first, second, at) : global.findFreeOperator(uint32_t(op), first, second, currentFunction);
+  FunctionDecl* f = member && foundIn ? freeOperator(op, first, second, at) : nullptr;
   if (!f)
     return false;
   std::vector<const Ty*> operands{first};
@@ -3910,10 +3931,10 @@ auto codegen::Emitter::rewrittenComparison(BinaryExpr* b, P op, const Ty* lt, co
     if (classOnRight)
     {
       std::string l = otherValue();
-      return objectsEqual(l, rvalue(classSide).text, cls, b);
+      return memberwiseEqual(l, rvalue(classSide).text, cls, false, b);
     }
     Value l = rvalue(classSide);
-    return objectsEqual(l.text, otherValue(), cls, b);
+    return memberwiseEqual(l.text, otherValue(), cls, false, b);
   };
   // The checker's choice of the operands' order (Walker::overloadedOperator): `id != n` as `!(n == id)` where n's
   // operator== takes them better than id's own (until 2026-12-03 the forward one wherever there was one, here as in

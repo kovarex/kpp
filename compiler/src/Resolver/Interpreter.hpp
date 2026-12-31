@@ -592,10 +592,8 @@
   // classes' namespaces, the arguments choosing among them (GlobalScope::findFree's search).
   // templates: function templates too, their arguments deduced. classArgs: where the arguments' classes have hidden
   // friends of an instance of a class template, those ranked too, and the instance's arguments for the one chosen
-  // (empty for any other); without it no function is chosen there. tiedOut: where none is better than the others they tie
-  // with, those (none is chosen).
-  FunctionDecl* constFreeFunction(uint32_t symbol, const std::vector<const Ty*>& argTypes, const TypeContext& ctx, bool templates = false, Subst* classArgs = nullptr,
-                                  std::vector<FunctionDecl*>* tiedOut = nullptr);
+  // (empty for any other); without it no function is chosen there.
+  FunctionDecl* constFreeFunction(uint32_t symbol, const std::vector<const Ty*>& argTypes, const TypeContext& ctx, bool templates = false, Subst* classArgs = nullptr);
 
   // Set when constCallPlace runs a function (constArguments: a call whose result was no place is
   // not run again for its value).
@@ -812,16 +810,31 @@
   // object of a class that inherits f the base's part alone, and of another value the object it converts to. False where one
   // is none. Until 2026-12-22 the whole objects were compared: two of a class derived from f's, equal by f, whose own
   // members differ were unequal in a constant, silently.
-  bool constComparedAs(FunctionDecl* f, const Subst& subst, ConstValue& a, ConstValue& b, int depth);
+  bool constComparedAs(FunctionDecl* f, const Subst& subst, struct ConstObject& a, struct ConstObject& b, int depth);
 
-  // `a == b` of two objects of one class compared member by member (a defaulted `==`, or the one a
-  // defaulted `<=>` implies): bases, then members, each by its own `==`.
-  std::optional<bool> constMemberwiseEqual(const ConstValue& l, const ConstValue& r, const TypeContext& ctx, int depth);
+  // `l == r` of two objects of one class, two const ones unless changeable, compared member by member (a defaulted `==`, the
+  // one a defaulted `<=>` implies, a struct's implicit one): bases, then members, up to the first that differs.
+  std::optional<bool> constMemberwiseEqual(const struct ConstObject& l, const struct ConstObject& r, bool changeable, const TypeContext& ctx, int depth);
 
-  // `a <=> b` of two objects of one class with a defaulted `<=>`: the first part that differs
-  // decides, as -1, 0 or 1, or 2 where two scalars are unordered (a NaN); nullopt where a part's
-  // order is no number's (a class with an operator<=> of its own).
-  std::optional<int> constMemberwiseOrder(const ConstValue& l, const ConstValue& r, const TypeContext& ctx, int depth);
+  // `l <=> r` of them by the defaulted `<=>` by (of a class with the arguments classArgs): the first part that differs decides, as
+  // -1, 0 or 1, or 2 where it is unordered (a NaN).
+  std::optional<int> constMemberwiseOrder(const struct ConstObject& l, const struct ConstObject& r, FunctionDecl* by, const Subst& classArgs, const TypeContext& ctx, int depth);
+
+  // `x == y` and `x <=> y` of two parts of type t of objects of class of, two const ones unless changeable, by what
+  // GlobalScope::partComparison chooses.
+  std::optional<bool> constPartsEqual(const struct ConstObject& x, const struct ConstObject& y, const Ty* t, ClassDecl* of, bool changeable, const TypeContext& ctx, int depth);
+  std::optional<int> constPartsOrder(const struct ConstObject& x, const struct ConstObject& y, const Ty* t, ClassDecl* of, bool changeable, FunctionDecl* by, const Subst& classArgs,
+                                     const TypeContext& ctx, int depth);
+  // `x op y` of two such parts, where c has it that a written function compares them (under its class's arguments args) or the
+  // built-in operator what they convert to: its value, of == and < a bool, of <=> the order that it gives.
+  std::optional<ConstValue> constPartsCompared(P op, const struct ConstObject& x, const struct ConstObject& y, const GlobalScope::PartComparison& c, Subst args,
+                                               const TypeContext& ctx, int depth);
+  // Part i, of type t, of an object that is compared.
+  struct ConstObject constComparedPart(const struct ConstObject& o, size_t i, const Ty* t);
+  // Calls each(x, y, t, changeable) for the bases and members of l and r, two objects of the class that layout is of, and stops
+  // where it gives false. False: they are no two such objects.
+  template<class Each>
+  bool constForComparedParts(const struct ConstObject& l, const struct ConstObject& r, bool changeable, int depth, const Each& each);
   // The order of two scalars, as `<=>` gives it: -1, 0 or 1, and 2 (unordered) where one is a NaN.
   std::optional<int> constScalarOrder(const ConstValue& l, const ConstValue& r);
 
@@ -1801,7 +1814,7 @@
     bool temporary = false;
   };
   // A free operator function template's arguments, for an enumeration's operator the checker chose
-  // (Walker::enumOperator, enumUnaryOperator), as the operands' types deduce them there (enumOperatorCall): false
+  // (Walker::overloadedOperator), as the operands' types deduce them there: false
   // where they do not; none for a function.
   bool constEnumOperatorArgs(FunctionDecl* f, const std::vector<const Ty*>& operandTypes, Subst& out);
   // An operand's type as overload resolution sees it (argumentType): an lvalue as `T&`, `const T&`
@@ -2173,8 +2186,9 @@
 
   // `it->member` of an iterator object (value v of expression e): its class's operator-> run on it
   // where it is (an lvalue's place, else a temporary), the pointer it gives; nullopt for no object.
-  // e null: v is a value no expression names (what an operator-> gave), run on as a temporary.
-  std::optional<ConstValue> constArrowOf(Expr* e, const ConstValue& v, const TypeContext& ctx, int depth, std::optional<ConstPlace> place = std::nullopt);
+  // e null: v is a value no expression names, what an operator-> gave: object is what it is there (objectGiven), then what
+  // this operator-> gives, null where that is not known.
+  std::optional<ConstValue> constArrowOf(Expr* e, const ConstValue& v, const TypeContext& ctx, int depth, std::optional<ConstPlace> place, const Ty*& object);
 
   // `o->f()`, `o->x` of an object of class type (expression e, its value v): operator-> run on it,
   // then on each class object one gives, down to the pointer whose object the member is of
@@ -2365,18 +2379,10 @@
   std::optional<std::optional<ConstValue>> constEnumUnary(UnaryExpr* u, P op, const TypeContext& ctx, int depth, ConstOperand* result = nullptr);
   // An operator on enumeration values that no walk decided (OperatorCall::Undecided): a template argument's in a
   // declaration, `Value<-S>` of `template<Sign S> Value<-S> negate(const Value<S>&)`, whose walk saw S's type depend on
-  // the template. The operator function the checker's lookup (enumUnaryOperator, enumOperator) finds for the values'
-  // types, a kpp enum's own member one first, run on them: its call's result (none when it is no constant), or nullopt
-  // for the built-in operator, where there is none. Until 2026-12-02 always the built-in one: `-S` of Sign::Positive was
-  // Sign(-1) where C++ calls `constexpr Sign operator-(Sign)`, silently (VerseCompiler's `TIntOrInfinity<-OperandSign>`).
+  // the template. The operator function that the checker chooses for the values' types (Walker::undecidedOperator), a
+  // comparison's rewritten and reversed ones among them, run on them as codegen runs it: its call's result (none when it is
+  // no constant, or where C++ calls the operator ambiguous), or nullopt for the built-in operator.
   std::optional<std::optional<ConstValue>> constUndecidedEnumOperator(P op, const std::vector<ConstValue>& operands, const TypeContext& ctx, int depth);
-  // The same for a comparison (`==`, `!=`, `<`, `>`, `<=`, `>=`, `<=>`) of l and r, of the types lt and rt: the one C++ calls
-  // of its operators, rewritten and reversed ones and the built-in operator, as the walk chooses it (Walker::enumComparison,
-  // chooseEnumComparison), run as codegen runs it; none (no constant) where the choice is C++'s ambiguity. Until 2026-12-13 only
-  // the operators that take the operands as written: `Flag<(O == P0)>` beside `operator==(Plain, Other)` compared them as
-  // integers (language/enum_comparison_in_a_signature_takes_the_rewritten_operators).
-  std::optional<std::optional<ConstValue>> constUndecidedEnumComparison(P op, const ConstValue& l, const ConstValue& r, const Ty* lt, const Ty* rt,
-                                                                        const TypeContext& ctx, int depth);
   // A rewritten comparison's value from result, what its operator== or operator<=> gave ([over.match.oper] 9): `a == b` of a
   // reversed operator== its truth, `a != b` the opposite, a relation `result @ 0` (reversed: `0 @ result`), `a <=> b` of a
   // reversed operator<=> the order turned (`0 <=> result`).
