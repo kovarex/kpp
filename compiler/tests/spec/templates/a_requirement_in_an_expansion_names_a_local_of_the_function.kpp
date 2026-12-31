@@ -1,0 +1,13 @@
+// spec: a nested requirement that an expansion repeats names a local of the function around it, for each element of the pack as for a parameter ([temp.variadic] 5, [basic.scope.block] 1), in a constant's run and at run time
+// factorio: none; until 2026-12-31 the first two values were 222, silently
+struct Tool { i32 a = 0; i32 b = 0; };
+template<typename... Ts> constexpr i32 digits(Ts... t) { i32 r = 0; ((r = r * 10 + t), ...); return r; }
+template<typename... Ts> constexpr i32 local() { Tool n; return digits((requires { requires sizeof(n) + sizeof(Ts) == 12; } ? 1 : 2)...); }
+template<typename... Ts> constexpr i32 param(Tool n) { return digits((requires { requires sizeof(n) + sizeof(Ts) == 12; } ? 1 : 2)...); }
+
+i32 main()
+{
+  constexpr i32 constant = local<i8, i32, i64>();
+  std::println(local<i8, i32, i64>(), " ", constant, " ", param<i8, i32, i64>(Tool()));
+  return 0;
+}
