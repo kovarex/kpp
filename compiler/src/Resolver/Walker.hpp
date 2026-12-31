@@ -1669,7 +1669,7 @@
     bool takesDirectlyAlone(FunctionDecl* constructor, const Ty* of);
     // Whether an object, of type given, narrows to the number part after the conversion function that converts it, one that is
     // not constexpr giving no constant; direct: a direct initialization, which takes an explicit one too.
-    bool convertedNarrows(Expr* e, const Ty* given, const Ty* part, bool direct, std::string& why);
+    bool convertedNarrows(const ListedValue& value, const Ty* part, bool direct, std::string& why);
     // Whether an element of a list narrows to part, itself or what converts it.
     bool elementNarrows(const ListedValue& value, const Ty* part);
 
@@ -2080,9 +2080,11 @@
     // values (a bit-field's: those of its width) unless e is a constant that fits; a pointer to
     // bool. why: what the message says. A value that the evaluator cannot tell is no constant; where the
     // walk may not ask for it, or a template's own parameters may decide it, one that surely is none.
-    // notConstant: e's value is surely none (a conversion function's result that is not constexpr).
+    // notConstant: e's value is surely none (a conversion function's result that is not constexpr). converted: e is an object, and
+    // its conversion function to that type gives the value; direct: an explicit one too.
     // element: e is a pack's pattern, and its value for that element meant.
-    bool narrows(Expr* e, const Ty* from, const Ty* to, std::string& why, bool notConstant = false, size_t element = SIZE_MAX);
+    bool narrows(Expr* e, const Ty* from, const Ty* to, std::string& why, bool notConstant = false, size_t element = SIZE_MAX,
+                 const Ty* converted = nullptr, bool direct = false);
     // The same of an element of a list.
     bool narrowsElement(const ListedValue& value, const Ty* part, std::string& why);
     // An enumerator of an enumeration with a fixed underlying type (written, or an enum class's int), its value just

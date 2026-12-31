@@ -1,0 +1,49 @@
+// spec: a brace initialization from a class object narrows when what its constexpr conversion function gives does ([dcl.init.list] 3.9, 7): a constant that the target cannot hold, a value that is no constant for an object that is none, a floating value for an integer; for a member, a variable, an array's element, a constructor's parameter, a designator, a template's argument and in an instance
+// found 2026-12-31 by comparing with clang: each was cut to its target, silently (`Small{Number{300}}` was 44)
+// error: a_constexpr_conversion_function_s_value_that_narrows_in_braces_is_error.kpp:29: error: a brace initialization narrows 300 (int32) to int8, which cannot hold it ([dcl.init.list] 7), after Number's conversion function: C++ refuses it, a cast says it is meant
+// error: a_constexpr_conversion_function_s_value_that_narrows_in_braces_is_error.kpp:30: error: a brace initialization narrows 300 (int32) to int8, which cannot hold it ([dcl.init.list] 7), after Number's conversion function: C++ refuses it, a cast says it is meant
+// error: a_constexpr_conversion_function_s_value_that_narrows_in_braces_is_error.kpp:31: error: a brace initialization narrows 300 (int32) to int8, which cannot hold it ([dcl.init.list] 7), after Number's conversion function: C++ refuses it, a cast says it is meant
+// error: a_constexpr_conversion_function_s_value_that_narrows_in_braces_is_error.kpp:32: error: a brace initialization narrows int32, which is no constant, to int8 ([dcl.init.list] 7), after Number's conversion function: C++ refuses it, a cast says it is meant
+// error: a_constexpr_conversion_function_s_value_that_narrows_in_braces_is_error.kpp:33: error: a brace initialization narrows int32, which is no constant, to int8 ([dcl.init.list] 7), after Number's conversion function: C++ refuses it, a cast says it is meant
+// error: a_constexpr_conversion_function_s_value_that_narrows_in_braces_is_error.kpp:34: error: a brace initialization narrows 300 (int32) to int8, which cannot hold it ([dcl.init.list] 7), after Number's conversion function: C++ refuses it, a cast says it is meant
+// error: a_constexpr_conversion_function_s_value_that_narrows_in_braces_is_error.kpp:36: error: a brace initialization narrows 300 (int32) to int8, which cannot hold it ([dcl.init.list] 7), after Number's conversion function: C++ refuses it, a cast says it is meant
+// error: a_constexpr_conversion_function_s_value_that_narrows_in_braces_is_error.kpp:37: error: a brace initialization narrows 300 (int32) to int8, which cannot hold it ([dcl.init.list] 7), after Number's conversion function: C++ refuses it, a cast says it is meant
+// error: a_constexpr_conversion_function_s_value_that_narrows_in_braces_is_error.kpp:38: error: a brace initialization narrows 300 (int32) to int8, which cannot hold it ([dcl.init.list] 7), after Number's conversion function: C++ refuses it, a cast says it is meant
+// error: a_constexpr_conversion_function_s_value_that_narrows_in_braces_is_error.kpp:39: error: a brace initialization narrows double to int8 ([dcl.init.list] 7), after Fraction's conversion function: C++ refuses it, a cast says it is meant
+// error: a_constexpr_conversion_function_s_value_that_narrows_in_braces_is_error.kpp:40: error: a brace initialization narrows 16777217 (int32) to float, which cannot hold it ([dcl.init.list] 7), after Number's conversion function: C++ refuses it, a cast says it is meant
+// error: a_constexpr_conversion_function_s_value_that_narrows_in_braces_is_error.kpp:41: error: a brace initialization narrows 2 (int32) to bool, which cannot hold it ([dcl.init.list] 7), after Number's conversion function: C++ refuses it, a cast says it is meant
+// error: a_constexpr_conversion_function_s_value_that_narrows_in_braces_is_error.kpp:42: error: the template argument for small's S: a brace initialization narrows 300 (int32) to int8, which cannot hold it ([dcl.init.list] 7), after Number's conversion function: C++ refuses it, a cast says it is meant
+struct Small { i8 v = 0; };
+struct Real { f32 x = 0; };
+struct Flag { bool on = false; };
+struct Pair { i8 cells[2]; };
+struct Number { i32 v; constexpr implicit operator i32() const { return this.v; } };
+struct Fraction { f64 v; constexpr implicit operator f64() const { return this.v; } };
+struct Made { i32 v; constexpr implicit Made(i8 v) : v(v) {} };
+constexpr Number NUMBER{300};
+constexpr Number make(i32 n) { return Number{n}; }
+template<Small S> i32 small() { return S.v; }
+
+i32 of(Number parameter)
+{
+  i32 sum = Small{Number{300}}.v;
+  sum += Small{NUMBER}.v;
+  sum += Small{make(300)}.v;
+  sum += Small{parameter}.v;
+  sum += Small{Number{parameter.v}}.v;
+  i8 variable{Number{300}};
+  sum += variable;
+  sum += Pair{Number{1}, Number{300}}.cells[1];
+  sum += Made{Number{300}}.v;
+  sum += Small{.v = Number{300}}.v;
+  sum += Small{Fraction{1.0}}.v;
+  sum += i32(Real{Number{16777217}}.x);
+  sum += Flag{Number{2}}.on ? 1 : 0;
+  sum += small<{Number{300}}>();
+  return sum;
+}
+
+i32 main()
+{
+  return of(Number{300});
+}

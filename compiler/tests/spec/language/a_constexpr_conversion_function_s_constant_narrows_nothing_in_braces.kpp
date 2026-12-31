@@ -1,0 +1,52 @@
+// spec: what a constexpr conversion function gives for a constant object is a constant in braces ([dcl.init.list] 7): one that the target holds narrows nothing, in a template, an instance, a generic lambda, a for constexpr, a requirement and a constant, and one that it does not hold leaves a requirement unmet and an overload no candidate
+// found 2026-12-31 by comparing with clang: the requirements of the last two were met, silently (the fourth line was `true true 1 1`)
+struct Small { i8 v = 0; };
+struct Real { f32 x = 0; };
+struct Flag { bool on = false; };
+struct Pair { i8 cells[2]; };
+struct Number { i32 v; constexpr implicit operator i32() const { return this.v; } };
+struct Fraction { f64 v; constexpr implicit operator f64() const { return this.v; } };
+struct Asked { i32 v; constexpr operator i32() const { return this.v; } };
+struct Any { template<typename T> constexpr implicit operator T() const { return T(5); } };
+struct Made { i32 v; constexpr implicit Made(i8 v) : v(v) {} };
+struct Fits { static constexpr i32 N = 5; };
+struct Over { static constexpr i32 N = 300; };
+
+constexpr Number NUMBER{7};
+constexpr Number make(i32 n) { return Number{n}; }
+template<i32 N> i32 inInstance() { return Small{Number{N}}.v; }
+template<Small S> i32 small() { return S.v; }
+template<i32... Ns> i32 each()
+{
+  i32 sum = 0;
+  for (i8 v : {i8{Number{Ns}}...})
+    sum += v;
+  return sum;
+}
+template<Number... Ns> i32 objects() { return (0 + ... + Small{Ns}.v); }
+template<typename... Ts> i64 wide(Ts... values)
+{
+  i64 all[] = {values...};
+  return all[0] + all[1];
+}
+template<typename T> constexpr bool FORMS = requires { Small{Number{T::N}}; };
+template<typename T> auto chosen(T) -> decltype(Small{Number{T::N}}, 1) { return 1; }
+i32 chosen(...) { return 2; }
+
+i32 main()
+{
+  constexpr Number local{3};
+  Number variable{300};
+  std::println(Small{Number{3}}.v, " ", Small{NUMBER}.v, " ", Small{local}.v, " ", Small{make(4)}.v, " ", Small{.v = Number{-128}}.v, " ", Small{Any{}}.v);
+  std::println(Real{Number{3}}.x, " ", Real{Fraction{0.1}}.x, " ", Flag{Number{1}}.on, " ", Pair{Number{1}, Number{2}}.cells[1], " ", Made{Number{6}}.v);
+  std::println(i64{variable}, " ", i32{variable}, " ", f64{Fraction{0.5}}, " ", i8(i32(variable)), " ", i32{Asked{8}});
+  std::println(FORMS<Fits>, " ", FORMS<Over>, " ", chosen(Fits()), " ", chosen(Over()));
+  std::println(inInstance<9>(), " ", small<{Number{10}}>(), " ", each<1, 2, 3>(), " ", objects<Number{4}, Number{5}>(), " ", wide(Number{1}, Number{2}));
+  auto generic = [](auto n) { return Small{Number{decltype(n)::N}}.v; };
+  i32 sum = generic(Fits());
+  for constexpr (auto m : members(Pair))
+    sum += Small{Number{i32(sizeof(m.type))}}.v;
+  static_assert(Small{Number{100}}.v == 100);
+  std::println(sum);
+  return 0;
+}

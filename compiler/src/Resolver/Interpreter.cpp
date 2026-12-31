@@ -5317,9 +5317,9 @@ auto GlobalScope::Impl::constScalarFrom(const ConstObject& o, const Ty* t, int d
   return constAsDeclared(r->value, t ? t : to); // (then the standard conversion to it)
 }
 
-auto GlobalScope::Impl::constConversionOf(const ConstValue& object, const Ty* t, int depth) -> std::optional<ConstValue>
+auto GlobalScope::Impl::constConversionOf(const ConstValue& object, const Ty* t, int depth, bool direct) -> std::optional<ConstValue>
 {
-  return constScalarFrom(ConstObject{object, std::nullopt, constReferredPlace(object, depth)}, t, depth, false, false, true);
+  return constScalarFrom(ConstObject{object, std::nullopt, constReferredPlace(object, depth)}, t, depth, direct, direct, true);
 }
 
 auto GlobalScope::Impl::constMayBeObject(Expr* e) -> bool

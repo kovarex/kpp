@@ -1,0 +1,22 @@
+// spec: a brace initialization from a class object whose constexpr conversion function gives a value that narrows for an instance's arguments is that instance's error ([dcl.init.list] 7), for each of a pack too
+// found 2026-12-31 by comparing with clang: each was cut to its target, silently
+// error: a_constexpr_conversion_function_s_value_that_narrows_in_braces_in_an_instance_is_error.kpp:9: error: a brace initialization narrows 300 (int32) to int8, which cannot hold it ([dcl.init.list] 7), after Number's conversion function: C++ refuses it, a cast says it is meant (in N = 300)
+// error: a_constexpr_conversion_function_s_value_that_narrows_in_braces_in_an_instance_is_error.kpp:10: error: a brace initialization narrows int32, which is no constant, to int8 ([dcl.init.list] 7), after Number's conversion function: C++ refuses it, a cast says it is meant (in T = Number)
+// error: a_constexpr_conversion_function_s_value_that_narrows_in_braces_in_an_instance_is_error.kpp:11: error: a brace initialization narrows 301 (int32) to int8, which cannot hold it ([dcl.init.list] 7), after Number's conversion function: C++ refuses it, a cast says it is meant (in Ns = Number{1}, Number{301})
+// error: a_constexpr_conversion_function_s_value_that_narrows_in_braces_in_an_instance_is_error.kpp:14: error: a brace initialization narrows int32, which is no constant, to int8 ([dcl.init.list] 7), after Number's conversion function: C++ refuses it, a cast says it is meant (in Ts = Number, Number)
+struct Small { i8 v = 0; };
+struct Number { i32 v; constexpr implicit operator i32() const { return this.v; } };
+template<i32 N> i32 value() { return Small{Number{N}}.v; }
+template<typename T> i32 parameter(T value) { return Small{value}.v; }
+template<Number... Ns> i32 each() { return (0 + ... + Small{Ns}.v); }
+template<typename... Ts> i32 listed(Ts... values)
+{
+  i8 all[] = {values...};
+  return all[0];
+}
+
+i32 main()
+{
+  i32 sum = value<5>() + each<Number{5}>() + parameter(i8(5)) + listed(i8(1), i8(2));
+  return sum + value<300>() + each<Number{1}, Number{301}>() + parameter(Number{5}) + listed(Number{5}, Number{6});
+}

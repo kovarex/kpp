@@ -750,7 +750,7 @@
                                             bool asReturned = false);
   // What an object of a class gives a converted constant expression of the scalar type t ([expr.const] 10): the result of its conversion
   // function, of that function's type, so that whoever converts it to t sees whether it narrows.
-  std::optional<ConstValue> constConversionOf(const ConstValue& object, const Ty* t, int depth);
+  std::optional<ConstValue> constConversionOf(const ConstValue& object, const Ty* t, int depth, bool direct = false);
   // Whether e may give an object of a class: the walk typed it so, or, in code that is typed for each instance, not at all.
   bool constMayBeObject(Expr* e);
   // What e gives, evaluated once: an object of a class as constGivenObject gives it, else e's value alone.

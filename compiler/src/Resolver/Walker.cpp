@@ -11210,7 +11210,7 @@ auto GlobalScope::Impl::Walker::listInitializationRefused(const Ty* t, Span<Expr
     {
       // By its conversion function, an explicit one too in a direct-list-initialization, whose result narrows no more than any
       // other value ([dcl.init.list] 3.9)
-      if (convertedNarrows(from[0], given[0], k, depth == 0, why) || (depth > 0 && impl.conversionRank(given[0], k, 0) >= NotViable))
+      if (convertedNarrows(values.at(0), k, depth == 0, why) || (depth > 0 && impl.conversionRank(given[0], k, 0) >= NotViable))
         return true;
       if (depth > 0 || !impl.classDefinition(g) || hasUnknownBase(g))
         return false;
@@ -11385,7 +11385,7 @@ auto GlobalScope::Impl::Walker::elementRefused(const ListedValue& value, const T
 auto GlobalScope::Impl::Walker::elementNarrows(const ListedValue& value, const Ty* part) -> bool
 {
   std::string why;
-  return narrowsElement(value, part, why) || convertedNarrows(value.from, value.type, part, false, why);
+  return narrowsElement(value, part, why) || convertedNarrows(value, part, false, why);
 }
 
 auto GlobalScope::Impl::Walker::ListedValues::at(size_t i) const -> ListedValue
@@ -11404,8 +11404,10 @@ auto GlobalScope::Impl::Walker::takesDirectlyAlone(FunctionDecl* constructor, co
   return impl.isExplicit(constructor, s.empty() ? nullptr : &s);
 }
 
-auto GlobalScope::Impl::Walker::convertedNarrows(Expr* e, const Ty* given, const Ty* part, bool direct, std::string& why) -> bool
+auto GlobalScope::Impl::Walker::convertedNarrows(const ListedValue& value, const Ty* part, bool direct, std::string& why) -> bool
 {
+  Expr* const e = value.from;
+  const Ty* const given = value.type;
   const Ty* object = types.unqualified(types.stripRef(given));
   const Ty* p = types.unqualified(types.stripRef(part));
   if (!e || object->kind != TyKind::Class || object->isBraceList() || (!p->isArithmetic() && p->kind != TyKind::Enum))
@@ -11414,7 +11416,16 @@ auto GlobalScope::Impl::Walker::convertedNarrows(Expr* e, const Ty* given, const
   const std::vector<Impl::ConversionFunction> functions =
     impl.conversionFunctions(impl.conversionObject(given), p, GlobalScope::ConversionKind::ToType, direct, direct);
   const Impl::ConversionFunction* function = impl.bestConversion(functions, ambiguous);
-  return function && !ambiguous && !(function->f->flags & DF_Constexpr) && narrows(e, function->result, part, why, true);
+  if (!function || ambiguous)
+    return false;
+  if (!(function->f->flags & DF_Constexpr))
+    return narrows(e, function->result, part, why, true);
+  // (Until 2026-12-31 nothing asked what a constexpr one gives: `Small{Big{300}}` of an i8 member was 44, silently.)
+  if (!e->ty || (e->ty->kind != TyKind::Pack && !value.expanded))
+    return narrows(e, function->result, part, why, false, SIZE_MAX, p, direct);
+  Expr* pattern = packPattern(e);
+  const bool told = value.element != SIZE_MAX;
+  return (told || surelyNotConstant(pattern)) && narrows(pattern, function->result, part, why, !told, value.element, p, direct);
 }
 
 auto GlobalScope::Impl::Walker::listedValues(Span<Expr*> elements, size_t step) -> std::vector<ListedValues>
@@ -13992,7 +14003,7 @@ auto GlobalScope::Impl::Walker::surelyNotConstant(const Expr* e, int depth) -> b
 }
 
 auto GlobalScope::Impl::Walker::narrows(Expr* e, const Ty* from, const Ty* to, std::string& why, bool notConstant,
-                                        size_t element) -> bool
+                                        size_t element, const Ty* converted, bool direct) -> bool
 {
   const Ty* f = from ? types.unqualified(types.decay(from)) : nullptr; // (a function, an array and text convert as pointers: `bool b{twice}`)
   const Ty* t = to ? types.unqualified(types.stripRef(to)) : nullptr;
@@ -14091,6 +14102,8 @@ auto GlobalScope::Impl::Walker::narrows(Expr* e, const Ty* from, const Ty* to, s
   std::optional<ConstValue> v = (probesSharedNodes() && !literal) || notConstant ? std::nullopt
                                 : element == SIZE_MAX                             ? impl.constValue(bare, ctx())
                                                                                   : impl.constElement(bare, ctx(), element);
+  if (v && converted)
+    v = impl.constConversionOf(*v, converted, 0, direct);
   Impl::constWhy() = savedWhy;
   if (!v || !v->isScalar())
   {
@@ -14324,7 +14337,7 @@ auto GlobalScope::Impl::Walker::checkElementNarrowing(const ListedValue& value, 
   // A class object converting to a scalar target: the conversion function's result narrowed after it, a function
   // that is not constexpr giving no constant (`int&& x = {a};` with `operator unsigned()`, clang's error; until
   // 2026-11-08 built). (None converts it: another check's error.)
-  if (convertedNarrows(e, type, target, direct, why))
+  if (convertedNarrows(value, target, direct, why))
     reportCheck(e->token, "a brace initialization narrows " + why + " ([dcl.init.list] 7), after " +
                               types.toString(types.unqualified(types.stripRef(type)), &impl.symbols) +
                               "'s conversion function: C++ refuses it, a cast says it is meant");
