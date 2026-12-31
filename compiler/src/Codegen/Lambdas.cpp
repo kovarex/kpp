@@ -916,7 +916,17 @@ auto codegen::Emitter::resetFunctionState() -> void
   recursionDepth = 0;
 }
 
-auto codegen::Emitter::functionText(std::string header) -> std::string
+auto codegen::Emitter::takeDefinitionText() -> std::string
+{
+  // (taken: a definition that is emitted while this one is written has a buffer of its own; a very large one is not kept)
+  std::string text = std::exchange(definitionText, std::string());
+  if (text.capacity() > (size_t(1) << 20))
+    return std::string();
+  text.clear();
+  return text;
+}
+
+auto codegen::Emitter::functionText(std::string header) -> const std::string&
 {
   if (!targetFeatures.empty())
   {
@@ -937,8 +947,9 @@ auto codegen::Emitter::functionText(std::string header) -> std::string
     header.insert(header.rfind("{\nentry:"), "personality ptr " + personality() + " ");
   if (size_t line = debugFile ? lineOf(debugAt, debugFile) : 0)
     return debugLines(header, line);
-  append(header, allocas, fn, ehBlocks, "}\n\n");
-  return header;
+  std::string text = takeDefinitionText();
+  append(text, header, allocas, fn, ehBlocks, "}\n\n");
+  return definitionText = std::move(text);
 }
 
 auto codegen::Emitter::closureWriterOf(const Ty* t) -> ClosureWriter

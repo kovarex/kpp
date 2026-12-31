@@ -49,7 +49,8 @@
     // block the code being emitted is in; debugLines makes them metadata.
     struct DebugVariable
     {
-      std::string address, name, type;
+      std::string address, name;
+      std::string_view type; // (Emitter::debugType's text)
       size_t line = 0;
       uint32_t block = 0, arg = 0;
       bool artificial = false;

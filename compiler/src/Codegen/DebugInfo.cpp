@@ -94,45 +94,52 @@ auto codegen::Emitter::debugAskedThisGeneration() -> void
 
 auto codegen::Emitter::forgetDebugAsks() -> void
 {
-  std::unordered_map<const Ty*, std::string>().swap(debugTypesAsked);
-  std::unordered_map<const Ty*, std::string>().swap(debugObjectPointersAsked);
-  std::unordered_map<const ParsedFile*, std::string>().swap(debugFilesAsked);
+  debugTypesAsked = {};
+  debugObjectPointersAsked = {};
+  debugFilesAsked = {};
   debugAskedGeneration = UINT32_MAX;
 }
 
-auto codegen::Emitter::debugType(const Ty* t) -> std::string
+auto codegen::Emitter::debugType(const Ty* t) -> const std::string&
 {
   debugAskedThisGeneration();
   if (auto asked = debugTypesAsked.find(t); asked != debugTypesAsked.end())
-    return asked->second;
+    return *asked->second;
+  if (const std::string* known = sh.debugTypesAsked.find(t, sh.debugGeneration))
+    return *(debugTypesAsked[t] = known);
+  auto answer = [&](std::string placeholder) -> const std::string&
+  { return *(debugTypesAsked[t] = sh.debugTypesAsked.keep(t, sh.debugGeneration, std::move(placeholder))); };
   std::string spelling = irString(t);
   uint64_t key = 14695981039346656037ull;
   for (unsigned char c : spelling)
     key = (key ^ c) * 1099511628211ull;
-  std::string placeholder = debugTypePlaceholder(key);
   bool isClass = (t->kind == TyKind::Class || t->kind == TyKind::Lambda) && !t->isConst && !t->isVolatile;
   Shared::DebugTypeShard& shard = sh.debugTypeShard(key);
+  bool made = false; // (made, or being made: a type that names itself goes through a pointer)
   {
     std::lock_guard lock(shard.mutex);
     auto [it, isNew] = shard.types.try_emplace(key);
-    if (!isNew && it->second.generation == sh.debugGeneration)
-      return debugTypesAsked[t] = placeholder; // (made, or being made: a type that names itself goes through a pointer)
+    made = !isNew && it->second.generation == sh.debugGeneration;
     it->second.generation = sh.debugGeneration;
-    if (isClass)
+    if (isClass && !made)
       shard.classesNamed.push_back(key);
   }
+  if (made)
+    return answer(debugTypePlaceholder(key));
   std::string text = debugTypeText(t, spelling);
   const Ty* element = t;
   while (element->kind == TyKind::Array)
     element = element->inner;
-  std::lock_guard lock(shard.mutex);
-  Shared::DebugTypeText& made = shard.types[key];
-  made.text = std::move(text);
-  if (t->kind == TyKind::Array && element->kind == TyKind::Class)
-    shard.arrays[key] = t;
-  if (const Ty* before = std::exchange(made.type, isClass ? t : nullptr); before && before != made.type)
-    sh.debugClassRetyped = true;
-  return debugTypesAsked[t] = placeholder;
+  {
+    std::lock_guard lock(shard.mutex);
+    Shared::DebugTypeText& entry = shard.types[key];
+    entry.text = std::move(text);
+    if (t->kind == TyKind::Array && element->kind == TyKind::Class)
+      shard.arrays[key] = t;
+    if (const Ty* before = std::exchange(entry.type, isClass ? t : nullptr); before && before != entry.type)
+      sh.debugClassRetyped = true;
+  }
+  return answer(debugTypePlaceholder(key));
 }
 
 auto codegen::Emitter::debugSharedNode(const std::string& spelling, const std::function<std::string()>& make) -> std::string
@@ -157,25 +164,31 @@ auto codegen::Emitter::debugSharedNode(const std::string& spelling, const std::f
   return placeholder;
 }
 
-auto codegen::Emitter::debugFileNode(const ParsedFile* file) -> std::string
+auto codegen::Emitter::debugFileNode(const ParsedFile* file) -> const std::string&
 {
-  const std::string& node = debugFileOf(file);
   if (!sh.fullDebugInfo)
-    return node; // (a build of line tables alone appends no shared nodes)
+    return debugFileOf(file); // (a build of line tables alone appends no shared nodes)
   debugAskedThisGeneration();
   if (auto asked = debugFilesAsked.find(file); asked != debugFilesAsked.end())
-    return asked->second;
-  return debugFilesAsked[file] = debugSharedNode("file " + node, [&] { return debugId(0) + " = " + node + "\n"; });
+    return *asked->second;
+  if (const std::string* known = sh.debugFilesAsked.find(file, sh.debugGeneration))
+    return *(debugFilesAsked[file] = known);
+  const std::string& node = debugFileOf(file);
+  return *(debugFilesAsked[file] = sh.debugFilesAsked.keep(file, sh.debugGeneration,
+                                                          debugSharedNode("file " + node, [&] { return debugId(0) + " = " + node + "\n"; })));
 }
 
-auto codegen::Emitter::debugObjectPointer(const Ty* cls) -> std::string
+auto codegen::Emitter::debugObjectPointer(const Ty* cls) -> const std::string&
 {
   debugAskedThisGeneration();
   if (auto asked = debugObjectPointersAsked.find(cls); asked != debugObjectPointersAsked.end())
-    return asked->second;
-  std::string pointee = debugType(cls);
-  return debugObjectPointersAsked[cls] = debugSharedNode("object pointer " + irString(cls), [&]
+    return *asked->second;
+  if (const std::string* known = sh.debugObjectPointersAsked.find(cls, sh.debugGeneration))
+    return *(debugObjectPointersAsked[cls] = known);
+  const std::string& pointee = debugType(cls);
+  std::string placeholder = debugSharedNode("object pointer " + irString(cls), [&]
   { return debugId(0) + " = !DIDerivedType(tag: DW_TAG_pointer_type, baseType: " + pointee + ", size: 64, flags: DIFlagArtificial | DIFlagObjectPointer)\n"; });
+  return *(debugObjectPointersAsked[cls] = sh.debugObjectPointersAsked.keep(cls, sh.debugGeneration, std::move(placeholder)));
 }
 
 auto codegen::Emitter::debuggerTypeName(std::string name) -> std::string
@@ -1065,7 +1078,7 @@ auto codegen::Emitter::onEmittersInChunks(size_t count, const std::function<void
       std::rethrow_exception(e);
 }
 
-auto codegen::Emitter::debugLines(std::string header, size_t declLine) -> std::string
+auto codegen::Emitter::debugLines(std::string header, size_t declLine) -> const std::string&
 {
   size_t name = header.find('@');
   size_t nameEnd = header[name + 1] == '"' ? header.find('"', name + 2) + 1 : header.find('(', name);
@@ -1075,35 +1088,37 @@ auto codegen::Emitter::debugLines(std::string header, size_t declLine) -> std::s
   if (respelled)
     spName = spelledName.substr(2, spelledName.size() - 3);
   header.insert(header.rfind("{\nentry:"), "!dbg " + debugId(0) + " ");
-  std::string out = std::move(header);
-  out.reserve(out.size() + (allocas.size() + fn.size() + ehBlocks.size()) * 5 / 4);
+  std::string out = takeDefinitionText();
+  out.reserve(header.size() + (allocas.size() + fn.size() + ehBlocks.size()) * 5 / 4);
+  out += header;
   bool variables = !debugBlocks.empty() || !debugVariables.empty();
   const uint32_t blocksBase = 1, variablesBase = 2 + uint32_t(debugBlocks.size()); // (1 unused: the file's node was there)
   const uint32_t firstLocation = variables ? variablesBase + uint32_t(debugVariables.size()) : 1;
   auto scope = [&](uint32_t block) { return debugId(block ? blocksBase + block : 0); };
   std::vector<std::pair<size_t, uint32_t>> locations; // id - firstLocation -> its line and block
-  std::map<std::pair<size_t, uint32_t>, uint32_t> ids;
+  FlatMap<uint64_t, uint32_t> ids;                    // (by the line and, in the low half, the block)
+  locations.reserve(16);
+  ids.reserve(16);
   std::pair<size_t, uint32_t> current{declLine, 0};
-  std::string currentRef;
   auto idFor = [&](std::pair<size_t, uint32_t> location)
   {
-    auto [it, isNew] = ids.emplace(location, firstLocation + uint32_t(ids.size()));
+    auto [it, isNew] = ids.try_emplace(uint64_t(location.first) << 32 | location.second, firstLocation + uint32_t(ids.size()));
     if (isNew)
       locations.push_back(location);
     return it->second;
   };
-  currentRef = ", !dbg " + debugId(idFor(current));
+  std::string currentRef = ", !dbg " + debugId(idFor(current));
+  const size_t refId = currentRef.size() - debugId(0).size();
   // A variable's declaration, located at its own line and in its block: after the allocas, or for
   // one whose address an instruction of the body computes (a capture's field), before the
   // instruction after that one (a record goes before an instruction).
   auto declare = [&](size_t i)
   {
     const DebugVariable& v = debugVariables[i];
-    std::string expression = v.indirect ? "DW_OP_deref" : "";
+    append(out, "    #dbg_declare(ptr ", v.address, ", ", debugId(variablesBase + uint32_t(i)), ", !DIExpression(", v.indirect ? "DW_OP_deref" : "");
     if (v.offset)
-      append(expression, (expression.empty() ? "" : ", "), std::string("DW_OP_plus_uconst, "), decimal(v.offset));
-    return "    #dbg_declare(ptr " + v.address + ", " + debugId(variablesBase + uint32_t(i)) + ", !DIExpression(" + expression + "), " +
-           debugId(idFor({v.line ? v.line : declLine, v.block})) + ")\n";
+      append(out, v.indirect ? ", " : "", "DW_OP_plus_uconst, ", decimal(v.offset));
+    append(out, "), ", debugId(idFor({v.line ? v.line : declLine, v.block})), ")\n");
   };
   std::vector<size_t> defined, pending;
   for (size_t i = 0; i < debugVariables.size(); ++i)
@@ -1121,15 +1136,14 @@ auto codegen::Emitter::debugLines(std::string header, size_t declLine) -> std::s
       pos = end + 1;
       if (l.starts_with("  ;@"))
       {
-        std::string marker(l.substr(4));
-        char* rest = nullptr;
-        std::pair<size_t, uint32_t> location{strtoull(marker.c_str(), &rest, 10), 0};
-        if (rest && *rest == ':')
-          location.second = uint32_t(strtoul(rest + 1, nullptr, 10));
+        std::pair<size_t, uint32_t> location{0, 0};
+        const char* const last = l.data() + l.size();
+        if (const char* rest = std::from_chars(l.data() + 4, last, location.first).ptr; rest < last && *rest == ':')
+          std::from_chars(rest + 1, last, location.second);
         if (location != current)
         {
           current = location;
-          currentRef = ", !dbg " + debugId(idFor(location));
+          currentRef.replace(refId, std::string::npos, debugId(idFor(location)));
         }
         continue;
       }
@@ -1137,7 +1151,7 @@ auto codegen::Emitter::debugLines(std::string header, size_t declLine) -> std::s
       if (instruction && !pending.empty())
       {
         for (size_t i : pending)
-          out += declare(i);
+          declare(i);
         pending.clear();
       }
       out.append(l);
@@ -1153,10 +1167,10 @@ auto codegen::Emitter::debugLines(std::string header, size_t declLine) -> std::s
     if (part == &allocas)
       for (size_t i = 0; i < debugVariables.size(); ++i)
         if (!debugVariables[i].defined)
-          out += declare(i);
+          declare(i);
   }
   out += "}\n";
-  const std::string file = debugFileNode(debugFile);
+  const std::string& file = debugFileNode(debugFile);
   // A member function (one with `this`, its artificial first parameter) is its class's, as clang
   // declares one for CodeView: its scope the class's composite, its name without the class's, its type
   // a DISubroutineType whose first parameter is the object pointer (DIFlagArtificial |
@@ -1249,7 +1263,7 @@ auto codegen::Emitter::debugLines(std::string header, size_t declLine) -> std::s
   for (size_t k = 0; k < locations.size(); ++k)
     append(out, debugId(firstLocation + uint32_t(k)), " = !DILocation(line: ", decimal(locations[k].first), ", scope: ", scope(locations[k].second), ")\n");
   out += '\n';
-  return out;
+  return definitionText = std::move(out);
 }
 
 auto codegen::Emitter::generatedDestructorLine(const Ty* t, ClassDecl** written) -> size_t

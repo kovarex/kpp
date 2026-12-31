@@ -33,7 +33,7 @@
     // --debug-info with variables: the placeholder of type t's metadata, made the first time any
     // emitter names the type (Shared::debugTypeShards). Its key is its IR spelling's hash (irString tells
     // every type apart: a class's path, its template's arguments, where a local class is declared).
-    std::string debugType(const Ty* t);
+    const std::string& debugType(const Ty* t);
 
     // --debug-info with variables: a node shared like a type's (its placeholder, Shared::debugTypeShards),
     // made once a build by its spelling (make gives its text, node 0 the node), each module that names
@@ -43,20 +43,21 @@
     // the file names (until 2026-11-07 each definition wrote the file twice in its DISubprogram and once
     // more as a node of its own: 74 MB of the game's 662 MB of debug metadata); otherwise the node itself,
     // written where it is named (debugFileOf).
-    std::string debugFileNode(const ParsedFile* file);
+    const std::string& debugFileNode(const ParsedFile* file);
     // The object pointer type of class cls's member functions (`this`, DIFlagArtificial |
     // DIFlagObjectPointer), shared: one node for every function of cls (until 2026-11-07 one per
     // member function declaration and definition, 529,000 nodes and 75 MB of the game's debug metadata).
-    std::string debugObjectPointer(const Ty* cls);
+    const std::string& debugObjectPointer(const Ty* cls);
     // What this emitter asked for in the build's generation of Shared::debugTypeShards (debugGeneration): each
-    // type's placeholder by its type, each object pointer's by its class, each file node's by its file.
+    // type's placeholder by its type, each object pointer's by its class, each file node's by its file (the texts
+    // are Shared::debugTypesAsked's and its kin's, which one emitter's first ask makes for all).
     // Asked again, the answer is here, without the spelling, its hash or the shared lock that every
     // emitter's other work takes too: debugType alone was asked millions of times in the game's debug
     // build (each variable, and each member function's class, result and parameters in homeDebugClasses).
     // The answers are the same either way: a placeholder depends on the spelling alone, and each is made
     // once a generation, by whichever emitter asks first.
-    std::unordered_map<const Ty*, std::string> debugTypesAsked, debugObjectPointersAsked;
-    std::unordered_map<const ParsedFile*, std::string> debugFilesAsked;
+    FlatMap<const Ty*, const std::string*> debugTypesAsked, debugObjectPointersAsked;
+    FlatMap<const ParsedFile*, const std::string*> debugFilesAsked;
     uint32_t debugAskedGeneration = UINT32_MAX;
     void debugAskedThisGeneration();
     // Frees the answers above once a build is done: a kept session's next build is a new generation, whose first ask clears
@@ -193,7 +194,7 @@
     // allocas a #dbg_declare gives each variable its address. Ids: 0 the DISubprogram; with blocks or
     // variables 1 unused (the file's node is shared then: debugFileNode), then the blocks
     // (DILexicalBlock), then the variables (DILocalVariable, their types by placeholder); then the locations.
-    std::string debugLines(std::string header, size_t declLine);
+    const std::string& debugLines(std::string header, size_t declLine);
 
     // A class's generated destructor (destructorThunk's helper) in the debug information: named as the destructor the
     // class does not declare (`game::Crate::~Crate()`), a function of no class at the class's line, where every

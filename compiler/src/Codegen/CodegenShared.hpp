@@ -172,6 +172,8 @@ namespace codegen
 #include "NameSet.hpp"
 
 #include "FinalAnswers.hpp"
+
+#include "DebugAsks.hpp"
   // A defined global as its uses name it (Emitter::globalFor): its IR name, and the function that
   // builds a thread_local one per thread (empty for any other global).
   struct GlobalAnswer
@@ -1196,6 +1198,14 @@ namespace codegen
       const DebugTypeShard& shard = debugTypeShards[(key * 0x9E3779B97F4A7C15ull) >> 58];
       auto it = shard.types.find(key);
       return it == shard.types.end() ? nullptr : &it->second;
+    }
+    // What the emitters asked for in this build's generation, for one another.
+    DebugAsks debugTypesAsked, debugObjectPointersAsked, debugFilesAsked;
+    void forgetDebugAsks()
+    {
+      debugTypesAsked.clear();
+      debugObjectPointersAsked.clear();
+      debugFilesAsked.clear();
     }
     // The classes that have a definition (homeDebugClasses alone changes one), kept with the entries
     // across a compile server's builds.

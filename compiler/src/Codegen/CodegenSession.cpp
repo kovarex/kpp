@@ -2799,6 +2799,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
       {
         for (const std::unique_ptr<Emitter>& em : emitters)
           em->forgetDebugAsks();
+        shared->forgetDebugAsks();
         session->shared = std::move(shared);
         session->emitters = std::move(emitters);
         *keep = std::move(session);
@@ -4249,6 +4250,8 @@ CodegenResult rebuildLLVM(CodegenSession& session, const std::vector<FunctionDec
   }
   for (const std::unique_ptr<Emitter>& em : session.emitters)
     em->forgetDebugAsks();
+  if (session.shared)
+    session.shared->forgetDebugAsks();
   // The classes every module defines (the session's, made again by homeDebugClasses when this
   // build named a class), whatever path the rebuild took: one place, so that no return of it
   // gives the natvis an empty list. (A build from scratch's homeDebugClasses fills its result.)

@@ -147,7 +147,10 @@
     void resetFunctionState();
 
     // A function's definition text: the personality and the cleanup pads when it uses exceptions.
-    std::string functionText(std::string header);
+    // (kept until the next function's: every definition is written in one buffer, whose room stays, and copied from it at its size)
+    const std::string& functionText(std::string header);
+    std::string definitionText;
+    std::string takeDefinitionText();
 
     // Emits the lambda's function while another function is being emitted: the enclosing
     // function's state is saved and restored around it. callTy: the operator's type (parameters
