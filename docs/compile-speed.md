@@ -124,6 +124,14 @@ Whether a function is trivial depends on its body alone, so the IR stays determi
 evaluated once, in order, a reference parameter bound to its argument's address. A trivial callee has no lines
 of its own in a debugger ([debugging.md](debugging.md)); `--no-inline` keeps every call.
 
+### Copies and zeroes in a debug build
+
+A struct or an array is copied with `llvm.memcpy` and zeroed with `llvm.memset`, their size written as a number. LLVM's
+-O0 instruction selector copies up to 32 bytes with moves where the size is a number and calls `memcpy` for a constant
+expression of any value; `memset` it always calls. So an unoptimized build (a debug build without `--optimize`, or any
+with `--no-optimize`) zeroes up to 32 bytes with stores of integers, and only a larger object costs a call. TPDE calls
+`memcpy` for every copy.
+
 ### Codegen
 
 Codegen writes LLVM IR as text on every thread (`--codegen-threads N`, `-j`'s by default), level by level:

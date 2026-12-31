@@ -2702,6 +2702,7 @@ static CodegenResult generate(std::vector<std::unique_ptr<ParsedFile>>& files, G
   auto shared = std::make_unique<Shared>(result);
   Shared& sh = *shared;
   sh.debug = debug;
+  sh.optimize = optimize;
   sh.stubMissing = despiteErrors && stubMissing;
   sh.despiteErrors = despiteErrors;
   if (target)

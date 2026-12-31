@@ -77,11 +77,13 @@
     const Ty* enumUnderlying(const Ty* t);
     const Ty* enumUnderlying(Decl* d); // (one that is no instance's)
 
-    // Zeroes an object of type t at addr (value initialization): a struct or an array with a memset of
-    // its size, anything else with a store. The instruction selector splits `store [1048576 x i8]
-    // zeroinitializer` into a node per element and crashed on a member `char buffer[1 << 20]`
-    // (BufferedReadStream); the size is LLVM's own (`getelementptr (T, ptr null, i32 1)`).
+    // Zeroes an object of type t at addr (value initialization): a struct or an array by zeroBytes,
+    // anything else with a store. The instruction selector splits `store [1048576 x i8] zeroinitializer`
+    // into a node per element and crashed on a member `char buffer[1 << 20]` (BufferedReadStream).
     void storeZero(const Ty* t, const std::string& addr, Node* at);
+    // Zeroes size bytes at addr: a memset, or in an unoptimized build up to 32 bytes with stores of integers, as
+    // LLVM's -O0 instruction selector makes a call of every memset, however small.
+    void zeroBytes(const std::string& addr, uint64_t size);
 
     // A pointer to a data member (not to a member function), whose null is -1, not zero bytes.
     bool isDataMemberPointer(const Ty* t);
@@ -98,6 +100,8 @@
     // Copies the bytes of an object of type t from src to dst: a struct or an array with a memcpy of
     // its size, anything else with a load and a store. A struct loaded as one value crashed the
     // instruction selector as storeZero's did (minizip's `*zi = ziinit;`, a struct holding a 64 KB
-    // buffer). src and dst are the same object or apart (`*p = *p`), as memcpy allows.
+    // buffer). src and dst are the same object or apart (`*p = *p`), as memcpy allows. The size is a number,
+    // not the constant expression `getelementptr (T, ptr null, i32 1)`: LLVM's -O0 instruction selector copies
+    // up to 32 bytes with moves where it is one, and calls memcpy for any other.
     void copyBytes(const std::string& dst, const std::string& src, const Ty* t, Node* at);
 

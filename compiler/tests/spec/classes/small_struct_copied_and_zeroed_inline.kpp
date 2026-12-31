@@ -1,0 +1,72 @@
+// spec: copying a struct copies its bytes and value-initializing one zeroes them, and neither touches the bytes beside it, for sizes a debug build does with moves in place (up to 32 bytes: 1, 2, 3, 7, 8, 12, 16, 31, 32) and those it calls memcpy and memset for (33, 40). tests\smallcopies.ps1 checks the assembly: no call for up to 32 bytes (docs/compile-speed.md, "Copies and zeroes in a debug build")
+// factorio: MapPosition, TileID, Prototype::getID: memcpy of 2 to 16 bytes was the hottest function of the debug test sweep, 5.4% of its time
+template<usize N>
+struct Bytes
+{
+  u8 data[N];
+};
+
+template<usize N>
+struct Guarded
+{
+  u8 before = 0xaa;
+  Bytes<N> bytes;
+  u8 after = 0xbb;
+};
+
+struct Position
+{
+  i32 x = 0;
+  i32 y = 0;
+};
+
+struct Padded
+{
+  u64 wide = 0;
+  u16 narrow = 0;
+};
+
+[[noinline]] void copyPosition(Position& to, const Position& from) { to = from; }
+[[noinline]] Position makePosition(i32 x, i32 y) { return Position(x, y); }
+[[noinline]] void copyPadded(Padded& to, const Padded& from) { to = from; }
+
+template<usize N>
+[[noinline]] void copyBytes(Bytes<N>& to, const Bytes<N>& from) { to = from; }
+
+template<usize N>
+[[noinline]] void zeroBytes(Bytes<N>& to) { new (&to) Bytes<N>(); }
+
+template<usize N>
+bool works()
+{
+  Guarded<N> from;
+  Guarded<N> to;
+  for (usize i = 0; i < N; ++i)
+  {
+    from.bytes.data[i] = u8(i + 1);
+    to.bytes.data[i] = 0xff;
+  }
+  copyBytes(to.bytes, from.bytes);
+  for (usize i = 0; i < N; ++i)
+    if (to.bytes.data[i] != u8(i + 1))
+      return false;
+  if (to.before != 0xaa || to.after != 0xbb)
+    return false;
+  zeroBytes(to.bytes);
+  for (usize i = 0; i < N; ++i)
+    if (to.bytes.data[i] != 0)
+      return false;
+  return to.before == 0xaa && to.after == 0xbb;
+}
+
+i32 main()
+{
+  std::println(works<1>(), " ", works<2>(), " ", works<3>(), " ", works<7>(), " ", works<8>(), " ", works<12>());
+  std::println(works<16>(), " ", works<31>(), " ", works<32>(), " ", works<33>(), " ", works<40>());
+  Position position;
+  copyPosition(position, makePosition(3, 4));
+  Padded padded;
+  copyPadded(padded, Padded(5, 6));
+  std::println(position.x, " ", position.y, " ", padded.wide, " ", padded.narrow);
+  return 0;
+}
