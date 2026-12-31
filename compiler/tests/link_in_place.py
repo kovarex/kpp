@@ -261,8 +261,10 @@ i32 shapes()"""))
                   ('vectors.kpp', '_mm_set1_epi32(5)', '_mm_set1_epi32(6)'))
             build('another function of it', ['13', str(large), '40', '10', '12', '15', '13'], True, ('vectors.kpp', 'x - 5', 'x - 4'))
             widened = VECTORS[VECTORS.index('  __m128i'):VECTORS.index('}')].replace('(5)', '(6)')
-            build("no function of LLVM's", ['13', str(large), '40', '11', '12', '15', '13'], True, ('vectors.kpp', widened, '  return x + 7;\n'))
-            build('one again', ['13', str(large), '40', '12', '12', '15', '13'], True, ('vectors.kpp', '  return x + 7;\n', widened.replace('(6)', '(8)')))
+            # (two statements: one alone is inlined in main, whose object has no room for the bytes that adds where main fills its place)
+            scalar = '  i32 sum = x + 7;\n  return sum;\n'
+            build("no function of LLVM's", ['13', str(large), '40', '11', '12', '15', '13'], True, ('vectors.kpp', widened, scalar))
+            build('one again', ['13', str(large), '40', '12', '12', '15', '13'], True, ('vectors.kpp', scalar, widened.replace('(6)', '(8)')))
 
             # An object of more than 65,279 sections, which ELF counts elsewhere: its private functions, whose addresses a table in another
             # object has, are named as that one names them.
