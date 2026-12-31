@@ -3070,6 +3070,11 @@ auto GlobalScope::Impl::constNames(const TypeContext& ctx) -> LocalStack
     for (const ConstBinding& b : *ctx.env)
       if (b.decl && b.symbol != constOutOfSightSymbol)
       {
+        if (b.ofVariable) // (under the copy, as in a walk: Walker::declaredTypeOfName asks for it)
+        {
+          names.push(b.symbol, b.decl);
+          names.items.back().type = b.ofVariable;
+        }
         const size_t before = names.mark();
         names.push(b.symbol, b.decl);
         if (names.mark() > before)
@@ -3580,6 +3585,10 @@ auto GlobalScope::Impl::constBindTemplate(FunctionDecl* f, const std::vector<con
       if (!a || a->kind != NodeKind::NameExpr || !static_cast<NameExpr*>(a)->name.alone() || !ctx.env)
         return false;
       uint32_t symbol = static_cast<NameExpr*>(a)->name.parts[0].symbol;
+      // (what a lambda captured: as the walk bound the name)
+      Decl* bound = static_cast<NameExpr*>(a)->resolved;
+      if (bound && (bound->kind == NodeKind::VariableDecl || bound->kind == NodeKind::ParamDecl))
+        return false;
       for (size_t i = ctx.env->size(); i-- > 0;)
         if ((*ctx.env)[i].symbol == symbol)
           return !(*ctx.env)[i].decl;
@@ -11820,6 +11829,7 @@ auto GlobalScope::Impl::constCallClosure(LambdaExpr* l, const ConstValue& closur
       return;
     b.decl = d;
     b.deduced = c.byRef ? types.lref(type) : types.qualified(types.stripRef(type), constant, false);
+    b.ofVariable = c.decl && !c.byRef ? types.unqualified(types.stripRef(type)) : nullptr;
   };
   size_t slot = 0; // (a pack's elements each have one)
   for (size_t i = 0; i < captures.size(); ++i)
@@ -17823,21 +17833,20 @@ auto GlobalScope::Impl::constElementIsOfVariable(const Ty* elementTy, const Ty* 
   return declared->kind != TyKind::RRef && types.unqualified(types.stripRef(declared)) == types.unqualified(types.stripRef(elementTy));
 }
 
+auto GlobalScope::Impl::constElementSeen(VariableDecl* v, const Ty* declared, const Ty* element) -> const Ty*
+{
+  const Ty* deduced = declared && containsAuto(declared) && element && element->isKnown() ? deduceVariable(v, declared, element) : nullptr;
+  return deduced && deduced->isKnown() && !containsAuto(deduced) ? deduced : nullptr;
+}
+
 auto GlobalScope::Impl::constNameElement(VariableDecl* v, const Ty* declared, const Ty* element, ConstBinding& variable) -> void
 {
   // Its declaration names the variable for what is typed as the loop runs, an `auto` one with the type that the element gives.
   // (Until 2026-12-29 an `auto` variable had none there: `for (auto n : all) sum += (0 + ... + (requires { requires sizeof(n) +
   // sizeof(Ts) == 5; } ? 1 : 2));` in a constant asked of the program's n, silently.)
-  if (!declared)
-    return;
-  if (containsAuto(declared))
-  {
-    const Ty* deduced = element && element->isKnown() ? deduceVariable(v, declared, element) : nullptr;
-    if (!deduced || !deduced->isKnown() || containsAuto(deduced))
-      return;
-    variable.deduced = deduced;
-  }
-  variable.decl = v;
+  variable.deduced = constElementSeen(v, declared, element);
+  if (variable.deduced || (declared && !containsAuto(declared)))
+    variable.decl = v;
 }
 
 auto GlobalScope::Impl::constDeclareAlone(VariableDecl* v, Expr* init, const TypeContext& ctx, std::vector<ConstBinding>& env, int depth) -> ConstFlow
@@ -17947,7 +17956,8 @@ auto GlobalScope::Impl::constRangeForIterators(RangeForStmt* r, const TypeContex
     }
     if (ofVariable && name != constHiddenSymbol)
       constNameElement(static_cast<VariableDecl*>(r->var), declared, elementTy, env.back()); // (as constRangeFor does)
-    if (ofVariable && name == constHiddenSymbol && !constBindNames(static_cast<VariableDecl*>(r->var), env, env.size() - 1, ctx, depth))
+    if (auto* v = static_cast<VariableDecl*>(r->var);
+        ofVariable && name == constHiddenSymbol && !constBindNames(v, env, env.size() - 1, constElementSeen(v, declared, elementTy), ctx, depth))
       return ConstFlow::Failed; // `for (const auto& [key, value] : map)`: the names in the element
     ConstFlow flow = constStatement(r->body, inner, env, result, depth + 1);
     if (!constEndLocals(env, bodyMark, depth, flow != ConstFlow::Failed))
@@ -17989,6 +17999,8 @@ auto GlobalScope::Impl::constForConstexpr(ForConstexprStmt* f, const TypeContext
   bound.pairs.push_back({v, nullptr});
   LocalStack locals = localsOf(ctx);
   locals.push(v->name, v); // (`m.type`: the loop's variable, a template parameter bound to the element)
+  ConstHidden hidden(env); // (a variable of the run that has its name)
+  hidden.hide(v->name);
   TypeContext inner = ctx;
   inner.subst = &bound;
   inner.locals = &locals;
@@ -18394,9 +18406,10 @@ auto GlobalScope::Impl::constRangeFor(RangeForStmt* r, const TypeContext& ctx, s
       if (declared && declared->isReference())
         env.back().writable = false; // what begin() points at: a copy, which may only be read
     }
+    const Ty* const given = elementTy ? types.lref(elementTy) : nullptr;
     if (ofVariable && !structured)
-      constNameElement(v, declared, elementTy ? types.lref(elementTy) : nullptr, env.back()); // (`for (const Shape& s : squares) area(s);`: an argument of the declared type, no Square)
-    if (ofVariable && structured && !constBindNames(v, env, env.size() - 1, ctx, depth))
+      constNameElement(v, declared, given, env.back()); // (`for (const Shape& s : squares) area(s);`: an argument of the declared type, no Square)
+    if (ofVariable && structured && !constBindNames(v, env, env.size() - 1, constElementSeen(v, declared, given), ctx, depth))
       return ConstFlow::Failed;
     ConstFlow flow = constStatement(r->body, inner, env, result, depth + 1);
     if (!constEndLocals(env, bodyMark, depth, flow != ConstFlow::Failed))
@@ -18423,17 +18436,29 @@ auto GlobalScope::Impl::constDeclare(VariableDecl* v, const TypeContext& ctx, st
     return ConstFlow::Failed;
   // `auto [a, b] = e;`: the hidden object bound as a variable is, then its names (constBindNames).
   uint32_t symbol = structured ? constHiddenSymbol : v->name.parts[0].symbol;
+  const Ty* type = v->type ? convertType(v->type, ctx, depth + 1) : nullptr;
   auto named = [&](size_t at) {
-    if (!structured && at < env.size())
+    // The object's type as the code sees it (ConstBinding::deduced): an `auto` stands for what the walk deduced, or for the
+    // type of what is given, which v's declaration does not tell.
+    const Ty* seen = structured || given ? type : nullptr;
+    if (seen && containsAuto(seen))
+      seen = !given ? v->cachedType.load(std::memory_order_acquire) : given->ty && given->ty->isKnown() ? deduceVariable(v, seen, given->ty, given) : nullptr;
+    if (seen && (!seen->isKnown() || containsAuto(seen)))
+      seen = nullptr;
+    if (structured)
+      return constBindNames(v, env, at, seen, ctx, depth) ? ConstFlow::Next : ConstFlow::Failed;
+    if (at < env.size())
+    {
       env[at].decl = v;
-    return !structured || constBindNames(v, env, at, ctx, depth) ? ConstFlow::Next : ConstFlow::Failed;
+      env[at].deduced = seen;
+    }
+    return ConstFlow::Next;
   };
   // (a reference's value: the object it refers to, where the value says)
   auto referring = [&](const ConstValue& value, const Ty* declared) {
     std::optional<ConstPlace> at = constReferredPlace(value, depth);
     env.push_back(at ? constAlias(symbol, *at, declared) : constBinding(symbol, value, declared));
   };
-  const Ty* type = v->type ? convertType(v->type, ctx, depth + 1) : nullptr;
   if (!given)
     type = v->type ? constDeducedType(v, type) : nullptr;
   else if (type && !type->isReference() && containsAuto(type) && given->ty && given->ty->isKnown() && !types.isDependent(given->ty))
@@ -18712,7 +18737,7 @@ auto GlobalScope::Impl::constDeclareConverted(uint32_t symbol, const Ty* type, E
   return ConstFlow::Next;
 }
 
-auto GlobalScope::Impl::constBindNames(VariableDecl* v, std::vector<ConstBinding>& env, size_t hidden, const TypeContext& ctx, int depth) -> bool
+auto GlobalScope::Impl::constBindNames(VariableDecl* v, std::vector<ConstBinding>& env, size_t hidden, const Ty* seen, const TypeContext& ctx, int depth) -> bool
 {
   if (hidden >= env.size())
     return false;
@@ -18783,6 +18808,8 @@ auto GlobalScope::Impl::constBindNames(VariableDecl* v, std::vector<ConstBinding
         return false;
       env.push_back(constBinding(b->name.parts[0].symbol, *value, part));
       env.back().writable = false;
+      env.back().decl = seen ? v : nullptr;
+      env.back().deduced = seen;
       continue;
     }
     ConstPlace at = constResolve(*named);
@@ -18790,6 +18817,8 @@ auto GlobalScope::Impl::constBindNames(VariableDecl* v, std::vector<ConstBinding
     alias.type = part;
     constAliasTo(alias, at, (readOnly && !referenceMember) || part->isConst);
     alias.aliasBits = member.bits;
+    alias.decl = seen ? v : nullptr;
+    alias.deduced = seen;
     env.push_back(std::move(alias));
   }
   return true;
