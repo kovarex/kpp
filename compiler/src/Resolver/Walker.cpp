@@ -151,21 +151,50 @@ auto GlobalScope::Impl::Walker::checkPattern(const std::vector<Node*>& parts, ui
     impl.reportCheckerError(file, token, std::string(what) + ": no parameter pack is named in its pattern ([temp.variadic] 5)");
 }
 
-auto GlobalScope::Impl::Walker::checkUnevaluated(Expr* operand) -> bool
+auto GlobalScope::Impl::Walker::checkUnevaluated(Expr* operand, bool constant) -> bool
 {
   if (!operand || (!activeSubst && inGenericTemplate()) || undecidedBranches > 0)
     return true;
   Expr* const part = untypedPart(operand);
-  if (!part)
+  const NameExpr* const field = constant && !part ? fieldAlone(operand) : nullptr;
+  if (!part && !field)
     return true;
   if ((probing || substituting) && !usedError)
     ++probeErrors; // (nobody asks for its words)
-  else
-    reportCheck(part->token, untypedText(part), operand, false, true); // (nothing beside another error of the operand)
+  else // (nothing beside another error of the operand)
+    reportCheck(part ? part->token : field->token,
+                part ? untypedText(part)
+                     : "`" + partsText(field->name) + "` is a field, and nothing here has it: a constant names no object's ([expr.prim.id.general] 3)",
+                operand, false, true);
   return false;
 }
 
-auto GlobalScope::Impl::Walker::untypedPart(Expr* e) const -> Expr*
+auto GlobalScope::Impl::Walker::fieldAlone(Expr* e) -> const NameExpr*
+{
+  const NameExpr* found = nullptr;
+  forEachNodeExcept(e, [&](Node* n)
+  {
+    auto* name = !found && n->kind == NodeKind::NameExpr ? static_cast<const NameExpr*>(n) : nullptr;
+    const Decl* field = name ? name->resolved : nullptr;
+    if (!field || field->kind != NodeKind::VariableDecl || (field->flags & (DF_Static | DF_Constexpr | DF_Typedef)) || !field->parent ||
+        field->parent->kind != NodeKind::ClassDecl)
+      return;
+    const Decl* holder = field->parent; // (the fields of an anonymous union are its class's, or a function's variables)
+    while (holder && holder->kind == NodeKind::ClassDecl && static_cast<const ClassDecl*>(holder)->name.empty())
+      holder = holder->parent;
+    if (holder && holder->kind == NodeKind::ClassDecl && !thisReachesClassScope(static_cast<const ClassDecl*>(holder)->ownScope))
+      found = name;
+  }, [&](Node* n)
+  {
+    const auto* u = n->kind == NodeKind::UnaryExpr ? static_cast<const UnaryExpr*>(n) : nullptr;
+    return isTypeNode(n) || n->kind == NodeKind::NameExpr || n->kind == NodeKind::LambdaExpr || n->kind == NodeKind::RequiresExpr || n->kind == NodeKind::SizeofExpr ||
+           n->kind == NodeKind::NoexceptExpr || n->kind == NodeKind::TypeidExpr || n->kind == NodeKind::NameofExpr ||
+           (u && !u->isKeyword && P(u->op) == P::Amp && u->operand && u->operand->kind == NodeKind::NameExpr);
+  });
+  return found;
+}
+
+auto GlobalScope::Impl::Walker::untypedPart(Expr* e) -> Expr*
 {
   // Not looked into: types, and the types and constants that are a name's template arguments; a lambda's body and what is not evaluated
   // within e, which have their own errors; the pattern of an expansion that has no element.
@@ -196,7 +225,7 @@ auto GlobalScope::Impl::Walker::untypedPart(Expr* e) const -> Expr*
         return;
       auto* x = static_cast<Expr*>(n);
       const bool function = n->kind == NodeKind::NameExpr && static_cast<NameExpr*>(n)->resolved && static_cast<NameExpr*>(n)->resolved->kind == NodeKind::FunctionDecl;
-      if (x->ty && !x->ty->isKnown() && !x->ty->isFunctionSet() && !function)
+      if ((x->ty && !x->ty->isKnown() && !x->ty->isFunctionSet() && !function) || (n->kind == NodeKind::MemberExpr && namesFunctionsWithoutTarget(x)))
         inner = x;
     }, apart);
     found = inner ? inner : found;
@@ -312,6 +341,9 @@ auto GlobalScope::Impl::Walker::untypedText(const Expr* e) const -> std::string
       const Ty* object = made(m->base);
       const bool arrow = m->op == P::Arrow || m->op == P::SafeArrow;
       const bool pointer = object->kind == TyKind::Pointer || object->kind == TyKind::Array;
+      if (m->resolved && m->resolved->kind == NodeKind::FunctionDecl)
+        return "'" + impl.namePartText(m->member.last()) + "' of " + types.toString(types.unqualified(arrow && pointer ? object->inner : object), &symbols) +
+               (Impl::isInstanceMember(m->resolved) ? " is a member function, not a value: call it" : " is several functions, and nothing here chooses one of them");
       if (arrow && !pointer)
         return text(m->base) + (object->kind == TyKind::Class ? " has no operator->" : " is no pointer, and no object with an operator->");
       const bool conversion = !m->member.empty() && m->member.last().special == 3;
@@ -2526,7 +2558,7 @@ auto GlobalScope::Impl::Walker::checkConvertsDirectly(const Span<Expr*>& args, c
 
 auto GlobalScope::Impl::Walker::checkConstantConverts(Expr* constant, const Ty* to, bool walked) -> bool
 {
-  if (walked && !checkUnevaluated(constant)) // (code generation, which says what has no type, sees no constant)
+  if (walked && !checkUnevaluated(constant, true)) // (code generation, which says what has no type, sees no constant)
     return true;
   if ((probing && !asksAccess) || !constant || constant->kind == NodeKind::BraceInitExpr || !constant->ty || !constant->ty->isKnown() || !to)
     return false;
@@ -11891,7 +11923,7 @@ auto GlobalScope::Impl::Walker::walkTemplateArgument(Node* arg) -> void
   for (Impl::ArgumentsTold* told = Impl::argumentsTold; told && told->locals == &locals; told = told->outer)
     told->forget(arg);
   if (arg && arg->kind >= NodeKind::NameExpr)
-    checkUnevaluated(static_cast<Expr*>(arg));
+    checkUnevaluated(static_cast<Expr*>(arg), true);
   // `Given<Local<i64>::shared>`: a name that was read as a type and is a function's (`&Local<i64>::shared` was told in its walk).
   auto* named = arg && arg->kind == NodeKind::NamedType ? static_cast<NamedType*>(arg) : nullptr;
   if (!named || !named->resolved || named->resolved->kind != NodeKind::FunctionDecl || !named->name.qualified())
@@ -14075,7 +14107,7 @@ auto GlobalScope::Impl::Walker::checkEnumeratorFits(EnumDecl* e, EnumeratorDecl*
     checkConstantConverts(en->value, types.intType(32));
     return;
   }
-  if (!checkUnevaluated(en->value))
+  if (!checkUnevaluated(en->value, true))
   {
     count.known = false;
     return;
@@ -15836,7 +15868,7 @@ auto GlobalScope::Impl::Walker::checkCaseTypes(SwitchStmt* w) -> void
     {
       Expr* e = k == 0 ? c->value : k <= c->moreValues.size() ? c->moreValues[k - 1] : c->rangeEnd;
       const Ty* lt = e ? e->ty : nullptr;
-      if (!checkUnevaluated(e) || !lt || !lt->isKnown() || types.isDependent(lt) || Impl::mentionsUnknown(lt))
+      if (!checkUnevaluated(e, true) || !lt || !lt->isKnown() || types.isDependent(lt) || Impl::mentionsUnknown(lt))
         continue;
       lt = types.unqualified(types.stripRef(lt));
       if (!switched || (!scoped(switched) && lt->kind != TyKind::Enum))
@@ -21476,6 +21508,25 @@ static bool sameFunctionButNoexcept(const Ty* a, const Ty* b)
   return true;
 }
 
+auto GlobalScope::Impl::Walker::closureOperandRefused(P op, const Ty* l, const Ty* r) -> std::string
+{
+  const bool first = l && l->kind == TyKind::Lambda;
+  const Ty* const closure = first ? l : r;
+  const Ty* const other = first ? r : l;
+  if (!closure || closure->kind != TyKind::Lambda || types.isDependent(closure))
+    return {};
+  if (!other && op != P::Star && op != P::PlusPlus && op != P::MinusMinus)
+    return {}; // (typeOfUnary's own words)
+  if (other && (!told(other) || other->kind == TyKind::Class || op == P::Assign))
+    return {}; // (a class's own operator; an assignment is a conversion)
+  const bool compares = op == P::EqEq || op == P::NotEq;
+  if (other && compares && other->kind == TyKind::Pointer && other->inner->kind == TyKind::Function && impl.conversionRank(closure, other) < Impl::NotViable)
+    return {};
+  return "no operator" + std::string(punctuatorSpelling(op)) + " takes " +
+         (!other ? "the closure of a lambda" : other->kind == TyKind::Lambda ? "two closures of lambdas" : "the closure of a lambda and " + types.toString(other, &symbols)) +
+         ": a closure is no pointer and no bool, and `+closure` is the pointer to the function of a lambda without captures";
+}
+
 auto GlobalScope::Impl::Walker::builtinOperatorRefused(P op, const Ty* l, const Ty* r, Expr* le, Expr* re) -> std::string
 {
   // Until 2026-12-14 the walk gave each of these operators a type whatever its scalar operands were, so a requirement
@@ -21498,6 +21549,8 @@ auto GlobalScope::Impl::Walker::builtinOperatorRefused(P op, const Ty* l, const 
   };
   l = l ? types.unqualified(types.stripRef(l)) : nullptr;
   r = r ? types.unqualified(types.stripRef(r)) : nullptr;
+  if (std::string refused = closureOperandRefused(op, l, r); !refused.empty())
+    return refused;
   const Ty* const left = l, *const right = r; // (as the program has them: an enumeration is its number below)
   bool enumeration = false; // (one of them, promoted)
   if (probing || substituting)
@@ -25184,12 +25237,13 @@ auto GlobalScope::Impl::Walker::walkDeclUnchecked(Decl* d) -> void
           !retypingElements && !probing)
       {
         const Ty* type = deducedHere ? deducedHere : declared;
-        checkUnevaluated(v->init);
+        checkUnevaluated(v->init, true);
         impl.checkConstexprVariable(v, type, ctx(), activeSubst && !plainElementWalks && !initializerOf ? bodyOf : nullptr, file);
       }
       // Any other variable but a function's own that starts as a constant: no code is generated for its initializer either.
-      else if (v->init && !(v->flags & DF_Typedef) && (!bodyOf || (v->flags & DF_Static)) && !probing && untypedPart(v->init) && impl.constValue(v->init, ctx()))
-        checkUnevaluated(v->init);
+      else if (v->init && !(v->flags & DF_Typedef) && (!bodyOf || (v->flags & DF_Static)) && !probing && (untypedPart(v->init) || fieldAlone(v->init)) &&
+               impl.constValue(v->init, ctx()))
+        checkUnevaluated(v->init, true);
       checkAbstractObject(v, deducedHere ? deducedHere : declared);
       if (member && !probing && !retypingElements && file && !file->isImported)
         if (const std::string wrong = impl.referenceInUnion(v, declared); !wrong.empty())
@@ -25772,7 +25826,7 @@ auto GlobalScope::Impl::checkInstanceDeclarations(const Ty* cls, Decl* c, const 
       else
         w.walkNode(written, part.place);
       if (!isTypeNode(written))
-        w.checkUnevaluated(static_cast<Expr*>(written));
+        w.checkUnevaluated(static_cast<Expr*>(written), true);
       if (part.names)
         checkAccessIn(part.code, w.namingClasses, cls, written, {}, report);
     }
@@ -27588,7 +27642,13 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       }
       return record(e, unknown(Why::Operator));
     }
-    case NodeKind::MemberExpr: return record(e, typeOfMember(static_cast<MemberExpr*>(e)));
+    case NodeKind::MemberExpr:
+    {
+      const Ty* t = record(e, typeOfMember(static_cast<MemberExpr*>(e)));
+      // (`take(t.f)`, `t.f ? 1 : 2`: a member function named through an object is an expression only where it is one static function or
+      // is called ([expr.ref] 6.3); in a body the code generator's error)
+      return e != nameofOperand && functionsWithoutTarget(e) ? record(e, unknown(Why::Member)) : t;
+    }
     case NodeKind::UnaryExpr: return record(e, typeOfUnary(static_cast<UnaryExpr*>(e)));
     case NodeKind::BinaryExpr: return record(e, typeOfBinary(static_cast<BinaryExpr*>(e)));
     case NodeKind::ConditionalExpr:
@@ -27726,6 +27786,9 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         const bool places = pointer->kind == TyKind::Array || pointer->kind == TyKind::Function || pointer->kind == TyKind::Pointer || pointer->kind == TyKind::MemberPointer;
         return places ? types.decay(pointer) : pointer->isArithmetic() ? types.nullptrType() : t;
       };
+      // (a closure that is no pointer to its function: a generic lambda's, or one with captures)
+      if ((a->kind == TyKind::Nullptr && b->kind == TyKind::Lambda && !types.isDependent(b)) || (b->kind == TyKind::Nullptr && a->kind == TyKind::Lambda && !types.isDependent(a)))
+        return record(e, conditionalUnformed(c));
       // Beside a class, the class it converts to, or what the class converts to, as any value (below).
       if (a->kind == TyKind::Nullptr && b->kind != TyKind::Class)
         return record(e, besideNull(other, b));
@@ -28777,12 +28840,21 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       const TypeContext written = probe.ctx();
       const bool judged = !inGenericTemplate() && !(activeSubst && std::any_of(activeSubst->pairs.begin(), activeSubst->pairs.end(), [&](const Subst::Pair& s)
                                                                                { return impl.undecidedArgument(s.type); }));
+      // Whether one holds may be not known. Then it is an error where this walk says errors, and the node stays undecided where it says none.
+      const bool says = file && !probing;
+      bool undecided = false;
+      auto notKnown = [&](const std::string& why)
+      {
+        undecided = true;
+        if (says)
+          impl.reportCheckerError(file, r->token, "whether this requirement holds is not known: " + why);
+      };
+      auto noConstant = [] { return "a constant in it cannot be evaluated" + (constWhy().empty() ? std::string() : " (" + constWhy() + ")"); };
       auto forms = [&](Node* n)
       {
         const Formed formed = judged ? impl.requirementForms(n, written) : Formed::Yes;
-        if (formed == Formed::Undecided && file && !probing)
-          impl.reportCheckerError(file, r->token, "whether this requirement holds is not known: a constant in it cannot be evaluated" +
-                                                    (constWhy().empty() ? std::string() : " (" + constWhy() + ")"));
+        if (formed == Formed::Undecided)
+          notKnown(noConstant());
         return formed == Formed::Yes;
       };
       // (a type with a part that nothing tells is never taken for one that is there)
@@ -28790,8 +28862,8 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
       {
         if (!Impl::mentionsUnknown(t))
           return true;
-        if (judged && file && !probing && !Impl::mentionsRefused(t))
-          impl.reportCheckerError(file, r->token, "whether this requirement holds is not known: the type " + types.toString(t, &symbols) + " has a part that is not known");
+        if (judged && !Impl::mentionsRefused(t))
+          notKnown("the type " + types.toString(t, &symbols) + " has a part that is not known");
         return false;
       };
       // (a parameter's type that does not form: false, [expr.prim.req] 5)
@@ -28828,7 +28900,8 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
           // 1.2); what canThrow does not decide yet is an error, never a guess.
           std::string unsupported;
           bool throws = probe.canThrow(copy, unsupported);
-          if (!unsupported.empty() && file && !probing)
+          undecided = undecided || !unsupported.empty();
+          if (!unsupported.empty() && says)
             impl.reportCheckerError(file, r->requirements[i]->token, "a compound requirement's noexcept does not decide " + unsupported + " yet");
           if (throws || !unsupported.empty())
             satisfied = false;
@@ -28846,14 +28919,18 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
             probe.walkType(copy, TypePlace{TypePlace::Any});
             reportConstraintNotConcept(file ? file : probedFile, copy, false);
           }
-      // The compound requirements' result constraints and the nested requirements (requirementsExtraHold): asked by the function whose
-      // body this is, and elsewhere (a data member's array bound, a constant's initializer, a default argument) by the declaration it is
-      // written in. Until 2026-12-23 they were not asked there and held, silently: `u8 n[requires { requires sizeof(T) == 8; } ? 2 : 1];`.
+      // The compound requirements' result constraints and the nested requirements (requirementsExtraHold), in the names that are in sight
+      // here: asked by the function whose body this is, and elsewhere (a data member's array bound, a constant's initializer, a default
+      // argument) by the declaration it is written in. (Until 2026-12-29 one that is no constant, `requires requires { requires n > 0; }`
+      // of a parameter n, held, silently.)
       if (satisfied && !inGenericTemplate() && (!r->nested.empty() || std::any_of(r->resultConstraints.begin(), r->resultConstraints.end(), [](Type* t) { return t != nullptr; })))
       {
         Subst none;
-        if (code)
-          satisfied = impl.requirementsExtraHold(r, resultTypes, code, activeSubst ? *activeSubst : none).value_or(true);
+        constWhy().clear();
+        const std::optional<bool> holds = code ? impl.requirementsExtraHold(r, resultTypes, code, activeSubst ? *activeSubst : none, written) : std::nullopt;
+        if (!holds && judged)
+          notKnown(noConstant());
+        satisfied = holds.value_or(!judged);
       }
       // A nested requirement (`requires flag<T>;`), which requirementsExtraHold evaluates: its names, for the same errors.
       if (probe.undeclaredSink)
@@ -28875,8 +28952,9 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
           checkPattern(n, probe.locals);
       }, [r](Node* n) { return n->kind == NodeKind::LambdaExpr || (n->kind == NodeKind::RequiresExpr && n != r); });
       // The node says it where it is this code's alone: not a template's own, not one that the elements of a pack share (the
-      // walk of an instance, which types the pattern for each) or that names the pack whole.
-      bool decided = !inGenericTemplate() && !expandedPacks;
+      // walk of an instance, which types the pattern for each) or that names the pack whole. (Nor one that is not known, which this
+      // walk said nothing of: its reader says it.)
+      bool decided = !inGenericTemplate() && !expandedPacks && (!undecided || says);
       if (decided && activeSubst)
       {
         std::vector<Decl*> packs;

@@ -1,0 +1,34 @@
+// spec: a field named without an object is no expression but where nothing is evaluated ([expr.prim.id.general] 3): what a constant writes does not form with it, whatever its value needs
+// factorio: none; until 2026-12-30 five of these 16 values were other ones, silently (the signature's, the default's, both requirements' and the bound's), and one was an error
+struct Field { i32 count = 4; };
+struct Constant { static constexpr i32 count = 4; };
+
+template<i32 N> struct Num { static constexpr i32 value = N; };
+template<bool B> struct Flag { static constexpr i32 value = B ? 1 : 0; };
+
+template<typename T> Num<(true || T::count) ? 1 : 2>* signature(T, i32) { return nullptr; }
+template<typename T> i32 signature(T, i64) { return 2; }
+template<typename T, i32 N = (true || T::count) ? 1 : 2> i32 byDefault(T, i32) { return N; }
+template<typename T> i32 byDefault(T, i64) { return 2; }
+template<typename T, typename = void> struct Has { static constexpr i32 VALUE = 2; };
+template<typename T> struct Has<T, std::VoidT<Flag<(true || T::count)>>> { static constexpr i32 VALUE = 1; };
+template<typename T> concept Named = requires { typename Num<(true || T::count) ? 1 : 2>; };
+template<typename T> concept Compared = requires { typename Flag<(T::count == 4)>; };
+template<typename T> concept Bounded = requires { typename std::Conditional<(true || T::count), i32, i8>; };
+// (these form with a field: nothing evaluates it, and a requires clause's `||` stops at what decides)
+template<typename T> concept Sized = requires { typename Num<sizeof(T::count)>; T::count; };
+template<typename T> requires (true || T::count) i32 clause(T) { return 1; }
+
+template<typename T> void ask(std::Text name)
+{
+  std::println(name, " ", sizeof(signature(T(), 1)), " ", byDefault(T(), 1), " ", Has<T>::VALUE, " ", Named<T> ? 1 : 2, " ",
+               Compared<T> ? 1 : 2, " ", Bounded<T> ? 1 : 2, " ",
+               Sized<T> ? 1 : 2, " ", clause(T()));
+}
+
+i32 main()
+{
+  ask<Field>("a field");
+  ask<Constant>("a constant");
+  return 0;
+}

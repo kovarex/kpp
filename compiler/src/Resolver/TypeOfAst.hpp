@@ -224,6 +224,10 @@
   // Whether the evaluator may give value's constant without a look at a part of it, which only a walk judges then: what stands beside
   // `&&`, `||` or `?` (`N > 0 || T::LIMIT > 4`).
   static bool leavesPartsOut(Node* value);
+  // Whether e, which a walk has typed, reads a variable that no constant expression reads ([expr.const] 5.9), whatever its other parts
+  // are: a parameter, a field, or a variable that is neither const nor constexpr. Such an e is no constant, where one that the
+  // evaluator has no value for may be.
+  bool readsNoConstant(Expr* e);
   // The same of the template that the parts of named up to `part` name, for the arguments that they give it (usedForms).
   void templateTaken(NamedType* named, size_t part, const TypeContext& ctx, int depth, FormingNote* note, Formed& all);
   // What a template writes that does not form for the arguments of a use, its default argument, the type of its constant parameter, or its

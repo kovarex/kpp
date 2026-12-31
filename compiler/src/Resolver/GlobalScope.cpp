@@ -4865,7 +4865,7 @@ auto GlobalScope::Impl::checkInitializer(VariableDecl* v, const Subst& args, Exp
     w.initializerOf = checked;
     w.localTypesKept = closuresKept;
     const Ty* initTy = w.walkExpr(copy);
-    w.checkUnevaluated(copy); // (a part that a constant's value leaves out: code generation never sees it)
+    w.checkUnevaluated(copy, true); // (a part that a constant's value leaves out: code generation never sees it)
     const Ty* declared = declaredTypeOf(v, &subst, 0);
     if (declared && declared->isKnown() && !containsAuto(declared) && !mentionsUnknown(declared))
     {

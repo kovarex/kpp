@@ -1,0 +1,52 @@
+// spec: a field named without an object has no value, so a constant that names one is an error, also in a part that its value does not need ([expr.prim.id.general] 3, [expr.const] 5): a template argument, a static assertion, a constexpr variable, an array's bound and an `if constexpr`, in plain code and in an instance
+// factorio: none; until 2026-12-30 all ten compiled without a word
+// error: a_field_without_an_object_in_a_constant_is_error.kpp:18: error: `Field::count` is a field, and nothing here has it: a constant names no object's ([expr.prim.id.general] 3)
+// error: a_field_without_an_object_in_a_constant_is_error.kpp:19: error: `Field::count` is a field, and nothing here has it: a constant names no object's ([expr.prim.id.general] 3)
+// error: a_field_without_an_object_in_a_constant_is_error.kpp:21: error: `Field::count` is a field, and nothing here has it: a constant names no object's ([expr.prim.id.general] 3)
+// error: a_field_without_an_object_in_a_constant_is_error.kpp:22: error: `Field::count` is a field, and nothing here has it: a constant names no object's ([expr.prim.id.general] 3)
+// error: a_field_without_an_object_in_a_constant_is_error.kpp:23: error: `Field::count` is a field, and nothing here has it: a constant names no object's ([expr.prim.id.general] 3)
+// error: a_field_without_an_object_in_a_constant_is_error.kpp:27: error: `Field::count` is a field, and nothing here has it: a constant names no object's ([expr.prim.id.general] 3)
+// error: a_field_without_an_object_in_a_constant_is_error.kpp:31: error: `T::count` is a field, and nothing here has it: a constant names no object's ([expr.prim.id.general] 3) (in T = Field)
+// error: a_field_without_an_object_in_a_constant_is_error.kpp:32: error: `T::count` is a field, and nothing here has it: a constant names no object's ([expr.prim.id.general] 3) (in T = Field)
+// error: a_field_without_an_object_in_a_constant_is_error.kpp:36: error: `T::count` is a field, and nothing here has it: a constant names no object's ([expr.prim.id.general] 3) (in T = Field)
+// error: a_field_without_an_object_in_a_constant_is_error.kpp:42: error: `T::count` is a field, and nothing here has it: a constant names no object's ([expr.prim.id.general] 3) (in T = Field)
+struct Field { i32 count = 4; };
+
+template<i32 N> struct Num { static constexpr i32 VALUE = N; };
+template<bool B> struct Flag { static constexpr i32 VALUE = 5; };
+
+static_assert(true || Field::count);
+constexpr bool ASKED = true || Field::count;
+
+i32 argument() { return Num<(true || Field::count) ? 1 : 2>::VALUE; }
+i32 flag() { return Flag<(true || Field::count)>::VALUE; }
+usize trait() { return sizeof(std::Conditional<(true || Field::count), i32, i8>); }
+
+i32 bound()
+{
+  i32 cells[(true || Field::count) ? 1 : 2] = {};
+  return cells[0];
+}
+
+template<typename T> i32 argumentOf() { return Num<(true || T::count) ? 1 : 2>::VALUE; }
+template<typename T> i32 flagOf() { return Flag<(true || T::count)>::VALUE; }
+
+template<typename T> i32 assertOf()
+{
+  static_assert(true || T::count);
+  return 3;
+}
+
+template<typename T> i32 branchOf()
+{
+  if constexpr (true || T::count)
+    return 3;
+  return 4;
+}
+
+i32 main()
+{
+  std::println("", ASKED, " ", argument(), flag(), trait(), bound());
+  std::println("", argumentOf<Field>(), flagOf<Field>(), assertOf<Field>(), branchOf<Field>());
+  return 0;
+}

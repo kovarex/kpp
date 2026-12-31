@@ -296,12 +296,13 @@
     const Ty* formedOnly(const Ty* t, const Expr* a, const Expr* b = nullptr, const Expr* c = nullptr);
     // Code generation says what it cannot make, and makes nothing of what is not evaluated, the operand of decltype, noexcept, sizeof or
     // typeid: a part of it that is no expression, `h[1]` in `sizeof(twice(h[1]))` of an h without an operator[], is said here where
-    // nothing else is said of it. In a probe it counts as an error. Whether there is none.
-    bool checkUnevaluated(Expr* operand);
+    // nothing else is said of it, and so is what no constant names whatever its value needs (constant): a field without an object. In a
+    // probe it counts as an error. Whether there is none.
+    bool checkUnevaluated(Expr* operand, bool constant = false);
     // The first part of e that has no type while each of its own parts has one; null where there is none, or where one of its own is
     // not told yet (the variable of a `for constexpr` in a lambda, and what that one decides: waitsForParameter). Of an expansion, in
     // an instance, what its walk left of the first element that has one (typeOfExpansion).
-    Expr* untypedPart(Expr* e) const;
+    Expr* untypedPart(Expr* e);
     // Whether n names something that code under unboundParameter() declares and whose type that one decides, or has a part of such a
     // type: `n` of `auto n = pick(v);` in a generic lambda `[](auto v) { ... }`, a call of a lambda written there, a member of a class
     // declared there. An instance walks that code once without an argument for the parameter, and then for each call's (for each
@@ -309,6 +310,9 @@
     bool waitsForParameter(Node* n) const;
     // Why e has none: "int32 has no member 'x'".
     std::string untypedText(const Expr* e) const;
+    // The first name in e of a field whose class has no object there: `Counter::count` outside Counter's own functions. Only the operand
+    // of a sizeof, a decltype or another expression that is not evaluated names one so, and `&` ([expr.prim.id.general] 3).
+    const NameExpr* fieldAlone(Expr* e);
     // Whether sizeof (alignof, with alignment) of a t, or of an expression of that type, is ill-formed ([expr.sizeof] 1,
     // [expr.alignof] 1): of a class that the program only declares, of void, of a function, of arrays of those, and sizeof
     // of an array without a length. Not of a t that the parameters of an enclosing template decide.
@@ -2735,11 +2739,13 @@
     // postfix alike), in an error's words, or empty where it has one ([over.built], [expr.unary.op] to [expr.ass]): `-p`
     // of a pointer, `f % 2` and `f << 1` of a floating f, `nullptr < nullptr`, `b <=> 1` of a bool b, `p += 1.5`. Empty
     // too where an operand is of a kind it does not rule on: a class, an enumeration or an explicit type (kpp's own
-    // rules, design.md 8 and 33), a vector, a closure, a dependent or unknown type. le and re, the operands: a literal 0,
+    // rules, design.md 8 and 33), a vector, a dependent or unknown type. le and re, the operands: a literal 0,
     // and a C header's constant of one (X11's None), is a null pointer constant. `=` only as a requirement's probe asks
     // it: of a scalar target from a null pointer, a pointer to member or a pointer to function, which conversionRank does
     // not decide (probedScalarConversion).
     std::string builtinOperatorRefused(P op, const Ty* l, const Ty* r, Expr* le, Expr* re);
+    // The same of an operand that is a lambda's closure: it is one of `==` and `!=` beside a pointer to function that it converts to.
+    std::string closureOperandRefused(P op, const Ty* l, const Ty* r);
     // The rule by which C++'s static_cast does not convert the operand, of the type from, to the type to, in an error's words, or
     // empty where it does ([expr.static.cast]): `static_cast<i32*>(n)` of an integer, `static_cast<i64>(p)` of a pointer, a
     // pointer to a class to one to an unrelated class, a pointer to a function to a void*, `static_cast<f64>(nullptr)`,

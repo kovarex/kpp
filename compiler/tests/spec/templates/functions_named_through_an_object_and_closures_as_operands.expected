@@ -1,0 +1,9 @@
+one 2 2 2 2 2 1
+two 2 2 2 2 2 1
+several static 2 2 2 2 2 1
+one static 1 1 1 1 1 1
+pointer 1 1 1 1 1 1
+with a capture 2 2 2 2 2 2 2 2
+generic 2 2 2 2 2 2 2 2
+function 2 2 2 1 1 1 2 1
+plain 2 3

@@ -1,0 +1,69 @@
+// spec: [expr.ref] 6.3, [over.over] 1, [expr.prim.lambda.closure] 8
+// factorio: none; until 2026-12-30 29 of these 56 values were other ones, silently
+struct One { i32 f(i32 k) { return k; } };
+struct Two { i32 f(i32 k) { return k; } i32 f(i8) { return 2; } };
+struct Statics { static i32 f(i32 k) { return k; } static i32 f(i8) { return 2; } };
+struct Static { static i32 f(i32 k) { return k + 6; } };
+struct Pointer { i32 (*f)(i32) = nullptr; };
+struct Holder { i32 (*held)(i32) = nullptr; };
+
+template<typename F> i32 take(F) { return 1; }
+i32 taken(i32 (*f)(i32)) { return f(1); }
+i32 twice(i32 k) { return 2 * k; }
+
+template<typename T> auto given(T t, i32) -> decltype(take(t.f)) { return 1; }
+template<typename T> i32 given(T, i64) { return 2; }
+template<typename T> auto pointed(T t, i32) -> decltype(taken(t.f)) { return 1; }
+template<typename T> i32 pointed(T, i64) { return 2; }
+template<typename T> auto chosen(T t, i32) -> decltype(t.f ? i32(1) : i32(2)) { return 1; }
+template<typename T> i32 chosen(T, i64) { return 2; }
+template<typename T, typename = void> struct Held { static constexpr i32 VALUE = 2; };
+template<typename T> struct Held<T, std::VoidT<decltype(Holder{std::declval<T&>().f})>> { static constexpr i32 VALUE = 1; };
+template<typename T> concept Thrown = requires (T t) { throw t.f; };
+template<typename T> concept Called = requires (T t) { t.f(1); };
+
+template<typename T> void named(std::Text name)
+{
+  T t;
+  std::println(name, " ", given(t, 1), " ", pointed(t, 1), " ", chosen(t, 1), " ", Held<T>::VALUE, " ", Thrown<T> ? 1 : 2, " ",
+               Called<T> ? 1 : 2);
+}
+
+template<typename F> auto added(F f, i32) -> decltype(f + 1) { return 1; }
+template<typename F> i32 added(F, i64) { return 2; }
+template<typename F> auto less(F f, i32) -> decltype(f < 8) { return true; }
+template<typename F> i32 less(F, i64) { return 2; }
+template<typename F> auto raised(F f, i32) -> decltype(++f, i32(1)) { return 1; }
+template<typename F> i32 raised(F, i64) { return 2; }
+template<typename F> auto both(F f, i32) -> decltype(f == f, i32(1)) { return 1; }
+template<typename F> i32 both(F, i64) { return 2; }
+template<typename F> auto either(F f, i32) -> decltype(true ? f : nullptr, i32(1)) { return 1; }
+template<typename F> i32 either(F, i64) { return 2; }
+template<typename F> auto equal(F f, i32) -> decltype(f == &twice, i32(1)) { return 1; }
+template<typename F> i32 equal(F, i64) { return 2; }
+template<typename F> concept Shifts = requires (F f) { 1 << f; };
+template<typename F> concept Pointed = requires (F f) { +f; };
+
+template<typename F> void operand(F f, std::Text name)
+{
+  std::println(name, " ", i32(added(f, 1)), " ", i32(less(f, 1)), " ", raised(f, 1), " ", both(f, 1), " ", either(f, 1), " ",
+               equal(f, 1), " ", Shifts<F> ? 1 : 2, " ",
+               Pointed<F> ? 1 : 2);
+}
+
+i32 main()
+{
+  named<One>("one");
+  named<Two>("two");
+  named<Statics>("several static");
+  named<Static>("one static");
+  named<Pointer>("pointer");
+  const i32 n = 3;
+  operand([n](i32 k) { return n + k; }, "with a capture");
+  operand([n](auto k) { return n + k; }, "generic");
+  i32 (*function)(i32) = [](i32 k) { return k + 1; };
+  operand(function, "function");
+  const auto plain = [](i32 k) { return k + 1; };
+  std::println("plain ", (true ? plain : nullptr)(1), " ", (+plain)(2));
+  return 0;
+}

@@ -3633,6 +3633,9 @@ auto GlobalScope::Impl::matchPatterns(Decl* c, Decl* primary, const std::vector<
   // enclosing instance's arguments, as if deduced already, so that Outer<i32>::Pick<f64, f64> is no Pick<T, R>.)
   Subst s = enclosing ? *enclosing : Subst{};
   std::vector<size_t> deferred; // (patterns compared once every parameter is deduced)
+  bool valueLeft = false;       // (one of them has no type or no value here: it does not form, or the compiler cannot tell it)
+  Node* undecided = nullptr;    // (the first such constant, and why)
+  std::string why;
   // What the pattern at i deduces by itself from its argument, the last one of an expansion from all that are left. One that leaves
   // a constant's type to the others (Subst::open: `K<i32[N], T>` of `template<typename T, T N>`) is deduced again with what they give.
   const auto deducedFrom = [&](size_t i, const Subst* others)
@@ -3763,6 +3766,9 @@ auto GlobalScope::Impl::matchPatterns(Decl* c, Decl* primary, const std::vector<
       return false;
     deduced.push_back(t);
   }
+  bool concrete = true; // (an instance's arguments, not another specialization's patterns in partial ordering)
+  for (const Subst::Pair& q : s.pairs)
+    concrete = concrete && q.type && q.type->isKnown() && !types.isDependent(q.type);
   if (!deferred.empty())
   {
     LocalStack own(c);
@@ -3770,6 +3776,7 @@ auto GlobalScope::Impl::matchPatterns(Decl* c, Decl* primary, const std::vector<
       own.push(static_cast<TemplateParamDecl*>(p)->name, p);
     TypeContext sctx = contextOf(c, own, &s);
     bool sizeLeft = false; // (an enumeration's, which its own values ask for)
+    constWhy().clear();
     for (size_t i : deferred)
     {
       // (the earlier parameters' arguments the instance's, which the patterns before matched)
@@ -3778,7 +3785,9 @@ auto GlobalScope::Impl::matchPatterns(Decl* c, Decl* primary, const std::vector<
       const uint32_t asked = ownSizeAsked.times;
       const Ty* retyped = templateArgument(a, parameterFor(primary, i), sctx, depth + 1, earlier.get());
       const bool ofSize = ownSizeAsked.times != asked && (!retyped || mentionsUnknown(retyped));
-      if (!ofSize)
+      // (What another template's parameters decide is a type of its own, which only the same words give. A value of known
+      // arguments that the compiler cannot compute is no such type: it may be the argument's.)
+      if (!ofSize && !concrete)
         retyped = withComputedNamed(retyped, a, c, s, primary->templateParams[0]);
       if (ofSize && (!retyped || !retyped->isKnown()))
       {
@@ -3791,11 +3800,21 @@ auto GlobalScope::Impl::matchPatterns(Decl* c, Decl* primary, const std::vector<
       if (made.size() != (expansion && i == n - 1 ? args.size() - i : 1))
         return false;
       for (size_t j = 0; j < made.size(); ++j)
-        if (!sameArgumentFor(parameterFor(primary, i + j), made[j], args[i + j]))
+        if (Decl* param = parameterFor(primary, i + j); !sameArgumentFor(param, made[j], args[i + j]))
         {
-          if (!ofSize || !mayBeSame(made[j], args[i + j]))
+          if (!mayBeSame(made[j], args[i + j]))
             return false;
-          sizeLeft = true;
+          // (one that is no constant, whatever the compiler can compute: `Row<T, T::count>` of a T whose count is a variable)
+          auto* asked = param && param->kind == NodeKind::TemplateParamDecl ? static_cast<TemplateParamDecl*>(param) : nullptr;
+          if (!ofSize && concrete && asked && !asked->isType && asked->innerParams.empty() && a->kind != NodeKind::PackType &&
+              argumentForms(a, made[j], param, earlier.get(), sctx, depth + 1) == Formed::No)
+            return false;
+          (ofSize ? sizeLeft : valueLeft) = true;
+          if (!ofSize && !undecided && asked && !asked->isType)
+          {
+            undecided = a;
+            why = constWhy();
+          }
         }
     }
     if (sizeLeft)
@@ -3815,9 +3834,6 @@ auto GlobalScope::Impl::matchPatterns(Decl* c, Decl* primary, const std::vector<
   // whose qualifier names the specialization's parameters must name something too, a type or a constant
   // (`EnableIf<T::big>`): until 2026-12-13 only one with `typename` was looked at, so such a specialization matched
   // every T, silently (Filter<double>::type was the specialization's).
-  bool concrete = true;
-  for (const Subst::Pair& q : s.pairs)
-    concrete = concrete && q.type && q.type->isKnown() && !types.isDependent(q.type);
   if (concrete)
   {
     LocalStack locals(c);
@@ -3825,15 +3841,18 @@ auto GlobalScope::Impl::matchPatterns(Decl* c, Decl* primary, const std::vector<
       locals.push(static_cast<TemplateParamDecl*>(p)->name, p);
     const TypeContext named = contextOf(c, locals, &s);
     for (Node* a : part.templateArgs)
-      if (!namesForm(a, c, named, depth + 1) || (holdsOperand(a) && refusedUnder(a, named)))
-        return false;
+      if (!namesForm(a, c, named, depth + 1) || ((!isTypeNode(a) || holdsOperand(a)) && refusedUnder(a, named)) ||
+          (!isTypeNode(a) && !constantAccessible(a, nullptr, c, named, depth + 1, nullptr)))
+        return false; // (with `R<T, (sizeof(T) > 0 ? 1 : T::count)>`: until 2026-12-29 its value alone was compared)
     // So must a constant they give a template or an array (`Has<T, VoidT<char[sizeof(T::field)]>>`, `Has<T, typename
     // Voider<Helper<Data (*)(), &T::info>>::type>`): until 2026-12-22 one that did not form was looked at only where the
     // pattern itself needed its value, so that such a specialization matched every T, silently. And so must an alias
     // template's type (`VoidT<InfoOf<T>>` with `using InfoOf = Helper<Data (*)(), &T::info>`), and a member any of them names
     // be accessible to the specialization ([temp.deduct] 8): until 2026-12-22 `VoidT<decltype(T::info())>` matched a class
     // whose info is private, silently.
-    if (mayNotForm(writes(c), &s))
+    // (An argument that had no type above writes a constant that the compiler cannot compute, which this tells, or gives none, as
+    // `std::EnableIf<requires (T t) { t.log; }>` does for a T without a log.)
+    if (valueLeft || mayNotForm(writes(c), &s))
     {
       LocalStack own(c);
       Subst names;
@@ -3850,13 +3869,18 @@ auto GlobalScope::Impl::matchPatterns(Decl* c, Decl* primary, const std::vector<
           formed = std::min(formed, isTypeNode(a) ? writtenForms(a, c, &names, sctx, depth + 1, &note)
                                                   : expressionTypesForm(a, c, &names, sctx, depth + 1, &note));
       if (formed == Formed::Undecided)
-        reportCheckerError(c->file, note.undecided->token, "this constant of a partial specialization of " + debugName(part.symbol) + " cannot be evaluated for its arguments" +
+        reportCheckerError(c->file, (note.undecided ? note.undecided : undecided ? undecided : part.templateArgs[0])->token,
+                           "this constant of a partial specialization of " + debugName(part.symbol) + " cannot be evaluated for its arguments" +
                                                  (constWhy().empty() ? std::string() : " (" + constWhy() + ")"));
       if (formed != Formed::Yes)
         return false;
     }
+    // (Until 2026-12-29 such a specialization matched nothing, silently.)
+    if (undecided)
+      reportCheckerError(c->file, undecided->token, "this constant of a partial specialization of " + debugName(part.symbol) + " cannot be evaluated for its arguments" +
+                                                        (why.empty() ? std::string() : " (" + why + ")"));
   }
-  return true;
+  return !valueLeft;
 }
 
 // The number of arguments a partial specialization writes when the last is a pack expansion

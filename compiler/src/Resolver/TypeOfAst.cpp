@@ -867,6 +867,52 @@ auto GlobalScope::Impl::leavesPartsOut(Node* value) -> bool
   return leaves;
 }
 
+auto GlobalScope::Impl::readsNoConstant(Expr* e) -> bool
+{
+  if (!e)
+    return false;
+  const Ty* t = e->ty ? types.unqualified(types.stripRef(e->ty)) : nullptr;
+  const bool scalar = t && (t->isArithmetic() || t->kind == TyKind::Enum || t->kind == TyKind::Pointer || t->kind == TyKind::MemberPointer);
+  switch (e->kind)
+  {
+    case NodeKind::ParenExpr: return readsNoConstant(static_cast<ParenExpr*>(e)->inner);
+    case NodeKind::ConditionalExpr: return readsNoConstant(static_cast<ConditionalExpr*>(e)->cond);
+    case NodeKind::CastExpr: return scalar && readsNoConstant(static_cast<CastExpr*>(e)->operand);
+    case NodeKind::NamedCastExpr: return scalar && readsNoConstant(static_cast<NamedCastExpr*>(e)->operand);
+    case NodeKind::FunctionalCastExpr:
+    {
+      const Span<Expr*> args = static_cast<FunctionalCastExpr*>(e)->args;
+      return scalar && args.size() == 1 && readsNoConstant(args[0]);
+    }
+    case NodeKind::UnaryExpr:
+    {
+      auto* u = static_cast<UnaryExpr*>(e);
+      return !u->isKeyword && !u->postfix && (P(u->op) == P::Plus || P(u->op) == P::Minus || P(u->op) == P::Tilde || P(u->op) == P::Bang) &&
+             readsNoConstant(u->operand);
+    }
+    case NodeKind::BinaryExpr:
+    {
+      auto* b = static_cast<BinaryExpr*>(e);
+      const bool both = !b->isKeyword && P(b->op) != P::AndAnd && P(b->op) != P::OrOr;
+      return readsNoConstant(b->lhs) || (both && readsNoConstant(b->rhs));
+    }
+    case NodeKind::NameExpr:
+    {
+      Decl* d = static_cast<NameExpr*>(e)->resolved;
+      if (!d || !scalar)
+        return false;
+      const Ty* declared = d->kind == NodeKind::ParamDecl || d->kind == NodeKind::VariableDecl ? declaredTypeOf(d, nullptr, 0) : nullptr;
+      if (d->kind == NodeKind::ParamDecl)
+        return declared && !declared->isReference();
+      if (d->kind != NodeKind::VariableDecl || (d->flags & (DF_Constexpr | DF_Typedef)))
+        return false;
+      const bool field = d->parent && d->parent->kind == NodeKind::ClassDecl && !(d->flags & DF_Static);
+      return field || !(types.stripRef(e->ty)->isConst || (d->flags & DF_Const) || (declared && (declared->isConst || declared->isReference())));
+    }
+    default: return false;
+  }
+}
+
 auto GlobalScope::Impl::constantTaken(Node* value, NamedType* of, size_t part, size_t index, Decl* code, const Subst* naming, const TypeContext& ctx,
                                       int depth, FormingNote* note, Formed& all) -> void
 {
@@ -1012,6 +1058,10 @@ auto GlobalScope::Impl::expressionTypesForm(Node* e, Decl* code, const Subst* na
     auto* u = static_cast<UnaryExpr*>(x);
     return x->kind == NodeKind::FoldExpr || (x->kind == NodeKind::UnaryExpr && !u->isKeyword && u->postfix && P(u->op) == P::Ellipsis);
   };
+  auto makesArray = [](Node* x) {
+    const Type* made = x->kind == NodeKind::NewExpr ? static_cast<NewExpr*>(x)->type : nullptr;
+    return made && made->kind == NodeKind::ArrayType;
+  };
   std::function<void(Node*, const TypeContext&)> walk = [&](Node* root, const TypeContext& c) {
     auto ask = [&](Node* type, Node* at) {
       FormingNote why;
@@ -1032,6 +1082,18 @@ auto GlobalScope::Impl::expressionTypesForm(Node* e, Decl* code, const Subst* na
         return;
       if (isTypeNode(x))
         ask(x, x);
+      else if (makesArray(x))
+      {
+        // (how many `new i32[t.count]` makes is a value of the program, no constant: its type is the element's)
+        auto* made = static_cast<NewExpr*>(x);
+        auto* array = static_cast<ArrayType*>(made->type);
+        ask(array->element, x);
+        if (array->size)
+          walk(array->size, c);
+        for (Span<Expr*> values : {made->placement, made->args})
+          for (Expr* value : values)
+            walk(value, c);
+      }
       else if (x->kind == NodeKind::FoldExpr)
       {
         each(static_cast<FoldExpr*>(x)->lhs);
@@ -1055,7 +1117,7 @@ auto GlobalScope::Impl::expressionTypesForm(Node* e, Decl* code, const Subst* na
         if (!written.name.parts.empty())
           ask(&written, x);
       }
-    }, [&](Node* x) { return isTypeNode(x) || expansion(x) || x->kind == NodeKind::LambdaExpr || x->kind == NodeKind::RequiresExpr; });
+    }, [&](Node* x) { return isTypeNode(x) || expansion(x) || makesArray(x) || x->kind == NodeKind::LambdaExpr || x->kind == NodeKind::RequiresExpr; });
   };
   walk(e, ctx);
   return all;
@@ -1238,7 +1300,7 @@ auto GlobalScope::Impl::expressionForms(Node* value, const Ty* target, bool know
     if (!converts)
       return Formed::No;
   }
-  return known ? Formed::Yes : Formed::Undecided;
+  return known ? Formed::Yes : readsNoConstant(typed) ? Formed::No : Formed::Undecided;
 }
 
 auto GlobalScope::Impl::qualifiedNameForms(NamedType* n, const TypeContext& ctx, int depth) -> bool

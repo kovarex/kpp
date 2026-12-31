@@ -1,0 +1,20 @@
+// spec: a nested requirement is a constraint, whose expression is a constant ([temp.constr.atomic] 3): where the compiler cannot compute it, whether the requirement holds is not known, an error in a function's code as in a concept
+// factorio: none; until 2026-12-30 each of the four requirements was met, without a word: the program printed `1111`
+// error: a_nested_requirement_that_is_no_constant_is_error.kpp:11: error: whether this requirement holds is not known: a constant in it cannot be evaluated (a call to machineNumber, a C function, which has no body to run at compile time)
+// error: a_nested_requirement_that_is_no_constant_is_error.kpp:12: error: whether this requirement holds is not known: a constant in it cannot be evaluated
+// error: a_nested_requirement_that_is_no_constant_is_error.kpp:13: error: whether this requirement holds is not known: a constant in it cannot be evaluated
+// error: a_nested_requirement_that_is_no_constant_is_error.kpp:14: error: whether this requirement holds is not known: a constant in it cannot be evaluated (a call to machineNumber, a C function, which has no body to run at compile time)
+struct Field { i32 count = 4; };
+struct Runs { static i32 count() { return 4; } };
+extern "C" i32 machineNumber();
+
+template<typename T> i32 ofACall() { return requires { requires T::count() == machineNumber(); } ? 1 : 2; }
+template<typename T> i32 ofAnArgument(T t) { return requires { requires t.count == 4; } ? 1 : 2; }
+template<typename T> i32 ofItsOwnParameter() { return requires (T t) { requires t.count == 4; } ? 1 : 2; }
+template<typename T> i32 ofASize() { return requires { requires sizeof(T) == machineNumber(); } ? 1 : 2; }
+
+i32 main()
+{
+  std::println("", ofACall<Runs>(), ofAnArgument(Field()), ofItsOwnParameter<Field>(), ofASize<Field>());
+  return 0;
+}

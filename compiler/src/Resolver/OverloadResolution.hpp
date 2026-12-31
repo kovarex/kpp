@@ -516,12 +516,13 @@
   // expression: a boolean variable template (`hasBegin<C>`), a comparison of deduced constants
   // (`N1 * D2 <= N2 * D1`). nullopt when it cannot be told (an argument still dependent, an
   // expression the constant evaluation does not know). f is the function (or the concept) whose
-  // template parameters s binds. local: the parameters of the requires-expression a nested requirement is
-  // in (`requires(T t) { requires sizeof(t) > 1; }`), in scope for it, unevaluated operands as C++ allows. failed, when
+  // template parameters s binds. around: where a nested requirement stands, whose names are the ones in sight there: the
+  // parameters of the requires-expression (`requires(T t) { requires sizeof(t) > 1; }`), unevaluated operands as C++ allows, and
+  // what the function or the lambda around it declares; null for a constraint of f itself (constraintLocals). failed, when
   // given, is set where a part does not form for the arguments (`isSame<decltype(T::value), int>` of a T without value),
   // which is false, not satisfied ([temp.constr.atomic] 3): so is a `!` over such a part, which is one atomic constraint
   // with it, not the negation of its value.
-  std::optional<bool> constraintValue(Expr* e, Decl* f, const Subst& s, int depth = 0, Span<Decl*> local = {}, bool* failed = nullptr);
+  std::optional<bool> constraintValue(Expr* e, Decl* f, const Subst& s, int depth = 0, const TypeContext* around = nullptr, bool* failed = nullptr);
   // Whether s gives each template parameter of d and of the templates around it an argument that is known.
   bool argumentsKnown(const Decl* d, const Subst& s);
   // Whether argument a is not known yet; one that does not form is told (TypeTable::refused).
@@ -644,8 +645,8 @@
 
   // Whether every requirement of `requires (params) { ... }` in owner (a concept, a variable
   // template, a constrained function) is well-typed under s, probed on a scratch walker; nullopt
-  // while one still depends on a parameter.
-  std::optional<bool> requirementsHold(RequiresExpr* r, Decl* owner, const Subst& s);
+  // while one still depends on a parameter. around: constraintValue's.
+  std::optional<bool> requirementsHold(RequiresExpr* r, Decl* owner, const Subst& s, const TypeContext* around = nullptr);
   // Whether what a requirement writes, a type or an expression, forms where ctx is ([temp.deduct] 8): `typename Small<N>` of a
   // `template<u8 N> struct Small` does not for an N of 300. One answer for a constraint's and for a body's requires-expression.
   Formed requirementForms(Node* written, const TypeContext& ctx);
@@ -653,13 +654,14 @@
   // a copy typed there; nullopt while it depends on a parameter or on what ctx does not know.
   std::optional<bool> requirementsMet(RequiresExpr* r, const TypeContext& ctx);
   // A compound requirement's type-constraint (`{ e } -> C<X>`) for the expression's type: C<type, X>
-  // ([expr.prim.req.compound] 1.3.2), the written arguments read where owner is, under s. nullopt
+  // ([expr.prim.req.compound] 1.3.2), the written arguments read around it, in owner's code, under s. nullopt
   // when it cannot be told yet (an argument not known); false for a constraint naming no concept.
-  std::optional<bool> resultConstraintHolds(Type* constraint, const Ty* type, Decl* owner, const Subst& s);
+  std::optional<bool> resultConstraintHolds(Type* constraint, const Ty* type, Decl* owner, const Subst& s, const TypeContext& around);
   // r's nested requirements and compound requirements' result constraints (requirementsHold and the
   // walk's typing of a requires-expression check the rest): resultTypes the type of each requirement
-  // (decltype((e)); null where not known).
-  std::optional<bool> requirementsExtraHold(RequiresExpr* r, const std::vector<const Ty*>& resultTypes, Decl* owner, const Subst& s);
+  // (decltype((e)); null where not known), around what is in sight in r. Until 2026-12-29 they were asked with the names of owner's
+  // own declaration: `using Cell = i8; return requires { requires sizeof(Cell) == 1; };` asked of the program's Cell, silently.
+  std::optional<bool> requirementsExtraHold(RequiresExpr* r, const std::vector<const Ty*>& resultTypes, Decl* owner, const Subst& s, const TypeContext& around);
 
   // An expression in a function's signature (`decltype(callable())` in its trailing return type)
   // typed under ctx's substitution, with the function's parameters in scope: a copy of it is

@@ -1,0 +1,43 @@
+// spec: a constant may call an object that is no constant, a parameter or a local closure, where the operator() reads nothing of it ([expr.const] 5): as a template argument, a bound, a condition and a requirement, in plain code, an instance and a generic lambda
+// factorio: none; until 2026-12-30 the two requirements that do not hold were met, silently, and every other use was an error
+template<i32 N> i32 make() { return N; }
+template<i32 N> struct Num { static constexpr i32 VALUE = N; };
+
+struct Five { constexpr i32 operator()() const { return 5; } };
+struct Next { constexpr i32 operator()(i32 n) const { return n + 1; } };
+struct Yes { constexpr bool operator()() const { return true; } };
+struct No { i32 count = 0; constexpr bool operator()() const { return false; } };
+struct Held { Five five; };
+
+i32 plain(Five f, Next n) { return make<f()>() * 10 + Num<n(2)>::VALUE; }
+usize unevaluated(Five f) { return sizeof(make<f()>()); }
+i32 member(Held h) { return make<h.five()>(); }
+usize bound(Five f)
+{
+  i32 cells[f()] = {};
+  static_assert(f() == 5);
+  return sizeof(cells) / sizeof(cells[0]);
+}
+
+template<typename T> i32 instance(T f) { return make<f()>(); }
+template<typename T> i32 chosen(T f)
+{
+  if constexpr (f())
+    return 1;
+  else
+    return 2;
+}
+template<typename T> i32 required(T f) { return requires { requires f(); } ? 1 : 2; }
+
+i32 main()
+{
+  auto four = [] { return 4; };
+  auto size = [](auto x) { return i32(sizeof(x)); };
+  auto generic = [](auto f) { return make<f()>(); };
+  std::println("plain ", plain(Five(), Next()), " ", unevaluated(Five()), " ", member(Held()), " ", bound(Five()));
+  std::println("closures ", make<four()>(), " ", Num<size(i64(1))>::VALUE, " ", sizeof(make<four()>()));
+  std::println("instances ", instance(Five()), " ", instance(four), " ", generic(Five()), " ", generic(four));
+  std::println("conditions ", chosen(Yes()), " ", chosen(No()), " ", chosen([] { return false; }));
+  std::println("requirements ", required(Yes()), " ", required(No()), " ", required([] { return false; }));
+  return 0;
+}

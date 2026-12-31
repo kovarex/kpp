@@ -527,9 +527,9 @@
   // e as a walk in ctx types it now: a copy, null where it has no type there.
   Expr* constTyped(Expr* e, const TypeContext& ctx);
   // What an expression that is typed on its own is the operand of, or a constant (a template argument, a condition), whose value may leave
-  // out a part of it. A decltype makes no object of its last call's result ([dcl.type.decltype] 2); neither it nor a sizeof evaluates
-  // the operand.
-  enum class OperandOf : uint8_t { None, Decltype, Sizeof, Constant };
+  // out a part of it, or a constraint, which is an error where it is no constant. A decltype makes no object of its last call's result
+  // ([dcl.type.decltype] 2); neither it nor a sizeof evaluates the operand.
+  enum class OperandOf : uint8_t { None, Decltype, Sizeof, Constant, Constraint };
   // The type of e, which is not evaluated, or holds what is not (of), as a walk in ctx makes it now; typed the walked copy. Null where e
   // is no expression under ctx's arguments: constWhy says why, unless it has said something before.
   const Ty* typeUnder(Expr* e, const TypeContext& ctx, OperandOf of, Node** typed = nullptr);
@@ -2176,6 +2176,9 @@
   // `hasher(key)`, `this->compare(a, b)`: an object of a class called, its operator() run on it where
   // it is (an lvalue's place, else a temporary), with the arguments where they are.
   std::optional<ConstValue> constCallObject(Expr* object, CallExpr* c, const TypeContext& ctx, int depth, std::optional<ConstPlace>* returnPlace = nullptr);
+  // The same for a variable or parameter whose value is no constant (`make<f()>()` of an `F f`): its operator() runs without
+  // it, as `a.size()` does, and gives a constant where it reads nothing of the object ([expr.const] 5).
+  std::optional<ConstValue> constCallUnknownObject(Expr* object, CallExpr* c, const TypeContext& ctx, int depth, std::optional<ConstPlace>* returnPlace);
   // The same for an object already evaluated (`D()(held)`, UniquePtr's deleter): run where it is,
   // else as a temporary of the full expression.
   std::optional<ConstValue> constCallObjectValue(const ConstValue& object, std::optional<ConstPlace> place, CallExpr* c, const TypeContext& ctx, int depth,

@@ -1719,15 +1719,20 @@ auto GlobalScope::Impl::constValueIn(Expr* e, const TypeContext& ctx, int depth)
       return arg ? constCastOf(arg, t, ctx, depth) : std::nullopt;
     }
     case NodeKind::RequiresExpr:
-      if (ctx.variableTemplate && ctx.subst)
-      {
-        // In `hasBegin<Vector<int>>`'s initializer: the requirements for these arguments.
-        std::optional<bool> b = requirementsHold(static_cast<RequiresExpr*>(e), ctx.variableTemplate, *ctx.subst);
-        return b ? std::optional<ConstValue>(ConstValue::integer(*b, types.boolType())) : std::nullopt;
-      }
-      if (std::optional<bool> met = requirementsMet(static_cast<RequiresExpr*>(e), ctx))
-        return ConstValue::integer(*met, types.boolType());
-      return std::nullopt;
+    {
+      auto* r = static_cast<RequiresExpr*>(e);
+      const bool ofVariable = ctx.variableTemplate && ctx.subst; // (`hasBegin<Vector<int>>`'s initializer: for these arguments)
+      if (!ofVariable && r->value >= 0)
+        return ConstValue::integer(r->value, types.boolType());
+      // With the names of what runs in sight, a lambda's parameter or a loop's variable. (Until 2026-12-29 a variable template's was
+      // asked with the template's parameters alone: `[](T n) { return requires { requires sizeof(n) == 4; }; }(1)` in its initializer
+      // asked of the program's n, or did not hold, silently.)
+      const LocalStack names = constNames(ctx);
+      TypeContext here = ctx;
+      here.locals = &names;
+      const std::optional<bool> met = ofVariable ? requirementsHold(r, ctx.variableTemplate, *ctx.subst, &here) : requirementsMet(r, here);
+      return met ? std::optional<ConstValue>(ConstValue::integer(*met, types.boolType())) : std::nullopt;
+    }
     case NodeKind::HeldExpr:
       // (an object as it is now, a number as it was given)
       if (auto it = constHeldOperands().find(static_cast<HeldExpr*>(e)->holder); it != constHeldOperands().end())
@@ -3940,7 +3945,7 @@ auto GlobalScope::Impl::constCall(CallExpr* c, const TypeContext& ctx, int depth
     std::optional<ConstValue> fn = constValue(callee, ctx, depth + 1);
     if (fn && fn->isObject())
       return constCallObject(callee, c, ctx, depth, returnPlace); // `compare(a, b)`: an object's operator()
-    return fn ? constCallThrough(*fn, c, ctx, depth, returnPlace) : std::nullopt;
+    return fn ? constCallThrough(*fn, c, ctx, depth, returnPlace) : constCallUnknownObject(callee, c, ctx, depth, returnPlace);
   }
   // `UnderlyingType<E>(value)`, `Conditional<isSigned<U>, int64_t, uint64_t>(value)`: a functional cast to the type the
   // built-in trait gives, as the walk types the call (typeOfCall), which converts as `T(value)` does below. The name is
@@ -5105,7 +5110,7 @@ auto GlobalScope::Impl::constWholeObject(Expr* e, const TypeContext& ctx) -> boo
           : source->kind == NodeKind::MemberExpr ? static_cast<MemberExpr*>(source)->resolved
                                                  : nullptr;
   const Ty* t = d && (d->kind == NodeKind::ParamDecl || d->kind == NodeKind::VariableDecl) ? typeOfNamed(d, substOf(d, ctx), 0) : nullptr;
-  return t && t->kind == TyKind::Class && t->isKnown() && !types.isDependent(t) && !mentionsUnknown(t);
+  return t && (t->kind == TyKind::Class || t->kind == TyKind::Lambda) && t->isKnown() && !types.isDependent(t) && !mentionsUnknown(t);
 }
 
 auto GlobalScope::Impl::constCallsVirtual(FunctionDecl* f, const Subst* subst) -> bool
@@ -14454,7 +14459,37 @@ auto GlobalScope::Impl::constCallObject(Expr* object, CallExpr* c, const TypeCon
 {
   std::optional<ConstPlace> place;
   std::optional<ConstValue> self = constCallee(object, ctx, depth, place);
-  return self ? constCallObjectValue(*self, place, c, ctx, depth, returnPlace) : std::nullopt;
+  return self ? constCallObjectValue(*self, place, c, ctx, depth, returnPlace) : constCallUnknownObject(object, c, ctx, depth, returnPlace);
+}
+
+auto GlobalScope::Impl::constCallUnknownObject(Expr* object, CallExpr* c, const TypeContext& ctx, int depth, std::optional<ConstPlace>* returnPlace)
+  -> std::optional<ConstValue>
+{
+  const Ty* t = object->ty ? types.unqualified(types.stripRef(object->ty)) : nullptr;
+  if (!t || !constPure(object) || constLocal(object, ctx) || !constWholeObject(object, ctx))
+    return std::nullopt;
+  if (LambdaExpr* l = lambdaOf(t)) // (one without captures: any of its closures is the same)
+  {
+    std::optional<ConstValue> closure = l->captures.empty() && !l->defaultCapture ? constEmpty(t, true, depth + 1) : std::nullopt;
+    return closure ? constCallClosure(l, *closure, c, ctx, depth, nullptr, returnPlace) : std::nullopt;
+  }
+  FunctionDecl* f = c->callOperator;
+  if (!f || !f->parent || !f->parent->ownScope || maybeClosureCall(f) || !constDefinition(f) || !f->templateParams.empty())
+    return std::nullopt;
+  std::vector<const Ty*> given;
+  for (Expr* a : c->args)
+    given.push_back(constOperandGivenType(a));
+  const Ty* in = memberInstance(t, f, given, nullptr);
+  if (!in)
+    return std::nullopt;
+  Subst subst = memberSubst(in, f->parent->ownScope, depth + 1);
+  const ConstParameters parameters = constParametersOf(c, f, subst, depth);
+  std::vector<ConstValue> values;
+  std::vector<std::optional<ConstPlace>> places;
+  std::vector<uint8_t> categories;
+  if (!constArguments(c->args, ctx, depth, values, &places, &categories, nullptr, &parameters))
+    return std::nullopt;
+  return constCallOn(f, subst, values, nullptr, depth + 1, nullptr, &places, &categories, returnPlace);
 }
 
 auto GlobalScope::Impl::constCallee(Expr* callee, const TypeContext& ctx, int depth, std::optional<ConstPlace>& place) -> std::optional<ConstValue>

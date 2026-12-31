@@ -1,0 +1,56 @@
+// spec: a requirement, and a lambda written there, name what the code around them declares ([basic.scope.block] 1), in a constant's run too: a parameter, a variable declared `auto`, a range-for's, never the program's variable of the same name
+// factorio: none; until 2026-12-30 each requirement named the program's variable: 12 of these 24 values were 2 for 1, silently
+i64 cell = 1;
+i64 n = 1;
+
+template<i32 N> struct Num { static constexpr i32 value = N; };
+
+template<typename T> constexpr i32 PARAMETER = [](T n) { return requires { requires sizeof(n) == 4; } ? 1 : 2; }(1);
+template<typename T> constexpr i32 GENERIC = [](auto n) { return requires { requires sizeof(n) == 4; } ? 1 : 2; }(T(1));
+template<typename T> constexpr i32 LOCAL = [] { auto cell = T(1); return requires { requires sizeof(cell) == 4; } ? 1 : 2; }();
+template<typename T> constexpr i32 REFERENCE = [] { T one = 1; auto& cell = one; return requires { requires sizeof(cell) == 4; } ? 1 : 2; }();
+
+template<typename T> constexpr i32 RANGED = []
+{
+  i32 sum = 0;
+  T all[2] = {1, 2};
+  for (T cell : all)
+    sum = sum * 10 + (requires { requires sizeof(cell) == 4; } ? 1 : 2);
+  for (auto cell : all)
+    sum = sum * 10 + (requires { requires sizeof(cell) == 4; } ? 1 : 2);
+  for (const auto& cell : all)
+    sum = sum * 10 + (requires { requires sizeof(cell) == 4; } ? 1 : 2);
+  for (auto&& cell : all)
+    sum = sum * 10 + (requires { requires sizeof(cell) == 4; } ? 1 : 2);
+  return sum;
+}();
+
+// In the pattern of a fold: the variable's size and an element's.
+template<typename... Ts> constexpr i32 loop(Ts... ts)
+{
+  i32 sum = 0;
+  i8 all[1] = {1};
+  for (auto n : all)
+    sum = (0 + ... + (requires { requires sizeof(n) + sizeof(Ts) == 5; } ? 1 : 2));
+  for (const auto& n : all)
+    sum = sum * 10 + (0 + ... + (requires { requires sizeof(n) + sizeof(Ts) == 5; } ? 1 : 2));
+  return sum;
+}
+
+template<typename... Ts> constexpr i32 local(Ts... ts)
+{
+  auto n = i8(sizeof...(ts));
+  return (0 + ... + (requires { requires sizeof(n) + sizeof(Ts) == 5; } ? 1 : 2));
+}
+
+i32 main()
+{
+  std::println("parameter ", PARAMETER<i32>, " ", PARAMETER<i8>, " ", Num<PARAMETER<i32>>::value, " ", Num<PARAMETER<i8>>::value);
+  std::println("generic ", GENERIC<i32>, " ", GENERIC<i8>, " ", Num<GENERIC<i32>>::value, " ", Num<GENERIC<i8>>::value);
+  std::println("local ", LOCAL<i32>, " ", LOCAL<i8>, " ", Num<LOCAL<i32>>::value, " ", Num<LOCAL<i8>>::value);
+  std::println("reference ", REFERENCE<i32>, " ", REFERENCE<i8>, " ", Num<REFERENCE<i32>>::value, " ", Num<REFERENCE<i8>>::value);
+  std::println("ranged ", RANGED<i32>, " ", RANGED<i8>, " ", Num<RANGED<i32>>::value, " ", Num<RANGED<i8>>::value);
+  std::println("loop ", loop(i8(1), 1, i64(1)), " ", Num<loop(i8(1), 1, i64(1))>::value);
+  std::println("local of a pack ", local(i8(1), 1, i64(1)), " ", Num<local(i8(1), 1, i64(1))>::value);
+  return 0;
+}
