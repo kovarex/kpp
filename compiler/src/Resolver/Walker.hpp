@@ -895,7 +895,7 @@
     // The message of such an argument of the parameter p of owner (a template's name, or empty).
     std::string valueNarrowingMessage(const std::string& narrows, const TemplateParamDecl* p, const std::string& owner);
     // The same of one whose type does not convert to p's (Impl::argumentForms' mismatch).
-    std::string valueMismatchMessage(const std::string& mismatch, const TemplateParamDecl* p, const std::string& owner);
+    std::string valueMismatchMessage(const std::string& mismatch, const Node* written, const TemplateParamDecl* p, const std::string& owner);
 
     // `Box<5>` of `template<typename T>`, `Pick<i32>` of `template<bool B>`: a written argument of the other kind than its
     // parameter, a value for a type parameter ([temp.arg.type] 1), a type for a constant one ([temp.arg.nontype] 2), an

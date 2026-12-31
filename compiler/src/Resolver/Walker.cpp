@@ -5472,7 +5472,7 @@ auto GlobalScope::Impl::Walker::checkValueArgumentsFit(NamedType* t, const Looku
     // An argument of another type than its parameter's, a member pointer's to another class say: said with both types.
     if (std::string mismatch; !expansion && !p->isType && p->innerParams.empty() && typeExpands.empty() &&
                               impl.argumentForms(written, a, p, earlier.pairs.empty() ? nullptr : &earlier, ctx(), 0, &mismatch) == Impl::Formed::No && !mismatch.empty())
-      reportName(written->token, valueMismatchMessage(mismatch, p, impl.debugName(last.symbol)), written);
+      reportName(written->token, valueMismatchMessage(mismatch, written, p, impl.debugName(last.symbol)), written);
     // `Box<held>` with a constant the compiler cannot evaluate: which class that is, nobody knows. (Until 2026-12-23 an error
     // only where its layout was needed: `Of<Box<held>>::value` was the primary's, silently, where Of<Box<&Q::a>> has its own.)
     else if (const auto known = [](const Ty* e) { return e && e->isKnown(); };
@@ -5515,9 +5515,11 @@ auto GlobalScope::Impl::Walker::valueNarrowingMessage(const std::string& narrows
          " ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant";
 }
 
-auto GlobalScope::Impl::Walker::valueMismatchMessage(const std::string& mismatch, const TemplateParamDecl* p, const std::string& owner) -> std::string
+auto GlobalScope::Impl::Walker::valueMismatchMessage(const std::string& mismatch, const Node* written, const TemplateParamDecl* p, const std::string& owner) -> std::string
 {
   std::string param = p && p->name != UINT32_MAX ? std::string(symbols.name(p->name)) : std::string("parameter");
+  if (written->kind == NodeKind::BraceInitExpr)
+    return "the template argument for " + (owner.empty() ? param : owner + "'s " + param) + ": " + mismatch;
   return "a template argument of type " + mismatch + ", the type of " + (owner.empty() ? param : owner + "'s " + param);
 }
 
@@ -10772,7 +10774,7 @@ auto GlobalScope::Impl::Walker::bindExplicitArgs(Span<Decl*> templateParams, con
       {
         uint32_t symbol = owner && owner->kind == NodeKind::FunctionDecl ? impl.functionSymbol(static_cast<FunctionDecl*>(owner)->name) : UINT32_MAX;
         Narrowing found{written->token, mismatch.empty() ? "the template argument does not form for these arguments"
-                                                         : valueMismatchMessage(mismatch, p, symbol == UINT32_MAX ? std::string() : std::string(symbols.name(symbol)))};
+                                                         : valueMismatchMessage(mismatch, written, p, symbol == UINT32_MAX ? std::string() : std::string(symbols.name(symbol)))};
         if (narrowing)
           *narrowing = std::move(found);
         else
@@ -23848,7 +23850,7 @@ auto GlobalScope::Impl::Walker::checkDefaultConstant(TemplateParamDecl* p) -> vo
   if (const std::string narrows = !open && a && a->kind == TyKind::Value && !a->decl ? impl.valueNarrowing(a, of) : std::string(); !narrows.empty())
     reportNameItself(p->defaultArg->token, valueNarrowingMessage(narrows, p, std::string()));
   else if (std::string mismatch; impl.argumentForms(p->defaultArg, a, p, activeSubst, ctx(), 0, &mismatch) == Impl::Formed::No && !mismatch.empty())
-    reportNameItself(p->defaultArg->token, valueMismatchMessage(mismatch, p, std::string()));
+    reportNameItself(p->defaultArg->token, valueMismatchMessage(mismatch, p->defaultArg, p, std::string()));
   else if (!(a && a->isKnown()) && !open && !instancesTell(p->defaultArg))
     reportName(p->defaultArg->token, impl.noDefaultConstantText(p, why), p->defaultArg);
 }

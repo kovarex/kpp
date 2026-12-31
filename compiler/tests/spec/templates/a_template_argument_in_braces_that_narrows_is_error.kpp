@@ -1,0 +1,74 @@
+// spec: a template argument in braces whose value narrows is an error, as `Small{300}` is ([temp.arg.nontype] 1, [dcl.init.list] 7): of a function, a class, an alias and a variable template, a pack's, a specialization's, a default, in a list inside it and by a designator
+// found 2026-12-31 by reading the rules: each was the value cut to its member's type, silently
+// error: a_template_argument_in_braces_that_narrows_is_error.kpp:47: error: an explicit specialization of small (`template<>`), but no function template small of its scope has its type: declare the template it specializes (a declaration without a body is one), or drop `template<>` for a function of its own
+// error: a_template_argument_in_braces_that_narrows_is_error.kpp:48: error: the template argument for Class's S: a brace initialization narrows 302 (int32) to int8, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: a_template_argument_in_braces_that_narrows_is_error.kpp:49: error: the template argument for S: a brace initialization narrows 300 (int32) to int8, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: a_template_argument_in_braces_that_narrows_is_error.kpp:54: error: the template argument for small's S: a brace initialization narrows 300 (int32) to int8, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: a_template_argument_in_braces_that_narrows_is_error.kpp:55: error: the template argument for small's S: a brace initialization narrows 300 (int32) to int8, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: a_template_argument_in_braces_that_narrows_is_error.kpp:56: error: the template argument for small's S: a brace initialization narrows 300 (int32) to int8, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: a_template_argument_in_braces_that_narrows_is_error.kpp:57: error: the template argument for small's S: a brace initialization narrows double to int8 ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: a_template_argument_in_braces_that_narrows_is_error.kpp:58: error: the template argument for small's S: a brace initialization narrows 300 (int32) to int8, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: a_template_argument_in_braces_that_narrows_is_error.kpp:59: error: the template argument for flag's F: a brace initialization narrows 2 (int32) to bool, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: a_template_argument_in_braces_that_narrows_is_error.kpp:60: error: the template argument for real's R: a brace initialization narrows 1000000000000000052504760255204420248704468581108159154915854115511802457988908195786371375080447864043704443832883878176942523235360430575644792184786706982848387200926575803737830233794788090059368953234970799945081119038967640880074652742780142494579258788820056842838115669472196386865459400540160.000000 (double) to float, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: a_template_argument_in_braces_that_narrows_is_error.kpp:61: error: the template argument for real's R: a brace initialization narrows 16777217 (int32) to float, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: a_template_argument_in_braces_that_narrows_is_error.kpp:62: error: the template argument for count's C: a brace initialization narrows -1 (int32) to uint32, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: a_template_argument_in_braces_that_narrows_is_error.kpp:63: error: the template argument for paint's P: a value of type int32 does not convert to the enumeration Color without a cast
+// error: a_template_argument_in_braces_that_narrows_is_error.kpp:64: error: the template argument for nest's N: a brace initialization narrows 300 (int32) to int8, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: a_template_argument_in_braces_that_narrows_is_error.kpp:65: error: the template argument for nest's N: a brace initialization narrows 300 (int32) to int8, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: a_template_argument_in_braces_that_narrows_is_error.kpp:66: error: the template argument for nest's N: a brace initialization narrows 300 (int32) to int8, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: a_template_argument_in_braces_that_narrows_is_error.kpp:67: error: the template argument for row's R: a brace initialization narrows 300 (int32) to int8, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: a_template_argument_in_braces_that_narrows_is_error.kpp:68: error: the template argument for made's M: a brace initialization narrows 300 (int32) to int8, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: a_template_argument_in_braces_that_narrows_is_error.kpp:69: error: the template argument for all's Ss: a brace initialization narrows 300 (int32) to int8, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: a_template_argument_in_braces_that_narrows_is_error.kpp:70: error: the template argument for Class's S: a brace initialization narrows 300 (int32) to int8, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: a_template_argument_in_braces_that_narrows_is_error.kpp:71: error: the template argument for Alias's S: a brace initialization narrows 300 (int32) to int8, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+// error: a_template_argument_in_braces_that_narrows_is_error.kpp:72: error: the template argument for VALUE's S: a brace initialization narrows 300 (int32) to int8, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+enum class Color : u8 { Red, Green };
+enum Plain { None, Many = 300 };
+struct Small { i8 v = 0; };
+struct Flag { bool on = false; };
+struct Real { f32 x = 0; };
+struct Count { u32 n = 0; };
+struct Paint { Color color = Color::Red; };
+struct Nest { Small inner; i32 n = 0; };
+struct Row { i8 cells[2]; };
+struct Made { i32 v; constexpr implicit Made(i8 v) : v(v) {} };
+template<Small S> i32 small() { return S.v; }
+template<Flag F> i32 flag() { return F.on ? 1 : 0; }
+template<Real R> i32 real() { return i32(R.x); }
+template<Count C> i32 count() { return i32(C.n); }
+template<Paint P> i32 paint() { return i32(P.color); }
+template<Nest N> i32 nest() { return N.n; }
+template<Row R> i32 row() { return R.cells[0]; }
+template<Made M> i32 made() { return M.v; }
+template<Small... Ss> i32 all() { return (0 + ... + Ss.v); }
+template<Small S> struct Class { static i32 value() { return S.v; } };
+template<Small S> using Alias = Class<S>;
+template<Small S> constexpr i32 VALUE = S.v;
+template<> i32 small<{301}>() { return 1; }
+template<> struct Class<{302}> { static i32 value() { return 1; } };
+template<Small S = {300}> struct Default { static i32 value() { return S.v; } };
+
+i32 main()
+{
+  constexpr i32 LARGE = 300;
+  i32 sum = small<{300}>();
+  sum += small<{.v = 300}>();
+  sum += small<{LARGE}>();
+  sum += small<{1.0}>();
+  sum += small<{Many}>();
+  sum += flag<{2}>();
+  sum += real<{1e300}>();
+  sum += real<{16777217}>();
+  sum += count<{-1}>();
+  sum += paint<{1}>();
+  sum += nest<{{300}, 1}>();
+  sum += nest<{300, 1}>();
+  sum += nest<{.inner = {.v = 300}}>();
+  sum += row<{1, 300}>();
+  sum += made<{300}>();
+  sum += all<{1}, {300}>();
+  sum += Class<{300}>::value();
+  sum += Alias<{300}>::value();
+  sum += VALUE<{300}>;
+  return sum;
+}

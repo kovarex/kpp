@@ -1293,6 +1293,19 @@ auto GlobalScope::Impl::argumentForms(Node* value, const Ty* made, Decl* param, 
   if (known && made->kind != TyKind::Value)
     return param ? Formed::No : Formed::Yes; // (a type, where a constant is asked for)
   std::string why = constWhy(); // (templateArgument's)
+  if (known && made->isObjectValue() && value->kind == NodeKind::BraceInitExpr)
+  {
+    // `small<{300}>()` of an i8 member: the braces initialize the parameter, and a value that narrows there initializes nothing
+    // ([temp.arg.nontype] 1, [dcl.init.list] 7). (Until 2026-12-31 it was the value cut to the member's type, silently.)
+    Node* walked = nullptr;
+    bool refused = false;
+    std::string words;
+    walkInSignature(value, ctx, walked, nullptr, true, nullptr, OperandOf::Constant, refused, &words, types.unqualified(made->inner));
+    constWhy() = why;
+    if (refused && mismatch)
+      *mismatch = words.empty() ? "the braces do not initialize " + types.toString(made->inner, &symbols) : words;
+    return refused ? Formed::No : Formed::Yes;
+  }
   const Ty* target = param ? constantParamType(param, earlier, nullptr, depth) : nullptr;
   constWhy() = why;
   const Ty* to = target ? types.unqualified(types.stripRef(target)) : nullptr;

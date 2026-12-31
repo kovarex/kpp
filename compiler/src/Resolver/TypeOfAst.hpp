@@ -332,7 +332,8 @@
   // name, where the lookup has them.
   Decl* templateAt(const QualifiedName& name, uint32_t token, size_t part, const TypeContext& ctx, int depth, const std::vector<Entry>*& declarations);
   // The same of a constant written for a template's parameter param (null: not known here): made is what templateArgument
-  // makes of it, earlier the arguments before it. mismatch: "int32()* does not convert to Data()*", where that is why not.
+  // makes of it, earlier the arguments before it. mismatch: "int32()* does not convert to Data()*", where that is why not, or what
+  // is wrong in a list in braces.
   Formed argumentForms(Node* value, const Ty* made, Decl* param, const Subst* earlier, const TypeContext& ctx, int depth, std::string* mismatch = nullptr);
   // The same of an expression whose value is to be converted to target (null: not known here); known: it has a value.
   Formed expressionForms(Node* value, const Ty* target, bool known, const TypeContext& ctx, int depth, std::string* mismatch = nullptr);

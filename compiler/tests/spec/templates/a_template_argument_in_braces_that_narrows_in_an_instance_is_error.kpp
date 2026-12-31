@@ -1,0 +1,22 @@
+// spec: a template argument in braces whose value narrows for an instance's arguments is that instance's error ([temp.arg.nontype] 1, [dcl.init.list] 7): of a function, a class, a variable template, each of a pack and a default
+// found 2026-12-31 by reading the rules: each was the value cut to its member's type, silently
+// error: a_template_argument_in_braces_that_narrows_in_an_instance_is_error.kpp:13: error: the template argument for small's S: a brace initialization narrows 300 (int32) to int8, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in N = 300)
+// error: a_template_argument_in_braces_that_narrows_in_an_instance_is_error.kpp:14: error: the template argument for Class's S: a brace initialization narrows 301 (int32) to int8, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in N = 301)
+// error: a_template_argument_in_braces_that_narrows_in_an_instance_is_error.kpp:15: error: the template argument for VALUE's S: a brace initialization narrows 302 (int32) to int8, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in N = 302)
+// error: a_template_argument_in_braces_that_narrows_in_an_instance_is_error.kpp:16: error: the template argument for small's S: a brace initialization narrows 303 (int32) to int8, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant (in Ns = 1, 303)
+// error: a_template_argument_in_braces_that_narrows_in_an_instance_is_error.kpp:21: error: Default<304, Small{48}>: the template argument for S: a brace initialization narrows 304 (int32) to int8, which cannot hold it ([dcl.init.list] 7): C++ refuses it, a cast says it is meant
+struct Small { i8 v = 0; };
+template<Small S> i32 small() { return S.v; }
+template<Small S> struct Class { static i32 value() { return S.v; } };
+template<Small S> constexpr i32 VALUE = S.v;
+template<i32 N, Small S = {N}> struct Default { static i32 value() { return S.v; } };
+template<i32 N> i32 call() { return small<{N}>(); }
+template<i32 N> i32 name() { return Class<{N}>::value(); }
+template<i32 N> i32 value() { return VALUE<{.v = N}>; }
+template<i32... Ns> i32 each() { return (0 + ... + small<{Ns}>()); }
+
+i32 main()
+{
+  i32 sum = call<5>() + name<5>() + value<5>() + each<1, 2>() + Default<5>::value();
+  return sum + call<300>() + name<301>() + value<302>() + each<1, 303>() + Default<304>::value();
+}

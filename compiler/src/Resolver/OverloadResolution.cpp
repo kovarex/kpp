@@ -5039,7 +5039,7 @@ auto GlobalScope::Impl::typeOfSignatureExpression(Expr* e, const TypeContext& ct
 }
 
 auto GlobalScope::Impl::walkInSignature(Node* written, const TypeContext& ctx, Node*& copy, const Ty* objectType, bool substituting,
-                                        NamingClasses* through, OperandOf operandOf, bool& refused, std::string* words) -> const Ty*
+                                        NamingClasses* through, OperandOf operandOf, bool& refused, std::string* words, const Ty* initializes) -> const Ty*
 {
   const bool ofDecltype = operandOf == OperandOf::Decltype;
   Expr* const e = isTypeNode(written) ? nullptr : static_cast<Expr*>(written);
@@ -5066,7 +5066,7 @@ auto GlobalScope::Impl::walkInSignature(Node* written, const TypeContext& ctx, N
   // (in a substitution the file of a class's or an alias template's own code too, without which some of the walk's checks,
   // each of which makes the expression not well formed there, look at nothing; without arguments, as a specialization's
   // pattern is typed, its errors would be the program's: "'T' is not declared")
-  const ParsedFile* around = substituting && ctx.subst && ctx.locals ? ctx.locals->writtenIn : nullptr;
+  const ParsedFile* around = substituting && (ctx.subst || initializes) && ctx.locals ? ctx.locals->writtenIn : nullptr;
   probe.file = f ? f->file : around && around->tokens == tokens ? around : nullptr;
   probe.classCode = !f;
   probe.scope = ctx.scope;
@@ -5152,13 +5152,21 @@ auto GlobalScope::Impl::walkInSignature(Node* written, const TypeContext& ctx, N
   // (Where e is the name itself, or a list, the target is the asker's: a template argument's parameter, a constant's type.)
   if (Expr* address = nullptr; substituting && typed && typed->kind != NodeKind::BraceInitExpr && (ofDecltype || !functionNamed(typed, address)))
     probe.checkFunctionNamesBound(0);
+  bool narrows = false;
+  if (auto* list = initializes && typed && typed->kind == NodeKind::BraceInitExpr ? static_cast<BraceInitExpr*>(typed) : nullptr)
+    if ((narrows = probe.braceListRefused(initializes, list)))
+    {
+      const Subst none{}; // (a default's in a template, which no argument decides, has its words too)
+      const Restore given(probe.activeSubst, std::exchange(probe.activeSubst, probe.activeSubst ? probe.activeSubst : &none));
+      probe.checkListArgument(list, initializes); // (for its words)
+    }
   --nesting.depth;
   if (through)
     *through = std::move(probe.namingClasses);
   // A call or an operator that two functions take equally well, anywhere in it (`decltype(Two::f(x), 1)`): no valid
   // expression, the substitution failed (Walker::reportAmbiguousCall; until 2026-12-14 the call's error, where C++ takes
   // the next overload).
-  refused = substituting && (probe.probeErrors > 0 || (ofDecltype && probe.functionsWithoutTarget(typed)));
+  refused = substituting && (narrows || probe.probeErrors > 0 || (ofDecltype && probe.functionsWithoutTarget(typed)));
   return t;
 }
 

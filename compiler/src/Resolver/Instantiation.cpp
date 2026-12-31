@@ -8906,8 +8906,8 @@ auto GlobalScope::Impl::specializationMatches(FunctionDecl* f, FunctionDecl* spe
       return false;
     auto* param = static_cast<TemplateParamDecl*>(f->templateParams[at]);
     const Ty* t = templateArgument(argument, param, ctx, 0, &written);
-    if (!argumentKindFits(t, param))
-      return false;
+    if (!argumentKindFits(t, param) || (argument->kind == NodeKind::BraceInitExpr && argumentForms(argument, t, param, &written, ctx, 0) == Formed::No))
+      return false; // (`template<> i32 small<{301}>()` of an i8 member)
     if (param->isPack)
       rest.push_back(t);
     else

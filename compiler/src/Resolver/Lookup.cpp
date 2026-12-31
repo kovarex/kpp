@@ -3816,6 +3816,8 @@ auto GlobalScope::Impl::matchPatterns(Decl* c, Decl* primary, const std::vector<
             why = constWhy();
           }
         }
+        else if (a->kind == NodeKind::BraceInitExpr && concrete && argumentForms(a, made[j], param, earlier.get(), sctx, depth + 1) == Formed::No)
+          return false; // (`Match<Num<N>, {N}>`: a value that narrows, cut to the argument's own)
     }
     if (sizeLeft)
     {

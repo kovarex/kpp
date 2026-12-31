@@ -1,0 +1,60 @@
+// spec: braces that narrow initialize no template parameter ([temp.arg.nontype] 1, [dcl.init.list] 7): such a function is no candidate and a requirement is not met; a constant that its member holds narrows nothing, in a template, an instance, a generic lambda, a for constexpr, a requirement and a constant
+// found 2026-12-31 by reading the rules: `pick<{300}>(1)` took the function of the i8 member with the value 44, silently (the first line was `small 44, small 44, small 3`)
+enum class Color : u8 { Red, Green };
+enum Plain { None, Many = 300 };
+struct Small { i8 v = 0; };
+struct Wide { i32 v = 0; };
+struct Flag { bool on = false; };
+struct Real { f32 x = 0; };
+struct Paint { Color color = Color::Red; };
+struct Nest { Small inner; i32 n = 0; };
+struct Row { i8 cells[2]; };
+struct Number { i32 v; constexpr implicit operator i32() const { return this.v; } };
+struct Made { i32 v; constexpr implicit Made(i8 v) : v(v) {} };
+struct Fits { static constexpr i32 N = 5; };
+struct Over { static constexpr i32 N = 300; };
+
+template<Small S> std::String pick(i32) { return std::toString("small ", S.v); }
+template<Wide W> std::String pick(i64) { return std::toString("wide ", W.v); }
+template<Small S> constexpr i32 small() { return S.v; }
+template<Flag F> constexpr bool flag() { return F.on; }
+template<Real R> constexpr f32 real() { return R.x; }
+template<Paint P> constexpr Color paint() { return P.color; }
+template<Nest N> constexpr i32 nest() { return N.inner.v * 100 + N.n; }
+template<Row R> constexpr i32 row() { return R.cells[0] * 10 + R.cells[1]; }
+template<Made M> constexpr i32 made() { return M.v; }
+template<Small... Ss> constexpr i32 all() { return (0 + ... + Ss.v); }
+template<Small S = {7}> struct Class { static constexpr i32 VALUE = S.v; };
+template<Small S> using Alias = Class<S>;
+template<Small S> constexpr i32 VALUE = S.v;
+
+template<typename T> constexpr bool CALLS = requires { small<{T::N}>(); };
+template<typename T> constexpr bool NAMES = requires { typename Class<{T::N}>; };
+template<typename T> constexpr bool DESIGNATES = requires { nest<{.inner = {.v = T::N}}>(); };
+template<typename T> auto chosen(T) -> decltype(small<{T::N}>()) { return 1; }
+i32 chosen(...) { return 2; }
+template<i32 N> constexpr i32 inInstance() { return small<{N}>() + Class<{N}>::VALUE + VALUE<{.v = N}>; }
+template<i32... Ns> constexpr i32 ofEach() { return (0 + ... + small<{Ns}>()); }
+template<i32 N> struct Num { };
+template<typename T, Small S> struct Match { static constexpr i32 VALUE = 1; };
+template<i32 N> struct Match<Num<N>, {N}> { static constexpr i32 VALUE = 2; };
+
+i32 main()
+{
+  constexpr i64 LARGE = 100;
+  std::println(pick<{300}>(1), ", ", pick<{.v = 300}>(1), ", ", pick<{3}>(1));
+  std::println(CALLS<Fits>, " ", CALLS<Over>, " ", NAMES<Fits>, " ", NAMES<Over>, " ", DESIGNATES<Fits>, " ", DESIGNATES<Over>);
+  std::println(chosen(Fits()), " ", chosen(Over()));
+  std::println(small<{LARGE}>(), " ", small<{-128}>(), " ", small<{'a'}>(), " ", small<{Number{3}}>(), " ", small<{}>(), " ", small<Small(4)>());
+  std::println(flag<{1}>(), " ", flag<{None}>(), " ", real<{0.1}>(), " ", real<{3}>(), " ", paint<{Color::Green}>());
+  std::println(nest<{{1}, 2}>(), " ", nest<{1, 2}>(), " ", nest<{.inner = {.v = 3}, .n = 4}>(), " ", row<{{1, 2}}>(), " ", row<{3, 4}>(), " ", made<{5}>());
+  std::println(all<{1}, {2}, {}>(), " ", Class<>::VALUE, " ", Alias<{6}>::VALUE, " ", VALUE<{8}>, " ", inInstance<9>(), " ", ofEach<1, 2, 3>());
+  std::println(Match<Num<44>, {44}>::VALUE, " ", Match<Num<300>, {44}>::VALUE, " ", Match<Num<43>, {44}>::VALUE);
+  auto generic = [](auto n) { return small<{decltype(n)::N}>(); };
+  i32 sum = generic(Fits());
+  for constexpr (auto m : members(Nest))
+    sum += small<{sizeof(m.type)}>();
+  static_assert(small<{LARGE}>() == 100);
+  std::println(sum);
+  return 0;
+}

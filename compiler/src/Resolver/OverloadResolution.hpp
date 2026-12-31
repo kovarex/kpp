@@ -677,9 +677,10 @@
   const Ty* typeOfSignatureExpression(Expr* e, const TypeContext& ctx, Expr** typed = nullptr, const Ty* objectType = nullptr, bool substituting = false,
                                       NamingClasses* through = nullptr, OperandOf operandOf = OperandOf::None);
   // The walk of the two above: written, an expression or a type, copied and walked under ctx; copy is the copy (null where nested too
-  // deep), refused whether it does not form. words: set to what is wrong in it, where the first error says it.
+  // deep), refused whether it does not form. words: set to what is wrong in it, where the first error says it. initializes: the
+  // class of the object that written, a list, makes, whose parts say what narrows in it.
   const Ty* walkInSignature(Node* written, const TypeContext& ctx, Node*& copy, const Ty* objectType, bool substituting, NamingClasses* through,
-                            OperandOf operandOf, bool& refused, std::string* words = nullptr);
+                            OperandOf operandOf, bool& refused, std::string* words = nullptr, const Ty* initializes = nullptr);
   // How many typeOfSignatureExpression calls this thread is inside of (more than 8: no type), and the level (cachedLevels)
   // the outermost of them was entered at: that bound reached, a cached computation inside the outermost keeps nothing it
   // computed (cycleCutAt). A variable template's value and which specialization a class's arguments pick count their own from

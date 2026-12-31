@@ -394,6 +394,9 @@ Clang's model, one file at a time with every name declared before its use, canno
   ([temp.arg.nontype] 2: `Pick<i32>`, `Pick<bool(Thing)>`), a class template's, an alias template's and a variable
   template's, in a type, in a qualifier and in an expression. `Box<N>` of a template's constant parameter N is one in
   that template, whether or not an instance is made.
+- A template argument in braces initializes its parameter ([temp.arg.nontype] 1): `run<{.flatten = true}>()` is
+  `run<Settings{.flatten = true}>()`. A value that narrows in it is an error where it is written, and leaves a function
+  no candidate and a requirement unmet, as `Small{300}` does ([dcl.init.list] 7).
 - The arguments that a template's code, its requires clause too, gives another template are checked, their kinds, the
   constants' fit and the other template's constraints: in the template itself what none of its parameters decides, the
   rest (the value of a `noexcept(...)` and of a requires-expression too) with each instance, as C++ makes its parts
