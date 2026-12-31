@@ -277,7 +277,17 @@
 
   void noteRelations(Scope* s);
 
-  void ensureBases(Scope* cls, int depth);
+  // The scopes of the bases of the class whose scope cls is, linked to it (Scope::baseScopes) by the first who asks. None yet, and no
+  // baseScopes, while this thread links it and in a computation that this waits for: the bases as types say what a name finds in the
+  // class then (lookupInScope), a question that its base clause notes. Nor before the index is complete where a function's value
+  // picks a base, which is not evaluated until then.
+  const std::vector<Scope*>& ensureBases(Scope* cls, int depth);
+  // Whether the base `written` of class cls, in a template's code, names something that the template declares, cls itself, a class nested
+  // in a class template or one of a function template's own: such a base depends on the template's parameters as one that names them does
+  // ([temp.dep.type] 9), each instance's class being one of its own. An alias or a constant of the template: by what it is made of.
+  bool namesItsTemplate(Node* written, const Scope* cls, const LocalStack& locals);
+  // The scope of the class template that a base names by its own name (`Base<Own>`), whatever its arguments pick; nullptr: it names none so.
+  Scope* templateNamed(const Type* written, Scope* context, const LocalStack& locals, int depth);
   // A class that is its own base (`struct A : B {}; struct B : A {};`, C++'s incomplete base) is an error at the class, and
   // that base goes, so that what follows bases reaches an end; of the classes the index reached, single-threaded, at
   // the index's end. A cycle through a plain class only: of templates alone, the instances made say so (directBases' limit).
@@ -307,9 +317,12 @@
   // template's parameters, which a member of a base hides ([temp.local] 9). scopesOnly: a name before a `::`, for which only what may
   // name a scope counts (mayNameScope), in the scope as in its bases and in the namespaces that it sees.
   // answers: what the bases that may be met again on the way down (Scope::mayBeItsOwnBase) have, each asked once.
+  // without, here and below: gets the classes that have no bases for this lookup, as their own base clauses ask for it. An unqualified
+  // name's (lookupWritten), which notes what their bases could change; without it each notes the name (memberOfBases).
   using BaseAnswers = std::unordered_map<const Scope*, std::pair<bool, Lookup>>;
   bool lookupInScope(Scope* s, uint32_t symbol, Lookup& out, int depth, bool withUsing = true, bool skipDependentBases = false,
-                     bool withTemplateParams = true, bool pastOwn = false, bool scopesOnly = false, BaseAnswers* answers = nullptr);
+                     bool withTemplateParams = true, bool pastOwn = false, bool scopesOnly = false, BaseAnswers* answers = nullptr,
+                     std::vector<const Ty*>* without = nullptr);
   // r, what a further base of class scope cls has of the name symbol, beside out, what those before it have ([class.member.lookup]):
   // one member reached through two bases is one for a static member, a type or an enumerator (twiceIn where the instances of a class
   // template share it), as one that two using-declarations name (membersNamed) is; anything else two bases have is ambiguous.
@@ -328,13 +341,13 @@
   {
     if (depth > maxNestedLevels || cls->baseTypes.empty())
       return false;
-    ensureBases(cls, depth);
+    const std::vector<Scope*>& bases = ensureBases(cls, depth);
     std::optional<std::unordered_set<const Scope*>> own;
     if (!met && cls->mayBeItsOwnBase())
       met = &own.emplace();
-    for (size_t i = 0; i < cls->baseScopes.size(); ++i)
+    for (size_t i = 0; i < bases.size(); ++i)
     {
-      Scope* b = cls->baseScopes[i];
+      Scope* b = bases[i];
       if ((dependent || !cls->baseScopeDependent[i]) && std::find(past.begin(), past.end(), b) == past.end() &&
           (!met || !b->mayBeItsOwnBase() || met->insert(b).second) && (f(b) || anyBaseScope(b, depth + 1, f, dependent, past, met)))
         return true;
@@ -346,7 +359,7 @@
   // instance: the one whose member's explicit specialization the name is in (instanceOfMemberSpecialization), whose bases are
   // all known, as those of the classes around it are.
   bool lookupInClassAround(Scope* s, uint32_t symbol, Lookup& out, int depth, bool withTemplateParams = true, const Ty* instance = nullptr,
-                           bool scopesOnly = false);
+                           bool scopesOnly = false, std::vector<const Ty*>* without = nullptr);
   // The parameter that symbol names in the member class cls by its definition's header (Scope::headerParams): one of the class
   // template whose scope is `of`, or of any around cls (nullptr). nullptr: none.
   static Decl* parameterByHeader(const Scope* cls, uint32_t symbol, const Scope* of);
@@ -359,9 +372,9 @@
   bool basesVaryByInstance(Scope* s, int depth);
   // A member of class s, its bases' too: never the class template's parameters, which are no members (a qualified name,
   // `Wrapper<i8>::Value`, a member access, a derived class's lookup; [temp.local] 7, [class.member.lookup] 1).
-  bool lookupMember(Scope* s, uint32_t symbol, Lookup& out, int depth, bool scopesOnly = false)
+  bool lookupMember(Scope* s, uint32_t symbol, Lookup& out, int depth, bool scopesOnly = false, std::vector<const Ty*>* without = nullptr)
   {
-    return lookupInScope(s, symbol, out, depth, true, false, false, false, scopesOnly);
+    return lookupInScope(s, symbol, out, depth, true, false, false, false, scopesOnly, nullptr, without);
   }
 
   // The name in namespace s's inline namespaces (Scope::inlineScopes, and theirs), added to out: what
@@ -392,7 +405,7 @@
 
   // namespaceOnly: what names no namespace is passed over (namespaceNamed).
   Lookup lookupUnqualified(uint32_t symbol, Scope* context, const LocalStack* locals, int depth, bool qualifierOnly = false,
-                           bool namespaceOnly = false);
+                           bool namespaceOnly = false, std::vector<const Ty*>* without = nullptr);
   // The type a NamedType names: an elaborated `struct stat s` passes over a variable or a function
   // of the name, as C++ does ([basic.lookup.elab]).
   Lookup lookupTypeName(const NamedType* t, Scope* context, const LocalStack* locals, int depth, const Subst* subst,
@@ -767,7 +780,7 @@
   KeptShard<ChainAnswer> chainShards[64];
   // Answers are kept from the end of finishIndex.
   std::atomic<bool> answersKept{false};
-  Lookup keptChain(uint32_t symbol, Scope* context, const LocalStack* locals, bool qualifierOnly, bool namespaceOnly);
+  Lookup keptChain(uint32_t symbol, Scope* context, const LocalStack* locals, bool qualifierOnly, bool namespaceOnly, std::vector<const Ty*>* without);
   // Every kept answer, the scope chains' and the declared types' (an index change).
   void forgetKeptAnswers();
   // The declared types kept under a substitution (DeclaredAnswer): an edit's walks or declared types forgotten.

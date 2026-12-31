@@ -1,0 +1,239 @@
+// spec: a class whose base a function's value or result type picks has the names of the base that an edit of the function picks in a compile server, in its own functions and in a class derived from it, as in a build from scratch
+// steps: any
+//--- step: the specialization for 5
+template<i32 N> struct Num { static constexpr i32 value = N; };
+template<> struct Num<5>
+{
+  static constexpr i32 value = 50;
+  struct Tag { i32 number = 9; };
+};
+template<bool, typename X, typename> struct Pick { using Type = X; };
+template<typename X, typename Y> struct Pick<false, X, Y> { using Type = Y; };
+struct Large { struct Tag { i32 number = 7; }; };
+struct Small {};
+struct Tag { i32 number = 1; };
+constexpr i32 five() { return 5; }
+Large made() { return {}; }
+struct Own : Num<five()>
+{
+  static i32 tag() { return Tag().number; }
+};
+struct Further : Own
+{
+  Tag held;
+};
+struct Picked : Pick<(five() > 5), Large, Small>::Type
+{
+  static i32 tag() { return Tag().number; }
+};
+struct Result : decltype(made())
+{
+  static i32 tag() { return Tag().number; }
+};
+i32 main()
+{
+  Further further;
+  std::println(Own::value, " ", Own::tag(), " ", further.held.number, " ", Picked::tag(), " ", Result::tag());
+  return 0;
+}
+// expect: 50 9 9 1 7
+//--- step: another value, the general template and the other class
+template<i32 N> struct Num { static constexpr i32 value = N; };
+template<> struct Num<5>
+{
+  static constexpr i32 value = 50;
+  struct Tag { i32 number = 9; };
+};
+template<bool, typename X, typename> struct Pick { using Type = X; };
+template<typename X, typename Y> struct Pick<false, X, Y> { using Type = Y; };
+struct Large { struct Tag { i32 number = 7; }; };
+struct Small {};
+struct Tag { i32 number = 1; };
+constexpr i32 five() { return 6; }
+Large made() { return {}; }
+struct Own : Num<five()>
+{
+  static i32 tag() { return Tag().number; }
+};
+struct Further : Own
+{
+  Tag held;
+};
+struct Picked : Pick<(five() > 5), Large, Small>::Type
+{
+  static i32 tag() { return Tag().number; }
+};
+struct Result : decltype(made())
+{
+  static i32 tag() { return Tag().number; }
+};
+i32 main()
+{
+  Further further;
+  std::println(Own::value, " ", Own::tag(), " ", further.held.number, " ", Picked::tag(), " ", Result::tag());
+  return 0;
+}
+// expect: 6 1 1 7 7
+//--- step: a specialization for it
+template<i32 N> struct Num { static constexpr i32 value = N; };
+template<> struct Num<5>
+{
+  static constexpr i32 value = 50;
+  struct Tag { i32 number = 9; };
+};
+template<> struct Num<6>
+{
+  static constexpr i32 value = 60;
+  struct Tag { i32 number = 12; };
+};
+template<bool, typename X, typename> struct Pick { using Type = X; };
+template<typename X, typename Y> struct Pick<false, X, Y> { using Type = Y; };
+struct Large { struct Tag { i32 number = 7; }; };
+struct Small {};
+struct Tag { i32 number = 1; };
+constexpr i32 five() { return 6; }
+Large made() { return {}; }
+struct Own : Num<five()>
+{
+  static i32 tag() { return Tag().number; }
+};
+struct Further : Own
+{
+  Tag held;
+};
+struct Picked : Pick<(five() > 5), Large, Small>::Type
+{
+  static i32 tag() { return Tag().number; }
+};
+struct Result : decltype(made())
+{
+  static i32 tag() { return Tag().number; }
+};
+i32 main()
+{
+  Further further;
+  std::println(Own::value, " ", Own::tag(), " ", further.held.number, " ", Picked::tag(), " ", Result::tag());
+  return 0;
+}
+// expect: 60 12 12 7 7
+//--- step: the function made gives another class
+template<i32 N> struct Num { static constexpr i32 value = N; };
+template<> struct Num<5>
+{
+  static constexpr i32 value = 50;
+  struct Tag { i32 number = 9; };
+};
+template<> struct Num<6>
+{
+  static constexpr i32 value = 60;
+  struct Tag { i32 number = 12; };
+};
+template<bool, typename X, typename> struct Pick { using Type = X; };
+template<typename X, typename Y> struct Pick<false, X, Y> { using Type = Y; };
+struct Large { struct Tag { i32 number = 7; }; };
+struct Small {};
+struct Tag { i32 number = 1; };
+constexpr i32 five() { return 6; }
+Small made() { return {}; }
+struct Own : Num<five()>
+{
+  static i32 tag() { return Tag().number; }
+};
+struct Further : Own
+{
+  Tag held;
+};
+struct Picked : Pick<(five() > 5), Large, Small>::Type
+{
+  static i32 tag() { return Tag().number; }
+};
+struct Result : decltype(made())
+{
+  static i32 tag() { return Tag().number; }
+};
+i32 main()
+{
+  Further further;
+  std::println(Own::value, " ", Own::tag(), " ", further.held.number, " ", Picked::tag(), " ", Result::tag());
+  return 0;
+}
+// expect: 60 12 12 7 1
+//--- step: the first value again
+template<i32 N> struct Num { static constexpr i32 value = N; };
+template<> struct Num<5>
+{
+  static constexpr i32 value = 50;
+  struct Tag { i32 number = 9; };
+};
+template<> struct Num<6>
+{
+  static constexpr i32 value = 60;
+  struct Tag { i32 number = 12; };
+};
+template<bool, typename X, typename> struct Pick { using Type = X; };
+template<typename X, typename Y> struct Pick<false, X, Y> { using Type = Y; };
+struct Large { struct Tag { i32 number = 7; }; };
+struct Small {};
+struct Tag { i32 number = 1; };
+constexpr i32 five() { return 5; }
+Small made() { return {}; }
+struct Own : Num<five()>
+{
+  static i32 tag() { return Tag().number; }
+};
+struct Further : Own
+{
+  Tag held;
+};
+struct Picked : Pick<(five() > 5), Large, Small>::Type
+{
+  static i32 tag() { return Tag().number; }
+};
+struct Result : decltype(made())
+{
+  static i32 tag() { return Tag().number; }
+};
+i32 main()
+{
+  Further further;
+  std::println(Own::value, " ", Own::tag(), " ", further.held.number, " ", Picked::tag(), " ", Result::tag());
+  return 0;
+}
+// expect: 50 9 9 1 1
+//--- step: all of it as at first
+template<i32 N> struct Num { static constexpr i32 value = N; };
+template<> struct Num<5>
+{
+  static constexpr i32 value = 50;
+  struct Tag { i32 number = 9; };
+};
+template<bool, typename X, typename> struct Pick { using Type = X; };
+template<typename X, typename Y> struct Pick<false, X, Y> { using Type = Y; };
+struct Large { struct Tag { i32 number = 7; }; };
+struct Small {};
+struct Tag { i32 number = 1; };
+constexpr i32 five() { return 5; }
+Large made() { return {}; }
+struct Own : Num<five()>
+{
+  static i32 tag() { return Tag().number; }
+};
+struct Further : Own
+{
+  Tag held;
+};
+struct Picked : Pick<(five() > 5), Large, Small>::Type
+{
+  static i32 tag() { return Tag().number; }
+};
+struct Result : decltype(made())
+{
+  static i32 tag() { return Tag().number; }
+};
+i32 main()
+{
+  Further further;
+  std::println(Own::value, " ", Own::tag(), " ", further.held.number, " ", Picked::tag(), " ", Result::tag());
+  return 0;
+}
+// expect: 50 9 9 1 7

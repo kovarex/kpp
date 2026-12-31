@@ -93,6 +93,13 @@ template<typename U> void look(const U&);
 template<typename U> void pass(U&&);
 template<typename X> concept Seen = requires (X& x) { look(x); pass(x); };
 struct Shown : Num<(Seen<Shown> ? 4 : 1)>, Unit {};
+template<bool, typename X, typename> struct Pick { using Type = X; };
+template<typename X, typename Y> struct Pick<false, X, Y> { using Type = Y; };
+constexpr i32 LIMIT = 2;
+struct Chosen : Pick<(Chosen::count() > LIMIT), Num<3>, Unit>::Type
+{
+  static constexpr i32 count() { return Num<3>::value + LIMIT; }
+};
 template<typename T> struct Around
 {
   template<i32 N> struct Part
@@ -130,5 +137,10 @@ i32 main()
   };
   Local local;
   std::println(Local::value, " ", local.size(), " ", local.count());
+  struct LocalChosen : Pick<(LocalChosen::count() > LIMIT), Num<3>, Unit>::Type
+  {
+    static constexpr i32 count() { return Num<3>::value - LIMIT; }
+  };
+  std::println(Chosen::value, " ", Chosen::count(), " ", sizeof(LocalChosen), " ", LocalChosen::count());
   return 0;
 }

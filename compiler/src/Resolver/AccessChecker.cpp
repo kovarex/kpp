@@ -671,17 +671,17 @@ auto GlobalScope::Impl::closesMembers(Scope* cls, int depth) -> bool
   if (depth > maxNestedLevels)
     return true;
   const auto* c = static_cast<const ClassDecl*>(cls->owner);
-  ensureBases(cls, depth);
+  const std::vector<Scope*>& bases = ensureBases(cls, depth);
   // (a base that only an instance's arguments give, or a specialization that they pick, may have any)
-  bool closed = cls->baseScopes.size() < cls->baseTypes.size();
+  bool closed = bases.size() < cls->baseTypes.size();
   for (const ClassDecl::Base& b : c->bases)
     closed = closed || !publicBase(c, b);
   for (const Decl* m : c->members)
     closed = closed || (m && m->kind == NodeKind::UsingNameDecl && (m->access == Access::Private || m->access == Access::Protected));
-  for (size_t i = 0; i < cls->baseScopes.size(); ++i)
+  for (size_t i = 0; i < bases.size(); ++i)
   {
-    const Decl* base = cls->baseScopes[i]->owner;
-    closed = closed || (cls->baseScopeDependent[i] && base && (base->attributes & ATTR_Specialized)) || closesMembers(cls->baseScopes[i], depth + 1);
+    const Decl* base = bases[i]->owner;
+    closed = closed || (cls->baseScopeDependent[i] && base && (base->attributes & ATTR_Specialized)) || closesMembers(bases[i], depth + 1);
   }
   cls->closedMembers.store(closed ? 2 : 1, std::memory_order_relaxed);
   return closed;
@@ -821,8 +821,7 @@ auto GlobalScope::Impl::grantedAccess(Decl* member, Decl* owner, FunctionDecl* f
       pending.pop_back();
       if (!b || !seen.insert(b).second || seen.size() > 64)
         continue;
-      ensureBases(b, 0);
-      for (Scope* up : b->baseScopes)
+      for (Scope* up : ensureBases(b, 0))
         if (up && up != owner->ownScope && isBaseScope(owner->ownScope, up))
         {
           if (up->owner && up->owner->kind == NodeKind::ClassDecl)
@@ -931,8 +930,7 @@ auto GlobalScope::Impl::usingsOnPath(Scope* naming, Scope* owner, uint32_t symbo
         out.push_back({u, k});
     if (out.size() != before || k == owner)
       continue; // (it hides those of its bases)
-    ensureBases(k, 0);
-    for (Scope* up : k->baseScopes)
+    for (Scope* up : ensureBases(k, 0))
       if (up && (enumeration || (up != owner && isBaseScope(owner, up))))
         pending.push_back(up);
   }
@@ -1816,8 +1814,7 @@ auto GlobalScope::Impl::polymorphicBaseOf(ClassDecl* c, bool record) -> ClassDec
   // The bases as lookups link them (`Leaf<A>...`: Leaf), never what the walk of a base's own class wrote on its names
   // (`resolved`), which runs before or after this question on another thread: a struct deriving from a polymorphic class
   // through a class defined further on was an error or none by the walks' order (until 2026-11-29).
-  ensureBases(c->ownScope, 0);
-  for (Scope* s : c->ownScope->baseScopes)
+  for (Scope* s : ensureBases(c->ownScope, 0))
     if (s->owner && s->owner->kind == NodeKind::ClassDecl && (polymorphic(s) || anyBaseScope(s, 1, polymorphic)))
       return static_cast<ClassDecl*>(s->owner);
   return nullptr;

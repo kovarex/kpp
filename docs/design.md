@@ -3840,7 +3840,10 @@ A member is named through the class, so that a new local or global never changes
 **Dependent bases:** an unqualified name in a class template never finds a member of a base that depends on its
 parameters (`template<class T> struct D : B<T>`): it is what the scopes around the class have, the global, as in C++,
 which looks such a name up where the template is written ([temp.dep] 3); `this.size` reaches the base's member, and a
-base that does not depend (`B<i32>`) is searched as any base.
+base that does not depend (`B<i32>`) is searched as any base. A class that the template declares, nested in a class
+template or in a function template's body, is another one in each instance, so a base that names such a class depends on
+the parameters too: `struct Iterator : Facade<Iterator>` in `template<class T> struct List` ([temp.dep.type] 9). A constant
+or an alias of the template that names neither, `Buffer<List::SIZE>` with `SIZE = 8`, makes no base depend on them.
 
 ### 23d. `this` is a reference
 `this` names the object, everywhere, in every kpp file, the stdlib's too; C++ the converter reads and C headers keep
@@ -4940,7 +4943,9 @@ asker is the first, so whoever asks, and on whichever thread, finds the way roun
 and every other check takes a class with that error for one with a base that is not known. The members that the class
 itself declares may be asked for, and so may its pointers and references, its name as an argument (CRTP), and in its
 members' code the class or the class template that is its base, by a name that means the same around the class: `Num<3>`
-in a function of `struct Own : Num<Own::count()>`.
+in a function of `struct Own : Num<Own::count()>`. A bare name in that code is no data member and no member function
+(23c), so it asks for a type or an enumerator of the bases alone: `return number;` is the global's value, whatever Num
+has.
 
 **Codegen on all threads.** Codegen emits level by level (the program's functions, then each round of the
 instantiations they asked for), the emitters sharing layouts, closures, globals and the output under one lock and

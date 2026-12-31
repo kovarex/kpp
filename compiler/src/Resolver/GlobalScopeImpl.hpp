@@ -43,7 +43,7 @@
 extern "C" __declspec(dllimport) void __stdcall GetCurrentThreadStackLimits(unsigned long long* lowLimit, unsigned long long* highLimit);
 #endif
 
-// A state that other threads wait for (Impl::waitBuilt: an instance record's, a class's bases') set to 2, built,
+// A state that other threads wait for (Impl::waitBuilt: an instance record's; a class's links) set to 2, built,
 // and those threads woken, with a sequentially consistent fence between the store and the notify. GCC 16's libstdc++
 // (16.2's __notify_impl) reads its count of the address's waiters with no fence after the store, so on x86-64 that read
 // can pass the store while the store waits in the store buffer: a waiter that read 1 and counted itself in that gap

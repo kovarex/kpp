@@ -1,27 +1,31 @@
-// spec: a class is not complete in its own base clause, so a clause that depends on what the class inherits, on its size or on a conversion to a base is an error at the class, whichever way the question comes back to it: a requirement, written there or in a concept, an overload, a specialization, a constant, an alias, a function, a result that is deduced, a lambda, a name that is a base's and another one around the class, or the base clause of another class, which is an error there too (C++ takes the class for one without bases in a requirement written in the clause, and has no one answer for a question asked through a template: [temp.constr.atomic] 3, [temp.point] 7)
+// spec: a class is not complete in its own base clause, so a clause that depends on what the class inherits, on its size or on a conversion to a base is an error at the class, whichever way the question comes back to it: a requirement, written there or in a concept, an overload, a specialization, a constant, an alias, a function, a result that is deduced, a lambda, a type or an enumerator that is a base's and another one around the class, or the base clause of another class, which is an error there too (C++ takes the class for one without bases in a requirement written in the clause, and has no one answer for a question asked through a template: [temp.constr.atomic] 3, [temp.point] 7)
 // found by generated programs (2026-12-28): the clause was read again within itself, and the class got the base that the answer one level deeper gave, silently: a Num<2> where C++ has a Num<1>, or two bases at once, `Own::value` of the one and `sizeof(Own)` of the other; or the compile had no end
-// error: base_clause_that_depends_on_its_own_class_is_error.kpp:51: error: the base clause of Written depends on Written itself: a class is not complete in its own base clause
-// error: base_clause_that_depends_on_its_own_class_is_error.kpp:52: error: the base clause of ByValue depends on ByValue itself: a class is not complete in its own base clause
-// error: base_clause_that_depends_on_its_own_class_is_error.kpp:53: error: the base clause of ByType depends on ByType itself: a class is not complete in its own base clause
-// error: base_clause_that_depends_on_its_own_class_is_error.kpp:54: error: the base clause of ByField depends on ByField itself: a class is not complete in its own base clause
-// error: base_clause_that_depends_on_its_own_class_is_error.kpp:55: error: the base clause of ByCall depends on ByCall itself: a class is not complete in its own base clause
-// error: base_clause_that_depends_on_its_own_class_is_error.kpp:56: error: the base clause of BySize depends on BySize itself: a class is not complete in its own base clause
-// error: base_clause_that_depends_on_its_own_class_is_error.kpp:57: error: the base clause of ByOverload depends on ByOverload itself: a class is not complete in its own base clause
-// error: base_clause_that_depends_on_its_own_class_is_error.kpp:58: error: the base clause of ByConstraint depends on ByConstraint itself: a class is not complete in its own base clause
-// error: base_clause_that_depends_on_its_own_class_is_error.kpp:59: error: the base clause of BySpecialization depends on BySpecialization itself: a class is not complete in its own base clause
-// error: base_clause_that_depends_on_its_own_class_is_error.kpp:60: error: the base clause of ByResult depends on ByResult itself: a class is not complete in its own base clause
-// error: base_clause_that_depends_on_its_own_class_is_error.kpp:61: error: the base clause of ByLambda depends on ByLambda itself: a class is not complete in its own base clause
-// error: base_clause_that_depends_on_its_own_class_is_error.kpp:62: error: the base clause of ByConstant depends on ByConstant itself: a class is not complete in its own base clause
-// error: base_clause_that_depends_on_its_own_class_is_error.kpp:64: error: the base clause of ByAlias depends on ByAlias itself: a class is not complete in its own base clause
-// error: base_clause_that_depends_on_its_own_class_is_error.kpp:66: error: the base clause of ByFunction depends on ByFunction itself: a class is not complete in its own base clause
-// error: base_clause_that_depends_on_its_own_class_is_error.kpp:73: error: the base clause of ByPick depends on ByPick itself: a class is not complete in its own base clause
-// error: base_clause_that_depends_on_its_own_class_is_error.kpp:77: error: the base clause of ByMember depends on ByMember itself: a class is not complete in its own base clause
-// error: base_clause_that_depends_on_its_own_class_is_error.kpp:79: error: the base clause of Left depends on Left itself: a class is not complete in its own base clause
-// error: base_clause_that_depends_on_its_own_class_is_error.kpp:80: error: the base clause of Right depends on Right itself: a class is not complete in its own base clause
-// error: base_clause_that_depends_on_its_own_class_is_error.kpp:84: error: the base clause of Inner depends on Inner itself: a class is not complete in its own base clause
-// error: base_clause_that_depends_on_its_own_class_is_error.kpp:90: error: the base clause of Local depends on Local itself: a class is not complete in its own base clause
-// error: base_clause_that_depends_on_its_own_class_is_error.kpp:93: error: the base clause of LocalPick depends on LocalPick itself: a class is not complete in its own base clause
-// error: base_clause_that_depends_on_its_own_class_is_error.kpp:99: error: the base clause of ByName depends on ByName itself: a class is not complete in its own base clause
+// error: base_clause_that_depends_on_its_own_class_is_error.kpp:55: error: the base clause of Written depends on Written itself: a class is not complete in its own base clause
+// error: base_clause_that_depends_on_its_own_class_is_error.kpp:56: error: the base clause of ByValue depends on ByValue itself: a class is not complete in its own base clause
+// error: base_clause_that_depends_on_its_own_class_is_error.kpp:57: error: the base clause of ByType depends on ByType itself: a class is not complete in its own base clause
+// error: base_clause_that_depends_on_its_own_class_is_error.kpp:58: error: the base clause of ByField depends on ByField itself: a class is not complete in its own base clause
+// error: base_clause_that_depends_on_its_own_class_is_error.kpp:59: error: the base clause of ByCall depends on ByCall itself: a class is not complete in its own base clause
+// error: base_clause_that_depends_on_its_own_class_is_error.kpp:60: error: the base clause of BySize depends on BySize itself: a class is not complete in its own base clause
+// error: base_clause_that_depends_on_its_own_class_is_error.kpp:61: error: the base clause of ByOverload depends on ByOverload itself: a class is not complete in its own base clause
+// error: base_clause_that_depends_on_its_own_class_is_error.kpp:62: error: the base clause of ByConstraint depends on ByConstraint itself: a class is not complete in its own base clause
+// error: base_clause_that_depends_on_its_own_class_is_error.kpp:63: error: the base clause of BySpecialization depends on BySpecialization itself: a class is not complete in its own base clause
+// error: base_clause_that_depends_on_its_own_class_is_error.kpp:64: error: the base clause of ByResult depends on ByResult itself: a class is not complete in its own base clause
+// error: base_clause_that_depends_on_its_own_class_is_error.kpp:65: error: the base clause of ByLambda depends on ByLambda itself: a class is not complete in its own base clause
+// error: base_clause_that_depends_on_its_own_class_is_error.kpp:66: error: the base clause of ByConstant depends on ByConstant itself: a class is not complete in its own base clause
+// error: base_clause_that_depends_on_its_own_class_is_error.kpp:68: error: the base clause of ByAlias depends on ByAlias itself: a class is not complete in its own base clause
+// error: base_clause_that_depends_on_its_own_class_is_error.kpp:70: error: the base clause of ByFunction depends on ByFunction itself: a class is not complete in its own base clause
+// error: base_clause_that_depends_on_its_own_class_is_error.kpp:77: error: the base clause of ByPick depends on ByPick itself: a class is not complete in its own base clause
+// error: base_clause_that_depends_on_its_own_class_is_error.kpp:81: error: the base clause of ByMember depends on ByMember itself: a class is not complete in its own base clause
+// error: base_clause_that_depends_on_its_own_class_is_error.kpp:83: error: the base clause of Left depends on Left itself: a class is not complete in its own base clause
+// error: base_clause_that_depends_on_its_own_class_is_error.kpp:84: error: the base clause of Right depends on Right itself: a class is not complete in its own base clause
+// error: base_clause_that_depends_on_its_own_class_is_error.kpp:88: error: the base clause of Inner depends on Inner itself: a class is not complete in its own base clause
+// error: base_clause_that_depends_on_its_own_class_is_error.kpp:94: error: the base clause of Local depends on Local itself: a class is not complete in its own base clause
+// error: base_clause_that_depends_on_its_own_class_is_error.kpp:97: error: the base clause of LocalPick depends on LocalPick itself: a class is not complete in its own base clause
+// error: base_clause_that_depends_on_its_own_class_is_error.kpp:103: error: the base clause of ByName depends on ByName itself: a class is not complete in its own base clause
+// error: base_clause_that_depends_on_its_own_class_is_error.kpp:114: error: the base clause of ByTypeName depends on ByTypeName itself: a class is not complete in its own base clause
+// error: base_clause_that_depends_on_its_own_class_is_error.kpp:118: error: the base clause of ByOwnAlias depends on ByOwnAlias itself: a class is not complete in its own base clause
+// error: base_clause_that_depends_on_its_own_class_is_error.kpp:126: error: the base clause of ByEnumerator depends on ByEnumerator itself: a class is not complete in its own base clause
+// error: base_clause_that_depends_on_its_own_class_is_error.kpp:134: error: the base clause of BySpecialBase depends on BySpecialBase itself: a class is not complete in its own base clause
 template<i32 N> struct Num
 {
   static constexpr i32 value = N;
@@ -99,6 +103,37 @@ namespace other { template<i32 N> struct Num { i8 field[2 * N]; }; }
 struct ByName : other::Num<ByName::count()>
 {
   static constexpr i32 count() { return i32(sizeof(Num<3>)); }
+};
+using Step = i32;
+template<i32 N> struct Following
+{
+  static constexpr i32 next = N + 1;
+  using Step = i64;
+  enum { Ahead = 7 };
+};
+struct ByTypeName : Following<ByTypeName::count()>
+{
+  static constexpr i32 count() { return i32(sizeof(Step)); }
+};
+struct ByOwnAlias : Following<ByOwnAlias::count()>
+{
+  using Step = Step;
+  static constexpr i32 count() { return i32(sizeof(This::Step)); }
+};
+struct Steps
+{
+  enum { Ahead = 3 };
+  struct ByEnumerator : Following<ByEnumerator::count()>
+  {
+    static constexpr i32 count() { return i32(Ahead); }
+  };
+};
+struct Tag { i8 field[4]; };
+template<i32 N> struct Tagged {};
+template<> struct Tagged<4> { struct Tag { i8 field[6]; }; };
+struct BySpecialBase : Tagged<BySpecialBase::count()>
+{
+  static constexpr i32 count() { return i32(sizeof(Tag)); }
 };
 
 i32 main()

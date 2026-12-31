@@ -1902,9 +1902,9 @@
   // for what it is building itself, which is what one thread alone meets here. Until 2026-12-24 it waited: `auto even(i32 n)` and
   // `auto odd(i32 n)` that call each other, their results asked for by two files at the same time, and the build never ended, for
   // a small program of four files 7 times in 60 (spec language/functions_that_deduce_their_results_from_each_other).
-  // level: cachedLevels as the builder began, null for what tells no cycle. The base clauses that each of those threads has begun to
-  // read since are on the way round, as one thread alone would find them (goRound). Where one of them is another thread's to go on
-  // without, that thread stops waiting, and this one waits for what it builds.
+  // level: cachedLevels as the builder began. The base clauses that each of those threads has begun to read since are on the way round,
+  // as one thread alone would find them (goRound). Where one of them is another thread's to go on without, that thread stops waiting,
+  // and this one waits for what it builds.
   bool waitBuilt(std::atomic<int>& state, const std::atomic<std::thread::id>& builder, const int* level)
   {
     if (state.load(std::memory_order_acquire) == 2)
@@ -1927,7 +1927,7 @@
       size_t first; // of its clauses that are on the way round
     };
     std::vector<OnRound> round;
-    bool closed = false, clausesTold = true;
+    bool closed = false;
     Wait here = own;
     {
       // (A waiting thread waits for one state, which one thread builds: the way from here ends at a thread that works, or here.
@@ -1941,12 +1941,11 @@
         if (!closed && (it == waits.end() || it->second.over))
           break;
         Wait* const waiting = closed ? &here : &it->second;
-        clausesTold = clausesTold && next.level;
-        round.push_back({waiting, next.level ? begunSince(*waiting->reading, *next.level) : 0});
+        round.push_back({waiting, begunSince(*waiting->reading, *next.level)});
         if (!closed)
           next = it->second;
       }
-      if (closed && clausesTold)
+      if (closed)
       {
         // (the others wait until this thread goes on: what they read stays as it is)
         struct Clause

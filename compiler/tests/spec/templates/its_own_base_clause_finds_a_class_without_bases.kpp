@@ -97,6 +97,19 @@ template<typename D> auto baseOf() -> Pick<decltype(marks(std::declval<D&>()))::
 template<typename T> struct Target;
 template<typename T> struct Target<T*> { using Type = T; };
 struct Comma : Target<decltype(baseOf<Comma>())>::Type {};
+template<typename T> struct Stepping { using Base = Direct<HasStep<T>>; };
+struct Slash : Stepping<Slash>::Base {};
+constexpr i32 WIDE = 9;
+struct Caret : Num<Caret::width()>
+{
+  static constexpr i32 width() { return WIDE; }
+};
+constexpr i32 next = 3;
+template<i32 N> struct Following { static constexpr i32 next = N + 1; };
+struct Colon : Following<Colon::width()> // (a bare name is no data member, so it is the global here, whatever the base has)
+{
+  static constexpr i32 width() { return next; }
+};
 
 template<typename T> void print()
 {
@@ -122,5 +135,11 @@ i32 main()
   std::println(Dot::value, " ", shapes::isShape((Dot*)nullptr), " ", Line::value, " ", Kind{}.isShape((Line*)nullptr));
   std::println(Dash::value, " ", Passed<Dash>, " ", Passed<Circle>);
   std::println(Comma::value, " ", decltype(marks(std::declval<Comma&>()))::IS);
+  std::println(Slash::value, " ", HasStep<Slash>, " ", Caret::value, " ", Caret::width());
+  struct Point : Following<Point::width()>
+  {
+    static constexpr i32 width() { return next + 1; }
+  };
+  std::println(Colon::next, " ", Colon::width(), " ", Point::next, " ", Point::width());
   return 0;
 }

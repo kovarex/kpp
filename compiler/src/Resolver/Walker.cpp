@@ -3568,12 +3568,8 @@ auto GlobalScope::Impl::Walker::noteDeprecatedCall(FunctionDecl* f, Node* at) ->
 auto GlobalScope::Impl::Walker::inClassWithParameterBase() -> bool
 {
   for (Scope* s = scope; s; s = s->parent)
-    if (s->kind == ScopeKind::Class && !s->baseTypes.empty())
-    {
-      impl.ensureBases(s, 0);
-      if (s->baseScopes.size() < s->baseTypes.size())
-        return true;
-    }
+    if (s->kind == ScopeKind::Class && !s->baseTypes.empty() && impl.ensureBases(s, 0).size() < s->baseTypes.size())
+      return true;
   return false;
 }
 
@@ -7199,33 +7195,42 @@ auto GlobalScope::Impl::Walker::refuseNoValue(ArgumentKind kind, Decl* named, ui
 auto GlobalScope::Impl::bareNameOutside(const QualifiedName& name, const Lookup& l, Scope* scope, const LocalStack* locals, Decl** onlyMember) -> Lookup
 {
   // (the mark is the program's own files only: the stdlib keeps the old meaning until --this-reference is the default, A's plan step 4)
-  if (!name.requiresThis || l.found != Found::Member || !l.foundIn || l.foundIn->kind != ScopeKind::Class || !l.foundIn->owner)
+  Decl* d = name.requiresThis ? memberByThis(l) : nullptr;
+  if (!d)
     return l;
-  Decl* d = l.decl;
-  if (d && d->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(d)->isEnum) // (`using Base::f;`, then `f()`)
-    d = usingTarget(static_cast<UsingNameDecl*>(d), 0).decl; // (none while it is looked up: `using BaseType::Base;`)
-  if (!d || (d->kind != NodeKind::VariableDecl && d->kind != NodeKind::FunctionDecl) || (d->flags & (DF_Typedef | DF_Constructor | DF_Destructor)))
-    return l; // (types, enumerators and nested classes need no `this.`)
   const NamePart& part = name.parts[0];
   uint32_t symbol = !part.special ? part.symbol : part.special == 2 && part.opToken < uint32_t(P::Count) ? opSymbols[part.opToken] : UINT32_MAX;
   if (symbol == UINT32_MAX)
     return l;
-  // Outside every class around the code (a nested class's outer classes too; a local class's function's locals are no
-  // bare name's either): what a bare name means once it is never a member.
+  if (Lookup global = outsideClasses(symbol, scope, locals); global.found != Found::No && global.decl)
+    return global; // (a member and a global of one spelling: the global, Q10)
+  if (onlyMember)
+    *onlyMember = d;
+  return l;
+}
+
+auto GlobalScope::Impl::memberByThis(const Lookup& l) -> Decl*
+{
+  if (l.found != Found::Member || !l.foundIn || l.foundIn->kind != ScopeKind::Class || !l.foundIn->owner)
+    return nullptr;
+  Decl* d = l.decl;
+  if (d && d->kind == NodeKind::UsingNameDecl && !static_cast<UsingNameDecl*>(d)->isEnum) // (`using Base::f;`, then `f()`)
+    d = usingTarget(static_cast<UsingNameDecl*>(d), 0).decl; // (none while it is looked up: `using BaseType::Base;`)
+  const bool named = d && (d->kind == NodeKind::VariableDecl || d->kind == NodeKind::FunctionDecl) && !(d->flags & (DF_Typedef | DF_Constructor | DF_Destructor));
+  return named ? d : nullptr; // (types, enumerators and nested classes need no `this.`)
+}
+
+auto GlobalScope::Impl::outsideClasses(uint32_t symbol, Scope* scope, const LocalStack* locals) -> Lookup
+{
   Scope* outside = nullptr;
   for (Scope* s = scope; s; s = s->parent)
     if (s->kind == ScopeKind::Class)
       outside = s->parent;
-  if (outside)
-  {
-    LocalStack code = locals ? locals->withoutLocals() : LocalStack::unknown();
-    code.writtenIn = privateFileFor(scope, locals);
-    if (Lookup global = lookupUnqualified(symbol, outside, &code, 0); global.found != Found::No && global.decl)
-      return global; // (a member and a global of one spelling: the global, Q10)
-  }
-  if (onlyMember)
-    *onlyMember = d;
-  return l;
+  if (!outside)
+    return {};
+  LocalStack code = locals ? locals->withoutLocals() : LocalStack::unknown();
+  code.writtenIn = privateFileFor(scope, locals);
+  return lookupUnqualified(symbol, outside, &code, 0);
 }
 
 auto GlobalScope::Impl::withoutLaterMembers(const QualifiedName& name, Lookup l, Scope* scope, const LocalStack* locals) -> Lookup

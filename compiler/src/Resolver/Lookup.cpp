@@ -977,6 +977,14 @@ auto GlobalScope::Impl::scopeOfType(Type* type, Scope* context, const LocalStack
 {
   if (!type || depth > 16)
     return nullptr;
+  // What a type is that no declaration says: its class's or enumeration's scope, once nothing in it is open.
+  auto converted = [&](bool& known) -> Scope*
+  {
+    const Ty* t = types.unqualified(convertType(type, TypeContext{context, locals, nullptr}, depth + 1));
+    known = t && t->isKnown() && !(t->decl && (t->decl->attributes & ATTR_Draft)) && !types.isDependent(t) && !mentionsUnknown(t);
+    return !known ? nullptr : t->kind == TyKind::Class ? classScopeOf(resolveSpecialization(t, depth + 1)) : t->kind == TyKind::Enum && t->decl ? t->decl->ownScope : nullptr;
+  };
+  bool known = false;
   switch (type->kind)
   {
     case NodeKind::ConstType: return scopeOfType(static_cast<ConstType*>(type)->inner, context, locals, depth + 1);
@@ -1002,9 +1010,12 @@ auto GlobalScope::Impl::scopeOfType(Type* type, Scope* context, const LocalStack
       const bool alias = l.decl && (l.decl->kind == NodeKind::UsingAliasDecl || l.decl->kind == NodeKind::UsingNameDecl || plainAliasType(l.decl));
       if (alias && (l.found == Found::Member || l.found == Found::Global) &&
           ((!l.decl->templateParams.empty() && name.last().hasTemplateArgs) || !outsideTemplates(l.decl)))
-        if (const Ty* t = types.unqualified(convertType(type, TypeContext{context, locals, nullptr}, depth + 1));
-            t && t->isKnown() && !(t->decl && (t->decl->attributes & ATTR_Draft)) && !types.isDependent(t) && !mentionsUnknown(t))
-          return t->kind == TyKind::Class ? classScopeOf(resolveSpecialization(t, depth + 1)) : t->kind == TyKind::Enum && t->decl ? t->decl->ownScope : nullptr;
+        if (Scope* s = converted(known); known)
+          return s;
+      // A type trait, `struct Belt : std::Conditional<WIDE, Wide, Narrow>`: what it gives. (Until 2026-12-29 the library's struct of that
+      // name, so that a name of Wide's in Belt's code was the global of the name, silently, or not declared.)
+      if (typeTraitPart(name, context, locals, depth + 1))
+        return converted(known);
       // `struct S : IntegralConstant<bool, true>`: arguments that pick a specialisation name
       // its scope, not the primary template's.
       if (l.decl && l.decl->kind == NodeKind::ClassDecl && !name.empty() && name.last().hasTemplateArgs && l.overloads)
@@ -1022,6 +1033,8 @@ auto GlobalScope::Impl::scopeOfType(Type* type, Scope* context, const LocalStack
           }
       return l.scope;
     }
+    // `struct Belt : decltype(made())` (until 2026-12-29 none)
+    case NodeKind::DecltypeType: return converted(known);
     default:
       return nullptr;
   }
@@ -1098,54 +1111,193 @@ auto GlobalScope::Impl::noteRelations(Scope* s) -> void
   relationScopes.push_back(s);
 }
 
-auto GlobalScope::Impl::ensureBases(Scope* cls, int depth) -> void
+auto GlobalScope::Impl::namesItsTemplate(Node* written, const Scope* cls, const LocalStack& locals) -> bool
 {
-  recordUse(USE_ScopeRelations, cls);
-  int state = cls->baseState.load(std::memory_order_acquire);
-  if (state == 2)
-    return;
-  // A class inside a function is linked by who asks first, which its own clause may do (`struct Own : Num<(HasValue<Own> ? 2 : 1)>`): the
-  // clause is read first, so that what it asks of Own is asked in its reading, as in that of a class which the end of the index links.
-  // (one of a function template: its instance's, not the template's own)
-  if (state == 0 && cls->owner && declaredInFunction(cls->owner) && (instanceSubstOf(cls->owner) || !holdsTemplateParams(baseClauseLocals(cls))))
-    if (const Ty* t = types.classType(cls->owner, {}); decidesBases(t) && !readingBasesOf(t) && writtenBases(t, cls, depth, whetherBasesEnd).leftOut)
-      return cutLookup(0);
-  if (state == 0 && cls->baseState.compare_exchange_strong(state, 1))
+  std::vector<const Decl*> seen;
+  const std::function<bool(Node*, Scope*, const LocalStack&)> names = [&](Node* in, Scope* context, const LocalStack& around)
   {
-    cls->baseLevel = cachedLevels;
-    RecordInto into(&cls->relationDeps);
-    noteRelations(cls);
-    cls->baseResolver = std::this_thread::get_id();
-    std::vector<Scope*> bases;
-    std::vector<uint8_t> dependent;
-    const LocalStack params = baseClauseLocals(cls);
-    const bool inTemplate = holdsTemplateParams(params);
-    const uint64_t cuts = lookupCuts;
+    bool found = false;
+    forEachNode(in, [&](Node* n)
+    {
+      const QualifiedName* name = n->kind == NodeKind::NamedType ? &static_cast<NamedType*>(n)->name : n->kind == NodeKind::NameExpr ? &static_cast<NameExpr*>(n)->name : nullptr;
+      if (found || !name || name->global || name->typeQualifier || name->parts.empty())
+        return;
+      std::vector<const Ty*> without; // (no question of the base clause's)
+      Decl* d = lookupUnqualified(name->parts[0].symbol, context, &around, 0, !name->alone(), false, &without).decl;
+      // (of a class around cls the member named: `Outer::SIZE` is what SIZE is there, a constant of the template's or one of its parameters')
+      for (size_t i = 1; i < name->parts.size() && d && d->kind == NodeKind::ClassDecl && !name->parts[i - 1].hasTemplateArgs && inCodeOf(cls->parent, d->ownScope); ++i)
+      {
+        Lookup member;
+        const NamePart& part = name->parts[i];
+        if (part.special != 0 || !lookupInScope(d->ownScope, part.symbol, member, 0, true, true, false, false, i + 1 < name->parts.size(), nullptr, &without) || !member.decl)
+          break;
+        d = member.decl;
+      }
+      if (!d || d->kind == NodeKind::TemplateParamDecl || d->kind == NodeKind::NamespaceDecl)
+        return;
+      // (a template by its own name in its code: the instance)
+      if (d->kind == NodeKind::ClassDecl && !d->templateParams.empty() && !name->parts[0].hasTemplateArgs && (d == cls->owner || inCodeOf(cls->parent, d->ownScope)))
+        found = true;
+      if (found || outsideTemplates(d) || std::find(seen.begin(), seen.end(), d) != seen.end())
+        return;
+      seen.push_back(d);
+      const bool alias = d->kind == NodeKind::UsingAliasDecl, variable = d->kind == NodeKind::VariableDecl || d->kind == NodeKind::ParamDecl;
+      if (!alias && !variable)
+      {
+        found = true;
+        return;
+      }
+      const LocalStack ofIt = namesAround(d);
+      Scope* const its = lexicalScopeOf(d);
+      Type* const type = alias ? static_cast<UsingAliasDecl*>(d)->type : d->kind == NodeKind::ParamDecl ? static_cast<ParamDecl*>(d)->type : static_cast<VariableDecl*>(d)->type;
+      found = (type && names(type, its, ofIt)) || (d->kind == NodeKind::VariableDecl && static_cast<VariableDecl*>(d)->init && names(static_cast<VariableDecl*>(d)->init, its, ofIt));
+    });
+    return found;
+  };
+  return written && names(written, cls->parent, locals);
+}
+
+auto GlobalScope::Impl::templateNamed(const Type* written, Scope* context, const LocalStack& locals, int depth) -> Scope*
+{
+  while (written && (written->kind == NodeKind::ConstType || written->kind == NodeKind::PackType))
+    written = written->kind == NodeKind::ConstType ? static_cast<const ConstType*>(written)->inner : static_cast<const PackType*>(written)->pattern;
+  if (!written || written->kind != NodeKind::NamedType)
+    return nullptr;
+  const QualifiedName& name = static_cast<const NamedType*>(written)->name;
+  if (name.empty() || name.typeQualifier || std::any_of(name.parts.begin(), name.parts.end() - 1, [](const NamePart& p) { return p.hasTemplateArgs; }))
+    return nullptr;
+  const Lookup l = lookupQualified(name, context, &locals, depth + 1);
+  return l.decl && l.decl->kind == NodeKind::ClassDecl && !(l.decl->flags & DF_Specialization) ? l.scope : nullptr;
+}
+
+auto GlobalScope::Impl::ensureBases(Scope* cls, int depth) -> const std::vector<Scope*>&
+{
+  static const std::vector<Scope*> none; // (never baseScopes before it is done: another thread may be writing it)
+  recordUse(USE_ScopeRelations, cls);
+  if (cls->baseState.load(std::memory_order_acquire) == 2)
+    return cls->baseScopes;
+  const LocalStack params = baseClauseLocals(cls);
+  const bool inTemplate = holdsTemplateParams(params);
+  struct Linking
+  {
+    static auto list() -> std::vector<std::pair<const Scope*, int>>&
+    {
+      // (that this thread links, each of which asked for the next; and its level, cachedLevels)
+      static thread_local std::vector<std::pair<const Scope*, int>> scopes;
+      return scopes;
+    }
+    explicit Linking(const Scope* s) { list().push_back({s, cachedLevels}); }
+    ~Linking() { list().pop_back(); }
+    Linking(const Linking&) = delete;
+    Linking& operator=(const Linking&) = delete;
+  };
+  for (const auto& [linked, level] : Linking::list())
+    if (linked == cls)
+    {
+      cutLookup(level);
+      return none;
+    }
+  const bool outermost = Linking::list().empty() && cachedLevels == 0;
+  const bool indexed = answersKept.load(std::memory_order_relaxed);
+  const Linking linking(cls);
+  RecordInto into(&cls->relationDeps);
+  const OrdinaryLayout ordinary; // (as in writtenBases)
+  const ParsedFile* file = indexed && cls->owner ? cls->owner->file : nullptr;
+  const TokenScope tokens(file ? file->tokens : fallbackTokens, file ? file->text : fallbackText);
+  std::vector<Scope*> bases;
+  std::vector<uint8_t> dependent;
+  bool exact = false, untold = false;
+  // Whether base t, of which the look found s, is not known before the index is complete, though it names no template parameter: a
+  // function's value picks it, or its operand's type is one's result.
+  auto isUntold = [&](Type* t, const Scope* s)
+  {
+    const TypeContext ctx{cls->parent, &params, nullptr};
+    if (indexed || (s && !sharedByInstances(s)) || namesOpen(t, ctx))
+      return false;
+    // (`Buffer<View>` of a template without specializations is Buffer's whatever View is, which the links then do not read)
+    if (s && s->owner && !(s->owner->attributes & ATTR_Specialized) && templateNamed(t, cls->parent, params, depth + 1) == s)
+      return false;
+    const Ty* bt = convertType(t, ctx, depth + 1);
+    return !bt || !bt->isKnown() || mentionsUnknown(bt) || (!s && !types.isDependent(bt));
+  };
+  {
+    const CachedEvaluation evaluation;
+    const int cutAround = std::exchange(lookupCutAt, INT_MAX);
     for (Type* t : cls->baseTypes)
-      if (Scope* s = scopeOfType(t, cls->parent, &params, depth + 1))
-        if (s != cls)
+    {
+      if (inTemplate && namesItsTemplate(t, cls, params))
+      {
+        if (Scope* s = templateNamed(t, cls->parent, params, depth + 1); s && s != cls)
         {
-          const Ty* bt = inTemplate ? convertType(t, TypeContext{cls->parent, &params, nullptr}, depth + 1) : nullptr;
-          // A member of a class whose arguments are not known yet (`IsPtr<A>::Type`, convertType's dependentMember): no scope, as
-          // a parameter has none (`: T`), so that each instance's lookup finds the name in its own base (lookupInBaseInstances).
-          // The scope the lookup found is the primary's (FalseType, the base of IsPtr's primary), which lookupThroughBaseInstances
-          // kept as no specialization: until 2026-12-02 `ViaType<i32*>::Value` was FalseType's false, silently, where i32* picks
-          // IsPtr<T*> and its TrueType.
-          if (const Ty* u = bt ? types.unqualified(bt) : nullptr; u && u->kind == TyKind::DependentMember && !u->isDependentTrait())
-            continue;
           bases.push_back(s);
-          dependent.push_back(bt && types.isDependent(bt));
+          dependent.push_back(true);
         }
+        continue;
+      }
+      Scope* s = scopeOfType(t, cls->parent, &params, depth + 1);
+      untold = untold || isUntold(t, s);
+      if (!s || s == cls)
+        continue;
+      const Ty* bt = inTemplate ? convertType(t, TypeContext{cls->parent, &params, nullptr}, depth + 1) : nullptr;
+      // A member of a class whose arguments are not known yet (`IsPtr<A>::Type`, convertType's dependentMember): no scope, as
+      // a parameter has none (`: T`), so that each instance's lookup finds the name in its own base (lookupInBaseInstances).
+      // The scope the lookup found is the primary's (FalseType, the base of IsPtr's primary), which lookupThroughBaseInstances
+      // kept as no specialization: until 2026-12-02 `ViaType<i32*>::Value` was FalseType's false, silently, where i32* picks
+      // IsPtr<T*> and its TrueType.
+      if (const Ty* u = bt ? types.unqualified(bt) : nullptr; u && u->kind == TyKind::DependentMember && !u->isDependentTrait())
+        continue;
+      bases.push_back(s);
+      dependent.push_back(bt && types.isDependent(bt));
+    }
+    exact = !evaluation.tripped() && !evaluation.cutFromOutside() && lookupCutAt > evaluation.levels;
+    lookupCutAt = std::min(cutAround, lookupCutAt);
+  }
+  // Something asked for the class itself there, or for what this thread computes around it. The links are the bases that its clause gives
+  // then, read as one (writtenBases, which answers what it asks of its own class), and none yet where what asks for them is on the way
+  // round (ClassBases::leftOut) or inside another computation a base is not known. (Until 2026-12-29 they were what that first look
+  // found: `struct Own : Choose<Own>::Type` with `template<typename T> struct Choose { using Type = Pick<HasTag<T>, Small, Tagged>; };`
+  // was linked to Tagged, and HasTag<Own>, asked for again by way of that link, made the base Small, silently.)
+  const Ty* const own = !exact && cls->owner && !inTemplate ? types.classType(cls->owner, {}) : nullptr;
+  // The end of the index evaluates no function: a class that asks about itself, or whose base a function's value picks, is linked by the
+  // first who asks after it. (Until 2026-12-29 to the primary template, or to nothing: with `struct Own : Pick<(five() > 2), Large,
+  // Small>::Type` a Tag of Large's was no name in Own's functions, which silently took a global Tag.)
+  if (!indexed && (own || untold))
+  {
+    cutLookup(0);
+    return none;
+  }
+  if (decidesBases(own))
+  {
+    const ClassBases written = writtenBases(own, cls, depth, whetherBasesEnd);
+    const bool known = !written.leftOut && written.known && allDecided(written.list);
+    if (written.leftOut || (!outermost && !(known && written.kept)))
+    {
+      cutLookup(0);
+      return none;
+    }
+    if (known)
+    {
+      bases.clear();
+      dependent.clear();
+      for (const ClassBase& b : written.list)
+        if (Scope* s = classOfBase(b) ? classScopeOf(classOfBase(b)) : nullptr; s && s != cls)
+        {
+          bases.push_back(s);
+          dependent.push_back(false);
+        }
+    }
+  }
+  if (int untouched = 0; cls->baseState.compare_exchange_strong(untouched, 1))
+  {
+    noteRelations(cls);
     cls->baseScopes = std::move(bases);
     cls->baseScopeDependent = std::move(dependent);
-    cls->linkedWhileAsked = lookupCuts != cuts;
     markBuilt(cls->baseState);
-    return;
   }
-  // Another thread is resolving; if it is us (a cycle through aliases), or it waits for us, give up on bases.
-  // (No level: a template's one scope stands for all of its instances, so this tells no cycle.)
-  if (!waitBuilt(cls->baseState, cls->baseResolver, nullptr))
-    cutLookup(cls->baseResolver.load() == std::this_thread::get_id() ? cls->baseLevel : 0);
+  else
+    while (cls->baseState.load(std::memory_order_acquire) != 2) // (another thread has linked it, to the same)
+      cls->baseState.wait(1, std::memory_order_acquire);
+  return cls->baseScopes;
 }
 
 auto GlobalScope::Impl::breakBaseCycles(std::vector<Scope*> classes) -> void
@@ -1225,7 +1377,8 @@ auto GlobalScope::Impl::breakBaseCycles(std::vector<Scope*> classes) -> void
         {
           return std::all_of(at->baseScopes.begin(), at->baseScopes.end(), [&](Scope* b) { return state[b] == 2 && holds(b); });
         };
-        at->basesAcyclic = each([](const Scope* b) { return b->basesAcyclic; });
+        const bool linked = at->baseState.load(std::memory_order_relaxed) == 2; // (not yet: ensureBases)
+        at->basesAcyclic = linked && each([](const Scope* b) { return b->basesAcyclic; });
         at->basesLinked = at->baseScopes.size() == at->baseTypes.size() &&
                           each([](const Scope* b) { return b->basesLinked && !replaceableBySpecialisation(b->owner); });
         state[at] = 2;
@@ -1485,7 +1638,8 @@ auto GlobalScope::Impl::withNextBase(Lookup& out, const Lookup& r, uint32_t symb
 }
 
 auto GlobalScope::Impl::lookupInScope(Scope* s, uint32_t symbol, Lookup& out, int depth, bool withUsing, bool skipDependentBases,
-                                      bool withTemplateParams, bool pastOwn, bool scopesOnly, BaseAnswers* answers) -> bool
+                                      bool withTemplateParams, bool pastOwn, bool scopesOnly, BaseAnswers* answers,
+                                      std::vector<const Ty*>* without) -> bool
 {
   if (depth > maxNestedLevels)
     return false;
@@ -1559,21 +1713,26 @@ auto GlobalScope::Impl::lookupInScope(Scope* s, uint32_t symbol, Lookup& out, in
       // ambiguous (ambiguousIn, reported where the name is used), never the first base's. (No
       // base is virtual, so two bases are two subobjects and neither's members dominate the
       // other's; hiding happens inside each base's own lookup.)
-      ensureBases(s, depth);
+      const std::vector<Scope*>& bases = ensureBases(s, depth);
+      // (not linked yet, as its base clause is being read: what the bases as types have, a question that the clause notes. Not an unqualified
+      // name in a function template's class, which finds no member of a base that depends on the parameters)
+      if (&bases != &s->baseScopes)
+        if (const Ty* self = selfType(s->owner); !types.isDependent(self) && !(skipDependentBases && holdsTemplateParams(baseClauseLocals(s))))
+          return lookupInBaseInstances(self, s, symbol, out, depth + 1, scopesOnly, without);
       std::optional<BaseAnswers> asked;
       if (!answers && s->mayBeItsOwnBase())
         answers = &asked.emplace();
       bool any = false;
       Lookup absentInBase;
-      for (size_t i = 0; i < s->baseScopes.size(); ++i)
+      for (size_t i = 0; i < bases.size(); ++i)
       {
-        Scope* b = s->baseScopes[i];
-        if (skipDependentBases && i < s->baseScopeDependent.size() && s->baseScopeDependent[i])
+        Scope* b = bases[i];
+        if (skipDependentBases && s->baseScopeDependent[i])
           continue; // (an unqualified name: never a dependent base's member, [temp.dep] 3)
         Lookup r;
         bool found;
         if (!answers || !b->mayBeItsOwnBase())
-          found = lookupMember(b, symbol, r, depth + 1, scopesOnly); // (a base's template parameters are no members of it, nor of this class)
+          found = lookupMember(b, symbol, r, depth + 1, scopesOnly, without); // (a base's template parameters are no members of it, nor of this class)
         else
         {
           // (one asked again on the way down has none of its own, and what its bases have is being looked for)
@@ -1581,7 +1740,7 @@ auto GlobalScope::Impl::lookupInScope(Scope* s, uint32_t symbol, Lookup& out, in
           std::pair<bool, Lookup>& answer = at->second;
           if (first)
           {
-            found = lookupInScope(b, symbol, r, depth + 1, true, false, false, false, scopesOnly, answers);
+            found = lookupInScope(b, symbol, r, depth + 1, true, false, false, false, scopesOnly, answers, without);
             answer = {found, r};
           }
           else
@@ -1654,18 +1813,17 @@ auto GlobalScope::Impl::basesVaryByInstance(Scope* s, int depth) -> bool
   {
     if (b->baseTypes.empty() || b->templateParams.empty())
       return false;
-    ensureBases(b, depth);
     // (a parameter, or a member that a parameter decides, has no scope there: ensureBases)
-    return b->baseScopes.size() < b->baseTypes.size() ||
+    return ensureBases(b, depth).size() < b->baseTypes.size() ||
            std::any_of(b->baseScopeDependent.begin(), b->baseScopeDependent.end(), [](uint8_t d) { return d != 0; });
   };
   return anyBaseScope(s, depth, varies, false);
 }
 
 auto GlobalScope::Impl::lookupInClassAround(Scope* s, uint32_t symbol, Lookup& out, int depth, bool withTemplateParams, const Ty* instance,
-                                            bool scopesOnly) -> bool
+                                            bool scopesOnly, std::vector<const Ty*>* without) -> bool
 {
-  const bool found = lookupInScope(s, symbol, out, depth, true, true, withTemplateParams, false, scopesOnly);
+  const bool found = lookupInScope(s, symbol, out, depth, true, true, withTemplateParams, false, scopesOnly, nullptr, without);
   if (s->kind != ScopeKind::Class || !s->owner || s->owner->kind != NodeKind::ClassDecl || out.absent ||
       (found && (!out.foundIn || out.foundIn == s || out.foundIn->kind != ScopeKind::Class)))
     return found;
@@ -1677,7 +1835,7 @@ auto GlobalScope::Impl::lookupInClassAround(Scope* s, uint32_t symbol, Lookup& o
       here && here->kind == TyKind::Class && !types.isDependent(here))
   {
     out = Lookup{};
-    lookupThroughBaseInstances(here, symbol, out, depth + 1, scopesOnly);
+    lookupThroughBaseInstances(here, symbol, out, depth + 1, scopesOnly, without);
     return out.found != Found::No;
   }
   if (out.found == Found::Dependent || !basesVaryByInstance(s, depth))
@@ -1688,8 +1846,8 @@ auto GlobalScope::Impl::lookupInClassAround(Scope* s, uint32_t symbol, Lookup& o
   // not declared (tbb's mail_outbox, whose atomic_proxy_ptr is of the class that its base padded<...> derives from).
   const Ty* self = selfType(s->owner);
   if (!types.isDependent(self))
-    lookupThroughBaseInstances(self, symbol, out, depth + 1, scopesOnly);
-  else if (Lookup inBases; lookupInBaseInstances(self, s, symbol, inBases, depth + 1, scopesOnly)) // (a template's bases that are the same in each instance)
+    lookupThroughBaseInstances(self, symbol, out, depth + 1, scopesOnly, without);
+  else if (Lookup inBases; lookupInBaseInstances(self, s, symbol, inBases, depth + 1, scopesOnly, without)) // (a template's bases that are the same in each instance)
     out = inBases;
   return out.found != Found::No;
 }
@@ -1878,7 +2036,7 @@ auto GlobalScope::Impl::typeHolds(const Node* type, const Node* t, int depth) ->
 }
 
 auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const LocalStack* locals, int depth, bool qualifierOnly,
-                                          bool namespaceOnly) -> Lookup
+                                          bool namespaceOnly, std::vector<const Ty*>* without) -> Lookup
 {
   const bool chainAsked = computingChain; // (keptChain computing the scope chain's answer: not looked up in it again)
   computingChain = false;
@@ -1886,8 +2044,8 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
   {
     LocalStack ofFunction = *locals;
     ofFunction.befriending = nullptr;
-    const Lookup own = lookupUnqualified(symbol, context, &ofFunction, depth, qualifierOnly, namespaceOnly);
-    return own.found != Found::No ? own : lookupUnqualified(symbol, locals->befriending, &ofFunction, depth, qualifierOnly, namespaceOnly);
+    const Lookup own = lookupUnqualified(symbol, context, &ofFunction, depth, qualifierOnly, namespaceOnly, without);
+    return own.found != Found::No ? own : lookupUnqualified(symbol, locals->befriending, &ofFunction, depth, qualifierOnly, namespaceOnly, without);
   }
   // An enumerator's value names none of the members that its enumeration has by itself, `count`, `values`, `str()`: a bare name is there
   // what is around the enumeration, as in C++, which has none of them (`constexpr i32 count = 5; enum class Kind { A = count, B };`).
@@ -2066,7 +2224,7 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
     for (Scope* s = context; owner && s; s = s->parent)
     {
       Lookup l;
-      if (s->kind != ScopeKind::Namespace && lookupInClassAround(s, symbol, l, depth, false, nullptr, qualifierOnly) && found(l))
+      if (s->kind != ScopeKind::Namespace && lookupInClassAround(s, symbol, l, depth, false, nullptr, qualifierOnly, without) && found(l))
       {
         member = l;
         return true;
@@ -2205,7 +2363,7 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
   const Decl* specialization = locals ? specializedMemberAround(locals->code) : nullptr;
   if (!chainAsked && !frames && !listed && !specialization && answersKept.load(std::memory_order_relaxed) &&
       !(locals && std::any_of(locals->items.begin(), locals->items.end(), [](const LocalStack::Item& i) { return i.symbol == LocalStack::usingDirective; })))
-    if (Lookup kept = keptChain(symbol, context, locals, qualifierOnly, namespaceOnly);
+    if (Lookup kept = keptChain(symbol, context, locals, qualifierOnly, namespaceOnly, without);
         !kept.decl || kept.decl->kind != NodeKind::TemplateParamDecl || !renamedIn())
       return kept;
   // A using-directive makes the nominated namespace's names visible as if declared in the nearest namespace enclosing
@@ -2293,7 +2451,8 @@ auto GlobalScope::Impl::lookupUnqualified(uint32_t symbol, Scope* context, const
       // (in an explicit specialization of a member the class template's parameters are no names: until 2026-12-23 `T` was the
       // instance's argument there, silently where the program has a type `T`)
       if (lookupInClassAround(s, symbol, out, depth, !specialization && !header && !renamedIn(),
-                              specialization ? instanceOfMemberSpecialization(specialization) : nullptr, qualifierOnly) && found(out))
+                              specialization ? instanceOfMemberSpecialization(specialization) : nullptr, qualifierOnly, without) &&
+          found(out))
         return out;
       if (out.absent)
         return absentStop(out);
@@ -2404,7 +2563,8 @@ auto GlobalScope::Impl::outsideDefinitionAround(const Decl* code) -> const Decl*
   return nullptr;
 }
 
-auto GlobalScope::Impl::keptChain(uint32_t symbol, Scope* context, const LocalStack* locals, bool qualifierOnly, bool namespaceOnly) -> Lookup
+auto GlobalScope::Impl::keptChain(uint32_t symbol, Scope* context, const LocalStack* locals, bool qualifierOnly, bool namespaceOnly,
+                                  std::vector<const Ty*>* without) -> Lookup
 {
   ChainKey key{symbol, qualifierOnly, namespaceOnly, context, privateFileFor(context, locals)};
   if (context && context->privateTo && context->privateTo == key.file)
@@ -2426,8 +2586,9 @@ auto GlobalScope::Impl::keptChain(uint32_t symbol, Scope* context, const LocalSt
   uint64_t cuts = lookupCuts;
   const LocalStack ofFile(key.file);
   computingChain = true;
-  Lookup found = lookupUnqualified(symbol, key.context, &ofFile, 0, qualifierOnly, namespaceOnly);
-  if (!evaluation.tripped() && !evaluation.cutFromOutside() && lookupCuts == cuts)
+  Lookup found = lookupUnqualified(symbol, key.context, &ofFile, 0, qualifierOnly, namespaceOnly, without);
+  const bool noted = without && !without->empty(); // (by this name's asker alone)
+  if (!noted && !evaluation.tripped() && !evaluation.cutFromOutside() && lookupCuts == cuts)
     shard.keep(std::make_unique<ChainAnswer>(ChainAnswer{key, hash, found, collected.uses, evaluation.needed()}), same);
   return found;
 }
@@ -2625,8 +2786,11 @@ auto GlobalScope::Impl::lookupPastAlias(Decl* alias, const QualifiedName& name, 
   }
   if (s->kind == ScopeKind::Class && !s->baseTypes.empty())
   {
-    ensureBases(s, depth);
-    for (Scope* b : s->baseScopes)
+    const std::vector<Scope*>& bases = ensureBases(s, depth);
+    if (const Ty* self = &bases != &s->baseScopes ? selfType(s->owner) : nullptr; // (its base clause is being read: lookupInScope)
+        self && !types.isDependent(self) && lookupInBaseInstances(self, s, symbol, out, depth + 1))
+      return out;
+    for (Scope* b : bases)
       if (lookupMember(b, symbol, out, depth + 1))
         return out;
   }
@@ -4513,13 +4677,31 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
   Lookup out;
   if (name.empty() || depth > 24)
     return out;
+  // What the bases of a class could change that has none yet, as its own base clause asks for the name: a member of theirs hides what is
+  // found without them. Not a class's own name in it that means the same around the class (sameWithoutBase); and of a qualifier or a bare
+  // name of kpp code only a type or an enumerator. A data member or a member function of theirs leaves a bare name to what it names
+  // outside every class (bareNameOutside), which is what is found here, but for a member of a class further out.
+  auto unqualified = [&](uint32_t symbol, const NamePart& part, bool qualifier = false)
+  {
+    std::vector<const Ty*> without;
+    const Lookup l = lookupUnqualified(symbol, context, locals, depth, qualifier, false, &without);
+    if (without.empty())
+      return l;
+    std::vector<const void*> same;
+    if (l.decl && l.decl->kind == NodeKind::ClassDecl && enclosingParamCount(l.decl) == 0 && (part.hasTemplateArgs || l.decl->templateParams.empty()))
+      same.push_back(l.decl);
+    const bool named = qualifier || (name.requiresThis && l.decl && outsideClasses(symbol, context, locals).decl == l.decl);
+    for (const Ty* t : without)
+      noteQuestion(t, {named ? BaseQuestion::Of::Named : BaseQuestion::Of::Member, symbol, nullptr}, same);
+    return l;
+  };
   // A name of one part is what the code around it sees: it asks for nothing of what the parts of a qualified name are found by.
   if (name.alone() && name.parts[0].special == 0 && name.parts[0].symbol != UINT32_MAX)
   {
-    out = lookupUnqualified(name.parts[0].symbol, context, locals, depth);
+    out = unqualified(name.parts[0].symbol, name.parts[0]);
     // (one that a `::` follows, cut from a longer name: a variable, a function or an enumerator of the name hides nothing there)
     if (name.parts[0].qualifies && foundNoScope(out))
-      if (const Lookup scopes = lookupUnqualified(name.parts[0].symbol, context, locals, depth, true); scopes.found != Found::No)
+      if (const Lookup scopes = unqualified(name.parts[0].symbol, name.parts[0], true); scopes.found != Found::No)
         out = scopes;
     if (out.found == Found::No)
       return {};
@@ -4640,7 +4822,7 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
       if (current)
         lookupInScopeOrPrivate(current, context, symbol, out, depth, locals);
       else
-        out = lookupUnqualified(symbol, context, locals, depth);
+        out = unqualified(symbol, part);
       return out;
     }
     if (part.special != 0 || part.symbol == UINT32_MAX)
@@ -4672,7 +4854,7 @@ auto GlobalScope::Impl::lookupWritten(const QualifiedName& name, Scope* context,
           step = scopes;
     }
     else
-      step = lookupUnqualified(part.symbol, context, locals, depth, !last);
+      step = unqualified(part.symbol, part, !last);
     if (step.found == Found::No)
       return {};
     if (step.found == Found::Dependent)

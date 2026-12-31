@@ -399,10 +399,7 @@ auto GlobalScope::Impl::hasUnlinkedBase(Scope* cls, int depth, const Scope* in, 
 {
   auto unlinked = [&](Scope* s)
   {
-    if (s->baseTypes.empty())
-      return false;
-    ensureBases(s, depth);
-    return s->baseScopes.size() < s->baseTypes.size();
+    return !s->baseTypes.empty() && ensureBases(s, depth).size() < s->baseTypes.size();
   };
   return cls && (unlinked(cls) || anyBaseScope(cls, depth, [&](Scope* b) { return replaceableBySpecialisation(b->owner) || unlinked(b); }, true, {in, also}));
 }

@@ -502,9 +502,11 @@
       All,        // the bases themselves: the class's layout, the parts of an aggregate, a member's type
       Nothing,    // whether they come to an end, or are all known: the class's own check asks that again
       Associated, // the classes associated with an argument (associatedTypes); what a call did not find is noted as one of the next two
+      Unqualified, // what an unqualified name finds in them, which lookupWritten notes as Member or Named: a name that they do not change
       Friend,     // whether one defines a friend function named symbol that takes the call
       Function,   // whether a namespace around one has such a function that the code of file `what` sees
       Member,     // whether one has a member named symbol
+      Named,      // whether one has a type or an enumerator named symbol, all that a qualifier and a bare name of kpp code find in a class
       Class,      // whether one is the class `what` (a Ty)
       Scoped,     // whether one has the scope `what`: is that class, or an instance of that class template or that specialization
       Instance,   // whether one is an instance of the class template `what` (a Decl), by a specialization too
@@ -520,6 +522,7 @@
   static constexpr BaseQuestion wholeBases{BaseQuestion::Of::All, 0, nullptr};
   static constexpr BaseQuestion whetherBasesEnd{BaseQuestion::Of::Nothing, 0, nullptr};
   static constexpr BaseQuestion associatedBases{BaseQuestion::Of::Associated, 0, nullptr};
+  static constexpr BaseQuestion unqualifiedInBases{BaseQuestion::Of::Unqualified, 0, nullptr};
   static constexpr BaseQuestion conversionsOfBases{BaseQuestion::Of::Conversion, 0, nullptr};
   static BaseQuestion memberOfBases(uint32_t symbol) { return {BaseQuestion::Of::Member, symbol, nullptr}; }
 

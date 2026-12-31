@@ -1,0 +1,105 @@
+// spec: a base that a function's value picks, as a specialization's argument or a conditional alias's, that a type trait gives or that `decltype` says gives its class its names like any other base: a type, an alias or an enumerator of its own hides one around the class, in the class's functions, also in one defined outside the class, in its members, its nested classes, a class derived from it, a class in a function, and a class template whose base does not depend on its parameters
+// found by a small program (2026-12-29): the scopes were linked before any function could be evaluated, to the general template's, and to nothing for a trait or `decltype`: Own::tag() below read the global Tag, silently, and Own::take was no function of the class
+template<i32 N> struct Num { static constexpr i32 value = N; };
+template<> struct Num<5>
+{
+  static constexpr i32 value = 50;
+  struct Tag { i32 number = 9; };
+  using Id = i64;
+  enum Way { Left = 8 };
+};
+template<i32 N> requires (N > 10) struct Num<N>
+{
+  static constexpr i32 value = N * 2;
+  struct Tag { i32 number = N; };
+};
+template<bool, typename X, typename> struct Pick { using Type = X; };
+template<typename X, typename Y> struct Pick<false, X, Y> { using Type = Y; };
+struct Large { struct Tag { i32 number = 7; }; };
+struct Small {};
+struct Tag { i32 number = 1; };
+using Id = i8;
+enum Around { Left = 2 };
+constexpr i32 five() { return 5; }
+struct Far { static constexpr i32 twenty(); };
+
+struct Own : Num<five()>
+{
+  Tag held;
+  struct Inner { Tag held; };
+  static i32 tag() { return Tag().number; }
+  static i32 left() { return i32(Left); }
+  i32 take(Tag tag) const;
+  i32 take(Id id) const;
+};
+i32 Own::take(Tag tag) const { return tag.number + 1; }
+i32 Own::take(Id id) const { return i32(sizeof(id)); }
+struct Further : Own
+{
+  static i32 further() { return Tag().number + 2; }
+};
+struct Partial : Num<Far::twenty()>
+{
+  static i32 tag() { return Tag().number; }
+};
+constexpr i32 Far::twenty() { return 20; }
+struct Picked : Pick<(five() > 2), Large, Small>::Type
+{
+  static i32 tag() { return Tag().number; }
+};
+using Chosen = Pick<(five() > 7), Small, Large>::Type;
+struct ByAlias : Chosen
+{
+  static i32 tag() { return Tag().number + 1; }
+};
+struct ByTrait : std::Conditional<(sizeof(i64) > 4), Large, Small>
+{
+  static i32 tag() { return Tag().number + 2; }
+};
+struct ByTraitOfValue : std::Conditional<(five() > 7), Small, Large>
+{
+  static i32 tag() { return Tag().number + 3; }
+};
+Large made(i32);
+Small made(...);
+struct ByResult : decltype(made(five()))
+{
+  static i32 tag() { return Tag().number + 4; }
+};
+struct General : Num<five() + 1>
+{
+  static i32 tag() { return Tag().number; }
+};
+template<typename T> struct Row : Num<five()>
+{
+  T cell;
+  static i32 tag() { return Tag().number + i32(sizeof(T)); }
+};
+template<typename T> struct Column : Pick<(five() > 2), Large, Small>::Type
+{
+  static i32 tag() { return Tag().number + i32(sizeof(T)); }
+};
+template<typename T> i32 inTemplate()
+{
+  struct Local : Num<five()>
+  {
+    static i32 tag() { return Tag().number + i32(sizeof(T)); }
+  };
+  return Local::tag();
+}
+
+i32 main()
+{
+  Own own;
+  Own::Inner inner;
+  std::println(Own::value, " ", Own::tag(), " ", Own::left(), " ", own.held.number, " ", inner.held.number);
+  std::println(own.take(Own::Tag()), " ", own.take(Own::Id(0)), " ", Further::further());
+  std::println(Partial::value, " ", Partial::tag(), " ", Picked::tag(), " ", General::value, " ", General::tag());
+  std::println(ByAlias::tag(), " ", ByTrait::tag(), " ", ByTraitOfValue::tag(), " ", ByResult::tag());
+  struct Local : Num<five()>
+  {
+    static i32 tag() { return Tag().number; }
+  };
+  std::println(Row<i16>::tag(), " ", Column<i16>::tag(), " ", inTemplate<i32>(), " ", Local::tag());
+  return 0;
+}

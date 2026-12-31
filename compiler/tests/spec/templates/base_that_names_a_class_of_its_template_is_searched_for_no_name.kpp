@@ -1,0 +1,49 @@
+// spec: in a class that a template declares, nested or in a function, a name is not searched in a base whose clause names the class itself or another class of the template, directly or by an alias: each instance has a class of its own ([temp.dep.type] 9). A base that names none is searched, also one that names a constant or an alias of the class around it that is the same in each instance
+// found by generated programs (2026-12-29): the names were With's or Without's, silently, as the clause reads in the template's own code
+struct Tag { static constexpr i32 ID = 1; };
+struct With { struct Tag { static constexpr i32 ID = 2; }; static constexpr i32 value = 20; };
+struct Without { struct Tag { static constexpr i32 ID = 3; }; static constexpr i32 value = 30; };
+template<typename T> concept HasMark = requires { typename T::Mark; };
+template<bool B, typename X, typename Y> struct Pick { using Type = X; };
+template<typename X, typename Y> struct Pick<false, X, Y> { using Type = Y; };
+template<typename D> struct Facade { struct Tag { static constexpr i32 ID = 4; }; static constexpr i32 value = 40; };
+template<i32 N> struct Num { struct Tag { static constexpr i32 ID = 5; }; static constexpr i32 value = N; };
+
+template<typename T> struct Outer
+{
+  struct Own : Pick<HasMark<Own>, With, Without>::Type { static i32 tag() { return Tag::ID; } };
+  struct Plain : Pick<HasMark<i32>, With, Without>::Type { static i32 tag() { return Tag::ID; } };
+  struct Curious : Facade<Curious> { static i32 tag() { return Tag::ID; } };
+  struct Measured : Num<(HasMark<Plain> ? 7 : 8)> { static i32 tag() { return Tag::ID; } };
+  struct Same : Num<9> { static i32 tag() { return Tag::ID; } };
+  using Alias = Plain;
+  struct ByAlias : Num<(HasMark<Alias> ? 7 : 8)> { static i32 tag() { return Tag::ID; } };
+  static constexpr i32 SIZE = 7;
+  static constexpr i32 PLAIN_SIZE = sizeof(Plain);
+  using Whole = i32;
+  struct Deep { static constexpr i32 SIZE = 11; };
+  struct BySize : Num<Outer::SIZE> { static i32 tag() { return Tag::ID; } };
+  struct ByPlainSize : Num<Outer::PLAIN_SIZE> { static i32 tag() { return Tag::ID; } };
+  struct ByWhole : Facade<Outer::Whole> { static i32 tag() { return Tag::ID; } };
+  struct ByOuterAlias : Facade<Outer::Alias> { static i32 tag() { return Tag::ID; } };
+  struct ByDeep : Num<Outer::Deep::SIZE> { static i32 tag() { return Tag::ID; } };
+  T value;
+};
+template<typename T> void local()
+{
+  struct Own : Pick<HasMark<Own>, With, Without>::Type { static i32 tag() { return Tag::ID; } };
+  struct Plain : Pick<HasMark<i32>, With, Without>::Type { static i32 tag() { return Tag::ID; } };
+  struct Curious : Facade<Curious> { static i32 tag() { return Tag::ID; } };
+  std::println(Own::tag(), " ", Plain::tag(), " ", Curious::tag());
+  std::println(Own::value, " ", Plain::value, " ", Curious::value);
+}
+
+i32 main()
+{
+  using In = Outer<i32>;
+  std::println(In::Own::tag(), " ", In::Plain::tag(), " ", In::Curious::tag(), " ", In::Measured::tag(), " ", In::Same::tag(), " ", In::ByAlias::tag());
+  std::println(In::Own::value, " ", In::Plain::value, " ", In::Curious::value, " ", In::Measured::value, " ", In::Same::value, " ", In::ByAlias::value);
+  std::println(In::BySize::tag(), " ", In::ByPlainSize::tag(), " ", In::ByWhole::tag(), " ", In::ByOuterAlias::tag(), " ", In::ByDeep::tag());
+  local<i32>();
+  return 0;
+}

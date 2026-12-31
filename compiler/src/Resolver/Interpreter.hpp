@@ -390,6 +390,11 @@
   // then what the name finds outside every class around it, or l with *onlyMember set to the member when that is nothing
   // (the walk's error). The walk and the evaluator both read it.
   Lookup bareNameOutside(const QualifiedName& name, const Lookup& l, Scope* scope, const LocalStack* locals, Decl** onlyMember = nullptr);
+  // The data member, static or not, or the member function that l found, which such a name never means; nullptr: it found none.
+  Decl* memberByThis(const Lookup& l);
+  // What symbol names outside every class around the code in scope (a nested class's outer classes too; a local class's function's
+  // locals are no bare name's either).
+  Lookup outsideClasses(uint32_t symbol, Scope* scope, const LocalStack* locals);
   // What a bare name of C++ (--this-pointer) means where a class around it declares its member of that name only further down
   // (QualifiedName::laterMembers), which lookup found as l from scope: what the class's bases and the scopes around it have.
   Lookup withoutLaterMembers(const QualifiedName& name, Lookup l, Scope* scope, const LocalStack* locals);

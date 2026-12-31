@@ -189,7 +189,7 @@ struct Scope
   // Of each of baseScopes: whether its base depends on the class's (or an enclosing class's) template
   // parameters (`D<T> : B<T>`), which an unqualified name never searches ([temp.dep] 3, design.md 23c).
   std::vector<uint8_t> baseScopeDependent;
-  std::atomic<int> baseState{0};         // 0 untouched, 1 resolving, 2 done
+  std::atomic<int> baseState{0};         // 0 not linked, 1 being written, 2 done (GlobalScope::Impl::ensureBases)
   // Whether a base or a using-declaration of the class, or of one it derives from, is not public (GlobalScope::Impl::closesMembers):
   // 0 not asked yet, 1 none is, 2 one is or may be.
   std::atomic<uint8_t> closedMembers{0};
@@ -200,11 +200,6 @@ struct Scope
   bool basesLinked = false;
   bool basesAcyclic = false;
   bool mayBeItsOwnBase() const { return !basesAcyclic && !baseTypes.empty(); }
-  std::atomic<std::thread::id> baseResolver; // who resolves them
-  int baseLevel = 0;                         // and that thread's level as it began (GlobalScope::Impl::cachedLevels), which only it asks for
-  // Whether baseScopes were found while the class itself was asked about, which has none there (GlobalScope::Impl::ensureBases): they may
-  // be others than its base clause gives (linkedToOthers).
-  bool linkedWhileAsked = false;
   std::vector<UsingDirectiveDecl*> usingDirectives;
   std::vector<Scope*> usingScopes;
   // A namespace's named inline namespaces ([namespace.def] 7): their names are its names too, for

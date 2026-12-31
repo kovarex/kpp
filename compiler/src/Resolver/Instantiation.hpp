@@ -140,7 +140,8 @@
   // (`template<int N> struct M : M<N - 1>`, whose own scope has no base, and M<0> a
   // specialisation: M<1>'s `type` is M<0>'s); one that it found in a base may be another base's too, which
   // it does not know (`template<typename T> struct P : A, T`). Unchanged otherwise. scopesOnly: lookupInScope's.
-  void lookupThroughBaseInstances(const Ty* t, uint32_t symbol, Lookup& l, int depth, bool scopesOnly = false);
+  void lookupThroughBaseInstances(const Ty* t, uint32_t symbol, Lookup& l, int depth, bool scopesOnly = false,
+                                  std::vector<const Ty*>* without = nullptr);
   // Takes the ambiguity from l where a base names by a using-declaration, which the lookup without t's arguments did not follow, the very
   // member that the other base has (ofTwoBases): `using X::LIMIT;` in the one and `using Z::LIMIT;` in the other, with Z for X.
   void settleTwoBases(const Ty* t, uint32_t symbol, Lookup& l, int depth, bool scopesOnly);
@@ -161,8 +162,9 @@
   bool reachedAsFound(const Ty* t, Scope* cls, Scope* in, int depth);
   // The lookup of symbol in t's base instances (lookupThroughBaseInstances applied to each): the
   // first that has it, ambiguousWith set when another has another member of the name; false when
-  // none does.
-  bool lookupInBaseInstances(const Ty* t, Scope* cls, uint32_t symbol, Lookup& out, int depth, bool scopesOnly = false);
+  // none does. without: lookupInScope's.
+  bool lookupInBaseInstances(const Ty* t, Scope* cls, uint32_t symbol, Lookup& out, int depth, bool scopesOnly = false,
+                             std::vector<const Ty*>* without = nullptr);
 
   // Every instance of the class template primary, or of one of its specializations, that class type t (scope cls) is
   // or derives from, directly or not, each once: Holder<2, int>, Holder<1, double> and Holder<0, String> of a tuple
@@ -296,10 +298,6 @@
   // The class types whose own base clauses depend on them (`struct Own : Num<(HasValue<Own> ? 2 : 1)>` of a Num that has a value): an
   // error, said here, and a base that is not known for whoever asks (classBases).
   void clauseAsksItself(const Ty* t, const Scope* cls);
-  // Whether the scopes link cls, a class outside templates, to a class that is none of its bases: `struct Own : Pick<HasTag<Own>,
-  // Small, Tagged>::Type` was linked to Tagged, as Own had no bases while they were looked for (ensureBases), and a lookup in Own,
-  // which goes by the scopes and asks for no base clause, finds the Tag that picks Small.
-  bool linkedToOthers(const Scope* cls, const std::vector<ClassBase>& bases);
   bool asksItselfInClause(const Ty* t);
   std::atomic<bool> anyAsksItself{false};
   // Whether t's bases, and theirs, come to an end. Kept in the type until an edit (basesEndKept: the types that have it), where all
