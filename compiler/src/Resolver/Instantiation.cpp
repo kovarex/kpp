@@ -552,7 +552,15 @@ auto GlobalScope::Impl::namesNoType(Type* t, const TypeContext& ctx) -> bool
   Decl* d = named->sizeofOperand ? sizeofOperandDecl(named, ctx, 0) // (a parameter of the function too: `sizeof(x[N])`)
             : l.ambiguousWith    ? nullptr
                                  : throughUsing(l.decl, 0, &dependent); // (`using Base::LIMIT;` of a class)
-  if (!d || dependent)
+  std::vector<Entry> functions;
+  if (dependent) // (`using T::quiet;` of an instance, `Num<Single<Plain>::quiet()>`: its arguments tell what that is)
+  {
+    const Ty* of = nullptr;
+    d = usingDeclaredMember(named->name, l, ctx, 0, of).decl;
+    if (!d) // (`using Ts::quiet...;`)
+      d = namedThroughUsings(named->name, l, ctx, 0, functions).decl;
+  }
+  if (!d)
     return false;
   switch (d->kind)
   {

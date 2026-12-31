@@ -1,0 +1,70 @@
+// spec: a constant given to a function template is one, as a class template's is ([temp.arg.nontype] 2): where it reads a variable, does not form, or cannot be computed, it is an error, also where nothing calls the function: in a sizeof, a decltype, a noexcept and an address, for a member function, in an instance and in a template that nothing instantiates
+// factorio: none; until 2026-12-30 only the one that is called was an error, the other 16 compiled, silently
+// error: a_function_template_s_constant_argument_without_a_value_is_error.kpp:42: error: the argument for N of make is a constant the compiler could not evaluate
+// error: a_function_template_s_constant_argument_without_a_value_is_error.kpp:43: error: the argument for N of make is a constant the compiler could not evaluate
+// error: a_function_template_s_constant_argument_without_a_value_is_error.kpp:44: error: the argument for N of make is a constant the compiler could not evaluate (a call to machineNumber, a C function, which has no body to run at compile time)
+// error: a_function_template_s_constant_argument_without_a_value_is_error.kpp:45: error: the argument for N of make is a constant the compiler could not evaluate (it throws 1 (a_function_template_s_constant_argument_without_a_value_is_error.kpp:38))
+// error: a_function_template_s_constant_argument_without_a_value_is_error.kpp:46: error: the argument for N of make is a constant the compiler could not evaluate
+// error: a_function_template_s_constant_argument_without_a_value_is_error.kpp:47: error: the argument for N of second is a constant the compiler could not evaluate
+// error: a_function_template_s_constant_argument_without_a_value_is_error.kpp:48: error: the argument for V of typed is a constant the compiler could not evaluate
+// error: a_function_template_s_constant_argument_without_a_value_is_error.kpp:49: error: the argument for Ns of sum is a constant the compiler could not evaluate
+// error: a_function_template_s_constant_argument_without_a_value_is_error.kpp:50: error: the argument for N of made is a constant the compiler could not evaluate
+// error: a_function_template_s_constant_argument_without_a_value_is_error.kpp:51: error: the argument for N of given is a constant the compiler could not evaluate
+// error: a_function_template_s_constant_argument_without_a_value_is_error.kpp:52: error: the argument for N of make is a constant the compiler could not evaluate
+// error: a_function_template_s_constant_argument_without_a_value_is_error.kpp:53: error: the argument for N of make is a constant the compiler could not evaluate
+// error: a_function_template_s_constant_argument_without_a_value_is_error.kpp:57: error: the argument for N of make is a constant the compiler could not evaluate
+// error: a_function_template_s_constant_argument_without_a_value_is_error.kpp:61: error: the argument for N of make is a constant the compiler could not evaluate (in T = Host)
+// error: a_function_template_s_constant_argument_without_a_value_is_error.kpp:62: error: the argument for N of make is a constant the compiler could not evaluate (in T = Host)
+// error: a_function_template_s_constant_argument_without_a_value_is_error.kpp:63: error: the argument for N of make is a constant the compiler could not evaluate
+// error: a_function_template_s_constant_argument_without_a_value_is_error.kpp:67: error: the argument for N of make is a constant the compiler could not evaluate (in __auto_0 = int32)
+struct Host { i32 count = 1; };
+i32 runtime = 3;
+extern "C" i32 machineNumber();
+
+template<i32 N> i32 make() { return N; }
+template<typename T, i32 N> i32 second(T) { return N; }
+template<typename T, T V> i32 typed() { return i32(V); }
+template<i32... Ns> i32 sum() { return (Ns + ... + 0); }
+
+struct Maker
+{
+  template<i32 N> i32 made() const { return N; }
+  template<i32 N> static i32 given() { return N; }
+};
+
+constexpr i32 thrower(i32 n)
+{
+  if (n > 0)
+    throw 1;
+  return n;
+}
+
+usize sizeOfVariable() { return sizeof(make<runtime>()); }
+usize sizeOfElement(Host h) { return sizeof(make<h[1]>()); }
+usize sizeOfComputed() { return sizeof(make<machineNumber()>()); }
+usize sizeOfThrown() { return sizeof(make<thrower(1)>()); }
+usize sizeOfAddress() { return sizeof(&make<runtime>); }
+usize sizeOfSecond() { return sizeof(second<i32, runtime>(5)); }
+usize sizeOfTyped() { return sizeof(typed<i32, runtime>()); }
+usize sizeOfPack() { return sizeof(sum<1, runtime>()); }
+usize sizeOfMember(const Maker& m) { return sizeof(m.made<runtime>()); }
+usize sizeOfStatic() { return sizeof(Maker::given<runtime>()); }
+bool throwing() { return noexcept(make<runtime>()); }
+i32 called() { return make<runtime>(); }
+
+i32 typeOfCall()
+{
+  decltype(make<runtime>()) x = 5;
+  return x;
+}
+
+template<typename T> usize sizeOfField() { return sizeof(make<T::count>()); }
+template<typename T> usize sizeOfParameter(T t) { return sizeof(make<t.count>()); }
+template<typename T> usize neverMade() { return sizeof(make<runtime>()); }
+
+i32 main()
+{
+  auto generic = [](auto n) { return sizeof(make<n>()); };
+  std::println("", sizeOfField<Host>(), sizeOfParameter(Host()), generic(1));
+  return 0;
+}

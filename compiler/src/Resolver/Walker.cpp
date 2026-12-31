@@ -10716,6 +10716,23 @@ auto GlobalScope::Impl::Walker::bindExplicitArgs(Span<Decl*> templateParams, con
     else
       reportCheck(found.token, found.message);
   };
+  // A constant that has no value the compiler can tell (`sizeof(make<h[1]>())`, `decltype(make<runtime>())`): which function that
+  // names, nobody knows, whether or not something calls it. Until 2026-12-30 only code generation said it, where it emitted a
+  // call: any other use had the function's type, silently. (A reference's argument is a name, which code generation has.)
+  auto checkValued = [&](Node* written, TemplateParamDecl* p, const Subst* earlier)
+  {
+    const Ty* of = p->isType || !p->valueType || !p->innerParams.empty() ? nullptr : impl.constantParamType(p, earlier, nullptr, 0);
+    if (!of || of->kind == TyKind::LRef || instancesTell(written, p, earlier) || waitsForParameter(written))
+      return;
+    Impl::constWhy().clear();
+    explicitArgument(written, p, earlier); // (once more, for its reason)
+    const std::string why = Impl::constWhy();
+    const uint32_t symbol = owner && owner->kind == NodeKind::FunctionDecl ? impl.functionSymbol(static_cast<FunctionDecl*>(owner)->name) : UINT32_MAX;
+    reportName(written->token, "the argument" + (p->name == UINT32_MAX ? std::string() : " for " + std::string(symbols.name(p->name))) +
+                                 (symbol == UINT32_MAX ? std::string() : " of " + std::string(symbols.name(symbol))) +
+                                 " is a constant the compiler could not evaluate" + (why.empty() ? std::string() : " (" + why + ")"),
+               written);
+  };
   size_t n = templateParams.size(), named = 0;
   std::vector<const Ty*> given;
   // A parameter pack takes the written arguments from its position on, wherever it is
@@ -10747,10 +10764,10 @@ auto GlobalScope::Impl::Walker::bindExplicitArgs(Span<Decl*> templateParams, con
     // which()` names no `template<i32 N> i32 which()`; until 2026-12-22 ambiguous, and alone the number, silently). Nor does
     // one that does not form in a substitution leave a candidate ([temp.deduct] 8: `decltype(pick<typename T::Id>(0))`,
     // `requires { pick<T::count>(0); }` of a T without them; until 2026-12-22 the call was there without the argument, silently).
-    if (auto* p = static_cast<TemplateParamDecl*>(param); p && written && !(narrowing && !narrowing->message.empty()) && !(inGenericTemplate() && !activeSubst))
+    if (auto* p = static_cast<TemplateParamDecl*>(param); p && written && !(narrowing && !narrowing->message.empty()))
     {
       std::string mismatch;
-      const bool forms = explicitArgumentForms(written, t, p, aligned ? &earlier : nullptr, mismatch);
+      const bool forms = (inGenericTemplate() && !activeSubst) || explicitArgumentForms(written, t, p, aligned ? &earlier : nullptr, mismatch);
       if (!forms && (narrowing || !mismatch.empty()))
       {
         uint32_t symbol = owner && owner->kind == NodeKind::FunctionDecl ? impl.functionSymbol(static_cast<FunctionDecl*>(owner)->name) : UINT32_MAX;
@@ -10761,6 +10778,10 @@ auto GlobalScope::Impl::Walker::bindExplicitArgs(Span<Decl*> templateParams, con
         else
           reportCheck(found.token, found.message);
       }
+      else if (const auto valued = [](const Ty* e) { return e && e->isKnown(); };
+               !narrowing && !probing && !substituting &&
+               (expansion ? t && t->kind == TyKind::Pack && !std::all_of(t->args.begin(), t->args.end(), valued) : !valued(t)))
+        checkValued(written, p, aligned ? &earlier : nullptr);
     }
     if (expansion && t && t->kind == TyKind::Pack)
     {

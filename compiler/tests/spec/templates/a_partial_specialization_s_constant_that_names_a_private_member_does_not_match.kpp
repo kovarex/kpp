@@ -1,0 +1,97 @@
+// spec: a partial specialization whose constant names a member that its argument's class has private, or lacks, matches nothing ([temp.class.spec.match] 2, [temp.deduct] 8), however the constant is written: a name, a call, an element, a cast, a size, and a part that its value does not need
+// factorio: none; until 2026-12-30 13 of the 20 specializations matched the class that has its members private and two the class without them, silently
+constexpr i32 TABLE[3] = {3, 4, 5};
+constexpr i32 twice(i32 n) { return 2 * n; }
+
+template<i32 N> struct Num { static constexpr i32 VALUE = N; };
+
+class Open
+{
+public:
+  static constexpr i32 LIMIT = 4;
+  static constexpr i32 ONE = 1;
+  static constexpr i32 CELLS[2] = {3, 4};
+  static constexpr i32 give() { return 4; }
+  using Type = i32;
+  struct Own
+  {
+    static constexpr i32 LIMIT = 4;
+    static constexpr i32 give() { return 4; }
+  };
+};
+
+class Shut
+{
+private:
+  static constexpr i32 LIMIT = 4;
+  static constexpr i32 ONE = 1;
+  static constexpr i32 CELLS[2] = {3, 4};
+  static constexpr i32 give() { return 4; }
+  using Type = i32;
+  struct Own
+  {
+    static constexpr i32 LIMIT = 4;
+    static constexpr i32 give() { return 4; }
+  };
+};
+
+class None {};
+
+template<typename T, i32 N = 4> struct Named { static constexpr i32 KIND = 1; };
+template<typename T, i32 N = 4> struct Called { static constexpr i32 KIND = 1; };
+template<typename T, i32 N = 8> struct Given { static constexpr i32 KIND = 1; };
+template<typename T, i32 N = 4> struct Indexed { static constexpr i32 KIND = 1; };
+template<typename T, i32 N = 4> struct Element { static constexpr i32 KIND = 1; };
+template<typename T, i32 N = 4> struct ElementOfOwn { static constexpr i32 KIND = 1; };
+template<typename T, i32 N = 4> struct Negated { static constexpr i32 KIND = 1; };
+template<typename T, i32 N = 4> struct Cast { static constexpr i32 KIND = 1; };
+template<typename T, i32 N = 4> struct Added { static constexpr i32 KIND = 1; };
+template<typename T, i32 N = 4> struct Nested { static constexpr i32 KIND = 1; };
+template<typename T, i32 N = 4> struct NestedCall { static constexpr i32 KIND = 1; };
+template<typename T, i32 N = 4> struct Unneeded { static constexpr i32 KIND = 1; };
+template<typename T, i32 N = 4> struct UnneededCall { static constexpr i32 KIND = 1; };
+template<typename T, i32 N = 4> struct Measured { static constexpr i32 KIND = 1; };
+template<typename T, i32 N = 4> struct MeasuredCall { static constexpr i32 KIND = 1; };
+template<typename T, i32 N = 4> struct Inner { static constexpr i32 KIND = 1; };
+template<typename T, i32 N = 4> struct InnerCall { static constexpr i32 KIND = 1; };
+template<typename T, i32 N = 4> struct Typed { static constexpr i32 KIND = 1; };
+template<typename T, i32 N = 8> struct GivenCall { static constexpr i32 KIND = 1; };
+template<typename T, i32 N = 4> struct GivenSum { static constexpr i32 KIND = 1; };
+
+template<typename T> struct Named<T, T::LIMIT> { static constexpr i32 KIND = 2; };
+template<typename T> struct Called<T, T::give()> { static constexpr i32 KIND = 2; };
+template<typename T> struct Given<T, twice(T::LIMIT)> { static constexpr i32 KIND = 2; };
+template<typename T> struct Indexed<T, TABLE[T::ONE]> { static constexpr i32 KIND = 2; };
+template<typename T> struct Element<T, T::CELLS[1]> { static constexpr i32 KIND = 2; };
+template<typename T> struct ElementOfOwn<T, T::CELLS[T::ONE]> { static constexpr i32 KIND = 2; };
+template<typename T> struct Negated<T, -T::LIMIT + 8> { static constexpr i32 KIND = 2; };
+template<typename T> struct Cast<T, i32(T::LIMIT)> { static constexpr i32 KIND = 2; };
+template<typename T> struct Added<T, (T::LIMIT + 0)> { static constexpr i32 KIND = 2; };
+template<typename T> struct Nested<T, T::Own::LIMIT> { static constexpr i32 KIND = 2; };
+template<typename T> struct NestedCall<T, T::Own::give()> { static constexpr i32 KIND = 2; };
+template<typename T> struct Unneeded<T, (true || T::LIMIT > 0) ? 4 : 2> { static constexpr i32 KIND = 2; };
+template<typename T> struct UnneededCall<T, (true || T::give() > 0) ? 4 : 2> { static constexpr i32 KIND = 2; };
+template<typename T> struct Measured<T, i32(sizeof(T::LIMIT))> { static constexpr i32 KIND = 2; };
+template<typename T> struct MeasuredCall<T, i32(sizeof(T::give()))> { static constexpr i32 KIND = 2; };
+template<typename T> struct Inner<T, Num<T::LIMIT>::VALUE> { static constexpr i32 KIND = 2; };
+template<typename T> struct InnerCall<T, Num<T::give()>::VALUE> { static constexpr i32 KIND = 2; };
+template<typename T> struct Typed<T, i32(sizeof(typename T::Type))> { static constexpr i32 KIND = 2; };
+template<typename T> struct GivenCall<T, twice(T::give())> { static constexpr i32 KIND = 2; };
+template<typename T> struct GivenSum<T, twice(T::ONE + 1)> { static constexpr i32 KIND = 2; };
+
+template<typename T> std::String kinds()
+{
+  return std::toString(Named<T>::KIND, Called<T>::KIND, Given<T>::KIND, Indexed<T>::KIND, " ",
+                       Element<T>::KIND, ElementOfOwn<T>::KIND, Negated<T>::KIND, Cast<T>::KIND, " ",
+                       Added<T>::KIND, Nested<T>::KIND, NestedCall<T>::KIND, Unneeded<T>::KIND, " ",
+                       UnneededCall<T>::KIND, Measured<T>::KIND, MeasuredCall<T>::KIND, Inner<T>::KIND, " ",
+                       InnerCall<T>::KIND, Typed<T>::KIND, GivenCall<T>::KIND, GivenSum<T>::KIND);
+}
+
+i32 main()
+{
+  std::println("open ", kinds<Open>());
+  std::println("private ", kinds<Shut>());
+  std::println("without ", kinds<None>());
+  return 0;
+}

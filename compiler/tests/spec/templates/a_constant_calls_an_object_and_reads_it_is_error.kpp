@@ -1,0 +1,26 @@
+// spec: a constant that calls an object which is no constant is an error where the operator() reads a member of it, or a closure what it captured ([expr.const] 5)
+// factorio: none; a guard: each was an error before too
+// error: a_constant_calls_an_object_and_reads_it_is_error.kpp:17: error: the argument for N of make is a constant the compiler could not evaluate
+// error: a_constant_calls_an_object_and_reads_it_is_error.kpp:18: error: the argument for N of make is a constant the compiler could not evaluate
+// error: a_constant_calls_an_object_and_reads_it_is_error.kpp:24: error: the argument for N of make is a constant the compiler could not evaluate
+template<i32 N> i32 make() { return N; }
+
+struct Holder
+{
+  i32 count = 2;
+  constexpr i32 operator()() const { return this.count; }
+};
+
+class Base { public: virtual i32 operator()() const { return 1; } };
+class Changed : public Base { public: virtual i32 operator()() const override { return 2; } };
+
+i32 ofAMember(Holder h) { return make<h()>(); }
+i32 ofAReference(const Base& b) { return make<b()>(); }
+
+i32 main()
+{
+  i32 count = 3;
+  auto captured = [count] { return count; };
+  std::println("", make<captured()>(), ofAMember(Holder()), ofAReference(Changed()));
+  return 0;
+}

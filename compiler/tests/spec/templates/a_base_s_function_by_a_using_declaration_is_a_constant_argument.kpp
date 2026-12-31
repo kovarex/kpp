@@ -1,0 +1,72 @@
+// spec: a call written as a template argument is an expression where its name is a function's ([temp.arg] 2), also of a function that a class template's instance has by a using-declaration from a base which its argument is, in plain code as in a template: `Num<Single<Plain>::limit()>`
+// factorio: none; until 2026-12-30 only where the function template's own parameter gives the base (`Num<Single<T>::limit()>`) was it a call, all others were errors
+template<i32 N> struct Num { static constexpr i32 VALUE = N; };
+
+struct Plain
+{
+  static constexpr i32 limit() { return 7; }
+  static constexpr i32 half() { return 3; }
+  static constexpr i32 of(i32 n) { return n + 1; }
+};
+
+struct Large
+{
+  static constexpr i32 limit() { return 9; }
+  static constexpr i32 half() { return 4; }
+  static constexpr i32 of(i64 n) { return i32(n) + 2; }
+};
+
+template<typename T> struct Single : T { using T::limit; };
+template<typename T> struct Deep : Single<T> { using Single<T>::limit; };
+template<typename... Ts> struct All : Ts... { using Ts::limit...; };
+template<typename... Ts> struct Of : Ts... { using Ts::of...; };
+template<typename... Ts> struct Outer : All<Ts...> { using All<Ts...>::limit; };
+template<typename T, typename V> struct Kind { static constexpr i32 VALUE = 2; };
+template<typename T> struct Kind<T, Num<Single<Plain>::limit()>> { static constexpr i32 VALUE = 1; };
+template<> struct Kind<i8, Num<Single<Large>::limit()>> { static constexpr i32 VALUE = 3; };
+
+constexpr i32 THREE = 3;
+constexpr i64 BIG = 4;
+
+// In the declarations of plain code.
+using Seven = Num<Single<Plain>::limit()>;
+struct Own : Num<Single<Plain>::limit()> { Num<Single<Large>::limit()> held; };
+i32 take(Num<Single<Plain>::limit()>) { return 1; }
+i32 take(Num<Single<Large>::limit()>) { return 2; }
+Num<Single<Large>::limit()> made() { return {}; }
+
+// In a template's, where no parameter of its own decides it.
+template<typename T> i32 beside(T, Num<Single<Plain>::limit()>*) { return 1; }
+template<typename T> i32 beside(T, void*) { return 2; }
+template<typename T, i32 N = Single<Plain>::limit()> i32 defaulted() { return N; }
+template<typename T> constexpr i32 SIZE = Num<Single<Plain>::limit()>::VALUE + i32(sizeof(T));
+template<typename T> concept Fits = sizeof(T) < Num<Single<Plain>::limit()>::VALUE;
+
+// And where one does.
+template<typename T> i32 inner() { return Num<Single<T>::limit()>::VALUE * 10 + Num<T::limit()>::VALUE; }
+template<typename T> i32 packed() { return Num<All<T>::limit()>::VALUE * 10 + Num<Of<T>::of(THREE)>::VALUE; }
+
+i32 local()
+{
+  Num<Single<Plain>::limit()> n;
+  using Here = Num<Deep<Large>::limit()>;
+  return n.VALUE * 10 + Here::VALUE;
+}
+
+i32 main()
+{
+  std::println("argument ", Num<Single<Plain>::limit()>::VALUE, " ", Num<Single<Large>::limit()>::VALUE);
+  std::println("inherited ", Num<Single<Plain>::half()>::VALUE, " ", Num<Single<Large>::half()>::VALUE);
+  std::println("deep ", Num<Deep<Plain>::limit()>::VALUE, " ", Num<Deep<Large>::limit()>::VALUE);
+  std::println("of a pack ", Num<All<Plain>::limit()>::VALUE, " ", Num<Outer<Large>::limit()>::VALUE);
+  std::println("overloads ", Num<Of<Plain, Large>::of(THREE)>::VALUE, " ", Num<Of<Plain, Large>::of(BIG)>::VALUE);
+  std::println("in an expression ", Num<-Single<Plain>::limit()>::VALUE, " ", Num<Single<Plain>::limit() + 1>::VALUE);
+  std::println("declarations ", Seven::VALUE, " ", Own::VALUE, " ", decltype(Own().held)::VALUE, " ", decltype(made())::VALUE);
+  std::println("functions ", take(Num<7>()), " ", take(Num<9>()));
+  std::println("specializations ", Kind<i8, Num<7>>::VALUE, " ", Kind<i8, Num<9>>::VALUE, " ", Kind<i32, Num<9>>::VALUE);
+  std::println("beside ", beside(1, static_cast<Num<7>*>(nullptr)), " ", beside(1, static_cast<Num<9>*>(nullptr)));
+  std::println("in templates ", defaulted<i8>(), " ", (SIZE<i8>), " ", Fits<i32>, " ", Fits<i64>);
+  std::println("of a parameter ", inner<Plain>(), " ", inner<Single<Large>>(), " ", packed<Plain>(), " ", packed<Large>());
+  std::println("local ", local());
+  return 0;
+}

@@ -10,15 +10,15 @@
 // error: function_as_a_template_argument_of_another_type_is_error.kpp:52: error: a template argument of type int32(int64) const Reader::* does not convert to int32(int64)*, the type of pointer's F
 // error: function_as_a_template_argument_of_another_type_is_error.kpp:53: error: a template argument of type int32(int8)* does not convert to int32(int64)*, the type of pointer's F
 // error: function_as_a_template_argument_of_another_type_is_error.kpp:54: error: a template argument of type int32(int8)* does not convert to int32(int64)*, the type of pointer's F
-// error: function_as_a_template_argument_of_another_type_is_error.kpp:55: error: static assertion whose condition the compiler cannot evaluate yet
-// error: function_as_a_template_argument_of_another_type_is_error.kpp:56: error: static assertion whose condition the compiler cannot evaluate yet
+// error: function_as_a_template_argument_of_another_type_is_error.kpp:55: error: alone: a function that is no template takes no template arguments ([temp.names])
+// error: function_as_a_template_argument_of_another_type_is_error.kpp:56: error: the argument for F of pointer is a constant the compiler could not evaluate
 // error: function_as_a_template_argument_of_another_type_is_error.kpp:57: error: static assertion whose condition the compiler cannot evaluate yet
 // error: function_as_a_template_argument_of_another_type_is_error.kpp:58: error: a template argument of type int32(int64)* does not convert to int32(int64) const Reader::*, the type of member's F
-// error: function_as_a_template_argument_of_another_type_is_error.kpp:59: error: static assertion whose condition the compiler cannot evaluate yet
+// error: function_as_a_template_argument_of_another_type_is_error.kpp:59: error: the argument for F of member is a constant the compiler could not evaluate
 // error: function_as_a_template_argument_of_another_type_is_error.kpp:60: error: `Reader::plain` is called on an object: its name alone is no value ([expr.prim.id.general] 3), and `&Reader::plain` is a pointer to it
 // error: function_as_a_template_argument_of_another_type_is_error.kpp:61: error: no any takes (): a template argument for its F, a constant parameter, names several functions, and nothing here gives the type that chooses one of them ([over.over]) (line 39)
-// error: function_as_a_template_argument_of_another_type_is_error.kpp:62: error: static assertion whose condition the compiler cannot evaluate yet
-// error: function_as_a_template_argument_of_another_type_is_error.kpp:63: error: static assertion whose condition the compiler cannot evaluate yet
+// error: function_as_a_template_argument_of_another_type_is_error.kpp:62: error: the argument for F of any is a constant the compiler could not evaluate
+// error: function_as_a_template_argument_of_another_type_is_error.kpp:63: error: the argument for F of anyPointer is a constant the compiler could not evaluate
 template<typename T> i32 only(T) { return i32(sizeof(T)); }
 template<typename T> i32 two(T) { return 1; }
 i32 two(i64) { return 2; }

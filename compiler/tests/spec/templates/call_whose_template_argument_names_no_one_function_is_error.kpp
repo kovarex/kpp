@@ -1,14 +1,14 @@
 // spec: a template argument of a call that names no function of the parameter's type, or several for an `auto` one, is an error, also where it stands in parentheses or names a function called on an object without its `&`
 // factorio: none; until 2026-12-26 `member<Reader::plain>()`, `pointer<&alone<i64>>()`, `any<(&two)>()` and `any<Reader::plain>()` were taken silently
-// error: call_whose_template_argument_names_no_one_function_is_error.kpp:27: error: codegen does not support emitting the function template member without its argument F yet (in memberWithoutAddress())
-// error: call_whose_template_argument_names_no_one_function_is_error.kpp:28: error: codegen does not support emitting the function template pointer without its argument F yet (in pointerToMember())
-// error: call_whose_template_argument_names_no_one_function_is_error.kpp:29: error: codegen does not support emitting the function template pointer without its argument F yet (in noTemplate())
+// error: call_whose_template_argument_names_no_one_function_is_error.kpp:27: error: the argument for F of member is a constant the compiler could not evaluate
+// error: call_whose_template_argument_names_no_one_function_is_error.kpp:28: error: the argument for F of pointer is a constant the compiler could not evaluate
+// error: call_whose_template_argument_names_no_one_function_is_error.kpp:29: error: alone: a function that is no template takes no template arguments ([temp.names])
 // error: call_whose_template_argument_names_no_one_function_is_error.kpp:30: error: no any takes (): a template argument for its F, a constant parameter, names several functions, and nothing here gives the type that chooses one of them ([over.over]) (line 24)
 // error: call_whose_template_argument_names_no_one_function_is_error.kpp:31: error: no any takes (): a template argument for its F, a constant parameter, names several functions, and nothing here gives the type that chooses one of them ([over.over]) (line 24)
 // error: call_whose_template_argument_names_no_one_function_is_error.kpp:32: error: no any takes (): a template argument for its F, a constant parameter, names no function: nothing here gives its parameter T (line 13) (line 24)
 // error: call_whose_template_argument_names_no_one_function_is_error.kpp:33: error: no any takes (): a template argument for its F, a constant parameter, names a function template, and nothing here gives the type that chooses its arguments ([over.over]) (line 24)
-// error: call_whose_template_argument_names_no_one_function_is_error.kpp:34: error: codegen does not support emitting the function template any without its argument F yet (in anyMember())
-// error: call_whose_template_argument_names_no_one_function_is_error.kpp:35: error: codegen does not support emitting the function template anyPointer without its argument F yet (in anyPointerToMember())
+// error: call_whose_template_argument_names_no_one_function_is_error.kpp:34: error: the argument for F of any is a constant the compiler could not evaluate
+// error: call_whose_template_argument_names_no_one_function_is_error.kpp:35: error: the argument for F of anyPointer is a constant the compiler could not evaluate
 template<typename T> i32 only(T) { return i32(sizeof(T)); }
 template<typename T> i32 two(T) { return 1; }
 i32 two(i64) { return 2; }

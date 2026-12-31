@@ -3842,10 +3842,14 @@ auto GlobalScope::Impl::matchPatterns(Decl* c, Decl* primary, const std::vector<
     const TypeContext named = contextOf(c, locals, &s);
     bool unformed = false; // (or a constant in it cannot be computed, `Has<T, VoidT<decltype(Num<T::value()>())>>`: told below)
     for (Node* a : part.templateArgs)
-      if (!namesForm(a, c, named, depth + 1) || ((!isTypeNode(a) || holdsOperand(a)) && refusedUnder(a, named)))
+    {
+      Node* read = expressionReading(a, named); // (`S<T, T::give()>`, `S<T, TABLE[T::ONE]>`: types to the parser)
+      Node* value = read ? read : isTypeNode(a) ? nullptr : a;
+      if (!namesForm(a, c, named, depth + 1) || ((value || holdsOperand(a)) && refusedUnder(value ? value : a, named)))
         unformed = true;
-      else if (!isTypeNode(a) && !constantAccessible(a, nullptr, c, named, depth + 1, nullptr))
+      else if (value && !constantAccessible(value, nullptr, c, named, depth + 1, nullptr))
         return false; // (with `R<T, (sizeof(T) > 0 ? 1 : T::count)>`: until 2026-12-29 its value alone was compared)
+    }
     if (unformed && !mayNotForm(writes(c), &s))
       return false;
     // So must a constant they give a template or an array (`Has<T, VoidT<char[sizeof(T::field)]>>`, `Has<T, typename

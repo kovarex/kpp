@@ -1,8 +1,8 @@
 // spec: a call of a function template with a constant argument that the compiler cannot evaluate is an error, also one of a pack's and one that the function's body does not use
 // found 2026-12-23: `give<getpid()>()` was the template's body where the compiler puts that in place of the call, and `next<i8, getpid()>()` one function with every other such call's, silently
-// error: a_call_with_an_argument_that_is_no_constant_is_error.kpp:19: error: codegen does not support emitting the function template give without its argument N yet (in first())
-// error: a_call_with_an_argument_that_is_no_constant_is_error.kpp:20: error: codegen does not support emitting the function template next without element 2 of its argument Ns (<unknown>) yet (in second())
-// error: a_call_with_an_argument_that_is_no_constant_is_error.kpp:21: error: codegen does not support emitting the function template Maker::make without its argument N yet (in third())
+// error: a_call_with_an_argument_that_is_no_constant_is_error.kpp:19: error: the argument for N of give is a constant the compiler could not evaluate (a call to getpid, a C function, which has no body to run at compile time)
+// error: a_call_with_an_argument_that_is_no_constant_is_error.kpp:20: error: the argument for Ns of next is a constant the compiler could not evaluate (a call to getpid, a C function, which has no body to run at compile time)
+// error: a_call_with_an_argument_that_is_no_constant_is_error.kpp:21: error: the argument for N of make is a constant the compiler could not evaluate (a call to getpid, a C function, which has no body to run at compile time)
 extern "C" i32 getpid();
 
 template<i32 N> i32 give() { return 1; }
