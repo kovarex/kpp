@@ -10,7 +10,6 @@
 #include <mutex>
 #include <shared_mutex>
 #include <string>
-#include <unordered_map>
 
 // --- Keywords and punctuators -----------------------------------------------------------
 
@@ -33,21 +32,25 @@ std::string_view punctuatorSpelling(P id) { return punctuators[uint32_t(id)]; }
 
 namespace
 {
-  struct KeywordMap
+  // For each letter the keywords that begin with it (they stand together in the list) and their lengths, a bit each, which tell
+  // nearly every identifier from the keywords without a comparison.
+  struct KeywordsOfLetter
   {
-    KeywordMap()
-    {
-      for (uint32_t i = 0; i < std::size(keywords); ++i)
-        map.emplace(keywords[i], i);
-    }
-
-    std::unordered_map<std::string_view, uint32_t> map;
+    uint32_t from = 0, to = 0, lengths = 0;
   };
-  const KeywordMap& keywordMap()
+  constexpr std::array<KeywordsOfLetter, 26> keywordsByLetter = []
   {
-    static KeywordMap instance;
-    return instance;
-  }
+    std::array<KeywordsOfLetter, 26> letters{};
+    for (uint32_t i = 0; i < std::size(keywords); ++i)
+    {
+      KeywordsOfLetter& letter = letters[uint32_t(keywords[i][0] - 'a')];
+      if (!letter.lengths)
+        letter.from = i;
+      letter.to = i + 1;
+      letter.lengths |= uint32_t(1) << keywords[i].size();
+    }
+    return letters;
+  }();
 
   // Punctuator candidates per first byte, longest first.
   struct PunctuatorIndex
@@ -72,9 +75,15 @@ namespace
 
 uint32_t lookupKeyword(std::string_view spelling)
 {
-  const auto& map = keywordMap().map;
-  auto it = map.find(spelling);
-  return it == map.end() ? UINT32_MAX : it->second;
+  const uint32_t first = spelling.empty() ? 26 : uint32_t(uint8_t(spelling[0])) - 'a';
+  if (first >= 26 || spelling.size() >= 32)
+    return UINT32_MAX;
+  const KeywordsOfLetter& letter = keywordsByLetter[first];
+  if (letter.lengths >> spelling.size() & 1)
+    for (uint32_t i = letter.from; i < letter.to; ++i)
+      if (keywords[i] == spelling)
+        return i;
+  return UINT32_MAX;
 }
 
 // --- Lexer ------------------------------------------------------------------------------
