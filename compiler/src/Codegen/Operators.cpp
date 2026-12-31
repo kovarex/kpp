@@ -4,6 +4,7 @@
 // moved without a change.
 #include "Emitter.hpp"
 #include <bit>
+#include <cctype>
 #include <charconv>
 #include <cmath>
 
@@ -219,6 +220,26 @@ auto codegen::Emitter::verifyRangeFunctions(RangeForStmt* f, bool members, Funct
                " and " + name(f->end) + where);
 }
 
+auto codegen::Emitter::memberNamed(FunctionDecl* f, const std::string& name) -> bool
+{
+  // The last part of f's name, as GlobalScope::writtenName spells it: `size`, `operator+=`. (Until 2026-12-31 the qualified name of every
+  // member of the class was looked up, `Vec::operator+=`, and its end compared: 0.7% of a clean debug build's CPU time.)
+  constexpr std::string_view word = "operator";
+  const std::string_view wanted = name;
+  const std::string_view sign = wanted.starts_with(word) ? wanted.substr(word.size()) : std::string_view(); // (of an operator's name)
+  const bool isOperator = !sign.empty() && !std::isalnum((unsigned char)sign[0]) && sign[0] != '_' && sign[0] != ' ';
+  const NamePart& last = f->name.last();
+  if (last.special == 0 && last.symbol != UINT32_MAX)
+    return !isOperator && symbols.name(last.symbol) == wanted;
+  if (last.special == 2 && last.opToken < uint32_t(P::Count))
+  {
+    const P op = P(last.opToken);
+    return isOperator && sign == (op == P::LBracket ? "[]" : op == P::LParen ? "()" : punctuatorSpelling(op));
+  }
+  const std::string& q = qualifiedName(f); // ends with "::" + name
+  return q.size() > name.size() + 1 && q.ends_with(name) && q.compare(q.size() - name.size() - 2, 2, "::") == 0;
+}
+
 auto codegen::Emitter::findMemberFunction(const Ty* classTy, const std::string& name, const std::vector<const Ty*>& argTypes, const Ty* objectTy, Node* at, const Ty** foundIn, bool templates) -> FunctionDecl*
 {
   FunctionDecl* found = nullptr;
@@ -245,8 +266,7 @@ auto codegen::Emitter::findMemberFunction(const Ty* classTy, const std::string& 
       if (m->kind != NodeKind::FunctionDecl || (!templates && !m->templateParams.empty()))
         continue;
       auto* f = static_cast<FunctionDecl*>(m);
-      const std::string& q = qualifiedName(f); // ends with "::" + name
-      if (q.size() > name.size() + 1 && q.ends_with(name) && q.compare(q.size() - name.size() - 2, 2, "::") == 0)
+      if (memberNamed(f, name))
         candidates.push_back(f);
     }
     // A using-declaration of the name (`using A::operator(); using B::operator();`, `using Ts::operator()...;`): the functions

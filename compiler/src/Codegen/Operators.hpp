@@ -59,6 +59,9 @@
     // A range-for's begin and end as codegen chose them (members when members) against the checker's.
     void verifyRangeFunctions(RangeForStmt* f, bool members, FunctionDecl* begin, FunctionDecl* end, const Ty* range);
 
+    // Whether name is the last part of member function f's name: `size`, `operator+=`, `operator bool`.
+    bool memberNamed(FunctionDecl* f, const std::string& name);
+
     // Finds the best member with the given name (searching bases, nearest class wins) for the
     // argument types and the object's constness. Returns the class type it was found in.
     FunctionDecl* findMemberFunction(const Ty* classTy, const std::string& name, const std::vector<const Ty*>& argTypes, const Ty* objectTy, Node* at, const Ty** foundIn, bool templates = false);
