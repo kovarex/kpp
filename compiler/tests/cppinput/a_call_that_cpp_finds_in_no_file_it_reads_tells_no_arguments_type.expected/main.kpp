@@ -1,0 +1,3 @@
+struct Color { f32 r = 1, g = 3, b = 2; };
+f32 largest(const Color& c) { return std::max(c.r, std::max(c.g, c.b)); }
+i32 main() { return largest(Color()) == 3 && widest(2) == 3 && widest(4) == 4 ? 0 : 1; }

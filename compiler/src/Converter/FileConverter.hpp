@@ -5719,6 +5719,9 @@
             Decl* f = callee->kind == NodeKind::NameExpr     ? static_cast<const NameExpr*>(callee)->resolved
                     : callee->kind == NodeKind::MemberExpr ? static_cast<const MemberExpr*>(callee)->resolved
                                                              : nullptr;
+            // (by its bare name the resolver finds another file's function where C++ has the library's: `max(a, max(b, c))`)
+            if (f && f->kind == NodeKind::FunctionDecl && callee->kind == NodeKind::NameExpr && !unitHas(f))
+              f = nullptr;
             if (f && f->kind == NodeKind::FunctionDecl)
               typeShapes(static_cast<FunctionDecl*>(f)->returnType, element, 0, out);
             else if (callee->kind == NodeKind::NameExpr && !static_cast<const NameExpr*>(callee)->name.empty())
