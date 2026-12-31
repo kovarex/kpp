@@ -1,0 +1,84 @@
+// spec: where nothing else can be taken, a variable template's value that the constant parameter it is given to does not take is an error, as any other argument is ([temp.arg.nontype] 2, [temp.names] 8), in plain code, in a function's instance and in what an instance of a class declares
+// factorio: none; until 2026-12-30 nine of the twelve that a class template writes compiled without a word: the four fields, the four aliases and BaseNarrows
+// error: a_variable_template_s_value_that_its_parameter_does_not_take_is_error.kpp:38: error: the argument for N of Num is a constant the compiler could not evaluate
+// error: a_variable_template_s_value_that_its_parameter_does_not_take_is_error.kpp:39: error: a template argument narrows 300 to uint8, Tiny's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant
+// error: a_variable_template_s_value_that_its_parameter_does_not_take_is_error.kpp:40: error: the argument for N of Num is a constant the compiler could not evaluate (the constraints of LIMITED are not satisfied for T = Large)
+// error: a_variable_template_s_value_that_its_parameter_does_not_take_is_error.kpp:41: error: a template argument of type const char* does not convert to int32, the type of Num's N
+// error: a_variable_template_s_value_that_its_parameter_does_not_take_is_error.kpp:43: error: the argument for N of Num is a constant the compiler could not evaluate (in T = Little)
+// error: a_variable_template_s_value_that_its_parameter_does_not_take_is_error.kpp:44: error: a template argument narrows 300 to uint8, Tiny's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in T = Large)
+// error: a_variable_template_s_value_that_its_parameter_does_not_take_is_error.kpp:45: error: the argument for N of Num is a constant the compiler could not evaluate (the constraints of LIMITED are not satisfied for T = Large) (in T = Large)
+// error: a_variable_template_s_value_that_its_parameter_does_not_take_is_error.kpp:46: error: a template argument of type const char* does not convert to int32, the type of Num's N (in T = Large)
+// error: a_variable_template_s_value_that_its_parameter_does_not_take_is_error.kpp:48: error: the argument for N of Num is a constant the compiler could not evaluate (in T = Little)
+// error: a_variable_template_s_value_that_its_parameter_does_not_take_is_error.kpp:49: error: a template argument narrows 300 to uint8, Tiny's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in T = Large)
+// error: a_variable_template_s_value_that_its_parameter_does_not_take_is_error.kpp:50: error: the argument for N of Num is a constant the compiler could not evaluate (the constraints of LIMITED are not satisfied for T = Large) (in T = Large)
+// error: a_variable_template_s_value_that_its_parameter_does_not_take_is_error.kpp:51: error: a template argument of type const char* does not convert to int32, the type of Num's N (in T = Large)
+// error: a_variable_template_s_value_that_its_parameter_does_not_take_is_error.kpp:53: error: the argument for N of Num is a constant the compiler could not evaluate (in T = Little)
+// error: a_variable_template_s_value_that_its_parameter_does_not_take_is_error.kpp:54: error: a template argument narrows 300 to uint8, Tiny's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in T = Large)
+// error: a_variable_template_s_value_that_its_parameter_does_not_take_is_error.kpp:55: error: the argument for N of Num is a constant the compiler could not evaluate (the constraints of LIMITED are not satisfied for T = Large) (in T = Large)
+// error: a_variable_template_s_value_that_its_parameter_does_not_take_is_error.kpp:56: error: a template argument of type const char* does not convert to int32, the type of Num's N (in T = Large)
+// error: a_variable_template_s_value_that_its_parameter_does_not_take_is_error.kpp:58: error: the argument for N of Num is a constant the compiler could not evaluate (in T = Little)
+// error: a_variable_template_s_value_that_its_parameter_does_not_take_is_error.kpp:59: error: a template argument narrows 300 to uint8, Tiny's N ([temp.arg.nontype] 2): C++ refuses it, a cast says it is meant (in T = Large)
+// error: a_variable_template_s_value_that_its_parameter_does_not_take_is_error.kpp:60: error: the argument for N of Num is a constant the compiler could not evaluate (the constraints of LIMITED are not satisfied for T = Large) (in T = Large)
+// error: a_variable_template_s_value_that_its_parameter_does_not_take_is_error.kpp:61: error: a template argument of type const char* does not convert to int32, the type of Num's N (in T = Large)
+// error: a_variable_template_s_value_that_its_parameter_does_not_take_is_error.kpp:71: error: the layout of Num<<unknown>>: the argument for N is a constant the compiler could not evaluate (in sizeOfBaseChanges())
+// error: a_variable_template_s_value_that_its_parameter_does_not_take_is_error.kpp:73: error: the layout of Num<<unknown>>: the argument for N is a constant the compiler could not evaluate (in sizeOfBaseLimited())
+// error: a_variable_template_s_value_that_its_parameter_does_not_take_is_error.kpp:74: error: the layout of Num<<unknown>>: the argument for N is a constant the compiler could not evaluate (in sizeOfBaseSpecial())
+struct Little { i8 one = 0; };
+struct Large { i8 many[300] = {}; };
+
+template<i32 N> struct Num { static constexpr i32 VALUE = N; };
+template<u8 N> struct Tiny { static constexpr i32 VALUE = N; };
+
+template<typename T> i32 changes = 1;
+template<typename T> constexpr i32 BIG = i32(sizeof(T));
+template<typename T> requires (sizeof(T) < 2) constexpr i32 LIMITED = 1;
+template<typename T> constexpr i32 SPECIAL = 1;
+template<> constexpr const char* SPECIAL<Large> = "large";
+
+i32 plainChanges() { return Num<changes<Little>>::VALUE; }
+i32 plainNarrows() { return Tiny<BIG<Large>>::VALUE; }
+i32 plainLimited() { return Num<LIMITED<Large>>::VALUE; }
+i32 plainSpecial() { return Num<SPECIAL<Large>>::VALUE; }
+
+template<typename T> i32 bodyChanges() { return Num<changes<T>>::VALUE; }
+template<typename T> i32 bodyNarrows() { return Tiny<BIG<T>>::VALUE; }
+template<typename T> i32 bodyLimited() { return Num<LIMITED<T>>::VALUE; }
+template<typename T> i32 bodySpecial() { return Num<SPECIAL<T>>::VALUE; }
+
+template<typename T> struct FieldChanges { Num<changes<T>>* p = nullptr; };
+template<typename T> struct FieldNarrows { Tiny<BIG<T>>* p = nullptr; };
+template<typename T> struct FieldLimited { Num<LIMITED<T>>* p = nullptr; };
+template<typename T> struct FieldSpecial { Num<SPECIAL<T>>* p = nullptr; };
+
+template<typename T> struct AliasChanges { using Own = Num<changes<T>>; };
+template<typename T> struct AliasNarrows { using Own = Tiny<BIG<T>>; };
+template<typename T> struct AliasLimited { using Own = Num<LIMITED<T>>; };
+template<typename T> struct AliasSpecial { using Own = Num<SPECIAL<T>>; };
+
+template<typename T> struct BaseChanges : Num<changes<T>> {};
+template<typename T> struct BaseNarrows : Tiny<BIG<T>> {};
+template<typename T> struct BaseLimited : Num<LIMITED<T>> {};
+template<typename T> struct BaseSpecial : Num<SPECIAL<T>> {};
+
+usize sizeOfFieldChanges() { return sizeof(FieldChanges<Little>); }
+usize sizeOfFieldNarrows() { return sizeof(FieldNarrows<Large>); }
+usize sizeOfFieldLimited() { return sizeof(FieldLimited<Large>); }
+usize sizeOfFieldSpecial() { return sizeof(FieldSpecial<Large>); }
+usize sizeOfAliasChanges() { return sizeof(AliasChanges<Little>); }
+usize sizeOfAliasNarrows() { return sizeof(AliasNarrows<Large>); }
+usize sizeOfAliasLimited() { return sizeof(AliasLimited<Large>); }
+usize sizeOfAliasSpecial() { return sizeof(AliasSpecial<Large>); }
+usize sizeOfBaseChanges() { return sizeof(BaseChanges<Little>); }
+usize sizeOfBaseNarrows() { return sizeof(BaseNarrows<Large>); }
+usize sizeOfBaseLimited() { return sizeof(BaseLimited<Large>); }
+usize sizeOfBaseSpecial() { return sizeof(BaseSpecial<Large>); }
+
+i32 main()
+{
+  std::println("", plainChanges(), plainNarrows(), plainLimited(), plainSpecial());
+  std::println("", bodyChanges<Little>(), bodyNarrows<Large>(), bodyLimited<Large>(), bodySpecial<Large>());
+  std::println("", sizeOfFieldChanges(), sizeOfFieldNarrows(), sizeOfFieldLimited(), sizeOfFieldSpecial());
+  std::println("", sizeOfAliasChanges(), sizeOfAliasNarrows(), sizeOfAliasLimited(), sizeOfAliasSpecial());
+  std::println("", sizeOfBaseChanges(), sizeOfBaseNarrows(), sizeOfBaseLimited(), sizeOfBaseSpecial());
+  return 0;
+}

@@ -2450,11 +2450,16 @@ auto GlobalScope::Impl::templateArgumentNow(Node* arg, Decl* param, const TypeCo
   {
     // `scaled<Fixed{3, 14}>()`, `scaled<twoTen>()` for `template<Fixed F>`: the object's value, of
     // the parameter's class (C++20 [temp.param] 6), of an instance of a placeholder's template; an auto parameter takes
-    // any object, any other parameter none.
-    if (!classParam && paramClass && paramClass->kind != TyKind::Auto)
+    // any object, a scalar what the conversion function of its class returns ([expr.const] 10: of that function's type, which tells
+    // a narrowing), any other parameter none.
+    if (classParam || !paramClass || paramClass->kind == TyKind::Auto)
+    {
+      const Ty* object = objectArgument(*v);
+      return object ? object : types.unknown();
+    }
+    if (paramType->isReference() || !paramClass->isKnown() || !paramClass->isScalar() || types.isDependent(paramClass))
       return types.unknown();
-    const Ty* object = objectArgument(*v);
-    return object ? object : types.unknown();
+    v = constConversionOf(*v, paramClass, depth + 1);
   }
   if (!v)
     return types.unknown();
@@ -8161,7 +8166,15 @@ auto GlobalScope::Impl::fillDefaultTemplateArgs(FunctionDecl* f, Subst& s, Formi
       // until 2026-11-10 a candidate, so two such member templates were "ambiguous" and one alone was called. So is one of another
       // kind, `typename U = typename T::Own` for a T whose Own is a constant: until 2026-12-28 a candidate, SILENTLY)
       if (!t || !t->isKnown() || namesMissingMember(t) || !argumentKindFits(t, p))
-        return false;
+      {
+        // (`typename U = decltype(Num<T::value()>().n)` with a value that the compiler cannot compute: until 2026-12-30 no candidate, SILENTLY)
+        if (!note || !givenConcrete || !mayNotForm(writes(p, f), &s) || form(p->defaultArg, ctx) != Formed::Undecided)
+          return false;
+        for (Decl* left : f->templateParams)
+          if (!s.find(left))
+            s.pairs.push_back({left, types.unknown()});
+        return true; // (nothing tells whether it is a candidate)
+      }
       // (and one with a part that names nothing, `typename = void (*)(typename T::Own)`, or whose value does not tell,
       // `i32 N = sizeof(Take<typename T::Own>*)`: a walk of it does)
       if (givenConcrete && mayNotForm(writes(p, f), &s) &&

@@ -1,0 +1,165 @@
+// spec: what the declarations of a class template's instance make, copy, convert, destroy and delete by a private member that they do not name is asked for as evaluated code asks ([class.access] 1, [class.access.base] 4, [dcl.fct.def.delete] 2): in the operand of a decltype or a sizeof of a member's type, of a bound, an alias, a function's type and a base
+// factorio: none; until 2026-12-30 only the operator function of `at<T>() + 1` and the operator delete were asked, the other 30 compiled, silently
+// error: a_private_member_that_an_instance_s_declarations_use_without_a_name_is_error.kpp:97: error: Made::Made is private, named in MakesField::p (in MakesField<Made>)
+// error: a_private_member_that_an_instance_s_declarations_use_without_a_name_is_error.kpp:98: error: Made::Made is private, named in ListsField::p (in ListsField<Made>)
+// error: a_private_member_that_an_instance_s_declarations_use_without_a_name_is_error.kpp:99: error: Made::Made is private, named in CastsField::p (in CastsField<Made>)
+// error: a_private_member_that_an_instance_s_declarations_use_without_a_name_is_error.kpp:100: error: Shut::~Shut is private, named in DestroysField::p (in DestroysField<Shut>)
+// error: a_private_member_that_an_instance_s_declarations_use_without_a_name_is_error.kpp:101: error: Shut::~Shut is private, named in DestroysListField::p (in DestroysListField<Shut>)
+// error: a_private_member_that_an_instance_s_declarations_use_without_a_name_is_error.kpp:102: error: Shut::~Shut is private, named in DestroysOneField::p (in DestroysOneField<Shut>)
+// error: a_private_member_that_an_instance_s_declarations_use_without_a_name_is_error.kpp:103: error: Shut::~Shut is private, named in DestroysCastField::p (in DestroysCastField<Shut>)
+// error: a_private_member_that_an_instance_s_declarations_use_without_a_name_is_error.kpp:104: error: Copied::Copied is private, named in GivesField::p (in GivesField<Copied>)
+// error: a_private_member_that_an_instance_s_declarations_use_without_a_name_is_error.kpp:105: error: Copied::Copied is private, named in CopiesField::p (in CopiesField<Copied>)
+// error: a_private_member_that_an_instance_s_declarations_use_without_a_name_is_error.kpp:106: error: Turned::operator int32 is private, named in ConvertsField::p (in ConvertsField<Turned>)
+// error: a_private_member_that_an_instance_s_declarations_use_without_a_name_is_error.kpp:107: error: Turned::operator int32 is private, named in ConvertsCastField::p (in ConvertsCastField<Turned>)
+// error: a_private_member_that_an_instance_s_declarations_use_without_a_name_is_error.kpp:108: error: Turned::operator int32 is private, named in ConvertsGivenField::p (in ConvertsGivenField<Turned>)
+// error: a_private_member_that_an_instance_s_declarations_use_without_a_name_is_error.kpp:109: error: Turned::operator int32 is private, named in AddsField::p (in AddsField<Turned>)
+// error: a_private_member_that_an_instance_s_declarations_use_without_a_name_is_error.kpp:110: error: Base is a base of Derived that is not accessible, converted to in BasedField::p (in BasedField<Derived>)
+// error: a_private_member_that_an_instance_s_declarations_use_without_a_name_is_error.kpp:111: error: Base is a base of Derived that is not accessible, converted to in BasedGivenField::p (in BasedGivenField<Derived>)
+// error: a_private_member_that_an_instance_s_declarations_use_without_a_name_is_error.kpp:112: error: Killed::operator delete is private, named in DeletesField::p (in DeletesField<Killed>)
+// error: a_private_member_that_an_instance_s_declarations_use_without_a_name_is_error.kpp:113: error: Made::Made is private, named in MakesBound::p (in MakesBound<Made>)
+// error: a_private_member_that_an_instance_s_declarations_use_without_a_name_is_error.kpp:114: error: Shut::~Shut is private, named in DestroysListBound::p (in DestroysListBound<Shut>)
+// error: a_private_member_that_an_instance_s_declarations_use_without_a_name_is_error.kpp:115: error: Turned::operator int32 is private, named in ConvertsBound::p (in ConvertsBound<Turned>)
+// error: a_private_member_that_an_instance_s_declarations_use_without_a_name_is_error.kpp:116: error: Base is a base of Derived that is not accessible, converted to in BasedBound::p (in BasedBound<Derived>)
+// error: a_private_member_that_an_instance_s_declarations_use_without_a_name_is_error.kpp:117: error: Made::Made is private, named in MakesAlias::Own (in MakesAlias<Made>)
+// error: a_private_member_that_an_instance_s_declarations_use_without_a_name_is_error.kpp:118: error: Shut::~Shut is private, named in DestroysListAlias::Own (in DestroysListAlias<Shut>)
+// error: a_private_member_that_an_instance_s_declarations_use_without_a_name_is_error.kpp:119: error: Turned::operator int32 is private, named in ConvertsAlias::Own (in ConvertsAlias<Turned>)
+// error: a_private_member_that_an_instance_s_declarations_use_without_a_name_is_error.kpp:120: error: Base is a base of Derived that is not accessible, converted to in BasedAlias::Own (in BasedAlias<Derived>)
+// error: a_private_member_that_an_instance_s_declarations_use_without_a_name_is_error.kpp:121: error: Made::Made is private, named in MakesFunction::get (in MakesFunction<Made>)
+// error: a_private_member_that_an_instance_s_declarations_use_without_a_name_is_error.kpp:122: error: Shut::~Shut is private, named in DestroysListFunction::get (in DestroysListFunction<Shut>)
+// error: a_private_member_that_an_instance_s_declarations_use_without_a_name_is_error.kpp:123: error: Turned::operator int32 is private, named in ConvertsFunction::get (in ConvertsFunction<Turned>)
+// error: a_private_member_that_an_instance_s_declarations_use_without_a_name_is_error.kpp:124: error: Base is a base of Derived that is not accessible, converted to in BasedFunction::get (in BasedFunction<Derived>)
+// error: a_private_member_that_an_instance_s_declarations_use_without_a_name_is_error.kpp:125: error: Made::Made is private, named in MakesBase (in MakesBase<Made>)
+// error: a_private_member_that_an_instance_s_declarations_use_without_a_name_is_error.kpp:126: error: Shut::~Shut is private, named in DestroysListBase (in DestroysListBase<Shut>)
+// error: a_private_member_that_an_instance_s_declarations_use_without_a_name_is_error.kpp:127: error: Turned::operator int32 is private, named in ConvertsBase (in ConvertsBase<Turned>)
+// error: a_private_member_that_an_instance_s_declarations_use_without_a_name_is_error.kpp:128: error: Base is a base of Derived that is not accessible, converted to in BasedBase (in BasedBase<Derived>)
+
+template<typename T> struct Type {};
+template<typename T> i32 take(T);
+template<typename T> T& at();
+i32 number(i32);
+
+struct Base { i32 b = 1; };
+
+i32 based(const Base&);
+
+class Made
+{
+public:
+  constexpr Made() {}
+
+private:
+  constexpr Made(i32) {}
+};
+
+class Shut
+{
+public:
+  constexpr Shut() {}
+  constexpr Shut(i32) {}
+
+private:
+  ~Shut() {}
+};
+
+class Copied
+{
+public:
+  constexpr Copied() {}
+
+private:
+  constexpr Copied(const Copied&) {}
+};
+
+class Turned
+{
+public:
+  constexpr Turned() {}
+
+private:
+  constexpr implicit operator i32() const { return 1; }
+};
+
+class Derived : private Base
+{
+public:
+  constexpr Derived() {}
+};
+
+class Killed
+{
+public:
+  constexpr Killed() {}
+
+private:
+  void operator delete(void*) {}
+};
+
+template<typename T> struct MakesField { Type<decltype(T(1))>* p = nullptr; };
+template<typename T> struct ListsField { Type<decltype(T{1})>* p = nullptr; };
+template<typename T> struct CastsField { Type<decltype(static_cast<T>(1))>* p = nullptr; };
+template<typename T> struct DestroysField { Type<decltype(T())>* p = nullptr; };
+template<typename T> struct DestroysListField { Type<decltype(T{})>* p = nullptr; };
+template<typename T> struct DestroysOneField { Type<decltype(T(1))>* p = nullptr; };
+template<typename T> struct DestroysCastField { Type<decltype(static_cast<T>(1))>* p = nullptr; };
+template<typename T> struct GivesField { Type<decltype(take<T>(at<T>()))>* p = nullptr; };
+template<typename T> struct CopiesField { Type<decltype(T(at<T>()))>* p = nullptr; };
+template<typename T> struct ConvertsField { Type<decltype(i32(at<T>()))>* p = nullptr; };
+template<typename T> struct ConvertsCastField { Type<decltype(static_cast<i32>(at<T>()))>* p = nullptr; };
+template<typename T> struct ConvertsGivenField { Type<decltype(number(at<T>()))>* p = nullptr; };
+template<typename T> struct AddsField { Type<decltype((at<T>() + 1))>* p = nullptr; };
+template<typename T> struct BasedField { Type<decltype(static_cast<const Base&>(at<T>()))>* p = nullptr; };
+template<typename T> struct BasedGivenField { Type<decltype(based(at<T>()))>* p = nullptr; };
+template<typename T> struct DeletesField { Type<decltype((delete &at<T>(), 1))>* p = nullptr; };
+template<typename T> struct MakesBound { i8 p[sizeof(T(1))] = {}; };
+template<typename T> struct DestroysListBound { i8 p[sizeof(T{})] = {}; };
+template<typename T> struct ConvertsBound { i8 p[sizeof(i32(at<T>()))] = {}; };
+template<typename T> struct BasedBound { i8 p[sizeof(static_cast<const Base&>(at<T>()))] = {}; };
+template<typename T> struct MakesAlias { using Own = Type<decltype(T(1))>; };
+template<typename T> struct DestroysListAlias { using Own = Type<decltype(T{})>; };
+template<typename T> struct ConvertsAlias { using Own = Type<decltype(i32(at<T>()))>; };
+template<typename T> struct BasedAlias { using Own = Type<decltype(static_cast<const Base&>(at<T>()))>; };
+template<typename T> struct MakesFunction { Type<decltype(T(1))>* get() { return nullptr; } };
+template<typename T> struct DestroysListFunction { Type<decltype(T{})>* get() { return nullptr; } };
+template<typename T> struct ConvertsFunction { Type<decltype(i32(at<T>()))>* get() { return nullptr; } };
+template<typename T> struct BasedFunction { Type<decltype(static_cast<const Base&>(at<T>()))>* get() { return nullptr; } };
+template<typename T> struct MakesBase : Type<decltype(T(1))> {};
+template<typename T> struct DestroysListBase : Type<decltype(T{})> {};
+template<typename T> struct ConvertsBase : Type<decltype(i32(at<T>()))> {};
+template<typename T> struct BasedBase : Type<decltype(static_cast<const Base&>(at<T>()))> {};
+
+i32 main()
+{
+  (void)sizeof(MakesField<Made>);
+  (void)sizeof(ListsField<Made>);
+  (void)sizeof(CastsField<Made>);
+  (void)sizeof(DestroysField<Shut>);
+  (void)sizeof(DestroysListField<Shut>);
+  (void)sizeof(DestroysOneField<Shut>);
+  (void)sizeof(DestroysCastField<Shut>);
+  (void)sizeof(GivesField<Copied>);
+  (void)sizeof(CopiesField<Copied>);
+  (void)sizeof(ConvertsField<Turned>);
+  (void)sizeof(ConvertsCastField<Turned>);
+  (void)sizeof(ConvertsGivenField<Turned>);
+  (void)sizeof(AddsField<Turned>);
+  (void)sizeof(BasedField<Derived>);
+  (void)sizeof(BasedGivenField<Derived>);
+  (void)sizeof(DeletesField<Killed>);
+  (void)sizeof(MakesBound<Made>);
+  (void)sizeof(DestroysListBound<Shut>);
+  (void)sizeof(ConvertsBound<Turned>);
+  (void)sizeof(BasedBound<Derived>);
+  (void)sizeof(MakesAlias<Made>);
+  (void)sizeof(DestroysListAlias<Shut>);
+  (void)sizeof(ConvertsAlias<Turned>);
+  (void)sizeof(BasedAlias<Derived>);
+  (void)sizeof(MakesFunction<Made>);
+  (void)sizeof(DestroysListFunction<Shut>);
+  (void)sizeof(ConvertsFunction<Turned>);
+  (void)sizeof(BasedFunction<Derived>);
+  (void)sizeof(MakesBase<Made>);
+  (void)sizeof(DestroysListBase<Shut>);
+  (void)sizeof(ConvertsBase<Turned>);
+  (void)sizeof(BasedBase<Derived>);
+  return 0;
+}

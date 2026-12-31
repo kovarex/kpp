@@ -1,0 +1,142 @@
+// spec: an expression that makes an object of a class whose destructor is private, protected or deleted does not form where nothing is evaluated either ([class.temporary] 4, [temp.deduct] 8), a decltype's operand `T()` included; the call of a function that gives such an object forms as a decltype's operand alone ([dcl.type.decltype] 2), and so does `new T()`, whose object nothing destroys
+// factorio: none; until 2026-12-30 26 of these 135 values were 1 for 2, silently: seven each of a private, a protected and a deleted destructor, five of a class that holds such a member
+
+template<typename T> struct Type {};
+
+class Shut
+{
+public:
+  Shut() {}
+  Shut(i32) {}
+  static Shut make();
+
+  i32 n = 1;
+
+private:
+  ~Shut() {}
+};
+
+class Kept
+{
+public:
+  Kept() {}
+  Kept(i32) {}
+  static Kept make();
+
+  i32 n = 1;
+
+protected:
+  ~Kept() {}
+};
+
+struct Gone
+{
+  Gone() {}
+  Gone(i32) {}
+  ~Gone() = delete;
+  static Gone make();
+
+  i32 n = 1;
+};
+
+struct Holds
+{
+  static Holds make();
+
+  i32 n = 1;
+  Gone gone;
+};
+
+struct Open
+{
+  Open() {}
+  Open(i32) {}
+  ~Open() {}
+  static Open make();
+
+  i32 n = 1;
+};
+
+template<typename T> struct Gives
+{
+  T operator+(const Gives&) const;
+  T operator-() const;
+  T operator[](i32) const;
+  T operator()() const;
+  implicit operator T() const;
+
+  static Gives& one();
+};
+
+// 1 where the expression forms as a decltype's operand, 2 where it does not.
+template<typename T> i32 made(Type<decltype(T())>*) { return 1; }
+template<typename T> i32 made(...) { return 2; }
+template<typename T> i32 listed(Type<decltype(T{})>*) { return 1; }
+template<typename T> i32 listed(...) { return 2; }
+template<typename T> i32 given(Type<decltype(T(1))>*) { return 1; }
+template<typename T> i32 given(...) { return 2; }
+template<typename T> i32 cast(Type<decltype(static_cast<T>(1))>*) { return 1; }
+template<typename T> i32 cast(...) { return 2; }
+template<typename T> i32 converted(Type<decltype(T(Gives<T>::one()))>*) { return 1; }
+template<typename T> i32 converted(...) { return 2; }
+template<typename T> i32 grouped(Type<decltype((1, T()))>*) { return 1; }
+template<typename T> i32 grouped(...) { return 2; }
+template<typename T> i32 member(Type<decltype(T().n)>*) { return 1; }
+template<typename T> i32 member(...) { return 2; }
+template<typename T> i32 either(Type<decltype(true ? T::make() : T::make())>*) { return 1; }
+template<typename T> i32 either(...) { return 2; }
+template<typename T> i32 left(Type<decltype(T::make(), 1)>*) { return 1; }
+template<typename T> i32 left(...) { return 2; }
+template<typename T> i32 ofCall(Type<decltype(T::make().n)>*) { return 1; }
+template<typename T> i32 ofCall(...) { return 2; }
+
+// What a function gives is no object where its call is the operand itself ([dcl.type.decltype] 2), nor is one that `new` makes destroyed.
+template<typename T> i32 call(Type<decltype(T::make())>*) { return 1; }
+template<typename T> i32 call(...) { return 2; }
+template<typename T> i32 inner(Type<decltype((T::make()))>*) { return 1; }
+template<typename T> i32 inner(...) { return 2; }
+template<typename T> i32 plus(Type<decltype(Gives<T>::one() + Gives<T>::one())>*) { return 1; }
+template<typename T> i32 plus(...) { return 2; }
+template<typename T> i32 minus(Type<decltype(-Gives<T>::one())>*) { return 1; }
+template<typename T> i32 minus(...) { return 2; }
+template<typename T> i32 index(Type<decltype(Gives<T>::one()[1])>*) { return 1; }
+template<typename T> i32 index(...) { return 2; }
+template<typename T> i32 called(Type<decltype(Gives<T>::one()())>*) { return 1; }
+template<typename T> i32 called(...) { return 2; }
+template<typename T> i32 allocated(Type<decltype(new T())>*) { return 1; }
+template<typename T> i32 allocated(...) { return 2; }
+
+template<typename T, typename = void> struct Default { static constexpr i32 VALUE = 2; };
+template<typename T> struct Default<T, std::VoidT<decltype(T())>> { static constexpr i32 VALUE = 1; };
+
+template<typename T> i32 required()
+{
+  i32 r = requires { T(); } ? 1 : 2;
+  r = r * 10 + (requires { T(1); } ? 1 : 2);
+  r = r * 10 + (requires { T::make(); } ? 1 : 2);
+  r = r * 10 + (requires { sizeof(T{}); } ? 1 : 2);
+  r = r * 10 + (requires { sizeof(T::make()); } ? 1 : 2);
+  r = r * 10 + (requires { typename Type<decltype(T())>; } ? 1 : 2);
+  r = r * 10 + (requires { typename Type<decltype(T::make())>; } ? 1 : 2);
+  r = r * 10 + (requires { new T(); } ? 1 : 2);
+  return r * 10 + (requires (T t) { t.n; } ? 1 : 2);
+}
+
+template<typename T> void ask(std::Text name)
+{
+  std::print(name, " ", made<T>(nullptr), listed<T>(nullptr), given<T>(nullptr), cast<T>(nullptr), converted<T>(nullptr));
+  std::print(" ", grouped<T>(nullptr), member<T>(nullptr), either<T>(nullptr), left<T>(nullptr), ofCall<T>(nullptr));
+  std::print(" ", call<T>(nullptr), inner<T>(nullptr), plus<T>(nullptr), minus<T>(nullptr));
+  std::print(" ", index<T>(nullptr), called<T>(nullptr));
+  std::println(" ", allocated<T>(nullptr), " ", Default<T>::VALUE, " ", required<T>());
+}
+
+i32 main()
+{
+  ask<Open>("Open");
+  ask<Shut>("Shut");
+  ask<Kept>("Kept");
+  ask<Gone>("Gone");
+  ask<Holds>("Holds");
+  return 0;
+}

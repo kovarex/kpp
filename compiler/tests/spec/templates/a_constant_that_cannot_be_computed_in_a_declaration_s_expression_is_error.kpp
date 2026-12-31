@@ -1,0 +1,60 @@
+// spec: a constant that the compiler cannot compute, inside an expression that a template's declaration writes (`decltype(Num<T::value()>().n)`), leaves the candidate, the default argument and the partial specialization undecided, which is an error where the answer is needed, as one in a type that the declaration writes is (design.md 3): neither the other overload nor the primary template is taken
+// factorio: none; until 2026-12-30 six of the nine took the other overload or the primary template, silently: all but the default type, the alias and Pick
+// error: a_constant_that_cannot_be_computed_in_a_declaration_s_expression_is_error.kpp:19: error: this constant in the type of result cannot be evaluated for T = Asks (a call to machineNumber, a C function, which has no body to run at compile time), so whether the call may take it is not known
+// error: a_constant_that_cannot_be_computed_in_a_declaration_s_expression_is_error.kpp:22: error: this constant in the type of parameter cannot be evaluated for T = Asks (a call to machineNumber, a C function, which has no body to run at compile time), so whether the call may take it is not known
+// error: a_constant_that_cannot_be_computed_in_a_declaration_s_expression_is_error.kpp:25: error: this constant in the type of typeByDefault cannot be evaluated for T = Asks (a call to machineNumber, a C function, which has no body to run at compile time), so whether the call may take it is not known
+// error: a_constant_that_cannot_be_computed_in_a_declaration_s_expression_is_error.kpp:28: error: this constant in the type of sizeByDefault cannot be evaluated for T = Asks (a call to machineNumber, a C function, which has no body to run at compile time), so whether the call may take it is not known
+// error: a_constant_that_cannot_be_computed_in_a_declaration_s_expression_is_error.kpp:32: error: this constant in the type of alias cannot be evaluated for T = Asks (a call to machineNumber, a C function, which has no body to run at compile time), so whether the call may take it is not known
+// error: a_constant_that_cannot_be_computed_in_a_declaration_s_expression_is_error.kpp:35: error: this constant in the type of bound cannot be evaluated for T = Asks (a call to machineNumber, a C function, which has no body to run at compile time), so whether the call may take it is not known
+// error: a_constant_that_cannot_be_computed_in_a_declaration_s_expression_is_error.kpp:39: error: this constant of a partial specialization of Has cannot be evaluated for its arguments (a call to machineNumber, a C function, which has no body to run at compile time)
+// error: a_constant_that_cannot_be_computed_in_a_declaration_s_expression_is_error.kpp:42: error: this constant of a partial specialization of Pick cannot be evaluated for its arguments (a call to machineNumber, a C function, which has no body to run at compile time)
+// error: a_constant_that_cannot_be_computed_in_a_declaration_s_expression_is_error.kpp:45: error: this constant of a partial specialization of Sized cannot be evaluated for its arguments
+
+extern "C" i32 machineNumber();
+
+struct Asks { static i32 value() { return machineNumber(); } };
+
+template<i32 N> struct Num { i32 n = N; };
+
+template<typename T> auto result(T, i32) -> decltype(Num<T::value()>().n) { return 1; }
+template<typename T> i32 result(T, i64) { return 2; }
+
+template<typename T> i32 parameter(T, decltype(Num<T::value()>().n)) { return 1; }
+template<typename T> i32 parameter(T, i64) { return 2; }
+
+template<typename T, typename U = decltype(Num<T::value()>().n)> i32 typeByDefault(T, i32) { return 1; }
+template<typename T> i32 typeByDefault(T, i64) { return 2; }
+
+template<typename T, usize N = sizeof(Num<T::value()>)> i32 sizeByDefault(T, i32) { return 1; }
+template<typename T> i32 sizeByDefault(T, i64) { return 2; }
+
+template<typename T> using Its = decltype(Num<T::value()>().n);
+template<typename T> Its<T> alias(T, i32) { return 1; }
+template<typename T> i32 alias(T, i64) { return 2; }
+
+template<typename T> i32 bound(T, i8 (*)[sizeof(Num<T::value()>())]) { return 1; }
+template<typename T> i32 bound(T, ...) { return 2; }
+
+template<typename T, typename = void> struct Has { static constexpr i32 KIND = 1; };
+template<typename T> struct Has<T, std::VoidT<decltype(Num<T::value()>())>> { static constexpr i32 KIND = 2; };
+
+template<typename T, typename = i32> struct Pick { static constexpr i32 KIND = 1; };
+template<typename T> struct Pick<T, decltype(Num<T::value()>().n)> { static constexpr i32 KIND = 2; };
+
+template<typename T, typename = void> struct Sized { static constexpr i32 KIND = 1; };
+template<typename T> struct Sized<T, std::VoidT<char[sizeof(Num<T::value()>())]>> { static constexpr i32 KIND = 2; };
+
+i32 main()
+{
+  i32 sum = 0;
+  sum += result(Asks(), 1);
+  sum += parameter(Asks(), 1);
+  sum += typeByDefault(Asks(), 1);
+  sum += sizeByDefault(Asks(), 1);
+  sum += alias(Asks(), 1);
+  sum += bound(Asks(), nullptr);
+  sum += Has<Asks>::KIND;
+  sum += Pick<Asks>::KIND;
+  sum += Sized<Asks>::KIND;
+  return sum;
+}

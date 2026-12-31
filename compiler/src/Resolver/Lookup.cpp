@@ -3840,10 +3840,14 @@ auto GlobalScope::Impl::matchPatterns(Decl* c, Decl* primary, const std::vector<
     for (Decl* p : c->templateParams)
       locals.push(static_cast<TemplateParamDecl*>(p)->name, p);
     const TypeContext named = contextOf(c, locals, &s);
+    bool unformed = false; // (or a constant in it cannot be computed, `Has<T, VoidT<decltype(Num<T::value()>())>>`: told below)
     for (Node* a : part.templateArgs)
-      if (!namesForm(a, c, named, depth + 1) || ((!isTypeNode(a) || holdsOperand(a)) && refusedUnder(a, named)) ||
-          (!isTypeNode(a) && !constantAccessible(a, nullptr, c, named, depth + 1, nullptr)))
+      if (!namesForm(a, c, named, depth + 1) || ((!isTypeNode(a) || holdsOperand(a)) && refusedUnder(a, named)))
+        unformed = true;
+      else if (!isTypeNode(a) && !constantAccessible(a, nullptr, c, named, depth + 1, nullptr))
         return false; // (with `R<T, (sizeof(T) > 0 ? 1 : T::count)>`: until 2026-12-29 its value alone was compared)
+    if (unformed && !mayNotForm(writes(c), &s))
+      return false;
     // So must a constant they give a template or an array (`Has<T, VoidT<char[sizeof(T::field)]>>`, `Has<T, typename
     // Voider<Helper<Data (*)(), &T::info>>::type>`): until 2026-12-22 one that did not form was looked at only where the
     // pattern itself needed its value, so that such a specialization matched every T, silently. And so must an alias
@@ -3872,7 +3876,7 @@ auto GlobalScope::Impl::matchPatterns(Decl* c, Decl* primary, const std::vector<
         reportCheckerError(c->file, (note.undecided ? note.undecided : undecided ? undecided : part.templateArgs[0])->token,
                            "this constant of a partial specialization of " + debugName(part.symbol) + " cannot be evaluated for its arguments" +
                                                  (constWhy().empty() ? std::string() : " (" + constWhy() + ")"));
-      if (formed != Formed::Yes)
+      if (formed != Formed::Yes || unformed)
         return false;
     }
     // (Until 2026-12-29 such a specialization matched nothing, silently.)

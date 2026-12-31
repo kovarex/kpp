@@ -55,9 +55,11 @@
     Type* initTypeWalked = nullptr;     // `T x(args)`: the type its initializer, the parser's `T(args)`, shares, walked as the declaration's
     const Type* boundsSaid = nullptr;   // the array type of the variable declared here, whose bounds checkArrayBounds says
     const Type* runtimeBound = nullptr; // that of `new T[n]`, whose first bound is no constant
-    const Expr* unmade = nullptr;       // the call that is a decltype's operand: it makes no object ([dcl.type.decltype] 2)
+    const Expr* unmade = nullptr;       // the call of a function that is a decltype's operand: it makes no object ([dcl.type.decltype] 2)
     // What a decltype's operand e is that may be such a call: e, or what its parentheses or its last comma give.
     static const Expr* madeLast(const Expr* e);
+    // Whether the call c names the type of the object that it makes, `Belt(1)`, and no function.
+    static bool makesItsType(const CallExpr* c);
     size_t blockLocals = 0;            // where the innermost block's locals start (checkDeclaredOnce's message)
     std::vector<size_t> blockStarts;   // where each enclosing block's locals start, the innermost last (whenUse)
     // Where the locals of the scope a declaration is in start, which it may not declare again (checkDeclaredOnce): the

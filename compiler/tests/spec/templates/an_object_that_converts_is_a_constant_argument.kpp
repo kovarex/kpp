@@ -1,0 +1,76 @@
+// spec: an object whose class converts to the type that a constant parameter, an array's bound, an enumerator or a case label asks for is a converted constant expression ([expr.const] 10): its value is the conversion function's, and one that the parameter's type does not hold is a narrowing, by which a signature, a default argument and a requirement are judged as by a number's.
+// factorio: none; until 2026-12-30 18 of these 25 were errors, each alone in a program, and two values of `little` were -1 for 1, silently
+
+struct Four { constexpr implicit operator i32() const { return 4; } };
+
+class Held
+{
+public:
+  constexpr Held(i32 n) : n(n) {}
+
+  constexpr implicit operator i32() const { return this.n; }
+
+private:
+  i32 n = 0;
+};
+
+struct Little { i8 one = 0; };
+struct Large { i8 many[300] = {}; };
+
+template<i32 N> struct Num { static constexpr i32 VALUE = N; };
+template<u8 N> struct Tiny { static constexpr i32 VALUE = N; };
+
+constexpr Four FOUR;
+template<typename T> constexpr Held SIZE = Held(i32(sizeof(T)));
+
+struct Holder { static constexpr Four MEMBER = Four(); };
+
+struct Row { i8 cells[FOUR] = {}; };
+
+enum class Kind : i32 { Some = FOUR, Next };
+enum Plain { FIRST = Held(6), SECOND };
+
+i32 labelled(i32 n)
+{
+  switch (n)
+  {
+    case FOUR:
+      return 1;
+    default:
+      return 2;
+  }
+}
+
+template<typename T> i32 narrows(Tiny<SIZE<T>>*) { return Tiny<SIZE<T>>::VALUE; }
+template<typename T> i32 narrows(...) { return -1; }
+
+template<typename T> auto result(i32) -> decltype(Tiny<SIZE<T>>::VALUE) { return 1; }
+template<typename T> i32 result(i64) { return -1; }
+
+template<typename T, u8 N = SIZE<T>> i32 byDefault(i32) { return N; }
+template<typename T> i32 byDefault(i64) { return -1; }
+
+template<typename T> i32 body() { return requires { typename Tiny<SIZE<T>>; } ? 1 : -1; }
+
+template<typename T> i32 counted()
+{
+  enum class Of : i32 { This = SIZE<T>, After };
+  return i32(Of::After);
+}
+
+template<i32... Ns> i32 sum(Num<Ns>*...) { return (Ns + ... + 0); }
+
+i32 main()
+{
+  std::println("named ", Num<FOUR>::VALUE, Num<(Four())>::VALUE, Num<Holder::MEMBER>::VALUE, Num<SIZE<Little>>::VALUE);
+  std::println("made ", Num<(Held(7))>::VALUE, Tiny<(Held(7))>::VALUE, Num<Held(3) + 1>::VALUE);
+  std::println("bound ", sizeof(Row), " label ", labelled(4), labelled(5));
+  std::println("enumerators ", i32(Kind::Some), i32(Kind::Next), i32(FIRST), i32(SECOND));
+  std::println("of a function ", counted<Little>(), " ", counted<Large>());
+  std::println("little ", narrows<Little>(nullptr), " ", result<Little>(1), " ", byDefault<Little>(1), " ", body<Little>());
+  std::println("large ", narrows<Large>(nullptr), " ", result<Large>(1), " ", byDefault<Large>(1), " ", body<Large>());
+  Num<FOUR>* four = nullptr;
+  Num<SIZE<Little>>* one = nullptr;
+  std::println("deduced ", sum(four, one));
+  return 0;
+}

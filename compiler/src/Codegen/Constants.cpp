@@ -345,9 +345,10 @@ auto codegen::Emitter::enumeratorValue(EnumeratorDecl* en, const Ty* type) -> in
       {
         GlobalScope::clearConstantReason();
         std::optional<int64_t> v;
-        if (templated || !declaredInFunction(e))
+        const bool object = cur->value->ty && types.unqualified(types.stripRef(cur->value->ty))->kind == TyKind::Class;
+        if (templated || (!object && !declaredInFunction(e)))
           v = evalConst(cur->value);
-        else
+        else // (an object is the number that it converts to)
         {
           // One that a function's body declares, as the interpreter has it, which knows the function's names: a value written
           // before an enumerator is not made of it but of what has its name around. (Until 2026-12-24 `const i32 Count = 9;

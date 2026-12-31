@@ -6269,15 +6269,29 @@ auto GlobalScope::Impl::Walker::madeLast(const Expr* e) -> const Expr*
   return e;
 }
 
+auto GlobalScope::Impl::Walker::makesItsType(const CallExpr* c) -> bool
+{
+  const Expr* callee = c->callee;
+  while (callee && callee->kind == NodeKind::ParenExpr)
+    callee = static_cast<const ParenExpr*>(callee)->inner;
+  if (!callee || callee->kind != NodeKind::NameExpr)
+    return false;
+  const Decl* d = static_cast<const NameExpr*>(callee)->resolved;
+  return d ? declaresType(d) : callee->ty && callee->ty->kind != TyKind::Function; // (`std::Conditional<...>(1)`: a trait, which nothing declares)
+}
+
 auto GlobalScope::Impl::Walker::noteMade(const Expr* e, const Ty* t) -> void
 {
-  if (!t || t->kind != TyKind::Class || e == unmade || !notesAccess())
+  if (!t || t->kind != TyKind::Class || !notesAccess())
     return;
   switch (e->kind)
   {
-    case NodeKind::CallExpr:
     case NodeKind::CastExpr:
-    case NodeKind::NamedCastExpr: break;
+    case NodeKind::NamedCastExpr: return noteDestroyed(e, t);
+    case NodeKind::CallExpr:
+      if (e == unmade && makesItsType(static_cast<const CallExpr*>(e)))
+        return noteDestroyed(e, t);
+      break;
     case NodeKind::IndexExpr:
       if (!static_cast<const IndexExpr*>(e)->callee)
         return;
@@ -6296,7 +6310,8 @@ auto GlobalScope::Impl::Walker::noteMade(const Expr* e, const Ty* t) -> void
       break;
     default: return;
   }
-  noteDestroyed(e, t);
+  if (e != unmade)
+    noteDestroyed(e, t);
 }
 
 auto GlobalScope::Impl::Walker::noteCast(const Expr* operand, const Ty* to, Kw kind) -> void
@@ -10990,8 +11005,9 @@ auto GlobalScope::Impl::Walker::constructionRefused(const Ty* t, const std::vect
       return false;
     asked.push_back(a);
   }
-  // (an array's elements are ended where one of them fails, [expr.new] 24: an array type)
-  const bool kept = at && (at == unmade || (at->kind == NodeKind::NewExpr && t->kind != TyKind::Array));
+  // `new T` alone makes an object that nothing ends; a decltype's operand `T()` makes one as any other does: only a call of a
+  // function makes none there. (An array's elements are ended where one of them fails, [expr.new] 24.)
+  const bool kept = at && at->kind == NodeKind::NewExpr && t->kind != TyKind::Array;
   return impl.traitValue("constructs", asked) == std::optional<bool>(false) &&
          impl.constructible(t, argTypes, kept ? Impl::Reach::Kept : Impl::Reach::All) == std::optional<bool>(false);
 }
@@ -14163,7 +14179,7 @@ auto GlobalScope::Impl::Walker::checkEnumeratorFits(EnumDecl* e, EnumeratorDecl*
       return;
     }
     std::string savedWhy = Impl::constWhy();
-    std::optional<ConstValue> c = impl.constValue(v, ctx());
+    std::optional<ConstValue> c = impl.constIntegral(impl.constValue(v, ctx()));
     Impl::constWhy() = savedWhy;
     if (!c || c->kind != ConstValue::Kind::Int)
       return;
@@ -25570,22 +25586,32 @@ auto GlobalScope::Impl::writtenThroughArguments(Decl* c) -> std::vector<WrittenP
   {
     if (!n)
       return;
-    // (a member of another class is named with a qualifier, or through an object, by an operator too; a constant leaves out parts that
-    // nothing but a walk judges)
+    // (a member of another class is named with a qualifier, or through an object, by an operator too, and used without a name where an
+    // object is made, destroyed or converted: `decltype(T())*` until 2026-12-30 whatever T's destructor was; a constant leaves out parts
+    // that nothing but a walk judges)
     bool member = leavesPartsOut(n);
     auto ofObject = [](const Expr* e) { return e && (!e->ty || !e->ty->isScalar()); };
+    auto ofObjects = [&](Span<Expr*> list) { return std::any_of(list.begin(), list.end(), ofObject); };
     forEachNode(n, [&](Node* x)
     {
       if (x->kind == NodeKind::NameExpr || x->kind == NodeKind::NamedType)
         member = member || (x->kind == NodeKind::NameExpr ? static_cast<NameExpr*>(x)->name : static_cast<NamedType*>(x)->name).qualified();
       else if (x->kind == NodeKind::CallExpr)
-        member = member || (static_cast<CallExpr*>(x)->callee && static_cast<CallExpr*>(x)->callee->kind != NodeKind::NameExpr);
+        member = member || (static_cast<CallExpr*>(x)->callee && static_cast<CallExpr*>(x)->callee->kind != NodeKind::NameExpr) ||
+                 ofObject(static_cast<CallExpr*>(x)) || ofObjects(static_cast<CallExpr*>(x)->args);
+      else if (x->kind == NodeKind::FunctionalCastExpr)
+        member = member || ofObject(static_cast<FunctionalCastExpr*>(x)) || ofObjects(static_cast<FunctionalCastExpr*>(x)->args);
+      else if (x->kind == NodeKind::CastExpr)
+        member = member || ofObject(static_cast<CastExpr*>(x)) || ofObject(static_cast<CastExpr*>(x)->operand);
+      else if (x->kind == NodeKind::NamedCastExpr)
+        member = member || ofObject(static_cast<NamedCastExpr*>(x)) || ofObject(static_cast<NamedCastExpr*>(x)->operand);
       else if (x->kind == NodeKind::BinaryExpr)
         member = member || ofObject(static_cast<BinaryExpr*>(x)->lhs) || ofObject(static_cast<BinaryExpr*>(x)->rhs);
       else if (x->kind == NodeKind::UnaryExpr)
         member = member || (!static_cast<UnaryExpr*>(x)->isKeyword && ofObject(static_cast<UnaryExpr*>(x)->operand));
       else
-        member = member || x->kind == NodeKind::MemberExpr || x->kind == NodeKind::IndexExpr;
+        member = member || x->kind == NodeKind::MemberExpr || x->kind == NodeKind::IndexExpr || x->kind == NodeKind::NewExpr ||
+                 x->kind == NodeKind::DeleteExpr;
     });
     // (its access is not asked where no access is checked, nor where the declaration is a friend's or a member template's)
     const bool asked = (accessErrors || accessWarnings) && !(code->flags & DF_Friend) && (code == c || code->templateParams.empty());
@@ -28565,7 +28591,7 @@ auto GlobalScope::Impl::Walker::walkExprDispatch(Expr* e) -> const Ty*
         return record(e, unknown(Why::Unsupported));
       if (!declarations && !c->braced && c->args.size() == 1 && t->kind != TyKind::Class) // (a class's: checkConstruction)
         noteCast(c->args[0], t, Kw::Count);
-      if (!declarations && t->kind == TyKind::Class && c != unmade)
+      if (!declarations && t->kind == TyKind::Class)
         noteDestroyed(c, t);
       if (!declarations && !c->braced && t->isReference())
         return record(e, formedOnly(t, c->args.empty() ? nullptr : c->args[0]));

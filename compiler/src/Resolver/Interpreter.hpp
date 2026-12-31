@@ -153,6 +153,10 @@
   // inside a static member's initializer inside a requires clause).
   std::optional<int64_t> constEval(Expr* e, const TypeContext& ctx, int depth = 0);
 
+  // v where an integral constant is asked for (a bound, a width, an enumerator's value): an object is what its class converts to
+  // ([expr.const] 10).
+  std::optional<ConstValue> constIntegral(std::optional<ConstValue> v, int depth = 0);
+
   // C++'s [conv.prom] 5 (kovarex 2026-11-05: as the standard, where MSVC keeps the declared type):
   // the type an operand e of type t promotes to when it designates a bit-field of an integer type of
   // 32 bits or more: int when int holds every value of the field's width, unsigned int when only
@@ -741,7 +745,12 @@
   // it (GlobalScope::Impl::conversionFunctions), as code generation calls it, run on the object where it is, so that what it
   // changes there stays changed, and its result converted to t. explicitCast: in a direct-initialization, `u8(token)`,
   // `i32 x{token}`, which takes an explicit one too; contextualBool: in a condition, which takes an explicit one to bool.
-  std::optional<ConstValue> constScalarFrom(const ConstObject& o, const Ty* t, int depth, bool explicitCast = false, bool contextualBool = false);
+  // asReturned: its result as it is, of the function's own type.
+  std::optional<ConstValue> constScalarFrom(const ConstObject& o, const Ty* t, int depth, bool explicitCast = false, bool contextualBool = false,
+                                            bool asReturned = false);
+  // What an object of a class gives a converted constant expression of the scalar type t ([expr.const] 10): the result of its conversion
+  // function, of that function's type, so that whoever converts it to t sees whether it narrows.
+  std::optional<ConstValue> constConversionOf(const ConstValue& object, const Ty* t, int depth);
   // Whether e may give an object of a class: the walk typed it so, or, in code that is typed for each instance, not at all.
   bool constMayBeObject(Expr* e);
   // What e gives, evaluated once: an object of a class as constGivenObject gives it, else e's value alone.

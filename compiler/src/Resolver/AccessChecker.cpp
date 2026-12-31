@@ -2652,7 +2652,8 @@ auto GlobalScope::Impl::constValueOfDecl(Decl* d, const TypeContext& ctx, int de
       Restore<bool> decidesRestore(ownSizeAsked.decides);
       ownSizeAsked.decides = false;
       // (its value as a walk of it typed it: constWalkedCopy)
-      std::optional<ConstValue> written = constValue(constWalkedCopy(cur, cur->value, e->file, ectx.scope, e, instance), ectx, depth + 1);
+      std::optional<ConstValue> written =
+        constIntegral(constValue(constWalkedCopy(cur, cur->value, e->file, ectx.scope, e, instance), ectx, depth + 1), depth + 1);
       // (a specialization that the size alone decides was not taken: no value, whoever asks first)
       if (ownSizeAsked.decides)
       {

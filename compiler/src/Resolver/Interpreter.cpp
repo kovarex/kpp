@@ -788,10 +788,15 @@ auto GlobalScope::Impl::constEval(Expr* e, const TypeContext& ctx, int depth) ->
 {
   Restore requiredRestore(constRequired);
   constRequired = true;
-  std::optional<ConstValue> v = constValue(e, ctx, depth);
+  const std::optional<ConstValue> v = constIntegral(constValue(e, ctx, depth), depth);
   if (!v || v->kind != ConstValue::Kind::Int)
-    return std::nullopt; // a floating value, an object, a pointer: no integer constant (a bound, a template argument)
+    return std::nullopt; // a floating value, an object that converts to none, a pointer: no integer constant (a bound, a template argument)
   return v->i;
+}
+
+auto GlobalScope::Impl::constIntegral(std::optional<ConstValue> v, int depth) -> std::optional<ConstValue>
+{
+  return v && constObjectClass(*v) ? constConversionOf(*v, types.sizeType(), depth + 1) : v;
 }
 
 auto GlobalScope::Impl::designatedBitField(Expr* e) -> VariableDecl*
@@ -5257,7 +5262,8 @@ auto GlobalScope::Impl::constTruth(const ConstObject& o, int depth) -> std::opti
   return r && r->isScalar() ? std::optional<bool>(r->truthy()) : std::nullopt;
 }
 
-auto GlobalScope::Impl::constScalarFrom(const ConstObject& o, const Ty* t, int depth, bool explicitCast, bool contextualBool) -> std::optional<ConstValue>
+auto GlobalScope::Impl::constScalarFrom(const ConstObject& o, const Ty* t, int depth, bool explicitCast, bool contextualBool, bool asReturned)
+  -> std::optional<ConstValue>
 {
   const Ty* own = constObjectClass(o.value);
   if (!own || own->kind != TyKind::Class || depth > maxNestedLevels)
@@ -5306,7 +5312,14 @@ auto GlobalScope::Impl::constScalarFrom(const ConstObject& o, const Ty* t, int d
     return std::nullopt;
   if (to->kind == TyKind::Bool && (r->value.isPointer() || r->value.isAddress() || r->value.isMemberPointer()))
     return ConstValue::integer(r->value.truthy(), to);
+  if (asReturned)
+    return r->value;
   return constAsDeclared(r->value, t ? t : to); // (then the standard conversion to it)
+}
+
+auto GlobalScope::Impl::constConversionOf(const ConstValue& object, const Ty* t, int depth) -> std::optional<ConstValue>
+{
+  return constScalarFrom(ConstObject{object, std::nullopt, constReferredPlace(object, depth)}, t, depth, false, false, true);
 }
 
 auto GlobalScope::Impl::constMayBeObject(Expr* e) -> bool

@@ -188,7 +188,7 @@ auto GlobalScope::Impl::Walker::castChooses(Expr* functions, const Ty* to) -> bo
     const Ty* type = impl.declaredTypeOf(const_cast<Decl*>(d), &s, 0);
     if (!d->templateParams.empty())
     {
-      impl.deduce(type, want, s);
+      impl.deduceAlone(type, want, s, 0);
       type = s.failed ? nullptr : impl.declaredTypeOf(const_cast<Decl*>(d), &s, 0);
     }
     return type && (type == want || impl.losesNoexcept(type, want));

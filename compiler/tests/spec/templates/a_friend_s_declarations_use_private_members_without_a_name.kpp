@@ -1,0 +1,167 @@
+// spec: a class template whose declarations make, copy, convert, destroy or delete an object by a private member of its argument may do so where it is that class's friend ([class.friend], [class.access] 1): in a decltype or a sizeof of a member's type, of a bound, an alias, a function's type and a base
+// factorio: none; a guard: release 0.2.3667 takes this too
+
+template<typename T> struct Type {};
+template<typename T> i32 take(T);
+template<typename T> T& at();
+i32 number(i32);
+
+struct Base { i32 b = 1; };
+
+i32 based(const Base&);
+
+class Made
+{
+public:
+  constexpr Made() {}
+
+private:
+  template<typename T> friend struct MakesField;
+  template<typename T> friend struct ListsField;
+  template<typename T> friend struct CastsField;
+  template<typename T> friend struct MakesBound;
+  template<typename T> friend struct MakesAlias;
+  template<typename T> friend struct MakesFunction;
+  template<typename T> friend struct MakesBase;
+  constexpr Made(i32) {}
+};
+
+class Shut
+{
+public:
+  constexpr Shut() {}
+  constexpr Shut(i32) {}
+
+private:
+  template<typename T> friend struct DestroysField;
+  template<typename T> friend struct DestroysListField;
+  template<typename T> friend struct DestroysOneField;
+  template<typename T> friend struct DestroysCastField;
+  template<typename T> friend struct DestroysListBound;
+  template<typename T> friend struct DestroysListAlias;
+  template<typename T> friend struct DestroysListFunction;
+  template<typename T> friend struct DestroysListBase;
+  ~Shut() {}
+};
+
+class Copied
+{
+public:
+  constexpr Copied() {}
+
+private:
+  template<typename T> friend struct GivesField;
+  template<typename T> friend struct CopiesField;
+  constexpr Copied(const Copied&) {}
+};
+
+class Turned
+{
+public:
+  constexpr Turned() {}
+
+private:
+  template<typename T> friend struct ConvertsField;
+  template<typename T> friend struct ConvertsCastField;
+  template<typename T> friend struct ConvertsGivenField;
+  template<typename T> friend struct AddsField;
+  template<typename T> friend struct ConvertsBound;
+  template<typename T> friend struct ConvertsAlias;
+  template<typename T> friend struct ConvertsFunction;
+  template<typename T> friend struct ConvertsBase;
+  constexpr implicit operator i32() const { return 1; }
+};
+
+class Derived : private Base
+{
+public:
+  constexpr Derived() {}
+  template<typename T> friend struct BasedField;
+  template<typename T> friend struct BasedGivenField;
+  template<typename T> friend struct BasedBound;
+  template<typename T> friend struct BasedAlias;
+  template<typename T> friend struct BasedFunction;
+  template<typename T> friend struct BasedBase;
+};
+
+class Killed
+{
+public:
+  constexpr Killed() {}
+
+private:
+  template<typename T> friend struct DeletesField;
+  void operator delete(void*) {}
+};
+
+template<typename T> struct MakesField { Type<decltype(T(1))>* p = nullptr; };
+template<typename T> struct ListsField { Type<decltype(T{1})>* p = nullptr; };
+template<typename T> struct CastsField { Type<decltype(static_cast<T>(1))>* p = nullptr; };
+template<typename T> struct DestroysField { Type<decltype(T())>* p = nullptr; };
+template<typename T> struct DestroysListField { Type<decltype(T{})>* p = nullptr; };
+template<typename T> struct DestroysOneField { Type<decltype(T(1))>* p = nullptr; };
+template<typename T> struct DestroysCastField { Type<decltype(static_cast<T>(1))>* p = nullptr; };
+template<typename T> struct GivesField { Type<decltype(take<T>(at<T>()))>* p = nullptr; };
+template<typename T> struct CopiesField { Type<decltype(T(at<T>()))>* p = nullptr; };
+template<typename T> struct ConvertsField { Type<decltype(i32(at<T>()))>* p = nullptr; };
+template<typename T> struct ConvertsCastField { Type<decltype(static_cast<i32>(at<T>()))>* p = nullptr; };
+template<typename T> struct ConvertsGivenField { Type<decltype(number(at<T>()))>* p = nullptr; };
+template<typename T> struct AddsField { Type<decltype((at<T>() + 1))>* p = nullptr; };
+template<typename T> struct BasedField { Type<decltype(static_cast<const Base&>(at<T>()))>* p = nullptr; };
+template<typename T> struct BasedGivenField { Type<decltype(based(at<T>()))>* p = nullptr; };
+template<typename T> struct DeletesField { Type<decltype((delete &at<T>(), 1))>* p = nullptr; };
+template<typename T> struct MakesBound { i8 p[sizeof(T(1))] = {}; };
+template<typename T> struct DestroysListBound { i8 p[sizeof(T{})] = {}; };
+template<typename T> struct ConvertsBound { i8 p[sizeof(i32(at<T>()))] = {}; };
+template<typename T> struct BasedBound { i8 p[sizeof(static_cast<const Base&>(at<T>()))] = {}; };
+template<typename T> struct MakesAlias { using Own = Type<decltype(T(1))>; };
+template<typename T> struct DestroysListAlias { using Own = Type<decltype(T{})>; };
+template<typename T> struct ConvertsAlias { using Own = Type<decltype(i32(at<T>()))>; };
+template<typename T> struct BasedAlias { using Own = Type<decltype(static_cast<const Base&>(at<T>()))>; };
+template<typename T> struct MakesFunction { Type<decltype(T(1))>* get() { return nullptr; } };
+template<typename T> struct DestroysListFunction { Type<decltype(T{})>* get() { return nullptr; } };
+template<typename T> struct ConvertsFunction { Type<decltype(i32(at<T>()))>* get() { return nullptr; } };
+template<typename T> struct BasedFunction { Type<decltype(static_cast<const Base&>(at<T>()))>* get() { return nullptr; } };
+template<typename T> struct MakesBase : Type<decltype(T(1))> {};
+template<typename T> struct DestroysListBase : Type<decltype(T{})> {};
+template<typename T> struct ConvertsBase : Type<decltype(i32(at<T>()))> {};
+template<typename T> struct BasedBase : Type<decltype(static_cast<const Base&>(at<T>()))> {};
+
+i32 main()
+{
+  i32 made = 0;
+  made += i32(sizeof(MakesField<Made>));
+  made += i32(sizeof(ListsField<Made>));
+  made += i32(sizeof(CastsField<Made>));
+  made += i32(sizeof(DestroysField<Shut>));
+  made += i32(sizeof(DestroysListField<Shut>));
+  made += i32(sizeof(DestroysOneField<Shut>));
+  made += i32(sizeof(DestroysCastField<Shut>));
+  made += i32(sizeof(GivesField<Copied>));
+  made += i32(sizeof(CopiesField<Copied>));
+  made += i32(sizeof(ConvertsField<Turned>));
+  made += i32(sizeof(ConvertsCastField<Turned>));
+  made += i32(sizeof(ConvertsGivenField<Turned>));
+  made += i32(sizeof(AddsField<Turned>));
+  made += i32(sizeof(BasedField<Derived>));
+  made += i32(sizeof(BasedGivenField<Derived>));
+  made += i32(sizeof(DeletesField<Killed>));
+  made += i32(sizeof(MakesBound<Made>));
+  made += i32(sizeof(DestroysListBound<Shut>));
+  made += i32(sizeof(ConvertsBound<Turned>));
+  made += i32(sizeof(BasedBound<Derived>));
+  made += i32(sizeof(MakesAlias<Made>));
+  made += i32(sizeof(DestroysListAlias<Shut>));
+  made += i32(sizeof(ConvertsAlias<Turned>));
+  made += i32(sizeof(BasedAlias<Derived>));
+  made += i32(sizeof(MakesFunction<Made>));
+  made += i32(sizeof(DestroysListFunction<Shut>));
+  made += i32(sizeof(ConvertsFunction<Turned>));
+  made += i32(sizeof(BasedFunction<Derived>));
+  made += i32(sizeof(MakesBase<Made>));
+  made += i32(sizeof(DestroysListBase<Shut>));
+  made += i32(sizeof(ConvertsBase<Turned>));
+  made += i32(sizeof(BasedBase<Derived>));
+  std::println("instances ", made > 0);
+  return 0;
+}

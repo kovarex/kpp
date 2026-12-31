@@ -4347,7 +4347,7 @@ static auto flatArguments(const Subst& bound) -> std::vector<const Ty*>
 }
 
 auto GlobalScope::Impl::variableTemplateSource(VariableDecl* v, const NamePart& part, const TypeContext& ctx, int depth, bool dependent, Subst& out,
-                                               std::string* unsatisfied, Subst* primaryArgs, const Subst* enclosing) -> VariableDecl*
+                                               std::string* unsatisfied, Subst* primaryArgs, const Subst* enclosing, bool* undecided) -> VariableDecl*
 {
   size_t n = v->templateParams.size();
   if (n == 0 || depth > 16)
@@ -4448,6 +4448,8 @@ auto GlobalScope::Impl::variableTemplateSource(VariableDecl* v, const NamePart& 
           given += (given.empty() ? "" : ", ") + std::string(symbols.name(static_cast<TemplateParamDecl*>(q.param)->name)) + " = " + types.toString(q.type, &symbols);
         *unsatisfied = "the constraints of " + debugName(v->name.last().symbol) + (holds ? " are not satisfied" : " cannot be evaluated") + " for " + given;
       }
+      if (undecided)
+        *undecided = !holds;
       return nullptr;
     }
   if (source)
@@ -4476,9 +4478,14 @@ auto GlobalScope::Impl::variableTemplateValue(VariableDecl* v, const NamePart& p
   -> std::optional<ConstValue>
 {
   Subst sourceSubst;
-  VariableDecl* source = variableTemplateSource(v, part, ctx, depth, false, sourceSubst, nullptr, nullptr, enclosing);
+  std::string unsatisfied;
+  VariableDecl* source = variableTemplateSource(v, part, ctx, depth, false, sourceSubst, &unsatisfied, nullptr, enclosing);
   if (!source)
+  {
+    if (constWhy().empty())
+      constWhy() = std::move(unsatisfied);
     return std::nullopt;
+  }
   // A member variable template of a class template (`template<usize E> static constexpr usize val = E + K;` in Wrapper<K>):
   // the instance's arguments for the parameters of the classes around it, beside its own, so that they are part of the
   // value's key too. Until 2026-11-30 K was unbound and `Wrapper<1>::val<2>` no constant (Unreal's TVariant Visit, whose
@@ -7427,9 +7434,11 @@ auto GlobalScope::Impl::standsBeforeParameters(FunctionDecl* f, const Ty* declar
   if (std::none_of(declared->args.begin(), declared->args.end(), asksClass) &&
       std::none_of(f->params.begin(), f->params.end(), asksExpression))
     return std::nullopt;
-  if (!constraintsHold(f, s) || nonPositiveArrayBound(f, s, true) || !resultForms(f, s) || writtenNameNotFormed(f, s, true))
+  if (!constraintsHold(f, s) || nonPositiveArrayBound(f, s, true))
     return false;
   FormingNote note;
+  if (!resultForms(f, s) || writtenNameNotFormed(f, s, true))
+    return signatureForms(f, s, &note, true) == Formed::Undecided; // (typeForms says so)
   return signatureForms(f, s, &note, true) != Formed::No || (note.unreached && throughBases);
 }
 
@@ -7457,8 +7466,10 @@ auto GlobalScope::Impl::typeForms(FunctionDecl* f, const Ty* declared, const Sub
     // std::EnableIf<std::isBaseOf<U, S>>` (WRITES_AliasOfTrait): until 2026-12-21 never typed again, so a candidate whose
     // EnableIf gives no type stayed one, and was called where C++ calls another, silently)
     const Ty* typed = declaredTypeOf(f, &s, 0);
+    // (A member the class does not have types as no type at all, or as that member of the class. So does what a constant that the
+    // compiler cannot compute decides, `decltype(Num<T::value()>().n)`: until 2026-12-30 no candidate, SILENTLY.)
     if (typed && typed->kind == TyKind::Function && (!typed->inner || mentionsUnknown(typed) || namesMissingMember(typed)))
-      return Formed::No; // (a member the class does not have types as no type at all, or as that member of the class)
+      return signatureForms(f, s, note) == Formed::Undecided ? Formed::Undecided : Formed::No;
   }
   // A qualified name that the type writes in a template argument list must name something too, though the type drops it
   // (`VoidT<T::Special>*`, `typename AlwaysVoid<typename T::Special>::type*`, CWG 1558): until 2026-12-13 such a template was a
@@ -7480,7 +7491,8 @@ auto GlobalScope::Impl::undecidedConstant(FunctionDecl* f, const Subst& s) -> st
   std::string with;
   for (Decl* p : f->templateParams)
     if (uint32_t name = static_cast<TemplateParamDecl*>(p)->name; const Ty* t = s.find(p))
-      with += (with.empty() ? "" : ", ") + std::string(name == UINT32_MAX ? "?" : symbols.name(name)) + " = " + types.toString(t, &symbols);
+      if (t->isKnown()) // (a default that the constant leaves undecided is none)
+        with += (with.empty() ? "" : ", ") + std::string(name == UINT32_MAX ? "?" : symbols.name(name)) + " = " + types.toString(t, &symbols);
   const std::string& why = constWhy();
   return "this constant in the type of " + constrainedName(f) + " cannot be evaluated for " +
          with + (why.empty() ? std::string() : " (" + why + ")") + ", so whether the call may take it is not known";

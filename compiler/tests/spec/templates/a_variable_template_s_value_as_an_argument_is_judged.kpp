@@ -1,0 +1,213 @@
+// spec: a variable template's value that is a template argument is a converted constant of its parameter's type as any other argument is ([temp.arg.nontype] 2, [temp.names] 8): a template whose declaration writes `Num<changes<T>>` with a variable that is no constant, a value that narrows, one whose constraints are not met, or a specialization of another type is no candidate, no match and no requirement met
+// factorio: none; until 2026-12-30 41 of the 140 values were other ones, silently, each alone in a program (`Num<changes<T>>*` as a function's result kept the function), and 34 were errors
+
+struct Little { i8 one = 0; };
+struct Large { i64 many[4] = {}; };
+
+struct Convert { constexpr implicit operator i32() const { return 3; } };
+
+template<typename T> concept Fits = sizeof(T) <= 8;
+
+template<i32 N> struct Num {};
+template<u8 N> struct Tiny {};
+template<typename... Ts> struct List {};
+
+template<typename T> i32 changes = 3;
+template<typename T> constexpr i32 BIG = sizeof(T) > 8 ? 300 : 3;
+template<typename T> requires (sizeof(T) <= 8) constexpr i32 LIMITED = 3;
+template<Fits T> constexpr i32 NAMED = 3;
+template<typename T> constexpr i32 SPECIAL = 3;
+template<> constexpr const char* SPECIAL<Large> = nullptr;
+template<typename T> constexpr const char* NOTHING = nullptr;
+template<> constexpr i32 NOTHING<Little> = 3;
+template<typename T> constexpr Convert CONVERTS = Convert();
+
+template<typename T> using ChangesOf = Num<changes<T>>;
+template<typename T> concept ChangesFits = requires { typename Num<changes<T>>; };
+
+struct Changes
+{
+  template<typename T> static Num<changes<T>>* result(i32) { return nullptr; }
+  template<typename T> static i32 result(i64) { return 2; }
+  template<typename T> static i32 parameter(Num<changes<T>>*) { return 1; }
+  template<typename T> static i32 parameter(...) { return 2; }
+  template<typename T, typename U = Num<changes<T>>> static i32 byDefault(i32) { return 1; }
+  template<typename T> static i32 byDefault(i64) { return 2; }
+  template<typename T, i32 N = changes<T>> static i32 value(i32) { return 1; }
+  template<typename T> static i32 value(i64) { return 2; }
+  template<typename T> static i32 alias(ChangesOf<T>*) { return 1; }
+  template<typename T> static i32 alias(...) { return 2; }
+  template<typename... Ts> static i32 expanded(List<Num<changes<Ts>>...>*) { return 1; }
+  template<typename... Ts> static i32 expanded(...) { return 2; }
+  template<typename T> static i32 body() { return requires { typename Num<changes<T>>; } ? 1 : 2; }
+  template<typename T> static i32 named() { return ChangesFits<T> ? 1 : 2; }
+  template<typename T, typename U = void> struct Picked { static constexpr i32 KIND = 2; };
+  template<typename T> struct Picked<T, std::VoidT<Num<changes<T>>>> { static constexpr i32 KIND = 1; };
+};
+
+template<typename T> using NarrowsOf = Tiny<BIG<T>>;
+template<typename T> concept NarrowsFits = requires { typename Tiny<BIG<T>>; };
+
+struct Narrows
+{
+  template<typename T> static Tiny<BIG<T>>* result(i32) { return nullptr; }
+  template<typename T> static i32 result(i64) { return 2; }
+  template<typename T> static i32 parameter(Tiny<BIG<T>>*) { return 1; }
+  template<typename T> static i32 parameter(...) { return 2; }
+  template<typename T, typename U = Tiny<BIG<T>>> static i32 byDefault(i32) { return 1; }
+  template<typename T> static i32 byDefault(i64) { return 2; }
+  template<typename T, u8 N = BIG<T>> static i32 value(i32) { return 1; }
+  template<typename T> static i32 value(i64) { return 2; }
+  template<typename T> static i32 alias(NarrowsOf<T>*) { return 1; }
+  template<typename T> static i32 alias(...) { return 2; }
+  template<typename... Ts> static i32 expanded(List<Tiny<BIG<Ts>>...>*) { return 1; }
+  template<typename... Ts> static i32 expanded(...) { return 2; }
+  template<typename T> static i32 body() { return requires { typename Tiny<BIG<T>>; } ? 1 : 2; }
+  template<typename T> static i32 named() { return NarrowsFits<T> ? 1 : 2; }
+  template<typename T, typename U = void> struct Picked { static constexpr i32 KIND = 2; };
+  template<typename T> struct Picked<T, std::VoidT<Tiny<BIG<T>>>> { static constexpr i32 KIND = 1; };
+};
+
+template<typename T> using LimitedOf = Num<LIMITED<T>>;
+template<typename T> concept LimitedFits = requires { typename Num<LIMITED<T>>; };
+
+struct Limited
+{
+  template<typename T> static Num<LIMITED<T>>* result(i32) { return nullptr; }
+  template<typename T> static i32 result(i64) { return 2; }
+  template<typename T> static i32 parameter(Num<LIMITED<T>>*) { return 1; }
+  template<typename T> static i32 parameter(...) { return 2; }
+  template<typename T, typename U = Num<LIMITED<T>>> static i32 byDefault(i32) { return 1; }
+  template<typename T> static i32 byDefault(i64) { return 2; }
+  template<typename T, i32 N = LIMITED<T>> static i32 value(i32) { return 1; }
+  template<typename T> static i32 value(i64) { return 2; }
+  template<typename T> static i32 alias(LimitedOf<T>*) { return 1; }
+  template<typename T> static i32 alias(...) { return 2; }
+  template<typename... Ts> static i32 expanded(List<Num<LIMITED<Ts>>...>*) { return 1; }
+  template<typename... Ts> static i32 expanded(...) { return 2; }
+  template<typename T> static i32 body() { return requires { typename Num<LIMITED<T>>; } ? 1 : 2; }
+  template<typename T> static i32 named() { return LimitedFits<T> ? 1 : 2; }
+  template<typename T, typename U = void> struct Picked { static constexpr i32 KIND = 2; };
+  template<typename T> struct Picked<T, std::VoidT<Num<LIMITED<T>>>> { static constexpr i32 KIND = 1; };
+};
+
+template<typename T> using NamedOf = Num<NAMED<T>>;
+template<typename T> concept NamedFits = requires { typename Num<NAMED<T>>; };
+
+struct Named
+{
+  template<typename T> static Num<NAMED<T>>* result(i32) { return nullptr; }
+  template<typename T> static i32 result(i64) { return 2; }
+  template<typename T> static i32 parameter(Num<NAMED<T>>*) { return 1; }
+  template<typename T> static i32 parameter(...) { return 2; }
+  template<typename T, typename U = Num<NAMED<T>>> static i32 byDefault(i32) { return 1; }
+  template<typename T> static i32 byDefault(i64) { return 2; }
+  template<typename T, i32 N = NAMED<T>> static i32 value(i32) { return 1; }
+  template<typename T> static i32 value(i64) { return 2; }
+  template<typename T> static i32 alias(NamedOf<T>*) { return 1; }
+  template<typename T> static i32 alias(...) { return 2; }
+  template<typename... Ts> static i32 expanded(List<Num<NAMED<Ts>>...>*) { return 1; }
+  template<typename... Ts> static i32 expanded(...) { return 2; }
+  template<typename T> static i32 body() { return requires { typename Num<NAMED<T>>; } ? 1 : 2; }
+  template<typename T> static i32 named() { return NamedFits<T> ? 1 : 2; }
+  template<typename T, typename U = void> struct Picked { static constexpr i32 KIND = 2; };
+  template<typename T> struct Picked<T, std::VoidT<Num<NAMED<T>>>> { static constexpr i32 KIND = 1; };
+};
+
+template<typename T> using SpecialOf = Num<SPECIAL<T>>;
+template<typename T> concept SpecialFits = requires { typename Num<SPECIAL<T>>; };
+
+struct Special
+{
+  template<typename T> static Num<SPECIAL<T>>* result(i32) { return nullptr; }
+  template<typename T> static i32 result(i64) { return 2; }
+  template<typename T> static i32 parameter(Num<SPECIAL<T>>*) { return 1; }
+  template<typename T> static i32 parameter(...) { return 2; }
+  template<typename T, typename U = Num<SPECIAL<T>>> static i32 byDefault(i32) { return 1; }
+  template<typename T> static i32 byDefault(i64) { return 2; }
+  template<typename T, i32 N = SPECIAL<T>> static i32 value(i32) { return 1; }
+  template<typename T> static i32 value(i64) { return 2; }
+  template<typename T> static i32 alias(SpecialOf<T>*) { return 1; }
+  template<typename T> static i32 alias(...) { return 2; }
+  template<typename... Ts> static i32 expanded(List<Num<SPECIAL<Ts>>...>*) { return 1; }
+  template<typename... Ts> static i32 expanded(...) { return 2; }
+  template<typename T> static i32 body() { return requires { typename Num<SPECIAL<T>>; } ? 1 : 2; }
+  template<typename T> static i32 named() { return SpecialFits<T> ? 1 : 2; }
+  template<typename T, typename U = void> struct Picked { static constexpr i32 KIND = 2; };
+  template<typename T> struct Picked<T, std::VoidT<Num<SPECIAL<T>>>> { static constexpr i32 KIND = 1; };
+};
+
+template<typename T> using NothingOf = Num<NOTHING<T>>;
+template<typename T> concept NothingFits = requires { typename Num<NOTHING<T>>; };
+
+struct Nothing
+{
+  template<typename T> static Num<NOTHING<T>>* result(i32) { return nullptr; }
+  template<typename T> static i32 result(i64) { return 2; }
+  template<typename T> static i32 parameter(Num<NOTHING<T>>*) { return 1; }
+  template<typename T> static i32 parameter(...) { return 2; }
+  template<typename T, typename U = Num<NOTHING<T>>> static i32 byDefault(i32) { return 1; }
+  template<typename T> static i32 byDefault(i64) { return 2; }
+  template<typename T, i32 N = NOTHING<T>> static i32 value(i32) { return 1; }
+  template<typename T> static i32 value(i64) { return 2; }
+  template<typename T> static i32 alias(NothingOf<T>*) { return 1; }
+  template<typename T> static i32 alias(...) { return 2; }
+  template<typename... Ts> static i32 expanded(List<Num<NOTHING<Ts>>...>*) { return 1; }
+  template<typename... Ts> static i32 expanded(...) { return 2; }
+  template<typename T> static i32 body() { return requires { typename Num<NOTHING<T>>; } ? 1 : 2; }
+  template<typename T> static i32 named() { return NothingFits<T> ? 1 : 2; }
+  template<typename T, typename U = void> struct Picked { static constexpr i32 KIND = 2; };
+  template<typename T> struct Picked<T, std::VoidT<Num<NOTHING<T>>>> { static constexpr i32 KIND = 1; };
+};
+
+template<typename T> using ConvertedOf = Num<CONVERTS<T>>;
+template<typename T> concept ConvertedFits = requires { typename Num<CONVERTS<T>>; };
+
+struct Converted
+{
+  template<typename T> static Num<CONVERTS<T>>* result(i32) { return nullptr; }
+  template<typename T> static i32 result(i64) { return 2; }
+  template<typename T> static i32 parameter(Num<CONVERTS<T>>*) { return 1; }
+  template<typename T> static i32 parameter(...) { return 2; }
+  template<typename T, typename U = Num<CONVERTS<T>>> static i32 byDefault(i32) { return 1; }
+  template<typename T> static i32 byDefault(i64) { return 2; }
+  template<typename T, i32 N = CONVERTS<T>> static i32 value(i32) { return 1; }
+  template<typename T> static i32 value(i64) { return 2; }
+  template<typename T> static i32 alias(ConvertedOf<T>*) { return 1; }
+  template<typename T> static i32 alias(...) { return 2; }
+  template<typename... Ts> static i32 expanded(List<Num<CONVERTS<Ts>>...>*) { return 1; }
+  template<typename... Ts> static i32 expanded(...) { return 2; }
+  template<typename T> static i32 body() { return requires { typename Num<CONVERTS<T>>; } ? 1 : 2; }
+  template<typename T> static i32 named() { return ConvertedFits<T> ? 1 : 2; }
+  template<typename T, typename U = void> struct Picked { static constexpr i32 KIND = 2; };
+  template<typename T> struct Picked<T, std::VoidT<Num<CONVERTS<T>>>> { static constexpr i32 KIND = 1; };
+};
+
+template<typename Of, typename T> void print()
+{
+  std::print(" ", std::isPointer<decltype(Of::template result<T>(1))> ? 1 : 2);
+  std::print(Of::template parameter<T>(nullptr), Of::template byDefault<T>(1));
+  std::print(Of::template value<T>(1), Of::template alias<T>(nullptr));
+  std::print(Of::template expanded<T>(nullptr), Of::template expanded<Little, T>(nullptr));
+  std::print(Of::template body<T>(), Of::template named<T>(), Of::template Picked<T>::KIND);
+}
+
+template<typename Of> void print(const char* name)
+{
+  std::print(name);
+  print<Of, Little>();
+  print<Of, Large>();
+  std::println();
+}
+
+i32 main()
+{
+  print<Changes>("Changes");
+  print<Narrows>("Narrows");
+  print<Limited>("Limited");
+  print<Named>("Named");
+  print<Special>("Special");
+  print<Nothing>("Nothing");
+  print<Converted>("Converted");
+  return 0;
+}

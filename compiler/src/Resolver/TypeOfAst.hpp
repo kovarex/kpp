@@ -227,7 +227,7 @@
   // Whether e, which a walk has typed, reads a variable that no constant expression reads ([expr.const] 5.9), whatever its other parts
   // are: a parameter, a field, or a variable that is neither const nor constexpr. Such an e is no constant, where one that the
   // evaluator has no value for may be.
-  bool readsNoConstant(Expr* e);
+  bool readsNoConstant(Expr* e, const TypeContext& ctx, int depth);
   // The same of the template that the parts of named up to `part` name, for the arguments that they give it (usedForms).
   void templateTaken(NamedType* named, size_t part, const TypeContext& ctx, int depth, FormingNote* note, Formed& all);
   // What a template writes that does not form for the arguments of a use, its default argument, the type of its constant parameter, or its
@@ -368,6 +368,13 @@
   // it in every instance of the code around it: a constant template parameter of another type (`Small<N>` of a `template<u8 N>` and
   // an i32 N), a constant or an enumerator that a template declares (`static constexpr i32 K = N * 100;`, `Small<K>`); else null.
   Decl* constantMayNotFit(const Node* a, Scope* scope, const LocalStack* own, Decl* asked);
+  // Whether written argument a names a variable template with its arguments, alone or expanded, whose value parameter asked may not take
+  // in every instance: one that is constrained, not constexpr or of another type than the parameter's, or with such a specialization
+  // (`Num<isBig<T>>`).
+  bool variableMayNotFit(const Node* a, Scope* scope, const LocalStack* own, Decl* asked);
+  // Whether e names a variable template with arguments that ctx does not tell, one with a specialization of another type than its own:
+  // what e is, each instance tells.
+  bool specializationsTell(Expr* e, const TypeContext& ctx, int depth);
   // Whether the arguments of the templates around n decide what it is: it names a template's parameter, a local, or what a
   // template's code declares (names looked up from scope and own), or its value is worked out for each instance alone (`noexcept(f())`);
   // those of the templates whose parameters `bound` binds are known. Else it is one thing in all their instances, which is told in the

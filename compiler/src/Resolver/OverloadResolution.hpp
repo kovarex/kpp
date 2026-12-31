@@ -553,9 +553,11 @@
   // is picked and its constraints do not hold for known arguments ([temp.names] 8): unsatisfied, when
   // given, then says so. primaryArgs, when given, gets v's own parameters bound (the defaults
   // filled), which name the instance whichever declaration gives its value. enclosing: the arguments of the class instance
-  // that a member variable template is of, which its parameters' types, defaults and constraints may name.
+  // that a member variable template is of, which its parameters' types, defaults and constraints may name. undecided is set where
+  // it is not told whether the constraints hold (unsatisfied says so too).
   VariableDecl* variableTemplateSource(VariableDecl* v, const NamePart& part, const TypeContext& ctx, int depth, bool dependent, Subst& out,
-                                       std::string* unsatisfied = nullptr, Subst* primaryArgs = nullptr, const Subst* enclosing = nullptr);
+                                       std::string* unsatisfied = nullptr, Subst* primaryArgs = nullptr, const Subst* enclosing = nullptr,
+                                       bool* undecided = nullptr);
   // The same for v's parameters bound already (variableTemplateSource's primaryArgs, an Address of the
   // instance's: constDesignated): the specialisation they pick, or v, and its arguments in out.
   // Null while one is unknown or dependent. (enclosing: as variableTemplateSource's)
