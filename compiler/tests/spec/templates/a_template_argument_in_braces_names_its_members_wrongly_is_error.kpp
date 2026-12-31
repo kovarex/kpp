@@ -1,0 +1,16 @@
+// spec: a template argument in braces that its parameter cannot be initialized with is an error: a designator that names no member, a value that is no constant ([temp.arg.nontype] 2, [dcl.init.aggr] 3)
+// factorio: none; a guard: each was an error before designators had a value
+// error: a_template_argument_in_braces_names_its_members_wrongly_is_error.kpp:12: error: the argument for S of Class is a constant the compiler could not evaluate
+// error: a_template_argument_in_braces_names_its_members_wrongly_is_error.kpp:13: error: the argument for S of Class is a constant the compiler could not evaluate
+// error: a_template_argument_in_braces_names_its_members_wrongly_is_error.kpp:14: error: the argument for S of Class is a constant the compiler could not evaluate
+struct Settings { i32 unroll = 0; bool flatten = false; };
+template<Settings S = {}> struct Class { static i32 value() { return S.unroll; } };
+i32 variable = 3;
+
+i32 main()
+{
+  i32 sum = Class<{.nothing = 1}>::value();
+  sum += Class<{.unroll = variable}>::value();
+  sum += Class<{.unroll = 1, .flatten = variable > 2}>::value();
+  return sum;
+}

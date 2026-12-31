@@ -1,0 +1,31 @@
+// spec: a template argument in braces initializes its parameter ([temp.arg.nontype] 1), with designators too, in a list inside it and for each of a pack: `run<{.flatten = true}>()` is `run<Settings{.flatten = true}>()`, of a function, a class and a variable template, in an instance, a signature and a requirement
+// found 2026-12-31 in converted code: `run<{.flatten = true}>(f)` of a parameter with a default ran with the default, silently (the first line was 1 7); without a default, and for a class or a variable template, it was an error
+struct Settings { i32 unroll = 0; bool flatten = false; };
+struct Outer { Settings inner; i8 z = 1; };
+struct Has { static constexpr i32 N = 4; };
+struct Not { };
+
+template<Settings S = {}, typename F> i32 run(const F& f) { return f(1) + S.unroll + (S.flatten ? 1000 : 0); }
+template<Settings S = {}> struct Class { static i32 value() { return S.unroll + (S.flatten ? 1000 : 0); } };
+template<Settings S> constexpr i32 VALUE = S.unroll + (S.flatten ? 1000 : 0);
+template<Outer O = {}> i32 outer() { return O.inner.unroll * 10 + i32(O.z); }
+template<Settings S> i32 pick(i32) { return S.unroll; }
+template<i32 N> i32 pick(i64) { return -1; }
+template<typename T, T V> i32 of() { return V.unroll; }
+template<Settings... Ss> i32 all() { return (0 + ... + Ss.unroll); }
+template<i32 N> i32 ofParameter() { return Class<{.unroll = N, .flatten = N > 2}>::value() + outer<{.inner = {.unroll = N}, .z = 2}>(); }
+template<typename T> constexpr bool TAKES = requires { pick<{.unroll = T::N}>(1); };
+template<typename T> auto chosen(T) -> decltype(pick<{.unroll = T::N}>(1)) { return 1; }
+i32 chosen(...) { return 2; }
+
+i32 main()
+{
+  auto same = [](i32 x) { return x; };
+  std::println(run<{.flatten = true}>(same), " ", run<{.unroll = 6}>(same));
+  std::println(Class<{.unroll = 3, .flatten = true}>::value(), " ", Class<{}>::value(), " ", VALUE<{.flatten = true}>);
+  std::println(outer<{.inner = {.unroll = 4}, .z = 7}>(), " ", outer<{.z = 3}>(), " ", outer<{{4, true}, 7}>());
+  std::println(pick<{.unroll = 6}>(1), " ", of<Settings, {.unroll = 6}>(), " ", all<{.unroll = 1}, {.unroll = 2}, {5}>());
+  std::println(ofParameter<1>(), " ", ofParameter<3>(), " ", TAKES<Has>, " ", TAKES<Not>, " ", chosen(Has()), " ", chosen(Not()));
+  std::println(std::isSame<Class<{.unroll = 3}>, Class<{3}>>, " ", std::isSame<Class<{.unroll = 3}>, Class<{.unroll = 4}>>);
+  return 0;
+}

@@ -2396,6 +2396,14 @@ auto GlobalScope::Impl::templateArgumentNow(Node* arg, Decl* param, const TypeCo
     }
     v = constValue(static_cast<Expr*>(arg), ctx, depth + 1);
   }
+  else if (const Ty* of = arg->kind == NodeKind::BraceInitExpr ? types.unqualified(types.stripRef(constantParamType(param, earlier, earlierNames, depth))) : nullptr;
+           of && of->kind == TyKind::Class && !isUndeducedClassTemplate(of))
+  {
+    // `run<{.flatten = true}>()`: the braces initialize the parameter ([temp.arg.nontype] 1), whose class says what a designator and a
+    // list inside it are. (Until 2026-12-31 designators had no value: the parameter's default was taken, silently.)
+    if (of->isKnown() && !types.isDependent(of) && !mentionsUnknown(of))
+      v = constInitialize(of, static_cast<Expr*>(arg), ctx, depth + 1);
+  }
   else
     v = constValue(static_cast<Expr*>(arg), ctx, depth + 1);
   // A parameter of a class type, or of a placeholder for one (`template<FixedString S>`, C++20 [temp.param] 6), given a
