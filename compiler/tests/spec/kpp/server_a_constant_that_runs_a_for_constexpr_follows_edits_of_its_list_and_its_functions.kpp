@@ -1,0 +1,363 @@
+// spec: a compile server's builds after edits of a `for constexpr`'s list and of the functions its body calls give a constant that runs it each element's own, as a build from scratch does
+// found 2026-12-24, beside a_constant_runs_the_body_of_a_for_constexpr_as_each_element: a constant ran the last element's types in every round, in the first build as after each edit
+//--- step: the program
+template<i32 N> struct Num { static constexpr i32 value = N; };
+constexpr i32 plain()
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i8, i32, i64>)
+    sum = sum * 10 + pick(X(1));
+  return sum;
+}
+template<typename T> constexpr i32 ofTemplate()
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i8, i32, i64, T>)
+  {
+    auto own = [&] { return pick(X(1)); };
+    sum = sum * 10 + own();
+  }
+  return sum;
+}
+constexpr i32 ofLambda()
+{
+  auto all = [](auto y) { i32 sum = pick(y); for constexpr (typename X : types<i8, i32, i64>) sum = sum * 10 + pick(X(1)); return sum; };
+  return all(i64(1));
+}
+template<typename T> struct Sum
+{
+  i32 v;
+  constexpr Sum() : v(0) { for constexpr (typename X : types<i8, i32, i64, T>) this.v = this.v * 10 + pick(X(1)); }
+};
+i32 inRunning()
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i8, i32, i64>)
+  {
+    constexpr auto own = [](X y) { return pick(y); };
+    sum = sum * 10 + Num<own(X(1))>::value;
+  }
+  return sum;
+}
+int main()
+{
+  std::println(Num<plain()>::value, " ", Num<ofTemplate<i32>()>::value, " ", Num<ofLambda()>::value, " ", Num<Sum<i64>().v>::value, " ", inRunning());
+  std::println(plain(), " ", ofTemplate<i32>(), " ", ofLambda(), " ", Sum<i64>().v, " ", inRunning());
+  return 0;
+}
+// expect: 134 1343 4134 1344 134
+// expect: 134 1343 4134 1344 134
+//--- file: pick.kpp
+constexpr i32 pick(i8) { return 1; }
+constexpr i32 pick(i32) { return 3; }
+constexpr i32 pick(i64) { return 4; }
+//--- step: the lists' order changed
+template<i32 N> struct Num { static constexpr i32 value = N; };
+constexpr i32 plain()
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i64, i8, i32>)
+    sum = sum * 10 + pick(X(1));
+  return sum;
+}
+template<typename T> constexpr i32 ofTemplate()
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i64, i8, i32, T>)
+  {
+    auto own = [&] { return pick(X(1)); };
+    sum = sum * 10 + own();
+  }
+  return sum;
+}
+constexpr i32 ofLambda()
+{
+  auto all = [](auto y) { i32 sum = pick(y); for constexpr (typename X : types<i64, i8, i32>) sum = sum * 10 + pick(X(1)); return sum; };
+  return all(i64(1));
+}
+template<typename T> struct Sum
+{
+  i32 v;
+  constexpr Sum() : v(0) { for constexpr (typename X : types<i64, i8, i32, T>) this.v = this.v * 10 + pick(X(1)); }
+};
+i32 inRunning()
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i64, i8, i32>)
+  {
+    constexpr auto own = [](X y) { return pick(y); };
+    sum = sum * 10 + Num<own(X(1))>::value;
+  }
+  return sum;
+}
+int main()
+{
+  std::println(Num<plain()>::value, " ", Num<ofTemplate<i32>()>::value, " ", Num<ofLambda()>::value, " ", Num<Sum<i64>().v>::value, " ", inRunning());
+  std::println(plain(), " ", ofTemplate<i32>(), " ", ofLambda(), " ", Sum<i64>().v, " ", inRunning());
+  return 0;
+}
+// expect: 413 4133 4413 4134 413
+// expect: 413 4133 4413 4134 413
+//--- file: pick.kpp
+constexpr i32 pick(i8) { return 1; }
+constexpr i32 pick(i32) { return 3; }
+constexpr i32 pick(i64) { return 4; }
+//--- step: a function's value edited
+template<i32 N> struct Num { static constexpr i32 value = N; };
+constexpr i32 plain()
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i64, i8, i32>)
+    sum = sum * 10 + pick(X(1));
+  return sum;
+}
+template<typename T> constexpr i32 ofTemplate()
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i64, i8, i32, T>)
+  {
+    auto own = [&] { return pick(X(1)); };
+    sum = sum * 10 + own();
+  }
+  return sum;
+}
+constexpr i32 ofLambda()
+{
+  auto all = [](auto y) { i32 sum = pick(y); for constexpr (typename X : types<i64, i8, i32>) sum = sum * 10 + pick(X(1)); return sum; };
+  return all(i64(1));
+}
+template<typename T> struct Sum
+{
+  i32 v;
+  constexpr Sum() : v(0) { for constexpr (typename X : types<i64, i8, i32, T>) this.v = this.v * 10 + pick(X(1)); }
+};
+i32 inRunning()
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i64, i8, i32>)
+  {
+    constexpr auto own = [](X y) { return pick(y); };
+    sum = sum * 10 + Num<own(X(1))>::value;
+  }
+  return sum;
+}
+int main()
+{
+  std::println(Num<plain()>::value, " ", Num<ofTemplate<i32>()>::value, " ", Num<ofLambda()>::value, " ", Num<Sum<i64>().v>::value, " ", inRunning());
+  std::println(plain(), " ", ofTemplate<i32>(), " ", ofLambda(), " ", Sum<i64>().v, " ", inRunning());
+  return 0;
+}
+// expect: 415 4155 4415 4154 415
+// expect: 415 4155 4415 4154 415
+//--- file: pick.kpp
+constexpr i32 pick(i8) { return 1; }
+constexpr i32 pick(i32) { return 5; }
+constexpr i32 pick(i64) { return 4; }
+//--- step: a type added to the lists that converts to another
+template<i32 N> struct Num { static constexpr i32 value = N; };
+constexpr i32 plain()
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i64, i16, i8, i32>)
+    sum = sum * 10 + pick(X(1));
+  return sum;
+}
+template<typename T> constexpr i32 ofTemplate()
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i64, i16, i8, i32, T>)
+  {
+    auto own = [&] { return pick(X(1)); };
+    sum = sum * 10 + own();
+  }
+  return sum;
+}
+constexpr i32 ofLambda()
+{
+  auto all = [](auto y) { i32 sum = pick(y); for constexpr (typename X : types<i64, i16, i8, i32>) sum = sum * 10 + pick(X(1)); return sum; };
+  return all(i64(1));
+}
+template<typename T> struct Sum
+{
+  i32 v;
+  constexpr Sum() : v(0) { for constexpr (typename X : types<i64, i16, i8, i32, T>) this.v = this.v * 10 + pick(X(1)); }
+};
+i32 inRunning()
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i64, i16, i8, i32>)
+  {
+    constexpr auto own = [](X y) { return pick(y); };
+    sum = sum * 10 + Num<own(X(1))>::value;
+  }
+  return sum;
+}
+int main()
+{
+  std::println(Num<plain()>::value, " ", Num<ofTemplate<i32>()>::value, " ", Num<ofLambda()>::value, " ", Num<Sum<i64>().v>::value, " ", inRunning());
+  std::println(plain(), " ", ofTemplate<i32>(), " ", ofLambda(), " ", Sum<i64>().v, " ", inRunning());
+  return 0;
+}
+// expect: 4515 45155 44515 45154 4515
+// expect: 4515 45155 44515 45154 4515
+//--- file: pick.kpp
+constexpr i32 pick(i8) { return 1; }
+constexpr i32 pick(i32) { return 5; }
+constexpr i32 pick(i64) { return 4; }
+//--- step: a function added that takes it as it is
+template<i32 N> struct Num { static constexpr i32 value = N; };
+constexpr i32 plain()
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i64, i16, i8, i32>)
+    sum = sum * 10 + pick(X(1));
+  return sum;
+}
+template<typename T> constexpr i32 ofTemplate()
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i64, i16, i8, i32, T>)
+  {
+    auto own = [&] { return pick(X(1)); };
+    sum = sum * 10 + own();
+  }
+  return sum;
+}
+constexpr i32 ofLambda()
+{
+  auto all = [](auto y) { i32 sum = pick(y); for constexpr (typename X : types<i64, i16, i8, i32>) sum = sum * 10 + pick(X(1)); return sum; };
+  return all(i64(1));
+}
+template<typename T> struct Sum
+{
+  i32 v;
+  constexpr Sum() : v(0) { for constexpr (typename X : types<i64, i16, i8, i32, T>) this.v = this.v * 10 + pick(X(1)); }
+};
+i32 inRunning()
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i64, i16, i8, i32>)
+  {
+    constexpr auto own = [](X y) { return pick(y); };
+    sum = sum * 10 + Num<own(X(1))>::value;
+  }
+  return sum;
+}
+int main()
+{
+  std::println(Num<plain()>::value, " ", Num<ofTemplate<i32>()>::value, " ", Num<ofLambda()>::value, " ", Num<Sum<i64>().v>::value, " ", inRunning());
+  std::println(plain(), " ", ofTemplate<i32>(), " ", ofLambda(), " ", Sum<i64>().v, " ", inRunning());
+  return 0;
+}
+// expect: 4215 42155 44215 42154 4215
+// expect: 4215 42155 44215 42154 4215
+//--- file: pick.kpp
+constexpr i32 pick(i8) { return 1; }
+constexpr i32 pick(i16) { return 2; }
+constexpr i32 pick(i32) { return 5; }
+constexpr i32 pick(i64) { return 4; }
+//--- step: a function added above
+template<i32 N> struct Num { static constexpr i32 value = N; };
+i32 other() { return 1; }
+constexpr i32 plain()
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i64, i16, i8, i32>)
+    sum = sum * 10 + pick(X(1));
+  return sum;
+}
+template<typename T> constexpr i32 ofTemplate()
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i64, i16, i8, i32, T>)
+  {
+    auto own = [&] { return pick(X(1)); };
+    sum = sum * 10 + own();
+  }
+  return sum;
+}
+constexpr i32 ofLambda()
+{
+  auto all = [](auto y) { i32 sum = pick(y); for constexpr (typename X : types<i64, i16, i8, i32>) sum = sum * 10 + pick(X(1)); return sum; };
+  return all(i64(1));
+}
+template<typename T> struct Sum
+{
+  i32 v;
+  constexpr Sum() : v(0) { for constexpr (typename X : types<i64, i16, i8, i32, T>) this.v = this.v * 10 + pick(X(1)); }
+};
+i32 inRunning()
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i64, i16, i8, i32>)
+  {
+    constexpr auto own = [](X y) { return pick(y); };
+    sum = sum * 10 + Num<own(X(1))>::value;
+  }
+  return sum;
+}
+int main()
+{
+  std::println(Num<plain()>::value, " ", Num<ofTemplate<i32>()>::value, " ", Num<ofLambda()>::value, " ", Num<Sum<i64>().v>::value, " ", inRunning());
+  std::println(plain(), " ", ofTemplate<i32>(), " ", ofLambda(), " ", Sum<i64>().v, " ", inRunning());
+  return 0;
+}
+// log: incremental: 1 file(s) changed (1 with whole functions)
+// expect: 4215 42155 44215 42154 4215
+// expect: 4215 42155 44215 42154 4215
+//--- file: pick.kpp
+constexpr i32 pick(i8) { return 1; }
+constexpr i32 pick(i16) { return 2; }
+constexpr i32 pick(i32) { return 5; }
+constexpr i32 pick(i64) { return 4; }
+//--- step: the program again
+template<i32 N> struct Num { static constexpr i32 value = N; };
+constexpr i32 plain()
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i8, i32, i64>)
+    sum = sum * 10 + pick(X(1));
+  return sum;
+}
+template<typename T> constexpr i32 ofTemplate()
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i8, i32, i64, T>)
+  {
+    auto own = [&] { return pick(X(1)); };
+    sum = sum * 10 + own();
+  }
+  return sum;
+}
+constexpr i32 ofLambda()
+{
+  auto all = [](auto y) { i32 sum = pick(y); for constexpr (typename X : types<i8, i32, i64>) sum = sum * 10 + pick(X(1)); return sum; };
+  return all(i64(1));
+}
+template<typename T> struct Sum
+{
+  i32 v;
+  constexpr Sum() : v(0) { for constexpr (typename X : types<i8, i32, i64, T>) this.v = this.v * 10 + pick(X(1)); }
+};
+i32 inRunning()
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i8, i32, i64>)
+  {
+    constexpr auto own = [](X y) { return pick(y); };
+    sum = sum * 10 + Num<own(X(1))>::value;
+  }
+  return sum;
+}
+int main()
+{
+  std::println(Num<plain()>::value, " ", Num<ofTemplate<i32>()>::value, " ", Num<ofLambda()>::value, " ", Num<Sum<i64>().v>::value, " ", inRunning());
+  std::println(plain(), " ", ofTemplate<i32>(), " ", ofLambda(), " ", Sum<i64>().v, " ", inRunning());
+  return 0;
+}
+// expect: 134 1343 4134 1344 134
+// expect: 134 1343 4134 1344 134
+//--- file: pick.kpp
+constexpr i32 pick(i8) { return 1; }
+constexpr i32 pick(i32) { return 3; }
+constexpr i32 pick(i64) { return 4; }

@@ -560,6 +560,7 @@ bool remapKeptFile(Build& kept, ParsedFile& file, const std::vector<uint32_t>& m
   // the old copy's member. Until 2026-12-14 those were mapped as kept nodes: an edit of the initializer (`i32 n = 0;` -> `= 1;`
   // in a constexpr function's local class) was "a kept node's token has no place in the new version" (the edit fuzzer, seed 131).
   std::vector<std::pair<Node*, const Decl*>> copies;
+  kept.global->forgetConstantsCopies(); // (those of what constants run are made anew, none of them mapped)
   kept.global->forEachInstanceCopy(file, [&](Node* copy, const Decl* source) { copies.push_back({copy, source}); });
   std::vector<bool> old(copies.size(), false);
   {

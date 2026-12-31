@@ -1,0 +1,81 @@
+// spec: design.md 8.2: the body of a `for constexpr` is instantiated once per element: what a call makes of its argument (a Text of a number, nothing of a class that an overload takes as it is), what `x[0]` and `x ?: y` read
+// found 2026-12-24 beside the loops of a constant: the Text that one element's call makes stayed in the call for the next one, "Name has no appendTo, so it cannot be a piece of a Text", `sizeof(x[0])` had "no type here", and `x ?: 3` read a number as the Optional before it, "no built-in * takes int32"
+template<i32 N> struct Num { static constexpr i32 value = N; };
+struct Name { i32 v; };
+struct Label { i32 v; void appendTo(std::String& out) const { out << "Label(" << this.v << ")"; } };
+struct Log
+{
+  std::String text;
+  void put(std::Text piece) { this.text << " text " << piece; }
+  void put(Name name) { this.text << " name " << name.v; }
+};
+void put(Log& log, std::Text piece) { log.put(piece); }
+void put(Log& log, Name name) { log.put(name); }
+Log& operator<<(Log& log, std::Text piece) { log.put(piece); return log; }
+Log& operator<<(Log& log, Name name) { log.put(name); return log; }
+
+template<typename... Ts> std::String called()
+{
+  Log log;
+  for constexpr (typename X : types<Ts...>)
+  {
+    X x{5};
+    log.put(x);
+    put(log, x);
+    log << x;
+  }
+  return log.text;
+}
+std::String plain()
+{
+  Log log;
+  for constexpr (typename X : types<Name, i8, Name, i32>)
+  {
+    X x{6};
+    log.put(x);
+    [&] { put(log, x); }();
+  }
+  return log.text;
+}
+std::String appended()
+{
+  std::String out;
+  for constexpr (typename X : types<i8, Label, i32>)
+  {
+    const X x{7};
+    x.appendTo(out);
+    out << " " << x << " ";
+  }
+  return out;
+}
+
+struct View { i16 at = 0; constexpr const i16& operator[](i32) const { return this.at; } };
+constexpr i32 subscripts()
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<View, i32*, View, i8*>)
+  {
+    X x{};
+    sum = sum * 10 + i32(sizeof(x[0]));
+  }
+  return sum;
+}
+template<typename X> constexpr X held(i32 v) { if constexpr (std::isSame<X, i32>) return v; else return X(v); }
+constexpr i32 chosen()
+{
+  i32 sum = 0;
+  for constexpr (typename X : types<i32, std::Optional<i32>, i32>)
+    sum = sum * 10 + (held<X>(0) ?: 3) + (held<X>(4) ?: 3);
+  return sum;
+}
+
+i32 main()
+{
+  std::println("called    ", called<Name, i8, i32>());
+  std::println("called    ", called<i8, i32, Name>());
+  std::println("plain     ", plain());
+  std::println("appended  ", appended());
+  std::println("subscripts ", subscripts(), " ", Num<subscripts()>::value);
+  std::println("chosen     ", chosen(), " ", Num<chosen()>::value);
+  return 0;
+}

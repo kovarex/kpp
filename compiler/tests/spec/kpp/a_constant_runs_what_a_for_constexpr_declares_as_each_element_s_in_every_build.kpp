@@ -1,0 +1,173 @@
+// spec: a constant that runs a `for constexpr` whose body declares a class or an enumeration is the same in every build, whatever the threads of kpp type while it is computed
+// found 2026-12-24 by a test that failed in one run of a hundred: in 18 of 300 builds of this program a constant had the digit of another overload, `converted 43214321 43414321`, since a constant ran the element's body while another thread typed it
+constexpr i32 pick(i64) { return 4; }
+constexpr i32 pick(i8) { return 1; }
+constexpr i32 pick(i16) { return 2; }
+constexpr i32 pick(i32) { return 3; }
+template<i64 V> struct Num
+{
+  static constexpr i64 value = V;
+};
+
+constexpr i64 members()
+{
+  i64 all = 0;
+  for constexpr (typename X : types<i8, i32, i16, i64, i8, i32, i16, i64>)
+  {
+    struct Own
+    {
+      X first = 1;
+      X second = 2;
+      constexpr X sum() const { X made = X(this.first + this.second); return made; }
+    };
+    Own own;
+    all = all * 10 + pick(own.sum());
+  }
+  return all;
+}
+constexpr i64 aliases()
+{
+  i64 all = 0;
+  for constexpr (typename X : types<i32, i16, i64, i8, i32, i16, i64, i8>)
+  {
+    struct Own
+    {
+      using Part = X;
+      Part part = 3;
+      constexpr Part get() const { Part made = this.part; return made; }
+    };
+    all = all * 10 + pick(Own().get()) + (sizeof(Own) == sizeof(X) ? 0 : 1000);
+  }
+  return all;
+}
+constexpr i64 statics()
+{
+  i64 all = 0;
+  for constexpr (typename X : types<i16, i64, i8, i32, i16, i64, i8, i32>)
+  {
+    struct Own
+    {
+      static constexpr i32 kind(X x) { X made = x; return pick(made); }
+      static constexpr i32 size() { return i32(sizeof(X)); }
+    };
+    all = all * 100 + Own::kind(X(1)) * 10 + Own::size();
+  }
+  return all;
+}
+constexpr i64 bases()
+{
+  i64 all = 0;
+  for constexpr (typename X : types<i64, i8, i32, i16, i64, i8, i32, i16>)
+  {
+    struct Low
+    {
+      X low = 1;
+      constexpr X get() const { X made = this.low; return made; }
+    };
+    struct High : Low
+    {
+      X high = 2;
+      constexpr i32 both() const { X made = X(this.high + this.get()); return pick(made); }
+    };
+    all = all * 10 + High().both();
+  }
+  return all;
+}
+constexpr i64 enumerations()
+{
+  i64 all = 0;
+  for constexpr (typename X : types<i8, i16, i32, i64, i8, i16, i32, i64>)
+  {
+    enum class Own : X { One = 1, Two = 2 };
+    Own own = Own::Two;
+    all = all * 10 + pick(X(own)) + (sizeof(Own) == sizeof(X) ? 0 : 1000);
+  }
+  return all;
+}
+constexpr i64 nested()
+{
+  i64 all = 0;
+  for constexpr (typename X : types<i8, i32, i16>)
+    for constexpr (typename Y : types<i16, i8, i64>)
+    {
+      struct Own
+      {
+        X x = 1;
+        Y y = 1;
+        constexpr i32 digits() const { X a = this.x; Y b = this.y; return pick(a) * 10 + pick(b); }
+      };
+      all = all * 100 + Own().digits();
+    }
+  return all;
+}
+constexpr i64 lambdas()
+{
+  i64 all = 0;
+  for constexpr (typename X : types<i32, i64, i8, i16, i32, i64, i8, i16>)
+  {
+    struct Own
+    {
+      X v = 5;
+      constexpr X get() const { X made = this.v; return made; }
+    };
+    Own own;
+    auto of = [&] { return pick(own.get()); };
+    all = all * 10 + of();
+  }
+  return all;
+}
+constexpr i64 converted()
+{
+  i64 all = 0;
+  for constexpr (typename X : types<i64, i32, i16, i8, i64, i32, i16, i8>)
+  {
+    struct Own
+    {
+      X v = 6;
+      constexpr operator X() const { X made = this.v; return made; }
+      constexpr X operator+(const Own& other) const { X made = X(this.v + other.v); return made; }
+    };
+    Own own;
+    all = all * 10 + pick(own + own);
+  }
+  return all;
+}
+constexpr i64 values()
+{
+  i64 all = 0;
+  for constexpr (i32 n : {1, 2, 3, 4, 5, 6, 7, 8})
+  {
+    struct Own
+    {
+      i8 cells[n] = {};
+      constexpr i32 size() const { i8 made[n] = {}; return i32(sizeof(made)); }
+    };
+    all = all * 10 + Own().size();
+  }
+  return all;
+}
+
+// (each constant is computed while the function around it is typed: several at once, on kpp's threads)
+i64 constantMembers() { return Num<members()>::value; }
+i64 constantAliases() { return Num<aliases()>::value; }
+i64 constantStatics() { return Num<statics()>::value; }
+i64 constantBases() { return Num<bases()>::value; }
+i64 constantEnumerations() { return Num<enumerations()>::value; }
+i64 constantNested() { return Num<nested()>::value; }
+i64 constantLambdas() { return Num<lambdas()>::value; }
+i64 constantConverted() { return Num<converted()>::value; }
+i64 constantValues() { return Num<values()>::value; }
+
+i32 main()
+{
+  std::println("members ", members(), " ", constantMembers());
+  std::println("aliases ", aliases(), " ", constantAliases());
+  std::println("statics ", statics(), " ", constantStatics());
+  std::println("bases ", bases(), " ", constantBases());
+  std::println("enumerations ", enumerations(), " ", constantEnumerations());
+  std::println("nested ", nested(), " ", constantNested());
+  std::println("lambdas ", lambdas(), " ", constantLambdas());
+  std::println("converted ", converted(), " ", constantConverted());
+  std::println("values ", values(), " ", constantValues());
+  return 0;
+}

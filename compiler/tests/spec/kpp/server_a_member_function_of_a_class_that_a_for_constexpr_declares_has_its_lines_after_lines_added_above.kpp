@@ -1,0 +1,44 @@
+// spec: a compile server's build gives the member functions of a class that a `for constexpr` declares their lines after an edit that moves them, as a build from scratch does
+// found 2026-12-24: with --debug-info they kept the lines of the build before (--verify-incremental: "what it wrote differs"), so that a debugger showed them where they no longer are
+// kpp: --debug-info
+// steps: incremental
+//--- step: from scratch
+i32 counted()
+{
+  i32 total = 0;
+  for constexpr (typename E : types<i32, f64>)
+  {
+    static i32 count = 0;
+    struct Counter { static i32 next() { return ++count; } };
+    total = total * 100 + Counter::next() * 10 + i32(sizeof(E));
+  }
+  return total;
+}
+i32 main()
+{
+  std::println(counted(), " ", counted());
+  return 0;
+}
+// expect: 1418 2428
+//--- step: lines above
+i32 other()
+{
+  return 4;
+}
+i32 counted()
+{
+  i32 total = 0;
+  for constexpr (typename E : types<i32, f64>)
+  {
+    static i32 count = 0;
+    struct Counter { static i32 next() { return ++count; } };
+    total = total * 100 + Counter::next() * 10 + i32(sizeof(E));
+  }
+  return total;
+}
+i32 main()
+{
+  std::println(counted(), " ", counted());
+  return 0;
+}
+// expect: 1418 2428
