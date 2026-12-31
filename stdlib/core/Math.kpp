@@ -99,6 +99,39 @@ bool isinf([[maybe_unused]] T value) { return false; }
 template<typename T> requires isIntegral<T>
 bool isfinite([[maybe_unused]] T value) { return true; }
 
+// <cmath>'s comparisons, which raise no floating-point exception for a NaN in C: false where one of the two is a NaN, but for
+// isunordered, which says that. Of two numbers of any arithmetic types, two floats as floats and any others as doubles.
+bool isgreater(double a, double b) { return a > b; }
+bool isgreater(float a, float b) { return a > b; }
+template<typename A, typename B>
+  requires isArithmetic<A> && isArithmetic<B> && (!isSame<A, B> || isIntegral<A>)
+bool isgreater(A a, B b) { return isgreater(double(a), double(b)); }
+bool isgreaterequal(double a, double b) { return a >= b; }
+bool isgreaterequal(float a, float b) { return a >= b; }
+template<typename A, typename B>
+  requires isArithmetic<A> && isArithmetic<B> && (!isSame<A, B> || isIntegral<A>)
+bool isgreaterequal(A a, B b) { return isgreaterequal(double(a), double(b)); }
+bool isless(double a, double b) { return a < b; }
+bool isless(float a, float b) { return a < b; }
+template<typename A, typename B>
+  requires isArithmetic<A> && isArithmetic<B> && (!isSame<A, B> || isIntegral<A>)
+bool isless(A a, B b) { return isless(double(a), double(b)); }
+bool islessequal(double a, double b) { return a <= b; }
+bool islessequal(float a, float b) { return a <= b; }
+template<typename A, typename B>
+  requires isArithmetic<A> && isArithmetic<B> && (!isSame<A, B> || isIntegral<A>)
+bool islessequal(A a, B b) { return islessequal(double(a), double(b)); }
+bool islessgreater(double a, double b) { return a < b || a > b; }
+bool islessgreater(float a, float b) { return a < b || a > b; }
+template<typename A, typename B>
+  requires isArithmetic<A> && isArithmetic<B> && (!isSame<A, B> || isIntegral<A>)
+bool islessgreater(A a, B b) { return islessgreater(double(a), double(b)); }
+bool isunordered(double a, double b) { return isnan(a) || isnan(b); }
+bool isunordered(float a, float b) { return isnan(a) || isnan(b); }
+template<typename A, typename B>
+  requires isArithmetic<A> && isArithmetic<B> && (!isSame<A, B> || isIntegral<A>)
+bool isunordered(A a, B b) { return isunordered(double(a), double(b)); }
+
 // The sign bit: of a negative zero and of a NaN too (0.0 / 0.0 is a negative NaN on x86-64, so
 // std::signbit of it is true; a comparison never told it).
 bool signbit(double value)

@@ -3093,6 +3093,7 @@
     {"none_of", "std::noneOf"}, {"lower_bound", "std::lowerBound"}, {"upper_bound", "std::upperBound"}, {"reverse", "std::reverse"},
     {"fill", "std::fill"}, {"copy", "std::copy"}, {"accumulate", "std::accumulate"}, {"begin", "std::begin"}, {"end", "std::end"}, {"size", "std::size"},
     {"ssize", "std::ssize"},
+    {"isgreater", "std::isgreater"}, {"isgreaterequal", "std::isgreaterequal"}, {"isless", "std::isless"}, {"islessequal", "std::islessequal"}, {"islessgreater", "std::islessgreater"}, {"isunordered", "std::isunordered"},
     {"isnan", "std::isnan"}, {"isinf", "std::isinf"}, {"abs", "std::abs"}, {"floor", "std::floor"}, {"ceil", "std::ceil"}, {"round", "std::round"},
     {"sqrt", "std::sqrt"}, {"pow", "std::pow"}, {"tolower", "::tolower"}, {"toupper", "::toupper"}, {"size_t", "size_t"}, {"align_val_t", "std::align_val_t"},
     {"nothrow_t", "std::nothrow_t"}, {"nothrow", "std::nothrow"},

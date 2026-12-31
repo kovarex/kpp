@@ -4618,10 +4618,11 @@
       return false;
     }
 
-    // C's <math.h> classifications, whose bare calls cMathNames writes `std::` before.
+    // C's <math.h> classifications and comparisons, whose bare calls cMathNames writes `std::` before.
     static bool cMathClassification(std::string_view name)
     {
-      static const std::set<std::string_view> names = {"isnan", "isinf", "isfinite", "signbit"};
+      static const std::set<std::string_view> names = {"isnan", "isinf", "isfinite", "signbit", "isgreater", "isgreaterequal", "isless", "islessequal",
+                                                       "islessgreater", "isunordered"};
       return names.count(name) != 0;
     }
     // Keeps the bare call of one at token i as it is written, which finds a function of the program's by the scopes around it
@@ -6476,7 +6477,8 @@
       // (C's, but for a name that the token pass writes as the library's, `sqrt(x)`, and <math.h>'s macros, which are functions
       // in C++. Until 2026-12-22 one that the library has under the same name was left bare: `cosh(x)` in ceres::internal,
       // beside ceres' own cosh(const Jet<T, N>&) of a header that the file does not read, was "a call that did not resolve".)
-      static const std::set<std::string_view> macros = {"isfinite", "isinf", "isnan", "isnormal", "signbit"};
+      static const std::set<std::string_view> macros = {"isfinite", "isinf", "isnan", "isnormal", "signbit", "isgreater", "isgreaterequal", "isless",
+                                                        "islessequal", "islessgreater", "isunordered"};
       auto library = stdNames.find(name);
       if (found.empty() && !out.library && !typeAlone && !program && cStandardLibraryName(name) &&
           (library == stdNames.end() || (library->second == "std::" + name && !cMathWrittenStd().count(name) && !macros.count(name))))

@@ -1,0 +1,11 @@
+// spec: std::isgreater, isgreaterequal, isless, islessequal, islessgreater and isunordered compare two numbers of any arithmetic types and are false for a NaN, but for isunordered (C++'s <cmath>)
+// found: a mathematical library whose dual numbers have functions of these names beside them
+i32 main()
+{
+  const f64 nan = std::Limits<f64>::quiet_NaN();
+  std::println(std::isgreater(2.0, 1.0), " ", std::isgreaterequal(1.0f, 1.0f), " ", std::isless(1, 1.5), " ", std::islessequal(2, 1), " ", std::islessgreater(1.0f, 1.0), " ", std::isunordered(1.0, 2.0));
+  std::println(std::isgreater(nan, 1.0), " ", std::isgreaterequal(nan, nan), " ", std::isless(nan, 1), " ", std::islessequal(1.0f, nan), " ", std::islessgreater(nan, 1.0), " ", std::isunordered(nan, 1.0f));
+  constexpr bool less = std::isless(1.0f, 2.0f), apart = std::islessgreater(1.0, 1.0);
+  std::println(less, " ", apart);
+  return 0;
+}
