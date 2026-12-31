@@ -102,7 +102,7 @@ namespace kir
         : module(module), arena(module.arena), types(module.types), start(text.data()), p(text.data()),
           end(text.data() + text.size())
       {
-        parts.push_back({start, end, 0});
+        parts.push_back({start, end, 0, nullptr});
         voidTy = types.voidType();
         ptrTy = types.pointerType();
         i1 = types.integerType(1);
@@ -117,15 +117,15 @@ namespace kir
       void fromPieces(const ModulePieces& pieces, std::string_view attributes)
       {
         parts.clear();
-        auto add = [&](std::string_view text, uint32_t base)
+        auto add = [&](std::string_view text, uint32_t base, size_t firstBodyEnd = 0)
         {
           if (!text.empty())
-            parts.push_back({text.data(), text.data() + text.size(), base});
+            parts.push_back({text.data(), text.data() + text.size(), base, firstBodyEnd ? text.data() + firstBodyEnd - 2 : nullptr});
         };
         add(pieces.head, 0);
         add(pieces.metadata, 0);
         for (const ModulePieces::Definition& d : pieces.definitions)
-          add(d.text, d.base);
+          add(d.text, d.base, d.text.bodyEnds().first);
         add(pieces.tail, 0);
         placeholders = pieces.placeholders ? &pieces : nullptr;
         definedAttributes = attributes;
@@ -1193,6 +1193,20 @@ namespace kir
           set.dereferenceable = definedSet.dereferenceable;
       }
 
+      // The `}` that begins a line and ends the body that p is in.
+      const char* closeOfBody(const char* lineStart)
+      {
+        for (const char* close = p;;)
+        {
+          const char* newline = static_cast<const char*>(memchr(close, '\n', size_t(end - close)));
+          if (!newline)
+            fail(lineStart, "end of file in a function's body");
+          close = newline + 1;
+          if (*close == '}')
+            return close;
+        }
+      }
+
       void readFunctionHeader(const char* lineStart, bool isDefine)
       {
         Linkage linkage = readLinkage();
@@ -1312,19 +1326,12 @@ namespace kir
         function->defined = true;
         skip();
         function->line = std::string_view(lineStart, size_t(p - lineStart));
-        // Its body: `{` to the `}` that begins a line.
+        // Its body: `{` to the `}` that begins a line, which a definition's text knows of its first one.
         need('{', "'{' before a function's body");
         const char* bodyStart = p - 1;
-        const char* close = p;
-        for (;;)
-        {
-          const char* newline = static_cast<const char*>(memchr(close, '\n', size_t(end - close)));
-          if (!newline)
-            fail(lineStart, "end of file in a function's body");
-          close = newline + 1;
-          if (*close == '}')
-            break;
-        }
+        const char* close = parts[part].firstClose;
+        if (!close || close < p)
+          close = closeOfBody(lineStart);
         p = close + 1;
         function->body = std::string_view(bodyStart, size_t(p - bodyStart));
       }
@@ -3808,6 +3815,7 @@ namespace kir
         const char* start;
         const char* end;
         uint32_t base;
+        const char* firstClose; // the `}` that ends its first body, where that is known (KeptText::bodyEnds), else null
       };
       std::vector<Part> parts;
       uint32_t part = 0;

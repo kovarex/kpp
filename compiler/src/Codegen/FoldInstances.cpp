@@ -246,8 +246,8 @@ void takeShape(const Shared& sh, const Definition& d)
   auto s = std::make_shared<FoldShape>();
   s->candidate = candidate(sh, d);
   std::string_view t = d.text;
-  size_t bodyEnd = t.rfind("\n}\n");
-  bodyEnd = bodyEnd == std::string_view::npos ? t.size() : bodyEnd + 3;
+  size_t bodyEnd = d.text.bodyEnds().last;
+  bodyEnd = bodyEnd ? bodyEnd : t.size();
   std::unique_ptr<NameViewKeyMap<uint32_t>> nameIndex, typeIndex;
   if (!s->candidate)
   {

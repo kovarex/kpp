@@ -93,19 +93,34 @@ namespace pieces
     return used;
   }
 
-  // Where a definition's body ends (after its `\n}\n`), its own metadata following: 0 for a text without a body.
-  inline size_t bodyEnd(std::string_view definition)
+  // Where a definition's bodies end, each after its `\n}\n`: the first (nearly every definition has one body) and the last,
+  // its own metadata following. 0 for a text without a body.
+  struct BodyEnds
   {
-    size_t end = definition.rfind("\n}\n");
-    return end == std::string_view::npos ? 0 : end + 3;
+    size_t first = 0;
+    size_t last = 0;
+  };
+  inline BodyEnds bodyEnds(std::string_view definition)
+  {
+    BodyEnds ends;
+    const char* begin = definition.data();
+    const char* end = begin + definition.size();
+    for (const char* at = (const char*)memchr(begin, '}', definition.size()); at; at = (const char*)memchr(at + 1, '}', size_t(end - at - 1)))
+      if (at > begin && at[-1] == '\n' && at + 1 < end && at[1] == '\n')
+      {
+        ends.last = size_t(at - begin) + 2;
+        if (!ends.first)
+          ends.first = ends.last;
+      }
+    return ends;
   }
 
   // A definition as a module's text has it: its metadata first. To LLVM's parser a `!N` it has not read yet is a temporary
   // node and later a replaceAllUsesWith, and every `!dbg` in a function body was one, each function's metadata following
-  // its body: 3 to 4% of a module's compile. The order of the text does not change the object.
-  inline void appendMetadataFirst(std::string& out, std::string_view definition)
+  // its body: 3 to 4% of a module's compile. The order of the text does not change the object. end: where its last body ends
+  // (bodyEnds).
+  inline void appendMetadataFirst(std::string& out, std::string_view definition, size_t end)
   {
-    size_t end = bodyEnd(definition);
     out += definition.substr(end);
     out += definition.substr(0, end);
   }
@@ -155,7 +170,9 @@ namespace pieces
 // after. Codegen and the module pieces that hold it share it, so that replacing or freeing a definition in codegen (a compile
 // server's next build, the end freeing what it assembled) leaves a piece's text as it was until the back end is done with
 // it. What module assembly needs of it is found when it is made: how many metadata ids of its own it has, the keys of the
-// placeholders it names and its hash (a module's identity: ModulePieces::identity).
+// placeholders it names, its hash (a module's identity: ModulePieces::identity) and where its bodies end. (Until 2026-12-31 each
+// who asked for the end of a body looked for it: this scan, the folding of instances and a module's text went back over the
+// metadata byte by byte, kir's reader went over the body line by line, 1.1% of a clean debug build's CPU time in all.)
 class KeptText
 {
 public:
@@ -202,6 +219,8 @@ public:
   size_t typeKeyCount() const { return kept ? kept->typeCount : 0; }
   const uint64_t* globalKeys() const { return kept ? kept->keys.data() + kept->typeCount : nullptr; }
   size_t globalKeyCount() const { return kept ? kept->keys.size() - kept->typeCount : 0; }
+  // Where its first body ends and where its last one does, its own metadata following (pieces::bodyEnds).
+  pieces::BodyEnds bodyEnds() const { return kept ? kept->bodies : pieces::BodyEnds(); }
 
 private:
   struct Data
@@ -210,6 +229,7 @@ private:
     uint64_t hash = 0;
     uint32_t debugIds = 0;
     uint32_t typeCount = 0;
+    pieces::BodyEnds bodies;
     std::vector<uint64_t> keys; // the types', then the globals'
 
     void scan()
@@ -217,7 +237,7 @@ private:
       hash = NameHash::hash(text.data(), text.size());
       const char* begin = text.data();
       const char* end = begin + text.size();
-      size_t metadataAt = pieces::bodyEnd(text);
+      bodies = pieces::bodyEnds(text);
       std::vector<uint64_t> types;
       std::vector<std::pair<size_t, uint64_t>> globals;
       for (const char* at = (const char*)memchr(begin, '!', text.size()); at; at = (const char*)memchr(at + 1, '!', size_t(end - at - 1)))
@@ -242,10 +262,10 @@ private:
       typeCount = uint32_t(keys.size());
       // (its metadata first, as the module's text has it)
       for (const auto& [at, key] : globals)
-        if (at >= metadataAt)
+        if (at >= bodies.last)
           keys.push_back(key);
       for (const auto& [at, key] : globals)
-        if (at < metadataAt)
+        if (at < bodies.last)
           keys.push_back(key);
     }
   };
@@ -325,7 +345,7 @@ struct ModulePieces
       return;
     }
     size_t at = out.size();
-    pieces::appendMetadataFirst(out, d.text);
+    pieces::appendMetadataFirst(out, d.text, d.text.bodyEnds().last);
     if (!placeholders)
     {
       pieces::renumber(out.data() + at, d.text.size(), d.base);

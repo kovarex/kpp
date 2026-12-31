@@ -1631,9 +1631,7 @@ namespace codegen
   // the text does not change the object. A definition is kept as Emitter::debugLines writes it (its body, then
   // its own metadata), so appended with the metadata first; the shared metadata moves when it is known, after
   // the definitions (appendDebugTypes reads what they name).
-  inline void appendDefinitionMetadataFirst(std::string& out, std::string_view definition) { pieces::appendMetadataFirst(out, definition); }
-
-  // out's text from metadataAt on, moved to definitionsAt.
+  // This: out's text from metadataAt on, moved to definitionsAt.
   inline void moveMetadataBeforeDefinitions(std::string& out, size_t definitionsAt, size_t metadataAt)
   {
     const std::string metadata = out.substr(metadataAt);
