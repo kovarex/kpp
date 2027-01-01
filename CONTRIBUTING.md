@@ -17,6 +17,18 @@ contribution to a repository: there is no sign-off and no contributor license ag
 - Factorio's source, and anything derived from it, is not open source and is never contributed
   here (see LICENSE, "Software from third parties").
 
+## Building kpp
+
+```
+git clone https://github.com/kovarex/kpp.git
+kpp\compiler\build.cmd
+```
+
+This needs Visual Studio 2022 or its Build Tools, with "MSVC v143 - VS 2022 C++ x64/x86 build tools", "C++ Clang
+Compiler for Windows", "C++ CMake tools for Windows" and a Windows 10 or 11 SDK. The result is
+`compiler\build\kpp.exe`, the same program a release names `kpp.exe`. `tools\release\package.cmd` makes the release
+package and installer.
+
 ## How contributions arrive
 
 The repositories' home is kpp.net; GitHub mirrors them and takes pull requests and issues

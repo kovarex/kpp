@@ -250,7 +250,7 @@ Lap 'copy'
 kpp $Version$(if ($Commit) { " ($Commit)" })
 
 kpp.exe is the compiler. In a project's directory (one with build.kpp), run kpp for a menu, or
-kpp (every target, debug), kpp release, kpp TARGET CONFIGURATION, kpp TARGET --run,
+kpp debug (every target), kpp release, kpp TARGET CONFIGURATION, kpp TARGET --run,
 kpp --generate-visual-studio-files. kpp new makes a project. Documentation: docs\ (kpp docs lists its
 pages, kpp docs build prints one), and https://github.com/kovarex/kpp/blob/master/docs/build.md
 
